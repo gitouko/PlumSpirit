@@ -1,12 +1,10 @@
-//! Custom note tools (B1-0045 – B1-0048, `docs/LUA_API.md` "Custom tools"):
-//! what a plugin declares with `plum.plugin.tool{}` — a stable id, a name,
-//! a tooltip, a parameter schema PlumSpirit renders as a native form, the
+//! Custom note tools (B1-0045 – B1-0048, `docs/LUA_API.md` "Custom tools"): what a plugin declares with
+//! `plum.plugin.tool{}` — a stable id, a name, a tooltip, a parameter schema PlumSpirit renders as a native form, the
 //! selection it needs — and how a run reaches its `run(ctx)` function.
 //!
-//! A run is one transaction labelled with the tool's name, opened by the
-//! host before `run` and committed after it: Apply is one Undo step, a
-//! failure changes nothing, and a preview is the same run whose commits the
-//! window keeps (Preview = Apply: Apply applies exactly what was shown).
+//! A run is one transaction labelled with the tool's name, opened by the host before `run` and committed after it:
+//! Apply is one Undo step, a failure changes nothing, and a preview is the same run whose commits the window keeps
+//! (Preview = Apply: Apply applies exactly what was shown).
 
 use super::handles::{LuaHandle, current_world};
 use super::plugin_api::{PluginSlot, TOOLS, check_decl_id, require_loading, text_field};
@@ -37,11 +35,7 @@ pub struct NoteFilter {
 
 impl Default for NoteFilter {
     fn default() -> Self {
-        NoteFilter {
-            keys: (0, 255),
-            velocity: (1, 127),
-            channel: None,
-        }
+        NoteFilter { keys: (0, 255), velocity: (1, 127), channel: None }
     }
 }
 
@@ -87,26 +81,7 @@ pub enum ToolParamKind {
     },
 }
 
-impl ToolParamKind {
-    /// The name scripts use.
-    pub fn name(&self) -> &'static str {
-        match self {
-            ToolParamKind::Int { .. } => "int",
-            ToolParamKind::Float { .. } => "float",
-            ToolParamKind::Bool => "bool",
-            ToolParamKind::Choice(_) => "choice",
-            ToolParamKind::Pitch => "pitch",
-            ToolParamKind::Ticks { .. } => "ticks",
-            ToolParamKind::Seed => "seed",
-            ToolParamKind::Color => "color",
-            ToolParamKind::Curve => "curve",
-            ToolParamKind::Range { .. } => "range",
-            ToolParamKind::SubchannelMap => "subchannel_map",
-            ToolParamKind::NoteFilter => "note_filter",
-            ToolParamKind::Text { .. } => "text",
-        }
-    }
-}
+impl ToolParamKind {}
 
 /// A parameter's value.
 #[derive(Clone, Debug, PartialEq)]
@@ -159,10 +134,7 @@ fn int_of(v: &Value, what: &str) -> mlua::Result<i64> {
     match v {
         Value::Integer(n) => Ok(*n),
         Value::Number(f) if f.fract() == 0.0 && f.abs() < 9.007e15 => Ok(*f as i64),
-        other => Err(runtime(format!(
-            "{what} must be a whole number, not {}.",
-            other.type_name()
-        ))),
+        other => Err(runtime(format!("{what} must be a whole number, not {}.", other.type_name()))),
     }
 }
 
@@ -170,10 +142,7 @@ fn num_of(v: &Value, what: &str) -> mlua::Result<f64> {
     match v {
         Value::Integer(n) => Ok(*n as f64),
         Value::Number(f) if f.is_finite() => Ok(*f),
-        other => Err(runtime(format!(
-            "{what} must be a number, not {}.",
-            other.type_name()
-        ))),
+        other => Err(runtime(format!("{what} must be a number, not {}.", other.type_name()))),
     }
 }
 
@@ -192,9 +161,7 @@ fn pair_of(v: &Value, what: &str) -> mlua::Result<(i64, i64)> {
     };
     let (lo, hi) = (int_of(&lo, what)?, int_of(&hi, what)?);
     if lo > hi {
-        return Err(runtime(format!(
-            "{what}: the low end is above the high end."
-        )));
+        return Err(runtime(format!("{what}: the low end is above the high end.")));
     }
     Ok((lo, hi))
 }
@@ -219,27 +186,18 @@ pub fn value_from_lua(kind: &ToolParamKind, v: &Value, what: &str) -> mlua::Resu
         ToolParamKind::Bool => match v {
             Value::Boolean(b) => ToolValue::Bool(*b),
             other => {
-                return Err(runtime(format!(
-                    "{what} must be true or false, not {}.",
-                    other.type_name()
-                )));
+                return Err(runtime(format!("{what} must be true or false, not {}.", other.type_name())));
             }
         },
         ToolParamKind::Choice(choices) => {
             let s = match v {
                 Value::String(s) => s.to_string_lossy(),
                 other => {
-                    return Err(runtime(format!(
-                        "{what} must be one of the choices, not {}.",
-                        other.type_name()
-                    )));
+                    return Err(runtime(format!("{what} must be one of the choices, not {}.", other.type_name())));
                 }
             };
             let i = choices.iter().position(|c| *c == s).ok_or_else(|| {
-                runtime(format!(
-                    "{what} is \u{201C}{s}\u{201D}; the choices are {}.",
-                    choices.join(", ")
-                ))
+                runtime(format!("{what} is \u{201C}{s}\u{201D}; the choices are {}.", choices.join(", ")))
             })?;
             ToolValue::Choice(i)
         }
@@ -253,9 +211,7 @@ pub fn value_from_lua(kind: &ToolParamKind, v: &Value, what: &str) -> mlua::Resu
         ToolParamKind::Ticks { min, max } => {
             let n = int_of(v, what)?;
             if n < 0 || (n as u64) < *min || (n as u64) > *max {
-                return Err(runtime(format!(
-                    "{what} is {min} – {max} ticks (it is {n})."
-                )));
+                return Err(runtime(format!("{what} is {min} – {max} ticks (it is {n}).")));
             }
             ToolValue::Int(n)
         }
@@ -263,16 +219,12 @@ pub fn value_from_lua(kind: &ToolParamKind, v: &Value, what: &str) -> mlua::Resu
         ToolParamKind::Color => match super::clips::color_arg(v)? {
             Some(c) => ToolValue::Color(c),
             None => {
-                return Err(runtime(format!(
-                    "{what} must be a color {{ r =, g =, b = }}."
-                )));
+                return Err(runtime(format!("{what} must be a color {{ r =, g =, b = }}.")));
             }
         },
         ToolParamKind::Curve => {
             let Value::Table(t) = v else {
-                return Err(runtime(format!(
-                    "{what} must be a list of points {{ {{x, y}}, … }} with x and y 0 – 1."
-                )));
+                return Err(runtime(format!("{what} must be a list of points {{ {{x, y}}, … }} with x and y 0 – 1.")));
             };
             let mut pts = Vec::new();
             for p in t.clone().sequence_values::<Table>() {
@@ -280,9 +232,7 @@ pub fn value_from_lua(kind: &ToolParamKind, v: &Value, what: &str) -> mlua::Resu
                 let x = num_of(&p.raw_get::<Value>(1)?, what)?;
                 let y = num_of(&p.raw_get::<Value>(2)?, what)?;
                 if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
-                    return Err(runtime(format!(
-                        "{what}: every point is 0 – 1 on both axes."
-                    )));
+                    return Err(runtime(format!("{what}: every point is 0 – 1 on both axes.")));
                 }
                 pts.push((x, y));
             }
@@ -304,9 +254,7 @@ pub fn value_from_lua(kind: &ToolParamKind, v: &Value, what: &str) -> mlua::Resu
         }
         ToolParamKind::SubchannelMap => {
             let Value::Table(t) = v else {
-                return Err(runtime(format!(
-                    "{what} must be a list of pairs {{ {{from, to}}, … }} (subchannel ids)."
-                )));
+                return Err(runtime(format!("{what} must be a list of pairs {{ {{from, to}}, … }} (subchannel ids).")));
             };
             let mut map = Vec::new();
             for p in t.clone().sequence_values::<Value>() {
@@ -364,10 +312,7 @@ pub fn value_from_lua(kind: &ToolParamKind, v: &Value, what: &str) -> mlua::Resu
                     }
                 }
                 other => {
-                    return Err(runtime(format!(
-                        "{what} must be a text, not {}.",
-                        other.type_name()
-                    )));
+                    return Err(runtime(format!("{what} must be a text, not {}.", other.type_name())));
                 }
             };
             if s.chars().count() > *max_len {
@@ -381,9 +326,7 @@ pub fn value_from_lua(kind: &ToolParamKind, v: &Value, what: &str) -> mlua::Resu
 /// A `{from, to}` pair (or `{ from =, to = }`).
 fn pair_of_any(v: &Value, what: &str) -> mlua::Result<(i64, i64)> {
     let Value::Table(t) = v else {
-        return Err(runtime(format!(
-            "{what}: each entry is a pair {{from, to}}."
-        )));
+        return Err(runtime(format!("{what}: each entry is a pair {{from, to}}.")));
     };
     let a = match t.get::<Value>("from")? {
         Value::Nil => t.raw_get::<Value>(1)?,
@@ -405,9 +348,7 @@ fn param_from_lua(t: &Table, index: usize) -> mlua::Result<ToolParam> {
         .ok_or_else(|| runtime(format!("{what}: key is missing.")))?;
     if key.is_empty()
         || key.len() > 32
-        || !key
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        || !key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     {
         return Err(runtime(format!(
             "{what}: the key \u{201C}{key}\u{201D} must be 1 – 32 characters of a – z, 0 – 9 or \u{201C}_\u{201D}."
@@ -416,11 +357,7 @@ fn param_from_lua(t: &Table, index: usize) -> mlua::Result<ToolParam> {
     let what = format!("Parameter \u{201C}{key}\u{201D}");
     let label = {
         let l = text_field(t, "label", &what, 60, false)?;
-        if l.is_empty() {
-            key.replace('_', " ")
-        } else {
-            l
-        }
+        if l.is_empty() { key.replace('_', " ") } else { l }
     };
     let help = text_field(t, "help", &what, 400, false)?;
     let kind_name: String = t
@@ -440,10 +377,7 @@ fn param_from_lua(t: &Table, index: usize) -> mlua::Result<ToolParam> {
         }
     };
     let kind = match kind_name.as_str() {
-        "int" => ToolParamKind::Int {
-            min: opt_int("min", 0)?,
-            max: opt_int("max", 100)?,
-        },
+        "int" => ToolParamKind::Int { min: opt_int("min", 0)?, max: opt_int("max", 100)? },
         "float" => ToolParamKind::Float {
             min: opt_num("min", 0.0)?,
             max: opt_num("max", 1.0)?,
@@ -459,9 +393,7 @@ fn param_from_lua(t: &Table, index: usize) -> mlua::Result<ToolParam> {
             for s in list.sequence_values::<String>() {
                 let s = s.map_err(|_| runtime(format!("{what}: choices must be texts.")))?;
                 if s.is_empty() || s.chars().count() > 60 || c.contains(&s) {
-                    return Err(runtime(format!(
-                        "{what}: each choice is 1 – 60 characters and unique."
-                    )));
+                    return Err(runtime(format!("{what}: each choice is 1 – 60 characters and unique.")));
                 }
                 c.push(s);
             }
@@ -477,18 +409,12 @@ fn param_from_lua(t: &Table, index: usize) -> mlua::Result<ToolParam> {
             if min < 0 {
                 return Err(runtime(format!("{what}: ticks are 0 or more.")));
             }
-            ToolParamKind::Ticks {
-                min: min as u64,
-                max: max.max(min) as u64,
-            }
+            ToolParamKind::Ticks { min: min as u64, max: max.max(min) as u64 }
         }
         "seed" => ToolParamKind::Seed,
         "color" => ToolParamKind::Color,
         "curve" => ToolParamKind::Curve,
-        "range" => ToolParamKind::Range {
-            min: opt_int("min", 0)?,
-            max: opt_int("max", 127)?,
-        },
+        "range" => ToolParamKind::Range { min: opt_int("min", 0)?, max: opt_int("max", 127)? },
         "subchannel_map" => ToolParamKind::SubchannelMap,
         "note_filter" => ToolParamKind::NoteFilter,
         "text" => {
@@ -498,10 +424,7 @@ fn param_from_lua(t: &Table, index: usize) -> mlua::Result<ToolParam> {
                 Value::Boolean(v) => v,
                 _ => return Err(runtime(format!("{what}: multiline must be a boolean."))),
             };
-            ToolParamKind::Text {
-                max_len: n.clamp(1, 4000) as usize,
-                multiline,
-            }
+            ToolParamKind::Text { max_len: n.clamp(1, 4000) as usize, multiline }
         }
         other => {
             return Err(runtime(format!(
@@ -536,17 +459,10 @@ fn param_from_lua(t: &Table, index: usize) -> mlua::Result<ToolParam> {
         },
         v => value_from_lua(&kind, &v, &format!("{what}'s default"))?,
     };
-    Ok(ToolParam {
-        key,
-        label,
-        help,
-        kind,
-        default,
-    })
+    Ok(ToolParam { key, label, help, kind, default })
 }
 
-/// The `params` list of a declaration table (`what` names the declaring
-/// call in errors).
+/// The `params` list of a declaration table (`what` names the declaring call in errors).
 pub(super) fn params_from_lua(t: &Table, what: &str) -> mlua::Result<Vec<ToolParam>> {
     let mut params: Vec<ToolParam> = Vec::new();
     if let Some(list) = t.get::<Option<Table>>("params")? {
@@ -554,10 +470,7 @@ pub(super) fn params_from_lua(t: &Table, what: &str) -> mlua::Result<Vec<ToolPar
             let p = p.map_err(|_| runtime(format!("{what}: params is a list of tables.")))?;
             let param = param_from_lua(&p, i + 1)?;
             if params.iter().any(|q| q.key == param.key) {
-                return Err(runtime(format!(
-                    "{what}: the parameter key \u{201C}{}\u{201D} is used twice.",
-                    param.key
-                )));
+                return Err(runtime(format!("{what}: the parameter key \u{201C}{}\u{201D} is used twice.", param.key)));
             }
             params.push(param);
             if params.len() > MAX_PARAMS {
@@ -598,9 +511,7 @@ fn decl_from_lua(t: &Table) -> mlua::Result<(ToolDecl, Function)> {
         Value::Nil => false,
         Value::String(v) if v.to_str()?.as_ref() == "freehand" => true,
         _ => {
-            return Err(runtime(
-                "tool{}: gesture must be the text freehand, or absent.",
-            ));
+            return Err(runtime("tool{}: gesture must be the text freehand, or absent."));
         }
     };
     let run: Function = match t.get::<Value>("run")? {
@@ -608,17 +519,7 @@ fn decl_from_lua(t: &Table) -> mlua::Result<(ToolDecl, Function)> {
         _ => return Err(runtime("tool{}: run must be a function.")),
     };
     let params = params_from_lua(t, "tool{}")?;
-    Ok((
-        ToolDecl {
-            id,
-            name,
-            tooltip,
-            params,
-            needs_selection,
-            freehand,
-        },
-        run,
-    ))
+    Ok((ToolDecl { id, name, tooltip, params, needs_selection, freehand }, run))
 }
 
 /// A value as a script sees it in `ctx.params`.
@@ -628,9 +529,7 @@ fn value_to_lua(lua: &Lua, kind: &ToolParamKind, v: &ToolValue) -> mlua::Result<
         ToolValue::Float(f) => Value::Number(*f),
         ToolValue::Bool(b) => Value::Boolean(*b),
         ToolValue::Choice(i) => match kind {
-            ToolParamKind::Choice(c) => {
-                Value::String(lua.create_string(c.get(*i).map_or("", String::as_str))?)
-            }
+            ToolParamKind::Choice(c) => Value::String(lua.create_string(c.get(*i).map_or("", String::as_str))?),
             _ => Value::Integer(*i as i64),
         },
         ToolValue::Text(s) => Value::String(lua.create_string(s)?),
@@ -642,8 +541,7 @@ fn value_to_lua(lua: &Lua, kind: &ToolParamKind, v: &ToolValue) -> mlua::Result<
             Value::Table(t)
         }
         ToolValue::Curve(c) => {
-            // { points = {{x, y}, …}, at = function(x) } — `at` is the same
-            // evaluation the built-in tools use.
+            // { points = {{x, y}, …}, at = function(x) } — `at` is the same evaluation the built-in tools use.
             let t = lua.create_table()?;
             let pts = lua.create_table()?;
             for (i, (x, y)) in c.points.iter().enumerate() {
@@ -652,10 +550,7 @@ fn value_to_lua(lua: &Lua, kind: &ToolParamKind, v: &ToolValue) -> mlua::Result<
             }
             t.set("points", pts)?;
             let curve = c.clone();
-            t.set(
-                "at",
-                lua.create_function(move |_, x: f64| Ok(curve.eval(x)))?,
-            )?;
+            t.set("at", lua.create_function(move |_, x: f64| Ok(curve.eval(x)))?)?;
             Value::Table(t)
         }
         ToolValue::Range(lo, hi) => {
@@ -677,14 +572,8 @@ fn value_to_lua(lua: &Lua, kind: &ToolParamKind, v: &ToolValue) -> mlua::Result<
         ToolValue::Filter(f) => {
             // The shape `track:notes{}` takes.
             let t = lua.create_table()?;
-            t.set(
-                "keys",
-                lua.create_sequence_from([i64::from(f.keys.0), i64::from(f.keys.1)])?,
-            )?;
-            t.set(
-                "velocity",
-                lua.create_sequence_from([i64::from(f.velocity.0), i64::from(f.velocity.1)])?,
-            )?;
+            t.set("keys", lua.create_sequence_from([i64::from(f.keys.0), i64::from(f.keys.1)])?)?;
+            t.set("velocity", lua.create_sequence_from([i64::from(f.velocity.0), i64::from(f.velocity.1)])?)?;
             if let Some(c) = f.channel {
                 t.set("channel", i64::from(c))?;
             }
@@ -693,9 +582,8 @@ fn value_to_lua(lua: &Lua, kind: &ToolParamKind, v: &ToolValue) -> mlua::Result<
     })
 }
 
-/// The parameters as a Lua table literal for a run (`ctx.params`): plain
-/// data only (numbers, booleans, quoted texts, nested tables), so a job's
-/// source can carry them safely.
+/// The parameters as a Lua table literal for a run (`ctx.params`): plain data only (numbers, booleans, quoted texts,
+/// nested tables), so a job's source can carry them safely.
 pub fn params_literal(decl: &ToolDecl, values: &[ToolValue]) -> String {
     values_literal(&decl.params, values)
 }
@@ -708,9 +596,7 @@ pub fn values_literal(params: &[ToolParam], values: &[ToolValue]) -> String {
             match c {
                 '"' => o.push_str("\\\""),
                 '\\' => o.push_str("\\\\"),
-                c if (c as u32) < 0x20 || c == '\u{7f}' => {
-                    o.push_str(&format!("\\{:03}", c as u32))
-                }
+                c if (c as u32) < 0x20 || c == '\u{7f}' => o.push_str(&format!("\\{:03}", c as u32)),
                 c => o.push(c),
             }
         }
@@ -718,11 +604,7 @@ pub fn values_literal(params: &[ToolParam], values: &[ToolValue]) -> String {
         o
     }
     fn num(f: f64) -> String {
-        if f.is_finite() {
-            format!("{f:?}")
-        } else {
-            "0".into()
-        }
+        if f.is_finite() { format!("{f:?}") } else { "0".into() }
     }
     let mut out = String::from("{");
     for (p, v) in params.iter().zip(values) {
@@ -737,11 +619,7 @@ pub fn values_literal(params: &[ToolParam], values: &[ToolValue]) -> String {
             ToolValue::Text(s) => q(s),
             ToolValue::Color([r, g, b]) => format!("{{r={r},g={g},b={b}}}"),
             ToolValue::Curve(c) => {
-                let pts: Vec<String> = c
-                    .points
-                    .iter()
-                    .map(|(x, y)| format!("{{{},{}}}", num(*x), num(*y)))
-                    .collect();
+                let pts: Vec<String> = c.points.iter().map(|(x, y)| format!("{{{},{}}}", num(*x), num(*y))).collect();
                 format!("{{{}}}", pts.join(","))
             }
             ToolValue::Range(lo, hi) => format!("{{{lo},{hi}}}"),
@@ -771,9 +649,8 @@ pub(super) fn install(lua: &Lua, p: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, t: Table| {
             require_loading(lua, "A tool")?;
             let (decl, run) = decl_from_lua(&t)?;
-            let mut slot = lua
-                .app_data_mut::<PluginSlot>()
-                .ok_or_else(|| runtime("Only plugins can register tools."))?;
+            let mut slot =
+                lua.app_data_mut::<PluginSlot>().ok_or_else(|| runtime("Only plugins can register tools."))?;
             if slot.decls.tools.iter().any(|d| d.id == decl.id) {
                 return Err(runtime(format!(
                     "The tool \u{201C}{}\u{201D} is already registered by this plugin.",
@@ -791,101 +668,80 @@ pub(super) fn install(lua: &Lua, p: &Table) -> mlua::Result<()> {
     )?;
     p.set(
         "__run_tool",
-        lua.create_function(
-            |lua, (id, raw, info): (String, Table, Table)| -> mlua::Result<Value> {
-                let decl = lua
-                    .app_data_ref::<PluginSlot>()
-                    .and_then(|s| s.decls.tools.iter().find(|d| d.id == id).cloned())
-                    .ok_or_else(|| {
-                        runtime(format!(
-                            "The tool \u{201C}{id}\u{201D} is not registered by this plugin."
-                        ))
-                    })?;
-                let fns: Table = lua.named_registry_value(TOOLS)?;
-                let run: Function = match fns.get::<Value>(id.as_str())? {
-                    Value::Function(f) => f,
-                    _ => {
-                        return Err(runtime(format!(
-                            "The tool \u{201C}{id}\u{201D} has no run function."
-                        )));
-                    }
-                };
-                // The values again through the schema (what the script sees is
-                // always valid), curves as objects.
-                let params = params_to_ctx(lua, &decl.params, &raw)?;
-                let w = current_world(lua).ok_or_else(|| runtime("No project is open."))?;
-                let track = info.get::<Option<u32>>("track")?.map(TrackId);
-                let content = info.get::<Option<u32>>("content")?.map(ContentId);
-                let target = match (content, track) {
-                    (Some(c), Some(t)) => w.content_on_track(c, t),
-                    (Some(c), None) => w.content(c),
-                    (None, Some(t)) => w.track(t),
-                    _ => None,
+        lua.create_function(|lua, (id, raw, info): (String, Table, Table)| -> mlua::Result<Value> {
+            let decl = lua
+                .app_data_ref::<PluginSlot>()
+                .and_then(|s| s.decls.tools.iter().find(|d| d.id == id).cloned())
+                .ok_or_else(|| runtime(format!("The tool \u{201C}{id}\u{201D} is not registered by this plugin.")))?;
+            let fns: Table = lua.named_registry_value(TOOLS)?;
+            let run: Function = match fns.get::<Value>(id.as_str())? {
+                Value::Function(f) => f,
+                _ => {
+                    return Err(runtime(format!("The tool \u{201C}{id}\u{201D} has no run function.")));
                 }
-                .ok_or_else(|| runtime("The track or clip this tool edits no longer exists."))?;
-                let target = lua.create_userdata(LuaHandle(target))?;
-                // The notes it works on: the selection, or (tools that allow it)
-                // every note when nothing is selected.
-                let sel_q = lua.create_table()?;
-                sel_q.set("selected", true)?;
-                let selected: mlua::AnyUserData = target.call_method("notes", sel_q)?;
-                let n_sel: i64 = selected.call_method("count", ())?;
-                let notes = if n_sel > 0 {
-                    selected
-                } else if decl.needs_selection {
-                    return Err(runtime(format!(
-                        "{} works on selected notes: select some first.",
-                        decl.name
-                    )));
-                } else {
-                    target.call_method::<mlua::AnyUserData>("notes", ())?
-                };
-                let ctx = lua.create_table()?;
-                ctx.set("tool", id.as_str())?;
-                ctx.set("params", params)?;
-                ctx.set("track", target)?;
-                // Content handles retain API01 identity. Expose the captured editing
-                // owner explicitly; never infer a linked clip's owner by placement order.
+            };
+            // The values again through the schema (what the script sees is always valid), curves as objects.
+            let params = params_to_ctx(lua, &decl.params, &raw)?;
+            let w = current_world(lua).ok_or_else(|| runtime("No project is open."))?;
+            let track = info.get::<Option<u32>>("track")?.map(TrackId);
+            let content = info.get::<Option<u32>>("content")?.map(ContentId);
+            let target = match (content, track) {
+                (Some(c), Some(t)) => w.content_on_track(c, t),
+                (Some(c), None) => w.content(c),
+                (None, Some(t)) => w.track(t),
+                _ => None,
+            }
+            .ok_or_else(|| runtime("The track or clip this tool edits no longer exists."))?;
+            let target = lua.create_userdata(LuaHandle(target))?;
+            // The notes it works on: the selection, or (tools that allow it) every note when nothing is selected.
+            let sel_q = lua.create_table()?;
+            sel_q.set("selected", true)?;
+            let selected: mlua::AnyUserData = target.call_method("notes", sel_q)?;
+            let n_sel: i64 = selected.call_method("count", ())?;
+            let notes = if n_sel > 0 {
+                selected
+            } else if decl.needs_selection {
+                return Err(runtime(format!("{} works on selected notes: select some first.", decl.name)));
+            } else {
+                target.call_method::<mlua::AnyUserData>("notes", ())?
+            };
+            let ctx = lua.create_table()?;
+            ctx.set("tool", id.as_str())?;
+            ctx.set("params", params)?;
+            ctx.set("track", target)?;
+            // Content handles retain API01 identity. Expose the captured editing
+            // owner explicitly; never infer a linked clip's owner by placement order.
+            ctx.set("owner_track", super::handles::handle_or_nil(lua, track.and_then(|t| w.track(t)))?)?;
+            ctx.set("notes", notes)?;
+            ctx.set("selection", n_sel > 0)?;
+            ctx.set("preview", info.get::<Option<bool>>("preview")?.unwrap_or(false))?;
+            ctx.set("seed", info.get::<Option<i64>>("seed")?.unwrap_or(1))?;
+            let keys = info.get::<Option<u16>>("keys")?.unwrap_or(128);
+            ctx.set("keys", keys)?;
+            if decl.freehand {
                 ctx.set(
-                    "owner_track",
-                    super::handles::handle_or_nil(lua, track.and_then(|t| w.track(t)))?,
+                    "stroke",
+                    super::drawing::for_tool(
+                        lua,
+                        track.ok_or_else(|| runtime("Drawing needs an editing track."))?.0,
+                        content.map(|c| c.0),
+                        keys,
+                    )?,
                 )?;
-                ctx.set("notes", notes)?;
-                ctx.set("selection", n_sel > 0)?;
-                ctx.set(
-                    "preview",
-                    info.get::<Option<bool>>("preview")?.unwrap_or(false),
-                )?;
-                ctx.set("seed", info.get::<Option<i64>>("seed")?.unwrap_or(1))?;
-                let keys = info.get::<Option<u16>>("keys")?.unwrap_or(128);
-                ctx.set("keys", keys)?;
-                if decl.freehand {
-                    ctx.set(
-                        "stroke",
-                        super::drawing::for_tool(
-                            lua,
-                            track
-                                .ok_or_else(|| runtime("Drawing needs an editing track."))?
-                                .0,
-                            content.map(|c| c.0),
-                            keys,
-                        )?,
-                    )?;
-                }
-                // One transaction labelled with the tool's name = one Undo step.
-                let plum: Table = lua.globals().get("plum")?;
-                let open: Function = plum.get("transaction")?;
-                let label = lua.create_table()?;
-                label.set("label", decl.name.as_str())?;
-                let tx: mlua::AnyUserData = open.call(label)?;
-                ctx.set("tx", tx.clone())?;
-                let r = run.call::<Value>(ctx)?;
-                if tx.call_method::<bool>("is_open", ())? {
-                    tx.call_method::<()>("commit", ())?;
-                }
-                Ok(r)
-            },
-        )?,
+            }
+            // One transaction labelled with the tool's name = one Undo step.
+            let plum: Table = lua.globals().get("plum")?;
+            let open: Function = plum.get("transaction")?;
+            let label = lua.create_table()?;
+            label.set("label", decl.name.as_str())?;
+            let tx: mlua::AnyUserData = open.call(label)?;
+            ctx.set("tx", tx.clone())?;
+            let r = run.call::<Value>(ctx)?;
+            if tx.call_method::<bool>("is_open", ())? {
+                tx.call_method::<()>("commit", ())?;
+            }
+            Ok(r)
+        })?,
     )?;
     Ok(())
 }

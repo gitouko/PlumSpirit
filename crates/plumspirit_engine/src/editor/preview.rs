@@ -1,23 +1,18 @@
-//! The mandatory Preview architecture (v0.5): one per-note rule ("kernel") shared
-//! by the live preview, the full preflight and the commit of a batch note
-//! operation.
+//! The mandatory Preview architecture (v0.5): one per-note rule ("kernel") shared by the live preview, the full
+//! preflight and the commit of a batch note operation.
 //!
 //! # Contract for every batch note/event manipulation (present and future)
 //!
-//! A feature that changes many notes at once implements the four steps below
-//! (internal API; not a plugin interface):
+//! A feature that changes many notes at once implements the four steps below (internal API; not a plugin interface):
 //!
-//! 1. **prepare_preview** — build a [`NoteKernel`] from the operation's
-//!    parameters and the committed document (e.g. [`NoteKernel::scale_x`]). Cheap:
-//!    O(1) or O(selection bounds), never a copy of the notes.
-//! 2. **update_preview(parameters)** — build a new kernel; the app gives it a new
-//!    generation id, so a slow summary for old parameters can never replace the
-//!    newer one ([`PreviewGeneration`]). Drawing uses [`visible_preview`], which
+//! 1. **prepare_preview** — build a [`NoteKernel`] from the operation's parameters and the committed document (e.g.
+//!    [`NoteKernel::scale_x`]). Cheap: O(1) or O(selection bounds), never a copy of the notes.
+//! 2. **update_preview(parameters)** — build a new kernel; the app gives it a new generation id, so a slow summary for
+//!    old parameters can never replace the newer one ([`PreviewGeneration`]). Drawing uses [`visible_preview`], which
 //!    visits only notes whose result can reach the viewport, with a budget.
-//! 3. **apply** — the operation's `prepare_*` function evaluates the *same*
-//!    kernel for every selected note, validates the complete result (nothing
-//!    changes if any note cannot be represented) and commits it through the undo
-//!    history as one step.
+//! 3. **apply** — the operation's `prepare_*` function evaluates the *same* kernel for every selected note, validates
+//!    the complete result (nothing changes if any note cannot be represented) and commits it through the undo history
+//!    as one step.
 //! 4. **cancel** — drop the kernel. Previewing never touches the document: no
 //!    dirty flag, no undo entry, no change to saving, export or playback.
 //!
@@ -47,11 +42,9 @@ pub enum NoteKernel {
     SetDuration(u64),
     /// Every note gets this velocity, 1–127 (the Velocity field).
     SetVelocity(u8),
-    /// How the notes play and export with a track's corrections (Track
-    /// Properties). Preview only: Apply stores the properties, never the notes;
-    /// playback and export evaluate the same [`Correction::note`]. `max_dur` is
-    /// the track's longest note (bounds the visible-window search when the
-    /// gate lengthens notes).
+    /// How the notes play and export with a track's corrections (Track Properties). Preview only: Apply stores the
+    /// properties, never the notes; playback and export evaluate the same [`Correction::note`]. `max_dur` is the
+    /// track's longest note (bounds the visible-window search when the gate lengthens notes).
     Correction { c: Correction, max_dur: u64 },
 }
 
@@ -68,115 +61,70 @@ pub enum KernelOutcome {
 impl NoteKernel {
     /// Flip X over the selection's time bounds.
     pub fn flip_x(b: &SelectionBounds) -> NoteKernel {
-        NoteKernel::FlipX {
-            s: b.min_start,
-            e: b.max_end,
-        }
+        NoteKernel::FlipX { s: b.min_start, e: b.max_end }
     }
 
-    /// Scale X around the earliest selected start. Refuses (in O(1)) factors that
-    /// would move the farthest endpoint out of range: scaling is monotonic, so
-    /// every other endpoint then fits too.
+    /// Scale X around the earliest selected start. Refuses (in O(1)) factors that would move the farthest endpoint out
+    /// of range: scaling is monotonic, so every other endpoint then fits too.
     pub fn scale_x(b: &SelectionBounds, factor: &ExactFactor) -> Result<NoteKernel, EditError> {
         let op = "Scale X";
         let pivot = b.min_start;
         let span = b.max_end - pivot;
-        let extreme = factor
-            .scale_round(span)
-            .ok_or(EditError::TickOverflow { operation: op })?;
+        let extreme = factor.scale_round(span).ok_or(EditError::TickOverflow { operation: op })?;
         if factor.is_negative() {
             if extreme > pivot {
-                return Err(EditError::NegativeTick {
-                    operation: op,
-                    earliest: pivot as i128 - extreme as i128,
-                });
+                return Err(EditError::NegativeTick { operation: op, earliest: pivot as i128 - extreme as i128 });
             }
         } else {
-            pivot
-                .checked_add(extreme)
-                .ok_or(EditError::TickOverflow { operation: op })?;
+            pivot.checked_add(extreme).ok_or(EditError::TickOverflow { operation: op })?;
         }
-        Ok(NoteKernel::ScaleX {
-            pivot,
-            factor: factor.clone(),
-        })
+        Ok(NoteKernel::ScaleX { pivot, factor: factor.clone() })
     }
 
-    /// Applies the rule to one note. An error means the whole operation is
-    /// refused (nothing changes).
+    /// Applies the rule to one note. An error means the whole operation is refused (nothing changes).
     #[inline]
     pub fn map(&self, r: &NoteRecord) -> Result<NoteRecord, EditError> {
         match self {
             NoteKernel::FlipX { s, e } => {
-                let overflow = || EditError::TickOverflow {
-                    operation: "Flip X",
-                };
+                let overflow = || EditError::TickOverflow { operation: "Flip X" };
                 let end = r.end_tick().ok_or_else(overflow)?;
-                let start = e
-                    .checked_sub(end)
-                    .and_then(|d| s.checked_add(d))
-                    .ok_or_else(overflow)?;
-                Ok(NoteRecord {
-                    start_tick: start,
-                    ..*r
-                })
+                let start = e.checked_sub(end).and_then(|d| s.checked_add(d)).ok_or_else(overflow)?;
+                Ok(NoteRecord { start_tick: start, ..*r })
             }
             NoteKernel::ScaleX { pivot, factor } => {
                 let op = "Scale X";
-                let end = r
-                    .end_tick()
-                    .ok_or(EditError::TickOverflow { operation: op })?;
-                let ds = r
-                    .start_tick
-                    .checked_sub(*pivot)
-                    .ok_or(EditError::TickOverflow { operation: op })?;
+                let end = r.end_tick().ok_or(EditError::TickOverflow { operation: op })?;
+                let ds = r.start_tick.checked_sub(*pivot).ok_or(EditError::TickOverflow { operation: op })?;
                 let de = end - pivot;
-                let ms = factor
-                    .scale_round(ds)
-                    .ok_or(EditError::TickOverflow { operation: op })?;
-                let me = factor
-                    .scale_round(de)
-                    .ok_or(EditError::TickOverflow { operation: op })?;
+                let ms = factor.scale_round(ds).ok_or(EditError::TickOverflow { operation: op })?;
+                let me = factor.scale_round(de).ok_or(EditError::TickOverflow { operation: op })?;
                 let (start, end) = if factor.is_negative() {
                     (
-                        pivot
-                            .checked_sub(me)
-                            .ok_or_else(|| EditError::NegativeTick {
-                                operation: op,
-                                earliest: *pivot as i128 - me as i128,
-                            })?,
+                        pivot.checked_sub(me).ok_or_else(|| EditError::NegativeTick {
+                            operation: op,
+                            earliest: *pivot as i128 - me as i128,
+                        })?,
                         pivot - ms.min(*pivot),
                     )
                 } else {
                     (
-                        pivot
-                            .checked_add(ms)
-                            .ok_or(EditError::TickOverflow { operation: op })?,
-                        pivot
-                            .checked_add(me)
-                            .ok_or(EditError::TickOverflow { operation: op })?,
+                        pivot.checked_add(ms).ok_or(EditError::TickOverflow { operation: op })?,
+                        pivot.checked_add(me).ok_or(EditError::TickOverflow { operation: op })?,
                     )
                 };
-                Ok(NoteRecord {
-                    start_tick: start,
-                    duration_ticks: end - start,
-                    ..*r
-                })
+                Ok(NoteRecord { start_tick: start, duration_ticks: end - start, ..*r })
             }
             NoteKernel::PitchTable(table) => {
                 // Entries were validated against the key range when the
                 // table was built.
                 let p = table[usize::from(r.attrs.pitch())];
                 Ok(NoteRecord {
-                    attrs: r
-                        .attrs
-                        .with_pitch_wide(p)
-                        .map_err(|_| EditError::PitchOutOfRange {
-                            operation: "This edit",
-                            lowest: i32::from(p),
-                            highest: i32::from(p),
-                            top: crate::model::note::MAX_PITCH_256,
-                        })?,
+                    attrs: r.attrs.with_pitch_wide(p).map_err(|_| EditError::PitchOutOfRange {
+                        operation: "This edit",
+                        lowest: i32::from(p),
+                        highest: i32::from(p),
+                        top: crate::model::note::MAX_PITCH_256,
+                    })?,
                     ..*r
                 })
             }
@@ -186,34 +134,24 @@ impl NoteKernel {
                     return Err(EditError::DurationTooShort);
                 }
                 if r.start_tick.checked_add(*d).is_none() {
-                    return Err(EditError::TickOverflow {
-                        operation: "Change Gate",
-                    });
+                    return Err(EditError::TickOverflow { operation: "Change Gate" });
                 }
-                Ok(NoteRecord {
-                    duration_ticks: *d,
-                    ..*r
-                })
+                Ok(NoteRecord { duration_ticks: *d, ..*r })
             }
-            NoteKernel::SetVelocity(v) => Ok(NoteRecord {
-                attrs: r
-                    .attrs
-                    .with_velocity(*v)
-                    .map_err(|_| EditError::InvalidVelocity(*v))?,
-                ..*r
-            }),
+            NoteKernel::SetVelocity(v) => {
+                Ok(NoteRecord { attrs: r.attrs.with_velocity(*v).map_err(|_| EditError::InvalidVelocity(*v))?, ..*r })
+            }
             NoteKernel::Correction { .. } => match self.outcome(r)? {
                 KernelOutcome::Note(n) => Ok(n),
-                KernelOutcome::Removed => Err(EditError::Invalid(
-                    "A corrected note falls outside the playable keys.".into(),
-                )),
+                KernelOutcome::Removed => {
+                    Err(EditError::Invalid("A corrected note falls outside the playable keys.".into()))
+                }
             },
         }
     }
 
-    /// The preview result of one note: like [`NoteKernel::map`], but a note that
-    /// would stop sounding (a track correction's key range) is
-    /// [`KernelOutcome::Removed`] instead of an error.
+    /// The preview result of one note: like [`NoteKernel::map`], but a note that would stop sounding (a track
+    /// correction's key range) is [`KernelOutcome::Removed`] instead of an error.
     #[inline]
     pub fn outcome(&self, r: &NoteRecord) -> Result<KernelOutcome, EditError> {
         match self {
@@ -229,18 +167,14 @@ impl NoteKernel {
         }
     }
 
-    /// A tick range `[a, b]` such that every selected note whose result
-    /// intersects `[t0, t1]` intersects `[a, b]` (conservative). Used to visit only
-    /// the notes that can appear in the viewport.
+    /// A tick range `[a, b]` such that every selected note whose result intersects `[t0, t1]` intersects `[a, b]`
+    /// (conservative). Used to visit only the notes that can appear in the viewport.
     pub fn source_window(&self, t0: u64, t1: u64) -> (u64, u64) {
         match self {
             NoteKernel::FlipX { s, e } => {
                 let sum = u128::from(*s) + u128::from(*e);
                 let clamp = |v: u128| u64::try_from(v).unwrap_or(u64::MAX);
-                (
-                    clamp(sum.saturating_sub(u128::from(t1))),
-                    clamp(sum.saturating_sub(u128::from(t0))),
-                )
+                (clamp(sum.saturating_sub(u128::from(t1))), clamp(sum.saturating_sub(u128::from(t0))))
             }
             NoteKernel::PitchTable(_) | NoteKernel::SetVelocity(_) => (t0, t1),
             // A note whose new length reaches the view may have ended before it.
@@ -248,22 +182,14 @@ impl NoteKernel {
             NoteKernel::Correction { c, max_dur } => {
                 // Results move by `ticks` (or not at all before `from_tick`) and
                 // may be longer (gate): widen by both.
-                let longer = c
-                    .gate
-                    .apply(*max_dur)
-                    .unwrap_or(u64::MAX)
-                    .saturating_sub(*max_dur);
+                let longer = c.gate.apply(*max_dur).unwrap_or(u64::MAX).saturating_sub(*max_dur);
                 let back = u64::try_from(c.ticks.max(0)).unwrap_or(0);
                 let fwd = c.ticks.min(0).unsigned_abs();
-                (
-                    t0.saturating_sub(back).saturating_sub(longer),
-                    t1.saturating_add(fwd),
-                )
+                (t0.saturating_sub(back).saturating_sub(longer), t1.saturating_add(fwd))
             }
-            NoteKernel::Quantize(spec) => (
-                t0.saturating_sub(spec.grid.saturating_mul(2)),
-                t1.saturating_add(spec.grid.saturating_mul(2)),
-            ),
+            NoteKernel::Quantize(spec) => {
+                (t0.saturating_sub(spec.grid.saturating_mul(2)), t1.saturating_add(spec.grid.saturating_mul(2)))
+            }
             NoteKernel::ScaleX { pivot, factor } => {
                 let f = factor.approx_f64();
                 if f.abs() < 1e-12 {
@@ -277,16 +203,8 @@ impl NoteKernel {
                 let lo = (lo - margin).max(0.0);
                 let hi = hi + margin;
                 (
-                    if lo >= u64::MAX as f64 {
-                        u64::MAX
-                    } else {
-                        lo as u64
-                    },
-                    if hi >= u64::MAX as f64 {
-                        u64::MAX
-                    } else {
-                        hi as u64
-                    },
+                    if lo >= u64::MAX as f64 { u64::MAX } else { lo as u64 },
+                    if hi >= u64::MAX as f64 { u64::MAX } else { hi as u64 },
                 )
             }
         }
@@ -314,9 +232,8 @@ impl PreviewGeneration {
     }
 }
 
-/// Full-selection preflight of a kernel: counts and the first change, or the
-/// reason the operation would be refused. O(selected notes), cancellable (the
-/// flag is checked every 64 Ki notes). Never modifies anything.
+/// Full-selection preflight of a kernel: counts and the first change, or the reason the operation would be refused.
+/// O(selected notes), cancellable (the flag is checked every 64 Ki notes). Never modifies anything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreviewSummary {
     pub notes: usize,
@@ -340,10 +257,7 @@ pub enum PreviewScope {
 }
 
 pub fn summarize<'a>(
-    track: impl Into<super::HostView<'a>>,
-    kernel: &NoteKernel,
-    scope: PreviewScope,
-    cancel: &AtomicBool,
+    track: impl Into<super::HostView<'a>>, kernel: &NoteKernel, scope: PreviewScope, cancel: &AtomicBool,
 ) -> PreviewSummary {
     let track: super::HostView<'a> = track.into();
     let mut s = PreviewSummary::default();
@@ -379,19 +293,13 @@ pub fn summarize<'a>(
     s
 }
 
-/// Visits (original, result) of the selected notes whose result can be visible in
-/// `[t0, t1]`, at most `budget` of them; returns how many were visited and whether
-/// the budget cut the visit short (the view then shows a simplified preview).
-/// A note that would stop sounding is visited with result `None` (where it is
-/// now). Work is bounded by the notes near the viewport, never by the whole track.
+/// Visits (original, result) of the selected notes whose result can be visible in `[t0, t1]`, at most `budget` of them;
+/// returns how many were visited and whether the budget cut the visit short (the view then shows a simplified preview).
+/// A note that would stop sounding is visited with result `None` (where it is now). Work is bounded by the notes near
+/// the viewport, never by the whole track.
 #[allow(clippy::too_many_arguments)]
 pub fn visible_preview<'a, F: FnMut(&NoteRecord, Option<&NoteRecord>)>(
-    track: impl Into<super::HostView<'a>>,
-    kernel: &NoteKernel,
-    scope: PreviewScope,
-    t0: u64,
-    t1: u64,
-    budget: usize,
+    track: impl Into<super::HostView<'a>>, kernel: &NoteKernel, scope: PreviewScope, t0: u64, t1: u64, budget: usize,
     mut visit: F,
 ) -> (usize, bool) {
     let track = track.into();
@@ -408,15 +316,11 @@ pub fn visible_preview<'a, F: FnMut(&NoteRecord, Option<&NoteRecord>)>(
         }
         let r = v.record();
         match kernel.outcome(&r) {
-            Ok(KernelOutcome::Note(q))
-                if q.start_tick <= t1 && q.end_tick().is_some_and(|e| e >= t0) =>
-            {
+            Ok(KernelOutcome::Note(q)) if q.start_tick <= t1 && q.end_tick().is_some_and(|e| e >= t0) => {
                 visit(&r, Some(&q));
                 n += 1;
             }
-            Ok(KernelOutcome::Removed)
-                if r.start_tick <= t1 && r.end_tick().is_some_and(|e| e >= t0) =>
-            {
+            Ok(KernelOutcome::Removed) if r.start_tick <= t1 && r.end_tick().is_some_and(|e| e >= t0) => {
                 visit(&r, None);
                 n += 1;
             }

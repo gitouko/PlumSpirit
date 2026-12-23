@@ -1,21 +1,15 @@
-//! 3D (V09-S43, contract §120 – §123): a true projected-note space — not a
-//! renamed Perspective. Every selected note is a segment in continuous
-//! **X = time** and **Y = pitch space** (the selection's unit box, see
-//! `transform/geom.rs`) and **Z = a synthetic depth** taken from a chosen
-//! source (note index, pitch, time, velocity, gate, subchannel, a graph, a
-//! wave, noise, the radial distance or a custom field formula) plus a depth
-//! field. Its points are rotated in 3D about a pivot (X, then Y, then Z),
-//! seen by a camera turned about the box's centre (yaw, then pitch, then
-//! roll), projected back to the plane — in perspective from the focal depth
-//! in front of the box, or orthographically — and rasterised by the shared
-//! geometry engine (sampled at the middle by default, or split along the
-//! projected path; Duplicate / Fill keep the density of stretched rows). A note's **depth** is its
-//! centre's camera-space z, normalised over the selection (0 nearest … 1
-//! farthest); it drives the depth-based scale (about the note's projected
-//! centre), gate, velocity and subchannel, and the occlusion policy (nearer —
-//! or farther — notes hide what they cover of the others on their key, the
-//! shared `hide` of Perspective's n08). Every value is a pure function of
-//! the notes, the parameters and the seed, so Preview and Apply agree.
+//! 3D (V09-S43, contract §120 – §123): a true projected-note space — not a renamed Perspective. Every selected note is
+//! a segment in continuous **X = time** and **Y = pitch space** (the selection's unit box, see `transform/geom.rs`) and
+//! **Z = a synthetic depth** taken from a chosen source (note index, pitch, time, velocity, gate, subchannel, a graph,
+//! a wave, noise, the radial distance or a custom field formula) plus a depth field. Its points are rotated in 3D about
+//! a pivot (X, then Y, then Z), seen by a camera turned about the box's centre (yaw, then pitch, then roll), projected
+//! back to the plane — in perspective from the focal depth in front of the box, or orthographically — and rasterised by
+//! the shared geometry engine (sampled at the middle by default, or split along the projected path; Duplicate / Fill
+//! keep the density of stretched rows). A note's **depth** is its centre's camera-space z, normalised over the
+//! selection (0 nearest … 1 farthest); it drives the depth-based scale (about the note's projected centre), gate,
+//! velocity and subchannel, and the occlusion policy (nearer — or farther — notes hide what they cover of the others on
+//! their key, the shared `hide` of Perspective's n08). Every value is a pure function of the notes, the parameters and
+//! the seed, so Preview and Apply agree.
 
 use super::super::boundary::{self, PitchPolicy};
 use super::super::geom::{Geom, geom_specs};
@@ -31,47 +25,21 @@ use crate::editor::expr::{Expr, ExprError};
 use std::cell::RefCell;
 use std::f64::consts::TAU;
 
-pub const TOOL3D: ToolDef = ToolDef {
-    id: "tool3d",
-    spec: tool3d_spec,
-    build: tool3d_build,
-};
+pub const TOOL3D: ToolDef = ToolDef { id: "tool3d", spec: tool3d_spec, build: tool3d_build };
 
 /// The depth sources (§123).
 pub const SOURCES: &[&str] = &[
-    "Note index",
-    "Pitch",
-    "Time",
-    "Velocity",
-    "Gate",
-    "Subchannel",
-    "Graph",
-    "Wave",
-    "Noise",
-    "Radial distance",
+    "Note index", "Pitch", "Time", "Velocity", "Gate", "Subchannel", "Graph", "Wave", "Noise", "Radial distance",
     "Custom field",
 ];
 const WAVES: &[&str] = &["Sine", "Triangle", "Square", "Saw"];
 /// The depth field added to the source (§122).
-const FIELDS: &[&str] = &[
-    "None",
-    "Tilt along time",
-    "Tilt along pitch",
-    "Bowl",
-    "Dome",
-    "Saddle",
-    "Ripple",
-];
+const FIELDS: &[&str] = &["None", "Tilt along time", "Tilt along pitch", "Bowl", "Dome", "Saddle", "Ripple"];
 const PROJECTIONS: &[&str] = &["Perspective", "Orthographic"];
-const OCCLUSION: &[&str] = &[
-    "Keep every note",
-    "Nearer notes hide farther ones",
-    "Farther notes hide nearer ones",
-];
+const OCCLUSION: &[&str] = &["Keep every note", "Nearer notes hide farther ones", "Farther notes hide nearer ones"];
 const OCC_KEY: &[&str] = &["Key", "Key and subchannel"];
-/// The custom field's variables: time and pitch place in the box (0 – 1),
-/// the note's index, velocity, gate (length over the longest) and
-/// subchannel place (0 – 1), the radial distance and seeded noise (0 – 1).
+/// The custom field's variables: time and pitch place in the box (0 – 1), the note's index, velocity, gate (length over
+/// the longest) and subchannel place (0 – 1), the radial distance and seeded noise (0 – 1).
 pub const FIELD_VARS: [&str; 8] = ["u", "v", "i", "vel", "gate", "sub", "r", "noise"];
 /// The custom field's default.
 pub const FIELD_DEFAULT: &str = "0.5 + 0.5*sin(2*pi*u)*cos(2*pi*v)";
@@ -87,130 +55,43 @@ const TOOL3D_HELP: &[(&str, &str)] = &[
         "z.source",
         "What gives each note its depth: its place in the selection, its pitch, time, velocity, gate, subchannel, a graph, a wave, noise, its distance from the center, or a formula.",
     ),
-    (
-        "z.scale",
-        "How deep the space is: the depth range as a share of the box (negative turns it around).",
-    ),
-    (
-        "z.offset",
-        "Moves every note forward or back in depth, as a share of the box.",
-    ),
-    (
-        "z.graph",
-        "The depth over the selection's time, used when the depth comes from Graph.",
-    ),
-    (
-        "z.wave",
-        "The wave's shape, used when the depth comes from Wave.",
-    ),
-    (
-        "z.cycles",
-        "How many waves fit across the box, used with Wave.",
-    ),
+    ("z.scale", "How deep the space is: the depth range as a share of the box (negative turns it around)."),
+    ("z.offset", "Moves every note forward or back in depth, as a share of the box."),
+    ("z.graph", "The depth over the selection's time, used when the depth comes from Graph."),
+    ("z.wave", "The wave's shape, used when the depth comes from Wave."),
+    ("z.cycles", "How many waves fit across the box, used with Wave."),
     ("z.phase", "Shifts the wave, in degrees, used with Wave."),
-    (
-        "z.noise",
-        "How many noise cells fit across the box, used with Noise (more cells = busier depth).",
-    ),
-    (
-        "field",
-        "A shape added to the depth: none, a tilt along time or pitch, a bowl, a dome, a saddle or ripples.",
-    ),
-    (
-        "field.amount",
-        "How strongly the depth shape is added (negative turns it inside out).",
-    ),
-    (
-        "rot.x",
-        "Turns the notes around the time axis, tipping pitch into depth, in degrees.",
-    ),
-    (
-        "rot.y",
-        "Turns the notes around the pitch axis, swinging time into depth, in degrees.",
-    ),
-    (
-        "rot.z",
-        "Turns the notes around the depth axis, like a flat rotation, in degrees.",
-    ),
-    (
-        "pivot.x",
-        "The point the notes turn around: its place in time, as a share of the box.",
-    ),
-    (
-        "pivot.y",
-        "The point the notes turn around: its place in pitch, as a share of the box.",
-    ),
-    (
-        "pivot.z",
-        "The point the notes turn around: its depth, as a share of the box.",
-    ),
-    (
-        "cam.yaw",
-        "Turns the camera left or right around the box's center, in degrees.",
-    ),
-    (
-        "cam.pitch",
-        "Tips the camera up or down around the box's center, in degrees.",
-    ),
+    ("z.noise", "How many noise cells fit across the box, used with Noise (more cells = busier depth)."),
+    ("field", "A shape added to the depth: none, a tilt along time or pitch, a bowl, a dome, a saddle or ripples."),
+    ("field.amount", "How strongly the depth shape is added (negative turns it inside out)."),
+    ("rot.x", "Turns the notes around the time axis, tipping pitch into depth, in degrees."),
+    ("rot.y", "Turns the notes around the pitch axis, swinging time into depth, in degrees."),
+    ("rot.z", "Turns the notes around the depth axis, like a flat rotation, in degrees."),
+    ("pivot.x", "The point the notes turn around: its place in time, as a share of the box."),
+    ("pivot.y", "The point the notes turn around: its place in pitch, as a share of the box."),
+    ("pivot.z", "The point the notes turn around: its depth, as a share of the box."),
+    ("cam.yaw", "Turns the camera left or right around the box's center, in degrees."),
+    ("cam.pitch", "Tips the camera up or down around the box's center, in degrees."),
     ("cam.roll", "Tilts the camera sideways, in degrees."),
-    (
-        "proj",
-        "Perspective makes far notes smaller; Orthographic keeps every size and only flattens the depth.",
-    ),
-    (
-        "focal",
-        "How far the camera is in front of the box, as a share of the box; nearer exaggerates the perspective.",
-    ),
+    ("proj", "Perspective makes far notes smaller; Orthographic keeps every size and only flattens the depth."),
+    ("focal", "How far the camera is in front of the box, as a share of the box; nearer exaggerates the perspective."),
     ("d.scale", "Makes near notes bigger and far notes smaller."),
-    (
-        "d.scale.near",
-        "The size of the nearest notes, as a share of their own.",
-    ),
-    (
-        "d.scale.far",
-        "The size of the farthest notes, as a share of their own.",
-    ),
+    ("d.scale.near", "The size of the nearest notes, as a share of their own."),
+    ("d.scale.far", "The size of the farthest notes, as a share of their own."),
     ("d.gate", "Changes the note lengths by depth."),
-    (
-        "d.gate.near",
-        "The gate (share of each note's length) of the nearest notes.",
-    ),
-    (
-        "d.gate.far",
-        "The gate (share of each note's length) of the farthest notes.",
-    ),
-    (
-        "d.vel",
-        "Changes the velocity by depth, so far notes can sound softer.",
-    ),
-    (
-        "d.vel.near",
-        "The velocity of the nearest notes, as a share of their own.",
-    ),
-    (
-        "d.vel.far",
-        "The velocity of the farthest notes, as a share of their own.",
-    ),
-    (
-        "d.sub",
-        "Colors the notes in bands by depth, each band on another subchannel.",
-    ),
-    (
-        "d.sub.bands",
-        "How many depth bands the notes are divided into.",
-    ),
-    (
-        "d.sub.step",
-        "How many subchannel positions each band moves from the previous one.",
-    ),
+    ("d.gate.near", "The gate (share of each note's length) of the nearest notes."),
+    ("d.gate.far", "The gate (share of each note's length) of the farthest notes."),
+    ("d.vel", "Changes the velocity by depth, so far notes can sound softer."),
+    ("d.vel.near", "The velocity of the nearest notes, as a share of their own."),
+    ("d.vel.far", "The velocity of the farthest notes, as a share of their own."),
+    ("d.sub", "Colors the notes in bands by depth, each band on another subchannel."),
+    ("d.sub.bands", "How many depth bands the notes are divided into."),
+    ("d.sub.step", "How many subchannel positions each band moves from the previous one."),
     (
         "occl",
         "Whether notes hide each other where they cover the same key: none hide, nearer ones hide farther ones, or the other way around.",
     ),
-    (
-        "occl.key",
-        "What counts as the same key for hiding: only the pitch, or the pitch and the subchannel.",
-    ),
+    ("occl.key", "What counts as the same key for hiding: only the pitch, or the pitch and the subchannel."),
 ];
 
 fn tool3d_spec() -> ToolSpec {
@@ -255,9 +136,8 @@ fn tool3d_spec() -> ToolSpec {
         choice("occl", "Occlusion", OCCLUSION, 0),
         choice("occl.key", "Same key means", OCC_KEY, 0),
     ];
-    // The shared geometry controls; rasterisation samples the middle by
-    // default (one note per note: millions of notes stay millions — "Split
-    // along the path" makes each note follow its projected line).
+    // The shared geometry controls; rasterisation samples the middle by default (one note per note: millions of notes
+    // stay millions — "Split along the path" makes each note follow its projected line).
     p.extend(geom_specs());
     p.extend(boundary::specs(PitchPolicy::Discard));
     with_help(&mut p, TOOL3D_HELP);
@@ -277,8 +157,7 @@ fn tool3d_spec() -> ToolSpec {
 /// A point in the projected-note space (unit box x, y; depth z).
 type V3 = [f64; 3];
 
-/// The rotation by `a` radians in the plane of axes `i`, `j` (from `i`
-/// toward `j`).
+/// The rotation by `a` radians in the plane of axes `i`, `j` (from `i` toward `j`).
 #[inline]
 fn turn(p: V3, i: usize, j: usize, a: f64) -> V3 {
     if a == 0.0 {
@@ -345,28 +224,15 @@ struct NoteIn {
 
 /// A sentence for the custom field's error `e`.
 fn say(e: &ExprError) -> String {
-    let at =
-        e.at.map(|a| format!(" (at character {})", a + 1))
-            .unwrap_or_default();
-    format!(
-        "The custom depth field cannot be used: {}{at}.",
-        e.message.trim_end_matches('.')
-    )
+    let at = e.at.map(|a| format!(" (at character {})", a + 1)).unwrap_or_default();
+    format!("The custom depth field cannot be used: {}{at}.", e.message.trim_end_matches('.'))
 }
 
 impl Space {
     /// The depth source's raw value (about 0 – 1) at unit point (u, v).
     fn source(&self, u: f64, v: f64, n: &NoteIn) -> Result<f64, TransformError> {
         let r = (u - 0.5).hypot(v - 0.5) / 0.5f64.hypot(0.5);
-        let noise = || {
-            0.5 + 0.5
-                * noise2(
-                    self.seed,
-                    salt_of("tool3d.noise"),
-                    u * self.noise,
-                    v * self.noise,
-                )
-        };
+        let noise = || 0.5 + 0.5 * noise2(self.seed, salt_of("tool3d.noise"), u * self.noise, v * self.noise);
         Ok(match self.source {
             0 => n.index,
             1 => v,
@@ -430,8 +296,7 @@ impl Space {
         p = turn(p, 1, 2, w.rot[0]);
         p = turn(p, 2, 0, w.rot[1]);
         p = turn(p, 0, 1, w.rot[2]);
-        // The camera turns about the box's centre: yaw (about pitch), pitch
-        // (about time), roll (about the view axis).
+        // The camera turns about the box's centre: yaw (about pitch), pitch (about time), roll (about the view axis).
         let mut q = [p[0] + pv[0] - 0.5, p[1] + pv[1] - 0.5, p[2] + pv[2]];
         q = turn(q, 2, 0, w.cam[0]);
         q = turn(q, 1, 2, w.cam[1]);
@@ -442,11 +307,7 @@ impl Space {
     /// Camera point `q` projected back to the unit plane.
     #[inline]
     fn project(&self, q: V3, w: &Vals) -> (f64, f64) {
-        let k = if self.perspective {
-            w.focal / (w.focal + q[2]).max(NEAR_CLIP * w.focal)
-        } else {
-            1.0
-        };
+        let k = if self.perspective { w.focal / (w.focal + q[2]).max(NEAR_CLIP * w.focal) } else { 1.0 };
         (0.5 + q[0] * k, 0.5 + q[1] * k)
     }
 
@@ -462,30 +323,14 @@ impl Space {
             .zip(&places)
             .map(|(n, &pl)| {
                 let deg = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v.to_degrees(), n, pl).to_radians()
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v.to_degrees(), n, pl).to_radians() } else { v }
                 };
                 let pct = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v * 100.0, n, pl) / 100.0
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v * 100.0, n, pl) / 100.0 } else { v }
                 };
                 Vals {
-                    rot: [
-                        deg("rot.x", b.rot[0]),
-                        deg("rot.y", b.rot[1]),
-                        deg("rot.z", b.rot[2]),
-                    ],
-                    cam: [
-                        deg("cam.yaw", b.cam[0]),
-                        deg("cam.pitch", b.cam[1]),
-                        deg("cam.roll", b.cam[2]),
-                    ],
+                    rot: [deg("rot.x", b.rot[0]), deg("rot.y", b.rot[1]), deg("rot.z", b.rot[2])],
+                    cam: [deg("cam.yaw", b.cam[0]), deg("cam.pitch", b.cam[1]), deg("cam.roll", b.cam[2])],
                     focal: pct("focal", b.focal).max(0.2),
                     zscale: pct("z.scale", b.zscale),
                     zoff: pct("z.offset", b.zoff),
@@ -511,46 +356,24 @@ impl Space {
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let subs = self
-                    .tracks
-                    .get(usize::from(t.track))
-                    .map_or(1, |tr| tr.subs.len().max(1));
+                let subs = self.tracks.get(usize::from(t.track)).map_or(1, |tr| tr.subs.len().max(1));
                 NoteIn {
-                    index: if n > 1 {
-                        i as f64 / (n - 1) as f64
-                    } else {
-                        0.5
-                    },
+                    index: if n > 1 { i as f64 / (n - 1) as f64 } else { 0.5 },
                     vel: f64::from(t.vel) / 127.0,
                     gate: t.dur as f64 / longest,
-                    sub: if subs > 1 {
-                        sub_pos(&self.tracks, t) as f64 / (subs - 1) as f64
-                    } else {
-                        0.0
-                    },
+                    sub: if subs > 1 { sub_pos(&self.tracks, t) as f64 / (subs - 1) as f64 } else { 0.0 },
                 }
             })
             .collect();
         // Each note's centre in camera space; depth = its z over the range.
         let mut mid: Vec<V3> = Vec::with_capacity(n);
         for (i, t) in src.notes.iter().enumerate() {
-            let (u, v) = self.g.bbox.to_unit(
-                (t.start as f64 + t.end() as f64) / 2.0,
-                f64::from(t.pitch) + 0.5,
-            );
+            let (u, v) = self.g.bbox.to_unit((t.start as f64 + t.end() as f64) / 2.0, f64::from(t.pitch) + 0.5);
             mid.push(self.camera(u, v, &ins[i], &w_of(i))?);
         }
-        let (lo, hi) = mid
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| {
-                (a.min(q[2]), b.max(q[2]))
-            });
+        let (lo, hi) = mid.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[2]), b.max(q[2])));
         let depth = |q: &V3| {
-            if hi > lo {
-                ((q[2] - lo) / (hi - lo)).clamp(0.0, 1.0)
-            } else {
-                0.5
-            }
+            if hi > lo { ((q[2] - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.5 }
         };
         let base = out.notes.len();
         let mut info: Vec<(f32, bool)> = Vec::new();
@@ -568,9 +391,7 @@ impl Space {
                 (e.sub, e.ch) = (s.sub, s.ch);
             }
             let centre = self.project(mid[i], &w);
-            let k = self
-                .scale
-                .map_or(1.0, |near| lerp(near, w.scale_far).clamp(0.0, MAX_SCALE));
+            let k = self.scale.map_or(1.0, |near| lerp(near, w.scale_far).clamp(0.0, MAX_SCALE));
             // A point of the note: its camera point projected, scaled about
             // the projected centre (the custom field's first evaluation
             // error is kept and refuses the run).
@@ -617,10 +438,7 @@ fn tool3d_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformEr
     let g = Geom::from_params(p, b.stats);
     let source = p.choice("z.source").min(SOURCES.len() - 1);
     let custom = if source == 10 {
-        Some(
-            Expr::parse_vars(&p.text("z.field"), &FIELD_VARS)
-                .map_err(|e| TransformError::Invalid(say(&e)))?,
-        )
+        Some(Expr::parse_vars(&p.text("z.field"), &FIELD_VARS).map_err(|e| TransformError::Invalid(say(&e)))?)
     } else {
         None
     };
@@ -632,11 +450,7 @@ fn tool3d_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformEr
         ctx: b.ctx.clone(),
         source,
         graph: p.curve("z.graph"),
-        wave: (
-            p.choice("z.wave").min(3),
-            p.float("z.cycles").clamp(0.0, 64.0),
-            p.float("z.phase") / 360.0,
-        ),
+        wave: (p.choice("z.wave").min(3), p.float("z.cycles").clamp(0.0, 64.0), p.float("z.phase") / 360.0),
         noise: p.float("z.noise").clamp(0.1, 64.0),
         seed: p.seed("seed"),
         custom,
@@ -654,19 +468,10 @@ fn tool3d_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformEr
             gate_far: pct("d.gate.far").clamp(0.01, 1.0),
             scale_far: pct("d.scale.far").clamp(0.0, MAX_SCALE),
         },
-        scale: p
-            .flag("d.scale")
-            .then(|| pct("d.scale.near").clamp(0.0, MAX_SCALE)),
-        gate: p
-            .flag("d.gate")
-            .then(|| pct("d.gate.near").clamp(0.01, 1.0)),
+        scale: p.flag("d.scale").then(|| pct("d.scale.near").clamp(0.0, MAX_SCALE)),
+        gate: p.flag("d.gate").then(|| pct("d.gate.near").clamp(0.01, 1.0)),
         vel: p.flag("d.vel").then(|| pct("d.vel.near").max(0.0)),
-        sub: p.flag("d.sub").then(|| {
-            (
-                p.int("d.sub.bands").clamp(2, 64) as u32,
-                p.int("d.sub.step").clamp(-64, 64),
-            )
-        }),
+        sub: p.flag("d.sub").then(|| (p.int("d.sub.bands").clamp(2, 64) as u32, p.int("d.sub.step").clamp(-64, 64))),
         occl: match p.choice("occl") {
             1 => Some((false, p.choice("occl.key") == 1)),
             2 => Some((true, p.choice("occl.key") == 1)),
@@ -676,11 +481,7 @@ fn tool3d_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformEr
     let per = k.g.per_note();
     boxed(Contextual {
         f: move |src: &Source, out: &mut Output| k.run(src, out),
-        growth: if per > 1 {
-            Growth::Expand(per)
-        } else {
-            Growth::Map
-        },
+        growth: if per > 1 { Growth::Expand(per) } else { Growth::Map },
         estimate: None,
     })
 }

@@ -1,28 +1,17 @@
-//! B1-S37 (B1-0112, B1-0113, contract §017): per-point smoothness and
-//! Overshoot through real tools — the tool's own graph changes its result,
-//! Preview = Apply (the same kernel twice), out-of-range results stay within
-//! the tool's / MIDI's limits, graphs that do not allow overshoot read the
-//! curve pinned into 0 – 1, presets round trip and v0.9 presets are
-//! unchanged.
+//! B1-S37 (B1-0112, B1-0113, contract §017): per-point smoothness and Overshoot through real tools — the tool's own
+//! graph changes its result, Preview = Apply (the same kernel twice), out-of-range results stay within the tool's /
+//! MIDI's limits, graphs that do not allow overshoot read the curve pinned into 0 – 1, presets round trip and v0.9
+//! presets are unchanged.
 
 use plumspirit_engine::model::TrackId;
 use plumspirit_engine::transform::param::{Curve, ParamValue};
 use plumspirit_engine::transform::preset::{Preset, parse, to_text};
 use plumspirit_engine::transform::registry::BuildCtx;
 use plumspirit_engine::transform::source::SourceTrack;
-use plumspirit_engine::transform::{
-    Ctx, Limits, ParamSet, Source, TNote, TransformRun, run_kernel, tool,
-};
+use plumspirit_engine::transform::{Ctx, Limits, ParamSet, Source, TNote, TransformRun, run_kernel, tool};
 
 fn tn(start: u64, dur: u64, pitch: u8, vel: u8) -> TNote {
-    TNote {
-        start,
-        dur,
-        pitch,
-        vel,
-        rel: 64,
-        ..Default::default()
-    }
+    TNote { start, dur, pitch, vel, rel: 64, ..Default::default() }
 }
 
 /// Runs tool `id` with `set` on `notes` (one track, subchannels 0 – 3).
@@ -44,14 +33,10 @@ fn run(id: &str, notes: Vec<TNote>, set: &[(&str, ParamValue)]) -> TransformRun 
         ps.set(k, v.clone());
     }
     let ctx = Ctx::simple(960);
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = t.kernel(&ps, &b).unwrap();
     let est = k.estimate_source(&src);
-    let r = run_kernel(k.as_ref(), &src, t.boundary(&ps), &Limits::default(), None).unwrap();
+    let r = run_kernel(k.as_ref(), &src, t.boundary(&ps), &Limits::preview(Some(1 << 30)), None).unwrap();
     assert!(r.notes.len() as u64 <= est.notes);
     r
 }
@@ -101,13 +86,10 @@ fn overshoot_reaches_past_the_nominal_range_within_midi_limits() {
 
 #[test]
 fn a_graph_that_does_not_allow_overshoot_reads_it_pinned() {
-    // Note Properties' Mapping (n01) allows it; Quantize's start strength
-    // (a3.start, a share of the move) does not: an overshooting graph gives
-    // exactly the pinned graph's result there.
+    // Note Properties' Mapping (n01) allows it; Quantize's start strength (a3.start, a share of the move) does not: an
+    // overshooting graph gives exactly the pinned graph's result there.
     let over = Curve::new(vec![(0.0, -1.0), (0.5, 2.5), (1.0, 0.4)]).with_overshoot(2.0);
-    let notes: Vec<TNote> = (0..12)
-        .map(|i| tn(i * 470 + 37, 200, 60 + i as u8, 90))
-        .collect();
+    let notes: Vec<TNote> = (0..12).map(|i| tn(i * 470 + 37, 200, 60 + i as u8, 90)).collect();
     let set = |c: Curve| vec![on("a3"), ("a3.start", ParamValue::Curve(c))];
     let a = run("quantize", notes.clone(), &set(over.clone()));
     let b = run("quantize", notes, &set(over.without_overshoot()));
@@ -135,10 +117,7 @@ fn per_point_smoothness_shapes_a_tools_result() {
     }
     // Mixed points at 0 / 50 / 100 % global smoothness stay deterministic.
     for s in [0.0, 0.5, 1.0] {
-        let m = Curve::new(pts.clone())
-            .with_smoothness(s)
-            .with_local(2, Some(1.0))
-            .with_local(1, Some(0.0));
+        let m = Curve::new(pts.clone()).with_smoothness(s).with_local(2, Some(1.0)).with_local(1, Some(0.0));
         let x = run("note_props", row(), &gradient(m.clone()));
         let y = run("note_props", row(), &gradient(m));
         assert_eq!(x.notes, y.notes);
@@ -147,8 +126,7 @@ fn per_point_smoothness_shapes_a_tools_result() {
 
 #[test]
 fn repeat_gates_can_overshoot_the_slot() {
-    // Note Repeat's gate graph (a4) at 1.5 lengthens each repeat past its
-    // slot; without overshoot it stops at the slot.
+    // Note Repeat's gate graph (a4) at 1.5 lengthens each repeat past its slot; without overshoot it stops at the slot.
     let notes = vec![tn(0, 1920, 60, 100)];
     let set = |c: Curve| vec![on("a4"), ("a4.curve", ParamValue::Curve(c))];
     let flat = run("repeat", notes.clone(), &set(Curve::flat(1.0)));
@@ -170,32 +148,21 @@ fn presets_round_trip_and_v09_presets_are_unchanged() {
         .with_local(1, Some(0.0))
         .sanitized();
     values.set("a3.curve", ParamValue::Curve(c.clone()));
-    let p = Preset {
-        tool: "note_props".into(),
-        name: "Overshoot".into(),
-        values,
-    };
+    let p = Preset { tool: "note_props".into(), name: "Overshoot".into(), values };
     let text = to_text(&p);
-    assert!(
-        text.contains(
-            "p.a3.curve=0.5^0.5;0.100000,-0.250000;0.500000,1.200000,0;0.900000,0.500000"
-        ),
-        "{text}"
-    );
+    assert!(text.contains("p.a3.curve=0.5^0.5;0.100000,-0.250000;0.500000,1.200000,0;0.900000,0.500000"), "{text}");
     let (back, skipped) = parse(&text, "note_props", &specs).unwrap();
     assert!(skipped.is_empty());
     assert_eq!(back.values.get_raw("a3.curve"), Some(&ParamValue::Curve(c)));
     // A v0.9 preset line reads as before (no overshoot, no local values).
-    let v09 = "PlumSpirit Preset 1\ntool=note_props\nname=Old\np.a3.curve=0.5@extend;0.000000,0.100000;1.000000,0.900000\n";
+    let v09 =
+        "PlumSpirit Preset 1\ntool=note_props\nname=Old\np.a3.curve=0.5@extend;0.000000,0.100000;1.000000,0.900000\n";
     let (old, _) = parse(v09, "note_props", &specs).unwrap();
     match old.values.get_raw("a3.curve") {
         Some(ParamValue::Curve(c)) => {
             assert_eq!(c.overshoot, 0.0);
             assert!(c.local.is_empty());
-            assert_eq!(
-                c.to_text(),
-                "0.5@extend;0.000000,0.100000;1.000000,0.900000"
-            );
+            assert_eq!(c.to_text(), "0.5@extend;0.000000,0.100000;1.000000,0.900000");
         }
         other => panic!("{other:?}"),
     }
@@ -214,10 +181,7 @@ fn every_overshoot_graph_is_a_curve() {
         for p in &d.params {
             if p.spec.overshoot {
                 assert!(
-                    matches!(
-                        p.spec.kind,
-                        plumspirit_engine::transform::param::ParamKind::Curve
-                    ),
+                    matches!(p.spec.kind, plumspirit_engine::transform::param::ParamKind::Curve),
                     "{} {}",
                     d.id,
                     p.spec.key

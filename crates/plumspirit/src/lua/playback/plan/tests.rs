@@ -3,29 +3,13 @@ use crate::lua::{Host, Limits, Plain};
 use std::time::Duration;
 
 fn host() -> Host {
-    Host::new(
-        Limits {
-            time: Duration::from_secs(10),
-            ..Limits::default()
-        },
-        vec![],
-    )
-    .unwrap()
+    Host::new(Limits { time: Duration::from_secs(10), ..Limits::default() }, vec![]).unwrap()
 }
 #[test]
 fn published_offline_plan_example_executes_verbatim() {
     let docs = include_str!("../../../../../../docs/LUA_API.md");
-    let section = docs
-        .split("## Bounded MIDI event plans (API 0.2)")
-        .nth(1)
-        .unwrap();
-    let example = section
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let section = docs.split("## Bounded MIDI event plans (API 0.2)").nth(1).unwrap();
+    let example = section.split("```lua\n").nth(1).unwrap().split("```").next().unwrap();
     host().run("published-plan.lua", example).unwrap();
 }
 #[test]
@@ -161,23 +145,14 @@ fn native_preflight_eager_scope_cleanup_retained_metadata_and_failed_jobs() {
     )
     .unwrap();
     assert_eq!(budget.used(), 0);
-    assert!(
-        host.run(
-            "failed.lua",
-            "failed=plum.playback.plan_writer{max_events=1024};error('fail')"
-        )
-        .is_err()
-    );
+    assert!(host.run("failed.lua", "failed=plum.playback.plan_writer{max_events=1024};error('fail')").is_err());
     assert_eq!(budget.used(), METADATA_BYTES);
-    host.run("clean.lua", "failed=nil;collectgarbage('collect')")
-        .unwrap();
+    host.run("clean.lua", "failed=nil;collectgarbage('collect')").unwrap();
     assert_eq!(budget.used(), 0);
     let tiny = NativeBudget::isolated(METADATA_BYTES + 15);
     host.lua.set_app_data(tiny.clone());
     assert_eq!(
-        host.run("denied.lua", "plum.playback.plan_writer{max_events=1}")
-            .unwrap_err()
-            .category,
+        host.run("denied.lua", "plum.playback.plan_writer{max_events=1}").unwrap_err().category,
         Category::Budget
     );
     assert_eq!(tiny.used(), 0);
@@ -223,27 +198,13 @@ fn native_scratch_denial_is_atomic_and_cancellation_is_checked_before_access() {
         Category::Canceled
     );
     let writer: mlua::AnyUserData = host.lua.globals().get("held").unwrap();
-    assert!(
-        writer
-            .borrow::<Writer>()
-            .unwrap()
-            .0
-            .stored
-            .borrow()
-            .is_none()
-    );
+    assert!(writer.borrow::<Writer>().unwrap().0.stored.borrow().is_none());
 }
 #[test]
 fn quarter_million_events_stay_native_under_small_lua_heap_and_batch_independent_pages() {
-    let host = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            time: Duration::from_secs(15),
-            ..Limits::default()
-        },
-        vec![],
-    )
-    .unwrap();
+    let host =
+        Host::new(Limits { memory: 8 * 1024 * 1024, time: Duration::from_secs(15), ..Limits::default() }, vec![])
+            .unwrap();
     host.run(
         "large.lua",
         r#"

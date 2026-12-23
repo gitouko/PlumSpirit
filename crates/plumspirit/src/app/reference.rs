@@ -1,16 +1,12 @@
-//! Plugins → Audio Reference (v0.8, contract §054–§061; behaviour studied
-//! from dominohook's Reference Audio by Khang — no licence, so this is an
-//! original implementation). A recording plays with the project, in sync
-//! through the Conductor's tempo map (see `audio/reference.rs`); its file,
-//! offset, volume and mute are project settings (saved in `.lup`, outside
-//! Undo) and never reach a MIDI file.
+//! Plugins → Audio Reference (v0.8, contract §054–§061; behaviour studied from dominohook's Reference Audio by Khang —
+//! no licence, so this is an original implementation). A recording plays with the project, in sync through the
+//! Conductor's tempo map (see `audio/reference.rs`); its file, offset, volume and mute are project settings (saved in
+//! `.lup`, outside Undo) and never reach a MIDI file.
 
 use super::{PlumSpiritApp, StatusKind};
 use crate::audio::reference::{self, RefAudio};
 use egui::{Color32, RichText, Sense, Stroke};
-use plumspirit_engine::model::project::{
-    MAX_REFERENCE_OFFSET_US, MAX_REFERENCE_VOLUME_PCT, ReferenceAudio,
-};
+use plumspirit_engine::model::project::{MAX_REFERENCE_OFFSET_US, MAX_REFERENCE_VOLUME_PCT, ReferenceAudio};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +37,8 @@ pub struct ReferenceWin {
     pub pending: Option<PathBuf>,
     /// The reference time to put at the edit cursor (Align).
     align_at: f64,
+    /// V11-PLUG-01: the project file the "reference kept, not played" note was last shown for.
+    retired_note: Option<String>,
 }
 
 impl ReferenceWin {
@@ -61,15 +59,10 @@ pub fn clock(seconds: f64) -> String {
     let m = ((s - h * 3600.0) / 60.0).floor();
     let r = s - h * 3600.0 - m * 60.0;
     let sign = if neg { "−" } else { "" };
-    if h > 0.0 {
-        format!("{sign}{h}:{m:02}:{r:04.1}")
-    } else {
-        format!("{sign}{m}:{r:04.1}")
-    }
+    if h > 0.0 { format!("{sign}{h}:{m:02}:{r:04.1}") } else { format!("{sign}{m}:{r:04.1}") }
 }
 
-/// Where a reference file can be: as saved, else next to the project
-/// (a moved project folder).
+/// Where a reference file can be: as saved, else next to the project (a moved project folder).
 pub fn resolve(saved: &str, project_file: Option<&Path>) -> Option<PathBuf> {
     let p = PathBuf::from(saved);
     if p.is_file() {
@@ -81,11 +74,9 @@ pub fn resolve(saved: &str, project_file: Option<&Path>) -> Option<PathBuf> {
 }
 
 pub fn is_audio_file(p: &Path) -> bool {
-    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        reference::AUDIO_EXTENSIONS
-            .iter()
-            .any(|x| e.eq_ignore_ascii_case(x))
-    })
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| reference::AUDIO_EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 impl PlumSpiritApp {
@@ -96,15 +87,29 @@ impl PlumSpiritApp {
     /// Every frame (window open or not): loads what the project names,
     /// keeps the transport's reference in step with the settings.
     pub(super) fn reference_frame(&mut self, ctx: &egui::Context) {
+        // v1.1 (V11-PLUG-01): the Audio Reference front end is retired. A project's reference stays in the file
+        // untouched but is not loaded or played; the owner is told once per project.
+        if plumspirit_engine::plugins::is_retired(plumspirit_engine::plugins::PluginId::AudioReference) {
+            let named = self.doc().and_then(|d| d.project().reference.as_ref().map(|r| r.path.clone()));
+            let key = self.open.as_ref().map(|o| format!("{:?}", o.source));
+            if named.is_some() && self.reference_win.retired_note != key {
+                self.reference_win.retired_note = key;
+                self.set_status(
+                    "This project names an Audio Reference recording. PlumSpirit v1.1 retired the Audio Reference player: the setting is kept in the project but the recording is not played.",
+                    StatusKind::Info,
+                );
+            }
+            self.reference_win.pending = None;
+            self.reference_win.open = false;
+            self.transport.set_reference(None, 0.0, 0.0);
+            return;
+        }
         // a chosen file becomes the project's reference
         if let Some(path) = self.reference_win.pending.take() {
             let text = path.to_string_lossy().into_owned();
             match self.doc_mut() {
                 Some(d) => {
-                    let r = d
-                        .project_mut()
-                        .reference
-                        .get_or_insert_with(|| ReferenceAudio::new(String::new()));
+                    let r = d.project_mut().reference.get_or_insert_with(|| ReferenceAudio::new(String::new()));
                     if r.path != text {
                         r.path = text;
                         r.offset_us = 0;
@@ -141,8 +146,7 @@ impl PlumSpiritApp {
                                 a.memory_bytes() >> 20,
                                 took.as_secs_f64() * 1000.0
                             );
-                            let file = resolve(&key, project_file.as_deref())
-                                .unwrap_or_else(|| key.clone().into());
+                            let file = resolve(&key, project_file.as_deref()).unwrap_or_else(|| key.clone().into());
                             w.loaded = Some((key, Arc::new(a), file));
                         }
                         Err(e) => w.problem = Some((key, e, false)),
@@ -154,11 +158,7 @@ impl PlumSpiritApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     let key = l.key.clone();
                     w.loading = None;
-                    w.problem = Some((
-                        key,
-                        "Reading the recording stopped unexpectedly.".into(),
-                        false,
-                    ));
+                    w.problem = Some((key, "Reading the recording stopped unexpectedly.".into(), false));
                 }
             }
         }
@@ -185,32 +185,20 @@ impl PlumSpiritApp {
                             w.problem = Some((key, "The file was not found.".into(), true));
                         }
                         Some(file) => {
-                            let budget = reference::memory_budget(
-                                crate::platform::total_memory_bytes().unwrap_or(2 << 30),
-                            );
+                            let budget =
+                                reference::memory_budget(crate::platform::total_memory_bytes().unwrap_or(2 << 30));
                             let cancel = Arc::new(AtomicBool::new(false));
                             let c2 = cancel.clone();
                             let (tx, rx) = channel();
                             let c = ctx.clone();
-                            let spawned = std::thread::Builder::new()
-                                .name("plumspirit-reference".into())
-                                .spawn(move || {
+                            let spawned =
+                                std::thread::Builder::new().name("plumspirit-reference".into()).spawn(move || {
                                     let _ = tx.send(reference::decode_file(&file, budget, &c2));
                                     c.request_repaint();
                                 });
                             match spawned {
-                                Ok(_) => {
-                                    w.loading = Some(Loading {
-                                        key,
-                                        rx,
-                                        cancel,
-                                        started: Instant::now(),
-                                    })
-                                }
-                                Err(e) => {
-                                    w.problem =
-                                        Some((key, format!("Reading could not start: {e}."), false))
-                                }
+                                Ok(_) => w.loading = Some(Loading { key, rx, cancel, started: Instant::now() }),
+                                Err(e) => w.problem = Some((key, format!("Reading could not start: {e}."), false)),
                             }
                         }
                     }
@@ -222,16 +210,9 @@ impl PlumSpiritApp {
             (Some(r), Some(l)) if l.0 == r.path => Some(l.1.clone()),
             _ => None,
         };
-        let (offset, gain) = wanted.as_ref().map_or((0.0, 0.0), |r| {
-            (
-                r.offset_seconds(),
-                if r.mute {
-                    0.0
-                } else {
-                    f32::from(r.volume_pct) / 100.0
-                },
-            )
-        });
+        let (offset, gain) = wanted
+            .as_ref()
+            .map_or((0.0, 0.0), |r| (r.offset_seconds(), if r.mute { 0.0 } else { f32::from(r.volume_pct) / 100.0 }));
         self.transport.set_reference(audio, offset, gain);
     }
 
@@ -242,11 +223,7 @@ impl PlumSpiritApp {
         if !files::NATIVE_DIALOGS {
             self.dialog = Some(Dialog::PathPrompt {
                 purpose: PromptPurpose::OpenReference,
-                text: self
-                    .last_dir
-                    .as_ref()
-                    .map(|d| format!("{}/", d.display()))
-                    .unwrap_or_default(),
+                text: self.last_dir.as_ref().map(|d| format!("{}/", d.display())).unwrap_or_default(),
                 focused: false,
             });
             return;
@@ -287,8 +264,7 @@ impl PlumSpiritApp {
             self.reference_win.open = false;
             return;
         }
-        let info =
-            plumspirit_engine::plugins::info(plumspirit_engine::plugins::PluginId::AudioReference);
+        let info = plumspirit_engine::plugins::info(plumspirit_engine::plugins::PluginId::AudioReference);
         let wanted = self.doc().and_then(|d| d.project().reference.clone());
         let cursor = self.roll.cursor_tick;
         let cursor_s = self.project_seconds(cursor);
@@ -498,6 +474,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_projects_retired_audio_reference_is_kept_but_never_played() {
+        // V11-PLUG-01: the setting survives in the project, nothing loads or
+        // plays, the owner is told once, and the retired window never opens.
+        use plumspirit_engine::fixtures::{FixtureShape, generate};
+        let mut doc = generate(FixtureShape::Dense, 50, 480, 1);
+        doc.project_mut().reference = Some(ReferenceAudio::new("C:/music/take.wav".into()));
+        let mut h = crate::app::test_support::Harness::new(doc);
+        h.app.reference_win.pending = Some(PathBuf::from("C:/music/other.wav"));
+        let ctx = h.ctx.clone();
+        h.app.reference_frame(&ctx);
+        assert!(h.app.transport.reference().is_none());
+        assert!(!h.app.reference_win.open && h.app.reference_win.pending.is_none());
+        assert_eq!(
+            h.doc().project().reference.as_ref().map(|r| r.path.as_str()),
+            Some("C:/music/take.wav"),
+            "kept in the project as it was"
+        );
+        let first = h.app.status.as_ref().map(|s| s.text.clone());
+        assert!(first.as_deref().is_some_and(|t| t.contains("retired")), "{first:?}");
+        h.app.status = None;
+        h.app.reference_frame(&ctx);
+        assert!(h.app.status.is_none(), "told once per project");
+        assert!(
+            !h.app.enabled(crate::app::commands::Command::OpenPlugin(
+                plumspirit_engine::plugins::PluginId::AudioReference
+            ))
+        );
+        assert!(
+            !h.app.enabled(crate::app::commands::Command::OpenPlugin(plumspirit_engine::plugins::PluginId::Spiderweb))
+        );
+    }
+
+    #[test]
     fn clocks_read_like_a_player() {
         assert_eq!(clock(0.0), "0:00.0");
         assert_eq!(clock(83.25), "1:23.2");
@@ -513,10 +522,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         let project = dir.join("song.lup");
         assert_eq!(resolve(file.to_str().unwrap(), None), Some(file.clone()));
-        assert_eq!(
-            resolve("C:\\Old Folder\\take 1.wav", Some(&project)),
-            Some(dir.join("take 1.wav"))
-        );
+        assert_eq!(resolve("C:\\Old Folder\\take 1.wav", Some(&project)), Some(dir.join("take 1.wav")));
         assert_eq!(resolve("/nowhere/else.wav", Some(&project)), None);
         assert!(is_audio_file(Path::new("a.MP3")) && !is_audio_file(Path::new("a.mid")));
         std::fs::remove_dir_all(&dir).ok();

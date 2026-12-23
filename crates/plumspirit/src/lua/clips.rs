@@ -1,19 +1,13 @@
-//! The Clips API (B1-0028, `docs/LUA_API.md` "Clips"): clips on the real
-//! v0.9 clip model — a placement (where a content plays: track, song start,
-//! the window of content ticks it shows, mute, name, color) of a content
-//! (a track's own notes for a primary clip, or an owned content that linked
-//! clips share).
+//! The Clips API (B1-0028, `docs/LUA_API.md` "Clips"): clips on the real v0.9 clip model — a placement (where a content
+//! plays: track, song start, the window of content ticks it shows, mute, name, color) of a content (a track's own notes
+//! for a primary clip, or an owned content that linked clips share).
 //!
-//! Reads find clips by track and time and convert between the clip's local
-//! (content) ticks and song ticks; writes go through transactions to the
-//! same planners the Track List uses (`plumspirit_engine::editor::clips`,
-//! `clip_merge`) — one engine operation each, no second playlist model, one
-//! Undo step per transaction. Placements have stable ids (handles stay valid
-//! across moves and resizes; a deleted clip's handle expires).
+//! Reads find clips by track and time and convert between the clip's local (content) ticks and song ticks; writes go
+//! through transactions to the same planners the Track List uses (`plumspirit_engine::editor::clips`, `clip_merge`) —
+//! one engine operation each, no second playlist model, one Undo step per transaction. Placements have stable ids
+//! (handles stay valid across moves and resizes; a deleted clip's handle expires).
 
-use super::handles::{
-    Handle, LuaHandle, Resolved, World, handle_list, handle_or_nil, not_for, with_world,
-};
+use super::handles::{Handle, LuaHandle, Resolved, World, handle_list, handle_or_nil, not_for, with_world};
 use super::ticks;
 use super::{Category, stop};
 use mlua::{Lua, Table, UserDataMethods, Value};
@@ -30,64 +24,27 @@ fn runtime(msg: impl Into<String>) -> mlua::Error {
 /// time it is applied, so the same step gives the same operation).
 #[derive(Clone, Debug)]
 pub(super) enum ClipStep {
-    Add {
-        track: TrackId,
-        start: u64,
-        length: u64,
-    },
-    Move {
-        moves: Vec<(ClipId, TrackId, u64)>,
-    },
-    Duplicate {
-        copies: Vec<(ClipId, TrackId, u64)>,
-        linked: bool,
-    },
-    Resize {
-        id: ClipId,
-        start: u64,
-        offset: u64,
-        length: Option<u64>,
-    },
-    Slice {
-        ids: Vec<ClipId>,
-        at: u64,
-    },
-    Mute {
-        ids: Vec<ClipId>,
-        muted: bool,
-    },
-    Rename {
-        id: ClipId,
-        name: Option<String>,
-    },
-    Color {
-        ids: Vec<ClipId>,
-        color: Option<[u8; 3]>,
-    },
-    Delete {
-        ids: Vec<ClipId>,
-    },
-    Merge {
-        ids: Vec<ClipId>,
-        kind: MergeKind,
-        dest: Option<TrackId>,
-    },
+    Add { track: TrackId, start: u64, length: u64 },
+    Move { moves: Vec<(ClipId, TrackId, u64)> },
+    Duplicate { copies: Vec<(ClipId, TrackId, u64)>, linked: bool },
+    Resize { id: ClipId, start: u64, offset: u64, length: Option<u64> },
+    Slice { ids: Vec<ClipId>, at: u64 },
+    Mute { ids: Vec<ClipId>, muted: bool },
+    Rename { id: ClipId, name: Option<String> },
+    Color { ids: Vec<ClipId>, color: Option<[u8; 3]> },
+    Delete { ids: Vec<ClipId> },
+    Merge { ids: Vec<ClipId>, kind: MergeKind, dest: Option<TrackId> },
 }
 
 fn index(doc: &PlumDocument, id: TrackId) -> Result<usize, String> {
-    doc.index_of(id)
-        .ok_or_else(|| "That track no longer exists.".to_owned())
+    doc.index_of(id).ok_or_else(|| "That track no longer exists.".to_owned())
 }
 
 /// The engine operation for `step` on `doc`.
 pub(super) fn build(step: &ClipStep, doc: &PlumDocument) -> Result<Operation, String> {
     let e = |r: Result<Operation, planner::ClipEditError>| r.map_err(|e| e.0);
     match step {
-        ClipStep::Add {
-            track,
-            start,
-            length,
-        } => e(planner::add_clip(doc, index(doc, *track)?, *start, *length)),
+        ClipStep::Add { track, start, length } => e(planner::add_clip(doc, index(doc, *track)?, *start, *length)),
         ClipStep::Move { moves } => {
             let mut m = Vec::with_capacity(moves.len());
             for &(id, t, s) in moves {
@@ -102,12 +59,7 @@ pub(super) fn build(step: &ClipStep, doc: &PlumDocument) -> Result<Operation, St
             }
             e(planner::duplicate_clips(doc, &c, *linked))
         }
-        ClipStep::Resize {
-            id,
-            start,
-            offset,
-            length,
-        } => e(planner::resize_clip(doc, *id, *start, *offset, *length)),
+        ClipStep::Resize { id, start, offset, length } => e(planner::resize_clip(doc, *id, *start, *offset, *length)),
         ClipStep::Slice { ids, at } => e(planner::slice_clips(doc, ids, *at)),
         ClipStep::Mute { ids, muted } => e(planner::set_muted(doc, ids, *muted)),
         ClipStep::Rename { id, name } => e(planner::rename_clip(doc, *id, name.clone())),
@@ -133,18 +85,12 @@ pub(super) fn notes_removed_by_delete(doc: &PlumDocument, ids: &[ClipId]) -> u64
         if let Some(p) = clips.placement(id)
             && let ContentRef::Owned(c) = p.content
             && !gone.contains(&c)
-            && clips
-                .placements_of(p.content)
-                .iter()
-                .all(|q| ids.contains(&q.id))
+            && clips.placements_of(p.content).iter().all(|q| ids.contains(&q.id))
         {
             gone.push(c);
         }
     }
-    gone.iter()
-        .filter_map(|&c| clips.content(c))
-        .map(|c| c.notes.len() as u64)
-        .sum()
+    gone.iter().filter_map(|&c| clips.content(c)).map(|c| c.notes.len() as u64).sum()
 }
 
 // ------------------------------------------------------------- reads
@@ -153,10 +99,7 @@ pub(super) fn notes_removed_by_delete(doc: &PlumDocument, ids: &[ClipId]) -> u64
 pub(super) fn placement(lua: &Lua, h: &Handle) -> mlua::Result<ClipPlacement> {
     with_world(lua, h, |_, r| match r {
         Resolved::Clip(p) => Ok(p),
-        _ => Err(runtime(format!(
-            "A clip handle is needed here, not a {} handle.",
-            h.family_words()
-        ))),
+        _ => Err(runtime(format!("A clip handle is needed here, not a {} handle.", h.family_words()))),
     })
 }
 
@@ -167,9 +110,7 @@ fn span(doc: &PlumDocument, p: &ClipPlacement) -> (u64, u64) {
 
 /// Clips of `placements` whose span meets `[t0, t1)` (`at`: covering it).
 fn filtered(
-    doc: &PlumDocument,
-    placements: Vec<ClipPlacement>,
-    range: Option<(u64, Option<u64>)>,
+    doc: &PlumDocument, placements: Vec<ClipPlacement>, range: Option<(u64, Option<u64>)>,
 ) -> Vec<ClipPlacement> {
     match range {
         None => placements,
@@ -196,16 +137,8 @@ fn range_arg(opts: Option<&Table>) -> mlua::Result<Option<(u64, Option<u64>)>> {
     if s.is_nil() && e.is_nil() {
         return Ok(None);
     }
-    let s = if s.is_nil() {
-        0
-    } else {
-        ticks::from_lua(&s, "start_tick")?
-    };
-    let e = if e.is_nil() {
-        None
-    } else {
-        Some(ticks::from_lua(&e, "end_tick")?)
-    };
+    let s = if s.is_nil() { 0 } else { ticks::from_lua(&s, "start_tick")? };
+    let e = if e.is_nil() { None } else { Some(ticks::from_lua(&e, "end_tick")?) };
     Ok(Some((s, e)))
 }
 
@@ -214,10 +147,7 @@ fn clip_handles(lua: &Lua, w: &World, ps: Vec<ClipPlacement>) -> mlua::Result<Ta
 }
 
 fn clip<R>(
-    lua: &Lua,
-    this: &LuaHandle,
-    name: &str,
-    f: impl FnOnce(&World, &ClipPlacement) -> mlua::Result<R>,
+    lua: &Lua, this: &LuaHandle, name: &str, f: impl FnOnce(&World, &ClipPlacement) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
     with_world(lua, &this.0, |w, r| match r {
         Resolved::Clip(p) => f(w, &p),
@@ -225,8 +155,7 @@ fn clip<R>(
     })
 }
 
-/// Registers `clips` / `clips_at` (project and track handles) and the clip
-/// methods.
+/// Registers `clips` / `clips_at` (project and track handles) and the clip methods.
 pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     m.add_method("clips", |lua, this, opts: Option<Table>| {
         let range = range_arg(opts.as_ref())?;
@@ -270,14 +199,8 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
             _ => Err(not_for("clips_at", &this.0)),
         })
     });
-    m.add_method("start_tick", |lua, this, ()| {
-        clip(lua, this, "start_tick", |_, p| ticks::to_lua(p.start))
-    });
-    m.add_method("end_tick", |lua, this, ()| {
-        clip(lua, this, "end_tick", |w, p| {
-            ticks::to_lua(span(&w.doc, p).1)
-        })
-    });
+    m.add_method("start_tick", |lua, this, ()| clip(lua, this, "start_tick", |_, p| ticks::to_lua(p.start)));
+    m.add_method("end_tick", |lua, this, ()| clip(lua, this, "end_tick", |w, p| ticks::to_lua(span(&w.doc, p).1)));
     m.add_method("length", |lua, this, ()| {
         // nil: the clip shows its content to the end (it grows with it).
         clip(lua, this, "length", |_, p| match p.length {
@@ -291,9 +214,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
             ticks::to_lua(e - s)
         })
     });
-    m.add_method("offset", |lua, this, ()| {
-        clip(lua, this, "offset", |_, p| ticks::to_lua(p.offset))
-    });
+    m.add_method("offset", |lua, this, ()| clip(lua, this, "offset", |_, p| ticks::to_lua(p.offset)));
     m.add_method("window", |lua, this, ()| {
         // Content ticks [from, to) the clip shows; to = nil: to the content's end.
         clip(lua, this, "window", |_, p| {
@@ -306,8 +227,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     });
     m.add_method("content", |lua, this, ()| {
         clip(lua, this, "content", |w, p| match p.content {
-            // A primary clip shows its track's own notes: the track handle
-            // reaches them (`track:notes{}`).
+            // A primary clip shows its track's own notes: the track handle reaches them (`track:notes{}`).
             ContentRef::Track(t) => handle_or_nil(lua, w.track(t)),
             ContentRef::Owned(c) => handle_or_nil(lua, w.content(c)),
         })
@@ -321,25 +241,16 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
         })
     });
     m.add_method("is_primary", |lua, this, ()| {
-        clip(lua, this, "is_primary", |_, p| {
-            Ok(matches!(p.id, ClipId::Primary(_)))
-        })
+        clip(lua, this, "is_primary", |_, p| Ok(matches!(p.id, ClipId::Primary(_))))
     });
     m.add_method("linked_count", |lua, this, ()| {
         // Placements showing the same content, this one included.
-        clip(lua, this, "linked_count", |w, p| {
-            Ok(w.doc.clips().placements_of(p.content).len() as i64)
-        })
+        clip(lua, this, "linked_count", |w, p| Ok(w.doc.clips().placements_of(p.content).len() as i64))
     });
     m.add_method("linked_clips", |lua, this, ()| {
         clip(lua, this, "linked_clips", |w, p| {
-            let others: Vec<ClipPlacement> = w
-                .doc
-                .clips()
-                .placements_of(p.content)
-                .into_iter()
-                .filter(|q| q.id != p.id)
-                .collect();
+            let others: Vec<ClipPlacement> =
+                w.doc.clips().placements_of(p.content).into_iter().filter(|q| q.id != p.id).collect();
             clip_handles(lua, w, others)
         })
     });
@@ -356,13 +267,12 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     m.add_method("to_local", |lua, this, song: Value| {
         let s = ticks::from_lua(&song, "The song tick")?;
         clip(lua, this, "to_local", |_, p| match s.checked_sub(p.start) {
-            Some(d) => ticks::to_lua(p.offset.checked_add(d).ok_or_else(|| {
-                runtime("That tick is past the largest tick PlumSpirit can hold.")
-            })?),
-            None => Err(runtime(format!(
-                "Song tick {s} is before this clip (it starts at tick {}).",
-                p.start
-            ))),
+            Some(d) => ticks::to_lua(
+                p.offset
+                    .checked_add(d)
+                    .ok_or_else(|| runtime("That tick is past the largest tick PlumSpirit can hold."))?,
+            ),
+            None => Err(runtime(format!("Song tick {s} is before this clip (it starts at tick {}).", p.start))),
         })
     });
     m.add_method("contains", |lua, this, song: Value| {
@@ -377,10 +287,9 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
 /// A track handle value as its row index in `w`.
 fn track_index(w: &World, v: &Value) -> mlua::Result<usize> {
     let h = match v {
-        Value::UserData(ud) => ud
-            .borrow::<LuaHandle>()
-            .map(|h| h.0.clone())
-            .map_err(|_| runtime("track must be a track handle."))?,
+        Value::UserData(ud) => {
+            ud.borrow::<LuaHandle>().map(|h| h.0.clone()).map_err(|_| runtime("track must be a track handle."))?
+        }
         _ => return Err(runtime("track must be a track handle.")),
     };
     match h.resolve(w) {
@@ -392,10 +301,7 @@ fn track_index(w: &World, v: &Value) -> mlua::Result<usize> {
 
 /// The content handle and content-tick window `[from, to)` of a clip handle
 /// (`clip:notes{}` queries the content inside the window).
-pub(super) fn notes_window(
-    lua: &Lua,
-    h: &Handle,
-) -> mlua::Result<Option<(Handle, u64, Option<u64>)>> {
+pub(super) fn notes_window(lua: &Lua, h: &Handle) -> mlua::Result<Option<(Handle, u64, Option<u64>)>> {
     with_world(lua, h, |w, r| match r {
         Resolved::Clip(p) => {
             let content = match p.content {
@@ -460,9 +366,7 @@ pub(super) fn merge_kind(mode: Option<&str>) -> mlua::Result<MergeKind> {
     match mode.unwrap_or("sequence") {
         "sequence" => Ok(MergeKind::Sequence),
         "stacked" | "stack" => Ok(MergeKind::Stack),
-        other => Err(runtime(format!(
-            "mode is \"sequence\" or \"stacked\", not \"{other}\"."
-        ))),
+        other => Err(runtime(format!("mode is \"sequence\" or \"stacked\", not \"{other}\"."))),
     }
 }
 
@@ -489,24 +393,17 @@ pub(super) fn color_arg(v: &Value) -> mlua::Result<Option<[u8; 3]>> {
             Value::Number(f) if f.fract() == 0.0 => f as i64,
             _ => return Err(runtime(format!("The color's {k} must be a whole number."))),
         };
-        c[i] = u8::try_from(n)
-            .map_err(|_| runtime(format!("The color's {k} is 0 - 255 (it is {n}).")))?;
+        c[i] = u8::try_from(n).map_err(|_| runtime(format!("The color's {k} is 0 - 255 (it is {n}).")))?;
     }
     Ok(Some(c))
 }
 
 /// The placement of `id` in the current (working) world.
 pub(super) fn placement_of(lua: &Lua, id: ClipId) -> mlua::Result<ClipPlacement> {
-    super::tx::read(lua, |w| {
-        w.doc
-            .clips()
-            .placement(id)
-            .ok_or_else(|| runtime("That clip no longer exists."))
-    })
+    super::tx::read(lua, |w| w.doc.clips().placement(id).ok_or_else(|| runtime("That clip no longer exists.")))
 }
 
-/// A move / duplicate destination start: `start =` (song tick) or `shift =`
-/// (signed ticks) in `t`, else `current`.
+/// A move / duplicate destination start: `start =` (song tick) or `shift =` (signed ticks) in `t`, else `current`.
 fn target_start(t: &Table, current: u64) -> mlua::Result<u64> {
     let start = t.get::<Value>("start")?;
     if !start.is_nil() {
@@ -533,20 +430,13 @@ fn shifted(start: u64, shift: &Value) -> mlua::Result<u64> {
         }
         Value::Number(f) if f.fract() == 0.0 && f.abs() < 9.007e15 => (*f < 0.0, f.abs() as u64),
         other => {
-            return Err(runtime(format!(
-                "shift must be a whole number of ticks, not {}.",
-                other.type_name()
-            )));
+            return Err(runtime(format!("shift must be a whole number of ticks, not {}.", other.type_name())));
         }
     };
     if neg {
-        start
-            .checked_sub(mag)
-            .ok_or_else(|| runtime("That would move the clip before the song's start."))
+        start.checked_sub(mag).ok_or_else(|| runtime("That would move the clip before the song's start."))
     } else {
-        start
-            .checked_add(mag)
-            .ok_or_else(|| runtime("A clip cannot be placed that far."))
+        start.checked_add(mag).ok_or_else(|| runtime("A clip cannot be placed that far."))
     }
 }
 
@@ -561,77 +451,51 @@ fn target_track(lua: &Lua, t: &Table, current: TrackId) -> mlua::Result<TrackId>
 /// Registers the clip writes on transactions (capability `tracks.edit`).
 pub(super) fn add_tx_methods<M: UserDataMethods<super::tx::LuaTx>>(m: &mut M) {
     use super::tx::{Step, apply, handle_arg, read, track_id};
-    m.add_method(
-        "add_clip",
-        |lua, this, (track, start, length): (Value, Value, Value)| {
-            let track = track_id(lua, &handle_arg(&track, "The track")?)?;
-            let start = ticks::from_lua(&start, "start")?;
-            let length = ticks::from_lua(&length, "length")?;
-            let first = read(lua, |w| Ok(w.doc.clips().next_ids().0))?;
-            apply(
-                lua,
-                this.0,
-                Step::Clips(ClipStep::Add {
-                    track,
-                    start,
-                    length,
-                }),
-                0,
-            )?;
-            new_clips(lua, first)?.raw_get::<Value>(1)
-        },
-    );
+    m.add_method("add_clip", |lua, this, (track, start, length): (Value, Value, Value)| {
+        let track = track_id(lua, &handle_arg(&track, "The track")?)?;
+        let start = ticks::from_lua(&start, "start")?;
+        let length = ticks::from_lua(&length, "length")?;
+        let first = read(lua, |w| Ok(w.doc.clips().next_ids().0))?;
+        apply(lua, this.0, Step::Clips(ClipStep::Add { track, start, length }), 0)?;
+        new_clips(lua, first)?.raw_get::<Value>(1)
+    });
     m.add_method("move_clips", |lua, this, (cs, opts): (Value, Table)| {
-        // Every clip moves by the same amount (`shift =`), or the block's
-        // first clip goes to `start =` and the others keep their distance;
-        // `track =` puts them all on one track.
+        // Every clip moves by the same amount (`shift =`), or the block's first clip goes to `start =` and the others
+        // keep their distance; `track =` puts them all on one track.
         let ids = clip_ids(lua, &cs, "Each clip")?;
         let (bs, _) = read(lua, |w| Ok(block_span(&w.doc, &ids)))?;
         let to = target_start(&opts, bs)?;
         let mut moves = Vec::with_capacity(ids.len());
         for &id in &ids {
             let p = placement_of(lua, id)?;
-            let start = (p.start - bs)
-                .checked_add(to)
-                .ok_or_else(|| runtime("A clip cannot be placed that far."))?;
+            let start = (p.start - bs).checked_add(to).ok_or_else(|| runtime("A clip cannot be placed that far."))?;
             moves.push((id, target_track(lua, &opts, p.track)?, start));
         }
         apply(lua, this.0, Step::Clips(ClipStep::Move { moves }), 0)
     });
-    m.add_method(
-        "duplicate_clips",
-        |lua, this, (cs, opts): (Value, Option<Table>)| {
-            // linked = true (default): more placements of the same content;
-            // false: independent copies. Default place: right after the
-            // block, like Ctrl+D; or `start =` / `shift =`, `track =`.
-            let ids = clip_ids(lua, &cs, "Each clip")?;
-            let (bs, be) = read(lua, |w| Ok(block_span(&w.doc, &ids)))?;
-            let empty = lua.create_table()?;
-            let o = opts.as_ref().unwrap_or(&empty);
-            let linked = o.get::<Option<bool>>("linked")?.unwrap_or(true);
-            let to = target_start(o, be)?;
-            let mut copies = Vec::with_capacity(ids.len());
-            for &id in &ids {
-                let p = placement_of(lua, id)?;
-                let start = (p.start - bs)
-                    .checked_add(to)
-                    .ok_or_else(|| runtime("A clip cannot be placed that far."))?;
-                copies.push((id, target_track(lua, o, p.track)?, start));
-            }
-            let first = read(lua, |w| Ok(w.doc.clips().next_ids().0))?;
-            apply(
-                lua,
-                this.0,
-                Step::Clips(ClipStep::Duplicate { copies, linked }),
-                0,
-            )?;
-            new_clips(lua, first)
-        },
-    );
+    m.add_method("duplicate_clips", |lua, this, (cs, opts): (Value, Option<Table>)| {
+        // linked = true (default): more placements of the same content;
+        // false: independent copies. Default place: right after the
+        // block, like Ctrl+D; or `start =` / `shift =`, `track =`.
+        let ids = clip_ids(lua, &cs, "Each clip")?;
+        let (bs, be) = read(lua, |w| Ok(block_span(&w.doc, &ids)))?;
+        let empty = lua.create_table()?;
+        let o = opts.as_ref().unwrap_or(&empty);
+        let linked = o.get::<Option<bool>>("linked")?.unwrap_or(true);
+        let to = target_start(o, be)?;
+        let mut copies = Vec::with_capacity(ids.len());
+        for &id in &ids {
+            let p = placement_of(lua, id)?;
+            let start = (p.start - bs).checked_add(to).ok_or_else(|| runtime("A clip cannot be placed that far."))?;
+            copies.push((id, target_track(lua, o, p.track)?, start));
+        }
+        let first = read(lua, |w| Ok(w.doc.clips().next_ids().0))?;
+        apply(lua, this.0, Step::Clips(ClipStep::Duplicate { copies, linked }), 0)?;
+        new_clips(lua, first)
+    });
     m.add_method("resize_clip", |lua, this, (c, opts): (Value, Table)| {
-        // start = trims / extends the left edge with the notes kept where
-        // they play (offset follows); offset = sets the window's first content
-        // tick; length = / end_tick = / open_ended = true set the right edge.
+        // start = trims / extends the left edge with the notes kept where they play (offset follows); offset = sets the
+        // window's first content tick; length = / end_tick = / open_ended = true set the right edge.
         let id = clip_ids(lua, &c, "The clip")?[0];
         let p = placement_of(lua, id)?;
         let (_, cur_e) = read(lua, |w| Ok(span(&w.doc, &p)))?;
@@ -643,12 +507,9 @@ pub(super) fn add_tx_methods<M: UserDataMethods<super::tx::LuaTx>>(m: &mut M) {
         };
         let (start, offset) = match (get("start")?, get("offset")?) {
             (Some(s), None) => {
-                let off = if s >= p.start {
-                    p.offset.checked_add(s - p.start)
-                } else {
-                    p.offset.checked_sub(p.start - s)
-                }
-                .ok_or_else(|| runtime("The clip cannot start before its content's first tick."))?;
+                let off =
+                    if s >= p.start { p.offset.checked_add(s - p.start) } else { p.offset.checked_sub(p.start - s) }
+                        .ok_or_else(|| runtime("The clip cannot start before its content's first tick."))?;
                 (s, off)
             }
             (s, o) => (s.unwrap_or(p.start), o.unwrap_or(p.offset)),
@@ -674,17 +535,7 @@ pub(super) fn add_tx_methods<M: UserDataMethods<super::tx::LuaTx>>(m: &mut M) {
                     .ok_or_else(|| runtime("The clip would end before it starts."))?,
             )
         };
-        apply(
-            lua,
-            this.0,
-            Step::Clips(ClipStep::Resize {
-                id,
-                start,
-                offset,
-                length,
-            }),
-            0,
-        )
+        apply(lua, this.0, Step::Clips(ClipStep::Resize { id, start, offset, length }), 0)
     });
     m.add_method("slice_clips", |lua, this, (cs, at): (Value, Value)| {
         let ids = clip_ids(lua, &cs, "Each clip")?;
@@ -694,28 +545,14 @@ pub(super) fn add_tx_methods<M: UserDataMethods<super::tx::LuaTx>>(m: &mut M) {
         // The right parts (the left parts keep their handles).
         new_clips(lua, first)
     });
-    m.add_method(
-        "set_muted",
-        |lua, this, (cs, muted): (Value, Option<bool>)| {
-            let ids = clip_ids(lua, &cs, "Each clip")?;
-            apply(
-                lua,
-                this.0,
-                Step::Clips(ClipStep::Mute {
-                    ids,
-                    muted: muted.unwrap_or(true),
-                }),
-                0,
-            )
-        },
-    );
-    m.add_method(
-        "rename_clip",
-        |lua, this, (c, name): (Value, Option<String>)| {
-            let id = clip_ids(lua, &c, "The clip")?[0];
-            apply(lua, this.0, Step::Clips(ClipStep::Rename { id, name }), 0)
-        },
-    );
+    m.add_method("set_muted", |lua, this, (cs, muted): (Value, Option<bool>)| {
+        let ids = clip_ids(lua, &cs, "Each clip")?;
+        apply(lua, this.0, Step::Clips(ClipStep::Mute { ids, muted: muted.unwrap_or(true) }), 0)
+    });
+    m.add_method("rename_clip", |lua, this, (c, name): (Value, Option<String>)| {
+        let id = clip_ids(lua, &c, "The clip")?[0];
+        apply(lua, this.0, Step::Clips(ClipStep::Rename { id, name }), 0)
+    });
     m.add_method("recolor_clips", |lua, this, (cs, color): (Value, Value)| {
         let ids = clip_ids(lua, &cs, "Each clip")?;
         let color = color_arg(&color)?;
@@ -726,27 +563,19 @@ pub(super) fn add_tx_methods<M: UserDataMethods<super::tx::LuaTx>>(m: &mut M) {
         let removed = read(lua, |w| Ok(notes_removed_by_delete(&w.doc, &ids)))?;
         apply(lua, this.0, Step::Clips(ClipStep::Delete { ids }), removed)
     });
-    m.add_method(
-        "merge_clips",
-        |lua, this, (cs, opts): (Value, Option<Table>)| {
-            let ids = clip_ids(lua, &cs, "Each clip")?;
-            let (mode, dest) = match &opts {
-                Some(t) => (t.get::<Option<String>>("mode")?, t.get::<Value>("track")?),
-                None => (None, Value::Nil),
-            };
-            let kind = merge_kind(mode.as_deref())?;
-            let dest = match dest {
-                Value::Nil => None,
-                v => Some(track_id(lua, &handle_arg(&v, "track")?)?),
-            };
-            let first = read(lua, |w| Ok(w.doc.clips().next_ids().0))?;
-            apply(
-                lua,
-                this.0,
-                Step::Clips(ClipStep::Merge { ids, kind, dest }),
-                0,
-            )?;
-            new_clips(lua, first)?.raw_get::<Value>(1)
-        },
-    );
+    m.add_method("merge_clips", |lua, this, (cs, opts): (Value, Option<Table>)| {
+        let ids = clip_ids(lua, &cs, "Each clip")?;
+        let (mode, dest) = match &opts {
+            Some(t) => (t.get::<Option<String>>("mode")?, t.get::<Value>("track")?),
+            None => (None, Value::Nil),
+        };
+        let kind = merge_kind(mode.as_deref())?;
+        let dest = match dest {
+            Value::Nil => None,
+            v => Some(track_id(lua, &handle_arg(&v, "track")?)?),
+        };
+        let first = read(lua, |w| Ok(w.doc.clips().next_ids().0))?;
+        apply(lua, this.0, Step::Clips(ClipStep::Merge { ids, kind, dest }), 0)?;
+        new_clips(lua, first)?.raw_get::<Value>(1)
+    });
 }

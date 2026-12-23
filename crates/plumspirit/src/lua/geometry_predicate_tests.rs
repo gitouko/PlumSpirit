@@ -72,12 +72,7 @@ fn predicate_arguments_limits_and_native_quota_fail_safely() {
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(10));
     for f in ["polygon_classify", "nearest_polyline"] {
-        let e = h
-            .run(
-                "quota.lua",
-                &format!("plum.geometry.{f}({{x={{0,1,0}},y={{0,0,1}}}},0,0)"),
-            )
-            .unwrap_err();
+        let e = h.run("quota.lua", &format!("plum.geometry.{f}({{x={{0,1,0}},y={{0,0,1}}}},0,0)")).unwrap_err();
         assert_eq!(e.category, Category::Budget);
         clear(&h);
     }
@@ -93,36 +88,22 @@ fn polygon_scan_cancellation_releases_input_and_returns_no_partial_classificatio
             h.lua
                 .create_function(move |lua, t: Table| {
                     let mut checks = 0;
-                    classify_controlled(
-                        lua,
-                        &t,
-                        Value::Integer(-10),
-                        Value::Integer(-10),
-                        None,
-                        || {
-                            checks += 1;
-                            if checks == 3 {
-                                cancel.store(true, std::sync::atomic::Ordering::Release);
-                            }
-                            crate::lua::notes::check_budget(lua)
-                        },
-                    )
+                    classify_controlled(lua, &t, Value::Integer(-10), Value::Integer(-10), None, || {
+                        checks += 1;
+                        if checks == 3 {
+                            cancel.store(true, std::sync::atomic::Ordering::Release);
+                        }
+                        crate::lua::notes::check_budget(lua)
+                    })
                 })
                 .unwrap(),
         )
         .unwrap();
-    let e = h
-        .run(
-            "cancel.lua",
-            "local p={x={},y={}};for i=1,4096 do p.x[i]=i;p.y[i]=i%2 end;controlled(p)",
-        )
-        .unwrap_err();
+    let e =
+        h.run("cancel.lua", "local p={x={},y={}};for i=1,4096 do p.x[i]=i;p.y[i]=i%2 end;controlled(p)").unwrap_err();
     assert_eq!(e.category, Category::Canceled);
     clear(&h);
-    run(
-        &h,
-        "assert(plum.geometry.polygon_classify({x={0,1,0},y={0,0,1}},-1,-1)=='outside')",
-    );
+    run(&h, "assert(plum.geometry.polygon_classify({x={0,1,0},y={0,0,1}},-1,-1)=='outside')");
     clear(&h);
 }
 #[test]
@@ -148,16 +129,10 @@ fn nearest_scan_cancellation_discards_partial_best_hit_and_releases_native_input
         )
         .unwrap();
     let e = h
-        .run(
-            "cancel-nearest.lua",
-            "local p={x={},y={}};for i=1,4096 do p.x[i]=i;p.y[i]=i%2 end;controlled(p)",
-        )
+        .run("cancel-nearest.lua", "local p={x={},y={}};for i=1,4096 do p.x[i]=i;p.y[i]=i%2 end;controlled(p)")
         .unwrap_err();
     assert_eq!(e.category, Category::Canceled);
     clear(&h);
-    run(
-        &h,
-        "assert(plum.geometry.nearest_polyline({x={0},y={0}},3,4).distance==5)",
-    );
+    run(&h, "assert(plum.geometry.nearest_polyline({x={0},y={0}},3,4).distance==5)");
     clear(&h);
 }

@@ -7,19 +7,17 @@
 //! This is **visual only**. It never merges, deletes or changes notes, selection,
 //! copy/paste or export; zooming back in shows exact rectangles again.
 //!
-//! Building the raster uses a difference array, so a note spanning many columns
-//! costs O(1) instead of O(columns). Cells are stored column-major: notes arrive in
-//! time order, so consecutive notes touch neighbouring memory, which keeps the
-//! per-note cost low even for millions of visible notes. Buffers are reused between
-//! frames (no per-frame allocation once warmed up).
+//! Building the raster uses a difference array, so a note spanning many columns costs O(1) instead of O(columns). Cells
+//! are stored column-major: notes arrive in time order, so consecutive notes touch neighbouring memory, which keeps the
+//! per-note cost low even for millions of visible notes. Buffers are reused between frames (no per-frame allocation
+//! once warmed up).
 
 use super::TimeAxis;
 use crate::model::note_store::{NoteStore, QueryStats};
 
-/// Visible-note count above which the renderer switches from exact rectangles to
-/// the density raster. Around this count rectangle tessellation starts to dominate
-/// frame time, while the raster's cost is bounded by pixels and a few nanoseconds
-/// per note.
+/// Visible-note count above which the renderer switches from exact rectangles to the density raster. Around this count
+/// rectangle tessellation starts to dominate frame time, while the raster's cost is bounded by pixels and a few
+/// nanoseconds per note.
 pub const EXACT_RENDER_LIMIT: usize = 12_000;
 
 const ROWS: usize = 128;
@@ -27,8 +25,7 @@ const ROWS: usize = 128;
 #[derive(Clone, Debug, Default)]
 pub struct DensityRaster {
     columns: usize,
-    /// Column-major: index = column * 128 + pitch; one extra column for the
-    /// difference-array end markers.
+    /// Column-major: index = column * 128 + pitch; one extra column for the difference-array end markers.
     counts: Vec<i32>,
     selected: Vec<i32>,
     notes_rasterized: usize,
@@ -66,12 +63,7 @@ impl DensityRaster {
     /// Rebuilds the raster for `columns` pixel columns starting at the axis origin,
     /// for pitches `pitch_lo..=pitch_hi`. Returns the query statistics.
     pub fn rebuild(
-        &mut self,
-        notes: &NoteStore,
-        axis: &TimeAxis,
-        columns: usize,
-        pitch_lo: u8,
-        pitch_hi: u8,
+        &mut self, notes: &NoteStore, axis: &TimeAxis, columns: usize, pitch_lo: u8, pitch_hi: u8,
     ) -> QueryStats {
         self.columns = columns;
         let len = ROWS * (columns + 1);
@@ -148,27 +140,9 @@ mod tests {
     fn raster_counts_cover_spans() {
         let a = |p| NoteAttrs::new(p, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
         let recs = vec![
-            NoteRecord {
-                start_tick: 0,
-                duration_ticks: 99,
-                attrs: a(60),
-                sub: Default::default(),
-                group: 0,
-            },
-            NoteRecord {
-                start_tick: 10,
-                duration_ticks: 5,
-                attrs: a(60),
-                sub: Default::default(),
-                group: 0,
-            },
-            NoteRecord {
-                start_tick: 50,
-                duration_ticks: 1000,
-                attrs: a(61),
-                sub: Default::default(),
-                group: 0,
-            },
+            NoteRecord { start_tick: 0, duration_ticks: 99, attrs: a(60), sub: Default::default(), group: 0 },
+            NoteRecord { start_tick: 10, duration_ticks: 5, attrs: a(60), sub: Default::default(), group: 0 },
+            NoteRecord { start_tick: 50, duration_ticks: 1000, attrs: a(61), sub: Default::default(), group: 0 },
         ];
         let mut store = NoteStore::from_sorted_records(&recs, false).unwrap();
         store.select_in_region(50, 50, 61, 61);

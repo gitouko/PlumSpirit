@@ -9,18 +9,12 @@ fn reference(image: &Rgba, s: &Settings) -> Vec<Run> {
         }
         let mut best = (u32::MAX, 0);
         for (i, c) in s.palette.iter().enumerate() {
-            let d = (0..3)
-                .map(|k| (i32::from(p[k]) - i32::from(c[k])).pow(2) as u32)
-                .sum();
+            let d = (0..3).map(|k| (i32::from(p[k]) - i32::from(c[k])).pow(2) as u32).sum();
             if d < best.0 {
                 best = (d, i);
             }
         }
-        if s.ignored.get(best.1).copied().unwrap_or(false) {
-            u32::MAX
-        } else {
-            best.1 as u32
-        }
+        if s.ignored.get(best.1).copied().unwrap_or(false) { u32::MAX } else { best.1 as u32 }
     };
     let (lines, len) = match s.orientation {
         Orientation::PianoRoll => (image.h, image.w),
@@ -41,9 +35,7 @@ fn reference(image: &Rgba, s: &Settings) -> Vec<Run> {
                 start += 1;
                 continue;
             }
-            let end = (start + 1..len)
-                .find(|t| cells[*t as usize] != color)
-                .unwrap_or(len);
+            let end = (start + 1..len).find(|t| cells[*t as usize] != color).unwrap_or(len);
             let mut first = start;
             while first < end {
                 let stop = if s.pixel_notes {
@@ -56,12 +48,7 @@ fn reference(image: &Rgba, s: &Settings) -> Vec<Run> {
                 } else {
                     end
                 };
-                out.push(Run {
-                    line,
-                    start: first,
-                    length: stop - first,
-                    color,
-                });
+                out.push(Run { line, start: first, length: stop - first, color });
                 first = stop;
             }
             start = end;
@@ -117,11 +104,7 @@ fn indexing_preflights_exact_bytes_preserves_ties_and_ignored_nearest_and_cancel
             |_| Ok(()),
             || {
                 checks.set(checks.get() + 1);
-                if checks.get() == 4 {
-                    Err("cancel inside indexing".into())
-                } else {
-                    Ok(())
-                }
+                if checks.get() == 4 { Err("cancel inside indexing".into()) } else { Ok(()) }
             }
         )
         .unwrap_err(),
@@ -151,11 +134,7 @@ fn cursor_matches_independent_run_partition_and_native_note_color_sort_for_seede
         for orientation in [Orientation::PianoRoll, Orientation::Upstream] {
             for pixel_notes in [false, true] {
                 for split in [SplitFrom::ImageStart, SplitFrom::NoteStart] {
-                    let lines = if orientation == Orientation::PianoRoll {
-                        h
-                    } else {
-                        w
-                    };
+                    let lines = if orientation == Orientation::PianoRoll { h } else { w };
                     let settings = Settings {
                         keys: if seed % 2 == 0 {
                             crate::model::project::KeyRange::Standard
@@ -166,19 +145,9 @@ fn cursor_matches_independent_run_partition_and_native_note_color_sort_for_seede
                         last_key: (if seed % 2 == 0 { 10 } else { 180 }) + lines as u8 - 1,
                         orientation,
                         alpha_min: if seed % 3 == 0 { 0 } else { 128 },
-                        palette: vec![
-                            [0, 0, 0],
-                            [255, 0, 0],
-                            [0, 255, 0],
-                            [0, 0, 255],
-                            [255, 255, 255],
-                        ],
+                        palette: vec![[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]],
                         ignored: vec![seed % 3 == 0, false, false, false, seed % 5 == 0],
-                        max_len: if seed % 4 == 0 {
-                            0
-                        } else {
-                            1 + (seed % 7) as u32
-                        },
+                        max_len: if seed % 4 == 0 { 0 } else { 1 + (seed % 7) as u32 },
                         split,
                         pixel_notes,
                         ticks_per_pixel: if seed % 5 == 0 { 0 } else { 7 },
@@ -239,9 +208,7 @@ fn cursor_matches_independent_run_partition_and_native_note_color_sort_for_seede
                     assert_eq!(im::convert(&image, &settings, 10000).unwrap(), legacy);
                     if !legacy.notes.is_empty() {
                         assert!(
-                            im::convert(&image, &settings, legacy.notes.len() - 1)
-                                .unwrap_err()
-                                .contains("more than")
+                            im::convert(&image, &settings, legacy.notes.len() - 1).unwrap_err().contains("more than")
                         );
                     }
                 }
@@ -268,11 +235,7 @@ fn transparent_uniform_and_output_failure_cancel_with_atomic_cursor_and_bounded_
                     },
                     || {
                         checks.set(checks.get() + 1);
-                        if checks.get() == 4 {
-                            Err("canceled scan".into())
-                        } else {
-                            Ok(())
-                        }
+                        if checks.get() == 4 { Err("canceled scan".into()) } else { Ok(()) }
                     }
                 )
                 .unwrap_err(),
@@ -296,10 +259,7 @@ fn transparent_uniform_and_output_failure_cancel_with_atomic_cursor_and_bounded_
         assert!(cursor.inspected() <= 2 * idx.len() as u64);
     }
     let idx = vec![0; 12];
-    let settings = Settings {
-        pixel_notes: true,
-        ..Default::default()
-    };
+    let settings = Settings { pixel_notes: true, ..Default::default() };
     let mut cursor = Cursor::new(&idx, 12, 1, &settings).unwrap();
     let mut emitted = 0;
     assert_eq!(
@@ -309,11 +269,7 @@ fn transparent_uniform_and_output_failure_cancel_with_atomic_cursor_and_bounded_
                 12,
                 |_| {
                     emitted += 1;
-                    if emitted == 5 {
-                        Err("output refused".into())
-                    } else {
-                        Ok(())
-                    }
+                    if emitted == 5 { Err("output refused".into()) } else { Ok(()) }
                 },
                 || Ok(())
             )
@@ -340,11 +296,7 @@ fn transparent_uniform_and_output_failure_cancel_with_atomic_cursor_and_bounded_
 }
 #[test]
 fn invalid_data_and_batches_refuse_before_callbacks_and_processed_time_axis_remains_supported() {
-    let bad = Rgba {
-        w: 5,
-        h: 2,
-        px: vec![[0; 4]; 9],
-    };
+    let bad = Rgba { w: 5, h: 2, px: vec![[0; 4]; 9] };
     let before = Cell::new(false);
     assert!(
         index_controlled(
@@ -364,10 +316,7 @@ fn invalid_data_and_batches_refuse_before_callbacks_and_processed_time_axis_rema
     let idx = vec![0; 32768];
     let mut c = Cursor::new(&idx, 32768, 1, &Settings::default()).unwrap();
     for size in [0, MAX_BATCH + 1] {
-        assert!(
-            c.visit_controlled(&idx, size, |_| panic!("emit"), || panic!("check"))
-                .is_err()
-        );
+        assert!(c.visit_controlled(&idx, size, |_| panic!("emit"), || panic!("check")).is_err());
     }
     let mut out = Vec::new();
     assert_eq!(
@@ -384,19 +333,9 @@ fn invalid_data_and_batches_refuse_before_callbacks_and_processed_time_axis_rema
         1
     );
     assert_eq!(out[0].length, 32768);
-    assert!(
-        c.visit_controlled(&[], 1, |_| panic!("emit"), || panic!("check"))
-            .is_err()
-    );
-    let image = Rgba {
-        w: 32768,
-        h: 1,
-        px: vec![[1, 2, 3, 255]; 32768],
-    };
-    let settings = Settings {
-        palette: vec![[1, 2, 3]],
-        ..Default::default()
-    };
+    assert!(c.visit_controlled(&[], 1, |_| panic!("emit"), || panic!("check")).is_err());
+    let image = Rgba { w: 32768, h: 1, px: vec![[1, 2, 3, 255]; 32768] };
+    let settings = Settings { palette: vec![[1, 2, 3]], ..Default::default() };
     assert_eq!(
         index_controlled(
             &image,
@@ -411,17 +350,6 @@ fn invalid_data_and_batches_refuse_before_callbacks_and_processed_time_axis_rema
         .len(),
         32768
     );
-    let settings = Settings {
-        palette: vec![[0; 3]; MAX_PALETTE + 1],
-        ..Default::default()
-    };
-    assert!(
-        index_controlled(
-            &image,
-            &settings,
-            |_| panic!("oversized palette preflight"),
-            || Ok(())
-        )
-        .is_err()
-    );
+    let settings = Settings { palette: vec![[0; 3]; MAX_PALETTE + 1], ..Default::default() };
+    assert!(index_controlled(&image, &settings, |_| panic!("oversized palette preflight"), || Ok(())).is_err());
 }

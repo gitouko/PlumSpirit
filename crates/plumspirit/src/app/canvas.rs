@@ -11,11 +11,7 @@ pub(super) struct Images<'a> {
 /// Uses the caller's actual native clip/style/texture state. The bounded parsed
 /// primitives are shared by panels and future reserved editor overlay layers.
 pub(super) fn display_list(
-    ui: &egui::Ui,
-    painter: &egui::Painter,
-    rect: Rect,
-    primitives: &[Primitive],
-    images: Images<'_>,
+    ui: &egui::Ui, painter: &egui::Painter, rect: Rect, primitives: &[Primitive], images: Images<'_>,
 ) -> Vec<Shape> {
     let point = |p: [f64; 2]| {
         Pos2::new(
@@ -39,14 +35,7 @@ pub(super) fn display_list(
                 mesh.add_triangle(2, 1, 3);
                 shapes.push(Shape::mesh(mesh));
             }
-            Primitive::Image {
-                resource,
-                min,
-                max,
-                uv_min,
-                uv_max,
-                color: c,
-            } => {
+            Primitive::Image { resource, min, max, uv_min, uv_max, color: c } => {
                 let r = Rect::from_min_max(point(*min), point(*max));
                 if r.intersect(painter.clip_rect()).is_positive() && resource.alive() {
                     images.visible.insert(resource.id);
@@ -68,12 +57,7 @@ pub(super) fn display_list(
                     }
                 }
             }
-            Primitive::Line {
-                points,
-                color: c,
-                width,
-                closed,
-            } => {
+            Primitive::Line { points, color: c, width, closed } => {
                 let points = points.iter().copied().map(point).collect();
                 shapes.push(if *closed {
                     Shape::closed_line(points, Stroke::new(*width, color(c)))
@@ -81,48 +65,23 @@ pub(super) fn display_list(
                     Shape::line(points, Stroke::new(*width, color(c)))
                 });
             }
-            Primitive::Rect {
-                min,
-                max,
-                color: c,
-                fill,
-                width,
-            } => {
+            Primitive::Rect { min, max, color: c, fill, width } => {
                 let r = Rect::from_min_max(point(*min), point(*max));
                 shapes.push(if *fill {
                     Shape::rect_filled(r, 0.0, color(c))
                 } else {
-                    Shape::rect_stroke(
-                        r,
-                        0.0,
-                        Stroke::new(*width, color(c)),
-                        egui::StrokeKind::Inside,
-                    )
+                    Shape::rect_stroke(r, 0.0, Stroke::new(*width, color(c)), egui::StrokeKind::Inside)
                 });
             }
-            Primitive::Circle {
-                center,
-                radius,
-                color: c,
-                fill,
-                width,
-            } => {
+            Primitive::Circle { center, radius, color: c, fill, width } => {
                 shapes.push(if *fill {
                     Shape::circle_filled(point(*center), *radius, color(c))
                 } else {
                     Shape::circle_stroke(point(*center), *radius, Stroke::new(*width, color(c)))
                 });
             }
-            Primitive::Text {
-                point: p,
-                text,
-                color: c,
-            } => {
-                let galley = painter.layout_no_wrap(
-                    text.clone(),
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    color(c),
-                );
+            Primitive::Text { point: p, text, color: c } => {
+                let galley = painter.layout_no_wrap(text.clone(), egui::TextStyle::Body.resolve(ui.style()), color(c));
                 if !galley.is_empty() {
                     shapes.push(Shape::galley(point(*p), galley, color(c)));
                 }
@@ -141,16 +100,8 @@ mod tests {
             let rect = Rect::from_min_size(Pos2::new(80.0, 90.0), egui::vec2(400.0, 200.0));
             let color = [160, 40, 230, 128];
             let primitives = [
-                Primitive::Text {
-                    point: [0.25, 0.5],
-                    text: "native text α".into(),
-                    color,
-                },
-                Primitive::Text {
-                    point: [0.5, 0.5],
-                    text: String::new(),
-                    color,
-                },
+                Primitive::Text { point: [0.25, 0.5], text: "native text α".into(), color },
+                Primitive::Text { point: [0.5, 0.5], text: String::new(), color },
             ];
             let mut cache = BTreeMap::new();
             let mut visible = BTreeSet::new();
@@ -169,11 +120,7 @@ mod tests {
                         &painter,
                         rect,
                         &primitives,
-                        Images {
-                            cached: &mut cache,
-                            visible: &mut visible,
-                            upload_pixels: &mut upload,
-                        },
+                        Images { cached: &mut cache, visible: &mut visible, upload_pixels: &mut upload },
                     );
                     count = shapes.len();
                     painter.text(
@@ -193,11 +140,7 @@ mod tests {
                     painter.extend(shapes);
                 },
             );
-            let texts: Vec<_> = out
-                .shapes
-                .iter()
-                .filter(|s| matches!(s.shape, Shape::Text(_)))
-                .collect();
+            let texts: Vec<_> = out.shapes.iter().filter(|s| matches!(s.shape, Shape::Text(_))).collect();
             if opacity == 0.0 {
                 assert!(texts.is_empty());
             } else {
@@ -218,11 +161,7 @@ mod tests {
                 width: 2.0,
                 closed: false,
             },
-            Primitive::Text {
-                point: [0.25, 0.5],
-                text: "author guide".into(),
-                color: [255, 255, 255, 200],
-            },
+            Primitive::Text { point: [0.25, 0.5], text: "author guide".into(), color: [255, 255, 255, 200] },
         ];
         let mut cache = BTreeMap::new();
         let mut visible = BTreeSet::new();
@@ -242,27 +181,16 @@ mod tests {
                     &painter,
                     rect,
                     &primitives,
-                    Images {
-                        cached: &mut cache,
-                        visible: &mut visible,
-                        upload_pixels: &mut upload,
-                    },
+                    Images { cached: &mut cache, visible: &mut visible, upload_pixels: &mut upload },
                 );
                 assert_eq!(shapes.len(), 2);
-                let Shape::Path(path) = &shapes[0] else {
-                    panic!("native line shape")
-                };
-                assert_eq!(
-                    path.points,
-                    vec![egui::pos2(100.0, 130.0), egui::pos2(500.0, 130.0)]
-                );
+                let Shape::Path(path) = &shapes[0] else { panic!("native line shape") };
+                assert_eq!(path.points, vec![egui::pos2(100.0, 130.0), egui::pos2(500.0, 130.0)]);
                 assert_eq!(
                     path.stroke.color,
                     egui::epaint::ColorMode::Solid(Color32::from_rgba_unmultiplied(0, 0, 255, 128))
                 );
-                let Shape::Text(text) = &shapes[1] else {
-                    panic!("native text shape")
-                };
+                let Shape::Text(text) = &shapes[1] else { panic!("native text shape") };
                 assert_eq!(text.pos, egui::pos2(200.0, 180.0));
                 assert_eq!(text.galley.job.text, "author guide");
                 painter.set(reserved, Shape::Vec(shapes));

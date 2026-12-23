@@ -31,11 +31,7 @@ impl Drop for Temp {
         let p = self.0.canonicalize().unwrap();
         let base = std::env::temp_dir().canonicalize().unwrap();
         assert!(
-            p.parent() == Some(base.as_path())
-                && p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("plum-format-")
+            p.parent() == Some(base.as_path()) && p.file_name().unwrap().to_string_lossy().starts_with("plum-format-")
         );
         std::fs::remove_dir_all(p).unwrap();
     }
@@ -73,22 +69,14 @@ fn wait(w: &mut ScriptWorker, choice: Option<Option<PathBuf>>) -> (ScriptResult,
             assert_eq!(prompts, 1, "one format job can select only one stream");
             assert_eq!(request.spec.filters.len(), 1);
             assert_eq!(request.spec.filters[0].1, vec!["pnotes"]);
-            assert!(
-                ["Author Notes", "Note Exchange (four columns)"]
-                    .contains(&request.spec.filters[0].0.as_str())
-            );
+            assert!(["Author Notes", "Note Exchange (four columns)"].contains(&request.spec.filters[0].0.as_str()));
             let stamp = request.lease.project;
-            request
-                .respond(stamp, choice.clone().expect("unexpected file prompt"))
-                .unwrap();
+            request.respond(stamp, choice.clone().expect("unexpected file prompt")).unwrap();
         }
         if let Some(r) = w.poll() {
             return (r, prompts);
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(15),
-            "format worker did not settle"
-        );
+        assert!(start.elapsed() < Duration::from_secs(15), "format worker did not settle");
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -97,12 +85,7 @@ fn worker(root: &Temp, source: &str, caps: Vec<Capability>) -> ScriptWorker {
 }
 fn worker_memory(root: &Temp, source: &str, caps: Vec<Capability>, memory: usize) -> ScriptWorker {
     let mut w = ScriptWorker::spawn_plugin(
-        Limits {
-            memory,
-            time: Duration::from_secs(5),
-            instructions: None,
-            ..Default::default()
-        },
+        Limits { memory, time: Duration::from_secs(5), instructions: None, ..Default::default() },
         caps,
         &Scripts::default(),
         Some(meta(root)),
@@ -127,14 +110,7 @@ fn caps() -> Vec<Capability> {
     Capability::ALL.to_vec()
 }
 fn job(w: &mut ScriptWorker, mode: Mode, world: World, path: Option<PathBuf>) -> ScriptResult {
-    w.submit_format(
-        Request {
-            id: "notes".into(),
-            mode,
-        },
-        Some(world),
-    )
-    .unwrap();
+    w.submit_format(Request { id: "notes".into(), mode }, Some(world)).unwrap();
     let (r, n) = wait(w, Some(path));
     assert_eq!(n, 1);
     r
@@ -215,7 +191,15 @@ fn real_worker_import_is_private_exact_and_one_undo_redo_in_both_modes() {
         assert_eq!(doc.export_fingerprint(), before);
         h.redo(Arc::make_mut(&mut doc)).unwrap().unwrap();
         assert_eq!(doc.export_fingerprint(), expected);
-        w.submit(ScriptJob{file:"=restored".into(),source:"assert(plum.has('file.write_user_choice')and plum.has('ui.panels')and not pcall(saved.info,saved))".into(),world:Some(world(&doc,&mut h)),time_limit:None}).unwrap();
+        w.submit(ScriptJob {
+            file: "=restored".into(),
+            source:
+                "assert(plum.has('file.write_user_choice')and plum.has('ui.panels')and not pcall(saved.info,saved))"
+                    .into(),
+            world: Some(world(&doc, &mut h)),
+            time_limit: None,
+        })
+        .unwrap();
         wait(&mut w, None).0.result.unwrap();
         drop(w);
     }
@@ -228,18 +212,20 @@ fn real_export_publishes_only_at_success_and_restores_scoped_authority() {
     let mut w = worker(&root, SOURCE, caps());
     let (doc, mut h) = project(128);
     let before = doc.export_fingerprint();
-    let r = job(
-        &mut w,
-        Mode::Export,
-        world(&doc, &mut h),
-        Some(path.clone()),
-    );
+    let r = job(&mut w, Mode::Export, world(&doc, &mut h), Some(path.clone()));
     r.result.unwrap();
     assert!(r.commits.is_none());
     assert_eq!(std::fs::read(&path).unwrap(), b"AUTHOR\0\r\n");
     assert_eq!(root.count(), 1);
     assert_eq!(doc.export_fingerprint(), before);
-    w.submit(ScriptJob{file:"=restored".into(),source:"assert(plum.has('notes.edit')and plum.has('metadata.edit')and not pcall(saved.write,saved,'late'))".into(),world:Some(world(&doc,&mut h)),time_limit:None}).unwrap();
+    w.submit(ScriptJob {
+        file: "=restored".into(),
+        source: "assert(plum.has('notes.edit')and plum.has('metadata.edit')and not pcall(saved.write,saved,'late'))"
+            .into(),
+        world: Some(world(&doc, &mut h)),
+        time_limit: None,
+    })
+    .unwrap();
     wait(&mut w, None).0.result.unwrap();
     drop(w);
 }
@@ -251,24 +237,14 @@ fn failed_canceled_and_wrong_extension_selection_leave_file_and_project_unchange
     let (doc, mut h) = project(128);
     let before = doc.export_fingerprint();
     let mut w = worker(&root, SOURCE, caps());
-    let r = job(
-        &mut w,
-        Mode::Import,
-        world(&doc, &mut h),
-        Some(path.clone()),
-    );
+    let r = job(&mut w, Mode::Import, world(&doc, &mut h), Some(path.clone()));
     assert!(r.result.is_err() && r.commits.is_none());
     assert_eq!(doc.export_fingerprint(), before);
     let r = job(&mut w, Mode::Import, world(&doc, &mut h), None);
     assert!(matches!(r.result, Ok(Plain::Boolean(false))) && r.commits.is_none());
     let wrong = root.file("native.lup");
     std::fs::write(&wrong, b"native").unwrap();
-    let r = job(
-        &mut w,
-        Mode::Export,
-        world(&doc, &mut h),
-        Some(wrong.clone()),
-    );
+    let r = job(&mut w, Mode::Export, world(&doc, &mut h), Some(wrong.clone()));
     assert!(r.result.is_err() && r.commits.is_none());
     assert_eq!(std::fs::read(wrong).unwrap(), b"native");
     drop(w);
@@ -277,12 +253,7 @@ fn failed_canceled_and_wrong_extension_selection_leave_file_and_project_unchange
         "ctx.file:write('private');error('Author encoder refused');saved=ctx.file",
     );
     let mut w = worker(&root, &source, caps());
-    let r = job(
-        &mut w,
-        Mode::Export,
-        world(&doc, &mut h),
-        Some(path.clone()),
-    );
+    let r = job(&mut w, Mode::Export, world(&doc, &mut h), Some(path.clone()));
     assert!(r.result.is_err() && r.commits.is_none());
     assert_eq!(std::fs::read(&path).unwrap(), b"fail");
     assert_eq!(root.count(), 2);
@@ -293,25 +264,12 @@ fn missing_capabilities_refuse_before_prompt_and_native_dispatch_cannot_be_forge
     let root = Temp::new();
     let (doc, mut h) = project(128);
     for (mode, caps) in [
-        (
-            Mode::Import,
-            vec![Capability::ReadProject, Capability::ReadUserFile],
-        ),
+        (Mode::Import, vec![Capability::ReadProject, Capability::ReadUserFile]),
         (Mode::Export, vec![Capability::ReadProject]),
-        (
-            Mode::Import,
-            vec![Capability::ReadUserFile, Capability::EditNotes],
-        ),
+        (Mode::Import, vec![Capability::ReadUserFile, Capability::EditNotes]),
     ] {
         let mut w = worker(&root, SOURCE, caps);
-        w.submit_format(
-            Request {
-                id: "notes".into(),
-                mode,
-            },
-            Some(world(&doc, &mut h)),
-        )
-        .unwrap();
+        w.submit_format(Request { id: "notes".into(), mode }, Some(world(&doc, &mut h))).unwrap();
         let (r, n) = wait(&mut w, None);
         assert_eq!(n, 0);
         assert_eq!(r.result.unwrap_err().category, Category::Capability);
@@ -345,14 +303,7 @@ fn cancel_and_destination_conflict_discard_private_output_and_worker_recovers() 
         std::fs::write(&path, b"original").unwrap();
         let (doc, mut h) = project(128);
         let mut w = worker(&root, source, caps());
-        w.submit_format(
-            Request {
-                id: "notes".into(),
-                mode: Mode::Export,
-            },
-            Some(world(&doc, &mut h)),
-        )
-        .unwrap();
+        w.submit_format(Request { id: "notes".into(), mode: Mode::Export }, Some(world(&doc, &mut h))).unwrap();
         let start = Instant::now();
         let mut selected = false;
         loop {
@@ -365,10 +316,7 @@ fn cancel_and_destination_conflict_discard_private_output_and_worker_recovers() 
             if w.progress().fraction == Some(0.5) {
                 break;
             }
-            assert!(
-                w.poll().is_none(),
-                "format finished before staged-output checkpoint"
-            );
+            assert!(w.poll().is_none(), "format finished before staged-output checkpoint");
             assert!(start.elapsed() < Duration::from_secs(10));
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -382,22 +330,11 @@ fn cancel_and_destination_conflict_discard_private_output_and_worker_recovers() 
         let (r, n) = wait(&mut w, None);
         assert_eq!(n, 0);
         let err = r.result.unwrap_err();
-        assert_eq!(
-            err.category,
-            if cancel {
-                Category::Canceled
-            } else {
-                Category::Runtime
-            }
-        );
+        assert_eq!(err.category, if cancel { Category::Canceled } else { Category::Runtime });
         assert!(r.commits.is_none());
         assert_eq!(
             std::fs::read(&path).unwrap(),
-            if cancel {
-                b"original".as_slice()
-            } else {
-                b"outside replacement with different length".as_slice()
-            }
+            if cancel { b"original".as_slice() } else { b"outside replacement with different length".as_slice() }
         );
         assert_eq!(root.count(), 1);
         w.submit(ScriptJob {
@@ -413,10 +350,7 @@ fn cancel_and_destination_conflict_discard_private_output_and_worker_recovers() 
 }
 #[test]
 fn vm_and_output_budget_errors_after_staging_keep_existing_destination() {
-    for body in [
-        "local huge=string.rep('x',8*1024*1024)",
-        "ctx.file:write(string.rep('x',1024*1024+1))",
-    ] {
+    for body in ["local huge=string.rep('x',8*1024*1024)", "ctx.file:write(string.rep('x',1024*1024+1))"] {
         let root = Temp::new();
         let path = root.file("notes.pnotes");
         std::fs::write(&path, b"existing").unwrap();
@@ -425,12 +359,7 @@ fn vm_and_output_budget_errors_after_staging_keep_existing_destination() {
         );
         let mut w = worker_memory(&root, &source, caps(), 4 * 1024 * 1024);
         let (doc, mut h) = project(128);
-        let r = job(
-            &mut w,
-            Mode::Export,
-            world(&doc, &mut h),
-            Some(path.clone()),
-        );
+        let r = job(&mut w, Mode::Export, world(&doc, &mut h), Some(path.clone()));
         let err = r.result.unwrap_err();
         assert!(matches!(err.category, Category::Memory | Category::Budget));
         assert!(r.commits.is_none());
@@ -449,14 +378,7 @@ fn registered_functions_and_extensions_are_snapshots_of_the_authored_declaration
     end"#;
     let mut w = worker(&root, source, caps());
     let (doc, mut h) = project(128);
-    job(
-        &mut w,
-        Mode::Export,
-        world(&doc, &mut h),
-        Some(path.clone()),
-    )
-    .result
-    .unwrap();
+    job(&mut w, Mode::Export, world(&doc, &mut h), Some(path.clone())).result.unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"original callback");
     drop(w);
 }
@@ -484,12 +406,7 @@ capabilities=["project.read","notes.edit","file.read_user_choice","file.write_us
     let mut m = PluginManager::new(Some(root.file("plugins")), Scripts::default());
     let mut prefs = PluginPrefs::default();
     m.install(&src, false, &mut prefs).unwrap();
-    for c in [
-        Capability::ReadProject,
-        Capability::EditNotes,
-        Capability::ReadUserFile,
-        Capability::WriteUserFile,
-    ] {
+    for c in [Capability::ReadProject, Capability::EditNotes, Capability::ReadUserFile, Capability::WriteUserFile] {
         m.set_granted("test.formats", c.name(), true, &mut prefs);
     }
     let (doc, mut h) = project(256);
@@ -523,17 +440,8 @@ capabilities=["project.read","notes.edit","file.read_user_choice","file.write_us
     settle(&mut m, &mut h, None);
     assert_eq!(m.plugin("test.formats").unwrap().status, Status::Ready);
     assert_eq!(m.plugin("test.formats").unwrap().decls.formats.len(), 1);
-    m.run_format(
-        "test.formats",
-        "notes",
-        Mode::Import,
-        Some(world(&doc, &mut h)),
-    )
-    .unwrap();
-    assert!(
-        m.run_command("test.formats", "missing", Some(world(&doc, &mut h)))
-            .is_err()
-    );
+    m.run_format("test.formats", "notes", Mode::Import, Some(world(&doc, &mut h))).unwrap();
+    assert!(m.run_command("test.formats", "missing", Some(world(&doc, &mut h))).is_err());
     let (events, prompts) = settle(&mut m, &mut h, Some(input));
     assert_eq!(prompts, 1);
     assert!(!events.iter().any(|e| matches!(
@@ -543,14 +451,7 @@ capabilities=["project.read","notes.edit","file.read_user_choice","file.write_us
     let (preview, fence) = events
         .into_iter()
         .find_map(|e| match e {
-            PluginEvent::FormatResult {
-                plugin,
-                format,
-                mode,
-                selected,
-                result,
-                lifecycle,
-            } => {
+            PluginEvent::FormatResult { plugin, format, mode, selected, result, lifecycle } => {
                 assert_eq!(plugin, "test.formats");
                 assert_eq!(format, "notes");
                 assert_eq!(mode, Mode::Import);
@@ -572,16 +473,7 @@ capabilities=["project.read","notes.edit","file.read_user_choice","file.write_us
 
 #[test]
 fn published_author_codec_roundtrips_exact_ticks_through_native_writer_and_streamed_columns() {
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Registered format adapters (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("## Registered format adapters (API 0.2)", 1);
     for keys in [128, 256] {
         let root = Temp::new();
         let input = root.file("input.pnotes");
@@ -601,12 +493,7 @@ fn published_author_codec_roundtrips_exact_ticks_through_native_writer_and_strea
         c.apply(&mut h, &mut doc).unwrap();
         drop(c);
         let after = doc.export_fingerprint();
-        let r = job(
-            &mut w,
-            Mode::Export,
-            world(&doc, &mut h),
-            Some(output.clone()),
-        );
+        let r = job(&mut w, Mode::Export, world(&doc, &mut h), Some(output.clone()));
         r.result.unwrap();
         assert!(r.commits.is_none());
         assert_eq!(std::fs::read_to_string(output).unwrap(), expected);
@@ -624,9 +511,7 @@ fn authored_streaming_codec_handles_hundred_thousand_notes_and_split_crlf_in_eig
     let root = Temp::new();
     let input = root.file("large.pnotes");
     let output = root.file("roundtrip.pnotes");
-    let source = super::super::examples::by_id("plumspirit.example.note-exchange")
-        .unwrap()
-        .main_lua();
+    let source = super::super::examples::by_id("plumspirit.example.note-exchange").unwrap().main_lua();
     let mut bytes = String::from("PNOTES1\r\n");
     bytes.push_str(&"\r\n".repeat(8188));
     let mut expected = String::from("PNOTES1\n");
@@ -652,12 +537,7 @@ fn authored_streaming_codec_handles_hundred_thousand_notes_and_split_crlf_in_eig
     let after = c.result().export_fingerprint();
     c.apply(&mut h, &mut doc).unwrap();
     drop(c);
-    let r = job(
-        &mut w,
-        Mode::Export,
-        world(&doc, &mut h),
-        Some(output.clone()),
-    );
+    let r = job(&mut w, Mode::Export, world(&doc, &mut h), Some(output.clone()));
     r.result.unwrap();
     assert!(r.commits.is_none());
     assert_eq!(std::fs::read_to_string(output).unwrap(), expected);
@@ -672,20 +552,13 @@ fn authored_streaming_codec_handles_hundred_thousand_notes_and_split_crlf_in_eig
 fn authored_codec_failure_after_accepted_batches_discards_import_and_retries_cleanly() {
     let root = Temp::new();
     let input = root.file("broken.pnotes");
-    let source = super::super::examples::by_id("plumspirit.example.note-exchange")
-        .unwrap()
-        .main_lua();
+    let source = super::super::examples::by_id("plumspirit.example.note-exchange").unwrap().main_lua();
     let data = format!("PNOTES1\n{}malformed\n", "0,24,60,96\n".repeat(4097));
     std::fs::write(&input, data).unwrap();
     let mut w = worker_memory(&root, source, caps(), 8 * 1024 * 1024);
     let (doc, mut h) = project(128);
     let before = doc.export_fingerprint();
-    let r = job(
-        &mut w,
-        Mode::Import,
-        world(&doc, &mut h),
-        Some(input.clone()),
-    );
+    let r = job(&mut w, Mode::Import, world(&doc, &mut h), Some(input.clone()));
     assert!(r.result.is_err() && r.commits.is_none());
     assert_eq!(doc.export_fingerprint(), before);
     std::fs::write(&input, b"PNOTES1\n9007199254741001,24,60,96").unwrap();

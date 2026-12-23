@@ -1,18 +1,14 @@
 //! v1.0-beta1 (B1-0059): automatic backups of the open project.
 //!
-//! While a project has unsaved changes, a copy is written every
-//! `autobackup_minutes` (Settings → Import / Export; 0 = off) into the backup folder
-//! (`autobackup_folder`, empty = `Backups` in the settings folder) with the
-//! same transactional writer as Save (`native::save_project`: temporary
-//! file → sync → verify → rename). The newest `autobackup_keep` backups of
-//! each project are kept; older ones of that project are deleted.
+//! While a project has unsaved changes, a copy is written every `autobackup_minutes` (Settings → Import / Export; 0 =
+//! off) into the backup folder (`autobackup_folder`, empty = `Backups` in the settings folder) with the same
+//! transactional writer as Save (`native::save_project`: temporary file → sync → verify → rename). The newest
+//! `autobackup_keep` backups of each project are kept; older ones of that project are deleted.
 //!
-//! A backup never changes the project: its path, its saved state, its undo
-//! history and its dirty flag stay as they were. The worker writes a clone of
-//! the document that shares the note chunks (no second copy of the notes),
-//! so editing goes on while it runs — an edit only copies the chunks it
-//! touches. One backup runs at a time; a failure is reported in the status
-//! bar and tried again after the next interval.
+//! A backup never changes the project: its path, its saved state, its undo history and its dirty flag stay as they
+//! were. The worker writes a clone of the document that shares the note chunks (no second copy of the notes), so
+//! editing goes on while it runs — an edit only copies the chunks it touches. One backup runs at a time; a failure is
+//! reported in the status bar and tried again after the next interval.
 
 use super::{DocSource, PlumSpiritApp, files};
 use crate::ui::status_bar::StatusKind;
@@ -39,9 +35,7 @@ pub fn parse_interval(text: &str) -> Result<u32, String> {
     let t = t.strip_suffix("min").unwrap_or(t).trim();
     match t.parse::<u32>() {
         Ok(m) if m <= MAX_INTERVAL_MINUTES => Ok(m),
-        _ => Err(format!(
-            "Enter whole minutes from 0 (off) to {MAX_INTERVAL_MINUTES}."
-        )),
+        _ => Err(format!("Enter whole minutes from 0 (off) to {MAX_INTERVAL_MINUTES}.")),
     }
 }
 
@@ -53,8 +47,7 @@ pub fn parse_keep(text: &str) -> Result<u32, String> {
     }
 }
 
-/// Checks a typed backup folder: empty (the default folder) or a full path
-/// that is not a file.
+/// Checks a typed backup folder: empty (the default folder) or a full path that is not a file.
 pub fn parse_folder(text: &str) -> Result<String, String> {
     let t = text.trim();
     if t.is_empty() {
@@ -62,7 +55,10 @@ pub fn parse_folder(text: &str) -> Result<String, String> {
     }
     let p = Path::new(t);
     if !p.is_absolute() {
-        return Err("Enter a full folder path (for example C:\\PlumSpirit Backups), or leave it empty for the default folder.".into());
+        return Err(
+            "Enter a full folder path (for example C:\\PlumSpirit Backups), or leave it empty for the default folder."
+                .into(),
+        );
     }
     if p.is_file() {
         return Err("That path is a file, not a folder.".into());
@@ -73,8 +69,7 @@ pub fn parse_folder(text: &str) -> Result<String, String> {
 /// The automatic backup's timer and the backup being written.
 #[derive(Default)]
 pub struct AutoBackup {
-    /// When the current stretch of unsaved changes began, or the last backup
-    /// (or failed try) ended.
+    /// When the current stretch of unsaved changes began, or the last backup (or failed try) ended.
     since: Option<Instant>,
     /// (document generation, undo-history state) of the last backup written.
     done: Option<(u64, u64)>,
@@ -130,10 +125,7 @@ pub fn backup_prefix(source: &DocSource, name: &str, generation: u64, session: u
                 .unwrap_or_else(|| files::safe_file_stem(name)),
             fnv(&p.to_string_lossy()),
         ),
-        DocSource::New => (
-            files::safe_file_stem(name),
-            fnv(&format!("new {session} {generation}")),
-        ),
+        DocSource::New => (files::safe_file_stem(name), fnv(&format!("new {session} {generation}"))),
     };
     format!("{stem} [{id:08x}] backup ")
 }
@@ -152,40 +144,20 @@ pub fn utc_stamp(t: SystemTime) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{y:04}-{m:02}-{d:02} {:02}-{:02}-{:02}Z",
-        rem / 3_600,
-        rem / 60 % 60,
-        rem % 60
-    )
+    format!("{y:04}-{m:02}-{d:02} {:02}-{:02}-{:02}Z", rem / 3_600, rem / 60 % 60, rem % 60)
 }
 
 /// Writes `doc` as `<folder>/<prefix><stamp>.lup` with the transactional
 /// writer, then keeps only the newest `keep` backups with this prefix.
 pub fn write_backup(
-    doc: &PlumDocument,
-    folder: &Path,
-    prefix: &str,
-    stamp: &str,
-    keep: u32,
+    doc: &PlumDocument, folder: &Path, prefix: &str, stamp: &str, keep: u32,
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(folder).map_err(|e| {
-        format!(
-            "The backup folder {} could not be created ({}).",
-            folder.display(),
-            crate::audio::engine::sentence(&e)
-        )
+        format!("The backup folder {} could not be created ({}).", folder.display(), crate::audio::engine::sentence(&e))
     })?;
     let path = folder.join(format!("{prefix}{stamp}.lup"));
-    native::save_project(
-        doc,
-        &path,
-        LupControl {
-            cancel: None,
-            progress_notes: None,
-        },
-    )
-    .map_err(|e| format!("{}.", crate::audio::engine::sentence(&e)))?;
+    native::save_project(doc, &path, LupControl { cancel: None, progress_notes: None })
+        .map_err(|e| format!("{}.", crate::audio::engine::sentence(&e)))?;
     prune(folder, prefix, keep);
     Ok(path)
 }
@@ -203,10 +175,7 @@ pub fn prune(folder: &Path, prefix: &str, keep: u32) -> usize {
         .collect();
     names.sort();
     let extra = names.len().saturating_sub(keep.max(1) as usize);
-    names[..extra]
-        .iter()
-        .filter(|n| std::fs::remove_file(folder.join(n)).is_ok())
-        .count()
+    names[..extra].iter().filter(|n| std::fs::remove_file(folder.join(n)).is_ok()).count()
 }
 
 impl PlumSpiritApp {
@@ -214,24 +183,17 @@ impl PlumSpiritApp {
     /// settings folder (none without a settings folder).
     pub(super) fn backup_folder(&self) -> Option<PathBuf> {
         let f = self.settings.autobackup_folder.trim();
-        if f.is_empty() {
-            self.config_dir.as_ref().map(|d| d.join(FOLDER_NAME))
-        } else {
-            Some(PathBuf::from(f))
-        }
+        if f.is_empty() { self.config_dir.as_ref().map(|d| d.join(FOLDER_NAME)) } else { Some(PathBuf::from(f)) }
     }
 
-    /// Once per frame: reports a finished backup and starts the next one when
-    /// it is due. Cheap; schedules one wake-up for the due time instead of
-    /// repainting while idle.
+    /// Once per frame: reports a finished backup and starts the next one when it is due. Cheap; schedules one wake-up
+    /// for the due time instead of repainting while idle.
     pub(super) fn autobackup_tick(&mut self, ctx: &egui::Context) {
         if let Some(r) = &self.autobackup.running {
             let res = match r.rx.try_recv() {
                 Ok(res) => res,
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Err("The backup worker stopped unexpectedly.".to_owned())
-                }
+                Err(mpsc::TryRecvError::Disconnected) => Err("The backup worker stopped unexpectedly.".to_owned()),
             };
             let key = r.key;
             self.autobackup.running = None;
@@ -288,9 +250,8 @@ impl PlumSpiritApp {
             return;
         };
         if self.autobackup.session == 0 {
-            self.autobackup.session = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(1, |d| d.as_nanos() as u64 | 1);
+            self.autobackup.session =
+                SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64 | 1);
         }
         let prefix = backup_prefix(&o.source, o.name(), o.generation, self.autobackup.session);
         // Shares the note chunks: the app's own `Arc` stays unique, so edits
@@ -300,14 +261,12 @@ impl PlumSpiritApp {
         let stamp = utc_stamp(SystemTime::now());
         let (tx, rx) = mpsc::channel();
         let wake = ctx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("plumspirit-backup".into())
-            .spawn(move || {
-                let r = write_backup(&doc, &folder, &prefix, &stamp, keep);
-                drop(doc);
-                let _ = tx.send(r);
-                wake.request_repaint();
-            });
+        let spawned = std::thread::Builder::new().name("plumspirit-backup".into()).spawn(move || {
+            let r = write_backup(&doc, &folder, &prefix, &stamp, keep);
+            drop(doc);
+            let _ = tx.send(r);
+            wake.request_repaint();
+        });
         match spawned {
             Ok(_) => self.autobackup.running = Some(Running { key, rx }),
             Err(e) => {
@@ -326,8 +285,7 @@ mod tests {
     use plumspirit_engine::model::Bpm;
 
     fn scratch(name: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("plumspirit-backup-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("plumspirit-backup-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
@@ -362,18 +320,8 @@ mod tests {
     fn backups_reopen_equal_and_only_the_newest_of_that_project_are_kept() {
         let dir = scratch("prune");
         let doc = PlumDocument::new_project("Song".into(), Bpm::DEFAULT, 960);
-        let a = backup_prefix(
-            &DocSource::Project(PathBuf::from("/x/Song.lup")),
-            "Song",
-            1,
-            7,
-        );
-        let b = backup_prefix(
-            &DocSource::Project(PathBuf::from("/y/Song.lup")),
-            "Song",
-            1,
-            7,
-        );
+        let a = backup_prefix(&DocSource::Project(PathBuf::from("/x/Song.lup")), "Song", 1, 7);
+        let b = backup_prefix(&DocSource::Project(PathBuf::from("/y/Song.lup")), "Song", 1, 7);
         assert_ne!(a, b, "same name, different files");
         assert!(a.starts_with("Song ["));
         let other = write_backup(&doc, &dir, &b, "2026-01-01 00-00-00Z", 3).unwrap();
@@ -381,35 +329,22 @@ mod tests {
             let stamp = format!("2026-10-22 23-00-0{s}Z");
             write_backup(&doc, &dir, &a, &stamp, 3).unwrap();
         }
-        let mut names: Vec<String> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
+        let mut names: Vec<String> =
+            std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         let ours: Vec<&String> = names.iter().filter(|n| n.starts_with(&a)).collect();
         assert_eq!(ours.len(), 3, "{names:?}");
-        assert!(
-            ours[0].contains("23-00-02Z"),
-            "the oldest two went: {ours:?}"
-        );
+        assert!(ours[0].contains("23-00-02Z"), "the oldest two went: {ours:?}");
         assert!(other.exists(), "another project's backup is untouched");
         assert!(!names.iter().any(|n| n.ends_with(".tmp")), "{names:?}");
-        let (back, _) = native::load_project(
-            &dir.join(ours[2]),
-            LupControl {
-                cancel: None,
-                progress_notes: None,
-            },
-        )
-        .unwrap();
+        let (back, _) =
+            native::load_project(&dir.join(ours[2]), LupControl { cancel: None, progress_notes: None }).unwrap();
         assert_eq!(back.fingerprint(), doc.fingerprint());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The app: nothing while saved or before the interval; when due, one
-    /// backup of the current state while edits go on; the project keeps its
-    /// source and unsaved state; no second backup of the same state.
+    /// The app: nothing while saved or before the interval; when due, one backup of the current state while edits go
+    /// on; the project keeps its source and unsaved state; no second backup of the same state.
     #[test]
     fn a_due_backup_is_written_without_touching_the_project_or_blocking_edits() {
         let dir = scratch("app");
@@ -418,66 +353,35 @@ mod tests {
         h.app.settings.autobackup_minutes = 1;
         h.app.autobackup_tick(&h.ctx);
         assert!(h.app.autobackup.since.is_none(), "saved: no timer");
-        assert!(
-            h.app
-                .apply_op(Operation::SetName("Live 2".into()))
-                .is_some()
-        );
+        assert!(h.app.apply_op(Operation::SetName("Live 2".into())).is_some());
         h.app.autobackup_tick(&h.ctx);
         assert!(h.app.autobackup.since.is_some() && !h.app.autobackup.is_running());
         h.app.autobackup.since = Some(Instant::now() - Duration::from_secs(61));
         h.app.autobackup_tick(&h.ctx);
         assert!(h.app.autobackup.is_running());
         // Editing is not refused while the copy is written.
-        assert!(
-            h.app
-                .apply_op(Operation::SetName("Live 3".into()))
-                .is_some()
-        );
+        assert!(h.app.apply_op(Operation::SetName("Live 3".into())).is_some());
         let t0 = Instant::now();
         while h.app.autobackup.is_running() {
             assert!(t0.elapsed() < Duration::from_secs(30), "backup finishes");
             std::thread::sleep(Duration::from_millis(5));
             h.app.autobackup_tick(&h.ctx);
         }
-        let status = h
-            .app
-            .status
-            .as_ref()
-            .map(|s| s.text.clone())
-            .unwrap_or_default();
-        assert!(
-            status.starts_with("Automatic backup saved: Live"),
-            "{status}"
-        );
-        let files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .collect();
+        let status = h.app.status.as_ref().map(|s| s.text.clone()).unwrap_or_default();
+        assert!(status.starts_with("Automatic backup saved: Live"), "{status}");
+        let files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
         assert_eq!(files.len(), 1, "{files:?}");
-        let (back, _) = native::load_project(
-            &files[0],
-            LupControl {
-                cancel: None,
-                progress_notes: None,
-            },
-        )
-        .unwrap();
+        let (back, _) = native::load_project(&files[0], LupControl { cancel: None, progress_notes: None }).unwrap();
         assert_eq!(back.project().name, "Live 2", "the state when it started");
         let o = h.app.open.as_ref().unwrap();
         assert!(o.dirty(), "still unsaved");
-        assert!(
-            matches!(o.source, DocSource::New),
-            "the project's path is unchanged"
-        );
-        // The edit made during the backup is a new state: due again only
-        // after another interval.
+        assert!(matches!(o.source, DocSource::New), "the project's path is unchanged");
+        // The edit made during the backup is a new state: due again only after another interval.
         h.app.autobackup_tick(&h.ctx);
         assert!(!h.app.autobackup.is_running());
         // Off: nothing more is written and the timer stops.
         h.app.settings.autobackup_minutes = 0;
-        h.app.autobackup.since = Some(Instant::now() - Duration::from_secs(3_600));
+        h.app.autobackup.since = Some(Instant::now());
         h.app.autobackup_tick(&h.ctx);
         assert!(!h.app.autobackup.is_running() && h.app.autobackup.since.is_none());
         let _ = std::fs::remove_dir_all(&dir);

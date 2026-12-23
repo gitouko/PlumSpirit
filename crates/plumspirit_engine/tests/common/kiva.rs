@@ -1,30 +1,21 @@
 //! A behavioural emulation of Kiva's MIDI loader (V09-S23, contract §169,
 //! §174; `docs/references/v0_9/KIVA.md`, `docs/EXPORT_CERTIFICATION.md`).
 //!
-//! Written in Rust from the documented behaviour of Kiva-Modded
-//! `14b67d4` (`MIDIFile.cs` header / chunk scan, `MIDITrackParser.cs` first
-//! and second pass, `BufferByteReader.cs`, `MIDIMemoryFile.cs`); no Kiva
-//! code is copied. Times stay in ticks (Kiva converts to seconds; the
-//! conversion is not under test). What it reproduces:
+//! Written in Rust from the documented behaviour of Kiva-Modded `14b67d4` (`MIDIFile.cs` header / chunk scan,
+//! `MIDITrackParser.cs` first and second pass, `BufferByteReader.cs`, `MIDIMemoryFile.cs`); no Kiva code is copied.
+//! Times stay in ticks (Kiva converts to seconds; the conversion is not under test). What it reproduces:
 //!
-//! * the header must be `MThd` with length 6; Format 2 is refused; chunks
-//!   are scanned for `MTrk` — any other chunk type after a track sends Kiva
-//!   into its "corrupt length" recovery, which fails on a chunk that is not
-//!   a track;
-//! * per track, two identical passes; the second starts with the previous
-//!   command the first ended with (Kiva does not reset it); a "Corrupt
-//!   Track" or reading past the chunk ends the pass silently (the rest of
-//!   the track is dropped);
-//! * the byte reader: `Read` honours a pushed-back byte, `ReadFast` ignores
-//!   it (delta times, the first status byte, the velocity, meta lengths);
-//!   running status pushes the data byte back; the previous command is kept
-//!   after meta and SysEx events too;
-//! * SysEx `F0` is read up to the next `F7` byte (its length is not used);
-//!   `F7` and most system messages carry no data; `F2` two bytes, `F3` one;
-//!   `FB` is corrupt; meta types and lengths as `KIVA.md` lists;
-//! * Note On velocity 0 ends a note; same key and channel overlaps close
-//!   last in, first out; notes still open at the end of the pass end where
-//!   the pass stopped; the note byte is read unmasked (keys 0–255).
+//! * the header must be `MThd` with length 6; Format 2 is refused; chunks are scanned for `MTrk` — any other chunk type
+//!   after a track sends Kiva into its "corrupt length" recovery, which fails on a chunk that is not a track;
+//! * per track, two identical passes; the second starts with the previous command the first ended with (Kiva does not
+//!   reset it); a "Corrupt Track" or reading past the chunk ends the pass silently (the rest of the track is dropped);
+//! * the byte reader: `Read` honours a pushed-back byte, `ReadFast` ignores it (delta times, the first status byte, the
+//!   velocity, meta lengths); running status pushes the data byte back; the previous command is kept after meta and
+//!   SysEx events too;
+//! * SysEx `F0` is read up to the next `F7` byte (its length is not used); `F7` and most system messages carry no data;
+//!   `F2` two bytes, `F3` one; `FB` is corrupt; meta types and lengths as `KIVA.md` lists;
+//! * Note On velocity 0 ends a note; same key and channel overlaps close last in, first out; notes still open at the
+//!   end of the pass end where the pass stopped; the note byte is read unmasked (keys 0–255).
 #![allow(dead_code)]
 
 /// A note as Kiva holds it: (start tick, end tick, key, channel, velocity).
@@ -71,47 +62,27 @@ impl KivaFile {
 
     /// Indices of the tracks whose rest was dropped.
     pub fn corrupt(&self) -> Vec<usize> {
-        self.tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.stopped.is_some())
-            .map(|(i, _)| i)
-            .collect()
+        self.tracks.iter().enumerate().filter(|(_, t)| t.stopped.is_some()).map(|(i, _)| i).collect()
     }
 
     pub fn note_events(&self) -> Vec<(u8, bool)> {
-        self.tracks
-            .iter()
-            .flat_map(|t| t.note_events.clone())
-            .collect()
+        self.tracks.iter().flat_map(|t| t.note_events.clone()).collect()
     }
 
     pub fn after_wide(&self) -> Vec<Option<bool>> {
-        self.tracks
-            .iter()
-            .flat_map(|t| t.after_wide.clone())
-            .collect()
+        self.tracks.iter().flat_map(|t| t.after_wide.clone()).collect()
     }
 
-    /// Loaded completely: no error, every track up to End of Track, the
-    /// passes agree.
+    /// Loaded completely: no error, every track up to End of Track, the passes agree.
     pub fn clean(&self) -> bool {
-        self.error.is_none()
-            && self
-                .tracks
-                .iter()
-                .all(|t| t.stopped.is_none() && !t.pass_mismatch)
+        self.error.is_none() && self.tracks.iter().all(|t| t.stopped.is_none() && !t.pass_mismatch)
     }
 }
 
 /// Reads `bytes` the way Kiva loads a file.
 pub fn kiva_load(bytes: &[u8]) -> KivaFile {
     let mut f = KivaFile::default();
-    let u32_at = |i: usize| -> Option<u32> {
-        bytes
-            .get(i..i + 4)
-            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
-    };
+    let u32_at = |i: usize| -> Option<u32> { bytes.get(i..i + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap())) };
     if bytes.get(..4) != Some(&b"MThd"[..]) {
         f.error = Some("Corrupt chunk headers".into());
         return f;
@@ -120,11 +91,7 @@ pub fn kiva_load(bytes: &[u8]) -> KivaFile {
         f.error = Some("Header chunk size isn't 6".into());
         return f;
     }
-    let u16_at = |i: usize| -> u16 {
-        bytes
-            .get(i..i + 2)
-            .map_or(0, |b| u16::from_be_bytes([b[0], b[1]]))
-    };
+    let u16_at = |i: usize| -> u16 { bytes.get(i..i + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]])) };
     f.format = u16_at(8);
     f.division = u16_at(12);
     if f.format == 2 {
@@ -181,13 +148,11 @@ struct Pass {
     tempos: Vec<(u64, u32)>,
 }
 
-/// Past the end of the file, Kiva reads zeros up to the chunk's declared
-/// length. A corrupt length can declare gigabytes; the emulation stops after
-/// this many zeros (the outcome — a track Kiva misreads — is the same).
+/// Past the end of the file, Kiva reads zeros up to the chunk's declared length. A corrupt length can declare
+/// gigabytes; the emulation stops after this many zeros (the outcome — a track Kiva misreads — is the same).
 const ZEROS_EMULATED: usize = 1 << 16;
 
-/// Kiva's byte reader over one chunk: `b` is what the file holds of it,
-/// `len` its declared length.
+/// Kiva's byte reader over one chunk: `b` is what the file holds of it, `len` its declared length.
 struct Reader<'a> {
     b: &'a [u8],
     len: usize,
@@ -242,18 +207,8 @@ impl Reader<'_> {
 
 /// One pass over a chunk; `record`: the first pass (counts, tempos).
 fn pass(body: &[u8], len: usize, prev: u8, record: bool) -> Pass {
-    let mut r = Reader {
-        b: body,
-        len,
-        pos: 0,
-        pushback: None,
-    };
-    let mut out = Pass {
-        track: KivaTrack::default(),
-        counts: [0; 256],
-        prev,
-        tempos: Vec::new(),
-    };
+    let mut r = Reader { b: body, len, pos: 0, pushback: None };
+    let mut out = Pass { track: KivaTrack::default(), counts: [0; 256], prev, tempos: Vec::new() };
     let mut open: Vec<Vec<(u64, u8)>> = vec![Vec::new(); 256 * 16];
     let mut tick = 0u64;
     let mut last_wide = false;
@@ -268,9 +223,7 @@ fn pass(body: &[u8], len: usize, prev: u8, record: bool) -> Pass {
             }
             out.prev = command;
             if last_wide {
-                out.track
-                    .after_wide
-                    .push((command < 0xF0).then_some(explicit));
+                out.track.after_wide.push((command < 0xF0).then_some(explicit));
             }
             last_wide = false;
             let ch = command & 0x0F;
@@ -378,9 +331,7 @@ fn pass(body: &[u8], len: usize, prev: u8, record: bool) -> Pass {
     // Notes still open end where the pass stopped.
     for (slot, stack) in open.iter_mut().enumerate() {
         while let Some((s, v)) = stack.pop() {
-            out.track
-                .notes
-                .push((s, tick, (slot / 16) as u8, (slot % 16) as u8, v));
+            out.track.notes.push((s, tick, (slot / 16) as u8, (slot % 16) as u8, v));
         }
     }
     out

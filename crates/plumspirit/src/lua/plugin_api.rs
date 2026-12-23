@@ -1,13 +1,11 @@
 //! The `plum.plugin` table of a plugin's Lua state (B1-0038, `docs/LUA_API.md`
 //! "Plugins"): the plugin's identity, its registrations and its own files.
 //!
-//! Registrations (commands now; custom tools and the UI families build on the
-//! same table) are allowed while the plugin loads — at the top level of its
-//! entry script, in `on_load()` and in `register()` — and refused afterwards,
-//! so a plugin's menu entries are fixed once it is ready. A reload is a new
-//! Lua state with an empty table: nothing is registered twice. The host keeps
-//! only the declarations (ids, names, tooltips); the functions stay in the
-//! plugin's Lua state.
+//! Registrations (commands now; custom tools and the UI families build on the same table) are allowed while the plugin
+//! loads — at the top level of its entry script, in `on_load()` and in `register()` — and refused afterwards, so a
+//! plugin's menu entries are fixed once it is ready. A reload is a new Lua state with an empty table: nothing is
+//! registered twice. The host keeps only the declarations (ids, names, tooltips); the functions stay in the plugin's
+//! Lua state.
 
 use super::{Category, stop};
 use mlua::{Function, Lua, Table, Value};
@@ -104,9 +102,7 @@ pub(super) const TOOLS: &str = "plumspirit.plugin.tools";
 /// A command / tool id: 1 – 64 characters `a-z 0-9 . _ -`.
 pub fn check_decl_id(id: &str, what: &str) -> mlua::Result<()> {
     let ok = (1..=64).contains(&id.len())
-        && id.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-'
-        });
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-');
     if ok {
         Ok(())
     } else {
@@ -116,26 +112,15 @@ pub fn check_decl_id(id: &str, what: &str) -> mlua::Result<()> {
     }
 }
 
-/// A display text field: required, 1 – `max` characters, no control
-/// characters.
-pub fn text_field(
-    t: &Table,
-    key: &str,
-    what: &str,
-    max: usize,
-    required: bool,
-) -> mlua::Result<String> {
-    let v: Option<String> = t
-        .get(key)
-        .map_err(|_| runtime(format!("{what}: {key} must be a text.")))?;
+/// A display text field: required, 1 – `max` characters, no control characters.
+pub fn text_field(t: &Table, key: &str, what: &str, max: usize, required: bool) -> mlua::Result<String> {
+    let v: Option<String> = t.get(key).map_err(|_| runtime(format!("{what}: {key} must be a text.")))?;
     let v = v.unwrap_or_default().trim().to_owned();
     if required && v.is_empty() {
         return Err(runtime(format!("{what}: {key} is missing.")));
     }
     if v.chars().count() > max || v.chars().any(|c| c.is_control() && c != '\n') {
-        return Err(runtime(format!(
-            "{what}: {key} must be at most {max} characters without control characters."
-        )));
+        return Err(runtime(format!("{what}: {key} must be at most {max} characters without control characters.")));
     }
     Ok(v)
 }
@@ -168,36 +153,29 @@ pub(super) fn install(lua: &Lua, meta: PluginMeta) -> mlua::Result<()> {
     let ui = plum.raw_get::<Table>("ui")?;
     ui.set(
         "notify",
-        lua.create_function(
-            |lua, (text, kind): (mlua::LuaString, Option<mlua::LuaString>)| {
-                super::services::check_write(lua)?;
-                let kind = kind.as_ref().map(mlua::LuaString::to_str).transpose()?;
-                let kind = match kind.as_deref().unwrap_or("info") {
-                    "info" => NoticeKind::Info,
-                    "warning" => NoticeKind::Warning,
-                    "error" => NoticeKind::Error,
-                    other => {
-                        let other = super::diagnostic_text(other, 64);
-                        return Err(runtime(format!(
-                            "notify's kind is \"info\", \"warning\" or \"error\", not \"{other}\"."
-                        )));
-                    }
-                };
-                let text: String = text
-                    .to_str()?
-                    .chars()
-                    .filter(|c| !c.is_control() || *c == ' ')
-                    .take(300)
-                    .collect();
-                if let Some(mut n) = lua.app_data_mut::<Notices>()
-                    && n.0.len() < MAX_NOTICES
-                    && !text.trim().is_empty()
-                {
-                    n.0.push((text, kind));
+        lua.create_function(|lua, (text, kind): (mlua::LuaString, Option<mlua::LuaString>)| {
+            super::services::check_write(lua)?;
+            let kind = kind.as_ref().map(mlua::LuaString::to_str).transpose()?;
+            let kind = match kind.as_deref().unwrap_or("info") {
+                "info" => NoticeKind::Info,
+                "warning" => NoticeKind::Warning,
+                "error" => NoticeKind::Error,
+                other => {
+                    let other = super::diagnostic_text(other, 64);
+                    return Err(runtime(format!(
+                        "notify's kind is \"info\", \"warning\" or \"error\", not \"{other}\"."
+                    )));
                 }
-                Ok(())
-            },
-        )?,
+            };
+            let text: String = text.to_str()?.chars().filter(|c| !c.is_control() || *c == ' ').take(300).collect();
+            if let Some(mut n) = lua.app_data_mut::<Notices>()
+                && n.0.len() < MAX_NOTICES
+                && !text.trim().is_empty()
+            {
+                n.0.push((text, kind));
+            }
+            Ok(())
+        })?,
     )?;
     plum.set("ui", ui)?;
     lua.set_app_data(Notices::default());
@@ -229,20 +207,12 @@ pub(super) fn install(lua: &Lua, meta: PluginMeta) -> mlua::Result<()> {
                 Value::Function(f) => f,
                 _ => return Err(runtime("command{}: run must be a function.")),
             };
-            let mut slot = lua
-                .app_data_mut::<PluginSlot>()
-                .ok_or_else(|| runtime("Only plugins can register commands."))?;
+            let mut slot =
+                lua.app_data_mut::<PluginSlot>().ok_or_else(|| runtime("Only plugins can register commands."))?;
             if slot.decls.commands.iter().any(|c| c.id == id) {
-                return Err(runtime(format!(
-                    "The command \u{201C}{id}\u{201D} is already registered by this plugin."
-                )));
+                return Err(runtime(format!("The command \u{201C}{id}\u{201D} is already registered by this plugin.")));
             }
-            slot.decls.commands.push(CommandDecl {
-                id: id.clone(),
-                name,
-                tooltip,
-                params,
-            });
+            slot.decls.commands.push(CommandDecl { id: id.clone(), name, tooltip, params });
             slot.changed = true;
             drop(slot);
             let fns: Table = lua.named_registry_value(COMMANDS)?;
@@ -259,22 +229,17 @@ pub(super) fn install(lua: &Lua, meta: PluginMeta) -> mlua::Result<()> {
                 .ok_or_else(|| runtime("include() is only available to plugins."))?;
             let rel = super::package::safe_relative(&path).map_err(runtime)?;
             if !path.to_ascii_lowercase().ends_with(".lua") {
-                return Err(runtime(format!(
-                    "include() reads .lua files only (not {path})."
-                )));
+                return Err(runtime(format!("include() reads .lua files only (not {path}).")));
             }
             let full = root.join(rel);
-            let meta = std::fs::metadata(&full)
-                .map_err(|_| runtime(format!("{path} is not in the plugin's folder.")))?;
+            let meta =
+                std::fs::metadata(&full).map_err(|_| runtime(format!("{path} is not in the plugin's folder.")))?;
             if meta.len() > super::package::MAX_FILE_BYTES {
                 return Err(runtime(format!("{path} is too large to include.")));
             }
-            let src = std::fs::read_to_string(&full)
-                .map_err(|e| runtime(format!("{path} could not be read ({e}).")))?;
-            lua.load(src)
-                .set_name(format!("@{path}"))
-                .set_mode(mlua::chunk::ChunkMode::Text)
-                .call(())
+            let src =
+                std::fs::read_to_string(&full).map_err(|e| runtime(format!("{path} could not be read ({e}).")))?;
+            lua.load(src).set_name(format!("@{path}")).set_mode(mlua::chunk::ChunkMode::Text).call(())
         })?,
     )?;
     // Lifecycle plumbing for the host (not part of the documented API).
@@ -298,11 +263,9 @@ pub(super) fn install(lua: &Lua, meta: PluginMeta) -> mlua::Result<()> {
     )?;
     p.set(
         "__run",
-        lua.create_function(
-            |lua, (id, raw): (String, Option<Table>)| -> mlua::Result<Value> {
-                invoke(lua, &id, raw, None)
-            },
-        )?,
+        lua.create_function(|lua, (id, raw): (String, Option<Table>)| -> mlua::Result<Value> {
+            invoke(lua, &id, raw, None)
+        })?,
     )?;
     super::custom::install(lua, &p)?;
     super::reactive::install(lua, &p)?;
@@ -319,9 +282,7 @@ pub(super) struct Notices(pub Vec<(String, NoticeKind)>);
 
 /// The run's notifications (taken).
 pub(super) fn take_notices(lua: &Lua) -> Vec<(String, NoticeKind)> {
-    lua.app_data_mut::<Notices>()
-        .map(|mut n| std::mem::take(&mut n.0))
-        .unwrap_or_default()
+    lua.app_data_mut::<Notices>().map(|mut n| std::mem::take(&mut n.0)).unwrap_or_default()
 }
 
 /// The declarations, when they changed since the last call.
@@ -334,22 +295,13 @@ pub(super) fn take_decls(lua: &Lua) -> Option<Decls> {
     Some(s.decls.clone())
 }
 
-pub(super) fn invoke(
-    lua: &Lua,
-    id: &str,
-    raw: Option<Table>,
-    extra: Option<Table>,
-) -> mlua::Result<Value> {
-    let decl = lua
-        .app_data_ref::<PluginSlot>()
-        .and_then(|s| s.decls.commands.iter().find(|c| c.id == id).cloned());
+pub(super) fn invoke(lua: &Lua, id: &str, raw: Option<Table>, extra: Option<Table>) -> mlua::Result<Value> {
+    let decl = lua.app_data_ref::<PluginSlot>().and_then(|s| s.decls.commands.iter().find(|c| c.id == id).cloned());
     let fns: Table = lua.named_registry_value(COMMANDS)?;
     let f: Function = match fns.get::<Value>(id)? {
         Value::Function(f) => f,
         _ => {
-            return Err(runtime(format!(
-                "The command \u{201C}{id}\u{201D} is not registered by this plugin."
-            )));
+            return Err(runtime(format!("The command \u{201C}{id}\u{201D} is not registered by this plugin.")));
         }
     };
     let ctx = lua.create_table()?;
@@ -360,10 +312,7 @@ pub(super) fn invoke(
             Some(t) => t,
             None => lua.create_table()?,
         };
-        ctx.set(
-            "params",
-            super::custom::params_to_ctx(lua, &d.params, &raw)?,
-        )?;
+        ctx.set("params", super::custom::params_to_ctx(lua, &d.params, &raw)?)?;
     }
     ctx.set("command", id)?;
     if let Some(extra) = extra {

@@ -1,25 +1,18 @@
 //! v1.0-Launch L-D01 / L-D03: MIDI files inside compressed downloads.
 //!
-//! [`open_archive`] walks an archive chain — `.zip`, `.7z`, `.gz`, `.xz`,
-//! `.zst`, `.tar` and their combinations (`.tar.gz`, `.tar.xz`, `.tar.zst`,
-//! an archive inside an archive) — recognising every layer by its decoded
-//! magic, never by its file name, and returns the MIDI files it found as
-//! [`Candidate`]s: each one decoded into an ephemeral [`Spool`] (a private
-//! temporary folder deleted when the spool is dropped) so the normal MIDI
-//! import reads it exactly like a file opened directly. A plain MIDI never
-//! comes here (the direct path stays the fast path).
+//! [`open_archive`] walks an archive chain — `.zip`, `.7z`, `.gz`, `.xz`, `.zst`, `.tar` and their combinations
+//! (`.tar.gz`, `.tar.xz`, `.tar.zst`, an archive inside an archive) — recognising every layer by its decoded magic,
+//! never by its file name, and returns the MIDI files it found as [`Candidate`]s: each one decoded into an ephemeral
+//! [`Spool`] (a private temporary folder deleted when the spool is dropped) so the normal MIDI import reads it exactly
+//! like a file opened directly. A plain MIDI never comes here (the direct path stays the fast path).
 //!
-//! Every byte goes through one bounded, cancellable reader ([`Meter`]):
-//! total and per-entry output, the expansion ratio, the number of entries,
-//! the nesting depth and a deadline are limited ([`Limits`]); decoders get
-//! fixed memory limits (LZMA dictionary, zstd window). Nothing is read with
-//! an unbounded `read_to_end`. Entry names are only displayed — files are
-//! spooled under PlumSpirit's own names, so a name with `..`, an absolute
-//! path, a drive or a UNC prefix cannot write anywhere; links and devices are
-//! skipped; zip CRCs, gzip / xz / zstd checks are verified; encrypted entries
-//! and unsupported methods are reported, not guessed. 7z headers are bounded
-//! before decoding (`sevenz.rs`). RAR is recognised and reported: no freely
-//! licensed RAR decoder exists (L-S10).
+//! Every byte goes through one bounded, cancellable reader ([`Meter`]): total and per-entry output, the expansion
+//! ratio, the number of entries, the nesting depth and a deadline are limited ([`Limits`]); decoders get fixed memory
+//! limits (LZMA dictionary, zstd window). Nothing is read with an unbounded `read_to_end`. Entry names are only
+//! displayed — files are spooled under PlumSpirit's own names, so a name with `..`, an absolute path, a drive or a UNC
+//! prefix cannot write anywhere; links and devices are skipped; zip CRCs, gzip / xz / zstd checks are verified;
+//! encrypted entries and unsupported methods are reported, not guessed. 7z headers are bounded before decoding
+//! (`sevenz.rs`). RAR is recognised and reported: no freely licensed RAR decoder exists (L-S10).
 
 pub mod sevenz;
 pub mod tar;
@@ -190,15 +183,9 @@ fn unwrap_io(e: io::Error, what: &str) -> ArchiveError {
     // The operating system failed (disk, permissions): an io error. A
     // decoder that stops on its data (any other kind): damaged content.
     if e.raw_os_error().is_some()
-        || matches!(
-            e.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::OutOfMemory
-        )
+        || matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::OutOfMemory)
     {
-        return ArchiveError::Io(format!(
-            "{what} could not be read: {}",
-            crate::audio::engine::sentence(&e)
-        ));
+        return ArchiveError::Io(format!("{what} could not be read: {}", crate::audio::engine::sentence(&e)));
     }
     ArchiveError::Malformed(format!(
         "{what} is damaged or incomplete ({}).",
@@ -252,9 +239,8 @@ impl<'a> Budget<'a> {
     }
 }
 
-/// The bounded reader every decoded byte passes through: per-entry and total
-/// output, the expansion ratio against `compressed()`, cancellation and the
-/// deadline (checked every 1 MiB).
+/// The bounded reader every decoded byte passes through: per-entry and total output, the expansion ratio against
+/// `compressed()`, cancellation and the deadline (checked every 1 MiB).
 pub struct Meter<'b, 'a, R> {
     inner: R,
     budget: &'b Budget<'a>,
@@ -267,14 +253,7 @@ pub struct Meter<'b, 'a, R> {
 
 impl<'b, 'a, R: Read> Meter<'b, 'a, R> {
     fn new(inner: R, budget: &'b Budget<'a>, what: &str) -> Self {
-        Meter {
-            inner,
-            budget,
-            what: what.to_owned(),
-            out: 0,
-            since_check: 0,
-            compressed: None,
-        }
+        Meter { inner, budget, what: what.to_owned(), out: 0, since_check: 0, compressed: None }
     }
 
     fn limit(&self, n: u64) -> Result<(), ArchiveError> {
@@ -322,15 +301,10 @@ impl<R: Read> Read for Meter<'_, '_, R> {
 
 /// Human byte size for messages.
 fn bytes(n: u64) -> String {
-    if n >= 1 << 30 {
-        format!("{} GB", n >> 30)
-    } else {
-        format!("{} MB", n >> 20)
-    }
+    if n >= 1 << 30 { format!("{} GB", n >> 30) } else { format!("{} MB", n >> 20) }
 }
 
-/// A private temporary folder for decoded files; removed (with everything
-/// in it) when dropped.
+/// A private temporary folder for decoded files; removed (with everything in it) when dropped.
 pub struct Spool {
     dir: PathBuf,
     next: u32,
@@ -354,25 +328,15 @@ impl Spool {
                 crate::audio::engine::sentence(&e)
             ))
         })?;
-        Ok(Spool {
-            dir,
-            next: 0,
-            reserve,
-        })
+        Ok(Spool { dir, next: 0, reserve })
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// Copies `head` then the rest of `r` into a new spool file (64 KiB at a
-    /// time; free space checked every 64 MiB).
-    fn write(
-        &mut self,
-        head: &[u8],
-        r: &mut dyn Read,
-        what: &str,
-    ) -> Result<(PathBuf, u64), ArchiveError> {
+    /// Copies `head` then the rest of `r` into a new spool file (64 KiB at a time; free space checked every 64 MiB).
+    fn write(&mut self, head: &[u8], r: &mut dyn Read, what: &str) -> Result<(PathBuf, u64), ArchiveError> {
         self.next += 1;
         let path = self.dir.join(format!("{:05}.bin", self.next));
         let fail = |e: io::Error| {
@@ -422,10 +386,7 @@ impl Spool {
 impl Drop for Spool {
     fn drop(&mut self) {
         if let Err(e) = std::fs::remove_dir_all(&self.dir) {
-            log::warn!(
-                "temporary archive folder {} not removed: {e}",
-                self.dir.display()
-            );
+            log::warn!("temporary archive folder {} not removed: {e}", self.dir.display());
         }
     }
 }
@@ -433,8 +394,7 @@ impl Drop for Spool {
 /// A MIDI file found in an archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
-    /// Where it was: the archive's name, then each entry (`›` joined for
-    /// display by [`Candidate::logical_path`]).
+    /// Where it was: the archive's name, then each entry (`›` joined for display by [`Candidate::logical_path`]).
     pub chain: Vec<String>,
     /// The decoded file in the spool.
     pub file: PathBuf,
@@ -450,8 +410,7 @@ impl Candidate {
 /// What an archive held.
 pub struct Opened {
     pub candidates: Vec<Candidate>,
-    /// Entries that were skipped and why (encrypted, unsupported method,
-    /// link, 7z / RAR inside, …), as sentences.
+    /// Entries that were skipped and why (encrypted, unsupported method, link, 7z / RAR inside, …), as sentences.
     pub notes: Vec<String>,
     /// Owns the decoded files; drop it when the MIDI has been read.
     pub spool: Spool,
@@ -467,15 +426,10 @@ pub fn display_name(raw: &str) -> String {
         .filter(|p| !(p.len() == 2 && p.ends_with(':')))
         .collect();
     let joined = parts.join("/");
-    if joined.is_empty() {
-        "(unnamed)".into()
-    } else {
-        joined
-    }
+    if joined.is_empty() { "(unnamed)".into() } else { joined }
 }
 
-/// The name a compressed stream's content gets: `a.mid.gz` → `a.mid`,
-/// `a.tgz` → `a.tar`.
+/// The name a compressed stream's content gets: `a.mid.gz` → `a.mid`, `a.tgz` → `a.tar`.
 fn inner_name(name: &str, f: Format) -> String {
     let lower = name.to_ascii_lowercase();
     for (ext, rep) in [
@@ -498,10 +452,7 @@ fn inner_name(name: &str, f: Format) -> String {
 /// Opens the archive at `path`: every MIDI in it (by content), decoded into
 /// a spool under `spool_root`. `Ok` with no candidates when it holds none.
 pub fn open_archive(
-    path: &Path,
-    limits: &Limits,
-    cancel: &AtomicBool,
-    spool_root: &Path,
+    path: &Path, limits: &Limits, cancel: &AtomicBool, spool_root: &Path,
 ) -> Result<Opened, ArchiveError> {
     let budget = Budget::new(limits.clone(), cancel);
     let mut w = Walker {
@@ -510,16 +461,9 @@ pub fn open_archive(
         candidates: Vec::new(),
         notes: Vec::new(),
     };
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "archive".into());
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
     w.walk_file(path, vec![name], 0)?;
-    Ok(Opened {
-        candidates: w.candidates,
-        notes: w.notes,
-        spool: w.spool,
-    })
+    Ok(Opened { candidates: w.candidates, notes: w.notes, spool: w.spool })
 }
 
 struct Walker<'b, 'a> {
@@ -557,12 +501,7 @@ impl Walker<'_, '_> {
     }
 
     /// A file on disk (the archive itself or a spooled entry).
-    fn walk_file(
-        &mut self,
-        path: &Path,
-        chain: Vec<String>,
-        depth: usize,
-    ) -> Result<(), ArchiveError> {
+    fn walk_file(&mut self, path: &Path, chain: Vec<String>, depth: usize) -> Result<(), ArchiveError> {
         self.budget.check()?;
         let mut f = self.open(path, &chain)?;
         let what = format!("“{}”", chain.join(" › "));
@@ -622,10 +561,7 @@ impl Walker<'_, '_> {
                 chain2.push(inner);
                 let what2 = format!("“{}”", chain2.join(" › "));
                 let counter = std::rc::Rc::new(std::cell::Cell::new(0u64));
-                let shared = SharedCount {
-                    inner: f,
-                    count: std::rc::Rc::clone(&counter),
-                };
+                let shared = SharedCount { inner: f, count: std::rc::Rc::clone(&counter) };
                 let mut dec = stream_decoder(format, shared, &what)?;
                 let mut m = Meter::new(&mut *dec, self.budget, &what2);
                 let c = std::rc::Rc::clone(&counter);
@@ -641,10 +577,7 @@ impl Walker<'_, '_> {
                 Ok(())
             }
             Format::Bzip2 => {
-                self.notes.push(format!(
-                    "{what} is a {} archive, which PlumSpirit cannot open yet.",
-                    format.name()
-                ));
+                self.notes.push(format!("{what} is a {} archive, which PlumSpirit cannot open yet.", format.name()));
                 Ok(())
             }
             Format::Midi | Format::Unknown => Ok(()),
@@ -652,12 +585,7 @@ impl Walker<'_, '_> {
     }
 
     /// Entries of a tar stream.
-    fn walk_tar(
-        &mut self,
-        r: &mut dyn Read,
-        chain: Vec<String>,
-        depth: usize,
-    ) -> Result<(), ArchiveError> {
+    fn walk_tar(&mut self, r: &mut dyn Read, chain: Vec<String>, depth: usize) -> Result<(), ArchiveError> {
         let what = format!("“{}”", chain.join(" › "));
         let mut t = tar::TarReader::new(r);
         let mut seen: std::collections::HashMap<String, usize> = Default::default();
@@ -674,8 +602,7 @@ impl Walker<'_, '_> {
             let what2 = format!("“{}”", chain2.join(" › "));
             if !e.regular {
                 if let Some(kind) = e.skipped_kind {
-                    self.notes
-                        .push(format!("{what2} is a {kind} and was skipped."));
+                    self.notes.push(format!("{what2} is a {kind} and was skipped."));
                 }
                 t.skip_data(&what)?;
                 continue;
@@ -689,16 +616,9 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// Decoded content of an entry or a stream: a MIDI is spooled and kept,
-    /// a tar is walked as it streams, another archive is spooled, walked and
-    /// removed again; anything else is left unread.
-    fn take(
-        &mut self,
-        mut r: impl Read,
-        chain: Vec<String>,
-        depth: usize,
-        what: &str,
-    ) -> Result<(), ArchiveError> {
+    /// Decoded content of an entry or a stream: a MIDI is spooled and kept, a tar is walked as it streams, another
+    /// archive is spooled, walked and removed again; anything else is left unread.
+    fn take(&mut self, mut r: impl Read, chain: Vec<String>, depth: usize, what: &str) -> Result<(), ArchiveError> {
         let head = read_head(&mut r).map_err(|e| unwrap_io(e, what))?;
         match detect(&head) {
             Format::Midi => {
@@ -743,10 +663,9 @@ impl Walker<'_, '_> {
     }
 }
 
-/// What the archive chooser shows about a MIDI candidate without importing
-/// it (L-D02): the header's format and track count, and the note-ons a quick
-/// scan counts (velocity > 0; `None` past [`COUNT_LIMIT`] or when the scan
-/// meets something it does not understand — the import is the exact count).
+/// What the archive chooser shows about a MIDI candidate without importing it (L-D02): the header's format and track
+/// count, and the note-ons a quick scan counts (velocity > 0; `None` past [`COUNT_LIMIT`] or when the scan meets
+/// something it does not understand — the import is the exact count).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SmfInfo {
     pub format: Option<u16>,
@@ -837,13 +756,7 @@ pub fn quick_info(path: &Path, cancel: &AtomicBool) -> SmfInfo {
         return info;
     };
     let size = f.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-    let mut b = Bytes {
-        r: f,
-        buf: vec![0u8; 1 << 20],
-        pos: 0,
-        len: 0,
-        read: 0,
-    };
+    let mut b = Bytes { r: f, buf: vec![0u8; 1 << 20], pos: 0, len: 0, read: 0 };
     let _ = (|| -> io::Result<Option<()>> {
         // The header: at the start, or inside a RIFF RMID `data` chunk.
         let mut tag = [0u8; 4];
@@ -973,20 +886,11 @@ impl<R: Read> Read for SharedCount<R> {
 /// LZMA dictionary memory an xz stream may ask for (KiB).
 const XZ_MEM_LIMIT_KB: u32 = 256 * 1024;
 
-/// A streaming decoder for a single-stream format (concatenated members /
-/// streams / frames included).
-fn stream_decoder<'r, R: Read + 'r>(
-    f: Format,
-    r: R,
-    what: &str,
-) -> Result<Box<dyn Read + 'r>, ArchiveError> {
+/// A streaming decoder for a single-stream format (concatenated members / streams / frames included).
+fn stream_decoder<'r, R: Read + 'r>(f: Format, r: R, what: &str) -> Result<Box<dyn Read + 'r>, ArchiveError> {
     Ok(match f {
         Format::Gzip => Box::new(flate2::read::MultiGzDecoder::new(r)),
-        Format::Xz => Box::new(lzma_rust2::XzReader::new_mem_limit(
-            r,
-            true,
-            XZ_MEM_LIMIT_KB,
-        )),
+        Format::Xz => Box::new(lzma_rust2::XzReader::new_mem_limit(r, true, XZ_MEM_LIMIT_KB)),
         Format::Zstd => Box::new(ZstdReader::new(r, what)?),
         _ => unreachable!("not a stream format"),
     })
@@ -995,24 +899,17 @@ fn stream_decoder<'r, R: Read + 'r>(
 /// Zstandard frames one after another (skippable frames skipped), each
 /// within ruzstd's default 128 MiB window limit; checksums verified.
 struct ZstdReader<R: Read> {
-    dec: Option<
-        ruzstd::decoding::StreamingDecoder<io::BufReader<R>, ruzstd::decoding::FrameDecoder>,
-    >,
+    dec: Option<ruzstd::decoding::StreamingDecoder<io::BufReader<R>, ruzstd::decoding::FrameDecoder>>,
     src: Option<io::BufReader<R>>,
     what: String,
 }
 
 impl<R: Read> ZstdReader<R> {
     fn new(r: R, what: &str) -> Result<Self, ArchiveError> {
-        let mut z = ZstdReader {
-            dec: None,
-            src: Some(io::BufReader::with_capacity(1 << 16, r)),
-            what: what.to_owned(),
-        };
+        let mut z =
+            ZstdReader { dec: None, src: Some(io::BufReader::with_capacity(1 << 16, r)), what: what.to_owned() };
         if !z.next_frame().map_err(|e| unwrap_io(e, what))? {
-            return Err(ArchiveError::Malformed(format!(
-                "{what} holds no Zstandard frame."
-            )));
+            return Err(ArchiveError::Malformed(format!("{what} holds no Zstandard frame.")));
         }
         Ok(z)
     }
@@ -1064,10 +961,8 @@ impl<R: Read> Read for ZstdReader<R> {
             if n > 0 || buf.is_empty() {
                 return Ok(n);
             }
-            if let (Some(want), got) = (
-                d.decoder.get_checksum_from_data(),
-                d.decoder.get_calculated_checksum(),
-            ) && Some(want) != got
+            if let (Some(want), got) = (d.decoder.get_checksum_from_data(), d.decoder.get_calculated_checksum())
+                && Some(want) != got
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,

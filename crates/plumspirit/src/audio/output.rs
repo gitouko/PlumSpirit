@@ -1,6 +1,5 @@
-//! Output device, sample rate and buffer choices (v0.8 contract §134): only
-//! what the device reports is offered; anything unavailable falls back to the
-//! device's default (said in the log and the Audio Settings window).
+//! Output device, sample rate and buffer choices (v0.8 contract §134): only what the device reports is offered;
+//! anything unavailable falls back to the device's default (said in the log and the Audio Settings window).
 
 use cpal::traits::{DeviceTrait, HostTrait};
 
@@ -30,9 +29,7 @@ pub struct DeviceInfo {
 }
 
 pub fn device_name(d: &cpal::Device) -> String {
-    d.description()
-        .map(|d| d.name().to_owned())
-        .unwrap_or_else(|_| "unnamed device".into())
+    d.description().map(|d| d.name().to_owned()).unwrap_or_else(|_| "unnamed device".into())
 }
 
 /// The output devices of the default host (may be slow: call off the audio
@@ -50,9 +47,7 @@ pub fn list_devices() -> Vec<DeviceInfo> {
         if let Ok(cfgs) = d.supported_output_configs() {
             for c in cfgs {
                 for r in COMMON_RATES {
-                    if (c.min_sample_rate()..=c.max_sample_rate()).contains(&r)
-                        && !rates.contains(&r)
-                    {
+                    if (c.min_sample_rate()..=c.max_sample_rate()).contains(&r) && !rates.contains(&r) {
                         rates.push(r);
                     }
                 }
@@ -79,20 +74,10 @@ pub fn list_devices() -> Vec<DeviceInfo> {
     out
 }
 
-/// The device and stream configuration for `cfg`, with notes for every
-/// choice that could not be honoured.
+/// The device and stream configuration for `cfg`, with notes for every choice that could not be honoured.
 pub fn resolve(
     cfg: &OutputConfig,
-) -> Result<
-    (
-        cpal::Device,
-        String,
-        cpal::SampleFormat,
-        cpal::StreamConfig,
-        Vec<String>,
-    ),
-    String,
-> {
+) -> Result<(cpal::Device, String, cpal::SampleFormat, cpal::StreamConfig, Vec<String>), String> {
     let host = cpal::default_host();
     let mut notes = Vec::new();
     let mut device = None;
@@ -101,24 +86,17 @@ pub fn resolve(
             device = list.into_iter().find(|d| &device_name(d) == want);
         }
         if device.is_none() {
-            notes.push(format!(
-                "The audio device “{want}” was not found; using the default device."
-            ));
+            notes.push(format!("The audio device “{want}” was not found; using the default device."));
         }
     }
     let device = match device {
         Some(d) => d,
-        None => host
-            .default_output_device()
-            .ok_or_else(|| "No audio output device was found.".to_owned())?,
+        None => host.default_output_device().ok_or_else(|| "No audio output device was found.".to_owned())?,
     };
     let name = device_name(&device);
-    let default = device.default_output_config().map_err(|e| {
-        format!(
-            "The audio device could not be configured: {}.",
-            super::engine::sentence(&e)
-        )
-    })?;
+    let default = device
+        .default_output_config()
+        .map_err(|e| format!("The audio device could not be configured: {}.", super::engine::sentence(&e)))?;
     let mut chosen = default;
     if let Some(rate) = cfg.sample_rate.filter(|&r| r != default.sample_rate()) {
         let range = device.supported_output_configs().ok().and_then(|cs| {
@@ -131,19 +109,13 @@ pub fn resolve(
                         && (c.min_sample_rate()..=c.max_sample_rate()).contains(&rate)
                 })
                 .or_else(|| {
-                    cs.iter().find(|c| {
-                        c.channels() >= 2
-                            && (c.min_sample_rate()..=c.max_sample_rate()).contains(&rate)
-                    })
+                    cs.iter().find(|c| c.channels() >= 2 && (c.min_sample_rate()..=c.max_sample_rate()).contains(&rate))
                 })
                 .cloned()
         });
         match range {
             Some(r) => chosen = r.with_sample_rate(rate),
-            None => notes.push(format!(
-                "{rate} Hz is not supported by “{name}”; using {} Hz.",
-                default.sample_rate()
-            )),
+            None => notes.push(format!("{rate} Hz is not supported by “{name}”; using {} Hz.", default.sample_rate())),
         }
     }
     let format = chosen.sample_format();
@@ -157,9 +129,7 @@ pub fn resolve(
             cpal::SupportedBufferSize::Range { min, max } => {
                 let c = b.clamp(min, max);
                 config.buffer_size = cpal::BufferSize::Fixed(c);
-                notes.push(format!(
-                    "A buffer of {b} frames is outside {min}–{max}; using {c}."
-                ));
+                notes.push(format!("A buffer of {b} frames is outside {min}–{max}; using {c}."));
             }
             cpal::SupportedBufferSize::Unknown => {
                 notes.push("This device does not report buffer sizes; its default is used.".into());
@@ -186,8 +156,7 @@ mod tests {
 
     #[test]
     fn listing_and_resolving_never_panic_without_a_device() {
-        // The sandbox has no audio device: an empty list and a clear error
-        // (or a working default where one exists).
+        // The sandbox has no audio device: an empty list and a clear error (or a working default where one exists).
         let _ = list_devices();
         match resolve(&OutputConfig {
             device: Some("nonexistent device".into()),

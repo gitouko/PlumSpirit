@@ -1,5 +1,5 @@
 use super::*;
-use crate::lua::{Capability, Host, Limits};
+use crate::lua::{Host, Limits};
 use std::collections::BTreeMap;
 fn word(n: usize) -> [u8; 2] {
     (n as u16).to_be_bytes()
@@ -55,9 +55,7 @@ pub(in crate::lua::text::fonts) fn fixture(layers: usize, mutate: usize) -> Vec<
     cpal.extend(16u32.to_be_bytes());
     cpal.extend(word(0));
     cpal.extend(word(if mutate == 5 { 3 } else { 2 }));
-    cpal.extend([
-        0, 0, 255, 255, 0, 255, 0, 128, 255, 0, 0, 0, 255, 255, 255, 255,
-    ]);
+    cpal.extend([0, 0, 255, 255, 0, 255, 0, 128, 255, 0, 0, 0, 255, 255, 255, 255]);
     tables.insert(*b"COLR", colr);
     if mutate != 6 {
         tables.insert(*b"CPAL", cpal);
@@ -99,14 +97,7 @@ pub(in crate::lua::text::fonts) fn fixture(layers: usize, mutate: usize) -> Vec<
     out
 }
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(64 * 1024 * 1024));
     h.lua
         .globals()
@@ -116,18 +107,8 @@ fn host() -> Host {
                 .create_function(|lua, (layers, mutate): (Option<usize>, Option<usize>)| {
                     let bytes = fixture(layers.unwrap_or(3), mutate.unwrap_or(0));
                     let (job, budget) = context(lua)?;
-                    let native = budget
-                        .reserve(bytes.len() * 2 + 1024 * 1024)
-                        .map_err(|e| e.lua())?;
-                    store(
-                        lua,
-                        job,
-                        bytes,
-                        0,
-                        "selected_file",
-                        "controlled-colr.ttf".into(),
-                        native,
-                    )
+                    let native = budget.reserve(bytes.len() * 2 + 1024 * 1024).map_err(|e| e.lua())?;
+                    store(lua, job, bytes, 0, "selected_file", "controlled-colr.ttf".into(), native)
                 })
                 .unwrap(),
         )
@@ -162,16 +143,8 @@ fn original_layer_order_palette_alpha_and_foreground_are_exact_and_outline_compo
     "#,
     );
     h.lua.gc_collect().unwrap();
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
-    assert_eq!(
-        h.run("expired-color.lua", "return held:color_layers(0)")
-            .unwrap_err()
-            .category,
-        Category::Expired
-    );
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
+    assert_eq!(h.run("expired-color.lua", "return held:color_layers(0)").unwrap_err().category, Category::Expired);
     h.lua.globals().set("held", Value::Nil).unwrap();
     clear(&h);
 }
@@ -204,10 +177,8 @@ fn native_quota_and_vm_output_failure_preserve_font_and_allow_retry() {
             "hold_native",
             h.lua
                 .create_function(move |_, ()| {
-                    *sink.borrow_mut() = Some(
-                        b.reserve(64 * 1024 * 1024 - b.used() - PARSER_WORK - 1024)
-                            .map_err(|e| e.lua())?,
-                    );
+                    *sink.borrow_mut() =
+                        Some(b.reserve(64 * 1024 * 1024 - b.used() - PARSER_WORK - 1024).map_err(|e| e.lua())?);
                     Ok(())
                 })
                 .unwrap(),
@@ -225,32 +196,7 @@ fn native_quota_and_vm_output_failure_preserve_font_and_allow_retry() {
                 .unwrap(),
         )
         .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     run(
         &h,
         "local f=fixture_font(256);local id=f:glyph_id('O');hold_native();local ok,e=pcall(function()f:color_layers(id,{max_layers=256})end);release_native();assert(not ok and tostring(e):lower():find('budget'));local opts={max_layers=256};limit_vm();ok=pcall(function()f:color_layers(id,opts)end);restore_vm();assert(not ok);assert(f:color_layers(id,opts).count==256)",
@@ -283,34 +229,20 @@ fn cancellation_during_layer_scan_and_output_discards_every_partial_result() {
                     .unwrap(),
             )
             .unwrap();
-        let e = h
-            .run(
-                "cancel-color.lua",
-                "local f=fixture_font(256);controlled_layers(f,f:glyph_id('O'))",
-            )
-            .unwrap_err();
+        let e =
+            h.run("cancel-color.lua", "local f=fixture_font(256);controlled_layers(f,f:glyph_id('O'))").unwrap_err();
         assert_eq!(e.category, Category::Canceled);
         clear(&h);
-        run(
-            &h,
-            "local f=fixture_font();assert(f:color_layers(f:glyph_id('O')).count==3)",
-        );
+        run(&h, "local f=fixture_font();assert(f:color_layers(f:glyph_id('O')).count==3)");
         clear(&h);
     }
 }
 #[cfg(windows)]
 #[test]
 fn actual_windows_installed_emoji_exposes_compatible_v0_layers_without_v1_paint_execution() {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [Capability::ListFonts],
-    )
-    .unwrap();
-    h.lua
-        .set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, [crate::lua::Capability::ListFonts])
+        .unwrap();
+    h.lua.set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
     h.lua
         .globals()
         .set(
@@ -349,16 +281,7 @@ fn actual_windows_installed_emoji_exposes_compatible_v0_layers_without_v1_paint_
 #[test]
 fn published_original_layer_example_executes_over_real_glyf_contours() {
     let h = host();
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Color glyph layers (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("## Color glyph layers (API 0.2)", 1);
     run(
         &h,
         &format!(

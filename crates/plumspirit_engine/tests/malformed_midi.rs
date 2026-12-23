@@ -4,9 +4,7 @@
 mod common;
 
 use common::*;
-use plumspirit_engine::midi::{
-    ImportWarning, MidiErrorKind, export_to_bytes, import_bytes, validate_exported_bytes,
-};
+use plumspirit_engine::midi::{ImportWarning, MidiErrorKind, export_to_bytes, import_bytes, validate_exported_bytes};
 
 fn err_kind(bytes: &[u8]) -> MidiErrorKind {
     import_bytes(bytes).expect_err("should be rejected").kind
@@ -14,11 +12,7 @@ fn err_kind(bytes: &[u8]) -> MidiErrorKind {
 
 fn valid_file() -> Vec<u8> {
     let mut t = TrackBytes::new();
-    t.meta(0, 0x03, b"T")
-        .on(0, 0, 60, 100)
-        .off(96, 0, 60, 0)
-        .on(96, 1, 62, 90)
-        .off(192, 1, 62, 0);
+    t.meta(0, 0x03, b"T").on(0, 0, 60, 100).off(96, 0, 60, 0).on(96, 1, 62, 90).off(192, 1, 62, 0);
     smf(1, 96, &[t.eot(192)])
 }
 
@@ -26,26 +20,11 @@ fn valid_file() -> Vec<u8> {
 fn truncated_header() {
     assert_eq!(err_kind(b""), MidiErrorKind::NotMidi);
     assert_eq!(err_kind(b"MTh"), MidiErrorKind::NotMidi);
-    assert_eq!(
-        err_kind(b"RIFF\x00\x00\x00\x06\x00\x01"),
-        MidiErrorKind::NotMidi
-    );
-    assert_eq!(
-        err_kind(b"MThd\x00\x00\x00\x06\x00\x01"),
-        MidiErrorKind::TruncatedHeader
-    );
-    assert_eq!(
-        err_kind(b"MThd\x00\x00\x00\x02\x00\x01\x00\x01"),
-        MidiErrorKind::TruncatedHeader
-    );
-    assert_eq!(
-        err_kind(b"MThd\x00\x00\x00\x06\x00\x07\x00\x01\x00\x60"),
-        MidiErrorKind::UnsupportedFormat(7)
-    );
-    assert_eq!(
-        err_kind(b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x00\x60"),
-        MidiErrorKind::NoTracks
-    );
+    assert_eq!(err_kind(b"RIFF\x00\x00\x00\x06\x00\x01"), MidiErrorKind::NotMidi);
+    assert_eq!(err_kind(b"MThd\x00\x00\x00\x06\x00\x01"), MidiErrorKind::TruncatedHeader);
+    assert_eq!(err_kind(b"MThd\x00\x00\x00\x02\x00\x01\x00\x01"), MidiErrorKind::TruncatedHeader);
+    assert_eq!(err_kind(b"MThd\x00\x00\x00\x06\x00\x07\x00\x01\x00\x60"), MidiErrorKind::UnsupportedFormat(7));
+    assert_eq!(err_kind(b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x00\x60"), MidiErrorKind::NoTracks);
 }
 
 #[test]
@@ -53,13 +32,7 @@ fn truncated_track_reports_byte_offset() {
     let f = valid_file();
     let cut = &f[..f.len() - 5];
     let e = import_bytes(cut).unwrap_err();
-    assert!(
-        matches!(
-            e.kind,
-            MidiErrorKind::UnexpectedEof | MidiErrorKind::EventPastChunkEnd
-        ),
-        "{e:?}"
-    );
+    assert!(matches!(e.kind, MidiErrorKind::UnexpectedEof | MidiErrorKind::EventPastChunkEnd), "{e:?}");
     assert!(e.offset.is_some());
     assert_eq!(e.track, Some(0));
     assert!(e.user_message().contains("at byte"), "{}", e.user_message());
@@ -82,24 +55,13 @@ fn bogus_huge_chunk_length_does_not_allocate() {
     // importer keeps the data and warns instead of reading 4 GB.
     let (doc, summary) = import_bytes(&f).unwrap();
     assert_eq!(doc.note_count(), 2);
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .any(|w| matches!(w, ImportWarning::ChunkLengthPastEof { .. }))
-    );
+    assert!(summary.warnings.iter().any(|w| matches!(w, ImportWarning::ChunkLengthPastEof { .. })));
     // A huge meta length inside a small file is rejected before allocating.
     let mut t = TrackBytes::new();
     t.ev(0, &[0xFF, 0x01, 0xFF, 0xFF, 0xFF, 0x7F]);
     let f2 = smf(1, 96, &[t.data.clone()]);
     let k = err_kind(&f2);
-    assert!(
-        matches!(
-            k,
-            MidiErrorKind::EventPastChunkEnd | MidiErrorKind::UnexpectedEof
-        ),
-        "{k:?}"
-    );
+    assert!(matches!(k, MidiErrorKind::EventPastChunkEnd | MidiErrorKind::UnexpectedEof), "{k:?}");
 }
 
 #[test]
@@ -112,10 +74,7 @@ fn truncated_and_overlong_vlq() {
     ));
     let mut t = TrackBytes::new();
     t.data.extend([0x81, 0x80, 0x80, 0x80, 0x00, 0x90, 60, 100]); // 5-byte VLQ
-    assert_eq!(
-        err_kind(&smf(1, 96, &[t.data.clone()])),
-        MidiErrorKind::VlqTooLong
-    );
+    assert_eq!(err_kind(&smf(1, 96, &[t.data.clone()])), MidiErrorKind::VlqTooLong);
 }
 
 #[test]
@@ -123,24 +82,15 @@ fn malformed_events() {
     // Data byte without any running status.
     let mut t = TrackBytes::new();
     t.ev(0, &[60, 100]);
-    assert_eq!(
-        err_kind(&smf(1, 96, &[t.eot(0)])),
-        MidiErrorKind::DataWithoutStatus(60)
-    );
+    assert_eq!(err_kind(&smf(1, 96, &[t.eot(0)])), MidiErrorKind::DataWithoutStatus(60));
     // Status byte where a data byte is required (missing expected bytes).
     let mut t = TrackBytes::new();
     t.ev(0, &[0x90, 60, 0x80]);
-    assert_eq!(
-        err_kind(&smf(1, 96, &[t.eot(0)])),
-        MidiErrorKind::StatusInData(0x80)
-    );
+    assert_eq!(err_kind(&smf(1, 96, &[t.eot(0)])), MidiErrorKind::StatusInData(0x80));
     // Undefined status byte.
     let mut t = TrackBytes::new();
     t.ev(0, &[0xF4]);
-    assert_eq!(
-        err_kind(&smf(1, 96, &[t.eot(0)])),
-        MidiErrorKind::UndefinedStatus(0xF4)
-    );
+    assert_eq!(err_kind(&smf(1, 96, &[t.eot(0)])), MidiErrorKind::UndefinedStatus(0xF4));
 }
 
 #[test]
@@ -153,16 +103,8 @@ fn orphan_note_events_are_preserved_not_invented() {
     let bytes = smf(1, 96, &[t.eot(40)]);
     let (doc, summary) = import_bytes(&bytes).unwrap();
     assert_eq!(notes_of(&doc, 0), vec![(5, 5, 60, 100, 0)]);
-    assert!(
-        summary
-            .warnings
-            .contains(&ImportWarning::UnmatchedNoteOff { track: 0, count: 1 })
-    );
-    assert!(
-        summary
-            .warnings
-            .contains(&ImportWarning::UnmatchedNoteOn { track: 0, count: 1 })
-    );
+    assert!(summary.warnings.contains(&ImportWarning::UnmatchedNoteOff { track: 0, count: 1 }));
+    assert!(summary.warnings.contains(&ImportWarning::UnmatchedNoteOn { track: 0, count: 1 }));
     assert_eq!(doc.track(0).unwrap().events.len(), 2);
     let out = export_to_bytes(&doc).unwrap();
     validate_exported_bytes(&doc, &plumspirit_engine::midi::plan_export(&doc), &out).unwrap();
@@ -171,31 +113,17 @@ fn orphan_note_events_are_preserved_not_invented() {
 
 #[test]
 fn unexpected_end_of_track_placement() {
-    // EOT in the middle of a chunk: later bytes are ignored with a warning,
-    // like MIDI players do.
+    // EOT in the middle of a chunk: later bytes are ignored with a warning, like MIDI players do.
     let mut t = TrackBytes::new();
-    t.on(0, 0, 60, 100)
-        .off(10, 0, 60, 0)
-        .meta(10, 0x2F, &[])
-        .on(20, 0, 61, 100)
-        .off(30, 0, 61, 0);
+    t.on(0, 0, 60, 100).off(10, 0, 60, 0).meta(10, 0x2F, &[]).on(20, 0, 61, 100).off(30, 0, 61, 0);
     let (doc, summary) = import_bytes(&smf(1, 96, &[t.data.clone()])).unwrap();
     assert_eq!(doc.note_count(), 1);
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .any(|w| matches!(w, ImportWarning::DataAfterEndOfTrack { .. }))
-    );
+    assert!(summary.warnings.iter().any(|w| matches!(w, ImportWarning::DataAfterEndOfTrack { .. })));
     // Missing EOT entirely: warning, one is written on export.
     let mut t = TrackBytes::new();
     t.on(0, 0, 60, 100).off(10, 0, 60, 0);
     let (doc, summary) = import_bytes(&smf(1, 96, &[t.data.clone()])).unwrap();
-    assert!(
-        summary
-            .warnings
-            .contains(&ImportWarning::MissingEndOfTrack { track: 0 })
-    );
+    assert!(summary.warnings.contains(&ImportWarning::MissingEndOfTrack { track: 0 }));
     let out = export_to_bytes(&doc).unwrap();
     validate_exported_bytes(&doc, &plumspirit_engine::midi::plan_export(&doc), &out).unwrap();
     assert!(out.ends_with(&[0x00, 0xFF, 0x2F, 0x00]));
@@ -210,41 +138,18 @@ fn header_quirks_are_tolerated() {
     g.extend([0x00, 0x01, 0x02]);
     let (doc, summary) = import_bytes(&g).unwrap();
     assert_eq!(doc.note_count(), 2);
-    assert!(
-        summary
-            .warnings
-            .contains(&ImportWarning::LongHeader { extra: 2 })
-    );
-    assert!(
-        summary
-            .warnings
-            .contains(&ImportWarning::TrackCountMismatch {
-                declared: 5,
-                found: 1
-            })
-    );
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .any(|w| matches!(w, ImportWarning::TrailingBytes { .. }))
-    );
+    assert!(summary.warnings.contains(&ImportWarning::LongHeader { extra: 2 }));
+    assert!(summary.warnings.contains(&ImportWarning::TrackCountMismatch { declared: 5, found: 1 }));
+    assert!(summary.warnings.iter().any(|w| matches!(w, ImportWarning::TrailingBytes { .. })));
 }
 
 #[test]
 fn running_status_across_meta_is_accepted_with_warning() {
     let mut t = TrackBytes::new();
-    t.ev(0, &[0x90, 60, 100])
-        .meta(0, 0x01, b"x")
-        .ev(5, &[60, 0]);
+    t.ev(0, &[0x90, 60, 100]).meta(0, 0x01, b"x").ev(5, &[60, 0]);
     let (doc, summary) = import_bytes(&smf(1, 96, &[t.eot(5)])).unwrap();
     assert_eq!(notes_of(&doc, 0), vec![(0, 5, 60, 100, 0)]);
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .any(|w| matches!(w, ImportWarning::RunningStatusAcrossMeta { .. }))
-    );
+    assert!(summary.warnings.iter().any(|w| matches!(w, ImportWarning::RunningStatusAcrossMeta { .. })));
 }
 
 #[test]
@@ -280,12 +185,7 @@ fn fuzz_mutations_never_panic() {
                     t.notes.validate().unwrap();
                 }
                 if let Ok(out) = export_to_bytes(&doc) {
-                    validate_exported_bytes(
-                        &doc,
-                        &plumspirit_engine::midi::plan_export(&doc),
-                        &out,
-                    )
-                    .unwrap();
+                    validate_exported_bytes(&doc, &plumspirit_engine::midi::plan_export(&doc), &out).unwrap();
                 }
             }
         }

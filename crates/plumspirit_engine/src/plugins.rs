@@ -1,10 +1,9 @@
 //! The v0.8 built-in plugins: identity, credit and help (contract §025, §069).
 //!
-//! These are internal parts of PlumSpirit, called "plugins" in the interface;
-//! there is no public plugin API (that is planned for a later version). HZ-Chop
-//! and SAFOR run as transform-platform tools (`transform::tools::plugins`);
-//! Image to MIDI, Spiderweb and Audio Reference have their own windows.
-//! Every claim here is verified in `docs/references/v0_8/UPSTREAM_LOCK.md`.
+//! These are internal parts of PlumSpirit, called "plugins" in the interface; there is no public plugin API (that is
+//! planned for a later version). HZ-Chop and SAFOR run as transform-platform tools (`transform::tools::plugins`); Image
+//! to MIDI, Spiderweb and Audio Reference have their own windows. Every claim here is verified in
+//! `docs/references/v0_8/UPSTREAM_LOCK.md`.
 
 /// A built-in plugin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,6 +16,19 @@ pub enum PluginId {
 }
 
 /// Where a plugin works.
+/// v1.1 (V11-PLUG-01, owner request DOCX p.11): built-in plugins whose front
+/// end is retired. Their code stays in the source as reference (Spiderweb's
+/// font and glyph services keep serving Lua API 0.2 text); they are no longer
+/// offered in menus, shortcuts, the command search or Settings.
+pub fn is_retired(id: PluginId) -> bool {
+    matches!(id, PluginId::Spiderweb | PluginId::AudioReference)
+}
+
+/// The built-in plugins PlumSpirit offers (registry order, retired ones left out).
+pub fn active_plugins() -> impl Iterator<Item = &'static PluginInfo> {
+    PLUGINS.iter().filter(|p| !is_retired(p.id))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PluginKind {
     /// Works on the Piano Roll's notes (owner's term "Piano Roll Plugin").
@@ -128,10 +140,7 @@ pub static PLUGINS: &[PluginInfo] = &[
 ];
 
 pub fn info(id: PluginId) -> &'static PluginInfo {
-    PLUGINS
-        .iter()
-        .find(|p| p.id == id)
-        .expect("every plugin has an entry")
+    PLUGINS.iter().find(|p| p.id == id).expect("every plugin has an entry")
 }
 
 /// The plugin a transform tool belongs to.
@@ -145,13 +154,9 @@ mod tests {
 
     #[test]
     fn every_plugin_is_credited_once_and_tool_plugins_exist() {
-        for id in [
-            PluginId::Spiderweb,
-            PluginId::ImageToMidi,
-            PluginId::HzChop,
-            PluginId::AudioReference,
-            PluginId::Safor,
-        ] {
+        for id in
+            [PluginId::Spiderweb, PluginId::ImageToMidi, PluginId::HzChop, PluginId::AudioReference, PluginId::Safor]
+        {
             assert_eq!(PLUGINS.iter().filter(|p| p.id == id).count(), 1);
             let i = info(id);
             assert!(!i.author.is_empty() && !i.licence.is_empty() && !i.help.is_empty());
@@ -159,11 +164,16 @@ mod tests {
                 assert!(crate::transform::tool(t).is_some(), "{t}");
             }
         }
-        assert!(
-            info(PluginId::Spiderweb)
-                .credit()
-                .contains("expanded for PlumSpirit by ouko")
-        );
+        assert!(info(PluginId::Spiderweb).credit().contains("expanded for PlumSpirit by ouko"));
         assert_eq!(for_tool("safor").map(|p| p.id), Some(PluginId::Safor));
+    }
+
+    #[test]
+    fn spiderweb_and_audio_reference_are_retired_and_the_rest_stay_offered() {
+        let active: Vec<PluginId> = active_plugins().map(|p| p.id).collect();
+        assert_eq!(active, vec![PluginId::ImageToMidi, PluginId::HzChop, PluginId::Safor]);
+        assert!(is_retired(PluginId::Spiderweb) && is_retired(PluginId::AudioReference));
+        // still registered (credits, licences and the reference code remain)
+        assert_eq!(PLUGINS.len(), 5);
     }
 }

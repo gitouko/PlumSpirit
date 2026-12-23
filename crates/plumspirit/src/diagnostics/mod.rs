@@ -16,13 +16,7 @@ pub fn process_memory_bytes() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         let s = std::fs::read_to_string("/proc/self/status").ok()?;
-        let kb: u64 = s
-            .lines()
-            .find(|l| l.starts_with("VmRSS:"))?
-            .split_whitespace()
-            .nth(1)?
-            .parse()
-            .ok()?;
+        let kb: u64 = s.lines().find(|l| l.starts_with("VmRSS:"))?.split_whitespace().nth(1)?.parse().ok()?;
         Some(kb * 1024)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
@@ -45,11 +39,7 @@ pub fn format_bytes(b: u64) -> String {
 
 pub fn format_duration(d: Duration) -> String {
     let ms = d.as_secs_f64() * 1000.0;
-    if ms >= 1000.0 {
-        format!("{:.2} s", ms / 1000.0)
-    } else {
-        format!("{ms:.1} ms")
-    }
+    if ms >= 1000.0 { format!("{:.2} s", ms / 1000.0) } else { format!("{ms:.1} ms") }
 }
 
 /// Per-frame piano-roll statistics shown in the developer overlay (F12).
@@ -71,10 +61,9 @@ pub struct RenderStats {
     pub onion_estimate_partial: bool,
     pub onion_primitives: usize,
     pub onion_time: Duration,
-    /// L-S48: parts of the paint (the slowest frame's breakdown in the
-    /// overlay): the Onion's visible-note estimate and content identity, the
-    /// active track's notes and previews, the overlays (selection, cursor,
-    /// playhead) and the ruler / markers / keys / scrollbars.
+    /// L-S48: parts of the paint (the slowest frame's breakdown in the overlay): the Onion's visible-note estimate and
+    /// content identity, the active track's notes and previews, the overlays (selection, cursor, playhead) and the
+    /// ruler / markers / keys / scrollbars.
     pub onion_estimate_time: Duration,
     pub onion_family_time: Duration,
     pub notes_time: Duration,
@@ -109,9 +98,8 @@ pub struct FramePerf {
     skip: bool,
 }
 
-/// L-S48: wall time of the parts of one app update (`lap` after each part),
-/// so the overlay can say where the slowest update of the window went — work
-/// outside the Piano Roll's paint (applying an edit, a dialog, a panel).
+/// L-S48: wall time of the parts of one app update (`lap` after each part), so the overlay can say where the slowest
+/// update of the window went — work outside the Piano Roll's paint (applying an edit, a dialog, a panel).
 #[derive(Debug)]
 pub struct PhaseClock {
     started: std::time::Instant,
@@ -122,18 +110,13 @@ pub struct PhaseClock {
 impl PhaseClock {
     pub fn start() -> PhaseClock {
         let now = std::time::Instant::now();
-        PhaseClock {
-            started: now,
-            last: now,
-            parts: Vec::with_capacity(12),
-        }
+        PhaseClock { started: now, last: now, parts: Vec::with_capacity(12) }
     }
 
     /// Ends the part `name` (the time since the previous lap).
     pub fn lap(&mut self, name: &'static str) {
         let now = std::time::Instant::now();
-        self.parts
-            .push((name, now.duration_since(self.last).as_secs_f32() * 1000.0));
+        self.parts.push((name, now.duration_since(self.last).as_secs_f32() * 1000.0));
         self.last = now;
     }
 
@@ -144,15 +127,13 @@ impl PhaseClock {
 }
 
 thread_local! {
-    /// L-S49: a native (modal) dialog was shown in the current frame: its
-    /// wait is the user's time, not rendering work ([`FramePerf`] leaves the
-    /// frame out; every file dialog of `app::files` marks it). Dialogs open
-    /// on the UI thread, where the frames are recorded.
+    /// L-S49: a native (modal) dialog was shown in the current frame: its wait is the user's time, not rendering work
+    /// ([`FramePerf`] leaves the frame out; every file dialog of `app::files` marks it). Dialogs open on the UI thread,
+    /// where the frames are recorded.
     static NATIVE_DIALOG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Marks the current frame as one that waits in a native dialog (the
-/// platforms without native file dialogs never do).
+/// Marks the current frame as one that waits in a native dialog (the platforms without native file dialogs never do).
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn native_dialog_shown() {
     NATIVE_DIALOG.with(|d| d.set(true));
@@ -160,14 +141,12 @@ pub fn native_dialog_shown() {
 
 /// L-S49: what one frame's egui passes cost and produced, taken by
 /// [`FrameClock`]: the passes up to the end of the app's update (ms), egui's
-/// end of the passes (ms), and the output eframe tessellates, uploads and
-/// paints after them.
+/// end of the passes (ms), and the output eframe tessellates, uploads and paints after them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PassMarks {
     pub ui_ms: f32,
-    /// Parts of `ui_ms`: before the app's update starts (egui's begin of
-    /// pass) and after it returns (its locals dropped), when the app marks
-    /// them ([`FrameClock::app_started`] / [`FrameClock::app_finished`]).
+    /// Parts of `ui_ms`: before the app's update starts (egui's begin of pass) and after it returns (its locals
+    /// dropped), when the app marks them ([`FrameClock::app_started`] / [`FrameClock::app_finished`]).
     pub begin_ms: f32,
     pub exit_ms: f32,
     pub end_ms: f32,
@@ -181,9 +160,8 @@ pub struct PassMarks {
     pub textures_set: usize,
     pub texture_bytes: u64,
     pub textures_freed: usize,
-    /// OpenGL: from the end of the last pass to the first paint probe
-    /// (platform output, tessellation, texture uploads) and from it to the
-    /// last probe (the draw calls), ms; `None` without probes (Vulkan).
+    /// OpenGL: from the end of the last pass to the first paint probe (platform output, tessellation, texture uploads)
+    /// and from it to the last probe (the draw calls), ms; `None` without probes (Vulkan).
     pub tessellate_ms: Option<f32>,
     pub draw_ms: Option<f32>,
 }
@@ -196,13 +174,11 @@ struct PaintProbes {
     last: Option<std::time::Instant>,
 }
 
-/// L-S49: an egui plugin that times each frame's passes — each pass's start
-/// (the input hook), the end of the app's update (the end-of-pass hook) and
-/// the end of egui's own end of pass (the output hook) — and counts their
-/// output, so the F12 overlay can split a frame's CPU time (eframe's
-/// `cpu_usage`) into the update, egui's end of pass and eframe's work after
-/// the passes (tessellation, texture uploads, painting). E0094 left ~0.3-0.4
-/// s of a 562M-note Import Into's Apply frame outside the update unexplained.
+/// L-S49: an egui plugin that times each frame's passes — each pass's start (the input hook), the end of the app's
+/// update (the end-of-pass hook) and the end of egui's own end of pass (the output hook) — and counts their output, so
+/// the F12 overlay can split a frame's CPU time (eframe's `cpu_usage`) into the update, egui's end of pass and eframe's
+/// work after the passes (tessellation, texture uploads, painting). E0094 left ~0.3-0.4 s of a 562M-note Import Into's
+/// Apply frame outside the update unexplained.
 #[derive(Default)]
 pub struct FrameClock {
     started: Option<std::time::Instant>,
@@ -217,17 +193,12 @@ pub struct FrameClock {
 }
 
 impl FrameClock {
-    /// The marks of the frame before the current one (taken once; `None`
-    /// when that frame was not timed).
+    /// The marks of the frame before the current one (taken once; `None` when that frame was not timed).
     pub fn take_last(ctx: &egui::Context) -> Option<PassMarks> {
         let previous = ctx.cumulative_frame_nr().checked_sub(1)?;
         let h = ctx.plugin_opt::<FrameClock>()?;
         let mut clock = h.lock();
-        let probes = clock
-            .probes
-            .lock()
-            .map(|mut p| (p.first.take(), p.last.take()))
-            .unwrap_or_default();
+        let probes = clock.probes.lock().map(|mut p| (p.first.take(), p.last.take())).unwrap_or_default();
         match clock.frame {
             Some((nr, mut marks)) if nr == previous => {
                 clock.frame = None;
@@ -256,10 +227,9 @@ impl FrameClock {
         }
     }
 
-    /// OpenGL only (`gl`): paint probes around this pass's shapes — the
-    /// first shape of the background layer (call before anything is drawn)
-    /// and the last of the debug layer — so the next frame knows when
-    /// eframe started and finished drawing.
+    /// OpenGL only (`gl`): paint probes around this pass's shapes — the first shape of the background layer (call
+    /// before anything is drawn) and the last of the debug layer — so the next frame knows when eframe started and
+    /// finished drawing.
     pub fn add_paint_probes(ctx: &egui::Context, gl: bool) {
         if !gl {
             return;
@@ -285,13 +255,9 @@ impl FrameClock {
                 })),
             })
         };
-        ctx.layer_painter(egui::LayerId::background())
-            .add(probe(true));
-        ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Debug,
-            egui::Id::new("plumspirit-frame-clock"),
-        ))
-        .add(probe(false));
+        ctx.layer_painter(egui::LayerId::background()).add(probe(true));
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("plumspirit-frame-clock")))
+            .add(probe(false));
     }
 }
 
@@ -353,22 +319,19 @@ impl egui::Plugin for FrameClock {
 /// L-S49: one frame's CPU time split by [`FrameClock`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameSplit {
-    /// eframe's CPU time of the frame (ms; vsync and context switches not
-    /// counted).
+    /// eframe's CPU time of the frame (ms; vsync and context switches not counted).
     pub cpu_ms: f32,
     pub pass: PassMarks,
 }
 
 impl FrameSplit {
-    /// eframe's work after the pass: tessellation, texture uploads and
-    /// painting (the frame's CPU time less the pass).
+    /// eframe's work after the pass: tessellation, texture uploads and painting (the frame's CPU time less the pass).
     pub fn after_pass_ms(&self) -> f32 {
         (self.cpu_ms - self.pass.ui_ms - self.pass.end_ms).max(0.0)
     }
 
-    /// What neither the passes nor the paint probes account for (input
-    /// gathering and the clear before the passes, `post_rendering` and the
-    /// viewport output after the draw calls); `None` without probes.
+    /// What neither the passes nor the paint probes account for (input gathering and the clear before the passes,
+    /// `post_rendering` and the viewport output after the draw calls); `None` without probes.
     pub fn rest_ms(&self) -> Option<f32> {
         Some((self.after_pass_ms() - self.pass.tessellate_ms? - self.pass.draw_ms?).max(0.0))
     }
@@ -377,14 +340,7 @@ impl FrameSplit {
 /// L-S48: the parts of a piano-roll paint the overlay breaks the slowest
 /// frame into (labels; values from [`paint_parts`]).
 pub const PAINT_PARTS: [&str; 9] = [
-    "onion est.",
-    "onion id",
-    "onion src",
-    "onion upl.",
-    "onion tiles",
-    "onion queue",
-    "notes",
-    "overlays",
+    "onion est.", "onion id", "onion src", "onion upl.", "onion tiles", "onion queue", "notes", "overlays",
     "ruler/keys",
 ];
 
@@ -424,16 +380,10 @@ impl Default for FramePerf {
 impl FramePerf {
     const LEN: usize = 120;
 
-    /// Records one frame. `ui_cpu_seconds` is eframe's CPU time for the previous
-    /// frame's update (None on the first frame); `roll` the Piano Roll's
-    /// statistics of its last paint; `pass` the previous frame's egui pass
+    /// Records one frame. `ui_cpu_seconds` is eframe's CPU time for the previous frame's update (None on the first
+    /// frame); `roll` the Piano Roll's statistics of its last paint; `pass` the previous frame's egui pass
     /// ([`FrameClock::take_last`]).
-    pub fn record(
-        &mut self,
-        ui_cpu_seconds: Option<f32>,
-        roll: &RenderStats,
-        pass: Option<PassMarks>,
-    ) {
+    pub fn record(&mut self, ui_cpu_seconds: Option<f32>, roll: &RenderStats, pass: Option<PassMarks>) {
         let dialog = NATIVE_DIALOG.with(|d| d.replace(false));
         if std::mem::take(&mut self.skip) || dialog {
             return;
@@ -443,16 +393,12 @@ impl FramePerf {
         };
         self.samples[self.next] = (cpu * 1000.0, roll.frame_time.as_secs_f32() * 1000.0);
         self.parts[self.next] = paint_parts(roll);
-        self.splits[self.next] = pass.map(|pass| FrameSplit {
-            cpu_ms: cpu * 1000.0,
-            pass,
-        });
+        self.splits[self.next] = pass.map(|pass| FrameSplit { cpu_ms: cpu * 1000.0, pass });
         self.next = (self.next + 1) % Self::LEN;
         self.filled = (self.filled + 1).min(Self::LEN);
     }
 
-    /// L-S48: records one app update's wall time and parts (the largest
-    /// four kept).
+    /// L-S48: records one app update's wall time and parts (the largest four kept).
     pub fn record_update(&mut self, (total, mut parts): (f32, Vec<(&'static str, f32)>)) {
         // L-S49: an update that waited in a native dialog is the user's time
         // (the flag stays for the next frame's `record`).
@@ -469,14 +415,12 @@ impl FramePerf {
         self.next_update = (self.next_update + 1) % Self::LEN;
     }
 
-    /// L-S48: the slowest app update of the last [`FramePerf::LEN`] and its
-    /// largest parts.
+    /// L-S48: the slowest app update of the last [`FramePerf::LEN`] and its largest parts.
     pub fn slowest_update(&self) -> Option<&(f32, Vec<(&'static str, f32)>)> {
         self.updates.iter().max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    /// L-S48: the slowest piano-roll paint of the window and its parts
-    /// ([`PAINT_PARTS`] order).
+    /// L-S48: the slowest piano-roll paint of the window and its parts ([`PAINT_PARTS`] order).
     pub fn slowest_paint(&self) -> Option<(f32, [f32; PAINT_PARTS.len()])> {
         (0..self.filled)
             .max_by(|&a, &b| self.samples[a].1.total_cmp(&self.samples[b].1))
@@ -486,11 +430,7 @@ impl FramePerf {
     /// L-S49: the frame of the window that took the most CPU time, split
     /// by [`FrameClock`] (frames it did not time are not considered).
     pub fn slowest_split(&self) -> Option<FrameSplit> {
-        self.splits[..self.filled]
-            .iter()
-            .flatten()
-            .copied()
-            .max_by(|a, b| a.cpu_ms.total_cmp(&b.cpu_ms))
+        self.splits[..self.filled].iter().flatten().copied().max_by(|a, b| a.cpu_ms.total_cmp(&b.cpu_ms))
     }
 
     /// Excludes the current frame (it blocks in a native file dialog).
@@ -519,10 +459,7 @@ mod tests {
     fn frame_perf_keeps_a_bounded_window() {
         let mut p = FramePerf::default();
         assert!(p.summary().is_none());
-        let paint = |ms: u64| RenderStats {
-            frame_time: Duration::from_millis(ms),
-            ..Default::default()
-        };
+        let paint = |ms: u64| RenderStats { frame_time: Duration::from_millis(ms), ..Default::default() };
         p.record(None, &paint(0), None);
         assert!(p.summary().is_none());
         p.record(Some(0.050), &paint(9), None);
@@ -539,10 +476,8 @@ mod tests {
         assert!((max_paint - 1.0).abs() < 1e-3);
     }
 
-    /// L-S49: the frame clock times the update and egui's end of pass and
-    /// counts the output; the overlay's slowest frame is the one with the
-    /// most CPU time, and what the pass does not explain is eframe's work
-    /// after it.
+    /// L-S49: the frame clock times the update and egui's end of pass and counts the output; the overlay's slowest
+    /// frame is the one with the most CPU time, and what the pass does not explain is eframe's work after it.
     #[test]
     fn the_frame_clock_splits_a_frame_into_its_pass_and_what_follows() {
         let ctx = egui::Context::default();
@@ -565,18 +500,14 @@ mod tests {
         out.textures_delta.clear();
         let marks = FrameClock::take_last(&ctx).expect("timed");
         assert!(marks.ui_ms >= 20.0, "{marks:?}");
-        // Not marked by the app: no begin / exit parts; no paint probes
-        // without OpenGL.
+        // Not marked by the app: no begin / exit parts; no paint probes without OpenGL.
         assert_eq!((marks.begin_ms, marks.exit_ms), (0.0, 0.0));
         assert_eq!((marks.tessellate_ms, marks.draw_ms), (None, None));
         assert!(marks.ui_ms < 2_000.0 && marks.end_ms >= 0.0);
         assert!(marks.shapes >= 2, "{marks:?}");
         assert_eq!(marks.mesh_vertices, 4);
         // The first pass uploads the font atlas.
-        assert!(
-            marks.textures_set >= 1 && marks.texture_bytes > 0,
-            "{marks:?}"
-        );
+        assert!(marks.textures_set >= 1 && marks.texture_bytes > 0, "{marks:?}");
         assert_eq!(marks.passes, 1);
         // Taken once.
         assert!(FrameClock::take_last(&ctx).is_none());
@@ -620,14 +551,7 @@ mod tests {
         let late = FrameClock::take_last(&ctx).expect("the last frame");
         assert_eq!(late.passes, 1);
 
-        let split = FrameSplit {
-            cpu_ms: 500.0,
-            pass: PassMarks {
-                ui_ms: 60.0,
-                end_ms: 2.0,
-                ..Default::default()
-            },
-        };
+        let split = FrameSplit { cpu_ms: 500.0, pass: PassMarks { ui_ms: 60.0, end_ms: 2.0, ..Default::default() } };
         assert!((split.after_pass_ms() - 438.0).abs() < 1e-3);
         let mut p = FramePerf::default();
         let roll = RenderStats::default();
@@ -641,9 +565,8 @@ mod tests {
         assert_eq!(s.pass, split.pass);
     }
 
-    /// L-S49: a frame that waited in a native file dialog (Import Into's
-    /// file choice: 2-7 s on the owner's PC) is the user's time — neither
-    /// its update nor its frame time enters the overlay's maxima.
+    /// L-S49: a frame that waited in a native file dialog (Import Into's file choice: 2-7 s on the owner's PC) is the
+    /// user's time — neither its update nor its frame time enters the overlay's maxima.
     #[test]
     fn a_frame_that_waits_in_a_native_dialog_is_left_out() {
         let mut p = FramePerf::default();
@@ -667,16 +590,7 @@ mod tests {
         let mut p = FramePerf::default();
         assert!(p.slowest_update().is_none());
         p.record_update((5.0, vec![("a", 1.0), ("b", 4.0)]));
-        p.record_update((
-            300.0,
-            vec![
-                ("x", 1.0),
-                ("dialogs", 280.0),
-                ("y", 2.0),
-                ("z", 3.0),
-                ("w", 0.5),
-            ],
-        ));
+        p.record_update((300.0, vec![("x", 1.0), ("dialogs", 280.0), ("y", 2.0), ("z", 3.0), ("w", 0.5)]));
         let (ms, parts) = p.slowest_update().unwrap();
         assert_eq!(*ms, 300.0);
         assert_eq!(parts.len(), 4);
@@ -690,10 +604,7 @@ mod tests {
         c.lap("two");
         let (total, parts) = c.finish();
         assert!(total >= 0.0);
-        assert_eq!(
-            parts.iter().map(|p| p.0).collect::<Vec<_>>(),
-            ["one", "two"]
-        );
+        assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), ["one", "two"]);
     }
 
     #[test]

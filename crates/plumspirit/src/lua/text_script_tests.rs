@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(64 * 1024 * 1024));
     h
 }
@@ -85,12 +78,7 @@ fn script_run_caps_strict_options_utf8_and_native_preflight_refuse_atomically() 
     );
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(1024));
-    assert_eq!(
-        h.run("script-native-quota.lua", "plum.text.script_runs('aΩ')")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(h.run("script-native-quota.lua", "plum.text.script_runs('aΩ')").unwrap_err().category, Category::Budget);
     clear(&h);
 }
 #[test]
@@ -117,51 +105,18 @@ fn deep_native_and_output_cancellation_release_workspace_and_allow_new_job() {
             )
             .unwrap();
         assert_eq!(
-            h.run(
-                "script-cancel.lua",
-                "saved=string.rep('aΩ',2048);controlled_script(saved)"
-            )
-            .unwrap_err()
-            .category,
+            h.run("script-cancel.lua", "saved=string.rep('aΩ',2048);controlled_script(saved)").unwrap_err().category,
             Category::Canceled
         );
         clear(&h);
-        run(
-            &h,
-            "assert(#saved==6144 and plum.text.script_runs(saved).count==4096)",
-        );
+        run(&h, "assert(#saved==6144 and plum.text.script_runs(saved).count==4096)");
         clear(&h);
     }
 }
 #[test]
 fn actual_vm_output_failure_keeps_source_and_retry_without_native_leak() {
     let h = host();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     run(
         &h,
         r#"local s=string.rep('aΩ',2048);limit_vm();local ok=pcall(plum.text.script_runs,s);restore_vm();assert(not ok and #s==6144);local a=plum.text.script_runs(s);assert(a.count==4096 and a.text==s)"#,
@@ -171,16 +126,7 @@ fn actual_vm_output_failure_keeps_source_and_retry_without_native_leak() {
 #[test]
 fn published_bidi_script_shape_composition_preserves_source_and_reports_scripts() {
     let h = host();
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("### Script runs for mixed-script shaping (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("### Script runs for mixed-script shaping (API 0.2)", 1);
     run(&h, source);
     run(
         &h,

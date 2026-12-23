@@ -1,22 +1,19 @@
-//! v0.9 V09-S17: the MIDI Player in the app (`docs/PLAYER.md` P2, P4, P10):
-//! View → MIDI Player (F10) replaces the editor area; the toolbar, the
-//! transport, the track panel and the status bar stay. Esc or F10 return to
-//! the editor.
+//! v0.9 V09-S17: the MIDI Player in the app (`docs/PLAYER.md` P2, P4, P10): View → MIDI Player (F10) replaces the
+//! editor area; the toolbar, the transport, the track panel and the status bar stay. Esc or F10 return to the editor.
 //!
-//! The Player plays the project's transport (one clock) and shows the file
-//! the project exports to (`crate::player`). Its statistics come from the
-//! project's analysis index with `Scope::Project`.
+//! The Player plays the project's transport (one clock) and shows the file the project exports to (`crate::player`).
+//! Its statistics come from the project's analysis index with `Scope::Project`.
 
 use super::analysis::Peaks;
 use super::keys::KeyDisplay;
-use super::progressor::{self, Corner, WindowOutcome};
+use super::progressor::{self, WindowOutcome};
 use super::{PlumSpiritApp, format_clock, live_bpm};
 use crate::piano_roll::dense::Columns;
 use crate::player;
 use crate::player::stats::{self, PlayerField, PlayerReadout};
 use crate::ui::theme::{self, Palette};
 use egui::{Align2, Color32, FontId, Pos2, Rect};
-use plumspirit_engine::analysis::{DEFAULT_WINDOW_NS, Scope};
+use plumspirit_engine::analysis::Scope;
 use plumspirit_engine::view::tiles;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,14 +23,10 @@ pub(super) const SNAPSHOT_POLL: Duration = Duration::from_millis(30);
 /// The audio period assumed before the device reports one (P9).
 const DEFAULT_PERIOD: Duration = Duration::from_millis(10);
 
-/// The rainfall and keyboard areas of the Player in `rect` for `keys`
-/// keys: the keyboard is about 4.5 white keys tall, between 6 % and 18 % of
-/// the height.
+/// The rainfall and keyboard areas of the Player in `rect` for `keys` keys: the keyboard is about 4.5 white keys tall,
+/// between 6 % and 18 % of the height.
 pub(super) fn player_layout(rect: Rect, keys: usize) -> (Rect, Rect) {
-    let whites = (0..keys)
-        .filter(|&k| !player::keys::is_black(k))
-        .count()
-        .max(1);
+    let whites = (0..keys).filter(|&k| !player::keys::is_black(k)).count().max(1);
     let kb = (rect.width() / whites as f32 * 4.5).clamp(rect.height() * 0.06, rect.height() * 0.18);
     let split = rect.bottom() - kb;
     (
@@ -42,16 +35,11 @@ pub(super) fn player_layout(rect: Rect, keys: usize) -> (Rect, Rect) {
     )
 }
 
-/// The hit glow (B1-0143): above each lit key, its colour fading from
-/// `strength` opacity at the keyboard to nothing over a band of 8 % of the
-/// rainfall's height (at most 48 points). Black keys' glows over the white
-/// ones, as the keys are drawn.
+/// The hit glow (B1-0143): above each lit key, its colour fading from `strength` opacity at the keyboard to nothing
+/// over a band of 8 % of the rainfall's height (at most 48 points). Black keys' glows over the white ones, as the keys
+/// are drawn.
 fn paint_glow(
-    p: &egui::Painter,
-    rain: Rect,
-    spans: &[player::keys::KeySpan],
-    lit: &[Option<KeyDisplay>],
-    strength: f32,
+    p: &egui::Painter, rain: Rect, spans: &[player::keys::KeySpan], lit: &[Option<KeyDisplay>], strength: f32,
 ) {
     let h = (rain.height() * 0.08).min(48.0);
     let (bottom, top) = (rain.bottom(), rain.bottom() - h);
@@ -82,14 +70,10 @@ fn paint_glow(
     }
 }
 
-/// B2-F11: the label at the top of the rainfall — how far ahead its top is,
-/// in seconds (Time-Based) or in beats (Tick-Based; ticks when the file has
-/// no beats, SMPTE).
+/// B2-F11: the label at the top of the rainfall — how far ahead its top is, in seconds (Time-Based) or in beats
+/// (Tick-Based; ticks when the file has no beats, SMPTE).
 pub(crate) fn rain_unit(
-    mapping: player::rain::Mapping,
-    fall_nanos: f64,
-    map: &plumspirit_engine::model::tempo::TempoMap,
-    ppqn: Option<u64>,
+    mapping: player::rain::Mapping, fall_nanos: f64, map: &plumspirit_engine::model::tempo::TempoMap, ppqn: Option<u64>,
 ) -> String {
     // Two decimals, trailing zeros dropped; below 0.01 or from ten million
     // up, a short exponent (B2-F20: "1e-6 s", "2.5e-6 beats", "1e300 s").
@@ -110,11 +94,7 @@ pub(crate) fn rain_unit(
             match ppqn {
                 Some(q) if q > 0 => {
                     let beats = span / q as f64;
-                    let unit = if (beats - 1.0).abs() < 0.005 {
-                        "beat"
-                    } else {
-                        "beats"
-                    };
+                    let unit = if (beats - 1.0).abs() < 0.005 { "beat" } else { "beats" };
                     format!("Top: {} {unit} ahead", trim(beats))
                 }
                 _ => format!("Top: {} ticks ahead", trim(span.round())),
@@ -124,20 +104,14 @@ pub(crate) fn rain_unit(
 }
 
 impl PlumSpiritApp {
-    /// Keys the Player shows: the shown snapshot's key range (else the
-    /// document's).
+    /// Keys the Player shows: the shown snapshot's key range (else the document's).
     fn player_keys(&self, doc: &plumspirit_engine::model::PlumDocument) -> usize {
-        self.player
-            .current()
-            .map_or(doc.project().keys, |p| p.snapshot.document().project().keys)
-            .keys()
+        self.player.current().map_or(doc.project().keys, |p| p.snapshot.document().project().keys).keys()
     }
 
-    /// The falling notes (P6) and the keyboard (P8) of the shown snapshot
-    /// at the transport position: the window from the playhead to the
-    /// falling time later, in song time; the shared tile service draws the
-    /// Player family into key columns. Nothing is drawn before the first
-    /// snapshot (the caller shows that it is being prepared).
+    /// The falling notes (P6) and the keyboard (P8) of the shown snapshot at the transport position: the window from
+    /// the playhead to the falling time later, in song time; the shared tile service draws the Player family into key
+    /// columns. Nothing is drawn before the first snapshot (the caller shows that it is being prepared).
     fn player_rainfall(&mut self, ui: &egui::Ui, rect: Rect, dark: bool) {
         let ctx = ui.ctx().clone();
         let Some((keys, timing, sources, ppqn)) = self.player.current().map(|p| {
@@ -155,36 +129,19 @@ impl PlumSpiritApp {
         let ppp = ctx.pixels_per_point();
         let mut lit_tick = None;
         if rain.height() >= 2.0 {
-            let cols = player::keys::columns(
-                &spans,
-                keys.keys(),
-                player::keys::inset_points(rain.width(), ppp),
-                1.0 / ppp,
-            );
+            let cols =
+                player::keys::columns(&spans, keys.keys(), player::keys::inset_points(rain.width(), ppp), 1.0 / ppp);
             // P9: drawn at the smooth clock (the transport between audio
             // periods); the statistics stay at the transport's tick.
             let speed = self.settings.speed.to_f64().max(1e-6);
-            let period = self
-                .transport
-                .period()
-                .unwrap_or(DEFAULT_PERIOD)
-                .as_secs_f64()
-                * 1e9
-                * speed;
+            let period = self.transport.period().unwrap_or(DEFAULT_PERIOD).as_secs_f64() * 1e9 * speed;
             let running = self.transport.state().is_running();
             let transport = timing.nanos_at(self.transport.position()) as f64;
-            let now = self
-                .player
-                .clock
-                .time(transport, running, speed, period, Instant::now());
+            let now = self.player.clock.time(transport, running, speed, period, Instant::now());
             // B2-F20: any finite positive falling time (a hand-edited 0
             // falls back to the default rather than dividing by it).
             let secs = self.settings.player.fall_seconds;
-            let secs = if player::valid_fall_seconds(secs) {
-                secs
-            } else {
-                player::DEFAULT_FALL_SECONDS
-            };
+            let secs = if player::valid_fall_seconds(secs) { secs } else { player::DEFAULT_FALL_SECONDS };
             let fall = secs * 1e9;
             // B2-F11: only the vertical axis depends on the mapping.
             let mapping = self.settings.player.mapping;
@@ -195,18 +152,15 @@ impl PlumSpiritApp {
                     fall,
                     player::rain::ramp_pieces(rain.height() * ppp),
                 ),
-                player::rain::Mapping::Tick => {
-                    player::rain::RainAxis::tick(timing.map(), now, fall)
-                }
+                player::rain::Mapping::Tick => player::rain::RainAxis::tick(timing.map(), now, fall),
             };
             let (tick, top) = (axis.lo, axis.hi);
             lit_tick = Some(tick);
             let bends = axis.bends();
             let h = f64::from(rain.height());
             let bottom = rain.bottom();
-            // B2-F20: heights far outside the view (a microsecond or an
-            // hours-long window) are held just beyond it: the clip hides them
-            // and every coordinate stays finite and in order.
+            // B2-F20: heights far outside the view (a microsecond or an hours-long window) are held just beyond it: the
+            // clip hides them and every coordinate stays finite and in order.
             let y = move |t: f64| bottom - (axis.frac(t).clamp(-1.0, 2.0) * h) as f32;
             let level = tiles::level_for(h * f64::from(ppp) / (top - tick) as f64);
             let palette = crate::ui::theme::note_palette(&ctx);
@@ -237,8 +191,7 @@ impl PlumSpiritApp {
                 Color32::from_gray(150),
             );
         }
-        // v1.0-beta1 (B1-0111, PFA): each key in the colour of the note the
-        // rainfall shows at the hit line.
+        // v1.0-beta1 (B1-0111, PFA): each key in the colour of the note the rainfall shows at the hit line.
         let tick = lit_tick.unwrap_or_else(|| self.transport.position());
         let display = self.player_lit(&ctx, dark, tick);
         // v1.0-beta1 (B1-0143): the optional hit glow, Player only.
@@ -251,46 +204,26 @@ impl PlumSpiritApp {
         });
     }
 
-    /// What each key of the Player's keyboard shows at `tick` (v1.0-beta1
-    /// B1-0111, PFA `PFAVIZ_PLAYER.md` §4): the colour of the latest-starting
-    /// note sounding on it (`tiles::lit_keys`, the rainfall's own order),
-    /// coloured by the Player family's colours — so a key and the note
-    /// falling onto it always agree; one colour per key; the same at every
-    /// frame at one tick. Empty before the first snapshot.
-    pub(super) fn player_lit(
-        &self,
-        ctx: &egui::Context,
-        dark: bool,
-        tick: u64,
-    ) -> Vec<Option<KeyDisplay>> {
+    /// What each key of the Player's keyboard shows at `tick` (v1.0-beta1 B1-0111, PFA `PFAVIZ_PLAYER.md` §4): the
+    /// colour of the latest-starting note sounding on it (`tiles::lit_keys`, the rainfall's own order), coloured by the
+    /// Player family's colours — so a key and the note falling onto it always agree; one colour per key; the same at
+    /// every frame at one tick. Empty before the first snapshot.
+    pub(super) fn player_lit(&self, ctx: &egui::Context, dark: bool, tick: u64) -> Vec<Option<KeyDisplay>> {
         let Some(p) = self.player.current() else {
             return Vec::new();
         };
         let sources = &p.sources;
         let keys = p.snapshot.document().project().keys.keys();
-        let stores: Vec<&plumspirit_engine::model::NoteStore> =
-            sources.stores.iter().map(|s| s.as_ref()).collect();
+        let stores: Vec<&plumspirit_engine::model::NoteStore> = sources.stores.iter().map(|s| s.as_ref()).collect();
         let mut lit = Vec::new();
-        tiles::lit_keys(
-            &stores,
-            &sources.places,
-            &sources.readings,
-            &sources.lit_masks,
-            tick,
-            keys,
-            &mut lit,
-        );
+        tiles::lit_keys(&stores, &sources.places, &sources.readings, &sources.lit_masks, tick, keys, &mut lit);
         let palette = crate::ui::theme::note_palette(ctx);
         let colors = player::colors(palette, dark, &sources.bases, &sources.tracks);
         lit.iter()
             .map(|l| {
                 l.map(|(si, v)| {
                     let (c, _) = tiles::TileColors::color(&colors, si, &v);
-                    let mut d = KeyDisplay {
-                        total: 1,
-                        n: 1,
-                        ..KeyDisplay::default()
-                    };
+                    let mut d = KeyDisplay { total: 1, n: 1, ..KeyDisplay::default() };
                     d.bands[0] = Color32::from_rgb(c[0], c[1], c[2]);
                     d
                 })
@@ -303,8 +236,7 @@ impl PlumSpiritApp {
         self.settings.player.enabled && self.open.is_some()
     }
 
-    /// Shows or hides the Player (the setting is saved). Hiding it keeps no
-    /// snapshot.
+    /// Shows or hides the Player (the setting is saved). Hiding it keeps no snapshot.
     pub(super) fn set_player(&mut self, on: bool) {
         if self.settings.player.enabled == on {
             return;
@@ -339,40 +271,31 @@ impl PlumSpiritApp {
         }
     }
 
-    /// The panel text at the transport position and whether it describes
-    /// an earlier version of the notes (an update is running). `fps`: the
-    /// frame rate while playing (`None`: paused or stopped). `None`: nothing
-    /// analysed yet.
+    /// The panel text at the transport position and whether it describes an earlier version of the notes (an update is
+    /// running). `fps`: the frame rate while playing (`None`: paused or stopped). `None`: nothing analysed yet.
     pub(super) fn player_text(&mut self, fps: Option<u32>) -> Option<(String, bool)> {
         let src = &self.settings.player.template;
         if self.player.template.as_ref().is_none_or(|(s, _)| s != src) {
             self.player.template = Some((src.clone(), progressor::Template::parse(src)));
         }
-        let needs_bpm = self
-            .player
-            .template
-            .as_ref()?
-            .1
-            .uses(|f| f == PlayerField::Bpm);
+        let needs_bpm = self.player.template.as_ref()?.1.uses(|f| f == PlayerField::Bpm);
         let tick = self.transport.position();
-        let snap = self.analysis.query(
-            tick,
-            &Scope::Project,
-            DEFAULT_WINDOW_NS,
-            Peaks {
-                window: false,
-                so_far: true,
-            },
-        )?;
+        // V11-PLY-01: the panel's own Counts and NPS window.
+        let style = &self.settings.player.style;
+        let scope = match self.doc() {
+            Some(d) => {
+                super::keys::scope_tracks(d, style.scope, self.active_track()).map_or(Scope::Project, Scope::Tracks)
+            }
+            None => Scope::Project,
+        };
+        let window = style.window_ns();
+        let snap = self.analysis.query(tick, &scope, window, Peaks { window: false, so_far: true })?;
         let m = &snap.metrics;
         let bpm = match (needs_bpm, self.doc()) {
             (true, Some(d)) => live_bpm(d, m.tick, self.settings.speed).0,
             _ => String::new(),
         };
-        let length = self.player.current().map_or_else(
-            || "—".to_string(),
-            |p| format_clock(p.length_ns as f64 / 1e9),
-        );
+        let length = self.player.current().map_or_else(|| "—".to_string(), |p| format_clock(p.length_ns as f64 / 1e9));
         let readout = PlayerReadout {
             time: format_clock(m.nanos as f64 / 1e9),
             length,
@@ -386,39 +309,26 @@ impl PlumSpiritApp {
             passed: snap.ended,
         };
         let t = &self.player.template.as_ref()?.1;
-        Some((
-            stats::render_text(t, &readout, self.settings.progressor.number_format),
-            snap.stale,
-        ))
+        Some((stats::render_text(t, &readout, self.settings.player.style.number_format), snap.stale))
     }
 
-    /// Draws the Player over `rect` (the editor area): the rainfall above
-    /// the keyboard, the stats panel, the hints.
-    pub(super) fn player_frame(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: Rect,
-        pal: &Palette,
-        dark: bool,
-        running: bool,
-    ) {
+    /// Draws the Player over `rect` (the editor area): the rainfall above the keyboard, the stats panel, the hints.
+    pub(super) fn player_frame(&mut self, ui: &mut egui::Ui, rect: Rect, pal: &Palette, dark: bool, running: bool) {
         let Some(doc) = self.open.as_ref().map(|o| o.doc.clone()) else {
             return;
         };
         if self.lua_views.enabled {
             let (rain, keyboard) = player_layout(rect, doc.project().keys.keys());
-            self.lua_views.player =
-                self.lua_observation_stamp()
-                    .map(|stamp| crate::lua::visual::PlayerFrame {
-                        rect,
-                        rain,
-                        keyboard,
-                        keys: doc.project().keys.keys() as u16,
-                        mapping: self.settings.player.mapping,
-                        seconds_ahead: self.settings.player.fall_seconds,
-                        pixels_per_point: ui.ctx().pixels_per_point(),
-                        stamp,
-                    });
+            self.lua_views.player = self.lua_observation_stamp().map(|stamp| crate::lua::visual::PlayerFrame {
+                rect,
+                rain,
+                keyboard,
+                keys: doc.project().keys.keys() as u16,
+                mapping: self.settings.player.mapping,
+                seconds_ahead: self.settings.player.fall_seconds,
+                pixels_per_point: ui.ctx().pixels_per_point(),
+                stamp,
+            });
         }
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, crate::player::BACKGROUND);
@@ -455,13 +365,8 @@ impl PlumSpiritApp {
         }
         if let Some((text, stale)) = self.player_text(fps) {
             let rect = player_layout(rect, self.player_keys(&doc)).0;
-            let style = progressor::ProgressorSettings {
-                corner: Corner::TopLeft,
-                offset: [0.0, 0.0],
-                ..self.settings.progressor.clone()
-            };
-            // B1-0065: it fades while the pointer is over it (no chip: the
-            // Player is not edited).
+            let style = self.settings.player.style.clone();
+            // B1-0065: it fades while the pointer is over it (no chip: the Player is not edited).
             let pointer = ui.input(|i| i.pointer.hover_pos());
             let _ = progressor::paint_overlay(
                 &painter,
@@ -470,12 +375,7 @@ impl PlumSpiritApp {
                 &style,
                 pal,
                 stale,
-                progressor::OverlayState {
-                    advanced: None,
-                    pointer,
-                    collapsed: false,
-                    chip: false,
-                },
+                progressor::OverlayState { advanced: None, pointer, collapsed: false, chip: false },
             );
         }
     }
@@ -489,16 +389,13 @@ mod tests {
     use super::*;
     use egui::Key;
     use plumspirit_engine::analysis::profile::PeakProfile;
-    use plumspirit_engine::analysis::{AnalysisIndex, Timing};
+    use plumspirit_engine::analysis::{AnalysisIndex, DEFAULT_WINDOW_NS, Timing};
     use plumspirit_engine::history::{History, Operation};
     use plumspirit_engine::model::conductor::Interp;
     use plumspirit_engine::model::track::{GatePercent, TrackProps};
-    use plumspirit_engine::model::{
-        Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Speed, TempoValue,
-    };
+    use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Speed, TempoValue};
 
-    /// Two tracks of overlapping runs, a muted note, a tick / gate
-    /// correction on the second, a tempo change.
+    /// Two tracks of overlapping runs, a muted note, a tick / gate correction on the second, a tempo change.
     fn doc() -> PlumDocument {
         let mut d = PlumDocument::new_project("player".into(), Bpm::parse("120").unwrap(), 960);
         d.add_track().unwrap();
@@ -508,23 +405,13 @@ mod tests {
                     NoteRecord::new(
                         k * 120 + i as u64 * 7,
                         200 + (k % 4) * 90,
-                        NoteAttrs::new(
-                            30 + (k % 50) as u8,
-                            1 + (k % 120) as u8,
-                            i as u8,
-                            0,
-                            NoteOffKind::NoteOff,
-                        )
-                        .unwrap(),
+                        NoteAttrs::new(30 + (k % 50) as u8, 1 + (k % 120) as u8, i as u8, 0, NoteOffKind::NoteOff)
+                            .unwrap(),
                     )
                 })
                 .collect();
             recs[10].attrs = recs[10].attrs.with_muted(true);
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         let id = d.track(1).unwrap().id();
         History::default()
@@ -544,19 +431,9 @@ mod tests {
             .unwrap();
         let edit = d
             .conductor()
-            .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(
-                Bpm::parse("150").unwrap(),
-            ))
+            .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(Bpm::parse("150").unwrap()))
             .unwrap();
-        History::default()
-            .apply(
-                &mut d,
-                Operation::Conductor {
-                    edit,
-                    label: "Change Tempo",
-                },
-            )
-            .unwrap();
+        History::default().apply(&mut d, Operation::Conductor { edit, label: "Change Tempo" }).unwrap();
         d
     }
 
@@ -575,9 +452,8 @@ mod tests {
         h.chord(Command::SelectAll);
         assert_eq!(h.app.selected_count(), 0);
         assert!(h.app.player_shown());
-        // … and from the menu it returns to the editor, where it acts: the
-        // Piano Roll's notes (B2-F29: in the Track List, Select All takes
-        // every clip, as its key does there).
+        // … and from the menu it returns to the editor, where it acts: the Piano Roll's notes (B2-F29: in the Track
+        // List, Select All takes every clip, as its key does there).
         h.app.main_view = super::super::track_list::MainView::PianoRoll;
         assert!(h.command(Command::SelectAll));
         assert!(!h.app.player_shown());
@@ -629,38 +505,26 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(h.app.player.current().is_some(), "the snapshot arrived");
-        assert!(
-            !shown.iter().any(|t| t.starts_with("Preparing")),
-            "{shown:?}"
-        );
-        assert!(
-            shown.iter().any(|t| t.starts_with("Time: 0:00.000 / ")),
-            "{shown:?}"
-        );
+        assert!(!shown.iter().any(|t| t.starts_with("Preparing")), "{shown:?}");
+        assert!(shown.iter().any(|t| t.starts_with("Time: 0:00.000 / ")), "{shown:?}");
         assert!(!shown.iter().any(|t| t.starts_with("Mute / Solo")));
         // Muting a track only changes the sound: the Player says so.
         if let Some(o) = h.app.open.as_mut() {
-            std::sync::Arc::make_mut(&mut o.doc)
-                .track_mut(0)
-                .unwrap()
-                .mute = true;
+            std::sync::Arc::make_mut(&mut o.doc).track_mut(0).unwrap().mute = true;
         }
         let muted = texts(&mut h);
-        assert!(
-            muted.iter().any(|t| t.starts_with("Mute / Solo")),
-            "{muted:?}"
-        );
+        assert!(muted.iter().any(|t| t.starts_with("Mute / Solo")), "{muted:?}");
     }
 
-    /// The panel text once the snapshot (the file's length) and the analysis
-    /// (peaks included) have caught up at the transport's position.
-    /// B2-F11: Tick-Based changes only the rainfall's vertical axis — the
-    /// panel (statistics), the keyboard and every other text stay the same
-    /// as Time-Based at one transport position; the top label says beats
+    /// The panel text once the snapshot (the file's length) and the analysis (peaks included) have caught up at the
+    /// transport's position. B2-F11: Tick-Based changes only the rainfall's vertical axis — the panel (statistics), the
+    /// keyboard and every other text stay the same as Time-Based at one transport position; the top label says beats
     /// instead of seconds; the mapping is saved with the settings.
     #[test]
     fn tick_based_rainfall_changes_only_the_vertical_axis() {
         let mut h = Harness::new(doc()); // 150 BPM, 960 PPQN
+        // the arithmetic below is for a 2 s falling time (v1.1 default is 1 s)
+        h.app.settings.player.fall_seconds = 2.0;
         h.command(Command::ToggleMidiPlayer);
         let d = h.doc().clone();
         let generation = h.app.doc_generation();
@@ -689,28 +553,14 @@ mod tests {
         };
         let (p_time, lit_time, t_time) = look(&mut h, player::rain::Mapping::Time);
         let (p_tick, lit_tick, t_tick) = look(&mut h, player::rain::Mapping::Tick);
-        assert_eq!(
-            p_time, p_tick,
-            "the statistics do not depend on the mapping"
-        );
+        assert_eq!(p_time, p_tick, "the statistics do not depend on the mapping");
         assert_eq!(lit_time, lit_tick, "nor does the keyboard");
-        assert!(
-            lit_time.iter().any(Option::is_some),
-            "keys are lit at tick 5,000"
-        );
-        let other = |t: &[String]| -> Vec<String> {
-            t.iter()
-                .filter(|s| !s.starts_with("Top: "))
-                .cloned()
-                .collect()
-        };
+        assert!(lit_time.iter().any(Option::is_some), "keys are lit at tick 5,000");
+        let other = |t: &[String]| -> Vec<String> { t.iter().filter(|s| !s.starts_with("Top: ")).cloned().collect() };
         assert_eq!(other(&t_time), other(&t_tick));
         assert!(t_time.contains(&"Top: 2 s ahead".to_owned()), "{t_time:?}");
         // Two seconds at the opening 150 BPM are five beats.
-        assert!(
-            t_tick.contains(&"Top: 5 beats ahead".to_owned()),
-            "{t_tick:?}"
-        );
+        assert!(t_tick.contains(&"Top: 5 beats ahead".to_owned()), "{t_tick:?}");
         let map = Timing::for_document(&d);
         let one = super::rain_unit(player::rain::Mapping::Tick, 0.4e9, map.map(), Some(960));
         assert_eq!(one, "Top: 1 beat ahead");
@@ -727,16 +577,12 @@ mod tests {
         assert!(p.is_empty());
         let bad = serde_json::json!({"mapping": "beats", "fall_seconds": 3.0});
         let got = player::PlayerSettings::from_json(&bad, &mut p);
-        assert_eq!(
-            (got.mapping, got.fall_seconds),
-            (player::rain::Mapping::Time, 3.0)
-        );
+        assert_eq!((got.mapping, got.fall_seconds), (player::rain::Mapping::Time, 3.0));
         assert_eq!(p, ["player.mapping is invalid; using the default"]);
     }
 
-    /// B2-F20: a microsecond and ten hours of falling time draw in both
-    /// mappings — the label says the window, every coordinate is finite and
-    /// the number of shapes stays bounded by the view, not by the song.
+    /// B2-F20: a microsecond and ten hours of falling time draw in both mappings — the label says the window, every
+    /// coordinate is finite and the number of shapes stays bounded by the view, not by the song.
     #[test]
     fn tiny_and_hours_long_falling_times_draw_a_bounded_frame() {
         let mut h = Harness::new(doc());
@@ -750,11 +596,7 @@ mod tests {
             (1e-6, player::rain::Mapping::Time, "Top: 1e-6 s ahead"),
             (36_000.0, player::rain::Mapping::Time, "Top: 36000 s ahead"),
             (1e-6, player::rain::Mapping::Tick, "Top: 2.5e-6 beats ahead"),
-            (
-                36_000.0,
-                player::rain::Mapping::Tick,
-                "Top: 90000 beats ahead",
-            ),
+            (36_000.0, player::rain::Mapping::Tick, "Top: 90000 beats ahead"),
         ] {
             h.app.settings.player.fall_seconds = secs;
             h.app.settings.player.mapping = mapping;
@@ -776,31 +618,18 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert!(
-                texts.iter().any(|t| t == label),
-                "{secs} {mapping:?}: {texts:?}"
-            );
+            assert!(texts.iter().any(|t| t == label), "{secs} {mapping:?}: {texts:?}");
             let mut vertices = 0usize;
             for c in &shapes {
                 let r = c.shape.visual_bounding_rect();
-                assert!(
-                    !r.is_positive() || (r.min.y.is_finite() && r.max.y.is_finite()),
-                    "{secs} {mapping:?}: {r:?}"
-                );
+                assert!(!r.is_positive() || (r.min.y.is_finite() && r.max.y.is_finite()), "{secs} {mapping:?}: {r:?}");
                 if let egui::Shape::Mesh(m) = &c.shape {
                     vertices += m.vertices.len();
                     assert!(m.vertices.iter().all(|v| v.pos.y.is_finite()));
                 }
             }
-            assert!(
-                shapes.len() < 4_000,
-                "{secs} {mapping:?}: {} shapes",
-                shapes.len()
-            );
-            assert!(
-                vertices < 400_000,
-                "{secs} {mapping:?}: {vertices} vertices"
-            );
+            assert!(shapes.len() < 4_000, "{secs} {mapping:?}: {} shapes", shapes.len());
+            assert!(vertices < 400_000, "{secs} {mapping:?}: {vertices} vertices");
         }
     }
 
@@ -832,11 +661,7 @@ mod tests {
         let m = idx.metrics(&scope, &timing, t, DEFAULT_WINDOW_NS);
         let passed = notes.iter().filter(|n| n.1 <= t).count() as u64;
         assert_eq!(idx.ends_in(&scope, None, t).0, passed);
-        assert_eq!(
-            m.total_notes,
-            notes.len() as u64,
-            "the index counts the file's notes"
-        );
+        assert_eq!(m.total_notes, notes.len() as u64, "the index counts the file's notes");
         stats::render_text(
             &progressor::Template::parse(stats::DEFAULT_TEMPLATE),
             &PlayerReadout {
@@ -860,6 +685,7 @@ mod tests {
         let mut h = Harness::new(doc());
         h.command(Command::ToggleMidiPlayer);
         h.app.settings.progressor.number_format = NumberFormat::Plain;
+        h.app.settings.player.style.number_format = NumberFormat::Plain;
         let d = h.doc().clone();
         let generation = h.app.doc_generation();
         let snap = crate::player::snapshot(&d);
@@ -874,18 +700,10 @@ mod tests {
             let fps = (k % 2 == 1).then_some(57);
             let got = settled_text(&mut h, fps);
             let passed = notes.iter().filter(|n| n.1 <= t).count();
-            assert_eq!(
-                got,
-                expected(&d, t, fps, h.app.settings.speed),
-                "at tick {t}"
-            );
+            assert_eq!(got, expected(&d, t, fps, h.app.settings.speed), "at tick {t}");
             assert!(got.contains(&format!("Notes: {}\n", notes.len())), "{got}");
             assert!(got.contains(&format!("Passed: {passed}")), "{got}");
-            assert!(got.contains(if fps.is_some() {
-                "FPS: 57\n"
-            } else {
-                "FPS: —\n"
-            }));
+            assert!(got.contains(if fps.is_some() { "FPS: 57\n" } else { "FPS: —\n" }));
         }
         // Playback speed changes what you hear, not the file's BPM.
         h.app.settings.speed = plumspirit_engine::model::Speed::parse("2").unwrap();
@@ -893,36 +711,48 @@ mod tests {
         assert!(fast.contains("BPM: 150\n"), "{fast}");
     }
 
-    /// v1.0-beta1 B1-0144: the panel stays the exported file's statistics
-    /// under a tempo ramp, Mute / Solo (sound only, P2) and an edit while
-    /// the Player is shown.
+    /// v1.0-beta1 B1-0144: the panel stays the exported file's statistics under a tempo ramp, Mute / Solo (sound only,
+    /// P2) and an edit while the Player is shown.
+    #[test]
+    fn the_player_panel_can_count_only_audible_tracks_with_its_own_window() {
+        // V11-PLY-01: Counts = Audible Tracks follows Mute / Solo like the
+        // Progressor; the default (every exported track) does not.
+        let mut h = Harness::new(doc());
+        h.command(Command::ToggleMidiPlayer);
+        h.app.settings.player.style.number_format = NumberFormat::Plain;
+        let notes = |h: &mut Harness| -> String {
+            let d = h.doc().clone();
+            let _ = h.app.transport.seek(40_000, &d, h.app.doc_generation());
+            let t = settled_text(h, None);
+            t.lines().find(|l| l.starts_with("Notes: ")).unwrap_or("").to_owned()
+        };
+        let all = notes(&mut h);
+        if let Some(o) = h.app.open.as_mut() {
+            std::sync::Arc::make_mut(&mut o.doc).track_mut(0).unwrap().mute = true;
+        }
+        assert_eq!(notes(&mut h), all, "the default counts the exported file");
+        h.app.settings.player.style.scope = super::progressor::ScopeSetting::Audible;
+        let audible = notes(&mut h);
+        assert!(!all.is_empty() && audible != all, "{all} vs {audible}");
+        // its NPS window is its own (the Progressor's is untouched)
+        h.app.settings.player.style.window_ms = 250;
+        assert_eq!(h.app.settings.player.style.window_ns(), 250_000_000);
+        assert_eq!(h.app.settings.progressor.window_ms, 1000);
+    }
+
     #[test]
     fn the_player_panel_follows_tempo_ramps_ignores_mute_solo_and_follows_edits() {
         let mut d = doc();
         // A ramp: 150 BPM at 0 rising linearly to 240 BPM at 20,000.
         for (tick, bpm, interp) in [(0, "150", Interp::Linear), (20_000, "240", Interp::Step)] {
-            let edit = d
-                .conductor()
-                .prepare_set_tempo(
-                    None,
-                    tick,
-                    TempoValue::Bpm(Bpm::parse(bpm).unwrap()),
-                    interp,
-                )
-                .unwrap();
-            History::default()
-                .apply(
-                    &mut d,
-                    Operation::Conductor {
-                        edit,
-                        label: "Change Tempo",
-                    },
-                )
-                .unwrap();
+            let edit =
+                d.conductor().prepare_set_tempo(None, tick, TempoValue::Bpm(Bpm::parse(bpm).unwrap()), interp).unwrap();
+            History::default().apply(&mut d, Operation::Conductor { edit, label: "Change Tempo" }).unwrap();
         }
         let mut h = Harness::new(d);
         h.command(Command::ToggleMidiPlayer);
         h.app.settings.progressor.number_format = NumberFormat::Plain;
+        h.app.settings.player.style.number_format = NumberFormat::Plain;
         let check = |h: &mut Harness, label: &str| {
             let d = h.doc().clone();
             let generation = h.app.doc_generation();
@@ -936,11 +766,7 @@ mod tests {
                     tr.mute = false;
                     tr.solo = false;
                 }
-                assert_eq!(
-                    got,
-                    expected(&plain, t, None, h.app.settings.speed),
-                    "{label} at tick {t}"
-                );
+                assert_eq!(got, expected(&plain, t, None, h.app.settings.speed), "{label} at tick {t}");
             }
         };
         check(&mut h, "ramp");
@@ -948,10 +774,7 @@ mod tests {
         let d = h.doc().clone();
         let _ = h.app.transport.seek(10_000, &d, h.app.doc_generation());
         let mid = settled_text(&mut h, None);
-        assert!(
-            !mid.contains("BPM: 150\n") && !mid.contains("BPM: 240\n"),
-            "{mid}"
-        );
+        assert!(!mid.contains("BPM: 150\n") && !mid.contains("BPM: 240\n"), "{mid}");
         for (mute, solo) in [(true, false), (false, true)] {
             if let Some(o) = h.app.open.as_mut() {
                 let d = std::sync::Arc::make_mut(&mut o.doc);
@@ -977,11 +800,7 @@ mod tests {
             .unwrap()
             .notes
             .insert_sorted_batch(
-                &[NoteRecord::new(
-                    1_700,
-                    100,
-                    NoteAttrs::new(46, 90, 1, 0, NoteOffKind::NoteOff).unwrap(),
-                )],
+                &[NoteRecord::new(1_700, 100, NoteAttrs::new(46, 90, 1, 0, NoteOffKind::NoteOff).unwrap())],
                 false,
             )
             .unwrap();
@@ -1030,8 +849,7 @@ mod tests {
                 let k = k.expect("a sounding key is lit");
                 assert_eq!((k.total, k.n), (1, 1), "tick {t} key {pitch}");
                 assert_eq!(k.bands[0], colour(top.1.2), "tick {t} key {pitch}");
-                let tracks: std::collections::BTreeSet<u32> =
-                    sounding.iter().map(|(_, n)| n.2).collect();
+                let tracks: std::collections::BTreeSet<u32> = sounding.iter().map(|(_, n)| n.2).collect();
                 both |= tracks.len() == 2;
             }
             // The same frame twice: the same keys (paused frames are stable).
@@ -1053,23 +871,16 @@ mod tests {
             .map_or(0, |kb| kb * 1024)
     }
 
-    /// V09-0042 / P11 bench (release): the Player at 1 M and 10 M notes —
-    /// 16 tracks of chords, one with a tick / gate correction, one played
-    /// through four linked clips. Snapshot take, the first frames until
-    /// every tile is ready, settled frames, and a playing window (the
-    /// transport moved 1/60 s per frame), with the process RSS.
-    /// v1.0-beta1 B1-0145: a third case puts 10.24 M notes inside the
-    /// falling window at once (every note visible in the first frames),
-    /// played from its start; frame times also give the 95th percentile.
+    /// V09-0042 / P11 bench (release): the Player at 1 M and 10 M notes — 16 tracks of chords, one with a tick / gate
+    /// correction, one played through four linked clips. Snapshot take, the first frames until every tile is ready,
+    /// settled frames, and a playing window (the transport moved 1/60 s per frame), with the process RSS. v1.0-beta1
+    /// B1-0145: a third case puts 10.24 M notes inside the falling window at once (every note visible in the first
+    /// frames), played from its start; frame times also give the 95th percentile.
     #[test]
     #[ignore = "measurement: cargo test --release -p plumspirit player_frame_cost -- --ignored --nocapture"]
     fn player_frame_cost() {
         use std::time::{Duration, Instant};
-        for (total, dense) in [
-            (1_000_000u64, false),
-            (10_000_000, false),
-            (10_240_000, true),
-        ] {
+        for (total, dense) in [(1_000_000u64, false), (10_000_000, false), (10_240_000, true)] {
             let rss0 = rss();
             let per_track = total / 16;
             let mut d = PlumDocument::new_project("bench".into(), Bpm::parse("140").unwrap(), 960);
@@ -1082,11 +893,7 @@ mod tests {
                         let chord = k / 16;
                         // Dense: every start inside the first 4,000 ticks
                         // (1.8 s at 140 BPM, under the 2 s falling time).
-                        let start = if dense {
-                            k * 4_000 / per_track
-                        } else {
-                            chord * 120 + ti as u64 * 3
-                        };
+                        let start = if dense { k * 4_000 / per_track } else { chord * 120 + ti as u64 * 3 };
                         NoteRecord::new(
                             start,
                             90 + (k % 5) * 30,
@@ -1103,11 +910,7 @@ mod tests {
                     .collect();
                 let mut recs = recs;
                 recs.sort_by_key(|r| r.start_tick);
-                d.track_mut(ti)
-                    .unwrap()
-                    .notes
-                    .insert_sorted_batch(&recs, false)
-                    .unwrap();
+                d.track_mut(ti).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
             }
             let id = d.track(3).unwrap().id();
             History::default()
@@ -1164,12 +967,8 @@ mod tests {
             let mut first: Vec<Duration> = Vec::new();
             loop {
                 first.push(frame(&mut h));
-                let st =
-                    h.app.roll.dense_mut().stats[crate::piano_roll::dense::Role::Player as usize];
-                let stats_ready = h
-                    .app
-                    .player_text(None)
-                    .is_some_and(|(t, stale)| !stale && !t.contains('…'));
+                let st = h.app.roll.dense_mut().stats[crate::piano_roll::dense::Role::Player as usize];
+                let stats_ready = h.app.player_text(None).is_some_and(|(t, stale)| !stale && !t.contains('…'));
                 if h.app.player.current().is_some()
                     && stats_ready
                     && st.visible_tiles > 0
@@ -1193,13 +992,7 @@ mod tests {
                     v[v.len() * 95 / 100].as_secs_f64() * 1e3,
                 )
             };
-            let first_max = first
-                .iter()
-                .max()
-                .copied()
-                .unwrap_or_default()
-                .as_secs_f64()
-                * 1e3;
+            let first_max = first.iter().max().copied().unwrap_or_default().as_secs_f64() * 1e3;
             let settled = stat((0..60).map(|_| frame(&mut h)).collect());
             // Playing: 1/60 s of song per frame from the middle of the song.
             let generation = h.app.doc_generation();
@@ -1214,13 +1007,9 @@ mod tests {
                 let tick = timing.tick_at_nanos(start_ns + f * 1_000_000_000 / 60);
                 let _ = h.app.transport.seek(tick, &doc, generation);
                 playing.push(frame(&mut h));
-                let st =
-                    h.app.roll.dense_mut().stats[crate::piano_roll::dense::Role::Player as usize];
+                let st = h.app.roll.dense_mut().stats[crate::piano_roll::dense::Role::Player as usize];
                 waits += usize::from(st.ready < st.visible_tiles);
-                assert!(
-                    st.ready + st.stand_ins + st.coarse >= st.visible_tiles,
-                    "never blank"
-                );
+                assert!(st.ready + st.stand_ins + st.coarse >= st.visible_tiles, "never blank");
             }
             let wall = t.elapsed();
             let built = h.app.roll.dense_mut().built - built0;

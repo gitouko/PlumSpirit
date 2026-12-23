@@ -6,9 +6,8 @@
 //!      └──────────── position / status (atomics, seqlock) ◄───────────────────────┘
 //! ```
 //!
-//! Ownership: the UI thread owns the transport state and this struct (and with it
-//! the output stream). The worker thread owns the synthesizer and the scheduler.
-//! The callback owns nothing but a handle to the lock-free [`Ring`] and a few
+//! Ownership: the UI thread owns the transport state and this struct (and with it the output stream). The worker thread
+//! owns the synthesizer and the scheduler. The callback owns nothing but a handle to the lock-free [`Ring`] and a few
 //! atomics: it never locks, allocates, logs, touches files or the document.
 
 use super::midi_out::{Dispatcher, ExternalRoute, ExternalSink};
@@ -17,9 +16,7 @@ use super::synth::{MasterBus, SYNTH_MASTER, SynthBank, SynthConfig};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use plumspirit_engine::model::conductor::MASTER_VOLUME_MAX;
-use plumspirit_engine::playback::{
-    ChannelState, PlaybackIndex, Scheduler, SchedulerLimits, SynthSink,
-};
+use plumspirit_engine::playback::{ChannelState, PlaybackIndex, Scheduler, SchedulerLimits, SynthSink};
 #[cfg(test)]
 use rustysynth::SynthesizerSettings;
 use rustysynth::{SoundFont, Synthesizer};
@@ -42,15 +39,13 @@ pub const RING_FRAMES: usize = 4096;
 /// Ring capacity in stereo frames (≈ 0.68 s at 48 kHz): room for devices with
 /// very large callbacks; only [`RING_FRAMES`] (or two callbacks) is kept filled.
 pub const RING_CAPACITY_FRAMES: usize = 32_768;
-/// Voices of one RustySynth synthesizer (its verified maximum; more voices
-/// run several, see `synth.rs`).
+/// Voices of one RustySynth synthesizer (its verified maximum; more voices run several, see `synth.rs`).
 #[cfg(test)]
 pub const MAX_VOICES: usize = super::synth::VOICES_PER_SHARD;
 /// Audio kept rendering after the last event so releases and reverb can fade.
 const TAIL_SECONDS_DIV: u32 = 2;
-/// While only auditioning, the ring is kept at least this full (≈ 21 ms at
-/// 48 kHz) so a new audition note is heard quickly — and at least two device
-/// callbacks full, or a device that asks for larger buffers would get gaps.
+/// While only auditioning, the ring is kept at least this full (≈ 21 ms at 48 kHz) so a new audition note is heard
+/// quickly — and at least two device callbacks full, or a device that asks for larger buffers would get gaps.
 const AUDITION_RING_FRAMES: usize = 1024;
 
 /// The note-audition synthesizer: its own voices, so an audition Note Off can
@@ -111,8 +106,7 @@ pub enum Command {
     },
     /// Replace the synthesizer's SoundFont at a block boundary.
     SetSoundFont(Arc<SoundFont>),
-    /// Start (or restart) playback at `tick` with this index, looping `[start,
-    /// end)` when `looping` is set.
+    /// Start (or restart) playback at `tick` with this index, looping `[start, end)` when `looping` is set.
     Play {
         index: Arc<PlaybackIndex>,
         tick: u64,
@@ -128,8 +122,7 @@ pub enum Command {
     SetEligible(Arc<[bool]>),
     /// The external MIDI outputs of routes 1, 2, … (route 0 is the synthesizer).
     SetRoutes(Vec<Arc<ExternalRoute>>),
-    /// The document changed while playing: continue from the current position with
-    /// the new index.
+    /// The document changed while playing: continue from the current position with the new index.
     Update {
         index: Arc<PlaybackIndex>,
         generation: u64,
@@ -142,12 +135,10 @@ pub enum Command {
         before_generation: u64,
         done: std::sync::mpsc::Sender<()>,
     },
-    /// The reference audio to mix in while playing (v0.8 Audio Reference;
-    /// `None`: none).
+    /// The reference audio to mix in while playing (v0.8 Audio Reference; `None`: none).
     SetReference(Option<Arc<super::reference::RefPlay>>),
-    /// Note audition (v0.6) on the separate audition synthesizer: `state` is the
-    /// channel's program / bank / controllers at the edit position (applied
-    /// first); `hold`: frames until it stops by itself (`None`: until
+    /// Note audition (v0.6) on the separate audition synthesizer: `state` is the channel's program / bank / controllers
+    /// at the edit position (applied first); `hold`: frames until it stops by itself (`None`: until
     /// [`Command::AuditionOff`]).
     AuditionOn {
         channel: u8,
@@ -162,9 +153,8 @@ pub enum Command {
     },
     /// Releases every audition note (focus lost, dialog, project closed).
     AuditionAllOff,
-    /// Synthesis settings (v0.8 Audio Settings): voices, effects, gain,
-    /// limiter, note-on budget. Voices / effects rebuild the synthesizers at
-    /// a block boundary (sounding notes are re-struck).
+    /// Synthesis settings (v0.8 Audio Settings): voices, effects, gain, limiter, note-on budget. Voices / effects
+    /// rebuild the synthesizers at a block boundary (sounding notes are re-struck).
     Configure(SynthConfig),
     /// Realtime or Pre-Render (from the next start position).
     SetRender(RenderConfig),
@@ -183,8 +173,7 @@ pub struct Shared {
     pub preroll: AtomicU64,
     /// … and whether that is done.
     pub prerolled: AtomicBool,
-    /// Segment seqlock: audio written from ring position `w0` on starts at frame
-    /// `f0` of playback generation `gen`.
+    /// Segment seqlock: audio written from ring position `w0` on starts at frame `f0` of playback generation `gen`.
     seg_seq: AtomicU64,
     seg_gen: AtomicU64,
     seg_w0: AtomicU64,
@@ -192,19 +181,25 @@ pub struct Shared {
     /// Last position heard: `(generation & 0xFFFF) << 48 | frame`.
     position: AtomicU64,
     pub underruns: AtomicU64,
+    /// Output frames filled without song samples while playback was active.
+    pub underrun_frames: AtomicU64,
     /// The worker is rendering audition notes while the transport is stopped.
     pub auditioning: AtomicBool,
     pub playing: AtomicBool,
     /// Set by the stream's error callback when the device failed.
     pub device_failed: AtomicBool,
     pub device_error: Mutex<Option<String>>,
-    /// Generation whose playback reached the end of the song (`u64::MAX`: none).
+    /// Generation whose playback reached the end of the song (`u64::MAX`: none). Set when the worker has *rendered* the
+    /// end; the audio up to [`ended_frame`](Self::ended_frame) may still be in the ring, unheard (v1.1.2
+    /// V112-BUG-PH-01: the transport ends once that frame is heard).
     pub ended_generation: AtomicU64,
+    /// The playback frame (song frames, tail included) at which the ended
+    /// generation's audio stops; written before `ended_generation`.
+    pub ended_frame: AtomicU64,
     pub active_voices: AtomicU32,
     pub skipped_notes: AtomicU64,
-    /// v0.8 diagnostics (§145): note-ons sent late (burst spread), dropped as
-    /// too late, the latest lateness (frames); voice demand / capacity and
-    /// blocks where a shard's demand exceeded its voices; output peaks before
+    /// v0.8 diagnostics (§145): note-ons sent late (burst spread), dropped as too late, the latest lateness (frames);
+    /// voice demand / capacity and blocks where a shard's demand exceeded its voices; output peaks before
     /// / after the limiter (f32 bits, max since the UI last read them),
     /// samples beyond full scale, frames limited.
     pub deferred_notes: AtomicU64,
@@ -227,6 +222,7 @@ pub struct Shared {
     /// (outside the 88 keys; in the ignored velocity band).
     pub filtered_keys: AtomicU64,
     pub filtered_velocity: AtomicU64,
+    pub filtered_velocity_floor: AtomicU64,
     /// B2-F12B / D / E: resets sent / ignored, notes ended by a re-strike.
     pub resets_sent: AtomicU64,
     pub resets_ignored: AtomicU64,
@@ -234,17 +230,17 @@ pub struct Shared {
     pub loop_wraps: AtomicU64,
     /// Worker time per block, exponential average (nanoseconds).
     pub block_nanos: AtomicU64,
+    /// Scheduler and queue-admission time per block, using the same average.
+    pub scheduler_block_nanos: AtomicU64,
+    pub scheduled_frame: AtomicU64,
     /// Frames the device asked for in its last callback.
     pub callback_frames: AtomicU32,
-    /// v1.0-Launch L-B03: times rendering waited for an external output's
-    /// backlog ("keep every event" / Pre-Render).
+    /// v1.0-Launch L-B03: times rendering waited for an external output's backlog ("keep every event" / Pre-Render).
     pub external_waits: AtomicU64,
     pub worker_error: Mutex<Option<String>>,
-    /// v1.0-Launch L-B02: the device clock for external MIDI. Each callback
-    /// publishes (seqlock) the ring position of the first sample it took,
-    /// how many samples it took and when (nanoseconds since `epoch`); the
-    /// MIDI dispatcher interpolates between callbacks so every message is
-    /// sent at its own time instead of in device-period bursts.
+    /// v1.0-Launch L-B02: the device clock for external MIDI. Each callback publishes (seqlock) the ring position of
+    /// the first sample it took, how many samples it took and when (nanoseconds since `epoch`); the MIDI dispatcher
+    /// interpolates between callbacks so every message is sent at its own time instead of in device-period bursts.
     clock_seq: AtomicU64,
     clock_read: AtomicU64,
     clock_took: AtomicU64,
@@ -265,11 +261,13 @@ impl Shared {
             seg_f0: AtomicU64::new(0),
             position: AtomicU64::new(u64::MAX),
             underruns: AtomicU64::new(0),
+            underrun_frames: AtomicU64::new(0),
             auditioning: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             device_failed: AtomicBool::new(false),
             device_error: Mutex::new(None),
             ended_generation: AtomicU64::new(u64::MAX),
+            ended_frame: AtomicU64::new(0),
             active_voices: AtomicU32::new(0),
             skipped_notes: AtomicU64::new(0),
             deferred_notes: AtomicU64::new(0),
@@ -289,11 +287,14 @@ impl Shared {
             correction_skipped: AtomicU64::new(0),
             filtered_keys: AtomicU64::new(0),
             filtered_velocity: AtomicU64::new(0),
+            filtered_velocity_floor: AtomicU64::new(0),
             resets_sent: AtomicU64::new(0),
             resets_ignored: AtomicU64::new(0),
             retriggered: AtomicU64::new(0),
             loop_wraps: AtomicU64::new(0),
             block_nanos: AtomicU64::new(0),
+            scheduler_block_nanos: AtomicU64::new(0),
+            scheduled_frame: AtomicU64::new(0),
             callback_frames: AtomicU32::new(0),
             external_waits: AtomicU64::new(0),
             worker_error: Mutex::new(None),
@@ -305,8 +306,7 @@ impl Shared {
         }
     }
 
-    /// Nanoseconds since `epoch` (the clock the dispatcher and the callback
-    /// share).
+    /// Nanoseconds since `epoch` (the clock the dispatcher and the callback share).
     pub fn now_nanos(&self) -> u64 {
         u64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
@@ -324,8 +324,7 @@ impl Shared {
         self.clock_seq.store(s + 2, Ordering::Release);
     }
 
-    /// L-B02: the latest device-clock anchor; `None` before the first
-    /// callback (or while one is being written — retry).
+    /// L-B02: the latest device-clock anchor; `None` before the first callback (or while one is being written — retry).
     pub fn clock(&self) -> Option<super::midi_out::ClockAnchor> {
         for _ in 0..4 {
             let s1 = self.clock_seq.load(Ordering::Acquire);
@@ -412,21 +411,15 @@ impl SynthSink for BankSink<'_> {
 
 /// The scheduler limits of a synthesis configuration at `sample_rate`.
 ///
-/// Real time keeps the per-block note-on budget (a larger burst is spread
-/// over the next blocks) and skips a note more than 50 ms late, both counted.
-/// v1.0-beta2 (B2-S33, contract §012 quality modes): Pre-Render is
-/// event-preserving — every note starts in its own block (no budget, nothing
-/// skipped for lateness), because the ring absorbs a block that takes longer
-/// than real time. The sounding-note bound (memory) applies to both.
+/// Real time keeps the per-block note-on budget (a larger burst is spread over the next blocks) and skips a note more
+/// than 50 ms late, both counted. v1.0-beta2 (B2-S33, contract §012 quality modes): Pre-Render is event-preserving —
+/// every note starts in its own block (no budget, nothing skipped for lateness), because the ring absorbs a block that
+/// takes longer than real time. The sounding-note bound (memory) applies to both.
 pub fn limits_for(cfg: &SynthConfig, sample_rate: u32, prerender: bool) -> SchedulerLimits {
     let cfg = cfg.clamped();
     SchedulerLimits {
         processing: cfg.processing,
-        max_note_ons_per_block: if prerender {
-            usize::MAX
-        } else {
-            cfg.note_ons_per_block
-        },
+        max_note_ons_per_block: if prerender { usize::MAX } else { cfg.note_ons_per_block },
         max_pending_offs: plumspirit_engine::playback::DEFAULT_PENDING_OFFS,
         max_lateness_frames: if prerender {
             u64::MAX
@@ -452,8 +445,7 @@ pub fn take_peak(slot: &AtomicU32) -> f32 {
 impl SynthSink for Sink<'_> {
     fn note_on(&mut self, channel: u8, key: u8, velocity: u8) {
         if key <= super::synth::MIDI_TOP_KEY {
-            self.0
-                .note_on(i32::from(channel), i32::from(key), i32::from(velocity));
+            self.0.note_on(i32::from(channel), i32::from(key), i32::from(velocity));
         }
     }
     fn note_off(&mut self, channel: u8, key: u8) {
@@ -462,12 +454,7 @@ impl SynthSink for Sink<'_> {
         }
     }
     fn channel_message(&mut self, status: u8, d0: u8, d1: u8) {
-        self.0.process_midi_message(
-            i32::from(status & 0x0F),
-            i32::from(status & 0xF0),
-            i32::from(d0),
-            i32::from(d1),
-        );
+        self.0.process_midi_message(i32::from(status & 0x0F), i32::from(status & 0xF0), i32::from(d0), i32::from(d1));
     }
     fn silence(&mut self) {
         self.0.note_off_all(true);
@@ -495,13 +482,10 @@ impl SynthSink for NoSynth {
     fn reset(&mut self) {}
 }
 
-/// Runs `f` with the synthesizer as route 0 and the external outputs as routes
-/// 1, 2, …, each stamped with the ring position `stamp` of the current block.
-/// Without a synthesizer route 0 is silent (L-B06).
+/// Runs `f` with the synthesizer as route 0 and the external outputs as routes 1, 2, …, each stamped with the ring
+/// position `stamp` of the current block. Without a synthesizer route 0 is silent (L-B06).
 fn with_sinks<R>(
-    synth: Option<&mut SynthBank>,
-    externals: &mut [ExternalSink],
-    stamp: u64,
+    synth: Option<&mut SynthBank>, externals: &mut [ExternalSink], stamp: u64, playback_block: bool,
     f: impl FnOnce(&mut [&mut dyn SynthSink]) -> R,
 ) -> R {
     let (mut bank, mut none);
@@ -518,14 +502,17 @@ fn with_sinks<R>(
     let mut list: Vec<&mut dyn SynthSink> = Vec::with_capacity(externals.len() + 1);
     list.push(internal);
     for e in externals.iter_mut() {
-        e.set_block(stamp);
+        if playback_block {
+            e.begin_playback_block(stamp);
+        } else {
+            e.set_block(stamp);
+        }
         list.push(e);
     }
     f(&mut list)
 }
 
-/// One full RustySynth synthesizer (256 voices, effects on): offline renders
-/// and measurements.
+/// One full RustySynth synthesizer (256 voices, effects on): offline renders and measurements.
 #[cfg(test)]
 pub fn synth_settings(sample_rate: u32) -> SynthesizerSettings {
     super::synth::shard_settings(sample_rate, MAX_VOICES, true)
@@ -564,8 +551,7 @@ fn ahead_target(shared: &Shared, min: usize) -> usize {
 /// Render mode (v0.8 §137 / §138).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderConfig {
-    /// Pre-Render: render far ahead into a bounded buffer and start playing
-    /// once it is filled (accuracy over latency).
+    /// Pre-Render: render far ahead into a bounded buffer and start playing once it is filled (accuracy over latency).
     pub prerender: bool,
     /// Frames rendered ahead in Pre-Render mode.
     pub ahead_frames: usize,
@@ -579,10 +565,7 @@ pub const DEFAULT_AHEAD_MS: u32 = 8_000;
 impl RenderConfig {
     pub fn new(prerender: bool, ahead_ms: u32, sample_rate: u32) -> RenderConfig {
         let ms = ahead_ms.clamp(MIN_AHEAD_MS, MAX_AHEAD_MS);
-        RenderConfig {
-            prerender,
-            ahead_frames: (u64::from(ms) * u64::from(sample_rate) / 1000) as usize,
-        }
+        RenderConfig { prerender, ahead_frames: (u64::from(ms) * u64::from(sample_rate) / 1000) as usize }
     }
 
     /// Ring frames this mode needs.
@@ -610,9 +593,8 @@ impl Worker {
         }
     }
 
-    /// (Re)creates the transport and audition synthesizers for the current
-    /// SoundFont and settings — between blocks, on the thread that owns them;
-    /// sounding notes are re-struck. On failure the previous ones stay.
+    /// (Re)creates the transport and audition synthesizers for the current SoundFont and settings — between blocks, on
+    /// the thread that owns them; sounding notes are re-struck. On failure the previous ones stay.
     fn rebuild_synth(&mut self) {
         let Some(sf) = self.font.clone() else {
             return;
@@ -622,13 +604,9 @@ impl Worker {
                 // The audition synthesizer is replaced too: no audition voice of
                 // the old SoundFont / settings survives.
                 self.audition = Audition::new(&sf, self.sample_rate, &self.config);
-                self.shared
-                    .voice_capacity
-                    .store(new.capacity() as u32, Ordering::Relaxed);
+                self.shared.voice_capacity.store(new.capacity() as u32, Ordering::Relaxed);
                 #[cfg(test)]
-                self.shared
-                    .synth_render_threads
-                    .store(new.render_threads() as u32, Ordering::Relaxed);
+                self.shared.synth_render_threads.store(new.render_threads() as u32, Ordering::Relaxed);
                 let resume = self
                     .sched
                     .as_ref()
@@ -641,9 +619,7 @@ impl Worker {
                 self.synth = Some(new); // the old synthesizers (and samples) are released here
                 if first && let Some(sched) = self.sched.as_mut().filter(|_| self.playing) {
                     let stamp = self.shared.ring.write_pos();
-                    with_sinks(self.synth.as_mut(), &mut self.externals, stamp, |s| {
-                        sched.join_route(0, s)
-                    });
+                    with_sinks(self.synth.as_mut(), &mut self.externals, stamp, false, |s| sched.join_route(0, s));
                 } else if let Some(tick) = resume {
                     self.start_at(tick, self.generation, true);
                 }
@@ -657,12 +633,8 @@ impl Worker {
         let (pre, post) = self.master.take_meters();
         publish_peak(&self.shared.peak_pre, pre);
         publish_peak(&self.shared.peak_post, post);
-        self.shared
-            .clipped
-            .store(self.master.clipped, Ordering::Relaxed);
-        self.shared
-            .limited
-            .store(self.master.limited, Ordering::Relaxed);
+        self.shared.clipped.store(self.master.clipped, Ordering::Relaxed);
+        self.shared.limited.store(self.master.limited, Ordering::Relaxed);
     }
 
     /// Starts audio for `generation` at `tick` (flushing what was buffered).
@@ -675,17 +647,12 @@ impl Worker {
         // Pre-Render may have limited unheard future audio. A seek starts a
         // fresh envelope in both modes, independent of how far ahead it ran.
         self.master.reset_envelope();
-        with_sinks(synth, &mut self.externals, w0, |s| {
-            sched.seek_multi_with(tick, s, restrike)
-        });
+        with_sinks(synth, &mut self.externals, w0, false, |s| sched.seek_multi_with(tick, s, restrike));
         let idx = sched.index();
-        self.end_frame = idx
-            .tempo
-            .frame_at_tick(idx.end_tick)
-            .saturating_add(u64::from(self.sample_rate / TAIL_SECONDS_DIV));
+        self.end_frame =
+            idx.tempo.frame_at_tick(idx.end_tick).saturating_add(u64::from(self.sample_rate / TAIL_SECONDS_DIV));
         self.shared.publish_segment(generation, w0, sched.frame());
-        // Pre-Render: the callback waits until this much is buffered (or the
-        // song has been rendered to its end).
+        // Pre-Render: the callback waits until this much is buffered (or the song has been rendered to its end).
         let preroll = if self.render.prerender {
             (self.render.ahead_frames as u64).min(self.end_frame.saturating_sub(sched.frame()))
         } else {
@@ -731,11 +698,8 @@ impl Worker {
                         .zip(self.font.as_ref())
                         .is_some_and(|(s, f)| voice.matches(&s.index().tempo, f));
                 if valid {
-                    self.plugin_midi = voice.start(
-                        self.sched.as_ref().expect("checked scheduler").frame(),
-                        self.end_frame,
-                        life,
-                    );
+                    self.plugin_midi =
+                        voice.start(self.sched.as_ref().expect("checked scheduler").frame(), self.end_frame, life);
                 } else {
                     life.end(super::midi_overlay::Status::Refused);
                 }
@@ -755,6 +719,9 @@ impl Worker {
                 let cfg = cfg.clamped();
                 let rebuild = cfg.needs_rebuild(&self.config);
                 self.config = cfg;
+                for sink in &self.externals {
+                    sink.route.set_keep_all(cfg.external_keep_all);
+                }
                 self.master.configure(&cfg);
                 self.aud_master.configure(&cfg);
                 if let Some(bank) = self.synth.as_mut() {
@@ -767,22 +734,14 @@ impl Worker {
                     self.rebuild_synth();
                 }
             }
-            Command::Play {
-                index,
-                tick,
-                generation,
-                looping,
-                restrike,
-            } => {
+            Command::Play { index, tick, generation, looping, restrike } => {
                 // L-B06: without a SoundFont the song still plays on the
                 // external outputs (the transport only starts so when no
                 // audible track needs the internal synthesizer); the
                 // synthesizer joins at the playhead once one is loaded
                 // (`rebuild_synth`).
-                let mut sched = Scheduler::new(
-                    index,
-                    limits_for(&self.config, self.sample_rate, self.render.prerender),
-                );
+                let mut sched =
+                    Scheduler::new(index, limits_for(&self.config, self.sample_rate, self.render.prerender));
                 sched.set_loop(looping);
                 self.sched = Some(sched);
                 self.start_at(tick, generation, restrike);
@@ -795,7 +754,7 @@ impl Worker {
             Command::SetEligible(mask) => {
                 if let Some(sched) = self.sched.as_mut() {
                     let stamp = self.shared.ring.write_pos();
-                    with_sinks(self.synth.as_mut(), &mut self.externals, stamp, |s| {
+                    with_sinks(self.synth.as_mut(), &mut self.externals, stamp, false, |s| {
                         sched.set_eligible_multi(mask, s)
                     });
                 }
@@ -810,7 +769,10 @@ impl Worker {
                         Err(e) => self.set_error(e),
                     }
                 }
-                if let Some(d) = &self.dispatcher {
+                for route in &routes {
+                    route.set_keep_all(self.config.external_keep_all);
+                }
+                if let Some(d) = &mut self.dispatcher {
                     d.set_routes(routes.clone());
                 }
                 self.externals = routes.into_iter().map(ExternalSink::new).collect();
@@ -820,14 +782,9 @@ impl Worker {
                     let synth = self.synth.as_mut();
                     // Continue seamlessly after the audio already buffered: no flush,
                     // re-seek at the worker's position with the new data.
-                    let tick = sched
-                        .index()
-                        .tempo
-                        .first_tick_at_or_after_frame(sched.frame());
+                    let tick = sched.index().tempo.first_tick_at_or_after_frame(sched.frame());
                     let w0 = self.shared.ring.write_pos();
-                    with_sinks(synth, &mut self.externals, w0, |s| {
-                        sched.set_index_multi(index, tick, s)
-                    });
+                    with_sinks(synth, &mut self.externals, w0, false, |s| sched.set_index_multi(index, tick, s));
                     let idx = sched.index();
                     self.end_frame = idx
                         .tempo
@@ -837,25 +794,14 @@ impl Worker {
                     self.generation = generation;
                 }
             }
-            Command::AuditionOn {
-                channel,
-                key,
-                velocity,
-                state,
-                hold,
-            } => {
+            Command::AuditionOn { channel, key, velocity, state, hold } => {
                 let tail = self.sample_rate + self.sample_rate / 2;
                 if let Some(a) = self.audition.as_mut() {
                     let ch = channel & 0x0F;
                     let target = *state;
                     {
                         let mut sink = Sink(&mut a.synth);
-                        ChannelState::transition(
-                            &a.applied[usize::from(ch)],
-                            &target,
-                            ch,
-                            &mut sink,
-                        );
+                        ChannelState::transition(&a.applied[usize::from(ch)], &target, ch, &mut sink);
                     }
                     a.applied[usize::from(ch)] = target;
                     // Retrigger: the same key ends first (one voice per key).
@@ -863,8 +809,7 @@ impl Worker {
                         a.synth.note_off(i32::from(ch), i32::from(key));
                         a.notes.remove(i);
                     }
-                    a.synth
-                        .note_on(i32::from(ch), i32::from(key), i32::from(velocity.max(1)));
+                    a.synth.note_on(i32::from(ch), i32::from(key), i32::from(velocity.max(1)));
                     a.notes.push((ch, key, hold));
                     a.tail = tail;
                     if !self.playing {
@@ -895,23 +840,16 @@ impl Worker {
                 self.shared.playing.store(false, Ordering::Release);
                 let w = self.shared.ring.flush();
                 if let Some(sched) = self.sched.as_mut() {
-                    with_sinks(self.synth.as_mut(), &mut self.externals, w, |s| {
-                        sched.silence_multi(s)
-                    });
+                    with_sinks(self.synth.as_mut(), &mut self.externals, w, false, |s| sched.silence_multi(s));
                 }
             }
-            Command::ReleaseProject {
-                before_generation,
-                done,
-            } => {
+            Command::ReleaseProject { before_generation, done } => {
                 if self.generation < before_generation {
                     self.playing = false;
                     self.shared.playing.store(false, Ordering::Release);
                     let w = self.shared.ring.flush();
                     if let Some(sched) = self.sched.as_mut() {
-                        with_sinks(self.synth.as_mut(), &mut self.externals, w, |s| {
-                            sched.silence_multi(s)
-                        });
+                        with_sinks(self.synth.as_mut(), &mut self.externals, w, false, |s| sched.silence_multi(s));
                     }
                     self.sched = None;
                     self.reference = None;
@@ -951,11 +889,7 @@ impl Worker {
                     }
                 }
             }
-            if self
-                .plugin_midi
-                .as_ref()
-                .is_some_and(|voice| !voice.active())
-            {
+            if self.plugin_midi.as_ref().is_some_and(|voice| !voice.active()) {
                 self.plugin_midi = None;
             }
             if !self.playing {
@@ -972,37 +906,32 @@ impl Worker {
             for r in 0..self.externals.len() {
                 if self.externals[r].route.begin_join() {
                     let stamp = self.shared.ring.write_pos();
-                    with_sinks(synth.as_deref_mut(), &mut self.externals, stamp, |s| {
-                        sched.join_route(r + 1, s)
-                    });
+                    with_sinks(synth.as_deref_mut(), &mut self.externals, stamp, false, |s| sched.join_route(r + 1, s));
                 }
             }
             let mut rendered = 0;
             let prerender = self.render.prerender;
+            let realtime_target = ahead_target(&self.shared, RING_FRAMES) * 2;
             let target = if prerender {
-                self.render
-                    .ahead_frames
-                    .min(self.shared.ring.free() / 2 + self.shared.ring.available() / 2 - BLOCK)
-                    * 2
+                self.render.ahead_frames.min(self.shared.ring.free() / 2 + self.shared.ring.available() / 2 - BLOCK) * 2
             } else {
-                ahead_target(&self.shared, RING_FRAMES) * 2
+                realtime_target
             };
-            // L-B03: "keep every event" (and Pre-Render): no rendering ahead
-            // while an external output has a full backlog — playback waits
-            // for the device instead of dropping note-ons.
-            let keep_all = prerender || self.config.external_keep_all;
-            let backlog = |externals: &[ExternalSink]| {
-                keep_all
-                    && externals
-                        .iter()
-                        .any(|e| e.route.pending_len() >= super::midi_out::KEEP_ALL_HIGH_WATER)
+            let congested = |externals: &[ExternalSink]| {
+                externals.iter().any(|e| e.route.pending_len() >= super::midi_out::KEEP_ALL_HIGH_WATER)
             };
-            if backlog(&self.externals) {
-                self.shared.external_waits.fetch_add(1, Ordering::Relaxed);
-                // Pre-Render's start must not wait for a buffer the backlog
-                // keeps from filling.
+            let keep_all = self.config.external_keep_all;
+            let backlog = |externals: &[ExternalSink]| keep_all && congested(externals);
+            let pressure = (keep_all || prerender) && congested(&self.externals);
+            if pressure {
+                if keep_all {
+                    self.shared.external_waits.fetch_add(1, Ordering::Relaxed);
+                }
+                // Pre-Render may start with a shorter buffer so MIDI can
+                // drain. Keep-time always refills at least the realtime floor.
                 self.shared.prerolled.store(true, Ordering::Release);
             }
+            let target = if pressure && !keep_all { target.min(realtime_target) } else { target };
             // Bounded batch so commands (pause, seek) are handled promptly.
             while rendered < 16
                 && self.shared.ring.available() < target
@@ -1012,9 +941,12 @@ impl Worker {
                 let t = Instant::now();
                 let stamp = self.shared.ring.write_pos();
                 let first = sched.frame();
-                let wrap = with_sinks(synth.as_deref_mut(), &mut self.externals, stamp, |s| {
+                let wrap = with_sinks(synth.as_deref_mut(), &mut self.externals, stamp, true, |s| {
                     sched.advance_multi(BLOCK as u32, s)
                 });
+                let ns = t.elapsed().as_nanos() as u64;
+                let avg = self.shared.scheduler_block_nanos.load(Ordering::Relaxed);
+                self.shared.scheduler_block_nanos.store(avg - avg / 16 + ns / 16, Ordering::Relaxed);
                 match synth.as_deref_mut() {
                     Some(synth) => synth.render(&mut inter),
                     None => inter.fill(0.0),
@@ -1037,34 +969,22 @@ impl Worker {
                 }
                 // The reference recording, from this block's playback frames.
                 if let Some(r) = &self.reference {
-                    r.mix(
-                        self.sample_rate,
-                        first,
-                        wrap.as_ref().map(|w| (w.offset, w.frame)),
-                        &mut inter,
-                    );
+                    r.mix(self.sample_rate, first, wrap.as_ref().map(|w| (w.offset, w.frame)), &mut inter);
                 }
                 // Headroom: gain, limiter, meters (after everything is mixed).
                 self.master.process(&mut inter);
                 self.shared.ring.push(&inter);
                 if let Some(w) = wrap {
                     // Loop: audio from this point of the block is the loop start.
-                    self.shared.publish_segment(
-                        self.generation,
-                        stamp + 2 * u64::from(w.offset),
-                        w.frame,
-                    );
+                    self.shared.publish_segment(self.generation, stamp + 2 * u64::from(w.offset), w.frame);
                     self.shared.loop_wraps.fetch_add(1, Ordering::Relaxed);
                 }
                 let ns = t.elapsed().as_nanos() as u64;
                 let avg = self.shared.block_nanos.load(Ordering::Relaxed);
-                self.shared
-                    .block_nanos
-                    .store(avg - avg / 16 + ns / 16, Ordering::Relaxed);
+                self.shared.block_nanos.store(avg - avg / 16 + ns / 16, Ordering::Relaxed);
                 rendered += 1;
                 if !self.shared.prerolled.load(Ordering::Relaxed)
-                    && (self.shared.ring.available() / 2) as u64
-                        >= self.shared.preroll.load(Ordering::Relaxed)
+                    && (self.shared.ring.available() / 2) as u64 >= self.shared.preroll.load(Ordering::Relaxed)
                 {
                     self.shared.prerolled.store(true, Ordering::Release);
                 }
@@ -1072,39 +992,32 @@ impl Worker {
                     self.shared.prerolled.store(true, Ordering::Release);
                     self.playing = false;
                     self.shared.playing.store(false, Ordering::Release);
-                    self.shared
-                        .ended_generation
-                        .store(self.generation, Ordering::Release);
+                    self.shared.ended_frame.store(self.end_frame, Ordering::Release);
+                    self.shared.ended_generation.store(self.generation, Ordering::Release);
                     self.plugin_midi = None;
                     break;
                 }
             }
             let st = sched.stats();
             let sh = &self.shared;
-            sh.skipped_notes
-                .store(st.note_ons_skipped, Ordering::Relaxed);
-            sh.correction_skipped
-                .store(st.correction_skipped, Ordering::Relaxed);
+            sh.scheduled_frame.store(sched.frame(), Ordering::Relaxed);
+            sh.skipped_notes.store(st.note_ons_skipped, Ordering::Relaxed);
+            sh.correction_skipped.store(st.correction_skipped, Ordering::Relaxed);
             sh.filtered_keys.store(st.filtered_keys, Ordering::Relaxed);
-            sh.filtered_velocity
-                .store(st.filtered_velocity, Ordering::Relaxed);
+            sh.filtered_velocity.store(st.filtered_velocity, Ordering::Relaxed);
+            sh.filtered_velocity_floor.store(st.filtered_velocity_floor, Ordering::Relaxed);
             sh.resets_sent.store(st.resets_sent, Ordering::Relaxed);
-            sh.resets_ignored
-                .store(st.resets_ignored, Ordering::Relaxed);
+            sh.resets_ignored.store(st.resets_ignored, Ordering::Relaxed);
             sh.retriggered.store(st.retriggered, Ordering::Relaxed);
-            sh.active_voices
-                .store(sched.pending_offs() as u32, Ordering::Relaxed);
-            sh.deferred_notes
-                .store(st.note_ons_deferred, Ordering::Relaxed);
+            sh.active_voices.store(sched.pending_offs() as u32, Ordering::Relaxed);
+            sh.deferred_notes.store(st.note_ons_deferred, Ordering::Relaxed);
             sh.late_dropped.store(st.late_dropped, Ordering::Relaxed);
             sh.max_lateness.store(st.max_lateness, Ordering::Relaxed);
             if let Some(synth) = synth {
-                sh.overflow_blocks
-                    .store(synth.overflow_blocks, Ordering::Relaxed);
+                sh.overflow_blocks.store(synth.overflow_blocks, Ordering::Relaxed);
                 sh.at_capacity.store(synth.at_capacity, Ordering::Relaxed);
                 sh.not_started.store(synth.not_started, Ordering::Relaxed);
-                sh.released_oldest
-                    .store(synth.released_oldest, Ordering::Relaxed);
+                sh.released_oldest.store(synth.released_oldest, Ordering::Relaxed);
             }
             self.publish_master();
             if prerender {
@@ -1116,14 +1029,10 @@ impl Worker {
         }
     }
 
-    /// Pre-Render playback: audition notes into their own short ring (the
-    /// callback mixes it), so they are heard at once although the transport
-    /// audio is buffered seconds ahead.
+    /// Pre-Render playback: audition notes into their own short ring (the callback mixes it), so they are heard at once
+    /// although the transport audio is buffered seconds ahead.
     fn render_audition_side(
-        &mut self,
-        left: &mut [f32; BLOCK],
-        right: &mut [f32; BLOCK],
-        inter: &mut [f32; BLOCK * 2],
+        &mut self, left: &mut [f32; BLOCK], right: &mut [f32; BLOCK], inter: &mut [f32; BLOCK * 2],
     ) {
         let tail = self.sample_rate + self.sample_rate / 2;
         let Some(a) = self.audition.as_mut().filter(|a| a.busy()) else {
@@ -1153,10 +1062,7 @@ impl Worker {
     /// While the transport is stopped: renders audition notes (and their
     /// release) only, keeping the ring short so they are heard quickly.
     fn render_audition_only(
-        &mut self,
-        left: &mut [f32; BLOCK],
-        right: &mut [f32; BLOCK],
-        inter: &mut [f32; BLOCK * 2],
+        &mut self, left: &mut [f32; BLOCK], right: &mut [f32; BLOCK], inter: &mut [f32; BLOCK * 2],
     ) {
         let tail = self.sample_rate + self.sample_rate / 2;
         let Some(a) = self.audition.as_mut().filter(|a| a.busy()) else {
@@ -1166,10 +1072,7 @@ impl Worker {
         self.shared.auditioning.store(true, Ordering::Release);
         let target = ahead_target(&self.shared, AUDITION_RING_FRAMES);
         let mut rendered = 0;
-        while rendered < 16
-            && self.shared.ring.available() < target * 2
-            && self.shared.ring.free() >= BLOCK * 2
-        {
+        while rendered < 16 && self.shared.ring.available() < target * 2 && self.shared.ring.free() >= BLOCK * 2 {
             a.synth.render(left, right);
             for i in 0..BLOCK {
                 inter[2 * i] = left[i];
@@ -1191,18 +1094,11 @@ impl Worker {
 }
 
 /// Converts and writes one callback buffer. Real-time safe.
-fn fill<T: SizedSample + FromSample<f32>>(
-    data: &mut [T],
-    channels: usize,
-    shared: &Shared,
-    last: &mut (f32, f32),
-) {
+fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], channels: usize, shared: &Shared, last: &mut (f32, f32)) {
     let ring = &shared.ring;
     ring.skip_stale();
     let frames = data.len() / channels.max(1);
-    shared
-        .callback_frames
-        .store(frames.min(u32::MAX as usize) as u32, Ordering::Relaxed);
+    shared.callback_frames.store(frames.min(u32::MAX as usize) as u32, Ordering::Relaxed);
     // Pre-Render: nothing is consumed until the start is buffered.
     let waiting = !shared.prerolled.load(Ordering::Acquire);
     let avail = if waiting { 0 } else { ring.available() / 2 };
@@ -1214,16 +1110,11 @@ fn fill<T: SizedSample + FromSample<f32>>(
         let (l, r) = if f < n {
             (ring.pop(), ring.pop())
         } else {
-            // Out of audio (paused, seeking or underrun): glide to silence instead of
-            // jumping, which would click.
+            // Out of audio (paused, seeking or underrun): glide to silence instead of jumping, which would click.
             (last.0 * 0.995, last.1 * 0.995)
         };
         *last = (l, r);
-        let (l, r) = if aud.available() >= 2 {
-            (l + aud.pop(), r + aud.pop())
-        } else {
-            (l, r)
-        };
+        let (l, r) = if aud.available() >= 2 { (l + aud.pop(), r + aud.pop()) } else { (l, r) };
         let (l, r) = (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
         let out = &mut data[f * channels..(f + 1) * channels];
         match channels {
@@ -1239,16 +1130,14 @@ fn fill<T: SizedSample + FromSample<f32>>(
     }
     if n < frames && !waiting && shared.playing.load(Ordering::Relaxed) {
         shared.underruns.fetch_add(1, Ordering::Relaxed);
+        shared.underrun_frames.fetch_add((frames - n) as u64, Ordering::Relaxed);
     }
     shared.publish_clock(first, 2 * n as u64);
     if let Some((g, w0, f0)) = shared.read_segment() {
         let read = ring.read_pos();
         if read >= w0 {
             let frame = f0 + (read - w0) / 2;
-            shared.position.store(
-                ((g & 0xFFFF) << 48) | (frame & 0xFFFF_FFFF_FFFF),
-                Ordering::Release,
-            );
+            shared.position.store(((g & 0xFFFF) << 48) | (frame & 0xFFFF_FFFF_FFFF), Ordering::Release);
         }
     }
 }
@@ -1281,9 +1170,7 @@ impl AudioEngine {
     /// Opens the chosen (else the default) output device. Errors are
     /// user-readable; choices that could not be honoured are in `notes`.
     pub fn start(
-        synth: SynthConfig,
-        output: &super::output::OutputConfig,
-        render_ms: (bool, u32),
+        synth: SynthConfig, output: &super::output::OutputConfig, render_ms: (bool, u32),
     ) -> Result<AudioEngine, String> {
         let (device, device_name, format, config, notes) = super::output::resolve(output)?;
         for n in &notes {
@@ -1291,9 +1178,7 @@ impl AudioEngine {
         }
         let sample_rate = config.sample_rate;
         if !(16_000..=192_000).contains(&sample_rate) {
-            return Err(format!(
-                "The audio device uses an unsupported sample rate ({sample_rate} Hz)."
-            ));
+            return Err(format!("The audio device uses an unsupported sample rate ({sample_rate} Hz)."));
         }
         let channels = config.channels;
         let render = RenderConfig::new(render_ms.0, render_ms.1, sample_rate);
@@ -1304,13 +1189,9 @@ impl AudioEngine {
             cpal::SampleFormat::U16 => build::<u16>(&device, &config, &shared),
             cpal::SampleFormat::I32 => build::<i32>(&device, &config, &shared),
             cpal::SampleFormat::F64 => build::<f64>(&device, &config, &shared),
-            other => Err(format!(
-                "The audio device uses an unsupported sample format ({other})."
-            )),
+            other => Err(format!("The audio device uses an unsupported sample format ({other}).")),
         }?;
-        stream
-            .play()
-            .map_err(|e| format!("The audio stream could not start: {}.", sentence(&e)))?;
+        stream.play().map_err(|e| format!("The audio stream could not start: {}.", sentence(&e)))?;
         let (tx, handle) = spawn_worker(&shared, sample_rate, synth, render)?;
         log::info!(
             "audio: {device_name}, {sample_rate} Hz, {channels} channel(s), {format}; ring {} frames, {} voices, gain {} dB, limiter {}",
@@ -1358,13 +1239,7 @@ impl AudioEngine {
         let sender = self.tx.clone();
         move || {
             let (tx, rx) = std::sync::mpsc::channel();
-            if sender
-                .send(Command::ReleaseProject {
-                    before_generation: generation,
-                    done: tx,
-                })
-                .is_ok()
-            {
+            if sender.send(Command::ReleaseProject { before_generation: generation, done: tx }).is_ok() {
                 let _ = rx.recv();
             }
         }
@@ -1381,15 +1256,11 @@ impl AudioEngine {
             return Ok(());
         };
         if on {
-            stream
-                .play()
-                .map_err(|e| format!("The audio stream could not start: {}.", sentence(&e)))?;
+            stream.play().map_err(|e| format!("The audio stream could not start: {}.", sentence(&e)))?;
         } else if self.pause_supported
             && let Err(e) = stream.pause()
         {
-            log::info!(
-                "the audio device cannot pause; its stream keeps running silently while idle ({e})"
-            );
+            log::info!("the audio device cannot pause; its stream keeps running silently while idle ({e})");
             self.pause_supported = false;
         }
         self.active = on;
@@ -1402,10 +1273,7 @@ impl AudioEngine {
 }
 
 fn spawn_worker(
-    shared: &Arc<Shared>,
-    sample_rate: u32,
-    config: SynthConfig,
-    render: RenderConfig,
+    shared: &Arc<Shared>, sample_rate: u32, config: SynthConfig, render: RenderConfig,
 ) -> Result<(SyncSender<Command>, JoinHandle<()>), String> {
     let (tx, rx) = sync_channel::<Command>(64);
     let config = config.clamped();
@@ -1450,11 +1318,7 @@ impl AudioEngine {
     }
 
     /// [`AudioEngine::headless`] with synthesis and render settings.
-    pub fn headless_render(
-        sample_rate: u32,
-        config: SynthConfig,
-        render: RenderConfig,
-    ) -> AudioEngine {
+    pub fn headless_render(sample_rate: u32, config: SynthConfig, render: RenderConfig) -> AudioEngine {
         let shared = Arc::new(Shared::new(render.ring_frames()));
         let (tx, handle) = spawn_worker(&shared, sample_rate, config, render).expect("worker");
         AudioEngine {
@@ -1484,8 +1348,7 @@ impl AudioEngine {
             let deadline = Instant::now() + Duration::from_secs(10);
             // (flushed audio does not count: like the device, take only what
             // is still to be heard)
-            while (self.shared.playing.load(Ordering::Acquire)
-                || self.shared.auditioning.load(Ordering::Acquire))
+            while (self.shared.playing.load(Ordering::Acquire) || self.shared.auditioning.load(Ordering::Acquire))
                 && {
                     self.shared.ring.skip_stale();
                     self.shared.ring.available() / 2 < n
@@ -1541,9 +1404,7 @@ impl Drop for AudioEngine {
 }
 
 fn build<T: SizedSample + FromSample<f32> + Send + 'static>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    shared: &Arc<Shared>,
+    device: &cpal::Device, config: &cpal::StreamConfig, shared: &Arc<Shared>,
 ) -> Result<cpal::Stream, String> {
     let channels = usize::from(config.channels);
     let cb_shared = Arc::clone(shared);
@@ -1590,17 +1451,11 @@ pub struct OfflineRender {
     pub pending_offs: usize,
 }
 
-/// Renders `frames` of `index` from `tick` exactly like the real-time worker
-/// does (real-time scheduler limits, synthesizer shards, master bus) — v0.8
-/// tests.
+/// Renders `frames` of `index` from `tick` exactly like the real-time worker does (real-time scheduler limits,
+/// synthesizer shards, master bus) — v0.8 tests.
 #[cfg(test)]
 pub fn render_offline_bank(
-    font: &Arc<SoundFont>,
-    index: Arc<PlaybackIndex>,
-    tick: u64,
-    sample_rate: u32,
-    frames: usize,
-    cfg: &SynthConfig,
+    font: &Arc<SoundFont>, index: Arc<PlaybackIndex>, tick: u64, sample_rate: u32, frames: usize, cfg: &SynthConfig,
     looping: Option<(u64, u64)>,
 ) -> OfflineRender {
     let mut bank = SynthBank::new(font, sample_rate, cfg).expect("bank");
@@ -1650,15 +1505,10 @@ pub fn render_offline_bank(
     }
 }
 
-/// Renders `frames` of `index` from `tick` offline (tests and benchmarks). Returns
-/// interleaved stereo samples.
+/// Renders `frames` of `index` from `tick` offline (tests and benchmarks). Returns interleaved stereo samples.
 #[cfg(test)]
 pub fn render_offline(
-    font: &Arc<SoundFont>,
-    index: Arc<PlaybackIndex>,
-    tick: u64,
-    sample_rate: u32,
-    frames: usize,
+    font: &Arc<SoundFont>, index: Arc<PlaybackIndex>, tick: u64, sample_rate: u32, frames: usize,
 ) -> Vec<f32> {
     render_offline_loop(font, index, tick, sample_rate, frames, None)
 }
@@ -1666,11 +1516,7 @@ pub fn render_offline(
 /// [`render_offline`] with a loop.
 #[cfg(test)]
 pub fn render_offline_loop(
-    font: &Arc<SoundFont>,
-    index: Arc<PlaybackIndex>,
-    tick: u64,
-    sample_rate: u32,
-    frames: usize,
+    font: &Arc<SoundFont>, index: Arc<PlaybackIndex>, tick: u64, sample_rate: u32, frames: usize,
     looping: Option<(u64, u64)>,
 ) -> Vec<f32> {
     let mut synth = Synthesizer::new(font, &synth_settings(sample_rate)).expect("synth");
@@ -1723,10 +1569,7 @@ mod callback_tests {
         assert!((out[0] - 0.35).abs() < 1e-6);
         assert!((out[1] + 0.3).abs() < 1e-6);
         assert!(out.iter().all(|v| v.is_finite()));
-        assert!(
-            out[2] > 0.0 && out[126] < out[2],
-            "underrun glides to silence"
-        );
+        assert!(out[2] > 0.0 && out[126] < out[2], "underrun glides to silence");
         assert_eq!(shared.callback_frames.load(Ordering::Relaxed), 64);
         assert_eq!(shared.underruns.load(Ordering::Relaxed), 1);
         assert_eq!(shared.position.load(Ordering::Acquire), u64::MAX);
@@ -1754,11 +1597,7 @@ mod callback_tests {
         assert_eq!(shared.ring.available(), 0);
         shared.playing.store(false, Ordering::Release);
         fill(&mut out, 2, &shared, &mut last);
-        assert_eq!(
-            shared.underruns.load(Ordering::Relaxed),
-            0,
-            "paused silence is not starvation"
-        );
+        assert_eq!(shared.underruns.load(Ordering::Relaxed), 0, "paused silence is not starvation");
     }
 
     #[test]

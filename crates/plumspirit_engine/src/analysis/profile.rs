@@ -1,23 +1,17 @@
-//! Peak statistics: the highest poly and NPS reached up to a position, and the
-//! highest poly inside the trailing window.
+//! Peak statistics: the highest poly and NPS reached up to a position, and the highest poly inside the trailing window.
 //!
-//! Peaks need the whole timeline before the position, so they are answered
-//! from a [`PeakProfile`]: one sweep over every note start and end in tick
-//! order (streamed window by window, never holding all events at once) records,
-//! for blocks of [`BLOCK_TICKS`] consecutive distinct event ticks, the block's
-//! first tick and its maximum poly and NPS. A query combines the running maxima
-//! of the complete blocks before the position with an exact sweep of the one
-//! partial block. The profile is optional: it is built in the background only
-//! when a peak is shown, and rebuilt when notes or the tempo map change.
+//! Peaks need the whole timeline before the position, so they are answered from a [`PeakProfile`]: one sweep over every
+//! note start and end in tick order (streamed window by window, never holding all events at once) records, for blocks
+//! of [`BLOCK_TICKS`] consecutive distinct event ticks, the block's first tick and its maximum poly and NPS. A query
+//! combines the running maxima of the complete blocks before the position with the peak already reached in the current
+//! block. For an unfinished dense block it visits distinct onset ticks through the index. The profile is optional: it
+//! is built in the background only when a peak is shown, and rebuilt when notes or the tempo map change.
 //!
-//! Without a profile, the window peak is computed exactly by sweeping the
-//! events of the window ([`window_peak_poly`]).
+//! Without a profile, the window peak is computed exactly by sweeping the events of the window ([`window_peak_poly`]).
 //!
-//! With [`Peaks::WithPps`] (v0.9 V09-S19, `docs/SELECTION_PEAKS.md`) the same
-//! sweep also finds the highest PPS at **any** tick — exactly, from a finite
-//! candidate set (event ticks and the two ticks around each window exit,
-//! pruned by the slope of the window area) — and the Poly Area in
-//! note·nanoseconds.
+//! With [`Peaks::WithPps`] (v0.9 V09-S19, `docs/SELECTION_PEAKS.md`) the same sweep also finds the highest PPS at
+//! **any** tick — exactly, from a finite candidate set (event ticks and the two ticks around each window exit, pruned
+//! by the slope of the window area) — and the Poly Area in note·nanoseconds.
 
 use super::canonical::{PolySweep, window_lo};
 use super::{AnalysisIndex, Scope, TickDelta, Timing};
@@ -30,6 +24,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const BLOCK_TICKS: usize = 256;
 /// Upper bound on note starts collected per sweep window while building.
 const SWEEP_STARTS: u64 = 1 << 18;
+/// A peak query may sort this many raw events. Denser spans use index counts.
+const QUERY_EVENTS: u64 = 8192;
 
 /// Which peaks a profile keeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,9 +37,8 @@ pub enum Peaks {
     WithPps,
 }
 
-/// A PPS value as an exact ratio `num / den` (v0.9 V09-S19): the window's
-/// Poly Area in note·frames × 2^32 over the window's length in frames ×
-/// 2^32 — or the poly over 1 at time 0. Compared exactly.
+/// A PPS value as an exact ratio `num / den` (v0.9 V09-S19): the window's Poly Area in note·frames × 2^32 over the
+/// window's length in frames × 2^32 — or the poly over 1 at time 0. Compared exactly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ratio {
     pub num: u128,
@@ -73,6 +68,8 @@ struct Block {
     first: u64,
     max_poly: u64,
     max_nps: u64,
+    poly_tick: u64,
+    nps_tick: u64,
     /// Highest PPS at any tick of the block's range `[first, next first)`
     /// and the first tick reaching it ([`Peaks::WithPps`]; else zero).
     max_pps: Ratio,
@@ -85,8 +82,21 @@ impl Block {
             first,
             max_poly: poly,
             max_nps: nps,
+            poly_tick: first,
+            nps_tick: first,
             max_pps: Ratio::ZERO,
             pps_tick: first,
+        }
+    }
+
+    fn record(&mut self, tick: u64, poly: u64, nps: u64) {
+        if poly > self.max_poly {
+            self.max_poly = poly;
+            self.poly_tick = tick;
+        }
+        if nps > self.max_nps {
+            self.max_nps = nps;
+            self.nps_tick = tick;
         }
     }
 }
@@ -149,12 +159,7 @@ fn without(plus: Vec<u64>, minus: &[u64]) -> Vec<u64> {
 /// The scope's start ticks in `(lo, hi]`, sorted (weights resolved).
 fn starts_sorted(index: &AnalysisIndex, scope: &Scope, lo: Option<u64>, hi: u64) -> Vec<u64> {
     let (mut p, mut m) = (Vec::new(), Vec::new());
-    index.for_each_start_in(
-        scope,
-        lo,
-        hi,
-        |x, w| if w > 0 { p.push(x) } else { m.push(x) },
-    );
+    index.for_each_start_in(scope, lo, hi, |x, w| if w > 0 { p.push(x) } else { m.push(x) });
     p.sort_unstable();
     m.sort_unstable();
     without(p, &m)
@@ -163,22 +168,56 @@ fn starts_sorted(index: &AnalysisIndex, scope: &Scope, lo: Option<u64>, hi: u64)
 fn collect(index: &AnalysisIndex, scope: &Scope, lo: Option<u64>, hi: u64) -> (Vec<u64>, Vec<u64>) {
     let starts = starts_sorted(index, scope, lo, hi);
     let (mut p, mut m) = (Vec::new(), Vec::new());
-    index.for_each_end_in(
-        scope,
-        lo,
-        hi,
-        |x, w| if w > 0 { p.push(x) } else { m.push(x) },
-    );
+    index.for_each_end_in(scope, lo, hi, |x, w| if w > 0 { p.push(x) } else { m.push(x) });
     p.sort_unstable();
     m.sort_unstable();
     (starts, without(p, &m))
 }
 
-/// Highest poly at any tick in `(lo, hi]`, also counting the poly at `lo`
-/// itself when `lo` is given (it holds until the first event after it).
-/// Exact; costs O(events in the range · log).
+/// Visits each occupied onset tick in an inclusive range without expanding
+/// repeated starts. Both halves use the same scope and tick boundaries.
+fn indexed_start_ticks(
+    index: &AnalysisIndex, scope: &Scope, first: u64, last: u64, count: u64, visit: &mut impl FnMut(u64),
+) {
+    if count == 0 {
+        return;
+    }
+    if first == last {
+        visit(first);
+        return;
+    }
+    let middle = first + (last - first) / 2;
+    let left = index.starts_in(scope, first.checked_sub(1), middle).0;
+    indexed_start_ticks(index, scope, first, middle, left, visit);
+    indexed_start_ticks(index, scope, middle + 1, last, count - left, visit);
+}
+
+/// Count the project as an upper bound because a scoped query may read the
+/// project stream and subtract excluded tracks before resolving its events.
+fn dense_query(index: &AnalysisIndex, lo: Option<u64>, hi: u64, ends: bool) -> bool {
+    let starts = index.starts_in(&Scope::Project, lo, hi).0;
+    let ends = if ends { index.ends_in(&Scope::Project, lo, hi).0 } else { 0 };
+    starts.saturating_add(ends) > QUERY_EVENTS
+}
+
+/// Highest poly at any tick in `(lo, hi]`, also counting the poly at `lo` itself when `lo` is given (it holds until the
+/// first event after it). Exact; costs O(events in the range · log).
 pub fn window_peak_poly(index: &AnalysisIndex, scope: &Scope, lo: Option<u64>, hi: u64) -> u64 {
-    let mut sweep = PolySweep::starting_at(lo.map_or(0, |l| index.poly(scope, l)));
+    let baseline = lo.map_or(0, |l| index.poly(scope, l));
+    if lo.is_some_and(|l| l >= hi) {
+        return baseline;
+    }
+    if dense_query(index, lo, hi, true) {
+        // Only an onset can increase polyphony. The index gives the exact
+        // half-open sounding count after every start and release at that tick.
+        let mut best = baseline;
+        let count = index.starts_in(scope, lo, hi).0;
+        indexed_start_ticks(index, scope, lo.map_or(0, |l| l + 1), hi, count, &mut |tick| {
+            best = best.max(index.poly(scope, tick));
+        });
+        return best;
+    }
+    let mut sweep = PolySweep::starting_at(baseline);
     let (starts, ends) = collect(index, scope, lo, hi);
     merge_ticks(&starts, &ends, |t, s, e| {
         sweep.tick(t, s, e);
@@ -192,20 +231,21 @@ fn nps_at(index: &AnalysisIndex, scope: &Scope, timing: &Timing, window_ns: u64,
     index.starts_in(scope, lo, tick).0
 }
 
-/// Highest NPS (window `window_ns`) at any tick in `(lo, hi]`, also counting
-/// the NPS at `lo` itself when `lo` is given (between note starts NPS only
-/// falls, so the maximum is at `lo` or at a start). Exact; costs O(starts in
-/// the range · log).
+/// Highest NPS (window `window_ns`) at any tick in `(lo, hi]`, also counting the NPS at `lo` itself when `lo` is given
+/// (between note starts NPS only falls, so the maximum is at `lo` or at a start). Exact; costs O(starts in the range ·
+/// log).
 pub fn window_peak_nps(
-    index: &AnalysisIndex,
-    scope: &Scope,
-    timing: &Timing,
-    window_ns: u64,
-    lo: Option<u64>,
-    hi: u64,
+    index: &AnalysisIndex, scope: &Scope, timing: &Timing, window_ns: u64, lo: Option<u64>, hi: u64,
 ) -> u64 {
     let mut best = lo.map_or(0, |l| nps_at(index, scope, timing, window_ns, l));
     if lo.is_some_and(|l| l >= hi) {
+        return best;
+    }
+    if dense_query(index, lo, hi, false) {
+        let count = index.starts_in(scope, lo, hi).0;
+        indexed_start_ticks(index, scope, lo.map_or(0, |l| l + 1), hi, count, &mut |tick| {
+            best = best.max(nps_at(index, scope, timing, window_ns, tick));
+        });
         return best;
     }
     let mut onsets = starts_sorted(index, scope, lo, hi);
@@ -216,14 +256,11 @@ pub fn window_peak_nps(
     best
 }
 
-/// The ticks a delta can change a profile at (merged, inclusive spans):
-/// every changed tick, the ranges where the poly differs (the running sum of
-/// the delta's starts minus ends is not 0) and, for every changed start, the
-/// ticks whose trailing window (`window_ns`) holds it — up to
-/// `tick_at_nanos(nanos_at(s) + window)`, after which `window_lo >= s`.
-/// With `pps` (V09-S19), a poly-difference span `[a, b]` reaches one window
-/// further, to the first tick whose window starts after `b` (+1): PPS
-/// integrates the poly over the trailing window.
+/// The ticks a delta can change a profile at (merged, inclusive spans): every changed tick, the ranges where the poly
+/// differs (the running sum of the delta's starts minus ends is not 0) and, for every changed start, the ticks whose
+/// trailing window (`window_ns`) holds it — up to `tick_at_nanos(nanos_at(s) + window)`, after which `window_lo >= s`.
+/// With `pps` (V09-S19), a poly-difference span `[a, b]` reaches one window further, to the first tick whose window
+/// starts after `b` (+1): PPS integrates the poly over the trailing window.
 fn dirty_spans(delta: &TickDelta, timing: &Timing, window_ns: u64, pps: bool) -> Vec<(u64, u64)> {
     let mut ev: Vec<(u64, i64)> = Vec::with_capacity(delta.len());
     ev.extend(delta.added_starts.iter().map(|&t| (t, 1)));
@@ -242,9 +279,7 @@ fn dirty_spans(delta: &TickDelta, timing: &Timing, window_ns: u64, pps: bool) ->
         }
         if d == 0 {
             let to = if pps {
-                let exit = timing
-                    .map()
-                    .first_tick_at_or_after_frame(timing.nanos_at(t).saturating_add(window_ns));
+                let exit = timing.map().first_tick_at_or_after_frame(timing.nanos_at(t).saturating_add(window_ns));
                 exit.saturating_add(1).max(t)
             } else {
                 t
@@ -271,9 +306,8 @@ fn dirty_spans(delta: &TickDelta, timing: &Timing, window_ns: u64, pps: bool) ->
     merged
 }
 
-/// A distinct event tick still inside the trailing window: the first tick
-/// whose window no longer holds it (`exit`), its net poly change `d`
-/// (starts − ends) and `d × fx` (its time in frames × 2^32).
+/// A distinct event tick still inside the trailing window: the first tick whose window no longer holds it (`exit`), its
+/// net poly change `d` (starts − ends) and `d × fx` (its time in frames × 2^32).
 #[derive(Clone, Copy, Debug)]
 struct Held {
     exit: u64,
@@ -327,9 +361,8 @@ impl<'t> PpsSweep<'t> {
         }
     }
 
-    /// The state at tick `lo` — every event `<= lo` fed, every boundary
-    /// `<= lo` passed — from the index: where a ranged update starts. Reads
-    /// the events of one window, `(kₐ(lo), lo]`.
+    /// The state at tick `lo` — every event `<= lo` fed, every boundary `<= lo` passed — from the index: where a ranged
+    /// update starts. Reads the events of one window, `(kₐ(lo), lo]`.
     fn seed(&mut self, index: &AnalysisIndex, scope: &Scope, timing: &Timing, lo: u64) {
         let ka = window_lo(timing, timing.nanos_at(lo), self.w);
         self.pa = ka.map_or(0, |k| index.poly(scope, k)) as i64;
@@ -343,16 +376,13 @@ impl<'t> PpsSweep<'t> {
         debug_assert_eq!(self.p, index.poly(scope, lo) as i64);
     }
 
-    /// Feeds the events of tick `x` (net `d`) into the window; returns
-    /// `fx(x)`.
+    /// Feeds the events of tick `x` (net `d`) into the window; returns `fx(x)`.
     #[inline]
     fn feed(&mut self, x: u64, d: i64) -> u128 {
         let fx = self.ticks.fx_at_tick(x);
         if d != 0 {
             let nanos = u64::try_from(fx >> crate::model::tempo::FX_SHIFT).unwrap_or(u64::MAX);
-            let exit = self
-                .frames
-                .first_tick_at_or_after_frame(nanos.saturating_add(self.w));
+            let exit = self.frames.first_tick_at_or_after_frame(nanos.saturating_add(self.w));
             let dfx = i128::from(d) * fx as i128;
             self.p += d;
             self.dsum += dfx;
@@ -378,22 +408,13 @@ impl<'t> PpsSweep<'t> {
         let fx = fx as i128;
         if c < self.tw {
             if fx == 0 {
-                return Ratio {
-                    num: self.p.max(0) as u128,
-                    den: 1,
-                };
+                return Ratio { num: self.p.max(0) as u128, den: 1 };
             }
             let a = i128::from(self.p) * fx - self.dsum;
-            Ratio {
-                num: a.max(0) as u128,
-                den: fx as u128,
-            }
+            Ratio { num: a.max(0) as u128, den: fx as u128 }
         } else {
             let a = i128::from(self.pa) * self.wfx + i128::from(self.p - self.pa) * fx - self.dsum;
-            Ratio {
-                num: a.max(0) as u128,
-                den: self.wfx as u128,
-            }
+            Ratio { num: a.max(0) as u128, den: self.wfx as u128 }
         }
     }
 
@@ -452,9 +473,8 @@ impl<'t> PpsSweep<'t> {
         }
     }
 
-    /// A boundary without events: exits / the switch at `b`, or a forced
-    /// tick. Exits are not continuous (the window start moves in whole
-    /// nanoseconds), so both sides are candidates.
+    /// A boundary without events: exits / the switch at `b`, or a forced tick. Exits are not continuous (the window
+    /// start moves in whole nanoseconds), so both sides are candidates.
     fn boundary(&mut self, b: u64, out: &mut impl FnMut(u64, Ratio)) {
         let change = self.changes_at(b);
         if change && b > 0 && self.rising(b - 1) {
@@ -467,10 +487,9 @@ impl<'t> PpsSweep<'t> {
         }
     }
 
-    /// Event tick `t` (after [`PpsSweep::before`]), net `d` = starts − ends.
-    /// The stretch before an event tick, extended to it, gives exactly
-    /// `A(t)` (the new events weigh `t − τ = 0`), so a rising stretch ending
-    /// here is evaluated at `t` itself — unless an exit happens here too.
+    /// Event tick `t` (after [`PpsSweep::before`]), net `d` = starts − ends. The stretch before an event tick, extended
+    /// to it, gives exactly `A(t)` (the new events weigh `t − τ = 0`), so a rising stretch ending here is evaluated at
+    /// `t` itself — unless an exit happens here too.
     fn event(&mut self, t: u64, d: i64, out: &mut impl FnMut(u64, Ratio)) {
         let change = self.changes_at(t);
         let rising_before = t > 0 && self.rising(t - 1);
@@ -492,12 +511,10 @@ impl<'t> PpsSweep<'t> {
         }
     }
 
-    /// A new block begins at event tick `t` (call before [`PpsSweep::event`]
-    /// and before the block is added): a rising stretch through `t − 1`
-    /// peaks at the last tick of the block before; `t`, the first tick of
-    /// the new block's range, is evaluated whatever the slope (a falling
-    /// stretch may pass through it, also at a tick where starts and ends
-    /// cancel out).
+    /// A new block begins at event tick `t` (call before [`PpsSweep::event`] and before the block is added): a rising
+    /// stretch through `t − 1` peaks at the last tick of the block before; `t`, the first tick of the new block's
+    /// range, is evaluated whatever the slope (a falling stretch may pass through it, also at a tick where starts and
+    /// ends cancel out).
     fn open_block(&mut self, t: u64, has_previous: bool, out: &mut impl FnMut(u64, Ratio)) {
         if has_previous && t > 0 && self.rising(t - 1) {
             self.eval(t - 1, out);
@@ -513,10 +530,9 @@ impl<'t> PpsSweep<'t> {
     }
 }
 
-/// Records PPS candidate `(c, v)` in the block whose range holds `c`: the
-/// last block, or the one before it when `c` precedes the last block's
-/// first tick (a stretch that ends where a block begins). Ticks before the
-/// first block have no notes before them: PPS 0, dropped.
+/// Records PPS candidate `(c, v)` in the block whose range holds `c`: the last block, or the one before it when `c`
+/// precedes the last block's first tick (a stretch that ends where a block begins). Ticks before the first block have
+/// no notes before them: PPS 0, dropped.
 fn record_pps(blocks: &mut [Block], c: u64, v: Ratio) {
     let n = blocks.len();
     let j = if n > 0 && blocks[n - 1].first <= c {
@@ -534,14 +550,9 @@ fn record_pps(blocks: &mut [Block], c: u64, v: Ratio) {
 }
 
 impl PeakProfile {
-    /// Sweeps the whole timeline of `scope` (Peak Poly and Peak NPS).
-    /// Returns `None` when cancelled.
+    /// Sweeps the whole timeline of `scope` (Peak Poly and Peak NPS). Returns `None` when cancelled.
     pub fn build(
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-        window_ns: u64,
-        cancel: Option<&AtomicBool>,
+        index: &AnalysisIndex, scope: &Scope, timing: &Timing, window_ns: u64, cancel: Option<&AtomicBool>,
     ) -> Option<PeakProfile> {
         PeakProfile::build_with(index, scope, timing, window_ns, Peaks::PolyNps, cancel)
     }
@@ -549,19 +560,11 @@ impl PeakProfile {
     /// [`PeakProfile::build`] keeping `peaks` (v0.9 V09-S19: with
     /// [`Peaks::WithPps`] also Peak PPS and the Poly Area in note·ns).
     pub fn build_with(
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-        window_ns: u64,
-        peaks: Peaks,
+        index: &AnalysisIndex, scope: &Scope, timing: &Timing, window_ns: u64, peaks: Peaks,
         cancel: Option<&AtomicBool>,
     ) -> Option<PeakProfile> {
         let window_ns = window_ns.max(1);
-        let mut prof = PeakProfile {
-            window_ns,
-            peaks,
-            ..PeakProfile::default()
-        };
+        let mut prof = PeakProfile { window_ns, peaks, ..PeakProfile::default() };
         // Last tick with an event: the largest end (ends are >= starts).
         let last = index.last_tick(scope);
         if index.notes_in(scope) == 0 {
@@ -626,8 +629,7 @@ impl PeakProfile {
                     blocks.push(Block::new(t, poly, nps));
                 } else {
                     let b = blocks.last_mut().expect("open block");
-                    b.max_poly = b.max_poly.max(poly);
-                    b.max_nps = b.max_nps.max(nps);
+                    b.record(t, poly, nps);
                 }
                 if let Some(ps) = pps.as_mut() {
                     ps.event(t, s as i64 - e as i64, &mut |c, v| record_pps(blocks, c, v));
@@ -652,22 +654,14 @@ impl PeakProfile {
         Some(prof)
     }
 
-    /// The profile of `index` after `delta` (what `index` gained and lost
-    /// since the index this profile was built for; same scope, tempo map and
-    /// window): re-sweeps only the blocks the change can reach
-    /// ([`dirty_spans`]: changed ticks, where the poly differs, the windows
-    /// of changed starts), seeding the poly from the index, and keeps every
-    /// other block — the answers equal [`PeakProfile::build`]'s exactly
-    /// (v0.9 V09-S18, `docs/INSPECTOR.md` I6). Blocks may be split
-    /// differently; queries never depend on that. Falls back to a full build
-    /// when the change reaches half of the blocks. `None` when cancelled.
+    /// The profile of `index` after `delta` (what `index` gained and lost since the index this profile was built for;
+    /// same scope, tempo map and window): re-sweeps only the blocks the change can reach ([`dirty_spans`]: changed
+    /// ticks, where the poly differs, the windows of changed starts), seeding the poly from the index, and keeps every
+    /// other block — the answers equal [`PeakProfile::build`]'s exactly (v0.9 V09-S18, `docs/INSPECTOR.md` I6). Blocks
+    /// may be split differently; queries never depend on that. Falls back to a full build when the change reaches half
+    /// of the blocks. `None` when cancelled.
     pub fn update(
-        &self,
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-        delta: &TickDelta,
-        cancel: Option<&AtomicBool>,
+        &self, index: &AnalysisIndex, scope: &Scope, timing: &Timing, delta: &TickDelta, cancel: Option<&AtomicBool>,
     ) -> Option<PeakProfile> {
         let w = self.window_ns;
         if delta.is_empty() {
@@ -731,11 +725,7 @@ impl PeakProfile {
                 let (starts, ends) = collect(index, scope, cur, h);
                 merge_ticks(&starts, &ends, |t, s, e| {
                     let poly = sweep.tick(t, s, e);
-                    let nps = if s > 0 {
-                        nps_at(index, scope, timing, w, t)
-                    } else {
-                        0
-                    };
+                    let nps = if s > 0 { nps_at(index, scope, timing, w, t) } else { 0 };
                     let blocks = &mut blocks;
                     if let Some(ps) = pps.as_mut() {
                         ps.before(t, &mut |c, v| record_pps(blocks, c, v));
@@ -748,8 +738,7 @@ impl PeakProfile {
                         blocks.push(Block::new(t, poly, nps));
                     } else {
                         let b = blocks.last_mut().expect("open block");
-                        b.max_poly = b.max_poly.max(poly);
-                        b.max_nps = b.max_nps.max(nps);
+                        b.record(t, poly, nps);
                     }
                     if let Some(ps) = pps.as_mut() {
                         ps.event(t, s as i64 - e as i64, &mut |c, v| record_pps(blocks, c, v));
@@ -771,9 +760,7 @@ impl PeakProfile {
         // Poly Area is a sum over events: the delta moves it.
         let area_ns = if with_pps {
             let n = |v: &[u64]| -> i128 { v.iter().map(|&x| i128::from(timing.nanos_at(x))).sum() };
-            (self.area_ns as i128 + n(&delta.added_ends)
-                - n(&delta.removed_ends)
-                - n(&delta.added_starts)
+            (self.area_ns as i128 + n(&delta.added_ends) - n(&delta.removed_ends) - n(&delta.added_starts)
                 + n(&delta.removed_starts))
             .max(0) as u128
         } else {
@@ -800,9 +787,8 @@ impl PeakProfile {
         Some(prof)
     }
 
-    /// The old block ranges (inclusive) a ranged update re-sweeps for
-    /// `delta`; `None` when it would rebuild (no blocks yet, or the change
-    /// reaches half of them).
+    /// The old block ranges (inclusive) a ranged update re-sweeps for `delta`; `None` when it would rebuild (no blocks
+    /// yet, or the change reaches half of them).
     fn sweep_ranges(&self, delta: &TickDelta, timing: &Timing) -> Option<Vec<(usize, usize)>> {
         if self.blocks.is_empty() {
             return None;
@@ -820,15 +806,13 @@ impl PeakProfile {
         (swept * 2 <= self.blocks.len()).then_some(ranges)
     }
 
-    /// How many blocks [`PeakProfile::update`] would re-sweep for `delta`
-    /// (`usize::MAX`: it would rebuild) — lets a caller run small updates at
-    /// once and send large ones to a worker. O(delta · log).
+    /// How many blocks [`PeakProfile::update`] would re-sweep for `delta` (`usize::MAX`: it would rebuild) — lets a
+    /// caller run small updates at once and send large ones to a worker. O(delta · log).
     pub fn update_blocks(&self, delta: &TickDelta, timing: &Timing) -> usize {
         if delta.is_empty() {
             return 0;
         }
-        self.sweep_ranges(delta, timing)
-            .map_or(usize::MAX, |r| r.iter().map(|r| r.1 - r.0 + 1).sum())
+        self.sweep_ranges(delta, timing).map_or(usize::MAX, |r| r.iter().map(|r| r.1 - r.0 + 1).sum())
     }
 
     /// The tick spans (merged, inclusive) where `delta` can change NPS (this
@@ -872,20 +856,15 @@ impl PeakProfile {
     /// tick reaching it (tests check each block against a brute force).
     #[doc(hidden)]
     pub fn pps_blocks(&self) -> Vec<(u64, Ratio, u64)> {
-        self.blocks
-            .iter()
-            .map(|b| (b.first, b.max_pps, b.pps_tick))
-            .collect()
+        self.blocks.iter().map(|b| (b.first, b.max_pps, b.pps_tick)).collect()
     }
 
-    /// Poly Area in note·ns, `Σ nanos(end) − nanos(start)` over the notes
-    /// ([`Peaks::WithPps`]).
+    /// Poly Area in note·ns, `Σ nanos(end) − nanos(start)` over the notes ([`Peaks::WithPps`]).
     pub fn area_ns(&self) -> Option<u128> {
         (self.peaks == Peaks::WithPps).then_some(self.area_ns)
     }
 
-    /// The first block whose running maximum reaches `peak`, and its ticks
-    /// `(lo, hi]` for an exact sweep.
+    /// The first block whose running maximum reaches `peak`, and its ticks `(lo, hi]` for an exact sweep.
     fn block_range_of(&self, run: &[u64], peak: u64, last: u64) -> (Option<u64>, u64) {
         let j = run.partition_point(|&m| m < peak);
         let lo = (j > 0).then(|| self.blocks[j].first - 1);
@@ -912,12 +891,7 @@ impl PeakProfile {
     }
 
     /// Peak NPS and the first note start reaching it (0, 0 without notes).
-    pub fn peak_nps_first(
-        &self,
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-    ) -> (u64, u64) {
+    pub fn peak_nps_first(&self, index: &AnalysisIndex, scope: &Scope, timing: &Timing) -> (u64, u64) {
         let peak = self.peak_nps();
         if peak == 0 {
             return (0, 0);
@@ -925,23 +899,15 @@ impl PeakProfile {
         let (lo, hi) = self.block_range_of(&self.run_nps, peak, index.last_tick(scope));
         let mut onsets = starts_sorted(index, scope, lo, hi);
         onsets.dedup();
-        let first = onsets
-            .into_iter()
-            .find(|&x| nps_at(index, scope, timing, self.window_ns, x) >= peak);
+        let first = onsets.into_iter().find(|&x| nps_at(index, scope, timing, self.window_ns, x) >= peak);
         (peak, first.unwrap_or(0))
     }
 
-    /// [`PeakProfile::chart_columns`] after an edit, from the columns of the
-    /// same `bounds` before it: only the columns a dirty range
-    /// ([`PeakProfile::dirty_ranges`]) touches are computed again — the
-    /// others cannot have changed. `prev` must hold the columns of `bounds`.
+    /// [`PeakProfile::chart_columns`] after an edit, from the columns of the same `bounds` before it: only the columns
+    /// a dirty range ([`PeakProfile::dirty_ranges`]) touches are computed again — the others cannot have changed.
+    /// `prev` must hold the columns of `bounds`.
     pub fn chart_columns_update(
-        &self,
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-        bounds: &[u64],
-        prev: &[(u64, u64)],
+        &self, index: &AnalysisIndex, scope: &Scope, timing: &Timing, bounds: &[u64], prev: &[(u64, u64)],
         dirty: &[(u64, u64)],
     ) -> Vec<(u64, u64)> {
         let n = bounds.len().saturating_sub(1);
@@ -949,11 +915,7 @@ impl PeakProfile {
         (0..n)
             .map(|k| {
                 let lo = bounds[k];
-                let hi = if k + 1 == n {
-                    bounds[k + 1].max(lo)
-                } else {
-                    bounds[k + 1].saturating_sub(1).max(lo)
-                };
+                let hi = if k + 1 == n { bounds[k + 1].max(lo) } else { bounds[k + 1].saturating_sub(1).max(lo) };
                 let i = dirty.partition_point(|r| r.1 < lo);
                 let touched = dirty.get(i).is_some_and(|r| r.0 <= hi);
                 match prev.get(k) {
@@ -972,15 +934,12 @@ impl PeakProfile {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.blocks.capacity() * std::mem::size_of::<Block>()
-            + (self.run_poly.capacity() + self.run_nps.capacity()) * 8
+        self.blocks.capacity() * std::mem::size_of::<Block>() + (self.run_poly.capacity() + self.run_nps.capacity()) * 8
     }
 
     /// Block containing `tick` (last block whose first event tick is <= it).
     fn block_of(&self, tick: u64) -> Option<usize> {
-        self.blocks
-            .partition_point(|b| b.first <= tick)
-            .checked_sub(1)
+        self.blocks.partition_point(|b| b.first <= tick).checked_sub(1)
     }
 
     /// Highest poly at any tick <= `tick`.
@@ -989,43 +948,29 @@ impl PeakProfile {
             return 0;
         };
         let before = if j > 0 { self.run_poly[j - 1] } else { 0 };
-        let first = self.blocks[j].first;
-        let local = window_peak_poly(index, scope, first.checked_sub(1), tick);
+        let block = &self.blocks[j];
+        if tick >= block.poly_tick || before >= block.max_poly {
+            return self.run_poly[j];
+        }
+        let local = window_peak_poly(index, scope, block.first.checked_sub(1), tick);
         before.max(local)
     }
 
     /// Highest NPS (window as built) at any note start <= `tick`.
-    pub fn peak_nps_so_far(
-        &self,
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-        tick: u64,
-    ) -> u64 {
+    pub fn peak_nps_so_far(&self, index: &AnalysisIndex, scope: &Scope, timing: &Timing, tick: u64) -> u64 {
         let Some(j) = self.block_of(tick) else {
             return 0;
         };
-        let mut best = if j > 0 { self.run_nps[j - 1] } else { 0 };
-        let first = self.blocks[j].first;
-        let mut onsets = starts_sorted(index, scope, first.checked_sub(1), tick);
-        onsets.dedup();
-        for x in onsets {
-            let lo = window_lo(timing, timing.nanos_at(x), self.window_ns);
-            let n = index.starts_in(scope, lo, x).0;
-            best = best.max(n);
+        let before = if j > 0 { self.run_nps[j - 1] } else { 0 };
+        let block = &self.blocks[j];
+        if tick >= block.nps_tick || before >= block.max_nps {
+            return self.run_nps[j];
         }
-        best
+        before.max(window_peak_nps(index, scope, timing, self.window_ns, block.first.checked_sub(1), tick))
     }
 
-    /// Highest poly in `(lo, hi]` (plus the poly at `lo`), using whole blocks
-    /// in between.
-    pub fn peak_poly_between(
-        &self,
-        index: &AnalysisIndex,
-        scope: &Scope,
-        lo: Option<u64>,
-        hi: u64,
-    ) -> u64 {
+    /// Highest poly in `(lo, hi]` (plus the poly at `lo`), using whole blocks in between.
+    pub fn peak_poly_between(&self, index: &AnalysisIndex, scope: &Scope, lo: Option<u64>, hi: u64) -> u64 {
         let start = lo.map_or(0, |l| l + 1);
         // Blocks entirely inside (lo, hi]: those after the block containing
         // `start` that end before the block containing `hi`.
@@ -1047,25 +992,13 @@ impl PeakProfile {
         for b in &self.blocks[first_full..jb] {
             best = best.max(b.max_poly);
         }
-        best.max(window_peak_poly(
-            index,
-            scope,
-            Some(self.blocks[jb].first - 1),
-            hi,
-        ))
+        best.max(window_peak_poly(index, scope, Some(self.blocks[jb].first - 1), hi))
     }
 
-    /// Highest NPS (window as built) in `(lo, hi]` (plus the NPS at `lo`),
-    /// using whole blocks where possible — the NPS counterpart of
-    /// [`PeakProfile::peak_poly_between`] (v0.9 V09-S18, `docs/INSPECTOR.md`
-    /// I5). Exact.
+    /// Highest NPS (window as built) in `(lo, hi]` (plus the NPS at `lo`), using whole blocks where possible — the NPS
+    /// counterpart of [`PeakProfile::peak_poly_between`] (v0.9 V09-S18, `docs/INSPECTOR.md` I5). Exact.
     pub fn peak_nps_between(
-        &self,
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-        lo: Option<u64>,
-        hi: u64,
+        &self, index: &AnalysisIndex, scope: &Scope, timing: &Timing, lo: Option<u64>, hi: u64,
     ) -> u64 {
         let w = self.window_ns;
         let start = lo.map_or(0, |l| l + 1);
@@ -1084,47 +1017,28 @@ impl PeakProfile {
             return window_peak_nps(index, scope, timing, w, lo, hi);
         }
         let mut best = match self.blocks[first_full].first.checked_sub(1) {
-            Some(end) if lo.is_none_or(|l| end > l) => {
-                window_peak_nps(index, scope, timing, w, lo, end)
-            }
+            Some(end) if lo.is_none_or(|l| end > l) => window_peak_nps(index, scope, timing, w, lo, end),
             _ => lo.map_or(0, |l| nps_at(index, scope, timing, w, l)),
         };
         for b in &self.blocks[first_full..jb] {
             best = best.max(b.max_nps);
         }
-        best.max(window_peak_nps(
-            index,
-            scope,
-            timing,
-            w,
-            Some(self.blocks[jb].first - 1),
-            hi,
-        ))
+        best.max(window_peak_nps(index, scope, timing, w, Some(self.blocks[jb].first - 1), hi))
     }
 
-    /// The Inspector's chart columns (v0.9 V09-S18, `docs/INSPECTOR.md` I5):
-    /// for consecutive ticks `bounds` (non-decreasing, at least two), column
-    /// `k` covers the ticks `[bounds[k], bounds[k + 1])` — the last one also
-    /// `bounds[last]` itself — and holds `(highest NPS, highest poly)` over
-    /// them, exactly: the value holding at the column's first tick and at
-    /// every event inside. So no peak hides inside a column, and when the
-    /// columns cover the song the highest column is the song's peak.
+    /// The Inspector's chart columns (v0.9 V09-S18, `docs/INSPECTOR.md` I5): for consecutive ticks `bounds`
+    /// (non-decreasing, at least two), column `k` covers the ticks `[bounds[k], bounds[k + 1])` — the last one also
+    /// `bounds[last]` itself — and holds `(highest NPS, highest poly)` over them, exactly: the value holding at the
+    /// column's first tick and at every event inside. So no peak hides inside a column, and when the columns cover the
+    /// song the highest column is the song's peak.
     pub fn chart_columns(
-        &self,
-        index: &AnalysisIndex,
-        scope: &Scope,
-        timing: &Timing,
-        bounds: &[u64],
+        &self, index: &AnalysisIndex, scope: &Scope, timing: &Timing, bounds: &[u64],
     ) -> Vec<(u64, u64)> {
         let n = bounds.len().saturating_sub(1);
         (0..n)
             .map(|k| {
                 let lo = bounds[k];
-                let hi = if k + 1 == n {
-                    bounds[k + 1].max(lo)
-                } else {
-                    bounds[k + 1].saturating_sub(1).max(lo)
-                };
+                let hi = if k + 1 == n { bounds[k + 1].max(lo) } else { bounds[k + 1].saturating_sub(1).max(lo) };
                 (
                     self.peak_nps_between(index, scope, timing, Some(lo), hi),
                     self.peak_poly_between(index, scope, Some(lo), hi),
@@ -1152,17 +1066,60 @@ mod tests {
     /// (NPS, poly) of the notes at `t`, by definition.
     fn at(timing: &Timing, notes: &[(u64, u64)], t: u64) -> (u64, u64) {
         let lo = window_lo(timing, timing.nanos_at(t), 1_000_000_000);
-        let nps = notes
-            .iter()
-            .filter(|n| n.0 <= t && lo.is_none_or(|l| n.0 > l))
-            .count() as u64;
+        let nps = notes.iter().filter(|n| n.0 <= t && lo.is_none_or(|l| n.0 > l)).count() as u64;
         let poly = notes.iter().filter(|n| n.0 <= t && t < n.1).count() as u64;
         (nps, poly)
     }
 
     #[test]
-    fn dirty_spans_cover_every_tick_where_nps_or_poly_changes_and_end_where_a_start_leaves_the_window()
-     {
+    fn dense_partial_blocks_and_the_sparse_tail_keep_exact_peaks() {
+        use crate::model::{NoteAttrs, NoteOffKind, NoteRecord};
+
+        let mut doc = PlumDocument::new_project("dense peaks".into(), Bpm::DEFAULT, 48);
+        doc.add_track().unwrap();
+        let attrs = NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
+        let placed: Vec<Vec<(u64, u64)>> = (0..2)
+            .map(|track| {
+                let mut notes = vec![(0, 120)];
+                for t in [21, 22, 24, 25, 26] {
+                    notes.extend((0..2200).map(|n| (t, t + 1 + (n + track) % 5)));
+                }
+                notes.extend([(180, 200), (250, 301)]);
+                notes
+            })
+            .collect();
+        for (i, notes) in placed.iter().enumerate() {
+            let records: Vec<_> = notes.iter().map(|&(s, e)| NoteRecord::new(s, e - s, attrs)).collect();
+            doc.track_mut(i).unwrap().notes.insert_sorted_batch(&records, false).unwrap();
+        }
+        let timing = Timing::for_document(&doc);
+        let index = AnalysisIndex::for_document(&doc);
+        let w = 1_000_000_000;
+        for (scope, notes) in [
+            (Scope::Project, placed.concat()),
+            (Scope::Tracks([doc.tracks()[1].id()].into_iter().collect()), placed[1].clone()),
+        ] {
+            let profile = PeakProfile::build(&index, &scope, &timing, w, None).unwrap();
+            let expected: Vec<_> = (0..=400).map(|t| at(&timing, &notes, t)).collect();
+            for (lo, hi) in [(None, 24), (None, 400), (Some(21), 27), (Some(22), 200), (Some(39), 400)] {
+                let prefix = &expected[..=hi as usize];
+                let window = &expected[lo.unwrap_or(0) as usize..=hi as usize];
+                assert_eq!(profile.peak_poly_so_far(&index, &scope, hi), prefix.iter().map(|p| p.1).max().unwrap());
+                assert_eq!(
+                    profile.peak_nps_so_far(&index, &scope, &timing, hi),
+                    prefix.iter().map(|p| p.0).max().unwrap()
+                );
+                assert_eq!(window_peak_poly(&index, &scope, lo, hi), window.iter().map(|p| p.1).max().unwrap());
+                assert_eq!(
+                    window_peak_nps(&index, &scope, &timing, w, lo, hi),
+                    window.iter().map(|p| p.0).max().unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dirty_spans_cover_every_tick_where_nps_or_poly_changes_and_end_where_a_start_leaves_the_window() {
         for seed in 1..40u64 {
             let mut r = rng(seed);
             let mut doc = PlumDocument::new_project("t".into(), Bpm::parse("120").unwrap(), 96);
@@ -1189,12 +1146,9 @@ mod tests {
                 delta.added_starts.push(s);
                 delta.added_ends.push(e);
             }
-            for v in [
-                &mut delta.removed_starts,
-                &mut delta.added_starts,
-                &mut delta.removed_ends,
-                &mut delta.added_ends,
-            ] {
+            for v in
+                [&mut delta.removed_starts, &mut delta.added_starts, &mut delta.removed_ends, &mut delta.added_ends]
+            {
                 v.sort_unstable();
             }
             let spans = dirty_spans(&delta, &timing, 1_000_000_000, false);
@@ -1210,10 +1164,7 @@ mod tests {
             let s = delta.added_starts[0];
             let one = [(s, s)];
             let end = timing.tick_at_nanos(timing.nanos_at(s) + 1_000_000_000);
-            assert!(
-                at(&timing, &one, end).0 == 1 || at(&timing, &one, end - 1).0 == 1,
-                "seed {seed}"
-            );
+            assert!(at(&timing, &one, end).0 == 1 || at(&timing, &one, end - 1).0 == 1, "seed {seed}");
             assert_eq!(at(&timing, &one, end + 1).0, 0, "seed {seed}");
         }
     }

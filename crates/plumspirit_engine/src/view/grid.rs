@@ -1,10 +1,9 @@
 //! Musical grid (bars / beats / subdivisions) and non-musical tick grids.
 //!
-//! All grid positions are computed with integer arithmetic from the start of each
-//! meter segment (`start + floor(k · bar_length)` with the bar length held as an exact
-//! fraction), so no floating-point error accumulates across thousands of bars.
-//! Only lines that are visible and at least `min_spacing_px` apart are produced,
-//! so the line count per frame is bounded by the viewport width.
+//! All grid positions are computed with integer arithmetic from the start of each meter segment (`start + floor(k ·
+//! bar_length)` with the bar length held as an exact fraction), so no floating-point error accumulates across thousands
+//! of bars. Only lines that are visible and at least `min_spacing_px` apart are produced, so the line count per frame
+//! is bounded by the viewport width.
 //!
 //! The grid is purely visual: it never writes time signatures into the document.
 //! Without a time signature the grid assumes 4/4.
@@ -13,13 +12,11 @@
 //!
 //! * A change always starts a new bar at its own tick. When it falls inside a
 //!   bar, that bar is *partial*: it ends at the change.
-//! * Bars are numbered continuously from the start of the song; a partial bar
-//!   keeps its number and the change starts the next number. Numbering never
-//!   restarts at 1.
-//! * Bar `k` of a segment starting at `s` begins at `s + floor(k · N·4·PPQN / 2^d)`
-//!   (exact integer arithmetic), so fractional bar lengths never drift and the
-//!   boundaries are strictly increasing. Grid lines, bar numbers, Previous/Next
-//!   Measure and the marker/signature labels all use these boundaries.
+//! * Bars are numbered continuously from the start of the song; a partial bar keeps its number and the change starts
+//!   the next number. Numbering never restarts at 1.
+//! * Bar `k` of a segment starting at `s` begins at `s + floor(k · N·4·PPQN / 2^d)` (exact integer arithmetic), so
+//!   fractional bar lengths never drift and the boundaries are strictly increasing. Grid lines, bar numbers,
+//!   Previous/Next Measure and the marker/signature labels all use these boundaries.
 
 use crate::model::timing::{Division, TimingKind};
 
@@ -65,9 +62,8 @@ impl Segment {
     fn bar_tick(&self, ppqn: u64, k: u64) -> u128 {
         u128::from(self.start) + u128::from(k) * self.bar_num(ppqn) / self.den()
     }
-    /// Index (from the segment start) of the bar containing relative tick `rel`:
-    /// the largest `k` with `floor(k · bar_len) <= rel`. Exact for fractional bar
-    /// lengths (e.g. 7/64 at 3 PPQN).
+    /// Index (from the segment start) of the bar containing relative tick `rel`: the largest `k` with `floor(k ·
+    /// bar_len) <= rel`. Exact for fractional bar lengths (e.g. 7/64 at 3 PPQN).
     fn bar_index_at(&self, ppqn: u64, rel: u128) -> u128 {
         ((rel + 1) * self.den() - 1) / self.bar_num(ppqn)
     }
@@ -84,14 +80,8 @@ impl Segment {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Timing {
-    Musical {
-        ppqn: u64,
-        segments: Vec<Segment>,
-    },
-    Smpte {
-        fps_nominal: u64,
-        ticks_per_frame: u64,
-    },
+    Musical { ppqn: u64, segments: Vec<Segment> },
+    Smpte { fps_nominal: u64, ticks_per_frame: u64 },
     Ticks,
 }
 
@@ -102,20 +92,14 @@ pub struct MeterMap {
 }
 
 impl MeterMap {
-    /// `meter_events` are `(tick, numerator, denominator_power)` sorted by tick
-    /// (see `PlumDocument::meter_events`).
+    /// `meter_events` are `(tick, numerator, denominator_power)` sorted by tick (see `PlumDocument::meter_events`).
     pub fn new(division: Division, meter_events: &[(u64, u8, u8)]) -> Self {
         let timing = match division.kind() {
             TimingKind::Ppqn(0) => Timing::Ticks,
             TimingKind::Ppqn(p) => {
                 let ppqn = u64::from(p);
-                let mut segments: Vec<Segment> = vec![Segment {
-                    start: 0,
-                    numerator: 4,
-                    denom_pow: 2,
-                    first_bar: 0,
-                    first_beat: 0,
-                }];
+                let mut segments: Vec<Segment> =
+                    vec![Segment { start: 0, numerator: 4, denom_pow: 2, first_bar: 0, first_beat: 0 }];
                 for &(tick, num, dpow) in meter_events {
                     if num == 0 || dpow > crate::model::conductor::MAX_DENOM_POW {
                         continue;
@@ -137,20 +121,13 @@ impl MeterMap {
                         start: tick,
                         numerator: u64::from(num),
                         denom_pow: u32::from(dpow),
-                        first_bar: last
-                            .first_bar
-                            .saturating_add(u64::try_from(bars).unwrap_or(u64::MAX)),
-                        first_beat: last
-                            .first_beat
-                            .saturating_add(u64::try_from(beats).unwrap_or(u64::MAX)),
+                        first_bar: last.first_bar.saturating_add(u64::try_from(bars).unwrap_or(u64::MAX)),
+                        first_beat: last.first_beat.saturating_add(u64::try_from(beats).unwrap_or(u64::MAX)),
                     });
                 }
                 Timing::Musical { ppqn, segments }
             }
-            TimingKind::Smpte {
-                frames_per_second,
-                ticks_per_frame,
-            } => {
+            TimingKind::Smpte { frames_per_second, ticks_per_frame } => {
                 // 29 means 29.97 drop-frame; the nominal frame count per second is 30.
                 let fps = match frames_per_second {
                     29 => 30,
@@ -160,10 +137,7 @@ impl MeterMap {
                 if ticks_per_frame == 0 {
                     Timing::Ticks
                 } else {
-                    Timing::Smpte {
-                        fps_nominal: fps,
-                        ticks_per_frame: u64::from(ticks_per_frame),
-                    }
+                    Timing::Smpte { fps_nominal: fps, ticks_per_frame: u64::from(ticks_per_frame) }
                 }
             }
         };
@@ -185,9 +159,7 @@ impl MeterMap {
     }
 
     fn segment_at(segments: &[Segment], tick: u64) -> (usize, &Segment) {
-        let i = segments
-            .partition_point(|s| s.start <= tick)
-            .saturating_sub(1);
+        let i = segments.partition_point(|s| s.start <= tick).saturating_sub(1);
         (i, &segments[i])
     }
 
@@ -215,10 +187,7 @@ impl MeterMap {
     /// SMPTE timing, 1,000 ticks without any timing information.
     fn plain_step(&self) -> u64 {
         match self.timing {
-            Timing::Smpte {
-                fps_nominal,
-                ticks_per_frame,
-            } => (fps_nominal * ticks_per_frame).max(1),
+            Timing::Smpte { fps_nominal, ticks_per_frame } => (fps_nominal * ticks_per_frame).max(1),
             _ => 1000,
         }
     }
@@ -243,11 +212,7 @@ impl MeterMap {
     /// Previous Measure: the start of the current bar when `tick` is inside it,
     /// otherwise (exactly on a bar line) the start of the previous bar. Stays at 0.
     pub fn previous_bar(&self, tick: u64) -> u64 {
-        if tick == 0 {
-            0
-        } else {
-            self.bar_start_at_or_before(tick - 1)
-        }
+        if tick == 0 { 0 } else { self.bar_start_at_or_before(tick - 1) }
     }
 
     /// Next Measure: the first bar boundary strictly after `tick`, or `None` when
@@ -259,9 +224,7 @@ impl MeterMap {
                 let rel = u128::from(tick - s.start);
                 let k = ((rel + 1) * s.den()).div_ceil(s.bar_num(*ppqn));
                 let candidate = u128::from(s.start) + k * s.bar_num(*ppqn) / s.den();
-                let bound = segments
-                    .get(i + 1)
-                    .map_or(candidate, |n| candidate.min(u128::from(n.start)));
+                let bound = segments.get(i + 1).map_or(candidate, |n| candidate.min(u128::from(n.start)));
                 u64::try_from(bound).ok()
             }
             _ => {
@@ -278,10 +241,7 @@ impl MeterMap {
                 Some((bar, beat, _)) => format!("Bar {bar} · Beat {beat}"),
                 None => format!("Tick {}", crate::midi::group_digits(tick)),
             },
-            Timing::Smpte {
-                fps_nominal,
-                ticks_per_frame,
-            } => {
+            Timing::Smpte { fps_nominal, ticks_per_frame } => {
                 let frames = tick / ticks_per_frame;
                 let secs = frames / fps_nominal;
                 format!("{}:{:02}.{:02}", secs / 60, secs % 60, frames % fps_nominal)
@@ -298,31 +258,25 @@ impl MeterMap {
         }
     }
 
-    /// Tick at which measure `measure` (1-based) starts, following every time
-    /// signature change (a partial bar before a change counts as a measure).
-    /// `None` for measure 0, non-musical timing, or a position beyond the largest
-    /// tick.
+    /// Tick at which measure `measure` (1-based) starts, following every time signature change (a partial bar before a
+    /// change counts as a measure). `None` for measure 0, non-musical timing, or a position beyond the largest tick.
     pub fn measure_start(&self, measure: u64) -> Option<u64> {
         let Timing::Musical { ppqn, segments } = &self.timing else {
             return None;
         };
         let b = measure.checked_sub(1)?;
-        let i = segments
-            .partition_point(|s| s.first_bar <= b)
-            .checked_sub(1)?;
+        let i = segments.partition_point(|s| s.first_bar <= b).checked_sub(1)?;
         let s = &segments[i];
         u64::try_from(s.bar_tick(*ppqn, b - s.first_bar)).ok()
     }
 
-    /// The measure (1-based) containing `tick` and the tick's offset from the
-    /// measure start.
+    /// The measure (1-based) containing `tick` and the tick's offset from the measure start.
     pub fn measure_at(&self, tick: u64) -> Option<(u64, u64)> {
         let (bar, _, _) = self.bar_beat(tick)?;
         Some((bar, tick - self.bar_start_at_or_before(tick)))
     }
 
-    /// Length in ticks of the measure containing `tick` (up to a signature
-    /// change that cuts it short).
+    /// Length in ticks of the measure containing `tick` (up to a signature change that cuts it short).
     pub fn measure_length_at(&self, tick: u64) -> Option<u64> {
         if !self.is_musical() {
             return None;
@@ -331,20 +285,17 @@ impl MeterMap {
         Some(self.next_bar(start)?.saturating_sub(start))
     }
 
-    /// v0.9 (V09-S13, Paste Repeat): the position `n` bars after `tick` — the
-    /// same offset into the bar, `n` measures later, following every time
-    /// signature change (a partial bar counts as a measure, as in
-    /// [`MeterMap::measure_start`]). The offset is kept in ticks, so it may
-    /// reach past a shorter bar. `None` for non-musical timing or beyond the
-    /// largest tick. O(log segments).
+    /// v0.9 (V09-S13, Paste Repeat): the position `n` bars after `tick` — the same offset into the bar, `n` measures
+    /// later, following every time signature change (a partial bar counts as a measure, as in
+    /// [`MeterMap::measure_start`]). The offset is kept in ticks, so it may reach past a shorter bar. `None` for
+    /// non-musical timing or beyond the largest tick. O(log segments).
     pub fn advance_bars(&self, tick: u64, n: u64) -> Option<u64> {
         let (m, off) = self.measure_at(tick)?;
         self.measure_start(m.checked_add(n)?)?.checked_add(off)
     }
 
-    /// The zero-based index of the beat containing `tick` (counted from the
-    /// song start across signature changes; a beat is a 1/denominator note,
-    /// a partial beat before a change counts) and the tick's offset into it.
+    /// The zero-based index of the beat containing `tick` (counted from the song start across signature changes; a beat
+    /// is a 1/denominator note, a partial beat before a change counts) and the tick's offset into it.
     pub fn beat_at(&self, tick: u64) -> Option<(u64, u64)> {
         let Timing::Musical { ppqn, segments } = &self.timing else {
             return None;
@@ -362,9 +313,7 @@ impl MeterMap {
         let Timing::Musical { ppqn, segments } = &self.timing else {
             return None;
         };
-        let i = segments
-            .partition_point(|s| s.first_beat <= index)
-            .checked_sub(1)?;
+        let i = segments.partition_point(|s| s.first_beat <= index).checked_sub(1)?;
         let s = &segments[i];
         u64::try_from(s.beat_tick(*ppqn, index - s.first_beat)).ok()
     }
@@ -379,9 +328,7 @@ impl MeterMap {
     /// Ticks per SMPTE frame (`None` for musical or plain-tick timing).
     pub fn ticks_per_frame(&self) -> Option<u64> {
         match self.timing {
-            Timing::Smpte {
-                ticks_per_frame, ..
-            } => Some(ticks_per_frame),
+            Timing::Smpte { ticks_per_frame, .. } => Some(ticks_per_frame),
             _ => None,
         }
     }
@@ -412,17 +359,13 @@ impl MeterMap {
         }
     }
 
-    /// Parses a musical position: `M` (start of measure M), `M:T` (T ticks into
-    /// measure M) or `M:B:T` (T ticks into beat B of measure M). Measures and
-    /// beats count from 1, ticks from 0; offsets must lie inside their measure
-    /// or beat (nothing is carried into the next one). Uses the time signatures
-    /// at that measure, never an assumed 4/4.
+    /// Parses a musical position: `M` (start of measure M), `M:T` (T ticks into measure M) or `M:B:T` (T ticks into
+    /// beat B of measure M). Measures and beats count from 1, ticks from 0; offsets must lie inside their measure or
+    /// beat (nothing is carried into the next one). Uses the time signatures at that measure, never an assumed 4/4.
     pub fn parse_position(&self, input: &str) -> Result<u64, String> {
         let text = input.trim();
         if !self.is_musical() {
-            return Err(
-                "This project has no bars (SMPTE or no timing); enter a tick instead.".into(),
-            );
+            return Err("This project has no bars (SMPTE or no timing); enter a tick instead.".into());
         }
         let parts: Vec<&str> = text.split(':').map(str::trim).collect();
         let num = |s: &str, what: &str| -> Result<u64, String> {
@@ -432,8 +375,7 @@ impl MeterMap {
                     text.chars().take(40).collect::<String>()
                 ));
             }
-            s.parse::<u64>()
-                .map_err(|_| format!("The {what} number is too large."))
+            s.parse::<u64>().map_err(|_| format!("The {what} number is too large."))
         };
         if parts.len() > 3 || text.is_empty() {
             return Err(format!(
@@ -463,26 +405,18 @@ impl MeterMap {
                         measure + 1
                     ));
                 }
-                start
-                    .checked_add(t)
-                    .ok_or_else(|| "That position is beyond the largest possible tick.".into())
+                start.checked_add(t).ok_or_else(|| "That position is beyond the largest possible tick.".into())
             }
             _ => {
                 let beat = num(parts[1], "beat")?;
                 let t = num(parts[2], "tick")?;
-                let Timing::Musical { ppqn, segments } = &self.timing else {
-                    unreachable!("checked above")
-                };
+                let Timing::Musical { ppqn, segments } = &self.timing else { unreachable!("checked above") };
                 let (_, s) = Self::segment_at(segments, start);
                 if beat == 0 || beat > s.numerator {
-                    return Err(format!(
-                        "Measure {measure} has {} beat(s); beats are numbered from 1.",
-                        s.numerator
-                    ));
+                    return Err(format!("Measure {measure} has {} beat(s); beats are numbered from 1.", s.numerator));
                 }
-                let beat_tick = |j: u64| -> u128 {
-                    u128::from(start) + u128::from(j) * u128::from(*ppqn) * 4 / s.den()
-                };
+                let beat_tick =
+                    |j: u64| -> u128 { u128::from(start) + u128::from(j) * u128::from(*ppqn) * 4 / s.den() };
                 let b0 = beat_tick(beat - 1);
                 let mut b1 = beat_tick(beat);
                 if let Some(len) = len {
@@ -495,16 +429,14 @@ impl MeterMap {
                         crate::midi::group_digits(u64::try_from(b1 - b0).unwrap_or(u64::MAX))
                     ));
                 }
-                u64::try_from(pos)
-                    .map_err(|_| "That position is beyond the largest possible tick.".into())
+                u64::try_from(pos).map_err(|_| "That position is beyond the largest possible tick.".into())
             }
         }
     }
 
-    /// A span in whole measures, beats and ticks when it starts on a bar line:
-    /// `(measures, beats, ticks)`, with the beats and ticks counted in the last
-    /// (partial) measure's signature. `None` when `t0` is not on a bar line or
-    /// the timing is not musical.
+    /// A span in whole measures, beats and ticks when it starts on a bar line: `(measures, beats, ticks)`, with the
+    /// beats and ticks counted in the last (partial) measure's signature. `None` when `t0` is not on a bar line or the
+    /// timing is not musical.
     pub fn span_in_measures(&self, t0: u64, t1: u64) -> Option<(u64, u64, u64)> {
         if t1 < t0 || !self.is_musical() || self.bar_start_at_or_before(t0) != t0 {
             return None;
@@ -524,16 +456,10 @@ impl MeterMap {
         }
     }
 
-    /// Appends the grid lines visible in `[t0, t1]` at zoom `pixels_per_tick`.
-    /// Lines closer than `min_spacing_px` are thinned. `sub_ticks` is the
-    /// subdivision to show below the beat (typically the snap unit).
+    /// Appends the grid lines visible in `[t0, t1]` at zoom `pixels_per_tick`. Lines closer than `min_spacing_px` are
+    /// thinned. `sub_ticks` is the subdivision to show below the beat (typically the snap unit).
     pub fn lines(
-        &self,
-        t0: u64,
-        t1: u64,
-        pixels_per_tick: f64,
-        min_spacing_px: f64,
-        sub_ticks: Option<u64>,
+        &self, t0: u64, t1: u64, pixels_per_tick: f64, min_spacing_px: f64, sub_ticks: Option<u64>,
         out: &mut Vec<GridLine>,
     ) {
         out.clear();
@@ -542,52 +468,30 @@ impl MeterMap {
         }
         match &self.timing {
             Timing::Musical { ppqn, segments } => {
-                musical_lines(
-                    *ppqn,
-                    segments,
-                    t0,
-                    t1,
-                    pixels_per_tick,
-                    min_spacing_px,
-                    sub_ticks,
-                    out,
-                );
+                musical_lines(*ppqn, segments, t0, t1, pixels_per_tick, min_spacing_px, sub_ticks, out);
             }
-            Timing::Smpte {
-                fps_nominal,
-                ticks_per_frame,
-            } => {
+            Timing::Smpte { fps_nominal, ticks_per_frame } => {
                 let frame = *ticks_per_frame;
                 let second = frame * fps_nominal;
                 // Minor step in frames, major step in seconds.
                 let minor_steps = [1u64, 2, 5, 10].map(|f| f * frame);
-                let major_steps = [
-                    1u64, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 36000,
-                ];
+                let major_steps = [1u64, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 36000];
                 let major = major_steps
                     .iter()
                     .map(|s| s * second)
                     .find(|s| *s as f64 * pixels_per_tick >= min_spacing_px * 3.0)
-                    .unwrap_or_else(|| {
-                        nice_step((min_spacing_px * 3.0 / pixels_per_tick) as u64, second)
-                    });
-                // Minor lines: the finest frame or second step that is readable and
-                // divides the major step.
+                    .unwrap_or_else(|| nice_step((min_spacing_px * 3.0 / pixels_per_tick) as u64, second));
+                // Minor lines: the finest frame or second step that is readable and divides the major step.
                 let minor = minor_steps
                     .into_iter()
                     .chain(major_steps.iter().map(|s| s * second))
-                    .find(|s| {
-                        *s as f64 * pixels_per_tick >= min_spacing_px
-                            && *s < major
-                            && major % *s == 0
-                    });
+                    .find(|s| *s as f64 * pixels_per_tick >= min_spacing_px && *s < major && major % *s == 0);
                 push_steps(t0, t1, minor, major, out, |t| Some(t / second));
             }
             Timing::Ticks => {
                 let major = nice_step((min_spacing_px * 5.0 / pixels_per_tick).ceil() as u64, 1);
                 let minor_candidate = major / 5;
-                let minor = (minor_candidate > 0
-                    && minor_candidate as f64 * pixels_per_tick >= min_spacing_px)
+                let minor = (minor_candidate > 0 && minor_candidate as f64 * pixels_per_tick >= min_spacing_px)
                     .then_some(minor_candidate);
                 push_steps(t0, t1, minor, major, out, Some);
             }
@@ -610,23 +514,14 @@ fn nice_step(min: u64, unit: u64) -> u64 {
 }
 
 fn push_steps(
-    t0: u64,
-    t1: u64,
-    minor: Option<u64>,
-    major: u64,
-    out: &mut Vec<GridLine>,
-    label: impl Fn(u64) -> Option<u64>,
+    t0: u64, t1: u64, minor: Option<u64>, major: u64, out: &mut Vec<GridLine>, label: impl Fn(u64) -> Option<u64>,
 ) {
     let major = major.max(1);
     if let Some(minor) = minor.filter(|m| *m > 0) {
         let mut t = t0.div_ceil(minor).saturating_mul(minor);
         while t <= t1 {
             if t % major != 0 {
-                out.push(GridLine {
-                    tick: t,
-                    kind: LineKind::Minor,
-                    label: None,
-                });
+                out.push(GridLine { tick: t, kind: LineKind::Minor, label: None });
             }
             match t.checked_add(minor) {
                 Some(n) => t = n,
@@ -636,11 +531,7 @@ fn push_steps(
     }
     let mut t = t0.div_ceil(major).saturating_mul(major);
     while t <= t1 {
-        out.push(GridLine {
-            tick: t,
-            kind: LineKind::Major,
-            label: label(t),
-        });
+        out.push(GridLine { tick: t, kind: LineKind::Major, label: label(t) });
         match t.checked_add(major) {
             Some(n) => t = n,
             None => break,
@@ -650,25 +541,15 @@ fn push_steps(
 
 #[allow(clippy::too_many_arguments)] // plain numeric inputs of one routine
 fn musical_lines(
-    ppqn: u64,
-    segments: &[Segment],
-    t0: u64,
-    t1: u64,
-    ppt: f64,
-    min_px: f64,
-    sub_ticks: Option<u64>,
+    ppqn: u64, segments: &[Segment], t0: u64, t1: u64, ppt: f64, min_px: f64, sub_ticks: Option<u64>,
     out: &mut Vec<GridLine>,
 ) {
-    let first = segments
-        .partition_point(|s| s.start <= t0)
-        .saturating_sub(1);
+    let first = segments.partition_point(|s| s.start <= t0).saturating_sub(1);
     for (i, s) in segments.iter().enumerate().skip(first) {
         if s.start > t1 {
             break;
         }
-        let seg_end_excl = segments
-            .get(i + 1)
-            .map_or(u128::MAX, |n| u128::from(n.start));
+        let seg_end_excl = segments.get(i + 1).map_or(u128::MAX, |n| u128::from(n.start));
         let lo = t0.max(s.start);
         let hi = u128::from(t1).min(seg_end_excl.saturating_sub(1));
         let bar_len = s.bar_num(ppqn) as f64 / s.den() as f64;
@@ -686,8 +567,7 @@ fn musical_lines(
         let global0 = s.first_bar.saturating_add(k0);
         let aligned = global0.div_ceil(step).saturating_mul(step);
         let mut k = aligned.saturating_sub(s.first_bar);
-        // Beats start from the bar containing `lo`, so a partially visible bar still
-        // shows its beats.
+        // Beats start from the bar containing `lo`, so a partially visible bar still shows its beats.
         let mut kb = k0;
         loop {
             let tick = s.bar_tick(ppqn, k);
@@ -719,11 +599,7 @@ fn musical_lines(
                         break;
                     }
                     if bt >= u128::from(lo) {
-                        out.push(GridLine {
-                            tick: bt as u64,
-                            kind: LineKind::Minor,
-                            label: None,
-                        });
+                        out.push(GridLine { tick: bt as u64, kind: LineKind::Minor, label: None });
                     }
                 }
                 kb += 1;
@@ -737,11 +613,7 @@ fn musical_lines(
                 if t > hi {
                     break;
                 }
-                out.push(GridLine {
-                    tick: t as u64,
-                    kind: LineKind::Sub,
-                    label: None,
-                });
+                out.push(GridLine { tick: t as u64, kind: LineKind::Sub, label: None });
                 m += 1;
             }
         }
@@ -758,17 +630,10 @@ mod tests {
         let mut out = Vec::new();
         // 1 px per tick: bars (384 ticks) and beats (96) visible, 1/16 (24) visible.
         m.lines(0, 800, 1.0, 8.0, Some(24), &mut out);
-        let bars: Vec<(u64, Option<u64>)> = out
-            .iter()
-            .filter(|l| l.kind == LineKind::Major)
-            .map(|l| (l.tick, l.label))
-            .collect();
+        let bars: Vec<(u64, Option<u64>)> =
+            out.iter().filter(|l| l.kind == LineKind::Major).map(|l| (l.tick, l.label)).collect();
         assert_eq!(bars, vec![(0, Some(1)), (384, Some(2)), (768, Some(3))]);
-        let beats: Vec<u64> = out
-            .iter()
-            .filter(|l| l.kind == LineKind::Minor)
-            .map(|l| l.tick)
-            .collect();
+        let beats: Vec<u64> = out.iter().filter(|l| l.kind == LineKind::Minor).map(|l| l.tick).collect();
         assert_eq!(beats, vec![96, 192, 288, 480, 576, 672]);
         assert!(out.iter().any(|l| l.kind == LineKind::Sub && l.tick == 24));
         assert_eq!(m.bar_beat(0), Some((1, 1, 0)));
@@ -782,11 +647,8 @@ mod tests {
         let m = MeterMap::new(Division::ppqn(96), &[(384, 3, 2), (960, 7, 3)]);
         let mut out = Vec::new();
         m.lines(0, 2000, 1.0, 8.0, None, &mut out);
-        let bars: Vec<(u64, u64)> = out
-            .iter()
-            .filter(|l| l.kind == LineKind::Major)
-            .map(|l| (l.tick, l.label.unwrap()))
-            .collect();
+        let bars: Vec<(u64, u64)> =
+            out.iter().filter(|l| l.kind == LineKind::Major).map(|l| (l.tick, l.label.unwrap())).collect();
         // 7/8 bar = 7 * 48 = 336 ticks.
         assert_eq!(bars[..5], [(0, 1), (384, 2), (672, 3), (960, 4), (1296, 5)]);
         assert_eq!(m.bar_beat(960 + 48), Some((4, 2, 0)));
@@ -927,12 +789,8 @@ mod tests {
         let mut out = Vec::new();
         // One second = 1000 ticks = 10 px; majors need >= 24 px, so every 5 s.
         m.lines(0, 1000 * 25 * 40, 0.01, 8.0, None, &mut out);
-        let majors: Vec<Option<u64>> = out
-            .iter()
-            .filter(|l| l.kind == LineKind::Major)
-            .map(|l| l.label)
-            .take(3)
-            .collect();
+        let majors: Vec<Option<u64>> =
+            out.iter().filter(|l| l.kind == LineKind::Major).map(|l| l.label).take(3).collect();
         assert_eq!(majors, vec![Some(0), Some(5), Some(10)]);
         assert!(out.iter().any(|l| l.kind == LineKind::Minor));
         assert_eq!(m.describe(25 * 40 * 61 + 40 * 3), "1:01.03");
@@ -946,10 +804,7 @@ mod tests {
     fn musical_positions_follow_time_signature_changes() {
         // 480 PPQN: 4/4 for 2 bars, then 3/4 from tick 3840, then 7/8 from a
         // point inside a 3/4 bar (a partial measure).
-        let m = MeterMap::new(
-            Division::ppqn(480),
-            &[(0, 4, 2), (3840, 3, 2), (3840 + 1440 + 720, 7, 3)],
-        );
+        let m = MeterMap::new(Division::ppqn(480), &[(0, 4, 2), (3840, 3, 2), (3840 + 1440 + 720, 7, 3)]);
         assert_eq!(m.measure_start(1), Some(0));
         assert_eq!(m.measure_start(2), Some(1920));
         assert_eq!(m.measure_start(3), Some(3840));
@@ -976,17 +831,7 @@ mod tests {
             assert_eq!(m.parse_position(&m.format_measure_tick(tick)), Ok(tick));
         }
         for bad in [
-            "",
-            "0",
-            "0:5",
-            "1:1920",
-            "3:4:0",
-            "3:0:0",
-            "3:1:480",
-            "a",
-            "1:2:3:4",
-            "-1",
-            "1.5",
+            "", "0", "0:5", "1:1920", "3:4:0", "3:0:0", "3:1:480", "a", "1:2:3:4", "-1", "1.5",
             "99999999999999999999999",
         ] {
             assert!(m.parse_position(bad).is_err(), "{bad}");
@@ -1002,9 +847,8 @@ mod tests {
         assert!(smpte.parse_position("1").is_err());
     }
 
-    /// Beat and bar boundaries by a plain walk: within each signature
-    /// segment, a boundary every `len_num / den` ticks (floor) up to the next
-    /// change, which starts a new one.
+    /// Beat and bar boundaries by a plain walk: within each signature segment, a boundary every `len_num / den` ticks
+    /// (floor) up to the next change, which starts a new one.
     fn walk(ppqn: u64, sigs: &[(u64, u8, u8)], limit: u64, bars: bool) -> Vec<u64> {
         let mut segs: Vec<(u64, u64, u32)> = vec![(0, 4, 2)];
         for &(t, n, d) in sigs {
@@ -1031,9 +875,8 @@ mod tests {
         out
     }
 
-    /// V09-S13: beat indices, beat starts and the bar / beat advance equal a
-    /// plain walk of the boundaries across 4/4 → 3/4 → 7/8 → 5/16 changes,
-    /// a change inside a bar and inside a beat, and odd PPQNs.
+    /// V09-S13: beat indices, beat starts and the bar / beat advance equal a plain walk of the boundaries across 4/4 →
+    /// 3/4 → 7/8 → 5/16 changes, a change inside a bar and inside a beat, and odd PPQNs.
     #[test]
     fn bar_and_beat_advance_equal_a_walk_across_signature_changes() {
         for ppqn in [96u64, 480, 7] {
@@ -1059,11 +902,7 @@ mod tests {
             let mut t = 0;
             while t < 50 * 4 * p {
                 let bi = beats.partition_point(|&x| x <= t) - 1;
-                assert_eq!(
-                    m.beat_at(t),
-                    Some((bi as u64, t - beats[bi])),
-                    "ppqn {p} t {t}"
-                );
+                assert_eq!(m.beat_at(t), Some((bi as u64, t - beats[bi])), "ppqn {p} t {t}");
                 for n in [1u64, 2, 7] {
                     let want = beats.get(bi + n as usize).map(|&x| x + (t - beats[bi]));
                     if let Some(w) = want {
@@ -1071,11 +910,7 @@ mod tests {
                     }
                     let ri = bars.partition_point(|&x| x <= t) - 1;
                     if let Some(&x) = bars.get(ri + n as usize) {
-                        assert_eq!(
-                            m.advance_bars(t, n),
-                            Some(x + (t - bars[ri])),
-                            "ppqn {p} t {t} +{n} bars"
-                        );
+                        assert_eq!(m.advance_bars(t, n), Some(x + (t - bars[ri])), "ppqn {p} t {t} +{n} bars");
                     }
                 }
                 t += step;
@@ -1086,9 +921,145 @@ mod tests {
         assert_eq!(smpte.advance_beats(0, 1), None);
         assert_eq!(smpte.advance_bars(0, 1), None);
         assert_eq!(smpte.ticks_per_frame(), Some(40));
-        assert_eq!(
-            MeterMap::new(Division::ppqn(96), &[]).ticks_per_frame(),
-            None
-        );
+        assert_eq!(MeterMap::new(Division::ppqn(96), &[]).ticks_per_frame(), None);
+    }
+}
+
+/// v1.1 (V11-SNP-01): where positions snap to. `unit` is the step for relative moves, minimum lengths and nudges;
+/// positions snap either to every `unit` ticks from tick 0 or, for 1-Bar Snap, to the bar lines of a meter map, so
+/// mixed time signatures stay exact. Clips are handled by snapping on the song grid (`content tick + shift`).
+#[derive(Clone, Copy, Debug)]
+pub struct SnapGrid<'a> {
+    pub unit: Option<u64>,
+    bars: Option<&'a MeterMap>,
+}
+
+impl<'a> SnapGrid<'a> {
+    /// The grid for `snap` with the step taken at song tick `at`. `meter` is only
+    /// consulted for [`crate::model::Snap::Bar`].
+    pub fn new(
+        snap: crate::model::Snap, division: crate::model::Division, meter: Option<&'a MeterMap>, at: u64,
+    ) -> Self {
+        let unit = snap.unit_ticks_at(division, meter, at);
+        let bars =
+            (snap == crate::model::Snap::Bar).then_some(meter).flatten().filter(|m| m.is_musical() && unit.is_some());
+        SnapGrid { unit, bars }
+    }
+
+    /// A uniform grid (or none).
+    pub fn ticks(unit: Option<u64>) -> Self {
+        SnapGrid { unit, bars: None }
+    }
+
+    pub fn is_off(&self) -> bool {
+        self.unit.is_none()
+    }
+
+    /// The grid line at or before song tick `t`.
+    pub fn floor(&self, t: u64) -> u64 {
+        match (self.bars, self.unit) {
+            (Some(m), _) => m.bar_start_at_or_before(t),
+            (None, Some(u)) => crate::model::timing::snap_floor(t, u),
+            (None, None) => t,
+        }
+    }
+
+    /// The nearest grid line to song tick `t` (halfway goes to the later line).
+    pub fn nearest(&self, t: u64) -> u64 {
+        match (self.bars, self.unit) {
+            (Some(m), _) => {
+                let a = m.bar_start_at_or_before(t);
+                match m.next_bar(a) {
+                    Some(b) if b > a && (t - a) * 2 >= b - a => b,
+                    _ => a,
+                }
+            }
+            (None, Some(u)) => crate::model::timing::snap_nearest(t, u),
+            (None, None) => t,
+        }
+    }
+
+    /// Snaps content tick `c` of a clip whose content tick 0 is song tick
+    /// `shift` on the song grid, returning a content tick (clamped at 0).
+    pub fn content(&self, c: u64, shift: i128, floor: bool) -> u64 {
+        let Some(unit) = self.unit else {
+            return c;
+        };
+        let s = i128::from(c) + shift;
+        // Before song tick 0 (content of a clip moved left of the song start) the grid continues backwards: uniformly
+        // with `unit`, or with the first bar's length for 1-Bar Snap.
+        let snapped = if s >= 0 && self.bars.is_some() {
+            let song = s.min(i128::from(u64::MAX)) as u64;
+            i128::from(if floor { self.floor(song) } else { self.nearest(song) })
+        } else {
+            let u = i128::from(match self.bars {
+                Some(m) => m.measure_length_at(0).unwrap_or(unit),
+                None => unit,
+            })
+            .max(1);
+            let down = s.div_euclid(u) * u;
+            if floor || (s - down) * 2 < u { down } else { down + u }
+        };
+        (snapped - shift).clamp(0, i128::from(u64::MAX)) as u64
+    }
+}
+
+#[cfg(test)]
+mod snap_grid_tests {
+    use super::*;
+    use crate::model::{Division, Snap};
+
+    fn meter(events: &[(u64, u8, u8)]) -> MeterMap {
+        MeterMap::new(Division::ppqn(96), events)
+    }
+
+    #[test]
+    fn one_bar_snap_follows_every_time_signature_exactly() {
+        let div = Division::ppqn(96);
+        // 3/4 for two bars (288 ticks each), then 4/4 (384), then 7/8 (336)
+        let m = meter(&[(0, 3, 2), (576, 4, 2), (1344, 7, 3)]);
+        let at = |t| SnapGrid::new(Snap::Bar, div, Some(&m), t);
+        assert_eq!(at(0).unit, Some(288));
+        assert_eq!(at(700).unit, Some(384));
+        assert_eq!(at(1400).unit, Some(336));
+        let g = at(0);
+        for (t, floor, nearest) in [
+            (0, 0, 0),
+            (143, 0, 0),
+            (144, 0, 288),
+            (575, 288, 576),
+            (576, 576, 576),
+            (767, 576, 576),
+            (768, 576, 960),
+            (1343, 960, 1344),
+            (1511, 1344, 1344),
+            (1512, 1344, 1680),
+        ] {
+            assert_eq!((g.floor(t), g.nearest(t)), (floor, nearest), "tick {t}");
+        }
+        // a clip whose content starts at song tick 100 snaps on the song's bars
+        assert_eq!(g.content(500, 100, true), 476); // song 600 -> 576
+        assert_eq!(g.content(0, 100, true), 0); // song 100 -> 0, clamped to content 0
+        // a uniform unit would put bar 3 at 576 + 288 = 864: the bar grid must not
+        let uniform = SnapGrid::ticks(Some(288));
+        assert_eq!(uniform.nearest(900), 864);
+        assert_eq!(g.nearest(900), 960);
+    }
+
+    #[test]
+    fn other_snaps_are_unchanged_and_off_is_identity() {
+        let div = Division::ppqn(96);
+        let m = meter(&[(0, 3, 2)]);
+        let g = SnapGrid::new(Snap::Sixteenth, div, Some(&m), 5_000);
+        assert_eq!(g.unit, Some(24));
+        assert_eq!((g.floor(35), g.nearest(35), g.nearest(36)), (24, 24, 48));
+        let off = SnapGrid::new(Snap::Off, div, Some(&m), 0);
+        assert!(off.is_off());
+        assert_eq!((off.floor(37), off.nearest(37), off.content(37, -5, true)), (37, 37, 37));
+        // without a meter map 1 Bar is a 4/4 bar
+        assert_eq!(Snap::Bar.unit_ticks(div), Some(384));
+        assert_eq!(SnapGrid::new(Snap::Bar, div, None, 0).nearest(200), 384);
+        assert_eq!(Snap::Bar.label(), "1 Bar");
+        assert!(Snap::MUSICAL.contains(&Snap::Bar));
     }
 }

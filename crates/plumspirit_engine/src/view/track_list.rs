@@ -1,7 +1,5 @@
-//! The Track List's view model (v0.9, V09-S08, `docs/TRACK_LIST.md`): the
-//! clips of a range of rows inside a tick range as rectangles, and the hit
-//! test the gestures use. Per visible clip — never per note; a clip is a few
-//! dozen bytes.
+//! The Track List's view model (v0.9, V09-S08, `docs/TRACK_LIST.md`): the clips of a range of rows inside a tick range
+//! as rectangles, and the hit test the gestures use. Per visible clip — never per note; a clip is a few dozen bytes.
 
 use crate::model::{ClipId, ClipPlacement, ContentId, ContentRef, PlumDocument};
 use std::collections::{HashMap, HashSet};
@@ -15,30 +13,52 @@ pub struct ClipRect {
     /// Song ticks `[start, end)` it occupies (at least one tick wide).
     pub start: u64,
     pub end: u64,
-    /// Its window is empty (a track without notes or events): the Track
-    /// List does not draw it.
+    /// Its window is empty (a track without notes or events): the Track List does not draw it.
     pub empty: bool,
-    /// The clip's name, else its content's (owned contents); `None`: the UI
-    /// shows the track's name.
+    /// The clip's name, else its content's (owned contents); `None`: the UI shows the track's name.
     pub name: Option<String>,
     /// 0xRRGGBB, the clip's colour, else its content's; `None`: the track's.
     pub color: Option<u32>,
     pub muted: bool,
     /// Its content is shown by more than one clip (a linked instance).
     pub linked: bool,
-    /// Its content is owned by the clip table (an independent copy or an
-    /// added clip), not a track's own notes.
+    /// Its content is owned by the clip table (an independent copy or an added clip), not a track's own notes.
     pub owned: bool,
-    /// The index of the track whose own notes it shows (`None`: an owned
-    /// content). Differs from `track` for a track's clip moved to another
-    /// row or a linked instance there: the UI names and colours the clip
-    /// after this track.
+    /// The index of the track whose own notes it shows (`None`: an owned content). Differs from `track` for a track's
+    /// clip moved to another row or a linked instance there: the UI names and colours the clip after this track.
     pub content_track: Option<usize>,
-    /// Its content and the content tick at its start (V09-S09: the mini
-    /// notes read them every frame, so they live here, not in a placement
-    /// lookup).
+    /// Its content and the content tick at its start (V09-S09: the mini notes read them every frame, so they live here,
+    /// not in a placement lookup).
     pub content: ContentRef,
     pub offset: u64,
+    /// V11-CLIP-02: the loop region of a looping clip.
+    pub looping: Option<crate::model::LoopRegion>,
+    /// V11-MIC-01: the visible Microtrack layers drawn in a track's primary
+    /// clip (their notes are part of the track; empty for every other clip).
+    pub layers: Vec<ContentRef>,
+}
+
+impl ClipRect {
+    /// V11-CLIP-02: each repeat as song ticks `[start, end)` and the content
+    /// tick at its start; one entry (the clip) unless it loops. No allocation.
+    pub fn repeats(&self) -> impl Iterator<Item = (u64, u64, u64)> {
+        let mut p = ClipPlacement::primary(crate::model::TrackId(0));
+        p.start = self.start;
+        p.offset = self.offset;
+        p.length = Some(self.end.saturating_sub(self.start).max(1));
+        p.looping = self.looping;
+        let n = p.repeat_count();
+        (0..n).map_while(move |k| {
+            let q = p.iteration(k)?;
+            let len = q.length.unwrap_or(1);
+            Some((q.start, q.start.saturating_add(len), q.offset))
+        })
+    }
+
+    /// Song ticks of the seams between repeats (empty unless it loops).
+    pub fn seams(&self) -> impl Iterator<Item = u64> {
+        self.repeats().skip(1).map(|(s, _, _)| s)
+    }
 }
 
 /// What a pointer position hits.
@@ -62,10 +82,8 @@ pub struct TrackListModel {
     clips: usize,
 }
 
-/// One track's clips in draw order (by start; at equal starts the primary
-/// first, then by id — later ones are drawn on top) and the running maximum
-/// of their ends (the binary search for the first clip that can reach a
-/// viewport's start).
+/// One track's clips in draw order (by start; at equal starts the primary first, then by id — later ones are drawn on
+/// top) and the running maximum of their ends (the binary search for the first clip that can reach a viewport's start).
 #[derive(Clone, Debug, Default)]
 struct Row {
     rects: Vec<ClipRect>,
@@ -75,12 +93,8 @@ struct Row {
 impl TrackListModel {
     pub fn build(doc: &PlumDocument) -> TrackListModel {
         let c = doc.clips();
-        let index: HashMap<crate::model::TrackId, usize> = doc
-            .tracks()
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t.id(), i))
-            .collect();
+        let index: HashMap<crate::model::TrackId, usize> =
+            doc.tracks().iter().enumerate().map(|(i, t)| (t.id(), i)).collect();
         // Content ends: what a window without an explicit length reaches.
         let mut ends: HashMap<ContentRef, u64> = HashMap::new();
         for t in doc.tracks() {
@@ -100,8 +114,7 @@ impl TrackListModel {
                 ClipId::Placed(_) => None,
             })
             .collect();
-        let removed: HashSet<crate::model::TrackId> =
-            c.removed_primaries().iter().copied().collect();
+        let removed: HashSet<crate::model::TrackId> = c.removed_primaries().iter().copied().collect();
         let mut placements: Vec<ClipPlacement> = Vec::new();
         for t in doc.tracks() {
             let id = t.id();
@@ -116,7 +129,25 @@ impl TrackListModel {
         }
         let mut rows: Vec<Row> = vec![Row::default(); doc.track_count()];
         let mut clips = 0;
+        // V11-MIC-01: Microtrack layers are part of their track's row (edited in the Layers window), never clips of it:
+        // their visible notes are drawn inside the track's primary clip, which spans them too.
+        let mut layer_spans: HashMap<crate::model::TrackId, (u64, u64, Vec<ContentRef>)> = HashMap::new();
+        for p in &placements {
+            if p.is_layer() && p.layer.is_some_and(|f| f.visible) {
+                let end = ends.get(&p.content).copied().unwrap_or(0);
+                let (start, stop) = p.song_span(end);
+                if stop > start {
+                    let e = layer_spans.entry(p.track).or_insert((u64::MAX, 0, Vec::new()));
+                    e.0 = e.0.min(start);
+                    e.1 = e.1.max(stop);
+                    e.2.push(p.content);
+                }
+            }
+        }
         for p in placements {
+            if p.is_layer() {
+                continue;
+            }
             let Some(&track) = index.get(&p.track) else {
                 continue;
             };
@@ -127,6 +158,18 @@ impl TrackListModel {
                 ContentRef::Owned(id) => owned.get(&id),
                 ContentRef::Track(_) => None,
             };
+            let looping = p.loop_region();
+            let (mut start, mut stop, mut layers) = (start, stop, Vec::new());
+            if let ClipId::Primary(t) = p.id
+                && let Some((a, b, l)) = layer_spans.get(&t)
+            {
+                if stop <= start {
+                    (start, stop) = (*a, *b);
+                } else {
+                    (start, stop) = (start.min(*a), stop.max(*b));
+                }
+                layers = l.clone();
+            }
             rows[track].rects.push(ClipRect {
                 id: p.id,
                 track,
@@ -143,7 +186,9 @@ impl TrackListModel {
                     ContentRef::Owned(_) => None,
                 },
                 content: p.content,
-                offset: p.offset,
+                offset: if layers.is_empty() { p.offset } else { start },
+                looping,
+                layers,
             });
             clips += 1;
         }
@@ -186,19 +231,14 @@ impl TrackListModel {
         self.rows.get(track).map_or(&[][..], |r| &r.rects)
     }
 
-    /// The clips of track `track` that overlap song ticks `[t0, t1)`, in
-    /// draw order.
+    /// The clips of track `track` that overlap song ticks `[t0, t1)`, in draw order.
     pub fn visible(&self, track: usize, t0: u64, t1: u64) -> impl Iterator<Item = &ClipRect> {
         let (rects, from) = match self.rows.get(track) {
-            // The first clip whose running end passes t0: none before it can
-            // reach the viewport.
+            // The first clip whose running end passes t0: none before it can reach the viewport.
             Some(r) => (&r.rects[..], r.max_end.partition_point(|&e| e <= t0)),
             None => (&[][..], 0),
         };
-        rects[from..]
-            .iter()
-            .take_while(move |r| r.start < t1)
-            .filter(move |r| r.end > t0)
+        rects[from..].iter().take_while(move |r| r.start < t1).filter(move |r| r.end > t0)
     }
 
     /// The clip with id `id` (O(clips)).
@@ -209,12 +249,7 @@ impl TrackListModel {
 
 /// The clips of tracks `rows` that overlap song ticks `[t0, t1)`, row by
 /// row, each row in draw order (see [`TrackListModel`]).
-pub fn clip_rects(
-    doc: &PlumDocument,
-    rows: std::ops::Range<usize>,
-    t0: u64,
-    t1: u64,
-) -> Vec<ClipRect> {
+pub fn clip_rects(doc: &PlumDocument, rows: std::ops::Range<usize>, t0: u64, t1: u64) -> Vec<ClipRect> {
     let m = TrackListModel::build(doc);
     let mut out = Vec::new();
     for track in rows.start..rows.end.min(doc.track_count()) {
@@ -228,21 +263,17 @@ pub fn clip_rects(
 /// `edge` ticks around either end grab the edge (never more than a third of
 /// the clip, so a short clip keeps a body).
 pub fn hit(rects: &[ClipRect], track: usize, tick: u64, edge: u64) -> Option<(ClipId, ClipHit)> {
-    rects
-        .iter()
-        .rev()
-        .find(|r| r.track == track && tick >= r.start && tick < r.end)
-        .map(|r| {
-            let e = edge.min((r.end - r.start) / 3);
-            let part = if tick < r.start.saturating_add(e) {
-                ClipHit::LeftEdge
-            } else if tick >= r.end.saturating_sub(e) {
-                ClipHit::RightEdge
-            } else {
-                ClipHit::Body
-            };
-            (r.id, part)
-        })
+    rects.iter().rev().find(|r| r.track == track && tick >= r.start && tick < r.end).map(|r| {
+        let e = edge.min((r.end - r.start) / 3);
+        let part = if tick < r.start.saturating_add(e) {
+            ClipHit::LeftEdge
+        } else if tick >= r.end.saturating_sub(e) {
+            ClipHit::RightEdge
+        } else {
+            ClipHit::Body
+        };
+        (r.id, part)
+    })
 }
 
 #[cfg(test)]
@@ -254,11 +285,7 @@ mod tests {
     fn rectangles_follow_the_placements() {
         let d = clipped();
         let all = clip_rects(&d, 0..d.track_count(), 0, u64::MAX);
-        let (t0, t1, t2) = (
-            d.track(0).unwrap().id(),
-            d.track(1).unwrap().id(),
-            d.track(2).unwrap().id(),
-        );
+        let (t0, t1, t2) = (d.track(0).unwrap().id(), d.track(1).unwrap().id(), d.track(2).unwrap().id());
         // Track 1: its moved, windowed primary (start 1000, 2400 ticks).
         let p0 = all.iter().find(|r| r.id == ClipId::Primary(t0)).unwrap();
         assert_eq!((p0.track, p0.start, p0.end), (0, 1000, 3400));
@@ -274,10 +301,7 @@ mod tests {
         let named = all.iter().find(|r| r.id == ClipId::Primary(t2)).unwrap();
         assert_eq!(named.name.as_deref(), Some("Named"));
         assert!(!named.linked);
-        let link = all
-            .iter()
-            .find(|r| r.track == 2 && r.id != ClipId::Primary(t2))
-            .unwrap();
+        let link = all.iter().find(|r| r.track == 2 && r.id != ClipId::Primary(t2)).unwrap();
         assert_eq!(link.start, 7000);
         // It shows track 1's notes: named and coloured after track 1.
         assert_eq!((link.track, link.content_track), (2, Some(0)));
@@ -296,18 +320,9 @@ mod tests {
         let d = clipped();
         let rects = clip_rects(&d, 0..d.track_count(), 0, u64::MAX);
         let t0 = d.track(0).unwrap().id();
-        assert_eq!(
-            hit(&rects, 0, 2000, 30),
-            Some((ClipId::Primary(t0), ClipHit::Body))
-        );
-        assert_eq!(
-            hit(&rects, 0, 1010, 30),
-            Some((ClipId::Primary(t0), ClipHit::LeftEdge))
-        );
-        assert_eq!(
-            hit(&rects, 0, 3390, 30),
-            Some((ClipId::Primary(t0), ClipHit::RightEdge))
-        );
+        assert_eq!(hit(&rects, 0, 2000, 30), Some((ClipId::Primary(t0), ClipHit::Body)));
+        assert_eq!(hit(&rects, 0, 1010, 30), Some((ClipId::Primary(t0), ClipHit::LeftEdge)));
+        assert_eq!(hit(&rects, 0, 3390, 30), Some((ClipId::Primary(t0), ClipHit::RightEdge)));
         assert_eq!(hit(&rects, 0, 999, 30), None);
         assert_eq!(hit(&rects, 0, 3400, 30), None);
     }
@@ -319,18 +334,14 @@ mod tests {
         assert_eq!(all.len(), d.track_count());
         for (i, r) in all.iter().enumerate() {
             assert_eq!(r.id, ClipId::Primary(d.track(i).unwrap().id()));
-            assert_eq!(
-                (r.start, r.end),
-                (0, d.track(i).unwrap().content_only_end_tick())
-            );
+            assert_eq!((r.start, r.end), (0, d.track(i).unwrap().content_only_end_tick()));
             assert!(!r.linked && !r.owned && !r.muted);
         }
     }
 
-    /// The model equals the placements one by one (`placements_on` +
-    /// `clip_span`), and every viewport query equals a filter over the row —
-    /// on the fixture and on 3,000 clips with overlaps, windows, linked and
-    /// owned contents spread over 60 tracks.
+    /// The model equals the placements one by one (`placements_on` + `clip_span`), and every viewport query equals a
+    /// filter over the row — on the fixture and on 3,000 clips with overlaps, windows, linked and owned contents spread
+    /// over 60 tracks.
     #[test]
     fn the_model_equals_the_placements_and_viewport_queries_equal_a_filter() {
         fn check(d: &PlumDocument) {
@@ -346,11 +357,8 @@ mod tests {
                     })
                     .collect();
                 want.sort_by_key(|w| w.0);
-                let mut got: Vec<(ClipId, u64, u64, bool)> = m
-                    .row(track)
-                    .iter()
-                    .map(|r| (r.id, r.start, r.end, r.muted))
-                    .collect();
+                let mut got: Vec<(ClipId, u64, u64, bool)> =
+                    m.row(track).iter().map(|r| (r.id, r.start, r.end, r.muted)).collect();
                 // Draw order: by start, the primary first at equal starts.
                 let row = m.row(track);
                 assert!(row.windows(2).all(|w| w[0].start <= w[1].start));
@@ -364,11 +372,7 @@ mod tests {
                     let t0 = (k * 7919 + track as u64 * 131) % end;
                     let t1 = t0 + 1 + (k * 3571) % (end / 3 + 1);
                     let q: Vec<ClipId> = m.visible(track, t0, t1).map(|r| r.id).collect();
-                    let f: Vec<ClipId> = row
-                        .iter()
-                        .filter(|r| r.start < t1 && r.end > t0)
-                        .map(|r| r.id)
-                        .collect();
+                    let f: Vec<ClipId> = row.iter().filter(|r| r.start < t1 && r.end > t0).map(|r| r.id).collect();
                     assert_eq!(q, f, "track {track} [{t0}, {t1})");
                     k += 1;
                 }
@@ -398,25 +402,16 @@ mod tests {
             let recs: Vec<_> = (0..(ti as u64 % 7) * 9)
                 .map(|k| crate::model::clip::test_support::note(k * 97, 50 + k % 300, 60, 0))
                 .collect();
-            d.track_mut(ti)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(ti).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         let ids: Vec<_> = d.tracks().iter().map(|t| t.id()).collect();
         let c = d.clips_mut();
         let mut contents = Vec::new();
         for k in 0..40u64 {
             let cid = c.new_content();
-            let recs: Vec<_> = (0..1 + k % 5)
-                .map(|j| crate::model::clip::test_support::note(j * 50, 40 + k, 70, 1))
-                .collect();
-            c.content_mut(cid)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            let recs: Vec<_> =
+                (0..1 + k % 5).map(|j| crate::model::clip::test_support::note(j * 50, 40 + k, 70, 1)).collect();
+            c.content_mut(cid).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
             if k % 3 == 0 {
                 c.content_mut(cid).unwrap().name = Some(format!("Content {k}"));
             }
@@ -445,19 +440,13 @@ mod tests {
         check(&d);
         // Names fall back to the owned content's; links count every show.
         let m = TrackListModel::build(&d);
-        let named = m
-            .row(0)
-            .iter()
-            .chain(m.row(1))
-            .filter(|r| r.owned && r.name.is_some())
-            .count();
+        let named = m.row(0).iter().chain(m.row(1)).filter(|r| r.owned && r.name.is_some()).count();
         assert!(named > 0);
         assert!(m.row(5).iter().all(|r| r.id != ClipId::Primary(ids[5])));
     }
 
-    /// The memoized song end follows every input: a placement change, a
-    /// content edit, an explicit track end — always equal to a fresh
-    /// computation (a clone computes its own).
+    /// The memoized song end follows every input: a placement change, a content edit, an explicit track end — always
+    /// equal to a fresh computation (a clone computes its own).
     #[test]
     fn the_memoized_song_end_follows_every_change() {
         let mut d = clipped();
@@ -476,12 +465,7 @@ mod tests {
         // A note added inside an owned content's window, past every end.
         let cid = d.clips().contents()[0].id;
         let late = crate::model::clip::test_support::note(1_100, 900_000, 60, 0);
-        d.clips_mut()
-            .content_mut(cid)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[late], false)
-            .unwrap();
+        d.clips_mut().content_mut(cid).unwrap().notes.insert_sorted_batch(&[late], false).unwrap();
         let e2 = d.content_end_tick();
         assert!(e2 > e1);
         assert_eq!(e2, fresh(&d));
@@ -492,14 +476,12 @@ mod tests {
         assert_eq!(d.content_end_tick(), e2);
     }
 
-    /// `max_end_of_starts_in` equals a walk over every note, across chunk
-    /// edges (20,000 notes: several chunks).
+    /// `max_end_of_starts_in` equals a walk over every note, across chunk edges (20,000 notes: several chunks).
     #[test]
     fn window_note_ends_equal_a_full_walk() {
         use crate::model::note_store::NoteStore;
-        let recs: Vec<_> = (0..20_000u64)
-            .map(|k| crate::model::clip::test_support::note(k * 7, 1 + (k * 31) % 900, 60, 0))
-            .collect();
+        let recs: Vec<_> =
+            (0..20_000u64).map(|k| crate::model::clip::test_support::note(k * 7, 1 + (k * 31) % 900, 60, 0)).collect();
         let s = NoteStore::from_sorted_records(&recs, false).unwrap();
         for (lo, hi) in [
             (0, 1),
@@ -520,27 +502,17 @@ mod tests {
         }
     }
 
-    /// The song length follows the placements: what plays (the flattened
-    /// twin's end) and every clip's window.
+    /// The song length follows the placements: what plays (the flattened twin's end) and every clip's window.
     #[test]
     fn the_song_ends_where_the_clips_end() {
         let d = clipped();
         let f = flatten(&d);
         let rects = clip_rects(&d, 0..d.track_count(), 0, u64::MAX);
-        let windows = rects
-            .iter()
-            .filter(|r| !r.muted)
-            .map(|r| r.end)
-            .max()
-            .unwrap();
+        let windows = rects.iter().filter(|r| !r.muted).map(|r| r.end).max().unwrap();
         assert_eq!(d.content_end_tick(), f.content_end_tick().max(windows));
         assert_eq!(base().content_end_tick(), {
             let b = base();
-            b.tracks()
-                .iter()
-                .map(|t| t.content_end_tick())
-                .max()
-                .unwrap()
+            b.tracks().iter().map(|t| t.content_end_tick()).max().unwrap()
         });
     }
 }

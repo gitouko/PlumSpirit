@@ -1,16 +1,12 @@
-//! The analytics chart panel (v1.0-Launch L-E03 … L-E08): the MIDI
-//! Inspector's NPS / Polyphony / Tempo charts (B1-0108 / B1-0109 / B2-F30),
-//! made a component so Selection Analytics shows the same exact charts over
-//! the selected notes only — plus a cumulative note counter.
+//! The analytics chart panel (v1.0-Launch L-E03 … L-E08): the MIDI Inspector's NPS / Polyphony / Tempo charts (B1-0108
+//! / B1-0109 / B2-F30), made a component so Selection Analytics shows the same exact charts over the selected notes
+//! only — plus a cumulative note counter.
 //!
-//! Every NPS / Polyphony column is the exact maximum over its own span at any
-//! zoom (`inspector::Chart::sync_in` on the scope's own peak profile); the
-//! headline maxima and the Peak buttons come from the profile's exact peaks,
-//! never from the drawing grid. One visible window for all charts
-//! (Ctrl+wheel or X −/+ zoom at the pointer, wheel / Shift+wheel or a right /
-//! middle drag pans, the scrollbar, Fit, Peak jumps), each chart its own
-//! vertical zoom (Alt+wheel or Y −/+, Fit Y); a double-click fits both. The
-//! Tempo chart draws the Conductor's tempo as it plays (steps and linear BPM
+//! Every NPS / Polyphony column is the exact maximum over its own span at any zoom (`inspector::Chart::sync_in` on the
+//! scope's own peak profile); the headline maxima and the Peak buttons come from the profile's exact peaks, never from
+//! the drawing grid. One visible window for all charts (Ctrl+wheel or X −/+ zoom at the pointer, wheel / Shift+wheel or
+//! a right / middle drag pans, the scrollbar, Fit, Peak jumps), each chart its own vertical zoom (Alt+wheel or Y −/+,
+//! Fit Y); a double-click fits both. The Tempo chart draws the Conductor's tempo as it plays (steps and linear BPM
 //! ramps, its points marked).
 
 use crate::inspector::{self, Axis, Chart, ChartView, Window, YView};
@@ -22,9 +18,8 @@ use std::sync::Arc;
 /// Height of each chart in points.
 pub const CHART_HEIGHT: f32 = 72.0;
 
-/// B2-F30: reuse the editor's page-follow policy on the chart's own axis.
-/// Page turns keep exact indexed column queries off the per-playback-frame
-/// path. A view that already shows everything contains every position.
+/// B2-F30: reuse the editor's page-follow policy on the chart's own axis. Page turns keep exact indexed column queries
+/// off the per-playback-frame path. A view that already shows everything contains every position.
 pub fn followed_window(w: Window, timing: &Timing, end: u64, tick: u64, anchor: u8) -> Window {
     use crate::piano_roll::viewport::{FollowStyle, follow_origin};
     use plumspirit_engine::view::TimeAxis;
@@ -37,25 +32,12 @@ pub fn followed_window(w: Window, timing: &Timing, end: u64, tick: u64, anchor: 
     };
     // Width is normalized to 1; these units can be nanoseconds, so the
     // editor's pixels-per-tick zoom limits do not apply here.
-    let time = TimeAxis {
-        origin_tick: (w.lo * extent as f64) as u64,
-        pixels_per_tick: 1.0 / (w.span() * extent as f64),
-    };
-    match follow_origin(
-        &time,
-        1.0,
-        position,
-        extent,
-        FollowStyle::Page,
-        f64::from(anchor.min(100)) / 100.0,
-    ) {
+    let time =
+        TimeAxis { origin_tick: (w.lo * extent as f64) as u64, pixels_per_tick: 1.0 / (w.span() * extent as f64) };
+    match follow_origin(&time, 1.0, position, extent, FollowStyle::Page, f64::from(anchor.min(100)) / 100.0) {
         Some(origin) => {
             let lo = (origin as f64 / extent as f64).clamp(0.0, 1.0 - w.span());
-            Window {
-                lo,
-                hi: lo + w.span(),
-                ..w
-            }
+            Window { lo, hi: lo + w.span(), ..w }
         }
         None => w,
     }
@@ -82,46 +64,27 @@ pub struct ChartInput {
 /// module documentation) and returns the rectangle and what to do.
 pub fn chart_canvas(ui: &mut egui::Ui, hint: &str) -> (egui::Rect, ChartInput) {
     let width = ui.available_width().max(80.0);
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(width, CHART_HEIGHT),
-        egui::Sense::click_and_drag(),
-    );
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, CHART_HEIGHT), egui::Sense::click_and_drag());
     let resp = resp.on_hover_text(hint);
     let mut out = ChartInput::default();
     let at = |p: egui::Pos2| {
-        (
-            f64::from((p.x - rect.left()) / rect.width()),
-            f64::from((rect.bottom() - p.y) / rect.height()),
-        )
+        (f64::from((p.x - rect.left()) / rect.width()), f64::from((rect.bottom() - p.y) / rect.height()))
     };
     if resp.double_clicked() {
         out.fit = true;
     } else if resp.dragged_by(egui::PointerButton::Primary) || resp.clicked() {
-        out.seek = resp
-            .interact_pointer_pos()
-            .map(|p| (p.x - rect.left()) / rect.width());
+        out.seek = resp.interact_pointer_pos().map(|p| (p.x - rect.left()) / rect.width());
     }
-    if resp.dragged_by(egui::PointerButton::Secondary)
-        || resp.dragged_by(egui::PointerButton::Middle)
-    {
+    if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) {
         let d = resp.drag_delta();
-        out.pan = (
-            -f64::from(d.x / rect.width()),
-            f64::from(d.y / rect.height()),
-        );
+        out.pan = (-f64::from(d.x / rect.width()), f64::from(d.y / rect.height()));
     }
     if let Some(p) = resp.hover_pos() {
         let (fx, fy) = at(p);
         out.hover = Some(fx.clamp(0.0, 1.0));
         let events = ui.input(|i| i.events.clone());
         for e in &events {
-            let egui::Event::MouseWheel {
-                unit,
-                delta,
-                modifiers: m,
-                ..
-            } = e
-            else {
+            let egui::Event::MouseWheel { unit, delta, modifiers: m, .. } = e else {
                 continue;
             };
             let scale = match unit {
@@ -155,53 +118,25 @@ pub fn chart_canvas(ui: &mut egui::Ui, hint: &str) -> (egui::Rect, ChartInput) {
 
 /// A thin scrollbar: `[lo, hi]` of `[0, 1]` shown; returns the new `lo`
 /// when the thumb is dragged or the track clicked (a page).
-pub fn scrollbar(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    lo: f64,
-    hi: f64,
-    vertical: bool,
-    id: &str,
-) -> Option<f64> {
+pub fn scrollbar(ui: &mut egui::Ui, rect: egui::Rect, lo: f64, hi: f64, vertical: bool, id: &str) -> Option<f64> {
     let resp = ui.interact(rect, ui.id().with(id), egui::Sense::click_and_drag());
     let p = ui.painter_at(rect);
     let v = ui.visuals();
     p.rect_filled(rect, 0.0, v.extreme_bg_color);
     let span = (hi - lo).clamp(0.0, 1.0);
     let (a, b) = if vertical {
-        (
-            rect.bottom() - (hi as f32) * rect.height(),
-            rect.bottom() - (lo as f32) * rect.height(),
-        )
+        (rect.bottom() - (hi as f32) * rect.height(), rect.bottom() - (lo as f32) * rect.height())
     } else {
-        (
-            rect.left() + (lo as f32) * rect.width(),
-            rect.left() + (hi as f32) * rect.width(),
-        )
+        (rect.left() + (lo as f32) * rect.width(), rect.left() + (hi as f32) * rect.width())
     };
     let thumb = if vertical {
-        egui::Rect::from_min_max(
-            egui::pos2(rect.left(), a),
-            egui::pos2(rect.right(), b.max(a + 6.0)),
-        )
+        egui::Rect::from_min_max(egui::pos2(rect.left(), a), egui::pos2(rect.right(), b.max(a + 6.0)))
     } else {
-        egui::Rect::from_min_max(
-            egui::pos2(a, rect.top()),
-            egui::pos2(b.max(a + 6.0), rect.bottom()),
-        )
+        egui::Rect::from_min_max(egui::pos2(a, rect.top()), egui::pos2(b.max(a + 6.0), rect.bottom()))
     };
-    let fill = if resp.hovered() || resp.dragged() {
-        v.widgets.hovered.bg_fill
-    } else {
-        v.widgets.inactive.bg_fill
-    };
+    let fill = if resp.hovered() || resp.dragged() { v.widgets.hovered.bg_fill } else { v.widgets.inactive.bg_fill };
     p.rect_filled(thumb, 0.0, fill);
-    let len = if vertical {
-        rect.height()
-    } else {
-        rect.width()
-    }
-    .max(1.0);
+    let len = if vertical { rect.height() } else { rect.width() }.max(1.0);
     if resp.dragged() {
         let d = resp.drag_delta();
         let delta = if vertical { -d.y } else { d.x } / len;
@@ -210,11 +145,7 @@ pub fn scrollbar(
     if resp.clicked()
         && let Some(pos) = resp.interact_pointer_pos()
     {
-        let f = if vertical {
-            (rect.bottom() - pos.y) / len
-        } else {
-            (pos.x - rect.left()) / len
-        };
+        let f = if vertical { (rect.bottom() - pos.y) / len } else { (pos.x - rect.left()) / len };
         let f = f64::from(f);
         let page = if f < lo {
             lo - span
@@ -238,24 +169,16 @@ pub fn bpm_label(bpm: f64) -> String {
     let s = format!("{bpm:.decimals$}");
     let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
     let frac = frac.trim_end_matches('0');
-    let int = int
-        .parse::<u64>()
-        .map_or_else(|_| int.to_string(), group_digits);
-    if frac.is_empty() {
-        int
-    } else {
-        format!("{int}.{frac}")
-    }
+    let int = int.parse::<u64>().map_or_else(|_| int.to_string(), group_digits);
+    if frac.is_empty() { int } else { format!("{int}.{frac}") }
 }
 
-/// The value range a chart shows: `[lo, hi]` of the full range through its
-/// vertical view.
+/// The value range a chart shows: `[lo, hi]` of the full range through its vertical view.
 fn shown(y: YView, lo: f64, hi: f64) -> (f64, f64) {
     y.range(lo, hi.max(lo + f64::MIN_POSITIVE))
 }
 
-/// The note counter chart (L-E06): one value per chart column — the notes
-/// started by the end of that column, exact.
+/// The note counter chart (L-E06): one value per chart column — the notes started by the end of that column, exact.
 pub struct Counter {
     pub title: String,
     pub hint: &'static str,
@@ -267,12 +190,10 @@ pub struct ChartsData<'a> {
     /// Prefix of the panel's widget ids (two panels can be open at once).
     pub id: &'static str,
     pub timing: &'a Timing,
-    /// The chart domain is `[0, end]` (the song, or up to the selection's
-    /// last end); windows are fractions of it.
+    /// The chart domain is `[0, end]` (the song, or up to the selection's last end); windows are fractions of it.
     pub end: u64,
     pub chart: &'a Chart,
-    /// The analysis the chart should describe (older columns stay drawn,
-    /// marked "…", until its columns are ready).
+    /// The analysis the chart should describe (older columns stay drawn, marked "…", until its columns are ready).
     pub index: &'a Arc<AnalysisIndex>,
     /// The exact maxima of the whole scope (`None`: still computed).
     pub maxima: (Option<u64>, Option<u64>),
@@ -311,15 +232,11 @@ pub struct ChartsOut {
     pub busy: bool,
 }
 
-/// The toolbar, the NPS / Polyphony / (counter) / Tempo charts and the
-/// scrollbar. `view` is the visible window and vertical zooms; manual
-/// navigation sets `follow_suspended`; `rects` receives where the charts
-/// were painted (tests click them).
+/// The toolbar, the NPS / Polyphony / (counter) / Tempo charts and the scrollbar. `view` is the visible window and
+/// vertical zooms; manual navigation sets `follow_suspended`; `rects` receives where the charts were painted (tests
+/// click them).
 pub fn charts_ui(
-    ui: &mut egui::Ui,
-    view_state: &mut ChartView,
-    follow_suspended: &mut bool,
-    rects_out: &mut Vec<egui::Rect>,
+    ui: &mut egui::Ui, view_state: &mut ChartView, follow_suspended: &mut bool, rects_out: &mut Vec<egui::Rect>,
     d: &ChartsData<'_>,
 ) -> ChartsOut {
     let mut out = ChartsOut::default();
@@ -331,20 +248,12 @@ pub fn charts_ui(
     // ------------------------------------------------------- toolbar
     if let Some(mut follow) = d.follow {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .checkbox(&mut follow, "Follow Playhead")
-                .on_hover_text(d.follow_hint)
-                .changed()
-            {
+            if ui.checkbox(&mut follow, "Follow Playhead").on_hover_text(d.follow_hint).changed() {
                 out.follow = Some(follow);
             }
             if follow && *follow_suspended {
                 ui.label(egui::RichText::new("Following paused").weak());
-                if ui
-                    .button("Resume")
-                    .on_hover_text("Bring the playhead into view and resume following.")
-                    .clicked()
-                {
+                if ui.button("Resume").on_hover_text("Bring the playhead into view and resume following.").clicked() {
                     out.resume = true;
                 }
             }
@@ -353,38 +262,22 @@ pub fn charts_ui(
     ui.horizontal_wrapped(|ui| {
         ui.label("Axis");
         let mut axis = w.axis;
-        ui.selectable_value(&mut axis, Axis::Time, "Time")
-            .on_hover_text("Seconds through the tempo map.");
-        ui.selectable_value(&mut axis, Axis::Musical, "Bars")
-            .on_hover_text("Musical time: ticks, bars evenly spaced.");
+        ui.selectable_value(&mut axis, Axis::Time, "Time").on_hover_text("Seconds through the tempo map.");
+        ui.selectable_value(&mut axis, Axis::Musical, "Bars").on_hover_text("Musical time: ticks, bars evenly spaced.");
         if axis != w.axis {
             // Keep the same part in view.
-            let (t0, t1) = (
-                inspector::tick_of(timing, w.axis, end, w.lo),
-                inspector::tick_of(timing, w.axis, end, w.hi),
-            );
+            let (t0, t1) =
+                (inspector::tick_of(timing, w.axis, end, w.lo), inspector::tick_of(timing, w.axis, end, w.hi));
             let lo = inspector::fraction_of(timing, axis, end, t0);
             let hi = inspector::fraction_of(timing, axis, end, t1);
-            view.window = Window {
-                axis,
-                lo,
-                hi: hi.max(lo + inspector::MIN_SPAN),
-            };
+            view.window = Window { axis, lo, hi: hi.max(lo + inspector::MIN_SPAN) };
         }
         ui.separator();
         ui.label("X");
-        if ui
-            .small_button("\u{2212}")
-            .on_hover_text("Zoom out (Ctrl+wheel over a chart)")
-            .clicked()
-        {
+        if ui.small_button("\u{2212}").on_hover_text("Zoom out (Ctrl+wheel over a chart)").clicked() {
             view.window = view.window.zoomed(0.5, 0.5);
         }
-        if ui
-            .small_button("+")
-            .on_hover_text("Zoom in (Ctrl+wheel over a chart)")
-            .clicked()
-        {
+        if ui.small_button("+").on_hover_text("Zoom in (Ctrl+wheel over a chart)").clicked() {
             view.window = view.window.zoomed(2.0, 0.5);
         }
         if ui.small_button("Fit").on_hover_text(d.fit_hint).clicked() {
@@ -394,9 +287,7 @@ pub fn charts_ui(
         ui.label(format!("{:.0} %", 100.0 * fit.span() / view.window.span()))
             .on_hover_text("Horizontal zoom: 100 % is what Fit shows.");
         ui.separator();
-        for (k, (label, tick)) in [("NPS Peak", d.peak_ticks.0), ("Poly Peak", d.peak_ticks.1)]
-            .into_iter()
-            .enumerate()
+        for (k, (label, tick)) in [("NPS Peak", d.peak_ticks.0), ("Poly Peak", d.peak_ticks.1)].into_iter().enumerate()
         {
             let resp = ui.add_enabled(tick.is_some(), egui::Button::new(label).small());
             let resp = resp.on_hover_text(if k == 0 {
@@ -408,11 +299,8 @@ pub fn charts_ui(
                 && let Some(t) = tick
             {
                 let f = inspector::fraction_of(timing, view.window.axis, end, t);
-                let span = if view.window.span() >= fit.span() * 0.999 {
-                    fit.span() / 64.0
-                } else {
-                    view.window.span()
-                };
+                let span =
+                    if view.window.span() >= fit.span() * 0.999 { fit.span() / 64.0 } else { view.window.span() };
                 view.window = view.window.around(f, span.max(inspector::MIN_SPAN));
                 if let Some(c) = view.y.get_mut(k) {
                     *c = YView::default();
@@ -429,15 +317,8 @@ pub fn charts_ui(
             None => clock,
         }
     };
-    let (t_lo, t_hi) = (
-        inspector::tick_of(timing, w.axis, end, w.lo),
-        inspector::tick_of(timing, w.axis, end, w.hi),
-    );
-    ui.label(
-        egui::RichText::new(format!("{}  –  {}", place(t_lo), place(t_hi)))
-            .small()
-            .weak(),
-    );
+    let (t_lo, t_hi) = (inspector::tick_of(timing, w.axis, end, w.lo), inspector::tick_of(timing, w.axis, end, w.hi));
+    ui.label(egui::RichText::new(format!("{}  –  {}", place(t_lo), place(t_hi))).small().weak());
     let x_of = |tick: u64, rect: egui::Rect| -> f32 {
         let f = inspector::fraction_of(timing, w.axis, end, tick);
         rect.left() + ((f - w.lo) / w.span()) as f32 * rect.width()
@@ -454,11 +335,7 @@ pub fn charts_ui(
     let mut seek = None;
     let mut rects = Vec::with_capacity(4);
     let mut hover_text = None;
-    let seek_hint = if d.seek {
-        "Click or drag: move the playhead there. "
-    } else {
-        ""
-    };
+    let seek_hint = if d.seek { "Click or drag: move the playhead there. " } else { "" };
     let hover_line = |tick: u64, col_line: String| -> String {
         match d.exact_at {
             Some(f) => format!("{}\n{}\n{col_line}", place(tick), f(tick)),
@@ -478,8 +355,7 @@ pub fn charts_ui(
             (3, Some(cn)) => cn.values.get(i).copied().unwrap_or(0),
             _ => c.1,
         };
-        // The exact maximum (minimum for the counter) in view: the columns
-        // of this window.
+        // The exact maximum (minimum for the counter) in view: the columns of this window.
         let visible = || {
             cols.iter()
                 .enumerate()
@@ -488,25 +364,19 @@ pub fn charts_ui(
                 .map(|((i, c), _)| value(i, c))
         };
         let in_view = visible().max().unwrap_or(0);
-        let floor = if counter.is_some() {
-            visible().min().unwrap_or(0).saturating_sub(1)
-        } else {
-            0
-        };
+        let floor = if counter.is_some() { visible().min().unwrap_or(0).saturating_sub(1) } else { 0 };
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             match (counter, scope_max) {
                 (Some(c), _) => {
-                    ui.label(egui::RichText::new(title).strong())
-                        .on_hover_text(c.hint);
+                    ui.label(egui::RichText::new(title).strong()).on_hover_text(c.hint);
                 }
                 (None, m) => {
                     let head = match m {
                         Some(m) => format!("{title} — max {}", group_digits(m)),
                         None => format!("{title} — max …"),
                     };
-                    ui.label(egui::RichText::new(head).strong())
-                        .on_hover_text(d.max_hint);
+                    ui.label(egui::RichText::new(head).strong()).on_hover_text(d.max_hint);
                 }
             }
             let view_txt = match (current, counter) {
@@ -518,32 +388,19 @@ pub fn charts_ui(
                 ),
                 (true, None) => format!("in view {}", group_digits(in_view)),
             };
-            ui.label(egui::RichText::new(view_txt).small().color(weak))
-                .on_hover_text(if counter.is_some() {
-                    "The counts at the visible columns' ends."
-                } else {
-                    "The exact maximum of the visible part (each bar is the exact maximum of its own span)."
-                });
+            ui.label(egui::RichText::new(view_txt).small().color(weak)).on_hover_text(if counter.is_some() {
+                "The counts at the visible columns' ends."
+            } else {
+                "The exact maximum of the visible part (each bar is the exact maximum of its own span)."
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Fit Y")
-                    .on_hover_text("The highest visible bar fills the height.")
-                    .clicked()
-                {
+                if ui.small_button("Fit Y").on_hover_text("The highest visible bar fills the height.").clicked() {
                     view.y[k] = YView::default();
                 }
-                if ui
-                    .small_button("Y+")
-                    .on_hover_text("Zoom in vertically (Alt+wheel over the chart).")
-                    .clicked()
-                {
+                if ui.small_button("Y+").on_hover_text("Zoom in vertically (Alt+wheel over the chart).").clicked() {
                     view.y[k] = view.y[k].zoomed(2.0, 0.0);
                 }
-                if ui
-                    .small_button("Y\u{2212}")
-                    .on_hover_text("Zoom out vertically.")
-                    .clicked()
-                {
+                if ui.small_button("Y\u{2212}").on_hover_text("Zoom out vertically.").clicked() {
                     view.y[k] = view.y[k].zoomed(0.5, 0.0);
                 }
             });
@@ -594,10 +451,7 @@ pub fn charts_ui(
             painter.vline(px, rect.y_range(), egui::Stroke::new(1.0, text));
         }
         if view.y[k].zoom > 1.0 {
-            let bar = egui::Rect::from_min_max(
-                egui::pos2(rect.right() - 6.0, rect.top()),
-                rect.right_bottom(),
-            );
+            let bar = egui::Rect::from_min_max(egui::pos2(rect.right() - 6.0, rect.top()), rect.right_bottom());
             let span = 1.0 / view.y[k].zoom;
             let lo = view.y[k].pos * (1.0 - span);
             if let Some(nlo) = scrollbar(ui, bar, lo, lo + span, true, &format!("{id}-y{k}")) {
@@ -606,9 +460,7 @@ pub fn charts_ui(
         }
         if let Some(f) = input.hover {
             let tick = inspector::tick_of(timing, w.axis, end, w.lo + f * w.span());
-            let col = bounds
-                .windows(2)
-                .position(|b| tick >= b[0] && tick < b[1].max(b[0] + 1));
+            let col = bounds.windows(2).position(|b| tick >= b[0] && tick < b[1].max(b[0] + 1));
             let val = col.and_then(|i| cols.get(i).map(|c| value(i, c)));
             let col_line = if counter.is_some() {
                 format!(
@@ -688,29 +540,22 @@ pub fn charts_ui(
     painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
     if lo_bpm.is_finite() {
         let tr = |b: f64| if view.tempo_log { b.max(1e-9).ln() } else { b };
-        let pad =
-            ((tr(hi_bpm) - tr(lo_bpm)).abs() * 0.08).max(if view.tempo_log { 0.05 } else { 1.0 });
+        let pad = ((tr(hi_bpm) - tr(lo_bpm)).abs() * 0.08).max(if view.tempo_log { 0.05 } else { 1.0 });
         let (y0, y1) = shown(view.y[2], tr(lo_bpm) - pad, tr(hi_bpm) + pad);
-        let y_of = |b: f64| {
-            rect.bottom() - (((tr(b) - y0) / (y1 - y0)) as f32).clamp(-0.05, 1.05) * rect.height()
-        };
+        let y_of = |b: f64| rect.bottom() - (((tr(b) - y0) / (y1 - y0)) as f32).clamp(-0.05, 1.05) * rect.height();
         let n = (rect.width().round() as usize).max(2);
         let pts: Vec<egui::Pos2> = (0..=n)
             .filter_map(|i| {
                 let f = w.lo + w.span() * i as f64 / n as f64;
                 let tick = inspector::tick_of(timing, w.axis, end, f);
-                bpm_at(tick)
-                    .map(|b| egui::pos2(rect.left() + rect.width() * i as f32 / n as f32, y_of(b)))
+                bpm_at(tick).map(|b| egui::pos2(rect.left() + rect.width() * i as f32 / n as f32, y_of(b)))
             })
             .collect();
         painter.add(egui::Shape::line(pts, egui::Stroke::new(1.5, fill)));
         for &t in points.iter().filter(|&&t| t >= t_lo && t <= t_hi) {
             let x = x_of(t, rect);
             painter.line_segment(
-                [
-                    egui::pos2(x, rect.bottom() - 5.0),
-                    egui::pos2(x, rect.bottom()),
-                ],
+                [egui::pos2(x, rect.bottom() - 5.0), egui::pos2(x, rect.bottom())],
                 egui::Stroke::new(1.0, text),
             );
         }
@@ -738,15 +583,8 @@ pub fn charts_ui(
         );
         if let Some(f) = input.hover {
             let tick = inspector::tick_of(timing, w.axis, end, w.lo + f * w.span());
-            hover_text = Some(hover_line(
-                tick,
-                format!("Tempo: {} BPM", bpm_label(bpm_at(tick).unwrap_or(0.0))),
-            ));
-            painter.vline(
-                x_of(tick, rect),
-                rect.y_range(),
-                egui::Stroke::new(1.0, weak),
-            );
+            hover_text = Some(hover_line(tick, format!("Tempo: {} BPM", bpm_label(bpm_at(tick).unwrap_or(0.0)))));
+            painter.vline(x_of(tick, rect), rect.y_range(), egui::Stroke::new(1.0, weak));
         }
     }
     let px = x_of(playhead, rect);
@@ -754,10 +592,7 @@ pub fn charts_ui(
         painter.vline(px, rect.y_range(), egui::Stroke::new(1.0, text));
     }
     if view.y[2].zoom > 1.0 {
-        let bar = egui::Rect::from_min_max(
-            egui::pos2(rect.right() - 6.0, rect.top()),
-            rect.right_bottom(),
-        );
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.right() - 6.0, rect.top()), rect.right_bottom());
         let span = 1.0 / view.y[2].zoom;
         let lo = view.y[2].pos * (1.0 - span);
         if let Some(nlo) = scrollbar(ui, bar, lo, lo + span, true, &format!("{id}-y2")) {
@@ -769,24 +604,10 @@ pub fn charts_ui(
         seek = seek.or(input.seek);
     }
     // ----------------------------------------------- the scrollbar
-    let (bar, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(80.0), 9.0),
-        egui::Sense::hover(),
-    );
-    if let Some(lo) = scrollbar(
-        ui,
-        bar,
-        view.window.lo,
-        view.window.hi,
-        false,
-        &format!("{id}-x"),
-    ) {
+    let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(80.0), 9.0), egui::Sense::hover());
+    if let Some(lo) = scrollbar(ui, bar, view.window.lo, view.window.hi, false, &format!("{id}-x")) {
         let span = view.window.span();
-        view.window = Window {
-            lo,
-            hi: lo + span,
-            ..view.window
-        };
+        view.window = Window { lo, hi: lo + span, ..view.window };
     }
     if let Some(t) = hover_text {
         egui::Tooltip::always_open(
@@ -812,14 +633,7 @@ pub fn charts_ui(
         } else {
             None
         }
-        .unwrap_or_else(|| {
-            inspector::tick_of(
-                timing,
-                w.axis,
-                end,
-                w.lo + f64::from(f.clamp(0.0, 1.0)) * w.span(),
-            )
-        });
+        .unwrap_or_else(|| inspector::tick_of(timing, w.axis, end, w.lo + f64::from(f.clamp(0.0, 1.0)) * w.span()));
         out.seek = Some(tick);
     }
     out.busy = !current;
@@ -831,27 +645,16 @@ pub fn fit_on(timing: &Timing, end: u64, fit: Window, axis: Axis) -> Window {
     if fit.axis == axis {
         return Window { axis, ..fit };
     }
-    let (t0, t1) = (
-        inspector::tick_of(timing, fit.axis, end, fit.lo),
-        inspector::tick_of(timing, fit.axis, end, fit.hi),
-    );
+    let (t0, t1) =
+        (inspector::tick_of(timing, fit.axis, end, fit.lo), inspector::tick_of(timing, fit.axis, end, fit.hi));
     let lo = inspector::fraction_of(timing, axis, end, t0);
     let hi = inspector::fraction_of(timing, axis, end, t1);
-    Window {
-        axis,
-        lo,
-        hi: hi.max(lo + inspector::MIN_SPAN),
-    }
+    Window { axis, lo, hi: hi.max(lo + inspector::MIN_SPAN) }
 }
 
 /// What a chart's pointer asked for, applied to the view.
 fn apply_chart_input(
-    view: &mut ChartView,
-    k: usize,
-    input: &ChartInput,
-    follow_suspended: &mut bool,
-    timing: &Timing,
-    end: u64,
+    view: &mut ChartView, k: usize, input: &ChartInput, follow_suspended: &mut bool, timing: &Timing, end: u64,
     fit: Window,
 ) {
     if input.fit || input.zoom_x.is_some() || input.zoom_y.is_some() || input.pan != (0.0, 0.0) {

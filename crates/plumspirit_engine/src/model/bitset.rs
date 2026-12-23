@@ -1,8 +1,7 @@
 //! Minimal growable bitset used for per-chunk note selection.
 //!
-//! Selection is stored as one bit per note, parallel to the note arrays of a chunk,
-//! so selecting a million notes costs ~122 KiB instead of a million hash entries, and
-//! "select all" touches 64 notes per machine word.
+//! Selection is stored as one bit per note, parallel to the note arrays of a chunk, so selecting a million notes costs
+//! ~122 KiB instead of a million hash entries, and "select all" touches 64 notes per machine word.
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BitSet {
@@ -21,18 +20,12 @@ impl BitSet {
     }
 
     pub fn with_capacity(bits: usize) -> Self {
-        BitSet {
-            words: Vec::with_capacity(words_for(bits)),
-            len: 0,
-        }
+        BitSet { words: Vec::with_capacity(words_for(bits)), len: 0 }
     }
 
     /// `len` bits, all set to `value`.
     pub fn filled(len: usize, value: bool) -> Self {
-        let mut s = BitSet {
-            words: vec![if value { u64::MAX } else { 0 }; words_for(len)],
-            len,
-        };
+        let mut s = BitSet { words: vec![if value { u64::MAX } else { 0 }; words_for(len)], len };
         s.clear_tail();
         s
     }
@@ -96,6 +89,87 @@ impl BitSet {
         self.words.resize(words_for(self.len), 0);
     }
 
+    /// Appends `n` bits of `value`.
+    pub fn push_n(&mut self, value: bool, n: usize) {
+        let from = self.len;
+        self.push_zeros(n);
+        if value {
+            self.set_range(from, self.len);
+        }
+    }
+
+    /// Sets the bits `[a, b)`; returns how many were clear.
+    pub fn set_range(&mut self, a: usize, b: usize) -> usize {
+        debug_assert!(a <= b && b <= self.len);
+        let mut changed = 0;
+        let mut i = a;
+        while i < b {
+            let (w, bit) = (i / 64, i % 64);
+            let n = (64 - bit).min(b - i);
+            let mask = (u64::MAX >> (64 - n)) << bit;
+            changed += (mask & !self.words[w]).count_ones() as usize;
+            self.words[w] |= mask;
+            i += n;
+        }
+        changed
+    }
+
+    /// Appends the bits `[a, b)` of `other`.
+    pub fn extend_range(&mut self, other: &BitSet, a: usize, b: usize) {
+        debug_assert!(a <= b && b <= other.len);
+        let mut i = a;
+        while i < b {
+            // Up to 64 bits of `other` from `i`.
+            let n = (b - i).min(64);
+            let (w, bit) = (i / 64, i % 64);
+            let mut bits = other.words[w] >> bit;
+            if bit > 0 && w + 1 < other.words.len() {
+                bits |= other.words[w + 1] << (64 - bit);
+            }
+            bits &= u64::MAX >> (64 - n);
+            let at = self.len % 64;
+            if at == 0 {
+                self.words.push(bits);
+            } else {
+                *self.words.last_mut().expect("a started word") |= bits << at;
+                if at + n > 64 {
+                    self.words.push(bits >> (64 - at));
+                }
+            }
+            self.len += n;
+            i += n;
+        }
+    }
+
+    /// The runs of bits equal to `value`, as `(first, length)` in order.
+    pub fn runs(&self, value: bool) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let mut at = 0;
+        std::iter::from_fn(move || {
+            let start = self.next(at, value);
+            if start >= self.len {
+                return None;
+            }
+            at = self.next(start, !value);
+            Some((start, at - start))
+        })
+    }
+
+    /// The first bit from `from` on that equals `value` (`len` if none).
+    fn next(&self, from: usize, value: bool) -> usize {
+        let flip = if value { 0 } else { u64::MAX };
+        let mut w = from / 64;
+        let mut mask = u64::MAX << (from % 64);
+        while w < self.words.len() {
+            let bits = (self.words[w] ^ flip) & mask;
+            if bits != 0 {
+                return (w * 64 + bits.trailing_zeros() as usize).min(self.len);
+            }
+            mask = u64::MAX;
+            w += 1;
+        }
+        self.len
+    }
+
     /// Inserts a bit at `index`, shifting later bits up by one position.
     pub fn insert(&mut self, index: usize, value: bool) {
         assert!(index <= self.len, "bitset insert out of range");
@@ -133,6 +207,26 @@ impl BitSet {
         self.words.iter().map(|w| w.count_ones() as usize).sum()
     }
 
+    /// Set bits in `[a, b)`.
+    pub fn count_range(&self, a: usize, b: usize) -> usize {
+        debug_assert!(a <= b && b <= self.len);
+        let mut n = 0;
+        let mut i = a;
+        while i < b {
+            let bit = i % 64;
+            let take = (64 - bit).min(b - i);
+            let mask = (u64::MAX >> (64 - take)) << bit;
+            n += (self.words[i / 64] & mask).count_ones() as usize;
+            i += take;
+        }
+        n
+    }
+
+    /// Whether the aligned group of 64 bits at this word has a set bit.
+    pub(super) fn word_has_bits(&self, word: usize) -> bool {
+        self.words[word] != 0
+    }
+
     /// Splits off bits `[at, len)` into a new bitset.
     pub fn split_off(&mut self, at: usize) -> BitSet {
         assert!(at <= self.len);
@@ -162,9 +256,8 @@ impl BitSet {
         })
     }
 
-    /// A hash of the bits and the length (v0.9 V09-S19: selection analytics
-    /// reuse a chunk's analysis while its selection bits are unchanged).
-    /// O(words).
+    /// A hash of the bits and the length (v0.9 V09-S19: selection analytics reuse a chunk's analysis while its
+    /// selection bits are unchanged). O(words).
     pub fn fingerprint(&self) -> u64 {
         let mut h = 0x9E37_79B9_7F4A_7C15u64 ^ self.len as u64;
         for &w in &self.words {
@@ -197,16 +290,56 @@ mod tests {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            let idx = if model.is_empty() {
-                0
-            } else {
-                (seed as usize) % (model.len() + 1)
-            };
+            let idx = if model.is_empty() { 0 } else { (seed as usize) % (model.len() + 1) };
             let val = (seed >> 40) & 1 == 1;
             model.insert(idx, val);
             bits.insert(idx, val);
             assert_eq!(to_vec(&bits), model);
             assert_eq!(bits.count_ones(), model.iter().filter(|b| **b).count());
+        }
+    }
+
+    #[test]
+    fn ranges_and_runs_match_the_bits() {
+        let mut seed = 0x9abc_def0_1234_5678u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as usize % n
+        };
+        for _ in 0..300 {
+            let mut b = BitSet::new();
+            let mut model = Vec::new();
+            for _ in 0..6 {
+                let (value, n) = (next(2) == 1, next(150));
+                b.push_n(value, n);
+                model.extend(vec![value; n]);
+            }
+            for value in [true, false] {
+                let mut from_runs = vec![!value; model.len()];
+                let mut end = 0;
+                for (s, n) in b.runs(value) {
+                    assert!(n > 0 && (s == 0 || s > end || end == 0));
+                    from_runs[s..s + n].fill(value);
+                    end = s + n;
+                }
+                assert_eq!(from_runs, model);
+            }
+            let (x, y) = (next(model.len() + 1), next(model.len() + 1));
+            let (x, y) = (x.min(y), x.max(y));
+            let mut part = BitSet::new();
+            part.push_n(true, next(70));
+            let mut want = to_vec(&part);
+            part.extend_range(&b, x, y);
+            want.extend(&model[x..y]);
+            assert_eq!(to_vec(&part), want);
+            assert_eq!(part.count_ones(), want.iter().filter(|b| **b).count());
+            let clear = model[x..y].iter().filter(|b| !**b).count();
+            assert_eq!(b.count_range(x, y), y - x - clear);
+            assert_eq!(b.set_range(x, y), clear);
+            model[x..y].fill(true);
+            assert_eq!(to_vec(&b), model);
         }
     }
 

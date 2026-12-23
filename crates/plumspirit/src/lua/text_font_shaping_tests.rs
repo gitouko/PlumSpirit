@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host(quota: usize) -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 16 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(quota));
     h
 }
@@ -92,6 +85,7 @@ fn strict_options_input_caps_output_cap_and_native_quota_fail_without_a_partial_
     clear(&low);
 }
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn selected_layout_authority_is_not_inferred_from_font_bytes_and_expired_handles_stay_expired() {
     let h = host(64 * 1024 * 1024);
     h.lua
@@ -128,19 +122,13 @@ fn cancellation_after_native_shaping_discards_the_run_reclaims_workspace_and_pre
                 .create_function(move |lua, f: AnyUserData| {
                     let f = f.borrow::<Font>()?;
                     let mut calls = 0;
-                    let r = shape_controlled(
-                        lua,
-                        &f,
-                        Value::String(lua.create_string("ffi")?),
-                        None,
-                        || {
-                            calls += 1;
-                            if calls == 6 {
-                                cancel.store(true, std::sync::atomic::Ordering::Release);
-                            }
-                            notes::check_budget(lua)
-                        },
-                    );
+                    let r = shape_controlled(lua, &f, Value::String(lua.create_string("ffi")?), None, || {
+                        calls += 1;
+                        if calls == 6 {
+                            cancel.store(true, std::sync::atomic::Ordering::Release);
+                        }
+                        notes::check_budget(lua)
+                    });
                     assert_eq!(calls, 6);
                     r
                 })
@@ -148,19 +136,11 @@ fn cancellation_after_native_shaping_discards_the_run_reclaims_workspace_and_pre
         )
         .unwrap();
     assert_eq!(
-        h.run(
-            "shape-cancel.lua",
-            "controlled_shape(plum.text.builtin_font())"
-        )
-        .unwrap_err()
-        .category,
+        h.run("shape-cancel.lua", "controlled_shape(plum.text.builtin_font())").unwrap_err().category,
         Category::Canceled
     );
     clear(&h);
-    run(
-        &h,
-        "local f=plum.text.builtin_font();assert(f:shape_run('ffi').count==1);f:close()",
-    );
+    run(&h, "local f=plum.text.builtin_font();assert(f:shape_run('ffi').count==1);f:close()");
     clear(&h);
 }
 
@@ -199,10 +179,8 @@ impl ExternalFixture {
         ));
         std::fs::create_dir(&root).unwrap();
         let defs = egui::FontDefinitions::default();
-        for (name, family) in [
-            ("face.ttf", egui::FontFamily::Proportional),
-            ("mono.ttf", egui::FontFamily::Monospace),
-        ] {
+        for (name, family) in [("face.ttf", egui::FontFamily::Proportional), ("mono.ttf", egui::FontFamily::Monospace)]
+        {
             let f = &defs.font_data[&defs.families[&family][0]];
             std::fs::write(root.join(name), f.font.as_ref()).unwrap();
         }
@@ -219,8 +197,7 @@ impl ExternalFixture {
             config_version: 1,
         })
         .unwrap();
-        h.lua
-            .set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
+        h.lua.set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
         h
     }
 }
@@ -229,8 +206,7 @@ impl Drop for ExternalFixture {
     fn drop(&mut self) {
         if let Ok(p) = self.root.canonicalize()
             && p.parent() == Some(self.parent.as_path())
-            && p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("plum-external-shape-"))
+            && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("plum-external-shape-"))
         {
             let _ = std::fs::remove_dir_all(p);
         }
@@ -284,12 +260,9 @@ fn external_shape_attempt_cap_native_reservation_and_new_job_cleanup_are_authori
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(64 * 1024 * 1024));
     assert_eq!(
-        h.run(
-            "external-quota.lua",
-            "local f=plum.text.load_font(plum.plugin.asset('face.ttf'));f:shape_run('A')"
-        )
-        .unwrap_err()
-        .category,
+        h.run("external-quota.lua", "local f=plum.text.load_font(plum.plugin.asset('face.ttf'));f:shape_run('A')")
+            .unwrap_err()
+            .category,
         Category::Budget
     );
     clear(&h);
@@ -308,19 +281,13 @@ fn external_worker_cancellation_kills_helper_and_vm_output_refusal_keeps_font_us
                 .create_function(move |lua, f: AnyUserData| {
                     let f = f.borrow::<Font>()?;
                     let mut calls = 0;
-                    shape_controlled(
-                        lua,
-                        &f,
-                        Value::String(lua.create_string("office")?),
-                        None,
-                        || {
-                            calls += 1;
-                            if calls == 5 {
-                                cancel.store(true, std::sync::atomic::Ordering::Release);
-                            }
-                            notes::check_budget(lua)
-                        },
-                    )
+                    shape_controlled(lua, &f, Value::String(lua.create_string("office")?), None, || {
+                        calls += 1;
+                        if calls == 5 {
+                            cancel.store(true, std::sync::atomic::Ordering::Release);
+                        }
+                        notes::check_budget(lua)
+                    })
                 })
                 .unwrap(),
         )
@@ -335,32 +302,7 @@ fn external_worker_cancellation_kills_helper_and_vm_output_refusal_keeps_font_us
         Category::Canceled
     );
     clear(&h);
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     run(
         &h,
         r#"

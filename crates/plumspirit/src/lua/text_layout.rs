@@ -20,8 +20,7 @@ pub(super) fn keys(t: &Table, allowed: &[&str]) -> mlua::Result<()> {
     }
     for p in t.clone().pairs::<Value, Value>() {
         let (k, _) = p?;
-        if !matches!(k,Value::String(s)if s.as_bytes().len()<=32 && allowed.contains(&s.to_str()?.as_ref()))
-        {
+        if !matches!(k,Value::String(s)if s.as_bytes().len()<=32 && allowed.contains(&s.to_str()?.as_ref())) {
             return Err(bad("Unknown text layout option."));
         }
     }
@@ -31,37 +30,23 @@ pub(super) fn limit(v: Value, default: usize, max: usize) -> mlua::Result<usize>
     match v {
         Value::Nil => Ok(default),
         Value::Integer(n) if n >= 1 && n <= max as i64 => Ok(n as usize),
-        _ => Err(stop(
-            Category::Budget,
-            "Text layout limits must be bounded positive Lua integers.",
-        )),
+        _ => Err(stop(Category::Budget, "Text layout limits must be bounded positive Lua integers.")),
     }
 }
-pub(super) fn input(
-    v: Value,
-    check: &mut impl FnMut() -> mlua::Result<()>,
-) -> mlua::Result<BorrowedStr> {
+pub(super) fn input(v: Value, check: &mut impl FnMut() -> mlua::Result<()>) -> mlua::Result<BorrowedStr> {
     let Value::String(s) = v else {
         return Err(bad("Text layout expects a UTF-8 string."));
     };
     if s.as_bytes().len() > MAX_BYTES {
-        return Err(stop(
-            Category::Budget,
-            "Text layout exceeds16384UTF-8 bytes.",
-        ));
+        return Err(stop(Category::Budget, "Text layout exceeds16384UTF-8 bytes."));
     }
-    let s = s
-        .to_str()
-        .map_err(|_| bad("Text layout input is invalid UTF-8; bytes were not replaced."))?;
+    let s = s.to_str().map_err(|_| bad("Text layout input is invalid UTF-8; bytes were not replaced."))?;
     for (i, _) in s.chars().enumerate() {
         if i.is_multiple_of(64) {
             check()?;
         }
         if i >= MAX_SCALARS {
-            return Err(stop(
-                Category::Budget,
-                "Text layout exceeds4096Unicode scalars.",
-            ));
+            return Err(stop(Category::Budget, "Text layout exceeds4096Unicode scalars."));
         }
     }
     Ok(s)
@@ -92,24 +77,15 @@ struct Line {
     content_last: usize,
     last: usize,
 }
-fn lines(
-    s: &str,
-    cap: usize,
-    check: &mut impl FnMut() -> mlua::Result<()>,
-) -> mlua::Result<Vec<Line>> {
+fn lines(s: &str, cap: usize, check: &mut impl FnMut() -> mlua::Result<()>) -> mlua::Result<Vec<Line>> {
     let mut lines = Vec::new();
-    lines
-        .try_reserve_exact(cap)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded text lines."))?;
+    lines.try_reserve_exact(cap).map_err(|_| stop(Category::Memory, "Cannot allocate bounded text lines."))?;
     let mut first = 0;
     let mut chars = s.char_indices().peekable();
     let mut count = 0usize;
     let push = |lines: &mut Vec<Line>, line| -> mlua::Result<()> {
         if lines.len() == cap {
-            return Err(stop(
-                Category::Budget,
-                "Text layout exceeds max_lines; no partial analysis returned.",
-            ));
+            return Err(stop(Category::Budget, "Text layout exceeds max_lines; no partial analysis returned."));
         }
         lines.push(line);
         Ok(())
@@ -128,32 +104,15 @@ fn lines(
                 last = i + c.len_utf8();
                 count += 1;
             }
-            push(
-                &mut lines,
-                Line {
-                    first,
-                    content_last: offset,
-                    last,
-                },
-            )?;
+            push(&mut lines, Line { first, content_last: offset, last })?;
             first = last;
         }
     }
-    push(
-        &mut lines,
-        Line {
-            first,
-            content_last: s.len(),
-            last: s.len(),
-        },
-    )?;
+    push(&mut lines, Line { first, content_last: s.len(), last: s.len() })?;
     Ok(lines)
 }
 fn bidi_controlled(
-    lua: &Lua,
-    value: Value,
-    opts: Option<Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, value: Value, opts: Option<Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let (mut base, mut run_cap, mut line_cap) = (None, MAX_RUNS, MAX_LINES);
@@ -179,10 +138,7 @@ fn bidi_controlled(
     let result = lua.create_table()?;
     let line_tables = lua.create_table_with_capacity(lines.len(), 0)?;
     let names = ["first", "last", "line", "level", "direction"];
-    let cols = names
-        .iter()
-        .map(|_| lua.create_table())
-        .collect::<mlua::Result<Vec<_>>>()?;
+    let cols = names.iter().map(|_| lua.create_table()).collect::<mlua::Result<Vec<_>>>()?;
     let mut count = 0usize;
     let mut has_rtl = false;
     for (index, line) in lines.iter().enumerate() {
@@ -195,14 +151,7 @@ fn bidi_controlled(
         info.raw_set("content_last", line.content_last + 1)?;
         info.raw_set("last", line.last + 1)?;
         info.raw_set("level", bidi.paragraph_level.number())?;
-        info.raw_set(
-            "direction",
-            if bidi.paragraph_level.is_rtl() {
-                "rtl"
-            } else {
-                "ltr"
-            },
-        )?;
+        info.raw_set("direction", if bidi.paragraph_level.is_rtl() { "rtl" } else { "ltr" })?;
         info.raw_set("first_run", count + 1)?;
         has_rtl |= bidi.paragraph_level.is_rtl();
         if !content.is_empty() {
@@ -220,9 +169,7 @@ fn bidi_controlled(
                 }
                 let (first, last) = (line.first + range.start, line.first + range.end);
                 if first >= last || !boundary[first] || !boundary[last] {
-                    return Err(bad(
-                        "Native bidi boundary splits a grapheme; use explicit authored run boundaries.",
-                    ));
+                    return Err(bad("Native bidi boundary splits a grapheme; use explicit authored run boundaries."));
                 }
                 let level = levels[range.start];
                 let n = count + 1;
@@ -250,10 +197,7 @@ fn bidi_controlled(
     Ok(result)
 }
 fn breaks_controlled(
-    lua: &Lua,
-    value: Value,
-    opts: Option<Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, value: Value, opts: Option<Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let cap = if let Some(t) = opts {
@@ -277,10 +221,7 @@ fn breaks_controlled(
             continue;
         }
         if count == cap {
-            return Err(stop(
-                Category::Budget,
-                "Line breaks exceed max_breaks; no partial analysis returned.",
-            ));
+            return Err(stop(Category::Budget, "Line breaks exceed max_breaks; no partial analysis returned."));
         }
         count += 1;
         positions.raw_set(count, position + 1)?;

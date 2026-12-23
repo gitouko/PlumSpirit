@@ -1,20 +1,15 @@
-//! v0.9 direct transform gestures (contract §084–§085, tests §258): Ctrl+corner
-//! drag = Skew, Ctrl+Shift+corner drag = free Perspective, on the canonical
-//! geometry engine — every corner, the anchored corners exactly where they
-//! were, the same notes as the Skew / Perspective tools, one undo step, a
-//! conservative viewport window for the lazy preview.
+//! v0.9 direct transform gestures (contract §084–§085, tests §258): Ctrl+corner drag = Skew, Ctrl+Shift+corner drag =
+//! free Perspective, on the canonical geometry engine — every corner, the anchored corners exactly where they were, the
+//! same notes as the Skew / Perspective tools, one undo step, a conservative viewport window for the lazy preview.
 
 use plumspirit_engine::history::History;
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId};
 use plumspirit_engine::transform::geom::{Corner, CornerWarp, GeomBox, WarpKind};
 use plumspirit_engine::transform::param::ADV_KEYS;
 use plumspirit_engine::transform::registry::BuildCtx;
 use plumspirit_engine::transform::run::{build_operation, collect_for};
 use plumspirit_engine::transform::{
-    Boundary, Ctx, Kernel, Limits, ParamSet, ParamValue, Source, TNote, TrackScope, run_kernel,
-    tool,
+    Boundary, Ctx, Kernel, Limits, ParamSet, ParamValue, Source, TNote, TrackScope, run_kernel, tool,
 };
 
 fn rec(start: u64, dur: u64, pitch: u8, vel: u8, ch: u8, sub: u32) -> NoteRecord {
@@ -27,8 +22,7 @@ fn rec(start: u64, dur: u64, pitch: u8, vel: u8, ch: u8, sub: u32) -> NoteRecord
     }
 }
 
-/// 4 beats × pitches 60..=71 (box 3840 ticks × 12 rows), with varied
-/// velocities, MIDI channels and subchannels.
+/// 4 beats × pitches 60..=71 (box 3840 ticks × 12 rows), with varied velocities, MIDI channels and subchannels.
 fn grid() -> Vec<NoteRecord> {
     let mut v = Vec::new();
     for b in 0..4u64 {
@@ -44,38 +38,22 @@ fn doc_with(notes: &[NoteRecord]) -> PlumDocument {
     let mut d = PlumDocument::new_project("v09g".into(), Bpm::DEFAULT, 960);
     let mut v = notes.to_vec();
     v.sort_by_key(|n| n.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&v, true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
     d
 }
 
-const SEL: [TrackScope; 1] = [TrackScope {
-    index: 0,
-    all: false,
-    content: None,
-}];
+const SEL: [TrackScope; 1] = [TrackScope { index: 0, all: false, content: None }];
 
 /// The selection's box as the Piano Roll's handles see it.
 fn sel_box(d: &PlumDocument) -> GeomBox {
     let b = d.track(0).unwrap().notes.selection_bounds().unwrap();
-    GeomBox {
-        t0: b.min_start,
-        t1: b.max_end.max(b.min_start + 1),
-        p0: b.min_pitch,
-        p1: b.max_pitch,
-    }
+    GeomBox { t0: b.min_start, t1: b.max_end.max(b.min_start + 1), p0: b.min_pitch, p1: b.max_pitch }
 }
 
 type Key = (u64, u64, u8, u8, u8, u32);
 
 fn key(v: &[TNote]) -> Vec<Key> {
-    let mut k: Vec<_> = v
-        .iter()
-        .map(|n| (n.start, n.dur, n.pitch, n.vel, n.ch, n.sub))
-        .collect();
+    let mut k: Vec<_> = v.iter().map(|n| (n.start, n.dur, n.pitch, n.vel, n.ch, n.sub)).collect();
     k.sort_unstable();
     k
 }
@@ -83,9 +61,7 @@ fn key(v: &[TNote]) -> Vec<Key> {
 fn run_warp(d: &PlumDocument, w: CornerWarp) -> Vec<TNote> {
     let src = Source::collect(d, &SEL, 10_000_000).unwrap();
     let k = w.kernel(sel_box(d), None, d.project().keys);
-    run_kernel(&k, &src, Boundary::default(), &Limits::default(), None)
-        .unwrap()
-        .notes
+    run_kernel(&k, &src, Boundary::default(), &Limits::preview(Some(1 << 30)), None).unwrap().notes
 }
 
 fn run_tool(d: &PlumDocument, id: &str, set: &[(&str, ParamValue)]) -> Vec<TNote> {
@@ -96,29 +72,16 @@ fn run_tool(d: &PlumDocument, id: &str, set: &[(&str, ParamValue)]) -> Vec<TNote
     }
     let src = collect_for(def, d, &SEL, 10_000_000).unwrap();
     let ctx = Ctx::simple(960);
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = def.kernel(&values, &b).unwrap();
-    run_kernel(
-        k.as_ref(),
-        &src,
-        def.boundary(&values),
-        &Limits::default(),
-        None,
-    )
-    .unwrap()
-    .notes
+    run_kernel(k.as_ref(), &src, def.boundary(&values), &Limits::preview(Some(1 << 30)), None).unwrap().notes
 }
 
 fn f(x: f64) -> ParamValue {
     ParamValue::Float(x)
 }
 
-/// Absolute position of a box corner (ticks, pitch rows; the top edge is
-/// `p1 + 1`).
+/// Absolute position of a box corner (ticks, pitch rows; the top edge is `p1 + 1`).
 fn at(b: &GeomBox, c: Corner) -> (f64, f64) {
     let (u, v) = c.unit();
     b.from_unit(u, v)
@@ -140,12 +103,7 @@ fn ctrl_corner_skew_moves_the_dragged_edge_and_keeps_the_two_opposing_corners() 
     for c in Corner::ALL {
         for kind in SKEWS {
             for (dt, dr) in [(960, 3), (-1920, -6), (7, 1), (100_000, 40)] {
-                let w = CornerWarp {
-                    kind,
-                    corner: c,
-                    dt,
-                    dr,
-                };
+                let w = CornerWarp { kind, corner: c, dt, dr };
                 assert!(w.valid(&b), "{w:?}");
                 let outline = w.corners(&b);
                 let mut anchored = 0;
@@ -165,10 +123,7 @@ fn ctrl_corner_skew_moves_the_dragged_edge_and_keeps_the_two_opposing_corners() 
                         (true, WarpKind::SkewX) => (p.0 + dt as f64, p.1),
                         (true, _) => (p.0, p.1 + dr as f64),
                     };
-                    assert!(
-                        close(got, expect),
-                        "{w:?} corner {k:?}: {got:?} vs {expect:?}"
-                    );
+                    assert!(close(got, expect), "{w:?} corner {k:?}: {got:?} vs {expect:?}");
                     assert!(close(outline[k as usize], got), "outline = the map");
                     if close(got, p) {
                         anchored += 1;
@@ -188,55 +143,24 @@ fn skew_gesture_gives_exactly_the_skew_tool_result_at_every_corner() {
     for c in Corner::ALL {
         for (dt, dr) in [(960, 3), (-1920, -6)] {
             // X skew: Amount = dt / width, the pivot on the anchored edge.
-            let x = CornerWarp {
-                kind: WarpKind::SkewX,
-                corner: c,
-                dt,
-                dr,
-            };
+            let x = CornerWarp { kind: WarpKind::SkewX, corner: c, dt, dr };
             let amount = dt as f64 / 3840.0 * 100.0;
             let tool = if c.is_top() {
                 run_tool(&d, "skew", &[("amount", f(amount)), ("g.pivot_y", f(0.0))])
             } else {
-                run_tool(
-                    &d,
-                    "skew",
-                    &[("amount", f(-amount)), ("g.pivot_y", f(100.0))],
-                )
+                run_tool(&d, "skew", &[("amount", f(-amount)), ("g.pivot_y", f(100.0))])
             };
             let gesture = run_warp(&d, x);
             assert_eq!(gesture.len(), 48, "N notes stay N notes");
             assert_eq!(key(&gesture), key(&tool), "{x:?}");
-            // Y skew: the Y shear advanced function, the pivot on the anchored
-            // edge, no X skew.
-            let y = CornerWarp {
-                kind: WarpKind::SkewY,
-                ..x
-            };
+            // Y skew: the Y shear advanced function, the pivot on the anchored edge, no X skew.
+            let y = CornerWarp { kind: WarpKind::SkewY, ..x };
             let a = dr as f64 / 12.0 * 100.0;
             let on = (ADV_KEYS[1], ParamValue::Bool(true));
             let tool = if c.is_right() {
-                run_tool(
-                    &d,
-                    "skew",
-                    &[
-                        ("amount", f(0.0)),
-                        on,
-                        ("a2.amount", f(a)),
-                        ("g.pivot_x", f(0.0)),
-                    ],
-                )
+                run_tool(&d, "skew", &[("amount", f(0.0)), on, ("a2.amount", f(a)), ("g.pivot_x", f(0.0))])
             } else {
-                run_tool(
-                    &d,
-                    "skew",
-                    &[
-                        ("amount", f(0.0)),
-                        on,
-                        ("a2.amount", f(-a)),
-                        ("g.pivot_x", f(100.0)),
-                    ],
-                )
+                run_tool(&d, "skew", &[("amount", f(0.0)), on, ("a2.amount", f(-a)), ("g.pivot_x", f(100.0))])
             };
             assert_eq!(key(&run_warp(&d, y)), key(&tool), "{y:?}");
         }
@@ -246,80 +170,35 @@ fn skew_gesture_gives_exactly_the_skew_tool_result_at_every_corner() {
 #[test]
 fn skew_moves_notes_in_proportion_and_keeps_every_attribute() {
     let d = doc_with(&grid());
-    // Top right dragged one beat later: the bottom row moves by ½ / 12 of it,
-    // the top row by 11.5 / 12; lengths stay.
-    let out = run_warp(
-        &d,
-        CornerWarp {
-            kind: WarpKind::SkewX,
-            corner: Corner::TopRight,
-            dt: 960,
-            dr: 0,
-        },
-    );
-    let first = |p: u8| {
-        out.iter()
-            .filter(|n| n.pitch == p)
-            .map(|n| n.start)
-            .min()
-            .unwrap()
-    };
+    // Top right dragged one beat later: the bottom row moves by ½ / 12 of it, the top row by 11.5 / 12; lengths stay.
+    let out = run_warp(&d, CornerWarp { kind: WarpKind::SkewX, corner: Corner::TopRight, dt: 960, dr: 0 });
+    let first = |p: u8| out.iter().filter(|n| n.pitch == p).map(|n| n.start).min().unwrap();
     assert_eq!(first(60), 40);
     assert_eq!(first(71), 920);
     assert!(out.iter().all(|n| n.dur == 960));
     // Bottom left dragged one beat earlier: the bottom row moves earlier,
     // the top row stays nearly in place (clamped at tick 0 by the boundary).
-    let out = run_warp(
-        &d,
-        CornerWarp {
-            kind: WarpKind::SkewX,
-            corner: Corner::BottomLeft,
-            dt: -960,
-            dr: 0,
-        },
-    );
-    let last = |p: u8| {
-        out.iter()
-            .filter(|n| n.pitch == p)
-            .map(|n| n.start)
-            .max()
-            .unwrap()
-    };
+    let out = run_warp(&d, CornerWarp { kind: WarpKind::SkewX, corner: Corner::BottomLeft, dt: -960, dr: 0 });
+    let last = |p: u8| out.iter().filter(|n| n.pitch == p).map(|n| n.start).max().unwrap();
     assert_eq!(last(60), 2880 - 920);
     assert_eq!(last(71), 2880 - 40);
     // Right edge three rows up (Y skew, left edge anchored): the first beat
     // (middle at ⅛ of the width) stays on its row, the last (⅞) climbs 3.
-    let out = run_warp(
-        &d,
-        CornerWarp {
-            kind: WarpKind::SkewY,
-            corner: Corner::BottomRight,
-            dt: 0,
-            dr: 3,
-        },
-    );
+    let out = run_warp(&d, CornerWarp { kind: WarpKind::SkewY, corner: Corner::BottomRight, dt: 0, dr: 3 });
     let rows = |t: u64| {
-        let mut v: Vec<u8> = out
-            .iter()
-            .filter(|n| n.start == t)
-            .map(|n| n.pitch)
-            .collect();
+        let mut v: Vec<u8> = out.iter().filter(|n| n.start == t).map(|n| n.pitch).collect();
         v.sort_unstable();
         v
     };
     assert_eq!(rows(0), (60..=71).collect::<Vec<_>>());
     assert_eq!(rows(2880), (63..=74).collect::<Vec<_>>());
-    // Velocity, MIDI channel and subchannel of every note are kept (the
-    // multiset of attributes is unchanged).
+    // Velocity, MIDI channel and subchannel of every note are kept (the multiset of attributes is unchanged).
     let attrs = |v: &[(u8, u8, u32)]| {
         let mut v = v.to_vec();
         v.sort_unstable();
         v
     };
-    let before: Vec<_> = grid()
-        .iter()
-        .map(|r| (r.attrs.velocity(), r.attrs.channel(), r.sub.0))
-        .collect();
+    let before: Vec<_> = grid().iter().map(|r| (r.attrs.velocity(), r.attrs.channel(), r.sub.0)).collect();
     let after: Vec<_> = out.iter().map(|n| (n.vel, n.ch, n.sub)).collect();
     assert_eq!(attrs(&after), attrs(&before));
 }
@@ -327,42 +206,21 @@ fn skew_moves_notes_in_proportion_and_keeps_every_attribute() {
 #[test]
 fn one_gesture_is_one_undo_step() {
     let mut d = doc_with(&grid());
-    let original = key(&run_warp(
-        &d,
-        CornerWarp {
-            kind: WarpKind::Perspective,
-            corner: Corner::TopLeft,
-            dt: 0,
-            dr: 0,
-        },
-    ));
+    let original =
+        key(&run_warp(&d, CornerWarp { kind: WarpKind::Perspective, corner: Corner::TopLeft, dt: 0, dr: 0 }));
     let mut h = History::default();
     let src = Source::collect(&d, &SEL, 10_000_000).unwrap();
-    let w = CornerWarp {
-        kind: WarpKind::SkewX,
-        corner: Corner::TopLeft,
-        dt: 480,
-        dr: 0,
-    };
+    let w = CornerWarp { kind: WarpKind::SkewX, corner: Corner::TopLeft, dt: 480, dr: 0 };
     let k = w.kernel(sel_box(&d), None, d.project().keys);
-    let run = run_kernel(&k, &src, Boundary::default(), &Limits::default(), None).unwrap();
+    let run = run_kernel(&k, &src, Boundary::default(), &Limits::preview(Some(1 << 30)), None).unwrap();
     let op = build_operation(&mut d, &run, "Skew Selection").unwrap();
     h.apply(&mut d, op).unwrap();
     assert_eq!(h.undo_len(), 1);
     assert_eq!(h.undo_label(), Some("Skew Selection"));
     assert_eq!(d.track(0).unwrap().notes.len(), 48);
     h.undo(&mut d).unwrap();
-    let identity = CornerWarp {
-        kind: WarpKind::Perspective,
-        corner: Corner::TopLeft,
-        dt: 0,
-        dr: 0,
-    };
-    assert_eq!(
-        key(&run_warp(&d, identity)),
-        original,
-        "Undo restores every note"
-    );
+    let identity = CornerWarp { kind: WarpKind::Perspective, corner: Corner::TopLeft, dt: 0, dr: 0 };
+    assert_eq!(key(&run_warp(&d, identity)), original, "Undo restores every note");
 }
 
 /// The lazy preview only maps the source notes in `source_window(t0, t1)`:
@@ -379,8 +237,7 @@ fn assert_window_is_conservative(d: &PlumDocument, w: CornerWarp) {
             let t1 = t0 + len;
             let (a, e) = p.source_window(t0, t1);
             for n in &src.notes {
-                let mut out =
-                    plumspirit_engine::transform::Output::new(Boundary::default(), 1 << 16);
+                let mut out = plumspirit_engine::transform::Output::new(Boundary::default(), 1 << 16);
                 p.map(n, &mut out);
                 let reaches = out.notes.iter().any(|q| q.start <= t1 && q.end() >= t0);
                 let inside = n.start <= e && n.end() >= a;
@@ -401,12 +258,7 @@ fn skew_preview_window_is_conservative_and_bounded() {
     for c in Corner::ALL {
         for kind in SKEWS {
             for (dt, dr) in [(960, 3), (-1920, -6)] {
-                let w = CornerWarp {
-                    kind,
-                    corner: c,
-                    dt,
-                    dr,
-                };
+                let w = CornerWarp { kind, corner: c, dt, dr };
                 assert_window_is_conservative(&d, w);
                 // Viewport-bounded: a window far right of the box asks for
                 // nothing beyond the drag distance.
@@ -421,12 +273,7 @@ fn skew_preview_window_is_conservative_and_bounded() {
 // ----------------------------------------------------------- Perspective
 
 fn perspective(corner: Corner, dt: i64, dr: i64) -> CornerWarp {
-    CornerWarp {
-        kind: WarpKind::Perspective,
-        corner,
-        dt,
-        dr,
-    }
+    CornerWarp { kind: WarpKind::Perspective, corner, dt, dr }
 }
 
 #[test]
@@ -435,10 +282,7 @@ fn ctrl_shift_corner_perspective_moves_the_dragged_corner_and_keeps_the_three_ot
     let b = sel_box(&d);
     for c in Corner::ALL {
         // Outward, inward, far outward, a tick and a row.
-        let (sx, sy) = (
-            if c.is_right() { 1 } else { -1 },
-            if c.is_top() { 1 } else { -1 },
-        );
+        let (sx, sy) = (if c.is_right() { 1 } else { -1 }, if c.is_top() { 1 } else { -1 });
         for (dt, dr) in [(384, 3), (-768, -2), (5000 * sx, 30 * sy), (-3, 1), (1, -1)] {
             let w = perspective(c, dt, dr);
             assert!(w.valid(&b), "{w:?}");
@@ -448,15 +292,8 @@ fn ctrl_shift_corner_perspective_moves_the_dragged_corner_and_keeps_the_three_ot
                 let (mu, mv) = w.map_unit(&b, u, v);
                 let got = b.from_unit(mu, mv);
                 let p = at(&b, k);
-                let expect = if k == c {
-                    (p.0 + dt as f64, p.1 + dr as f64)
-                } else {
-                    p
-                };
-                assert!(
-                    close(got, expect),
-                    "{w:?} corner {k:?}: {got:?} vs {expect:?}"
-                );
+                let expect = if k == c { (p.0 + dt as f64, p.1 + dr as f64) } else { p };
+                assert!(close(got, expect), "{w:?} corner {k:?}: {got:?} vs {expect:?}");
                 assert!(close(w.corners(&b)[k as usize], got), "outline = the map");
                 if close(got, p) {
                     anchored += 1;
@@ -470,9 +307,8 @@ fn ctrl_shift_corner_perspective_moves_the_dragged_corner_and_keeps_the_three_ot
                 let (mu, mv) = w.map_unit(&b, 0.5, 0.5);
                 b.from_unit(mu, mv)
             };
-            let cross = |a: (f64, f64), e: (f64, f64), p: (f64, f64)| {
-                (e.0 - a.0) * (p.1 - a.1) - (e.1 - a.1) * (p.0 - a.0)
-            };
+            let cross =
+                |a: (f64, f64), e: (f64, f64), p: (f64, f64)| (e.0 - a.0) * (p.1 - a.1) - (e.1 - a.1) * (p.0 - a.0);
             let scale = b.width() * b.rows();
             assert!(cross(q[0], q[2], (cx, cy)).abs() / scale < 1e-9, "{w:?}");
             assert!(cross(q[1], q[3], (cx, cy)).abs() / scale < 1e-9, "{w:?}");
@@ -495,10 +331,7 @@ fn perspective_gesture_gives_exactly_the_perspective_tool_result_at_every_corner
             let tool = run_tool(
                 &d,
                 "perspective",
-                &[
-                    (ADV_KEYS[0], ParamValue::Bool(true)),
-                    ("a1.corners", ParamValue::List(corners)),
-                ],
+                &[(ADV_KEYS[0], ParamValue::Bool(true)), ("a1.corners", ParamValue::List(corners))],
             );
             let gesture = run_warp(&d, w);
             assert_eq!(gesture.len(), 48, "N notes stay N notes");
@@ -532,16 +365,8 @@ fn perspective_preview_window_is_conservative_and_bounded() {
     for c in Corner::ALL {
         // Outward and inward drags (the Piano Roll never produces a folded
         // quad, see `a_perspective_corner_cannot_fold_the_plane`).
-        let (sx, sy) = (
-            if c.is_right() { 1 } else { -1 },
-            if c.is_top() { 1 } else { -1 },
-        );
-        for (dt, dr) in [
-            (384, 3),
-            (-768, -6),
-            (6000 * sx, 20 * sy),
-            (-1500 * sx, 9 * sy),
-        ] {
+        let (sx, sy) = (if c.is_right() { 1 } else { -1 }, if c.is_top() { 1 } else { -1 });
+        for (dt, dr) in [(384, 3), (-768, -6), (6000 * sx, 20 * sy), (-1500 * sx, 9 * sy)] {
             let w = perspective(c, dt, dr);
             assert!(w.valid(&sel_box(&d)), "{w:?}");
             assert_window_is_conservative(&d, w);
@@ -560,11 +385,9 @@ fn perspective_preview_window_is_conservative_and_bounded() {
 
 // ------------------------------------------------- Scale shrink cleanup
 
-/// Notes for the shrink cleanup (box 0 – 40 ticks × pitches 60 – 63):
-/// A / B overlap on 60 (not identical) and collapse together under ÷10;
-/// D and D′ are an intentional identical pair on 61 that G joins under ÷10;
-/// E (subchannel 1) and F (MIDI channel 2) sit on D's spot but differ;
-/// H / I overlap on 63 and stay apart.
+/// Notes for the shrink cleanup (box 0 – 40 ticks × pitches 60 – 63): A / B overlap on 60 (not identical) and collapse
+/// together under ÷10; D and D′ are an intentional identical pair on 61 that G joins under ÷10; E (subchannel 1) and F
+/// (MIDI channel 2) sit on D's spot but differ; H / I overlap on 63 and stay apart.
 fn shrink_set() -> Vec<NoteRecord> {
     vec![
         rec(0, 10, 60, 100, 0, 0),  // A
@@ -580,18 +403,13 @@ fn shrink_set() -> Vec<NoteRecord> {
 }
 
 fn spots(v: &[TNote]) -> Vec<(u64, u64, u8, u8, u32, u8)> {
-    let mut k: Vec<_> = v
-        .iter()
-        .map(|n| (n.start, n.end(), n.pitch, n.ch, n.sub, n.vel))
-        .collect();
+    let mut k: Vec<_> = v.iter().map(|n| (n.start, n.end(), n.pitch, n.ch, n.sub, n.vel)).collect();
     k.sort_unstable();
     k
 }
 
 fn run_box(
-    d: &PlumDocument,
-    to: GeomBox,
-    fill: Option<plumspirit_engine::transform::geom::Fill>,
+    d: &PlumDocument, to: GeomBox, fill: Option<plumspirit_engine::transform::geom::Fill>,
 ) -> plumspirit_engine::transform::TransformRun {
     let src = Source::collect(d, &SEL, 10_000_000).unwrap();
     let k = plumspirit_engine::transform::geom::BoxScale {
@@ -601,7 +419,7 @@ fn run_box(
         prevent: false,
         cleanup: Default::default(),
     };
-    run_kernel(&k, &src, Boundary::default(), &Limits::default(), None).unwrap()
+    run_kernel(&k, &src, Boundary::default(), &Limits::preview(Some(1 << 30)), None).unwrap()
 }
 
 #[test]
@@ -612,10 +430,7 @@ fn shrinking_scale_handles_remove_only_the_duplicates_the_shrink_creates() {
     // X ÷ 10: B lands on A, G on D / D′.
     let r = run_box(&d, GeomBox { t1: 4, ..b }, None);
     assert_eq!(r.stats.collapsed, 2, "{}", r.summary());
-    assert!(
-        r.summary()
-            .contains("2 duplicate(s) the shrink created removed.")
-    );
+    assert!(r.summary().contains("2 duplicate(s) the shrink created removed."));
     assert_eq!(
         spots(&r.notes),
         vec![
@@ -628,8 +443,7 @@ fn shrinking_scale_handles_remove_only_the_duplicates_the_shrink_creates() {
             (4, 5, 63, 0, 0, 100),
         ]
     );
-    // Without a shrink nothing is removed (a stretch never collapses notes),
-    // and the identical pair stays a pair.
+    // Without a shrink nothing is removed (a stretch never collapses notes), and the identical pair stays a pair.
     let r = run_box(&d, GeomBox { t1: 80, ..b }, None);
     assert_eq!((r.notes.len(), r.stats.collapsed), (9, 0));
     // Y: rows 60 – 63 onto 60 – 61 (two rows each): A / B and D-row notes
@@ -645,14 +459,7 @@ fn shrinking_scale_handles_remove_only_the_duplicates_the_shrink_creates() {
     let b = sel_box(&d);
     let r = run_box(&d, GeomBox { p1: 61, ..b }, None);
     assert_eq!(r.stats.collapsed, 2, "{}", r.summary());
-    assert_eq!(
-        spots(&r.notes),
-        vec![
-            (0, 10, 60, 0, 0, 100),
-            (0, 10, 61, 0, 0, 100),
-            (0, 10, 61, 0, 0, 100)
-        ]
-    );
+    assert_eq!(spots(&r.notes), vec![(0, 10, 60, 0, 0, 100), (0, 10, 61, 0, 0, 100), (0, 10, 61, 0, 0, 100)]);
     // With Duplicate / Fill (Alt) the same rule holds for the copies.
     let fill = Some(plumspirit_engine::transform::geom::Fill::default());
     let r = run_box(&d, GeomBox { p1: 61, ..b }, fill);
@@ -670,16 +477,7 @@ fn scale_x_and_y_shrinks_remove_new_duplicates_keep_intentional_ones_and_undo_ex
             .unwrap()
             .notes
             .iter()
-            .map(|n| {
-                (
-                    n.start_tick,
-                    n.duration_ticks,
-                    n.attrs.pitch(),
-                    n.attrs.channel(),
-                    n.sub.0,
-                    n.attrs.velocity(),
-                )
-            })
+            .map(|n| (n.start_tick, n.duration_ticks, n.attrs.pitch(), n.attrs.channel(), n.sub.0, n.attrs.velocity()))
             .collect();
         v.sort_unstable();
         v
@@ -691,38 +489,16 @@ fn scale_x_and_y_shrinks_remove_new_duplicates_keep_intentional_ones_and_undo_ex
     let f = ExactFactor::parse("0.1").unwrap();
     let p = editor::prepare_scale_x(&d, 0, &f, EditControl::default()).unwrap();
     assert_eq!(p.affected_notes(), 7, "B and G removed");
-    h.apply(
-        &mut d,
-        Operation::Prepared {
-            edit: p,
-            label: "Scale X",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Prepared { edit: p, label: "Scale X" }).unwrap();
     let after = all(&d);
     assert_eq!(after.len(), 7);
     // D and D′ (velocity 100 on 61, subchannel 1, channel 1) are both there.
-    assert_eq!(
-        after
-            .iter()
-            .filter(|n| n.2 == 61 && n.3 == 0 && n.4 == 0)
-            .count(),
-        2
-    );
-    assert!(
-        after.iter().all(|n| n.5 != 90 && n.5 != 70),
-        "B and G are the ones removed"
-    );
+    assert_eq!(after.iter().filter(|n| n.2 == 61 && n.3 == 0 && n.4 == 0).count(), 2);
+    assert!(after.iter().all(|n| n.5 != 90 && n.5 != 70), "B and G are the ones removed");
     h.undo(&mut d).unwrap();
     assert_eq!(all(&d), original, "Undo restores every note");
     // Scale X × 2 (a stretch): N → N.
-    let p = editor::prepare_scale_x(
-        &d,
-        0,
-        &ExactFactor::parse("2").unwrap(),
-        EditControl::default(),
-    )
-    .unwrap();
+    let p = editor::prepare_scale_x(&d, 0, &ExactFactor::parse("2").unwrap(), EditControl::default()).unwrap();
     assert_eq!(p.affected_notes(), 9);
     // Scale Y × 0.5 around the middle of 60 – 64: 60 and 61 both land on 61.
     let stack = [
@@ -738,22 +514,10 @@ fn scale_x_and_y_shrinks_remove_new_duplicates_keep_intentional_ones_and_undo_ex
     assert!(matches!(p, PreparedEdit::ReplaceSelected { .. }));
     assert_eq!(p.affected_notes(), 4);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::Prepared {
-            edit: p,
-            label: "Scale Y",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Prepared { edit: p, label: "Scale Y" }).unwrap();
     assert_eq!(
         all(&d),
-        vec![
-            (0, 10, 61, 0, 0, 100),
-            (0, 10, 63, 0, 0, 100),
-            (0, 10, 63, 0, 0, 100),
-            (50, 10, 62, 0, 0, 100),
-        ]
+        vec![(0, 10, 61, 0, 0, 100), (0, 10, 63, 0, 0, 100), (0, 10, 63, 0, 0, 100), (50, 10, 62, 0, 0, 100),]
     );
     h.undo(&mut d).unwrap();
     assert_eq!(all(&d), original);

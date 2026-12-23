@@ -5,10 +5,9 @@
 //! cargo run --release -p plumspirit_engine --example import_profile -- --write out.mid TRACKS NOTES
 //! ```
 //!
-//! `--write` (L-S29) writes a deterministic Black-MIDI-shaped file instead:
-//! `TRACKS` tracks of `NOTES` notes each, chords of 8 notes every 4 ticks,
-//! note on / off pairs in running status (about 6 bytes a note, like the
-//! 302M-note community file: 1.89 GB).
+//! `--write` (L-S29) writes a deterministic Black-MIDI-shaped file instead: `TRACKS` tracks of `NOTES` notes each,
+//! chords of 8 notes every 4 ticks, note on / off pairs in running status (about 6 bytes a note, like the 302M-note
+//! community file: 1.89 GB).
 //!
 //! For every file and repetition it measures, each on its own:
 //!
@@ -113,9 +112,7 @@ fn write_file(path: &Path, tracks: usize, notes: u64) -> std::io::Result<u64> {
     f.write_all(&(tracks as u16 + 1).to_be_bytes())?;
     f.write_all(&960u16.to_be_bytes())?;
     // The tempo track.
-    let tempo = [
-        0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20, 0x00, 0xff, 0x2f, 0x00,
-    ];
+    let tempo = [0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20, 0x00, 0xff, 0x2f, 0x00];
     f.write_all(b"MTrk")?;
     f.write_all(&(tempo.len() as u32).to_be_bytes())?;
     f.write_all(&tempo)?;
@@ -184,15 +181,10 @@ fn main() {
             files.push(a);
         }
     }
-    println!(
-        "threads available: {}",
-        std::thread::available_parallelism().map_or(1, |n| n.get())
-    );
+    println!("threads available: {}", std::thread::available_parallelism().map_or(1, |n| n.get()));
     for f in &files {
         let path = Path::new(f);
-        let name = path
-            .file_name()
-            .map_or(f.clone(), |n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map_or(f.clone(), |n| n.to_string_lossy().into_owned());
         let (mut rd, mut hs, mut tk, mut im, mut cpu) = (vec![], vec![], vec![], vec![], vec![]);
         let mut st = Vec::new();
         for rep in 0..reps {
@@ -245,10 +237,7 @@ fn main() {
             drop(doc);
         }
         let mut parse: Vec<f64> = st.iter().map(|s| secs(s.parse)).collect();
-        let mut rest: Vec<f64> = st
-            .iter()
-            .map(|s| secs(s.assemble + s.structure + s.provenance + s.counts))
-            .collect();
+        let mut rest: Vec<f64> = st.iter().map(|s| secs(s.assemble + s.structure + s.provenance + s.counts)).collect();
         println!(
             "MEDIAN {name}: read {:.3} s, hash {:.3} s, tokenize {:.3} s, import {:.3} s \
              (parse {:.3} s, after-parse {:.3} s), CPU {}",
@@ -258,11 +247,7 @@ fn main() {
             median(&mut im),
             median(&mut parse),
             median(&mut rest),
-            if cpu.is_empty() {
-                "n/a".into()
-            } else {
-                format!("{:.2} s", median(&mut cpu))
-            },
+            if cpu.is_empty() { "n/a".into() } else { format!("{:.2} s", median(&mut cpu)) },
         );
     }
 }

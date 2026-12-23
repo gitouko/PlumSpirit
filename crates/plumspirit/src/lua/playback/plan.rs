@@ -49,15 +49,11 @@ fn quota(message: &str) -> mlua::Error {
 fn check(lua: &Lua, resource: &Resource) -> mlua::Result<()> {
     notes::check_budget(lua)?;
     resource.lease.check().map_err(|e| e.lua())?;
-    if !lua.app_data_ref::<Session>().is_some_and(|s| {
-        s.lease
-            .as_ref()
-            .is_some_and(|lease| Arc::ptr_eq(lease, &resource.lease))
-    }) {
-        return Err(stop(
-            Category::Expired,
-            "This MIDI plan belongs to a finished job.",
-        ));
+    if !lua
+        .app_data_ref::<Session>()
+        .is_some_and(|s| s.lease.as_ref().is_some_and(|lease| Arc::ptr_eq(lease, &resource.lease)))
+    {
+        return Err(stop(Category::Expired, "This MIDI plan belongs to a finished job."));
     }
     Ok(())
 }
@@ -68,9 +64,7 @@ fn budget(lua: &Lua) -> mlua::Result<NativeBudget> {
 }
 fn plain(table: &Table) -> mlua::Result<()> {
     if table.metatable().is_some() {
-        return Err(bad(
-            "MIDI plan data must be plain tables without metatables.",
-        ));
+        return Err(bad("MIDI plan data must be plain tables without metatables."));
     }
     Ok(())
 }
@@ -130,9 +124,7 @@ fn append(lua: &Lua, resource: &Resource, columns: Table) -> mlua::Result<usize>
         dense(lua, column, count)?;
     }
     let mut stored = resource.stored.borrow_mut();
-    let stored = stored
-        .as_mut()
-        .ok_or_else(|| bad("This MIDI writer is closed."))?;
+    let stored = stored.as_mut().ok_or_else(|| bad("This MIDI writer is closed."))?;
     if stored.finished {
         return Err(bad("This MIDI writer is already finished."));
     }
@@ -140,13 +132,9 @@ fn append(lua: &Lua, resource: &Resource, columns: Table) -> mlua::Result<usize>
         return Err(quota("This batch exceeds the MIDI writer's max_events."));
     }
     // Validate a bounded batch in accounted scratch space before changing the writer.
-    let _scratch = budget(lua)?
-        .reserve(count * size_of::<Event>())
-        .map_err(|e| e.lua())?;
+    let _scratch = budget(lua)?.reserve(count * size_of::<Event>()).map_err(|e| e.lua())?;
     let mut batch = Vec::new();
-    batch
-        .try_reserve_exact(count)
-        .map_err(|_| quota("MIDI batch allocation failed."))?;
+    batch.try_reserve_exact(count).map_err(|_| quota("MIDI batch allocation failed."))?;
     let mut previous = stored.events.last().map(|e| e.tick);
     for i in 1..=count {
         if i.is_multiple_of(256) {
@@ -154,32 +142,21 @@ fn append(lua: &Lua, resource: &Resource, columns: Table) -> mlua::Result<usize>
         }
         let tick = ticks::from_lua(&tick.raw_get(i)?, "MIDI event tick")?;
         if previous.is_some_and(|p| tick < p) {
-            return Err(bad(
-                "MIDI events must be appended in nondecreasing tick order.",
-            ));
+            return Err(bad("MIDI events must be appended in nondecreasing tick order."));
         }
         let status = integer(status.raw_get(i)?, 255, "MIDI status")? as u8;
         let data1 = integer(data1.raw_get(i)?, 127, "MIDI data1")? as u8;
         let data2 = integer(data2.raw_get(i)?, 127, "MIDI data2")? as u8;
         if !(0x80..=0xEF).contains(&status) {
-            return Err(bad(
-                "Only channel-voice MIDI statuses 0x80 through 0xEF are supported.",
-            ));
+            return Err(bad("Only channel-voice MIDI statuses 0x80 through 0xEF are supported."));
         }
         if channel_data_len(status) == 1 && data2 != 0 {
             return Err(bad("Program change and channel pressure require data2=0."));
         }
         if status & 0xF0 == 0xB0 && data1 >= 120 {
-            return Err(bad(
-                "Channel-mode controllers 120 through 127 are not supported.",
-            ));
+            return Err(bad("Channel-mode controllers 120 through 127 are not supported."));
         }
-        batch.push(Event {
-            tick,
-            status,
-            data1,
-            data2,
-        });
+        batch.push(Event { tick, status, data1, data2 });
         previous = Some(tick);
     }
     check(lua, resource)?;
@@ -190,37 +167,19 @@ fn append(lua: &Lua, resource: &Resource, columns: Table) -> mlua::Result<usize>
 fn info(lua: &Lua, resource: &Resource, finished: bool) -> mlua::Result<Table> {
     check(lua, resource)?;
     let stored = resource.stored.borrow();
-    let stored = stored
-        .as_ref()
-        .filter(|s| s.finished == finished)
-        .ok_or_else(|| bad("This MIDI plan or writer is closed."))?;
+    let stored =
+        stored.as_ref().filter(|s| s.finished == finished).ok_or_else(|| bad("This MIDI plan or writer is closed."))?;
     let result = lua.create_table()?;
     result.set("count", stored.events.len())?;
     result.set("max_events", stored.capacity)?;
     result.set("finished", finished)?;
-    result.set(
-        "first_tick",
-        stored
-            .events
-            .first()
-            .map(|e| ticks::to_lua(e.tick))
-            .transpose()?,
-    )?;
-    result.set(
-        "last_tick",
-        stored
-            .events
-            .last()
-            .map(|e| ticks::to_lua(e.tick))
-            .transpose()?,
-    )?;
+    result.set("first_tick", stored.events.first().map(|e| ticks::to_lua(e.tick)).transpose()?)?;
+    result.set("last_tick", stored.events.last().map(|e| ticks::to_lua(e.tick)).transpose()?)?;
     Ok(result)
 }
 impl UserData for Writer {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("append", |lua, writer, columns: Table| {
-            append(lua, &writer.0, columns)
-        });
+        methods.add_method("append", |lua, writer, columns: Table| append(lua, &writer.0, columns));
         methods.add_method("info", |lua, writer, ()| info(lua, &writer.0, false));
         methods.add_method("finish", |lua, writer, ()| {
             check(lua, &writer.0)?;
@@ -248,10 +207,7 @@ impl UserData for Plan {
         methods.add_method("stage", |lua, plan, options: Table| {
             check(lua, &plan.0)?;
             let stored = plan.0.stored.borrow();
-            let stored = stored
-                .as_ref()
-                .filter(|s| s.finished)
-                .ok_or_else(|| bad("This MIDI plan is closed."))?;
+            let stored = stored.as_ref().filter(|s| s.finished).ok_or_else(|| bad("This MIDI plan is closed."))?;
             super::midi::stage(lua, &stored.events, options)
         });
         methods.add_method("info", |lua, plan, ()| info(lua, &plan.0, true));
@@ -260,10 +216,7 @@ impl UserData for Plan {
             let options = options.unwrap_or(lua.create_table()?);
             fields(&options, &["offset", "limit"])?;
             let stored = plan.0.stored.borrow();
-            let stored = stored
-                .as_ref()
-                .filter(|s| s.finished)
-                .ok_or_else(|| bad("This MIDI plan is closed."))?;
+            let stored = stored.as_ref().filter(|s| s.finished).ok_or_else(|| bad("This MIDI plan is closed."))?;
             let offset = match options.raw_get("offset")? {
                 Value::Nil => 0,
                 v => integer(v, stored.events.len(), "Page offset")?,
@@ -323,39 +276,22 @@ pub(super) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
                 .ok_or_else(|| stop(Category::Expired, "No MIDI plan job is active."))?;
             lease.check().map_err(|e| e.lua())?;
             {
-                let slot = lua
-                    .app_data_ref::<Slot>()
-                    .ok_or_else(|| bad("MIDI plans are unavailable."))?;
-                if slot.resources.len() >= MAX_RESOURCES
-                    || capacity > MAX_JOB_EVENTS - slot.reserved_events
-                {
-                    return Err(quota(
-                        "This job exceeded 32 MIDI resources or 1048576 reserved events.",
-                    ));
+                let slot = lua.app_data_ref::<Slot>().ok_or_else(|| bad("MIDI plans are unavailable."))?;
+                if slot.resources.len() >= MAX_RESOURCES || capacity > MAX_JOB_EVENTS - slot.reserved_events {
+                    return Err(quota("This job exceeded 32 MIDI resources or 1048576 reserved events."));
                 }
             }
             let budget = budget(lua)?;
             let metadata = budget.reserve(METADATA_BYTES).map_err(|e| e.lua())?;
-            let allocation = budget
-                .reserve(capacity * size_of::<Event>())
-                .map_err(|e| e.lua())?;
+            let allocation = budget.reserve(capacity * size_of::<Event>()).map_err(|e| e.lua())?;
             let mut events = Vec::new();
-            events
-                .try_reserve_exact(capacity)
-                .map_err(|_| quota("MIDI plan allocation failed."))?;
+            events.try_reserve_exact(capacity).map_err(|_| quota("MIDI plan allocation failed."))?;
             let resource = Rc::new(Resource {
                 lease,
-                stored: RefCell::new(Some(Stored {
-                    events,
-                    capacity,
-                    finished: false,
-                    _allocation: allocation,
-                })),
+                stored: RefCell::new(Some(Stored { events, capacity, finished: false, _allocation: allocation })),
                 _metadata: metadata,
             });
-            let mut slot = lua
-                .app_data_mut::<Slot>()
-                .ok_or_else(|| bad("MIDI plans are unavailable."))?;
+            let mut slot = lua.app_data_mut::<Slot>().ok_or_else(|| bad("MIDI plans are unavailable."))?;
             slot.resources.push(Rc::downgrade(&resource));
             slot.reserved_events += capacity;
             Ok(Writer(resource))

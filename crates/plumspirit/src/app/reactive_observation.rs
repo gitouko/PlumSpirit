@@ -112,22 +112,11 @@ impl Sampler {
                         self.stage = 1;
                         continue;
                     };
-                    (
-                        t.id(),
-                        t.parent(),
-                        t.props_revision(),
-                        t.subchannels_revision(),
-                        t.mute,
-                        t.solo,
-                    )
+                    (t.id(), t.parent(), t.props_revision(), t.subchannels_revision(), t.mute, t.solo)
                         .hash(&mut self.tracks);
-                    (t.id(), t.notes.content_revision(), t.events_revision())
-                        .hash(&mut self.content);
-                    (t.id(), t.notes.revision(), t.notes.selected_count())
-                        .hash(&mut self.selection);
-                    self.selected_notes = self
-                        .selected_notes
-                        .saturating_add(t.notes.selected_count() as u64);
+                    (t.id(), t.notes.content_revision(), t.events_revision()).hash(&mut self.content);
+                    (t.id(), t.notes.revision(), t.notes.selected_count()).hash(&mut self.selection);
+                    self.selected_notes = self.selected_notes.saturating_add(t.notes.selected_count() as u64);
                     self.track += 1;
                 }
                 1 => {
@@ -137,16 +126,12 @@ impl Sampler {
                     };
                     (c.id, c.notes.content_revision(), c.events_revision()).hash(&mut self.content);
                     (c.id, c.notes.revision(), c.notes.selected_count()).hash(&mut self.selection);
-                    self.selected_notes = self
-                        .selected_notes
-                        .saturating_add(c.notes.selected_count() as u64);
+                    self.selected_notes = self.selected_notes.saturating_add(c.notes.selected_count() as u64);
                     self.clip += 1;
                 }
                 2 => {
                     let next = if let Some(last) = self.track_selection {
-                        app.selected_tracks
-                            .range((Excluded(last), Unbounded))
-                            .next()
+                        app.selected_tracks.range((Excluded(last), Unbounded)).next()
                     } else {
                         app.selected_tracks.iter().next()
                     };
@@ -159,10 +144,7 @@ impl Sampler {
                 }
                 3 => {
                     let next = if let Some(last) = self.clip_selection {
-                        app.track_list
-                            .selected
-                            .range((Excluded(last), Unbounded))
-                            .next()
+                        app.track_list.selected.range((Excluded(last), Unbounded)).next()
                     } else {
                         app.track_list.selected.iter().next()
                     };
@@ -182,24 +164,15 @@ impl Sampler {
         app.time_selection.hash(&mut self.selection);
         let roll = app.roll.view;
         let viewport = Viewport::new(
-            roll.time.origin_tick,
-            roll.time.pixels_per_tick,
-            roll.pitch.scroll_rows,
-            roll.pitch.row_height,
+            roll.time.origin_tick, roll.time.pixels_per_tick, roll.pitch.scroll_rows, roll.pitch.row_height,
             roll.pitch.top,
         )?;
         let keys = doc.project().keys.keys() as u16;
         let active_track = doc.track(o.active_track).map(|t| t.id().0);
         let mut view = DefaultHasher::new();
         (
-            viewport.origin_tick,
-            viewport.pixels_per_tick,
-            viewport.scroll_rows,
-            viewport.row_height,
-            viewport.top,
-            active_track,
-            keys,
-            o.conductor_selected,
+            viewport.origin_tick, viewport.pixels_per_tick, viewport.scroll_rows, viewport.row_height, viewport.top,
+            active_track, keys, o.conductor_selected,
         )
             .hash(&mut view);
         o.clip_session.map(|s| s.clip).hash(&mut view);
@@ -223,10 +196,9 @@ impl Sampler {
 }
 impl PlumSpiritApp {
     pub(super) fn lua_observation_stamp(&self) -> Option<ProjectStamp> {
-        self.open.as_ref().map(|o| ProjectStamp {
-            serial: o.history.incarnations().project(),
-            revision: o.history.current_state(),
-        })
+        self.open
+            .as_ref()
+            .map(|o| ProjectStamp { serial: o.history.incarnations().project(), revision: o.history.current_state() })
     }
     pub(super) fn lua_observation_delivery_valid(&self, d: &Delivery) -> bool {
         d.valid()
@@ -256,10 +228,7 @@ impl PlumSpiritApp {
             return;
         }
         let now = Instant::now();
-        if self
-            .lua_observation
-            .sampled
-            .is_some_and(|t| now.duration_since(t) < SAMPLE_INTERVAL)
+        if self.lua_observation.sampled.is_some_and(|t| now.duration_since(t) < SAMPLE_INTERVAL)
             && self.lua_observation.collecting.is_none()
         {
             return;
@@ -281,40 +250,25 @@ impl PlumSpiritApp {
         if let Some(old) = self.lua_observation.last.as_ref()
             && old.stamp.serial == facts.stamp.serial
         {
-            // Automatic jobs cannot publish explicit selection changes. Once a
-            // child's content sample has settled, a later selection-only change
-            // is a new external cause, including an explicit user plugin command.
-            if old.stamp == facts.stamp
-                && old.content == facts.content
-                && old.selection != facts.selection
-            {
+            // Automatic jobs cannot publish explicit selection changes. Once a child's content sample has settled, a
+            // later selection-only change is a new external cause, including an explicit user plugin command.
+            if old.stamp == facts.stamp && old.content == facts.content && old.selection != facts.selection {
                 self.lua_automation.external_selection(facts.stamp);
             }
             let mut pending = Vec::with_capacity(5);
             if old.content != facts.content || old.stamp.revision != facts.stamp.revision {
-                pending.push((
-                    Kind::ContentChanged,
-                    Data::Content {
-                        previous_revision: old.stamp.revision,
-                    },
-                ));
+                pending.push((Kind::ContentChanged, Data::Content { previous_revision: old.stamp.revision }));
             }
             if old.tracks != facts.tracks {
                 pending.push((
                     Kind::TracksChanged,
-                    Data::Tracks {
-                        structure_revision: facts.structure_revision,
-                        tracks: facts.track_count,
-                    },
+                    Data::Tracks { structure_revision: facts.structure_revision, tracks: facts.track_count },
                 ));
             }
             if old.clips != facts.clips {
                 pending.push((
                     Kind::ClipsChanged,
-                    Data::Clips {
-                        layout_revision: facts.layout_revision,
-                        placements: facts.clip_count,
-                    },
+                    Data::Clips { layout_revision: facts.layout_revision, placements: facts.clip_count },
                 ));
             }
             if old.selection != facts.selection {
@@ -330,11 +284,7 @@ impl PlumSpiritApp {
             if old.view != facts.view {
                 pending.push((
                     Kind::ViewChanged,
-                    Data::View {
-                        active_track: facts.active_track,
-                        keys: facts.keys,
-                        viewport: facts.viewport,
-                    },
+                    Data::View { active_track: facts.active_track, keys: facts.keys, viewport: facts.viewport },
                 ));
             }
             for (kind, data) in pending {
@@ -349,41 +299,33 @@ impl PlumSpiritApp {
         }
     }
     pub(super) fn start_lua_response(
-        &mut self,
-        plugin: &str,
-        delivery: Delivery,
-        request: crate::lua::response::Request,
-        dark: bool,
+        &mut self, plugin: &str, delivery: Delivery, request: crate::lua::response::Request, dark: bool,
     ) {
         if !self.lua_observation_delivery_valid(&delivery)
             || !delivery.event.transaction_allowed
-            || !self
-                .lua_plugins
-                .as_ref()
-                .is_some_and(|m| m.response_permitted(plugin, &self.settings.lua_plugins))
+            || !self.lua_plugins.as_ref().is_some_and(|m| m.response_permitted(plugin, &self.settings.lua_plugins))
         {
             return;
         }
         let stamp = delivery.event.stamp;
         if !self.lua_automation.request(stamp, Instant::now()) {
-            self.response_log(
-                plugin,
-                "Automatic response skipped by the shared causal/cooldown guard.",
-            );
+            self.response_log(plugin, "Automatic response skipped by the shared causal/cooldown guard.");
             return;
         }
-        if self
-            .open
-            .as_ref()
-            .is_none_or(|o| !crate::lua::response::metadata_eligible(&o.doc))
-        {
-            self.response_log(plugin,"Automatic response metadata exceeds 4,096 identity objects; use an explicit command.");
+        if self.open.as_ref().is_none_or(|o| !crate::lua::response::metadata_eligible(&o.doc)) {
+            self.response_log(
+                plugin,
+                "Automatic response metadata exceeds 4,096 identity objects; use an explicit command.",
+            );
             return;
         }
         if self.selected_tracks.len() > crate::lua::response::MAX_OBJECTS
             || self.track_list.selected.len() > crate::lua::response::MAX_OBJECTS
         {
-            self.response_log(plugin,"Automatic response selection metadata exceeds 4,096 objects; use an explicit command.");
+            self.response_log(
+                plugin,
+                "Automatic response selection metadata exceeds 4,096 objects; use an explicit command.",
+            );
             return;
         }
         let Some(world) = self.lua_world(dark) else {
@@ -397,19 +339,12 @@ impl PlumSpiritApp {
         }
     }
     pub(super) fn apply_lua_response(
-        &mut self,
-        plugin: &str,
-        delivery: Delivery,
-        commits: Option<crate::lua::tx::Commits>,
-        guard: crate::lua::response::SnapshotGuard,
-        notices: Vec<(String, bool)>,
+        &mut self, plugin: &str, delivery: Delivery, commits: Option<crate::lua::tx::Commits>,
+        guard: crate::lua::response::SnapshotGuard, notices: Vec<(String, bool)>,
     ) {
         if !self.lua_observation_delivery_valid(&delivery)
             || self.lua_automation.blocked(delivery.event.stamp)
-            || !self
-                .lua_plugins
-                .as_ref()
-                .is_some_and(|m| m.response_permitted(plugin, &self.settings.lua_plugins))
+            || !self.lua_plugins.as_ref().is_some_and(|m| m.response_permitted(plugin, &self.settings.lua_plugins))
         {
             return;
         }
@@ -418,41 +353,22 @@ impl PlumSpiritApp {
         };
         if !guard.matches(&o.doc, delivery.event.stamp)
             || guard.info.active_track
-                != if o.conductor_selected {
-                    None
-                } else {
-                    o.doc.track(o.active_track).map(|t| t.id())
-                }
+                != if o.conductor_selected { None } else { o.doc.track(o.active_track).map(|t| t.id()) }
             || guard.info.time_selection != self.time_selection
-            || !guard
-                .info
-                .selected_tracks
-                .iter()
-                .eq(self.selected_tracks.iter())
-            || !guard
-                .info
-                .selected_clips
-                .iter()
-                .eq(self.track_list.selected.iter())
+            || !guard.info.selected_tracks.iter().eq(self.selected_tracks.iter())
+            || !guard.info.selected_clips.iter().eq(self.track_list.selected.iter())
         {
-            self.response_log(
-                plugin,
-                "Automatic response discarded: the captured project or selection changed.",
-            );
+            self.response_log(plugin, "Automatic response discarded: the captured project or selection changed.");
             return;
         }
         let modifies = commits.is_some();
         let result = if let Some(mut commits) = commits {
             if commits.needs_confirmation() {
-                self.response_log(
-                    plugin,
-                    "Automatic response requires explicit confirmation; nothing was applied.",
-                );
+                self.response_log(plugin, "Automatic response requires explicit confirmation; nothing was applied.");
                 return;
             }
-            commits
-                .bind_response_base(&o.doc)
-                .and_then(|()| commits.apply(&mut o.history, &mut o.doc))
+            o.history.set_step_room(super::editing::undo_room());
+            commits.bind_response_base(&o.doc).and_then(|()| commits.apply(&mut o.history, &mut o.doc))
         } else {
             Ok(0)
         };

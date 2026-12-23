@@ -1,20 +1,12 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(64 * 1024 * 1024));
     h
 }
 fn run(h: &Host, s: &str) {
-    h.run("font-coverage.lua", s)
-        .unwrap_or_else(|e| panic!("{e}"));
+    h.run("font-coverage.lua", s).unwrap_or_else(|e| panic!("{e}"));
 }
 fn clear(h: &Host) {
     h.lua.gc_collect().unwrap();
@@ -116,10 +108,7 @@ fn strict_lists_options_limits_and_recoverable_native_preflight_are_atomic() {
             "hold_native",
             h.lua
                 .create_function(move |_, ()| {
-                    *hold.borrow_mut() = Some(
-                        b.reserve(64 * 1024 * 1024 - b.used())
-                            .map_err(|e| e.lua())?,
-                    );
+                    *hold.borrow_mut() = Some(b.reserve(64 * 1024 * 1024 - b.used()).map_err(|e| e.lua())?);
                     Ok(())
                 })
                 .unwrap(),
@@ -152,12 +141,7 @@ fn closed_expired_and_unused_installed_fonts_retain_their_native_scope_checks() 
             "tag_installed",
             h.lua
                 .create_function(|_, font: AnyUserData| {
-                    font.borrow::<Font>()?
-                        .data
-                        .borrow_mut()
-                        .as_mut()
-                        .unwrap()
-                        .kind = "installed";
+                    font.borrow::<Font>()?.data.borrow_mut().as_mut().unwrap().kind = "installed";
                     Ok(())
                 })
                 .unwrap(),
@@ -174,12 +158,7 @@ fn closed_expired_and_unused_installed_fonts_retain_their_native_scope_checks() 
     "#,
     );
     assert!(h.lua.app_data_ref::<NativeBudget>().unwrap().used() >= HANDLE_BYTES);
-    let error = h
-        .run(
-            "expired-coverage.lua",
-            "return plum.text.font_coverage_runs('',{held})",
-        )
-        .unwrap_err();
+    let error = h.run("expired-coverage.lua", "return plum.text.font_coverage_runs('',{held})").unwrap_err();
     assert_eq!(error.category, Category::Expired);
     h.lua.globals().set("held", Value::Nil).unwrap();
     clear(&h);
@@ -210,10 +189,7 @@ fn cancellation_during_font_scan_and_output_never_publishes_partial_runs() {
         let error=h.run("cancel-coverage.lua","original=string.rep('A'..utf8.char(0x10ffff),2048);controlled_coverage(original,{plum.text.builtin_font()})").unwrap_err();
         assert_eq!(error.category, Category::Canceled);
         clear(&h);
-        run(
-            &h,
-            "assert(#original==10240 and plum.text.font_coverage_runs('A',{plum.text.builtin_font()}).font[1]==1)",
-        );
+        run(&h, "assert(#original==10240 and plum.text.font_coverage_runs('A',{plum.text.builtin_font()}).font[1]==1)");
         clear(&h);
     }
 }
@@ -221,32 +197,7 @@ fn cancellation_during_font_scan_and_output_never_publishes_partial_runs() {
 #[test]
 fn actual_vm_output_failure_keeps_input_and_retry_releases_native_scratch() {
     let h = host();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     run(
         &h,
         "local t=plum.text;local f=t.builtin_font();local text=string.rep('A'..utf8.char(0x10ffff),2048);local fonts={f};limit_vm();local ok=pcall(t.font_coverage_runs,text,fonts);restore_vm();assert(not ok and #text==10240);assert(t.font_coverage_runs(text,fonts).count==4096)",
@@ -256,16 +207,7 @@ fn actual_vm_output_failure_keeps_input_and_retry_releases_native_scratch() {
 #[test]
 fn published_font_selection_shapes_real_fallback_glyphs_without_new_authority() {
     let h = host();
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Font coverage runs (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("## Font coverage runs (API 0.2)", 1);
     run(&h, source);
     assert!(h.take_commits().is_none());
     clear(&h);

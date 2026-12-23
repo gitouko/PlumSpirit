@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     h
 }
@@ -54,24 +47,14 @@ fn adaptive_limits_and_malformed_options_fail_explicitly_and_release_quota() {
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(100));
     assert_eq!(
-        h.run(
-            "quota.lua",
-            &format!("plum.geometry.flatten_cubic({C},{{tolerance=0.01}})")
-        )
-        .unwrap_err()
-        .category,
+        h.run("quota.lua", &format!("plum.geometry.flatten_cubic({C},{{tolerance=0.01}})")).unwrap_err().category,
         Category::Budget
     );
     clear(&h);
     // Input fits; output/workspace preflight fails before native allocation.
     h.lua.set_app_data(NativeBudget::isolated(2048));
     assert_eq!(
-        h.run(
-            "quota2.lua",
-            &format!("plum.geometry.flatten_cubic({C},{{tolerance=0.01}})")
-        )
-        .unwrap_err()
-        .category,
+        h.run("quota2.lua", &format!("plum.geometry.flatten_cubic({C},{{tolerance=0.01}})")).unwrap_err().category,
         Category::Budget
     );
     clear(&h);
@@ -100,16 +83,8 @@ fn adaptive_cancellation_inside_native_subdivision_discards_output_and_all_reser
                 .unwrap(),
         )
         .unwrap();
-    assert_eq!(
-        h.run("cancel.lua", &format!("controlled({C})"))
-            .unwrap_err()
-            .category,
-        Category::Canceled
-    );
+    assert_eq!(h.run("cancel.lua", &format!("controlled({C})")).unwrap_err().category, Category::Canceled);
     clear(&h);
-    run(
-        &h,
-        &format!("assert(plum.geometry.flatten_cubic({C},{{tolerance=0.01}}).count>2)"),
-    );
+    run(&h, &format!("assert(plum.geometry.flatten_cubic({C},{{tolerance=0.01}}).count>2)"));
     clear(&h);
 }

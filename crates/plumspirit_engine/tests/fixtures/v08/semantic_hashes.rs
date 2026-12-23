@@ -1,9 +1,7 @@
-// Semantic hashes of a document (V09-S06, contract §040 / §241): one hash per
-// musical category, written by the v0.8 generator next to each fixture
-// (`make_v08_fixtures.rs.txt`, run inside PlumSpirit v0.8 = 058a094) and
-// recomputed by v0.9 (`tests/v09_clip_migration.rs`). `include!`d by both, so
-// it uses only API that exists unchanged in v0.8 and v0.9; the includer
-// imports `PlumDocument`.
+// Semantic hashes of a document (V09-S06, contract §040 / §241): one hash per musical category, written by the v0.8
+// generator next to each fixture (`make_v08_fixtures.rs.txt`, run inside PlumSpirit v0.8 = 058a094) and recomputed by
+// v0.9 (`tests/v09_clip_migration.rs`). `include!`d by both, so it uses only API that exists unchanged in v0.8 and
+// v0.9; the includer imports `PlumDocument`.
 
 /// FNV-1a, 64 bit.
 struct SemHash(u64);
@@ -27,11 +25,10 @@ impl SemHash {
     }
 }
 
-/// `(category, hash)` in a fixed order: notes, channels, subchannels, groups,
-/// events (CC, pitch bend, SysEx, meta …), tempo (the Conductor: tempo points
-/// and ramps, signatures, markers / chapters, Master Volume), structure
-/// (track order, ids, parents, names, properties, Mute / Solo, folders), and
-/// the document's own `fingerprint` / `state_fingerprint`.
+/// `(category, hash)` in a fixed order: notes, channels, subchannels, groups, events (CC, pitch bend, SysEx, meta …),
+/// tempo (the Conductor: tempo points and ramps, signatures, markers / chapters, Master Volume), structure (track
+/// order, ids, parents, names, properties, Mute / Solo, folders), and the document's own `fingerprint` /
+/// `state_fingerprint`.
 fn semantic_hashes(d: &PlumDocument) -> Vec<(&'static str, u64)> {
     let mut notes = SemHash::new();
     let mut channels = SemHash::new();

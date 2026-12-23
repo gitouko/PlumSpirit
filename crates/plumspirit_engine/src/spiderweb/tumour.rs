@@ -46,26 +46,16 @@ pub fn clean_tumour(tm: Option<&Value>) -> Option<Value> {
     out.set("ease", num("ease", 0.0, 0.0, 1e6));
     out.set("rot", num("rot", 0.0, -180.0, 180.0));
     out.set("slant", num("slant", 0.0, -1.0, 1.0));
-    out.set(
-        "fit",
-        Value::Bool(tm.get("fit") == Some(&Value::Bool(true))),
-    );
+    out.set("fit", Value::Bool(tm.get("fit") == Some(&Value::Bool(true))));
     let seed = tm.get("seed").map_or(Some(1), inum).unwrap_or(1);
     out.set("seed", Value::Num(seed as f64));
-    out.set(
-        "mirror",
-        Value::Bool(tm.get("mirror") == Some(&Value::Bool(true))),
-    );
+    out.set("mirror", Value::Bool(tm.get("mirror") == Some(&Value::Bool(true))));
     out.set("k", num("k", 0.25, 1e-9, 1e9));
     if let Some(Value::Obj(gs)) = tm.get("graphs") {
         let mut graphs = Value::obj();
         let mut any = false;
         for key in GRAPH_KEYS {
-            if let Some(g) = gs
-                .iter()
-                .find(|(k, _)| k == key)
-                .and_then(|(_, g)| clean_graph(g))
-            {
+            if let Some(g) = gs.iter().find(|(k, _)| k == key).and_then(|(_, g)| clean_graph(g)) {
                 graphs.set(key, g);
                 any = true;
             }
@@ -112,10 +102,7 @@ fn graph_fn(tm: &Value, key: &str, total: f64) -> Option<(Vec<f64>, Vec<f64>)> {
     if pts.is_empty() {
         return None;
     }
-    Some((
-        pts.iter().map(|p| p[0] * total).collect(),
-        pts.iter().map(|p| p[1]).collect(),
-    ))
+    Some((pts.iter().map(|p| p[0] * total).collect(), pts.iter().map(|p| p[1]).collect()))
 }
 
 #[inline]
@@ -123,23 +110,13 @@ fn gv(g: &(Vec<f64>, Vec<f64>), d: f64) -> f64 {
     interp(d, &g.0, &g.1)
 }
 
-fn graph_starts(
-    dg: &(Vec<f64>, Vec<f64>),
-    lo: f64,
-    hi: f64,
-    dist: f64,
-    fit: bool,
-    even: bool,
-) -> (Vec<f64>, f64) {
+fn graph_starts(dg: &(Vec<f64>, Vec<f64>), lo: f64, hi: f64, dist: f64, fit: bool, even: bool) -> (Vec<f64>, f64) {
     if hi - lo < 1e-9 {
         return (vec![lo], 1.0);
     }
     let d = linspace(lo, hi, 4097);
     let floor = ((hi - lo) / MAX_TUMOURS as f64).max(1e-9);
-    let rate: Vec<f64> = d
-        .iter()
-        .map(|&x| 1.0 / (dist * gv(dg, x)).max(floor))
-        .collect();
+    let rate: Vec<f64> = d.iter().map(|&x| 1.0 / (dist * gv(dg, x)).max(floor)).collect();
     let mut count = vec![0.0];
     let mut acc = 0.0;
     for i in 1..d.len() {
@@ -149,21 +126,14 @@ fn graph_starts(
     let total = count[count.len() - 1];
     let mut stretch = 1.0;
     let marks: Vec<f64> = if fit {
-        let n = if even {
-            (2.0 * (total / 2.0).round_ties_even()).max(2.0)
-        } else {
-            total.round_ties_even().max(1.0)
-        };
+        let n = if even { (2.0 * (total / 2.0).round_ties_even()).max(2.0) } else { total.round_ties_even().max(1.0) };
         stretch = total / n;
         linspace(0.0, total, n as usize + 1)
     } else {
         let m = ((total + 1e-3).floor() as i64).min(MAX_TUMOURS as i64 - 1);
         (0..=m.max(-1)).map(|i| i as f64).collect()
     };
-    (
-        marks.iter().map(|&m| interp(m, &count, &d)).collect(),
-        stretch,
-    )
+    (marks.iter().map(|&m| interp(m, &count, &d)).collect(), stretch)
 }
 
 fn template(shape: &str, length: f64, size: f64, slant: f64) -> Vec<P> {
@@ -176,21 +146,14 @@ fn template(shape: &str, length: f64, size: f64, slant: f64) -> Vec<P> {
         "parabola" => (0..17)
             .map(|t| {
                 let tf = t as f64;
-                [
-                    length * tf / 16.0,
-                    size * 4.0 * (tf / 16.0) * (1.0 - tf / 16.0),
-                ]
+                [length * tf / 16.0, size * 4.0 * (tf / 16.0) * (1.0 - tf / 16.0)]
             })
             .collect(),
         _ => {
             if size.abs() < 1e-12 {
                 return vec![[0.0, 0.0], [length, 0.0]];
             }
-            arc_points_step(
-                &[[0.0, 0.0], [length / 2.0, size], [length, 0.0]],
-                1.0,
-                10.0f64.to_radians(),
-            )
+            arc_points_step(&[[0.0, 0.0], [length / 2.0, size], [length, 0.0]], 1.0, 10.0f64.to_radians())
         }
     }
 }
@@ -236,20 +199,10 @@ impl Walk {
             .map(|i| {
                 let (a, b) = (pts[i], pts[i + 1]);
                 let n = dist(a, b);
-                if n != 0.0 {
-                    [(b[0] - a[0]) / n, (b[1] - a[1]) / n]
-                } else {
-                    [1.0, 0.0]
-                }
+                if n != 0.0 { [(b[0] - a[0]) / n, (b[1] - a[1]) / n] } else { [1.0, 0.0] }
             })
             .collect();
-        Walk {
-            pts,
-            cum,
-            total,
-            closed,
-            dirs,
-        }
+        Walk { pts, cum, total, closed, dirs }
     }
 
     fn seg(&self, d: f64) -> usize {
@@ -261,11 +214,7 @@ impl Walk {
         let i = self.seg(d);
         let (a, b) = (self.pts[i], self.pts[i + 1]);
         let n = self.cum[i + 1] - self.cum[i];
-        let u = if n == 0.0 {
-            0.0
-        } else {
-            ((d - self.cum[i]) / n).clamp(0.0, 1.0)
-        };
+        let u = if n == 0.0 { 0.0 } else { ((d - self.cum[i]) / n).clamp(0.0, 1.0) };
         [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]
     }
 
@@ -297,8 +246,7 @@ impl Walk {
         v
     }
 
-    /// The scalar `direction` of the original (used once, for a degenerate
-    /// simple-wrap bump).
+    /// The scalar `direction` of the original (used once, for a degenerate simple-wrap bump).
     fn direction_scalar(&self, d: f64) -> P {
         let i = self.seg(d);
         let v = self.dirs[i];
@@ -332,11 +280,7 @@ impl Walk {
     fn base(&self, d0: f64, d1: f64) -> Vec<P> {
         let a = self.cum.partition_point(|&c| c <= d0 + 1e-9);
         let b = self.cum.partition_point(|&c| c < d1 - 1e-9);
-        if a < b {
-            self.pts[a..b].to_vec()
-        } else {
-            Vec::new()
-        }
+        if a < b { self.pts[a..b].to_vec() } else { Vec::new() }
     }
 }
 
@@ -348,9 +292,7 @@ pub fn bump_starts(w: &Walk, tm: &Value) -> (f64, f64, bool, Vec<f64>, f64) {
     let (st, en) = (g("start"), g("end"));
     let lo = st.min(en) * w.total;
     let hi = st.max(en) * w.total;
-    let dist = (g("dist") / k)
-        .max((hi - lo) / MAX_TUMOURS as f64)
-        .max(1e-9);
+    let dist = (g("dist") / k).max((hi - lo) / MAX_TUMOURS as f64).max(1e-9);
     let lp = w.closed && lo < 1e-9 && hi > w.total - 1e-9;
     let alt = tm.get("side").and_then(Value::as_str) == Some("alt");
     let fit = tm.get("fit") == Some(&Value::Bool(true));
@@ -386,16 +328,9 @@ fn subdivide(bump: &[P], xs: &[f64]) -> Vec<P> {
         if (xb - xa).abs() > 1e-12 {
             let lo = xs.partition_point(|&x| x <= xa.min(xb) + 1e-12);
             let hi = xs.partition_point(|&x| x < xa.max(xb) - 1e-12);
-            let mid: Vec<f64> = if lo < hi {
-                xs[lo..hi].to_vec()
-            } else {
-                Vec::new()
-            };
-            let it: Box<dyn Iterator<Item = &f64>> = if xb > xa {
-                Box::new(mid.iter())
-            } else {
-                Box::new(mid.iter().rev())
-            };
+            let mid: Vec<f64> = if lo < hi { xs[lo..hi].to_vec() } else { Vec::new() };
+            let it: Box<dyn Iterator<Item = &f64>> =
+                if xb > xa { Box::new(mid.iter()) } else { Box::new(mid.iter().rev()) };
             for &x in it {
                 out.push([x, ya + (yb - ya) * (x - xa) / (xb - xa)]);
             }
@@ -418,8 +353,106 @@ enum Piece {
     Bump(usize),
 }
 
+/// PlumSpirit v1.2 (Tumours V2, contract §020): optional keys this port reads besides Spiderweb's — absent (every
+/// Spiderweb file), the result is Spiderweb's exactly.
+///
+/// * `profile`: `[[u, f], …]` a bump's outline (u 0 – 1 along it, f its
+///   height as a share of the size) instead of the shape's template;
+/// * `motif`: `[f, …]` height factors, bump i taking `motif[i % n]`;
+/// * `asym`: `[from, to, curve]` the apex moved along the bump by up to half its length (−0.9 – 0.9), from → to along
+///   the line (curve 0 rise, 1 fall, 2 hill, 3 valley);
+/// * `jitter`: `[height, length, seed]` each bump's height and length times 1 ± a seeded share.
+struct Ext {
+    profile: Option<Vec<P>>,
+    motif: Vec<f64>,
+    asym: Option<(f64, f64, i64)>,
+    jitter: Option<(f64, f64, u64)>,
+}
+
+impl Ext {
+    fn of(tm: &Value) -> Ext {
+        let nums = |k: &str| -> Vec<f64> {
+            tm.get(k)
+                .and_then(Value::as_arr)
+                .map(|a| a.iter().filter_map(fnum).filter(|v| v.is_finite()).collect())
+                .unwrap_or_default()
+        };
+        let profile = tm
+            .get("profile")
+            .and_then(super::pts_of)
+            .filter(|p| p.len() >= 2 && p.iter().all(|q| q[0].is_finite() && q[1].is_finite()));
+        let a = nums("asym");
+        let j = nums("jitter");
+        Ext {
+            profile,
+            motif: nums("motif"),
+            asym: (a.len() == 3).then(|| (a[0].clamp(-0.9, 0.9), a[1].clamp(-0.9, 0.9), a[2] as i64)),
+            jitter: (j.len() == 3).then(|| (j[0].clamp(0.0, 1.0), j[1].clamp(0.0, 1.0), j[2] as u64)),
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.profile.is_some() || !self.motif.is_empty() || self.asym.is_some() || self.jitter.is_some()
+    }
+
+    /// Bump i's seeded share in [−1, 1] (`salt` 1 height, 2 length).
+    fn rand(&self, i: usize, salt: u64) -> f64 {
+        let (_, _, seed) = self.jitter.unwrap_or((0.0, 0.0, 0));
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((i as u64) << 8 | salt);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^= x >> 31;
+        (x >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    }
+
+    /// Bump i's height factor.
+    fn height(&self, i: usize) -> f64 {
+        let m = if self.motif.is_empty() { 1.0 } else { self.motif[i % self.motif.len()] };
+        m * self.jitter.map_or(1.0, |j| 1.0 + j.0 * self.rand(i, 1))
+    }
+
+    /// Bump i's length factor.
+    fn length(&self, i: usize) -> f64 {
+        self.jitter.map_or(1.0, |j| (1.0 + j.1 * self.rand(i, 2)).max(0.0))
+    }
+
+    /// The apex shift at `u` along the line (0 – 1).
+    fn apex(&self, u: f64) -> f64 {
+        let Some((a, b, c)) = self.asym else {
+            return 0.0;
+        };
+        let u = u.clamp(0.0, 1.0);
+        let t = match c {
+            0 => u,
+            1 => 1.0 - u,
+            2 => 1.0 - (2.0 * u - 1.0).abs(),
+            _ => (2.0 * u - 1.0).abs(),
+        };
+        a + (b - a) * t
+    }
+
+    /// The bump outline for length `li` and height `size`: the profile's or
+    /// the shape's template, its apex moved by `apex`.
+    fn template(&self, shape: &str, li: f64, size: f64, slant: f64, apex: f64) -> Vec<P> {
+        let mut t = match &self.profile {
+            Some(p) => p.iter().map(|q| [q[0].clamp(0.0, 1.0) * li, q[1] * size]).collect(),
+            None => template(shape, li, size, slant),
+        };
+        if apex != 0.0 && size.abs() > 1e-12 {
+            for q in &mut t {
+                q[0] = (q[0] + apex * (q[1] / size).abs().min(1.0) * li / 2.0).clamp(0.0, li);
+            }
+            for i in 1..t.len() {
+                t[i][0] = t[i][0].max(t[i - 1][0]);
+            }
+        }
+        t
+    }
+}
+
 /// The path (beat, pitch points) with its tumours.
 pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
+    let ext = Ext::of(tm);
     let g = |k: &str| tm.get(k).and_then(fnum).unwrap_or(0.0);
     let s_ = |k: &str| tm.get(k).and_then(Value::as_str).unwrap_or("");
     let k = g("k");
@@ -449,11 +482,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
     let (sin, cos) = (rot.sin(), rot.cos());
     let seed = tm.get("seed").and_then(inum).unwrap_or(1);
     let mut rnd = PyRandom::new(seed);
-    let flip = if tm.get("mirror") == Some(&Value::Bool(true)) {
-        -1.0
-    } else {
-        1.0
-    };
+    let flip = if tm.get("mirror") == Some(&Value::Bool(true)) { -1.0 } else { 1.0 };
     let side_mode = s_("side");
     let mut sides: Vec<f64> = Vec::with_capacity(starts.len());
     for i in 0..starts.len() {
@@ -494,10 +523,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
         for wv in bump.windows(2) {
             let ([xa, ya], [xb, yb]) = (wv[0], wv[1]);
             let marks: Vec<f64> = if (xb - xa).abs() > 1e-12 {
-                vec![
-                    (lo + ease - s - xa) / (xb - xa),
-                    (hi - ease - s - xa) / (xb - xa),
-                ]
+                vec![(lo + ease - s - xa) / (xb - xa), (hi - ease - s - xa) / (xb - xa)]
             } else {
                 Vec::new()
             };
@@ -512,11 +538,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
             }
             out.push([xb, yb]);
         }
-        Some(
-            out.iter()
-                .map(|p| [p[0].max(lo - s).min(hi - s), p[1] * grow(s + p[0])])
-                .collect(),
-        )
+        Some(out.iter().map(|p| [p[0].max(lo - s).min(hi - s), p[1] * grow(s + p[0])]).collect())
     };
     let normal = |d: f64| -> P {
         let u = w.direction(d);
@@ -543,7 +565,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
             let side = sides[i];
             let p = w.at(s);
             let nn = normal(s);
-            let mut h = size * grow(s);
+            let mut h = size * grow(s) * ext.height(i);
             if let Some(z) = &zg {
                 h *= gv(z, s);
             }
@@ -556,10 +578,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
                     }
                     None => (sin, cos),
                 };
-                [
-                    p[0] + (nn[0] * cs * side + ux * sn) * h,
-                    p[1] + (nn[1] * cs * side + uy * sn) * h,
-                ]
+                [p[0] + (nn[0] * cs * side + ux * sn) * h, p[1] + (nn[1] * cs * side + uy * sn) * h]
             } else {
                 let h = h * side;
                 [p[0] + nn[0] * h, p[1] + nn[1] * h]
@@ -574,8 +593,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
     } else {
         let slant = g("slant");
         let shape_name = s_("shape");
-        let fixed =
-            (lg.is_none() && sg.is_none()).then(|| template(shape_name, length, size, slant));
+        let fixed = (lg.is_none() && sg.is_none() && !ext.any()).then(|| template(shape_name, length, size, slant));
         let simple = s_("wrap") == "simple";
         for i in 0..starts.len() {
             let (s, side) = (starts[i], sides[i]);
@@ -583,7 +601,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
             let li = match &lg {
                 None => length,
                 Some(l) => (length * gv(l, s)).max(0.0),
-            };
+            } * ext.length(i);
             let e = (s + li).min(room);
             let nxt = starts.get(i + 1).copied().unwrap_or(w.total);
             if e - s < 1e-9 {
@@ -599,7 +617,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
                         #[allow(clippy::manual_clamp)] // NaN semantics as in Python
                         Some(sgf) => (slant * gv(sgf, s)).max(-1.0).min(1.0),
                     };
-                    template(shape_name, li, size, sl)
+                    ext.template(shape_name, li, size * ext.height(i), sl, ext.apex(s / w.total.max(1e-12)))
                 }
             };
             let mut bump = cut(tpl, room - s);
@@ -607,11 +625,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
                 None => rot,
                 Some(rgf) => rot * gv(rgf, s + li / 2.0),
             };
-            let (sn, cs) = if rg.is_none() {
-                (sin, cos)
-            } else {
-                (r.sin(), r.cos())
-            };
+            let (sn, cs) = if rg.is_none() { (sin, cos) } else { (r.sin(), r.cos()) };
             if simple {
                 if zg.is_some() {
                     let xs = sorted_set((0..17).map(|j| (e - s) * j as f64 / 16.0));
@@ -650,11 +664,7 @@ pub fn tumour_path(path: &[P], tm: &Value) -> Vec<P> {
                 let x1 = s + bump.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
                 let ca = w.cum.partition_point(|&c| c <= x0);
                 let cb = w.cum.partition_point(|&c| c < x1);
-                let mut xs: Vec<f64> = if ca < cb {
-                    w.cum[ca..cb].iter().map(|c| c - s).collect()
-                } else {
-                    Vec::new()
-                };
+                let mut xs: Vec<f64> = if ca < cb { w.cum[ca..cb].iter().map(|c| c - s).collect() } else { Vec::new() };
                 if shape_name != "circle" {
                     xs.extend((0..17).map(|j| (e - s) * j as f64 / 16.0));
                 }

@@ -1,19 +1,15 @@
 //! v1.0-Launch L-D02 / L-D04: File → Open on an archive.
 //!
-//! `start_open` recognises an archive by its content and unpacks it on a
-//! worker (`jobs::spawn_open_archive`: the bounded `archive::open_archive`
-//! plus the chooser's quick information). No MIDI file in it → an error box
-//! with the reasons; one → it opens directly; several → the chooser
-//! (`Dialog::ArchiveChooser`): logical path, size, format, tracks and notes,
-//! an exact selection or Cancel — never an arbitrary pick.
+//! `start_open` recognises an archive by its content and unpacks it on a worker (`jobs::spawn_open_archive`: the
+//! bounded `archive::open_archive` plus the chooser's quick information). No MIDI file in it → an error box with the
+//! reasons; one → it opens directly; several → the chooser (`Dialog::ArchiveChooser`): logical path, size, format,
+//! tracks and notes, an exact selection or Cancel — never an arbitrary pick.
 //!
-//! The chosen entry is imported from its spooled copy exactly like a MIDI
-//! opened directly (the same bytes, the same import). Its [`ImportOrigin`]
-//! names the archive everywhere: the job label, the status line, the window
-//! title and Save's folder (`<archive folder>/<entry name>`), Recent Files
-//! (the archive, which opens the chooser again). The [`ArchiveSession`] owns
-//! the spool and lives while the chooser, an import of one of its files or
-//! the 256-key question about one is open; then the spool is deleted.
+//! The chosen entry is imported from its spooled copy exactly like a MIDI opened directly (the same bytes, the same
+//! import). Its [`ImportOrigin`] names the archive everywhere: the job label, the status line, the window title and
+//! Save's folder (`<archive folder>/<entry name>`), Recent Files (the archive, which opens the chooser again). The
+//! [`ArchiveSession`] owns the spool and lives while the chooser, an import of one of its files or the 256-key question
+//! about one is open; then the spool is deleted.
 
 use super::dialogs::Dialog;
 use super::jobs::{self, ImportOrigin, JobKind};
@@ -37,11 +33,7 @@ impl ArchiveSession {
         let c = self.opened.candidates.iter().find(|c| c.file == file)?;
         let entry = c.chain.last().cloned().unwrap_or_default();
         let file_name = entry.rsplit('/').next().unwrap_or(&entry).to_owned();
-        Some(ImportOrigin {
-            archive: self.path.clone(),
-            logical: c.logical_path(),
-            file_name,
-        })
+        Some(ImportOrigin { archive: self.path.clone(), logical: c.logical_path(), file_name })
     }
 
     fn holds(&self, file: &Path) -> bool {
@@ -67,11 +59,7 @@ impl ChooserRow {
             parts.push(format!("Format {f}"));
         }
         if let Some(t) = self.info.tracks {
-            parts.push(format!(
-                "{} track{}",
-                group_digits(u64::from(t)),
-                if t == 1 { "" } else { "s" }
-            ));
+            parts.push(format!("{} track{}", group_digits(u64::from(t)), if t == 1 { "" } else { "s" }));
         }
         parts.push(match self.info.notes {
             Some(n) => format!("{} note{}", group_digits(n), if n == 1 { "" } else { "s" }),
@@ -109,18 +97,14 @@ impl PlumSpiritApp {
         let id = self.next_id();
         match jobs::spawn_open_archive(id, path, ctx) {
             Ok(job) => self.job = Some(job),
-            Err(e) => self.show_error(
-                "Could not open the archive.",
-                format!("A worker thread could not be started: {e}"),
-            ),
+            Err(e) => {
+                self.show_error("Could not open the archive.", format!("A worker thread could not be started: {e}"))
+            }
         }
     }
 
     pub(super) fn finish_open_archive(
-        &mut self,
-        path: PathBuf,
-        result: Result<(Opened, Vec<SmfInfo>), ArchiveError>,
-        ctx: &egui::Context,
+        &mut self, path: PathBuf, result: Result<(Opened, Vec<SmfInfo>), ArchiveError>, ctx: &egui::Context,
     ) {
         let name = files::display_name(&path);
         let (opened, infos) = match result {
@@ -132,10 +116,7 @@ impl PlumSpiritApp {
             Err(e) => {
                 log::error!("archive {} not opened: {e:?}", path.display());
                 self.note_recent(&path, RecentKind::Midi, false);
-                self.show_error(
-                    "Could not open the archive.",
-                    format!("{name}\n\n{}", e.user_message()),
-                );
+                self.show_error("Could not open the archive.", format!("{name}\n\n{}", e.user_message()));
                 return;
             }
         };
@@ -156,11 +137,7 @@ impl PlumSpiritApp {
             .candidates
             .iter()
             .zip(&infos)
-            .map(|(c, info)| ChooserRow {
-                logical: c.chain[1..].join(" › "),
-                size: c.size,
-                info: *info,
-            })
+            .map(|(c, info)| ChooserRow { logical: c.chain[1..].join(" › "), size: c.size, info: *info })
             .collect();
         let notes = opened.notes.clone();
         let single = rows.len() == 1;
@@ -168,22 +145,14 @@ impl PlumSpiritApp {
         if single {
             self.open_archive_entry(0, ctx);
         } else {
-            self.dialog = Some(Dialog::ArchiveChooser(Box::new(ArchiveChooser {
-                archive: name,
-                rows,
-                selected: 0,
-                notes,
-            })));
+            self.dialog =
+                Some(Dialog::ArchiveChooser(Box::new(ArchiveChooser { archive: name, rows, selected: 0, notes })));
         }
     }
 
     /// Opens candidate `i` of the open archive.
     pub(super) fn open_archive_entry(&mut self, i: usize, ctx: &egui::Context) {
-        let Some(file) = self
-            .archive_session
-            .as_ref()
-            .and_then(|s| s.opened.candidates.get(i))
-            .map(|c| c.file.clone())
+        let Some(file) = self.archive_session.as_ref().and_then(|s| s.opened.candidates.get(i)).map(|c| c.file.clone())
         else {
             return;
         };
@@ -192,24 +161,18 @@ impl PlumSpiritApp {
 
     /// The notes of the open archive (skipped entries), for the status details.
     pub(super) fn archive_notes(&self) -> Vec<String> {
-        self.archive_session
-            .as_ref()
-            .map(|s| s.opened.notes.clone())
-            .unwrap_or_default()
+        self.archive_session.as_ref().map(|s| s.opened.notes.clone()).unwrap_or_default()
     }
 
-    /// Drops the archive session (and deletes its spool) once nothing can
-    /// still open one of its files: no chooser, no import of one of them, no
-    /// 256-key question about one. Called every frame.
+    /// Drops the archive session (and deletes its spool) once nothing can still open one of its files: no chooser, no
+    /// import of one of them, no 256-key question about one. Called every frame.
     pub(super) fn release_unused_archive(&mut self) {
         let Some(s) = self.archive_session.as_ref() else {
             return;
         };
         let dialog = match &self.dialog {
             Some(Dialog::ArchiveChooser(_)) => true,
-            Some(Dialog::OpenWideKeys { path, .. } | Dialog::OpenCompatible { path, .. }) => {
-                s.holds(path)
-            }
+            Some(Dialog::OpenWideKeys { path, .. } | Dialog::OpenCompatible { path, .. }) => s.holds(path),
             _ => false,
         };
         let job = match self.job.as_ref().map(|j| &j.kind) {
@@ -217,10 +180,7 @@ impl PlumSpiritApp {
             _ => false,
         };
         if !dialog && !job {
-            log::info!(
-                "archive {} closed; temporary files removed",
-                s.path.display()
-            );
+            log::info!("archive {} closed; temporary files removed", s.path.display());
             self.archive_session = None;
         }
     }
@@ -233,10 +193,7 @@ pub fn is_archive_file(path: &Path) -> bool {
         return false;
     };
     let mut head = Vec::with_capacity(crate::archive::HEAD);
-    if f.take(crate::archive::HEAD as u64)
-        .read_to_end(&mut head)
-        .is_err()
-    {
+    if f.take(crate::archive::HEAD as u64).read_to_end(&mut head).is_err() {
         return false;
     }
     crate::archive::detect(&head).is_archive()
@@ -294,10 +251,7 @@ mod tests {
     }
 
     fn spool_of(h: &Harness) -> Option<PathBuf> {
-        h.app
-            .archive_session
-            .as_ref()
-            .map(|s| s.opened.spool.dir().to_path_buf())
+        h.app.archive_session.as_ref().map(|s| s.opened.spool.dir().to_path_buf())
     }
 
     #[test]
@@ -308,50 +262,20 @@ mod tests {
         let mut h = harness();
         open(&mut h, &direct);
         let want = h.doc().fingerprint();
-        let arch = d.file(
-            "Pack.zip",
-            &zip(&[ze("readme.txt", b"hello", 0), ze("songs/Song.mid", &a, 8)]),
-        );
+        let arch = d.file("Pack.zip", &zip(&[ze("readme.txt", b"hello", 0), ze("songs/Song.mid", &a, 8)]));
         open(&mut h, &arch);
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog);
-        assert_eq!(
-            h.doc().fingerprint(),
-            want,
-            "the same document as the direct file"
-        );
-        assert_eq!(
-            source(&h),
-            d.0.join("Song.mid"),
-            "shown next to the archive"
-        );
+        assert_eq!(h.doc().fingerprint(), want, "the same document as the direct file");
+        assert_eq!(source(&h), d.0.join("Song.mid"), "shown next to the archive");
         assert_eq!(h.doc().project().name, "Song");
         assert!(h.status().starts_with("Opened Song.mid"), "{}", h.status());
         let details = h.app.status.as_ref().unwrap().details.join("\n");
-        assert!(
-            details.contains("Opened from the archive: Pack.zip › songs/Song.mid"),
-            "{details}"
-        );
+        assert!(details.contains("Opened from the archive: Pack.zip › songs/Song.mid"), "{details}");
         assert_eq!(h.app.last_dir.as_deref(), Some(d.0.as_path()));
-        let recent: Vec<PathBuf> = h
-            .app
-            .recent
-            .entries()
-            .iter()
-            .map(|e| e.path.clone())
-            .collect();
-        assert!(
-            recent.contains(&crate::recent::canonical(&arch)),
-            "{recent:?}"
-        );
-        assert!(
-            !recent
-                .iter()
-                .any(|p| p.starts_with(std::env::temp_dir().join("plumspirit-archive")))
-        );
-        assert!(
-            h.app.archive_session.is_none(),
-            "the spool is gone once the file is open"
-        );
+        let recent: Vec<PathBuf> = h.app.recent.entries().iter().map(|e| e.path.clone()).collect();
+        assert!(recent.contains(&crate::recent::canonical(&arch)), "{recent:?}");
+        assert!(!recent.iter().any(|p| p.starts_with(std::env::temp_dir().join("plumspirit-archive"))));
+        assert!(h.app.archive_session.is_none(), "the spool is gone once the file is open");
     }
 
     #[test]
@@ -361,38 +285,19 @@ mod tests {
         let inner = gz(&tar(&[("deep/c.mid", b'0', &c)]));
         let arch = d.file(
             "pack.7z",
-            &sz_enc(
-                &[
-                    ("a.mid", &a),
-                    ("notes.txt", b"text"),
-                    ("b.mid", &b),
-                    ("more.tar.gz", &inner),
-                ],
-                &[],
-                true,
-            ),
+            &sz_enc(&[("a.mid", &a), ("notes.txt", b"text"), ("b.mid", &b), ("more.tar.gz", &inner)], &[], true),
         );
         let mut h = harness();
         open(&mut h, &arch);
         let Some(Dialog::ArchiveChooser(ch)) = h.app.dialog.clone() else {
             panic!("the chooser: {:?}", h.app.dialog);
         };
-        let rows: Vec<(String, String)> = ch
-            .rows
-            .iter()
-            .map(|r| (r.logical.clone(), r.details()))
-            .collect();
+        let rows: Vec<(String, String)> = ch.rows.iter().map(|r| (r.logical.clone(), r.details())).collect();
         assert_eq!(
             rows,
             [
-                (
-                    "a.mid".to_string(),
-                    format!("{} bytes · Format 0 · 1 track · 40 notes", a.len())
-                ),
-                (
-                    "b.mid".to_string(),
-                    format!("{} bytes · Format 0 · 1 track · 60 notes", b.len())
-                ),
+                ("a.mid".to_string(), format!("{} bytes · Format 0 · 1 track · 40 notes", a.len())),
+                ("b.mid".to_string(), format!("{} bytes · Format 0 · 1 track · 60 notes", b.len())),
                 (
                     "more.tar.gz › more.tar › deep/c.mid".to_string(),
                     format!("{} bytes · Format 0 · 1 track · 80 notes", c.len())
@@ -426,28 +331,15 @@ mod tests {
     fn archives_without_a_midi_or_damaged_ones_explain_why() {
         let d = Dir::new("none");
         let mut h = harness();
-        let arch = d.file(
-            "docs.zip",
-            &zip(&[
-                ze("readme.txt", b"hello", 0),
-                ze("old.rar", b"Rar!\x1A\x07\x01\x00rest", 0),
-            ]),
-        );
+        let arch =
+            d.file("docs.zip", &zip(&[ze("readme.txt", b"hello", 0), ze("old.rar", b"Rar!\x1A\x07\x01\x00rest", 0)]));
         open(&mut h, &arch);
-        let Some(Dialog::Message {
-            title,
-            body,
-            is_error,
-        }) = h.app.dialog.clone()
-        else {
+        let Some(Dialog::Message { title, body, is_error }) = h.app.dialog.clone() else {
             panic!("{:?}", h.app.dialog);
         };
         assert!(is_error);
         assert_eq!(title, "No MIDI file was found in the archive.");
-        assert!(
-            body.contains("There is no MIDI file in this archive."),
-            "{body}"
-        );
+        assert!(body.contains("There is no MIDI file in this archive."), "{body}");
         assert!(body.contains("old.rar” is a RAR archive"), "{body}");
         h.app.dialog = None;
         let mut bad = zip(&[ze("a.mid", &midi(1, 30), 8)]);
@@ -470,9 +362,7 @@ mod tests {
     #[test]
     fn a_256_key_file_in_an_archive_keeps_its_origin_when_opened_with_256_keys() {
         let d = Dir::new("wide");
-        let trk = [
-            0x00, 0x90, 0xC8, 0x64, 0x60, 0x80, 0xC8, 0x00, 0x00, 0xFF, 0x2F, 0x00,
-        ];
+        let trk = [0x00, 0x90, 0xC8, 0x64, 0x60, 0x80, 0xC8, 0x00, 0x00, 0xFF, 0x2F, 0x00];
         let mut wide = b"MThd\0\0\0\x06\0\x00\0\x01\x01\xE0MTrk".to_vec();
         wide.extend_from_slice(&(trk.len() as u32).to_be_bytes());
         wide.extend_from_slice(&trk);
@@ -486,17 +376,11 @@ mod tests {
         let spool = spool_of(&h).expect("kept for the question");
         assert!(path.starts_with(&spool));
         h.app.release_unused_archive();
-        assert!(
-            h.app.archive_session.is_some(),
-            "kept while the question is open"
-        );
+        assert!(h.app.archive_session.is_some(), "kept while the question is open");
         h.dialog_outcome(DialogOutcome::OpenWideKeys(path, false));
         h.wait_jobs();
         assert_eq!(source(&h), d.0.join("Wide.mid"));
-        assert_eq!(
-            h.doc().project().keys,
-            plumspirit_engine::model::project::KeyRange::Extended256
-        );
+        assert_eq!(h.doc().project().keys, plumspirit_engine::model::project::KeyRange::Extended256);
         assert!(h.app.archive_session.is_none() && !spool.exists());
     }
 
@@ -519,12 +403,7 @@ mod tests {
         let p = d.file("Riddim.mid", &long_vlq_midi());
         let mut h = harness();
         open(&mut h, &p);
-        let Some(Dialog::OpenCompatible {
-            path,
-            message,
-            keys,
-        }) = h.app.dialog.clone()
-        else {
+        let Some(Dialog::OpenCompatible { path, message, keys }) = h.app.dialog.clone() else {
             panic!("{:?}", h.app.dialog);
         };
         assert_eq!(
@@ -537,12 +416,7 @@ mod tests {
         assert_eq!(h.doc().project().name, "Riddim");
         assert_eq!(source(&h), p);
         let st = h.app.status.as_ref().unwrap();
-        assert!(
-            st.text
-                .starts_with("Opened Riddim.mid in Compatibility Mode — "),
-            "{}",
-            st.text
-        );
+        assert!(st.text.starts_with("Opened Riddim.mid in Compatibility Mode — "), "{}", st.text);
         assert!(
             st.details.iter().any(|l| l.starts_with(
                 "Compatibility Mode, track 1: 2 delta-time or length value(s) used more than the 4 bytes MIDI allows (the first at byte 22"
@@ -550,10 +424,7 @@ mod tests {
             "{:?}",
             st.details
         );
-        assert!(
-            h.doc().project().source.is_none(),
-            "no strict export from it"
-        );
+        assert!(h.doc().project().source.is_none(), "no strict export from it");
         // Cancel opens nothing.
         let mut h = harness();
         open(&mut h, &p);
@@ -565,18 +436,10 @@ mod tests {
     #[test]
     fn compatibility_mode_reaches_midi_files_inside_archives() {
         let d = Dir::new("compat-zip");
-        let arch = d.file(
-            "riddims.zip",
-            &zip(&[ze("vip/Riddim VIP.mid", &long_vlq_midi(), 8)]),
-        );
+        let arch = d.file("riddims.zip", &zip(&[ze("vip/Riddim VIP.mid", &long_vlq_midi(), 8)]));
         let mut h = harness();
         open(&mut h, &arch);
-        let Some(Dialog::OpenCompatible {
-            path,
-            message,
-            keys,
-        }) = h.app.dialog.clone()
-        else {
+        let Some(Dialog::OpenCompatible { path, message, keys }) = h.app.dialog.clone() else {
             panic!("{:?}", h.app.dialog);
         };
         assert!(message.starts_with("Riddim VIP.mid\n\n"), "{message}");
@@ -588,5 +451,31 @@ mod tests {
         assert_eq!(source(&h), d.0.join("Riddim VIP.mid"));
         assert!(h.status().contains("in Compatibility Mode"));
         assert!(h.app.archive_session.is_none() && !spool.exists());
+    }
+
+    /// v1.4 parity S42: a Spiderweb `.spwb` is packed with gzip but opens as a Spiderweb project (its shapes made into
+    /// notes), not as an archive; an older plain `.json` project opens too.
+    #[test]
+    fn a_spiderweb_project_opens_as_a_document_not_an_archive() {
+        let d = Dir::new("spwb");
+        let text = br#"{"version": 2, "app_version": "1.8.3", "ppq": 480,
+            "shapes": [{"kind": "line", "pts": [[0, 60], [1, 64]]}]}"#;
+        // gzip with one stored DEFLATE block
+        let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 1];
+        let n = text.len() as u16;
+        gz.extend_from_slice(&n.to_le_bytes());
+        gz.extend_from_slice(&(!n).to_le_bytes());
+        gz.extend_from_slice(text);
+        gz.extend_from_slice(&[0, 0, 0, 0]);
+        gz.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        let p = d.file("Web.spwb", &gz);
+        let mut h = harness();
+        open(&mut h, &p);
+        assert!(h.app.archive_session.is_none());
+        assert_eq!(h.doc().note_count(), 5, "{}", h.status());
+        assert!(h.status().contains("Spiderweb project"), "{}", h.status());
+        let j = d.file("Old.json", text);
+        open(&mut h, &j);
+        assert_eq!(h.doc().note_count(), 5, "{}", h.status());
     }
 }

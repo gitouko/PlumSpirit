@@ -1,13 +1,9 @@
-//! The Timing / Math / Analysis API (v1.0-beta1 B1-0032, `docs/LUA_API.md`
-//! "Timing and analysis").
+//! The Timing / Math / Analysis API (v1.0-beta1 B1-0032, `docs/LUA_API.md` "Timing and analysis").
 //!
-//! Project reads for the tempo map and meter (tempo and time signature at a
-//! tick, bar / beat positions, ticks ↔ seconds, note lengths), a quantize
-//! helper, and analysis of note queries and the selection through
-//! PlumSpirit's own engines: `SelectionAnalysis` (the Selection Analytics
-//! readout) and `AnalysisIndex` (the Progressor) give **exact** peak NPS /
-//! poly / PPS; `q:estimate()` is a fast upper bound and says so
-//! (`exact = false`).
+//! Project reads for the tempo map and meter (tempo and time signature at a tick, bar / beat positions, ticks ↔
+//! seconds, note lengths), a quantize helper, and analysis of note queries and the selection through PlumSpirit's own
+//! engines: `SelectionAnalysis` (the Selection Analytics readout) and `AnalysisIndex` (the Progressor) give **exact**
+//! peak NPS / poly / PPS; `q:estimate()` is a fast upper bound and says so (`exact = false`).
 
 use mlua::{Lua, Table, UserDataMethods, Value};
 use plumspirit_engine::analysis::selection::{SelectionAnalysis, SelectionInput};
@@ -36,9 +32,7 @@ fn window_ns(opts: Option<&Table>) -> mlua::Result<u64> {
         None => 1.0,
     };
     if !(secs.is_finite() && secs > 0.0 && secs <= 3600.0) {
-        return Err(runtime(format!(
-            "window_seconds must be more than 0 and at most 3600; {secs} is not."
-        )));
+        return Err(runtime(format!("window_seconds must be more than 0 and at most 3600; {secs} is not.")));
     }
     Ok((secs * 1e9).round() as u64)
 }
@@ -86,16 +80,9 @@ fn analysis_table(lua: &Lua, a: &SelectionAnalysis) -> mlua::Result<Table> {
     Ok(t)
 }
 
-fn run_analysis(
-    lua: &Lua,
-    doc: &PlumDocument,
-    inputs: &[SelectionInput],
-    window: u64,
-) -> mlua::Result<Table> {
+fn run_analysis(lua: &Lua, doc: &PlumDocument, inputs: &[SelectionInput], window: u64) -> mlua::Result<Table> {
     let timing = Timing::for_document(doc);
-    let cancel = lua
-        .app_data_ref::<super::notes::Budget>()
-        .map(|b| Arc::clone(&b.cancel));
+    let cancel = lua.app_data_ref::<super::notes::Budget>().map(|b| Arc::clone(&b.cancel));
     let a = SelectionAnalysis::build_for(inputs, &timing, window, cancel.as_deref())
         .ok_or_else(|| stop(Category::Canceled, "the script was canceled"))?;
     check_budget(lua)?;
@@ -103,39 +90,20 @@ fn run_analysis(
 }
 
 /// The analysis inputs of a query: its notes as a selection.
-fn query_input(
-    lua: &Lua,
-    w: &World,
-    q: &LuaNoteQuery,
-) -> mlua::Result<(SelectionInput, Vec<super::notes::Hit>)> {
+fn query_input(lua: &Lua, w: &World, q: &LuaNoteQuery) -> mlua::Result<(SelectionInput, Vec<super::notes::Hit>)> {
     let (host, hits) = super::notes::evaluate(lua, q)?;
-    let store = host
-        .notes(&w.doc)
-        .ok_or_else(|| runtime("Those notes no longer exist."))?;
+    let store = host.notes(&w.doc).ok_or_else(|| runtime("Those notes no longer exist."))?;
     let mut notes: NoteStore = store.clone();
     let mut b = plumspirit_engine::model::RankSetBuilder::default();
     for h in &hits {
         b.push(h.rank);
     }
-    notes
-        .select_ranks(&b.finish())
-        .map_err(|_| stop(Category::Internal, "the notes changed during the analysis"))?;
+    notes.select_ranks(&b.finish()).map_err(|_| stop(Category::Internal, "the notes changed during the analysis"))?;
     let correction = match host.content {
-        None => w
-            .doc
-            .index_of(host.track)
-            .and_then(|i| document_corrections(&w.doc).get(i).copied().flatten()),
+        None => w.doc.index_of(host.track).and_then(|i| document_corrections(&w.doc).get(i).copied().flatten()),
         Some(_) => None,
     };
-    Ok((
-        SelectionInput {
-            id: host.track,
-            notes,
-            correction,
-            shift: 0,
-        },
-        hits,
-    ))
+    Ok((SelectionInput { id: host.track, notes, correction, shift: 0 }, hits))
 }
 
 /// Installs `plum.timing`.
@@ -196,9 +164,7 @@ fn note_ticks(ppqn: u64, value: &str) -> Result<u64, String> {
         None => (body.parse::<u64>(), Ok(1)),
     };
     let (Ok(n), Ok(d)) = (n, d) else {
-        return Err(format!(
-            "\u{201C}{value}\u{201D} is not a note value (\"1/4\", \"1/8t\", \"1/16.\", \"1\")."
-        ));
+        return Err(format!("\u{201C}{value}\u{201D} is not a note value (\"1/4\", \"1/8t\", \"1/16.\", \"1\")."));
     };
     if n == 0 || d == 0 {
         return Err(format!("\u{201C}{value}\u{201D} is not a note value."));
@@ -207,9 +173,7 @@ fn note_ticks(ppqn: u64, value: &str) -> Result<u64, String> {
     let top = u128::from(ppqn) * 4 * u128::from(n) * u128::from(num);
     let bottom = u128::from(d) * u128::from(den);
     if top % bottom != 0 {
-        return Err(format!(
-            "{value} is not a whole number of ticks at {ppqn} PPQN."
-        ));
+        return Err(format!("{value} is not a whole number of ticks at {ppqn} PPQN."));
     }
     u64::try_from(top / bottom).map_err(|_| format!("{value} is too long."))
 }
@@ -217,10 +181,7 @@ fn note_ticks(ppqn: u64, value: &str) -> Result<u64, String> {
 /// Registers the timing and analysis methods (project and query handles).
 pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     fn project<R>(
-        lua: &Lua,
-        this: &LuaHandle,
-        name: &str,
-        f: impl FnOnce(&World) -> mlua::Result<R>,
+        lua: &Lua, this: &LuaHandle, name: &str, f: impl FnOnce(&World) -> mlua::Result<R>,
     ) -> mlua::Result<R> {
         with_world(lua, &this.0, |w, r| match r {
             Resolved::Project(_) | Resolved::Conductor(_) => f(w),
@@ -233,12 +194,9 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
             let c = w.doc.conductor();
             let points = c.tempo_points();
             let i = c.tempo_index_at(tick);
-            let p = points
-                .get(i)
-                .ok_or_else(|| runtime("The project has no tempo."))?;
+            let p = points.get(i).ok_or_else(|| runtime("The project has no tempo."))?;
             let t = lua.create_table()?;
-            let ramping =
-                p.interp == Interp::Linear && points.get(i + 1).is_some() && p.tick < tick;
+            let ramping = p.interp == Interp::Linear && points.get(i + 1).is_some() && p.tick < tick;
             if ramping {
                 let ppqn = w.doc.division().musical_ppqn().unwrap_or(960);
                 let map = plumspirit_engine::model::TempoMap::for_document(&w.doc, 48_000);
@@ -271,9 +229,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
         project(lua, this, "time_signature_at", |w| {
             let sigs = w.doc.conductor().time_signatures();
             let i = sigs.partition_point(|s| s.tick <= tick).saturating_sub(1);
-            let s = sigs
-                .get(i)
-                .ok_or_else(|| runtime("The project has no time signature."))?;
+            let s = sigs.get(i).ok_or_else(|| runtime("The project has no time signature."))?;
             let t = lua.create_table()?;
             t.set("numerator", i64::from(s.numerator))?;
             t.set("denominator", i64::from(s.denominator()))?;
@@ -284,9 +240,9 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     m.add_method("bar_beat", |lua, this, tick: Value| {
         let tick = ticks::from_lua(&tick, "The tick")?;
         project(lua, this, "bar_beat", |w| {
-            let (bar, beat, rest) = meter(&w.doc).bar_beat(tick).ok_or_else(|| {
-                runtime("This project has SMPTE timing: there are no bars or beats.")
-            })?;
+            let (bar, beat, rest) = meter(&w.doc)
+                .bar_beat(tick)
+                .ok_or_else(|| runtime("This project has SMPTE timing: there are no bars or beats."))?;
             let t = lua.create_table()?;
             t.set("bar", bar as i64)?;
             t.set("beat", beat as i64)?;
@@ -294,39 +250,28 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
             Ok(t)
         })
     });
-    m.add_method(
-        "tick_of",
-        |lua, this, (bar, beat, tick): (i64, Option<i64>, Option<i64>)| {
-            project(lua, this, "tick_of", |w| {
-                let mm = meter(&w.doc);
-                let bar_u = u64::try_from(bar)
-                    .ok()
-                    .filter(|&b| b >= 1)
-                    .ok_or_else(|| runtime(format!("Bars count from 1; {bar} is not a bar.")))?;
-                let start = mm
-                    .measure_start(bar_u)
-                    .ok_or_else(|| runtime("This project has SMPTE timing: there are no bars."))?;
-                let beat = beat.unwrap_or(1);
-                let beats = u64::try_from(beat - 1)
-                    .map_err(|_| runtime(format!("Beats count from 1; {beat} is not a beat.")))?;
-                let at = mm
-                    .advance_beats(start, beats)
-                    .ok_or_else(|| runtime("That position is past the last tick."))?;
-                let extra = u64::try_from(tick.unwrap_or(0))
-                    .map_err(|_| runtime("The tick within the beat must not be negative."))?;
-                ticks::to_lua(
-                    at.checked_add(extra)
-                        .ok_or_else(|| runtime("That position is past the last tick."))?,
-                )
-            })
-        },
-    );
+    m.add_method("tick_of", |lua, this, (bar, beat, tick): (i64, Option<i64>, Option<i64>)| {
+        project(lua, this, "tick_of", |w| {
+            let mm = meter(&w.doc);
+            let bar_u = u64::try_from(bar)
+                .ok()
+                .filter(|&b| b >= 1)
+                .ok_or_else(|| runtime(format!("Bars count from 1; {bar} is not a bar.")))?;
+            let start =
+                mm.measure_start(bar_u).ok_or_else(|| runtime("This project has SMPTE timing: there are no bars."))?;
+            let beat = beat.unwrap_or(1);
+            let beats =
+                u64::try_from(beat - 1).map_err(|_| runtime(format!("Beats count from 1; {beat} is not a beat.")))?;
+            let at = mm.advance_beats(start, beats).ok_or_else(|| runtime("That position is past the last tick."))?;
+            let extra = u64::try_from(tick.unwrap_or(0))
+                .map_err(|_| runtime("The tick within the beat must not be negative."))?;
+            ticks::to_lua(at.checked_add(extra).ok_or_else(|| runtime("That position is past the last tick."))?)
+        })
+    });
     m.add_method("tick_at_seconds", |lua, this, secs: f64| {
         project(lua, this, "tick_at_seconds", |w| {
             if !(secs.is_finite() && secs >= 0.0) {
-                return Err(runtime(format!(
-                    "The time must be 0 seconds or more; {secs} is not."
-                )));
+                return Err(runtime(format!("The time must be 0 seconds or more; {secs} is not.")));
             }
             // The analysis timebase: one frame per nanosecond.
             let map = plumspirit_engine::model::TempoMap::for_document_at(
@@ -343,33 +288,32 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     });
     m.add_method("note_length", |lua, this, value: String| {
         project(lua, this, "note_length", |w| {
-            let ppqn = w.doc.division().musical_ppqn().ok_or_else(|| {
-                runtime("This project has SMPTE timing: note values have no length in ticks.")
-            })?;
+            let ppqn = w
+                .doc
+                .division()
+                .musical_ppqn()
+                .ok_or_else(|| runtime("This project has SMPTE timing: note values have no length in ticks."))?;
             ticks::to_lua(note_ticks(ppqn, &value).map_err(runtime)?)
         })
     });
-    m.add_method(
-        "metrics_at",
-        |lua, this, (tick, opts): (Value, Option<Table>)| {
-            let tick = ticks::from_lua(&tick, "The tick")?;
-            let window = window_ns(opts.as_ref())?;
-            project(lua, this, "metrics_at", |w| {
-                let idx = project_index(lua, &w.doc)?;
-                let timing = Timing::for_document(&w.doc);
-                let mx = idx.metrics(&Scope::Project, &timing, tick, window);
-                let t = lua.create_table()?;
-                t.set("notes_passed", mx.notes_passed as i64)?;
-                t.set("total_notes", mx.total_notes as i64)?;
-                t.set("poly", mx.poly as i64)?;
-                t.set("nps", mx.nps as i64)?;
-                t.set("pps", mx.pps)?;
-                t.set("seconds", mx.nanos as f64 / 1e9)?;
-                t.set("exact", true)?;
-                Ok(t)
-            })
-        },
-    );
+    m.add_method("metrics_at", |lua, this, (tick, opts): (Value, Option<Table>)| {
+        let tick = ticks::from_lua(&tick, "The tick")?;
+        let window = window_ns(opts.as_ref())?;
+        project(lua, this, "metrics_at", |w| {
+            let idx = project_index(lua, &w.doc)?;
+            let timing = Timing::for_document(&w.doc);
+            let mx = idx.metrics(&Scope::Project, &timing, tick, window);
+            let t = lua.create_table()?;
+            t.set("notes_passed", mx.notes_passed as i64)?;
+            t.set("total_notes", mx.total_notes as i64)?;
+            t.set("poly", mx.poly as i64)?;
+            t.set("nps", mx.nps as i64)?;
+            t.set("pps", mx.pps)?;
+            t.set("seconds", mx.nanos as f64 / 1e9)?;
+            t.set("exact", true)?;
+            Ok(t)
+        })
+    });
 }
 
 /// Registers the analysis methods on note queries.
@@ -383,9 +327,7 @@ pub fn add_query_methods<M: UserDataMethods<LuaNoteQuery>>(m: &mut M) {
     m.add_method("estimate", |lua, this, ()| {
         let w = super::handles::current_world(lua).ok_or_else(|| runtime("No project is open."))?;
         let host = super::notes::host_of(lua, &this.host)?;
-        let store = host
-            .notes(&w.doc)
-            .ok_or_else(|| runtime("Those notes no longer exist."))?;
+        let store = host.notes(&w.doc).ok_or_else(|| runtime("Those notes no longer exist."))?;
         let f = &this.filter;
         let t1 = f.t1.map_or(u64::MAX, |t| t.saturating_sub(1));
         let t = lua.create_table()?;
@@ -430,8 +372,7 @@ pub fn add_query_methods<M: UserDataMethods<LuaNoteQuery>>(m: &mut M) {
     });
 }
 
-/// Analysis of every selected note of the project's tracks
-/// (`plum.selection.analytics`).
+/// Analysis of every selected note of the project's tracks (`plum.selection.analytics`).
 pub fn selection_analytics(lua: &Lua, opts: Option<&Table>) -> mlua::Result<Table> {
     let window = window_ns(opts)?;
     let w = super::handles::current_world(lua).ok_or_else(|| runtime("No project is open."))?;

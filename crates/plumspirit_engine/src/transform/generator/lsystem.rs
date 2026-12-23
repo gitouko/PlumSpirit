@@ -1,61 +1,44 @@
-//! Fractal / L-System (§159, `gen.lsystem`; `docs/GENERATORS.md` "Fractal /
-//! L-System"): the third Advanced generator — a string of symbols rewritten
-//! by rules a number of times, then read by a turtle, its path drawn by the
-//! shared path pen (`generator/path.rs`, as Lines, Arcs and Parametric).
-//! The base: the fractal plant X → F−[[X]+X]+F[+FX]−X, F → FF from the
-//! axiom X, 5 rewrites, turns of 22.5°, the turtle heading along time,
-//! stretched over the box.
+//! Fractal / L-System (§159, `gen.lsystem`; `docs/GENERATORS.md` "Fractal / L-System"): the third Advanced generator —
+//! a string of symbols rewritten by rules a number of times, then read by a turtle, its path drawn by the shared path
+//! pen (`generator/path.rs`, as Lines, Arcs and Parametric). The base: the fractal plant X → F−[[X]+X]+F[+FX]−X, F → FF
+//! from the axiom X, 5 rewrites, turns of 22.5°, the turtle heading along time, stretched over the box.
 //!
-//! **Bounded expansion**: the string is never stored. Before anything is
-//! rewritten, upper bounds of its length, of the segments drawn and of the
-//! branches closed are counted per symbol (the largest successor of every
-//! rule a symbol may take, rewrite by rewrite), and a request beyond the
-//! caps is refused with a sentence; the symbols are then rewritten depth
-//! first (recursion as deep as the rewrites, ≤ 12) and read by the turtle
-//! as they come. Every random choice is keyed by the symbol's place in the
-//! rewriting (its ancestors' choices), so it does not depend on order.
+//! **Bounded expansion**: the string is never stored. Before anything is rewritten, upper bounds of its length, of the
+//! segments drawn and of the branches closed are counted per symbol (the largest successor of every rule a symbol may
+//! take, rewrite by rewrite), and a request beyond the caps is refused with a sentence; the symbols are then rewritten
+//! depth first (recursion as deep as the rewrites, ≤ 12) and read by the turtle as they come. Every random choice is
+//! keyed by the symbol's place in the rewriting (its ancestors' choices), so it does not depend on order.
 //!
-//! The alphabet: `F` `G` draw a step, `f` `g` move a step without drawing,
-//! `+` / `−` turn left / right (left: towards higher pitches when heading
-//! along time), `|` turns back, `[` / `]` push / pop the turtle; other
-//! symbols only rewrite (c07 lets letters draw too). The pipeline:
+//! The alphabet: `F` `G` draw a step, `f` `g` move a step without drawing, `+` / `−` turn left / right (left: towards
+//! higher pitches when heading along time), `|` turns back, `[` / `]` push / pop the turtle; other symbols only rewrite
+//! (c07 lets letters draw too). The pipeline:
 //!
-//! 1. **Strings** — c01 axiom, c02 rules (`P=successor`, `;` between), c03
-//!    rewrites, c08 more rules for the same symbols chosen by the seed, c09
-//!    weights (a symbol's rules share 100 %: under it, the symbol may stay
-//!    as it is), c25 a rule set B taking over generation by generation (or
-//!    the evolution: every generation drawn in turn).
-//! 2. **Turtle** — c04 step, c05 angle, c06 branches (length per level,
-//!    extra turn), c07 drawing letters, c10 / c11 the steps of newer growth
-//!    scaled in time / pitch (a symbol's generation: when its line began —
-//!    a symbol rewritten into itself keeps its parent's), c17 pruning, c18
-//!    tropism, c19 seeded jitter of turns and steps, c23 joins between
-//!    branch tips, c24 a forest of several axioms side by side.
-//! 3. **Placement** — c21 mirror / radial copies about the start, the
-//!    plants and stages laid out along time, then stretched over the box
-//!    (c20 keeps the proportions instead; c04 draws at its own size from an
-//!    anchor, cut at the box); c22 wraps / reflects into the box.
-//! 4. **Drawing** — strokes along each piece (a piece: one branch depth, one
-//!    symbol class, one plant); by branch depth c12 thickness, c13 density,
-//!    c14 velocity, c15 gate, c16 subchannel.
+//! 1. **Strings** — c01 axiom, c02 rules (`P=successor`, `;` between), c03 rewrites, c08 more rules for the same
+//!    symbols chosen by the seed, c09 weights (a symbol's rules share 100 %: under it, the symbol may stay as it is),
+//!    c25 a rule set B taking over generation by generation (or the evolution: every generation drawn in turn).
+//! 2. **Turtle** — c04 step, c05 angle, c06 branches (length per level, extra turn), c07 drawing letters, c10 / c11 the
+//!    steps of newer growth scaled in time / pitch (a symbol's generation: when its line began — a symbol rewritten
+//!    into itself keeps its parent's), c17 pruning, c18 tropism, c19 seeded jitter of turns and steps, c23 joins
+//!    between branch tips, c24 a forest of several axioms side by side.
+//! 3. **Placement** — c21 mirror / radial copies about the start, the plants and stages laid out along time, then
+//!    stretched over the box (c20 keeps the proportions instead; c04 draws at its own size from an anchor, cut at the
+//!    box); c22 wraps / reflects into the box.
+//! 4. **Drawing** — strokes along each piece (a piece: one branch depth, one symbol class, one plant); by branch depth
+//!    c12 thickness, c13 density, c14 velocity, c15 gate, c16 subchannel.
 
 use super::super::param::*;
 use super::super::registry::{BuildCtx, ToolDef, ToolSpec};
 use super::super::rng::hash;
 use super::super::{Curve, Kernel, TransformError};
 use super::draw::{Aff, BoxG, Gb, Pt, clip_seg, positions};
-use super::path::{PathStyle, Scratch, VISIT_CAP, measure, too_many_visits};
+use super::path::{PathStyle, Paths, VISIT_CAP, measure, too_many_visits};
 use super::pen::{Brush, Draw};
 use super::{Frame, Shapes};
 use crate::midi::group_digits;
 use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
-pub const LSYSTEM: ToolDef = ToolDef {
-    id: "gen.lsystem",
-    spec: lsystem_spec,
-    build: lsystem_build,
-};
+pub const LSYSTEM: ToolDef = ToolDef { id: "gen.lsystem", spec: lsystem_spec, build: lsystem_build };
 
 /// The contract's 25 functions (catalog id, name, order).
 pub const FUNCTIONS: &[(&str, &str, u16)] = &[
@@ -66,44 +49,24 @@ pub const FUNCTIONS: &[(&str, &str, u16)] = &[
     ("c05_turn_angle", "Turn Angle", 50),
     ("c06_branch_push_pop", "Branch Push/Pop", 60),
     ("c07_multiple_symbols", "Multiple Symbols", 70),
-    (
-        "c08_stochastic_rules_with_seed",
-        "Stochastic Rules with Seed",
-        80,
-    ),
+    ("c08_stochastic_rules_with_seed", "Stochastic Rules with Seed", 80),
     ("c09_rule_weights", "Rule Weights", 90),
-    (
-        "c10_time_scale_per_generation",
-        "Time Scale Per Generation",
-        100,
-    ),
-    (
-        "c11_pitch_scale_per_generation",
-        "Pitch Scale Per Generation",
-        110,
-    ),
+    ("c10_time_scale_per_generation", "Time Scale Per Generation", 100),
+    ("c11_pitch_scale_per_generation", "Pitch Scale Per Generation", 110),
     ("c12_thickness_per_depth", "Thickness Per Depth", 120),
     ("c13_density_per_depth", "Density Per Depth", 130),
     ("c14_velocity_per_depth", "Velocity Per Depth", 140),
     ("c15_gate_per_depth", "Gate Per Depth", 150),
     ("c16_subchannel_per_depth", "Subchannel Per Depth", 160),
     ("c17_branch_pruning", "Branch Pruning", 170),
-    (
-        "c18_tropism_direction_bias",
-        "Tropism / Direction Bias",
-        180,
-    ),
+    ("c18_tropism_direction_bias", "Tropism / Direction Bias", 180),
     ("c19_growth_noise", "Growth Noise", 190),
     ("c20_bounding_box_fit", "Bounding-Box Fit", 200),
     ("c21_mirror_symmetry", "Mirror / Symmetry", 210),
     ("c22_wrap_reflect", "Wrap / Reflect", 220),
     ("c23_branch_join", "Branch Join", 230),
     ("c24_multi_axiom_forest", "Multi-Axiom Forest", 240),
-    (
-        "c25_rule_set_morph_evolution",
-        "Rule-Set Morph / Evolution",
-        250,
-    ),
+    ("c25_rule_set_morph_evolution", "Rule-Set Morph / Evolution", 250),
 ];
 
 /// The base: the axiom, the rules, the rewrites and the angle (degrees).
@@ -124,31 +87,16 @@ pub const SEGMENT_CAP: u128 = 1 << 20;
 /// Most points after wrapping / cutting.
 pub const POINT_CAP: f64 = (1u64 << 21) as f64;
 
-const ANCHORS: &[&str] = &[
-    "The box's start, middle row",
-    "The box's center",
-    "The box's start, lowest row",
-];
+const ANCHORS: &[&str] = &["The box's start, middle row", "The box's center", "The box's start, lowest row"];
 const FITS: &[&str] = &[
     "Keep the proportions (whole shape inside)",
     "Fit the box's width (proportions kept)",
     "Fit the box's height (proportions kept)",
 ];
-const AXES: &[&str] = &[
-    "None",
-    "Pitch mirror (about the start's row)",
-    "Time mirror (about the start)",
-    "Both",
-];
+const AXES: &[&str] = &["None", "Pitch mirror (about the start's row)", "Time mirror (about the start)", "Both"];
 const WRAPS: &[&str] = &["Wrap round", "Reflect"];
-const JOINS: &[&str] = &[
-    "Join the tips of sibling branches",
-    "Join each tip back to its branch point",
-];
-const MORPHS: &[&str] = &[
-    "Morph to rule set B over the generations",
-    "Evolution: each generation in turn along time",
-];
+const JOINS: &[&str] = &["Join the tips of sibling branches", "Join each tip back to its branch point"];
+const MORPHS: &[&str] = &["Morph to rule set B over the generations", "Evolution: each generation in turn along time"];
 
 // Random streams (tags).
 const T_PICK: u64 = 0x5049_434B;
@@ -161,18 +109,9 @@ const T_KEEP: u64 = 0x4B45_4550;
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const LSYSTEM_HELP: &[(&str, &str)] = &[
-    (
-        "c01_axiom",
-        "Starts the rewriting from a string of your own instead of the plant's X.",
-    ),
-    (
-        "c02_rewrite_rules",
-        "Uses rules of your own to rewrite the symbols instead of the fractal plant's.",
-    ),
-    (
-        "c03_iteration_depth",
-        "Sets how many times the rules rewrite the string instead of 5.",
-    ),
+    ("c01_axiom", "Starts the rewriting from a string of your own instead of the plant's X."),
+    ("c02_rewrite_rules", "Uses rules of your own to rewrite the symbols instead of the fractal plant's."),
+    ("c03_iteration_depth", "Sets how many times the rules rewrite the string instead of 5."),
     (
         "c03_iteration_depth.depth",
         "How many times every symbol is rewritten; each rewrite makes the drawing more detailed.",
@@ -185,192 +124,63 @@ const LSYSTEM_HELP: &[(&str, &str)] = &[
         "c04_turtle_step_length.anchor",
         "Where the turtle starts: at the box's start on its middle row, at its center, or at its start on its lowest row.",
     ),
-    (
-        "c05_turn_angle",
-        "Sets how far + and - turn the turtle instead of 22.5 degrees.",
-    ),
-    (
-        "c05_turn_angle.angle",
-        "How many degrees each + or - turns the turtle.",
-    ),
-    (
-        "c06_branch_push_pop",
-        "Shortens the steps inside branches and can turn each new branch further.",
-    ),
-    (
-        "c06_branch_push_pop.turn",
-        "An extra turn the turtle makes at the start of every branch, in degrees.",
-    ),
-    (
-        "c07_multiple_symbols",
-        "Lets other letters draw a step too, each with its own length and subchannel.",
-    ),
-    (
-        "c07_multiple_symbols.length",
-        "How long the listed letters' steps are, as a share of F's step.",
-    ),
-    (
-        "c07_multiple_symbols.sub_step",
-        "How many subchannel positions each listed letter moves from F's.",
-    ),
+    ("c05_turn_angle", "Sets how far + and - turn the turtle instead of 22.5 degrees."),
+    ("c05_turn_angle.angle", "How many degrees each + or - turns the turtle."),
+    ("c06_branch_push_pop", "Shortens the steps inside branches and can turn each new branch further."),
+    ("c06_branch_push_pop.turn", "An extra turn the turtle makes at the start of every branch, in degrees."),
+    ("c07_multiple_symbols", "Lets other letters draw a step too, each with its own length and subchannel."),
+    ("c07_multiple_symbols.length", "How long the listed letters' steps are, as a share of F's step."),
+    ("c07_multiple_symbols.sub_step", "How many subchannel positions each listed letter moves from F's."),
     (
         "c08_stochastic_rules_with_seed",
         "Adds more rules for the same symbols, so each place picks one at random (seeded).",
     ),
-    (
-        "c09_rule_weights",
-        "Sets how likely each rule is to be picked.",
-    ),
-    (
-        "c10_time_scale_per_generation",
-        "Makes newer growth shorter (or longer) in time than older growth.",
-    ),
-    (
-        "c11_pitch_scale_per_generation",
-        "Makes newer growth smaller (or larger) in pitch than older growth.",
-    ),
-    (
-        "c11_pitch_scale_per_generation.k",
-        "A step's pitch extent is multiplied by this once per generation of growth.",
-    ),
-    (
-        "c12_thickness_per_depth",
-        "Draws the trunk thick and each deeper branch thinner.",
-    ),
-    (
-        "c12_thickness_per_depth.rows",
-        "How many rows thick the trunk is.",
-    ),
-    (
-        "c12_thickness_per_depth.factor",
-        "Each branch's thickness as a share of the branch it grows from.",
-    ),
-    (
-        "c13_density_per_depth",
-        "Places separate notes along the path, fewer on deeper branches.",
-    ),
-    (
-        "c14_velocity_per_depth",
-        "Changes the velocity with each branch depth.",
-    ),
+    ("c09_rule_weights", "Sets how likely each rule is to be picked."),
+    ("c10_time_scale_per_generation", "Makes newer growth shorter (or longer) in time than older growth."),
+    ("c11_pitch_scale_per_generation", "Makes newer growth smaller (or larger) in pitch than older growth."),
+    ("c11_pitch_scale_per_generation.k", "A step's pitch extent is multiplied by this once per generation of growth."),
+    ("c12_thickness_per_depth", "Draws the trunk thick and each deeper branch thinner."),
+    ("c12_thickness_per_depth.rows", "How many rows thick the trunk is."),
+    ("c12_thickness_per_depth.factor", "Each branch's thickness as a share of the branch it grows from."),
+    ("c13_density_per_depth", "Places separate notes along the path, fewer on deeper branches."),
+    ("c14_velocity_per_depth", "Changes the velocity with each branch depth."),
     ("c14_velocity_per_depth.start", "The velocity of the trunk."),
-    (
-        "c14_velocity_per_depth.step",
-        "How much the velocity changes per branch depth (negative = softer).",
-    ),
-    (
-        "c15_gate_per_depth",
-        "Changes the note lengths with each branch depth.",
-    ),
-    (
-        "c15_gate_per_depth.start",
-        "The gate (share of each note's length) of the trunk.",
-    ),
-    (
-        "c15_gate_per_depth.factor",
-        "Each branch depth's gate as a share of the one before.",
-    ),
-    (
-        "c16_subchannel_per_depth",
-        "Moves each branch depth to the next subchannel (color).",
-    ),
-    (
-        "c16_subchannel_per_depth.step",
-        "How many subchannel positions each branch depth moves.",
-    ),
-    (
-        "c17_branch_pruning",
-        "Removes branches that are too deep, and others at random (seeded).",
-    ),
-    (
-        "c17_branch_pruning.depth",
-        "The deepest branch level that is kept.",
-    ),
-    (
-        "c17_branch_pruning.share",
-        "The chance that any branch is dropped.",
-    ),
-    (
-        "c18_tropism_direction_bias",
-        "Bends the growth toward a direction, like a plant leaning toward light.",
-    ),
-    (
-        "c18_tropism_direction_bias.strength",
-        "How far each step bends toward the direction.",
-    ),
-    (
-        "c19_growth_noise",
-        "Varies each turn and step a little at random (seeded), for a natural look.",
-    ),
-    (
-        "c19_growth_noise.angle",
-        "The largest random change of a turn, in degrees.",
-    ),
-    (
-        "c19_growth_noise.length",
-        "The largest random change of a step, as a share of the step.",
-    ),
-    (
-        "c20_bounding_box_fit",
-        "Fits the drawing into the box while keeping its proportions instead of stretching it.",
-    ),
-    (
-        "c20_bounding_box_fit.mode",
-        "Keep the whole shape inside, fill the box's width, or fill its height.",
-    ),
-    (
-        "c20_bounding_box_fit.margin",
-        "The space kept free around the drawing, as a share of the box.",
-    ),
-    (
-        "c21_mirror_symmetry",
-        "Adds mirrored and turned copies of the drawing around its start.",
-    ),
-    (
-        "c21_mirror_symmetry.axis",
-        "The mirror: none, in pitch about the start's row, in time about the start, or both.",
-    ),
-    (
-        "c22_wrap_reflect",
-        "Brings parts that leave the box back inside it.",
-    ),
-    (
-        "c22_wrap_reflect.mode",
-        "Wrap Round brings them back in at the other side; Reflect bounces them off the edges.",
-    ),
-    (
-        "c23_branch_join",
-        "Draws lines between branch tips, for a web or a net.",
-    ),
+    ("c14_velocity_per_depth.step", "How much the velocity changes per branch depth (negative = softer)."),
+    ("c15_gate_per_depth", "Changes the note lengths with each branch depth."),
+    ("c15_gate_per_depth.start", "The gate (share of each note's length) of the trunk."),
+    ("c15_gate_per_depth.factor", "Each branch depth's gate as a share of the one before."),
+    ("c16_subchannel_per_depth", "Moves each branch depth to the next subchannel (color)."),
+    ("c16_subchannel_per_depth.step", "How many subchannel positions each branch depth moves."),
+    ("c17_branch_pruning", "Removes branches that are too deep, and others at random (seeded)."),
+    ("c17_branch_pruning.depth", "The deepest branch level that is kept."),
+    ("c17_branch_pruning.share", "The chance that any branch is dropped."),
+    ("c18_tropism_direction_bias", "Bends the growth toward a direction, like a plant leaning toward light."),
+    ("c18_tropism_direction_bias.strength", "How far each step bends toward the direction."),
+    ("c19_growth_noise", "Varies each turn and step a little at random (seeded), for a natural look."),
+    ("c19_growth_noise.angle", "The largest random change of a turn, in degrees."),
+    ("c19_growth_noise.length", "The largest random change of a step, as a share of the step."),
+    ("c20_bounding_box_fit", "Fits the drawing into the box while keeping its proportions instead of stretching it."),
+    ("c20_bounding_box_fit.mode", "Keep the whole shape inside, fill the box's width, or fill its height."),
+    ("c20_bounding_box_fit.margin", "The space kept free around the drawing, as a share of the box."),
+    ("c21_mirror_symmetry", "Adds mirrored and turned copies of the drawing around its start."),
+    ("c21_mirror_symmetry.axis", "The mirror: none, in pitch about the start's row, in time about the start, or both."),
+    ("c22_wrap_reflect", "Brings parts that leave the box back inside it."),
+    ("c22_wrap_reflect.mode", "Wrap Round brings them back in at the other side; Reflect bounces them off the edges."),
+    ("c23_branch_join", "Draws lines between branch tips, for a web or a net."),
     (
         "c23_branch_join.mode",
         "Join the tips of branches that grow from the same point, or join each tip back to where its branch began.",
     ),
-    (
-        "c24_multi_axiom_forest",
-        "Grows several plants side by side, each from its own axiom.",
-    ),
+    ("c24_multi_axiom_forest", "Grows several plants side by side, each from its own axiom."),
     ("c24_multi_axiom_forest.count", "How many plants grow."),
-    (
-        "c24_multi_axiom_forest.gap",
-        "The space between plants, as a share of the widest plant.",
-    ),
-    (
-        "c24_multi_axiom_forest.sub_step",
-        "How many subchannel positions each plant moves from the previous one.",
-    ),
-    (
-        "c25_rule_set_morph_evolution",
-        "Changes the rules gradually to a second set, or draws every generation in turn.",
-    ),
+    ("c24_multi_axiom_forest.gap", "The space between plants, as a share of the widest plant."),
+    ("c24_multi_axiom_forest.sub_step", "How many subchannel positions each plant moves from the previous one."),
+    ("c25_rule_set_morph_evolution", "Changes the rules gradually to a second set, or draws every generation in turn."),
     (
         "c25_rule_set_morph_evolution.mode",
         "Morph switches to rule set B over the generations; Evolution draws each generation one after another along time.",
     ),
-    (
-        "c25_rule_set_morph_evolution.rules",
-        "The second set of rules, written like the rules above.",
-    ),
+    ("c25_rule_set_morph_evolution.rules", "The second set of rules, written like the rules above."),
     (
         "c25_rule_set_morph_evolution.gap",
         "The space between the generations drawn by Evolution, as a share of a generation's width.",
@@ -499,10 +309,7 @@ fn cap(what: &str) -> String {
 /// no `=` or `;`, at most [`RULE_LEN`], brackets balanced.
 pub fn symbols(s: &str, what: &str) -> Result<Vec<u8>, String> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    if let Some(c) = s
-        .chars()
-        .find(|c| !c.is_ascii_graphic() || *c == '=' || *c == ';')
-    {
+    if let Some(c) = s.chars().find(|c| !c.is_ascii_graphic() || *c == '=' || *c == ';') {
         return Err(format!(
             "The symbol “{c}” in {what} is not allowed — use letters, digits and signs such as + - | [ ]."
         ));
@@ -529,8 +336,7 @@ pub fn symbols(s: &str, what: &str) -> Result<Vec<u8>, String> {
     Ok(s.into_bytes())
 }
 
-/// Parses rules `P=successor` separated by `;` or new lines; `what` names
-/// the set in sentences.
+/// Parses rules `P=successor` separated by `;` or new lines; `what` names the set in sentences.
 pub fn parse_rules(text: &str, what: &str) -> Result<Vec<(u8, Vec<u8>)>, String> {
     let mut out = Vec::new();
     for entry in text.split([';', '\n']) {
@@ -543,15 +349,11 @@ pub fn parse_rules(text: &str, what: &str) -> Result<Vec<(u8, Vec<u8>)>, String>
             return Err(format!("{} has more than {MAX_RULES} rules.", cap(what)));
         }
         let Some((p, s)) = e.split_once('=') else {
-            return Err(format!(
-                "Rule {n} of {what} has no = — write it as X=F[+X]."
-            ));
+            return Err(format!("Rule {n} of {what} has no = — write it as X=F[+X]."));
         };
         let pb = p.as_bytes();
         if pb.len() != 1 || !pb[0].is_ascii_graphic() || matches!(pb[0], b'[' | b']' | b';') {
-            return Err(format!(
-                "Rule {n} of {what} needs one symbol before = (it has “{p}”)."
-            ));
+            return Err(format!("Rule {n} of {what} needs one symbol before = (it has “{p}”)."));
         }
         out.push((pb[0], symbols(s, &format!("rule {n} ({p}) of {what}"))?));
     }
@@ -566,9 +368,7 @@ struct Set {
 
 impl Set {
     fn new() -> Set {
-        Set {
-            by: vec![Vec::new(); 128],
-        }
+        Set { by: vec![Vec::new(); 128] }
     }
 
     fn add(&mut self, rules: Vec<(u8, Vec<u8>)>, weights: &mut dyn Iterator<Item = f64>) {
@@ -640,23 +440,15 @@ impl Cfg {
         }
         let mut rules = parse_rules(BASE_RULES, "the rules").map_err(bad)?;
         if on("c02_rewrite_rules") {
-            rules = parse_rules(&p.text("c02_rewrite_rules.rules"), "the rewrite rules")
-                .map_err(bad)?;
+            rules = parse_rules(&p.text("c02_rewrite_rules.rules"), "the rewrite rules").map_err(bad)?;
         }
         let more = if on("c08_stochastic_rules_with_seed") {
-            parse_rules(
-                &p.text("c08_stochastic_rules_with_seed.rules"),
-                "the more rules",
-            )
-            .map_err(bad)?
+            parse_rules(&p.text("c08_stochastic_rules_with_seed.rules"), "the more rules").map_err(bad)?
         } else {
             Vec::new()
         };
         let weights: Vec<f64> = if on("c09_rule_weights") {
-            p.list("c09_rule_weights.weights")
-                .iter()
-                .map(|&w| w.clamp(0, 1000) as f64 / 100.0)
-                .collect()
+            p.list("c09_rule_weights.weights").iter().map(|&w| w.clamp(0, 1000) as f64 / 100.0).collect()
         } else {
             Vec::new()
         };
@@ -693,29 +485,21 @@ impl Cfg {
             forest: None,
         };
         if on("c03_iteration_depth") {
-            c.depth = p
-                .int("c03_iteration_depth.depth")
-                .clamp(0, i64::from(MAX_DEPTH)) as u32;
+            c.depth = p.int("c03_iteration_depth.depth").clamp(0, i64::from(MAX_DEPTH)) as u32;
         }
         if on("c04_turtle_step_length") {
             c.step = Some((
                 p.float("c04_turtle_step_length.step").clamp(0.01, 64.0),
-                p.choice("c04_turtle_step_length.anchor")
-                    .min(ANCHORS.len() - 1),
+                p.choice("c04_turtle_step_length.anchor").min(ANCHORS.len() - 1),
             ));
         }
         if on("c05_turn_angle") {
-            c.angle = p
-                .float("c05_turn_angle.angle")
-                .clamp(0.0, 180.0)
-                .to_radians();
+            c.angle = p.float("c05_turn_angle.angle").clamp(0.0, 180.0).to_radians();
         }
         if on("c06_branch_push_pop") {
             c.branch = Some((
                 pct("c06_branch_push_pop.length").clamp(0.1, 1.0),
-                p.float("c06_branch_push_pop.turn")
-                    .clamp(-90.0, 90.0)
-                    .to_radians(),
+                p.float("c06_branch_push_pop.turn").clamp(-90.0, 90.0).to_radians(),
             ));
         }
         if on("c07_multiple_symbols") {
@@ -772,17 +556,13 @@ impl Cfg {
         }
         if on("c18_tropism_direction_bias") {
             c.tropism = Some((
-                p.float("c18_tropism_direction_bias.angle")
-                    .clamp(-180.0, 180.0)
-                    .to_radians(),
+                p.float("c18_tropism_direction_bias.angle").clamp(-180.0, 180.0).to_radians(),
                 pct("c18_tropism_direction_bias.strength").clamp(0.0, 1.0),
             ));
         }
         if on("c19_growth_noise") {
             c.noise = Some((
-                p.float("c19_growth_noise.angle")
-                    .clamp(0.0, 90.0)
-                    .to_radians(),
+                p.float("c19_growth_noise.angle").clamp(0.0, 90.0).to_radians(),
                 pct("c19_growth_noise.length").clamp(0.0, 0.9),
             ));
         }
@@ -799,10 +579,8 @@ impl Cfg {
             );
         }
         if on("c22_wrap_reflect") {
-            c.wrap = Some((
-                p.choice("c22_wrap_reflect.mode") == 1,
-                p.float("c22_wrap_reflect.extent").clamp(1.0, 16.0),
-            ));
+            c.wrap =
+                Some((p.choice("c22_wrap_reflect.mode") == 1, p.float("c22_wrap_reflect.extent").clamp(1.0, 16.0)));
         }
         if on("c23_branch_join") {
             c.join = Some(p.choice("c23_branch_join.mode").min(JOINS.len() - 1));
@@ -838,10 +616,7 @@ impl Cfg {
                 c.evolution = Some(pct(&format!("{k}.gap")).clamp(0.0, 2.0));
             } else {
                 let mut b = Set::new();
-                b.add(
-                    parse_rules(&p.text(&format!("{k}.rules")), "rule set B").map_err(bad)?,
-                    &mut std::iter::empty(),
-                );
+                b.add(parse_rules(&p.text(&format!("{k}.rules")), "rule set B").map_err(bad)?, &mut std::iter::empty());
                 c.b = Some((b, pct(&format!("{k}.amount")).clamp(0.0, 1.0)));
             }
         }
@@ -850,11 +625,7 @@ impl Cfg {
 
     /// Whether symbol `s` can be rewritten.
     fn rewrites(&self, s: u8) -> bool {
-        self.a.has(s)
-            || self
-                .b
-                .as_ref()
-                .is_some_and(|(b, amt)| *amt > 0.0 && b.has(s))
+        self.a.has(s) || self.b.as_ref().is_some_and(|(b, amt)| *amt > 0.0 && b.has(s))
     }
 
     /// The class of a drawing symbol: 0 for F / G, k + 1 for c07's letter k.
@@ -862,20 +633,15 @@ impl Cfg {
         if s == b'F' || s == b'G' {
             return Some(0);
         }
-        self.letters
-            .iter()
-            .position(|&l| l == s)
-            .map(|k| k as u32 + 1)
+        self.letters.iter().position(|&l| l == s).map(|k| k as u32 + 1)
     }
 
-    /// The successor symbol `s` takes at rewrite `g` (1 – depth) at the
-    /// place keyed `key`, or `None` to stay as it is.
+    /// The successor symbol `s` takes at rewrite `g` (1 – depth) at the place keyed `key`, or `None` to stay as it is.
     fn choose(&self, seed: u64, s: u8, g: u32, key: u64) -> Option<&[u8]> {
         let unit = |tag: u64| (hash(&[seed, tag, key]) >> 11) as f64 / (1u64 << 53) as f64;
         if let Some((b, amt)) = &self.b {
             let alts = &b.by[usize::from(s)];
-            if !alts.is_empty() && unit(T_MORPH) < amt * f64::from(g) / f64::from(self.depth.max(1))
-            {
+            if !alts.is_empty() && unit(T_MORPH) < amt * f64::from(g) / f64::from(self.depth.max(1)) {
                 let k = ((unit(T_PICKB) * alts.len() as f64) as usize).min(alts.len() - 1);
                 return Some(&alts[k].0);
             }
@@ -901,25 +667,13 @@ impl Cfg {
             }
         }
         // Rounding: the rules share all of it.
-        if total >= 1.0 {
-            alts.iter()
-                .rev()
-                .find(|a| a.1 > 0.0)
-                .map(|a| a.0.as_slice())
-        } else {
-            None
-        }
+        if total >= 1.0 { alts.iter().rev().find(|a| a.1 > 0.0).map(|a| a.0.as_slice()) } else { None }
     }
 
-    /// Upper bounds per symbol after 0, 1, … `depth` rewrites: the symbols,
-    /// the segments drawn and the branches closed.
+    /// Upper bounds per symbol after 0, 1, … `depth` rewrites: the symbols, the segments drawn and the branches closed.
     fn bounds(&self, depth: u32) -> Vec<Vec<[u128; 3]>> {
         let draws = |s: u8| u128::from(self.class(s).is_some());
-        let mut levels = vec![
-            (0..128u8)
-                .map(|s| [1, draws(s), u128::from(s == b']')])
-                .collect::<Vec<_>>(),
-        ];
+        let mut levels = vec![(0..128u8).map(|s| [1, draws(s), u128::from(s == b']')]).collect::<Vec<_>>()];
         for _ in 0..depth {
             let prev = levels.last().expect("a level");
             let mut cur = prev.clone();
@@ -974,18 +728,11 @@ impl Cfg {
             Some((ax, _, _)) => ax.iter().map(|a| a.as_slice()).collect(),
             None => vec![&self.axiom],
         };
-        let stages: Vec<u32> = if self.evolution.is_some() && self.depth > 0 {
-            (1..=self.depth).collect()
-        } else {
-            vec![self.depth]
-        };
+        let stages: Vec<u32> =
+            if self.evolution.is_some() && self.depth > 0 { (1..=self.depth).collect() } else { vec![self.depth] };
         let mut out = Vec::new();
         for (k, ax) in plants.into_iter().enumerate() {
-            let s = if k == 0 {
-                seed
-            } else {
-                hash(&[seed, 0x504C_414E, k as u64])
-            };
+            let s = if k == 0 { seed } else { hash(&[seed, 0x504C_414E, k as u64]) };
             for &d in &stages {
                 out.push((ax, d, s, k));
             }
@@ -1004,8 +751,7 @@ impl Cfg {
     }
 }
 
-/// One piece of the turtle's path: its points, branch depth, symbol class
-/// and plant.
+/// One piece of the turtle's path: its points, branch depth, symbol class and plant.
 #[derive(Clone, Debug)]
 struct Raw {
     pts: Vec<(f64, f64)>,
@@ -1049,24 +795,14 @@ impl Turtle<'_> {
                 self.out[i].pts.push(b);
             }
             _ => {
-                self.out.push(Raw {
-                    pts: vec![a, b],
-                    depth,
-                    class,
-                    plant: self.plant,
-                });
+                self.out.push(Raw { pts: vec![a, b], depth, class, plant: self.plant });
                 self.cur = Some(self.out.len() - 1);
             }
         }
     }
 
     fn join(&mut self, a: (f64, f64), b: (f64, f64), depth: u32) {
-        self.out.push(Raw {
-            pts: vec![a, b],
-            depth,
-            class: 0,
-            plant: self.plant,
-        });
+        self.out.push(Raw { pts: vec![a, b], depth, class: 0, plant: self.plant });
     }
 
     fn leaf(&mut self, s: u8, origin: u32, key: u64) {
@@ -1090,8 +826,7 @@ impl Turtle<'_> {
             b'|' => self.st.h += PI,
             b'[' => {
                 if let Some((deepest, share)) = c.prune
-                    && (self.st.depth + 1 > deepest
-                        || (share > 0.0 && self.unit(T_PRUNE, key) < share))
+                    && (self.st.depth + 1 > deepest || (share > 0.0 && self.unit(T_PRUNE, key) < share))
                 {
                     self.skip = 1;
                     return;
@@ -1176,8 +911,7 @@ struct Walk<'a, 'b> {
 }
 
 impl Walk<'_, '_> {
-    /// Symbol `s` of generation `origin` at the place keyed `key`, after
-    /// `done` rewrites.
+    /// Symbol `s` of generation `origin` at the place keyed `key`, after `done` rewrites.
     fn walk(&mut self, s: u8, origin: u32, key: u64, done: u32) {
         let cfg = self.cfg;
         if done >= self.depth || !cfg.rewrites(s) {
@@ -1216,10 +950,7 @@ fn extent(pieces: &[Raw]) -> Option<[f64; 4]> {
 }
 
 /// What is drawn: the pieces (grid units) with their styles and brushes.
-#[derive(Debug, Default)]
-struct Built {
-    paths: Vec<(Vec<Pt>, PathStyle, Brush)>,
-}
+type Built = Paths<Brush>;
 
 struct LSystem {
     cfg: Cfg,
@@ -1228,10 +959,7 @@ struct LSystem {
 
 impl LSystem {
     fn new(cfg: Cfg) -> LSystem {
-        LSystem {
-            cfg,
-            built: OnceLock::new(),
-        }
+        LSystem { cfg, built: OnceLock::new() }
     }
 
     /// The caps' sentences, counted before anything is rewritten.
@@ -1250,11 +978,7 @@ impl LSystem {
         }
         segs = segs.saturating_mul(c.copies());
         let say = |n: u128| {
-            if n > u128::from(u64::MAX) {
-                "more than 18 quintillion".to_string()
-            } else {
-                group_digits(n as u64)
-            }
+            if n > u128::from(u64::MAX) { "more than 18 quintillion".to_string() } else { group_digits(n as u64) }
         };
         if syms > SYMBOL_CAP {
             return Err(TransformError::TooLarge(format!(
@@ -1282,13 +1006,7 @@ impl LSystem {
                 cfg: c,
                 seed: s,
                 plant,
-                st: St {
-                    x: 0.0,
-                    y: 0.0,
-                    h: 0.0,
-                    depth: 0,
-                    len: 1.0,
-                },
+                st: St { x: 0.0, y: 0.0, h: 0.0, depth: 0, len: 1.0 },
                 stack: Vec::new(),
                 tips: vec![None],
                 skip: 0,
@@ -1296,12 +1014,7 @@ impl LSystem {
                 out: Vec::new(),
             };
             {
-                let mut w = Walk {
-                    cfg: c,
-                    seed: s,
-                    depth: d,
-                    turtle: &mut t,
-                };
+                let mut w = Walk { cfg: c, seed: s, depth: d, turtle: &mut t };
                 for (i, &sym) in ax.iter().enumerate() {
                     w.walk(sym, 0, hash(&[s, 0x4158_494F, i as u64]), 0);
                 }
@@ -1350,11 +1063,7 @@ impl LSystem {
             _ => 0.0,
         };
         let boxes: Vec<Option<[f64; 4]>> = items.iter().map(|p| extent(p)).collect();
-        let widest = boxes
-            .iter()
-            .flatten()
-            .map(|b| b[2] - b[0])
-            .fold(0.0f64, f64::max);
+        let widest = boxes.iter().flatten().map(|b| b[2] - b[0]).fold(0.0f64, f64::max);
         let gap = gap * if widest > 0.0 { widest } else { 1.0 };
         let mut at = 0.0;
         let mut out = Vec::new();
@@ -1388,16 +1097,8 @@ impl LSystem {
         type Map = Box<dyn Fn((f64, f64)) -> (f64, f64)>;
         let map: Map = match (c.fit, c.step) {
             (Some((mode, m)), _) => {
-                let rx = if w > 0.0 {
-                    (1.0 - 2.0 * m) * gw / w
-                } else {
-                    f64::INFINITY
-                };
-                let ry = if h > 0.0 {
-                    (1.0 - 2.0 * m) * gh / h
-                } else {
-                    f64::INFINITY
-                };
+                let rx = if w > 0.0 { (1.0 - 2.0 * m) * gw / w } else { f64::INFINITY };
+                let ry = if h > 0.0 { (1.0 - 2.0 * m) * gh / h } else { f64::INFINITY };
                 let mut s = match mode {
                     1 => rx,
                     2 => ry,
@@ -1409,12 +1110,7 @@ impl LSystem {
                 if !s.is_finite() {
                     s = 0.0;
                 }
-                Box::new(move |p| {
-                    (
-                        0.5 + share(s * (p.0 - cx), gw),
-                        0.5 + share(s * (p.1 - cy), gh),
-                    )
-                })
+                Box::new(move |p| (0.5 + share(s * (p.0 - cx), gw), 0.5 + share(s * (p.1 - cy), gh)))
             }
             (None, Some((step, anchor))) => {
                 let (ax, ay) = match anchor {
@@ -1425,10 +1121,7 @@ impl LSystem {
                 Box::new(move |p| (ax + share(step * p.0, gw), ay + share(step * p.1, gh)))
             }
             (None, None) => Box::new(move |p| {
-                (
-                    if w > 0.0 { (p.0 - e[0]) / w } else { 0.5 },
-                    if h > 0.0 { (p.1 - e[1]) / h } else { 0.5 },
-                )
+                (if w > 0.0 { (p.0 - e[0]) / w } else { 0.5 }, if h > 0.0 { (p.1 - e[1]) / h } else { 0.5 })
             }),
         };
         let mut placed: Vec<Raw> = raw
@@ -1448,11 +1141,7 @@ impl LSystem {
                 n += r.pts.len() as f64;
                 for q in r.pts.windows(2) {
                     for j in 0..2 {
-                        let (a, b) = if j == 0 {
-                            (q[0].0, q[1].0)
-                        } else {
-                            (q[0].1, q[1].1)
-                        };
+                        let (a, b) = if j == 0 { (q[0].0, q[1].0) } else { (q[0].1, q[1].1) };
                         let (a, b) = (sc(a), sc(b));
                         n += (a.max(b).ceil() - a.min(b).floor()).max(0.0);
                     }
@@ -1484,10 +1173,7 @@ impl LSystem {
         let g = BoxG::of(f);
         let gb = Gb::of(&g, 0.0);
         let placed = self.place(self.grow(f.seed), &gb)?;
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
+        let m = Aff { a: g.step, ..Aff::ID };
         let mut visits = 0.0;
         let mut b = Built::default();
         for r in placed {
@@ -1535,7 +1221,7 @@ impl LSystem {
                 + u64::from(c.letter_sub) * u64::from(r.class)
                 + plant_sub;
             br.sub = sub.min(4095) as u32;
-            b.paths.push((pts, st, br));
+            b.0.push((pts, st, br));
         }
         Ok(b)
     }
@@ -1552,12 +1238,7 @@ fn cut(r: &Raw) -> Vec<Raw> {
     let mut cur: Vec<(f64, f64)> = Vec::new();
     let flush = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<Raw>| {
         if cur.len() >= 2 {
-            out.push(Raw {
-                pts: std::mem::take(cur),
-                depth: r.depth,
-                class: r.class,
-                plant: r.plant,
-            });
+            out.push(Raw { pts: std::mem::take(cur), depth: r.depth, class: r.class, plant: r.plant });
         } else {
             cur.clear();
         }
@@ -1583,36 +1264,23 @@ fn cut(r: &Raw) -> Vec<Raw> {
     out
 }
 
-/// Piece `r` scaled by `k` about the box's centre and brought back into it:
-/// wrapped (a new piece in each cell) or reflected, cut exactly where it
-/// crosses the cells' edges.
+/// Piece `r` scaled by `k` about the box's centre and brought back into it: wrapped (a new piece in each cell) or
+/// reflected, cut exactly where it crosses the cells' edges.
 fn fold(r: &Raw, k: f64, reflect: bool) -> Vec<Raw> {
     let sc = |p: (f64, f64)| (0.5 + (p.0 - 0.5) * k, 0.5 + (p.1 - 0.5) * k);
     let back = |q: (f64, f64), cell: (i64, i64)| {
         let f = |v: f64, c: i64| {
             let r = v - c as f64;
-            if reflect && c.rem_euclid(2) == 1 {
-                1.0 - r
-            } else {
-                r
-            }
+            if reflect && c.rem_euclid(2) == 1 { 1.0 - r } else { r }
         };
-        (
-            f(q.0, cell.0).clamp(0.0, 1.0),
-            f(q.1, cell.1).clamp(0.0, 1.0),
-        )
+        (f(q.0, cell.0).clamp(0.0, 1.0), f(q.1, cell.1).clamp(0.0, 1.0))
     };
     let mut out = Vec::new();
     let mut cur: Vec<(f64, f64)> = Vec::new();
     let mut cell_now: Option<(i64, i64)> = None;
     let push = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<Raw>| {
         if cur.len() >= 2 {
-            out.push(Raw {
-                pts: std::mem::take(cur),
-                depth: r.depth,
-                class: r.class,
-                plant: r.plant,
-            });
+            out.push(Raw { pts: std::mem::take(cur), depth: r.depth, class: r.class, plant: r.plant });
         } else {
             cur.clear();
         }
@@ -1658,72 +1326,16 @@ fn fold(r: &Raw, k: f64, reflect: bool) -> Vec<Raw> {
 
 impl Shapes for LSystem {
     fn draw(&self, f: &Frame, pen: &mut dyn Draw) -> bool {
-        let Some(b) = self.built(f) else {
-            return true;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut sc = Scratch::default();
-        for (p, st, br) in &b.paths {
-            let mut fl = f.clone();
-            fl.brush = *br;
-            let mut pts: Vec<Pt> = p.iter().map(|&q| m.ap(q)).collect();
-            if !st.draw(&mut pts, false, &g, &fl, &rows, pen, &mut sc) {
-                return false;
-            }
-        }
-        true
+        self.built(f).is_none_or(|b| b.draw(f, pen, |b| *b))
     }
 
     fn bound(&self, f: &Frame) -> u64 {
-        let Some(b) = self.built(f) else {
-            return 0;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut total = 0.0;
-        for (p, st, _) in &b.paths {
-            let q: Vec<Pt> = p.iter().map(|&x| m.ap(x)).collect();
-            total += st.bound(&measure(&q, &g), false, f, &rows) + 1.0;
-        }
-        if total.is_finite() && total < u64::MAX as f64 {
-            total.ceil() as u64
-        } else {
-            u64::MAX
-        }
+        self.built(f).map_or(0, |b| b.bound(f))
     }
 
     fn floor(&self, f: &Frame) -> u64 {
-        let Some(b) = self.built(f) else {
-            return 0;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        // Branches, copies and joins overlap (their notes merge): the most
-        // any one piece is sure to draw.
-        let mut most = 0.0f64;
-        for (p, st, br) in &b.paths {
-            let mut fl = f.clone();
-            fl.brush = *br;
-            most = most.max(st.lower(std::slice::from_ref(p), &m, false, &g, &rows, &fl));
-        }
-        if most.is_finite() && most < u64::MAX as f64 {
-            most as u64
-        } else {
-            0
-        }
+        // Branches, copies and joins overlap (their notes merge): the most any one piece is sure to draw.
+        self.built(f).map_or(0, |b| b.floor(f, |b| *b, f64::max))
     }
 }
 
@@ -1788,25 +1400,14 @@ mod tests {
             cfg: &c,
             seed: 1,
             plant: 0,
-            st: St {
-                x: 0.0,
-                y: 0.0,
-                h: 0.0,
-                depth: 0,
-                len: 1.0,
-            },
+            st: St { x: 0.0, y: 0.0, h: 0.0, depth: 0, len: 1.0 },
             stack: Vec::new(),
             tips: vec![None],
             skip: 0,
             cur: None,
             out: Vec::new(),
         };
-        let mut w = Walk {
-            cfg: &c,
-            seed: 1,
-            depth: 5,
-            turtle: &mut t,
-        };
+        let mut w = Walk { cfg: &c, seed: 1, depth: 5, turtle: &mut t };
         w.walk(b'X', 0, 7, 0);
         let segs: usize = t.out.iter().map(|r| r.pts.len() - 1).sum();
         assert_eq!(segs as u128, f);
@@ -1827,10 +1428,7 @@ mod tests {
             for (id, _, _) in FUNCTIONS {
                 p.set(id, ParamValue::Bool(rng.below(3) == 0));
             }
-            p.set(
-                "c03_iteration_depth.depth",
-                ParamValue::Int(rng.range_i64(0, 6)),
-            );
+            p.set("c03_iteration_depth.depth", ParamValue::Int(rng.range_i64(0, 6)));
             for (k, lo, hi) in [
                 ("c05_turn_angle.angle", 0.0, 180.0),
                 ("c04_turtle_step_length.step", 0.05, 8.0),
@@ -1870,12 +1468,7 @@ mod tests {
 
     #[test]
     fn folding_cuts_exactly_at_the_cells_edges() {
-        let r = Raw {
-            pts: vec![(0.0, 0.5), (1.0, 0.5)],
-            depth: 0,
-            class: 0,
-            plant: 0,
-        };
+        let r = Raw { pts: vec![(0.0, 0.5), (1.0, 0.5)], depth: 0, class: 0, plant: 0 };
         // Extent 2: from -0.5 to 1.5 — three cells, wrapped: three pieces.
         let w = fold(&r, 2.0, false);
         assert_eq!(w.len(), 3);
@@ -1884,9 +1477,6 @@ mod tests {
         // Reflected: one piece going back and forth.
         let f = fold(&r, 2.0, true);
         assert_eq!(f.len(), 1);
-        assert_eq!(
-            f[0].pts,
-            vec![(0.5, 0.5), (0.0, 0.5), (1.0, 0.5), (0.5, 0.5)]
-        );
+        assert_eq!(f[0].pts, vec![(0.5, 0.5), (0.0, 0.5), (1.0, 0.5), (0.5, 0.5)]);
     }
 }

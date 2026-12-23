@@ -2,22 +2,18 @@
 //!
 //! # Rules (documented and tested)
 //!
-//! * **Ticks.** A start moves to the nearest grid point `origin + k·G`; an exact
-//!   half-way tie goes to the *later* grid point. The note keeps its length, so
-//!   its end moves by the same amount.
-//! * **Gates.** A length is rounded to the nearest multiple of `G` (ties up). A
-//!   note that would become zero ticks long gets one grid step (`G`) instead —
-//!   quantizing never creates zero-length notes. Notes that already are zero
-//!   ticks long (possible in imported files) stay zero: nothing is invented.
+//! * **Ticks.** A start moves to the nearest grid point `origin + k·G`; an exact half-way tie goes to the *later* grid
+//!   point. The note keeps its length, so its end moves by the same amount.
+//! * **Gates.** A length is rounded to the nearest multiple of `G` (ties up). A note that would become zero ticks long
+//!   gets one grid step (`G`) instead — quantizing never creates zero-length notes. Notes that already are zero ticks
+//!   long (possible in imported files) stay zero: nothing is invented.
 //! * **Both** applies both rules to each note's *original* values, in one step.
-//! * Only notes change: tempo, time signatures, markers, pitch bend and pan are
-//!   never moved. Overlapping notes stay overlapping — nothing is merged,
-//!   shifted or deleted.
+//! * Only notes change: tempo, time signatures, markers, pitch bend and pan are never moved. Overlapping notes stay
+//!   overlapping — nothing is merged, shifted or deleted.
 //! * All results are computed and validated before anything changes; if any note
 //!   cannot be represented (beyond the largest tick) nothing changes at all.
 //!
-//! Rounding is monotonic, so the notes keep their stored order: the edit needs no
-//! sort and costs O(selected notes).
+//! Rounding is monotonic, so the notes keep their stored order: the edit needs no sort and costs O(selected notes).
 
 use super::{EditControl, EditError, PreparedEdit, try_records};
 use crate::model::PlumDocument;
@@ -61,25 +57,19 @@ pub struct QuantizeSpec {
 pub fn parse_grid(input: &str) -> Result<u64, EditError> {
     let s = input.trim().replace(['_', ','], "");
     match s.parse::<u64>() {
-        Ok(0) => Err(EditError::InvalidGrid(
-            "The grid must be at least 1 tick.".into(),
-        )),
+        Ok(0) => Err(EditError::InvalidGrid("The grid must be at least 1 tick.".into())),
         Ok(v) => Ok(v),
-        Err(_) if s.starts_with('-') => Err(EditError::InvalidGrid(
-            "The grid must be a positive number of ticks.".into(),
-        )),
-        Err(_) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => Err(
-            EditError::InvalidGrid("That grid is larger than the largest possible tick.".into()),
-        ),
-        Err(_) => Err(EditError::InvalidGrid(format!(
-            "\"{}\" is not a whole number of ticks.",
-            input.trim()
-        ))),
+        Err(_) if s.starts_with('-') => {
+            Err(EditError::InvalidGrid("The grid must be a positive number of ticks.".into()))
+        }
+        Err(_) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
+            Err(EditError::InvalidGrid("That grid is larger than the largest possible tick.".into()))
+        }
+        Err(_) => Err(EditError::InvalidGrid(format!("\"{}\" is not a whole number of ticks.", input.trim()))),
     }
 }
 
-/// Nearest grid point to `t` (ties to the later point); `None` when that point
-/// is beyond the largest tick.
+/// Nearest grid point to `t` (ties to the later point); `None` when that point is beyond the largest tick.
 pub fn quantize_tick(t: u64, grid: u64, origin: u64) -> Option<u64> {
     let g = i128::from(grid.max(1));
     let rel = i128::from(t) - i128::from(origin);
@@ -88,8 +78,7 @@ pub fn quantize_tick(t: u64, grid: u64, origin: u64) -> Option<u64> {
     let q = if rem * 2 >= g { down + g } else { down };
     let mut v = i128::from(origin) + q;
     if v < 0 {
-        // The nearest point is before tick 0: use the first grid point at or
-        // after 0 instead.
+        // The nearest point is before tick 0: use the first grid point at or after 0 instead.
         v += ((-v) + g - 1) / g * g;
     }
     u64::try_from(v).ok()
@@ -102,19 +91,13 @@ pub fn quantize_gate(d: u64, grid: u64) -> Option<u64> {
     }
     let g = grid.max(1);
     let down = d - d % g;
-    let q = if (d % g).checked_mul(2)? >= g {
-        down.checked_add(g)?
-    } else {
-        down
-    };
+    let q = if (d % g).checked_mul(2)? >= g { down.checked_add(g)? } else { down };
     Some(q.max(g))
 }
 
 /// The quantize rule for one note (shared by the dialog's preview and the commit).
 pub fn quantize_record(r: &NoteRecord, spec: &QuantizeSpec) -> Result<NoteRecord, EditError> {
-    let overflow = || EditError::TickOverflow {
-        operation: "Quantize",
-    };
+    let overflow = || EditError::TickOverflow { operation: "Quantize" };
     let start = if spec.mode.ticks() {
         quantize_tick(r.start_tick, spec.grid, spec.origin).ok_or_else(overflow)?
     } else {
@@ -126,13 +109,7 @@ pub fn quantize_record(r: &NoteRecord, spec: &QuantizeSpec) -> Result<NoteRecord
         r.duration_ticks
     };
     start.checked_add(dur).ok_or_else(overflow)?;
-    Ok(NoteRecord {
-        start_tick: start,
-        duration_ticks: dur,
-        attrs: r.attrs,
-        sub: r.sub,
-        group: r.group,
-    })
+    Ok(NoteRecord { start_tick: start, duration_ticks: dur, attrs: r.attrs, sub: r.sub, group: r.group })
 }
 
 /// What quantizing the selection would do (computed with the same rules).
@@ -172,24 +149,18 @@ fn preview_record(p: &mut QuantizePreview, r: NoteRecord, spec: &QuantizeSpec) {
 
 /// What quantizing the selected notes of a track would do.
 pub fn preview_quantize(
-    doc: &PlumDocument,
-    track_index: impl Into<super::NoteTarget>,
-    spec: &QuantizeSpec,
+    doc: &PlumDocument, track_index: impl Into<super::NoteTarget>, spec: &QuantizeSpec,
 ) -> QuantizePreview {
     let mut p = QuantizePreview::default();
     if let Ok(t) = super::note_view(doc, track_index) {
-        t.notes
-            .for_each_selected(|v| preview_record(&mut p, v.record(), spec));
+        t.notes.for_each_selected(|v| preview_record(&mut p, v.record(), spec));
     }
     p
 }
 
-/// What quantizing every note of a track would do (the "all notes" scope; the
-/// app selects all notes before applying).
+/// What quantizing every note of a track would do (the "all notes" scope; the app selects all notes before applying).
 pub fn preview_quantize_all(
-    doc: &PlumDocument,
-    track_index: impl Into<super::NoteTarget>,
-    spec: &QuantizeSpec,
+    doc: &PlumDocument, track_index: impl Into<super::NoteTarget>, spec: &QuantizeSpec,
 ) -> QuantizePreview {
     let mut p = QuantizePreview::default();
     if let Ok(t) = super::note_view(doc, track_index) {
@@ -202,15 +173,10 @@ pub fn preview_quantize_all(
 
 /// Prepares quantizing the selected notes of a track (see module docs).
 pub fn prepare_quantize(
-    doc: &PlumDocument,
-    track_index: impl Into<super::NoteTarget>,
-    spec: &QuantizeSpec,
-    control: EditControl<'_>,
+    doc: &PlumDocument, track_index: impl Into<super::NoteTarget>, spec: &QuantizeSpec, control: EditControl<'_>,
 ) -> Result<PreparedEdit, EditError> {
     if spec.grid == 0 {
-        return Err(EditError::InvalidGrid(
-            "The grid must be at least 1 tick.".into(),
-        ));
+        return Err(EditError::InvalidGrid("The grid must be at least 1 tick.".into()));
     }
     let t = super::note_view(doc, track_index)?;
     let n = t.notes.selected_count();
@@ -244,15 +210,11 @@ pub fn prepare_quantize(
     if !changed {
         return Ok(PreparedEdit::Identity);
     }
-    debug_assert!(
-        records
-            .windows(2)
-            .all(|w| w[0].start_tick <= w[1].start_tick)
-    );
+    debug_assert!(records.windows(2).all(|w| w[0].start_tick <= w[1].start_tick));
     Ok(PreparedEdit::ReplaceSelected {
         host: t.host(),
         base_revision: t.notes.revision(),
-        records,
+        records: records.into(),
         shift: None,
     })
 }

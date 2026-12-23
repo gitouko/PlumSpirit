@@ -2,14 +2,7 @@ use super::*;
 use crate::lua::{Host, Limits};
 
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(2 * 1024 * 1024));
     h
 }
@@ -118,14 +111,8 @@ fn strict_random_and_formula_inputs_and_all_math_domain_errors_are_atomic() {
 fn native_preflight_and_deep_random_formula_cancellation_release_private_workspace() {
     let h = host();
     h.lua.set_app_data(NativeBudget::isolated(10));
-    for s in [
-        "plum.geometry.random_values(1,{0,1,2})",
-        "plum.geometry.formula_points({0,1},{x='t',y='t'})",
-    ] {
-        assert_eq!(
-            h.run("quota.lua", s).unwrap_err().category,
-            Category::Budget
-        );
+    for s in ["plum.geometry.random_values(1,{0,1,2})", "plum.geometry.formula_points({0,1},{x='t',y='t'})"] {
+        assert_eq!(h.run("quota.lua", s).unwrap_err().category, Category::Budget);
         clear(&h);
     }
     h.lua.set_app_data(NativeBudget::isolated(2 * 1024 * 1024));
@@ -158,12 +145,7 @@ fn native_preflight_and_deep_random_formula_cancellation_release_private_workspa
             )
             .unwrap();
         assert_eq!(
-            h.run(
-                "math-cancel.lua",
-                "local t={};for i=1,4096 do t[i]=i end;controlled_math(t)"
-            )
-            .unwrap_err()
-            .category,
+            h.run("math-cancel.lua", "local t={};for i=1,4096 do t[i]=i end;controlled_math(t)").unwrap_err().category,
             Category::Canceled
         );
         clear(&h);
@@ -178,32 +160,7 @@ fn native_preflight_and_deep_random_formula_cancellation_release_private_workspa
 #[test]
 fn actual_vm_output_refusals_leave_random_and_formula_inputs_usable() {
     let h = host();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     run(
         &h,
         r#"
@@ -232,72 +189,9 @@ fn uniform_reference_vectors_from_independent_unsigned_splitmix_arithmetic() {
 
 #[test]
 fn published_authored_parametric_random_melody_has_preview_apply_one_undo_redo_in_both_key_modes() {
-    use crate::lua::{Capability, World};
-    use plumspirit_engine::{
-        history::{History, HistoryLimits},
-        model::{Bpm, PlumDocument, project::KeyRange},
-    };
-    use std::sync::Arc;
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("### Seeded randomness and authored parametric formulas (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
-    for keys in [KeyRange::Standard, KeyRange::Extended256] {
-        let mut d = PlumDocument::new_project("Parametric example".into(), Bpm::DEFAULT, 960);
-        d.project_mut().keys = keys;
-        let mut doc = Arc::new(d);
-        let mut history = History::new(HistoryLimits::default());
-        history.reset(false);
-        history.observe_ids(&doc);
-        let h = Host::new(
-            Limits {
-                memory: 8 * 1024 * 1024,
-                ..Default::default()
-            },
-            [Capability::ReadProject, Capability::EditNotes],
-        )
-        .unwrap();
-        h.lua.set_app_data(NativeBudget::isolated(8 * 1024 * 1024));
-        let bind = |h: &Host, doc: &Arc<PlumDocument>, history: &History| {
-            h.set_world(Some(World::new(
-                Arc::clone(doc),
-                history.incarnations().snapshot(),
-            )))
-        };
-        bind(&h, &doc, &history);
-        h.run("parametric-preview.lua", source).unwrap();
-        let preview = h.take_commits().unwrap();
-        let count = preview.result().note_count();
-        assert_eq!(count, 32);
-        let expected = preview.result().export_fingerprint();
-        assert_eq!(doc.note_count(), 0);
-        drop(preview);
-        bind(&h, &doc, &history);
-        h.run("parametric-apply.lua", source).unwrap();
-        let mut commits = h.take_commits().unwrap();
-        assert_eq!(commits.result().export_fingerprint(), expected);
-        assert_eq!(commits.steps[0].operations, 1);
-        h.set_world(None);
-        commits.apply(&mut history, &mut doc).unwrap();
-        drop(commits);
-        assert_eq!(doc.note_count(), count);
-        history
-            .undo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.note_count(), 0);
-        assert!(!history.can_undo());
-        history
-            .redo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.export_fingerprint(), expected);
-        clear(&h);
-    }
+    crate::lua::test_support::published_example(
+        "### Seeded randomness and authored parametric formulas (API 0.2)",
+        "Parametric",
+        |n| n == 32,
+    );
 }

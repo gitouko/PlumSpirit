@@ -1,12 +1,11 @@
-//! v0.7 track and subchannel management (TEST_MATRIX T-CHAN-AUTO, T-TRACK-MOVE):
-//! automatic MIDI channels for new subchannels, moving / reparenting subtrees
-//! (undo, redo, cycles, orphans, save and reopen), adding and deleting tracks
-//! and subtracks (T-TRACK-ADD, T-TRACK-DEL, T-TRACK-UNDO, T-TRACK-SAVE).
+//! v0.7 track and subchannel management (TEST_MATRIX T-CHAN-AUTO, T-TRACK-MOVE): automatic MIDI channels for new
+//! subchannels, moving / reparenting subtrees (undo, redo, cycles, orphans, save and reopen), adding and deleting
+//! tracks and subtracks (T-TRACK-ADD, T-TRACK-DEL, T-TRACK-UNDO, T-TRACK-SAVE).
 
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId,
-    SubchannelTable, TrackId, next_midi_channel,
+    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId, SubchannelTable, TrackId,
+    next_midi_channel,
 };
 use plumspirit_engine::native::{project_from_bytes, project_to_bytes};
 
@@ -37,14 +36,7 @@ fn new_subchannels_take_the_next_midi_channel_and_can_skip_channel_10() {
 fn doc() -> (PlumDocument, History) {
     let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 960);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
     h.apply(&mut d, Operation::AddTrack).unwrap();
     h.apply(&mut d, Operation::AddTrack).unwrap();
     h.clear();
@@ -52,10 +44,7 @@ fn doc() -> (PlumDocument, History) {
 }
 
 fn shape(d: &PlumDocument) -> Vec<(u32, Option<u32>)> {
-    d.tracks()
-        .iter()
-        .map(|t| (t.id().0, t.parent().map(|p| p.0)))
-        .collect()
+    d.tracks().iter().map(|t| (t.id().0, t.parent().map(|p| p.0))).collect()
 }
 
 #[test]
@@ -66,43 +55,13 @@ fn moving_and_reparenting_subtrees_is_one_undo_step_and_survives_save() {
     let (a, a1, b, c) = (ids[0], ids[1], ids[2], ids[3]);
     assert_eq!(start[1].1, Some(a.0));
     // Move C to the top (before A).
-    h.apply(
-        &mut d,
-        Operation::MoveTracks {
-            from: 3,
-            to: 0,
-            parent: None,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        shape(&d),
-        vec![(c.0, None), (a.0, None), (a1.0, Some(a.0)), (b.0, None)]
-    );
+    h.apply(&mut d, Operation::MoveTracks { from: 3, to: 0, parent: None }).unwrap();
+    assert_eq!(shape(&d), vec![(c.0, None), (a.0, None), (a1.0, Some(a.0)), (b.0, None)]);
     // Move A with its subtrack after B: the subtree moves as a whole.
-    h.apply(
-        &mut d,
-        Operation::MoveTracks {
-            from: 1,
-            to: 2,
-            parent: None,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        shape(&d),
-        vec![(c.0, None), (b.0, None), (a.0, None), (a1.0, Some(a.0))]
-    );
+    h.apply(&mut d, Operation::MoveTracks { from: 1, to: 2, parent: None }).unwrap();
+    assert_eq!(shape(&d), vec![(c.0, None), (b.0, None), (a.0, None), (a1.0, Some(a.0))]);
     // Reparent B under C (as C's child, right after it).
-    h.apply(
-        &mut d,
-        Operation::MoveTracks {
-            from: 1,
-            to: 1,
-            parent: Some(c),
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::MoveTracks { from: 1, to: 1, parent: Some(c) }).unwrap();
     assert_eq!(shape(&d)[1], (b.0, Some(c.0)));
     d.validate_hierarchy().unwrap();
     // Save and reopen.
@@ -127,42 +86,14 @@ fn moves_that_would_create_cycles_or_orphans_are_refused_without_changes() {
     let start = shape(&d);
     let a1 = d.tracks()[1].id();
     // A into its own subtrack: a cycle.
-    assert!(
-        h.apply(
-            &mut d,
-            Operation::MoveTracks {
-                from: 0,
-                to: 1,
-                parent: Some(a1)
-            }
-        )
-        .is_err()
-    );
+    assert!(h.apply(&mut d, Operation::MoveTracks { from: 0, to: 1, parent: Some(a1) }).is_err());
     assert_eq!(shape(&d), start);
     // B under A but placed after C: the parent would not precede it.
     let a = d.tracks()[0].id();
-    assert!(
-        h.apply(
-            &mut d,
-            Operation::MoveTracks {
-                from: 2,
-                to: 3,
-                parent: Some(a)
-            }
-        )
-        .is_err()
-    );
+    assert!(h.apply(&mut d, Operation::MoveTracks { from: 2, to: 3, parent: Some(a) }).is_err());
     assert_eq!(shape(&d), start);
     // Moving the subtrack out to the top level is fine (no orphan: it moves alone).
-    h.apply(
-        &mut d,
-        Operation::MoveTracks {
-            from: 1,
-            to: 3,
-            parent: None,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::MoveTracks { from: 1, to: 3, parent: None }).unwrap();
     assert_eq!(shape(&d)[3], (a1.0, None));
     assert!(h.can_undo());
 }
@@ -177,17 +108,11 @@ fn several_selected_subtrees_move_together_in_one_step() {
     // A (with A1) and C dropped before B: A, A1, C, B. A1 is inside A: ignored.
     let op = plan_track_moves(&d, &[0, 1, 3], 2, TrackPlace::Before).unwrap();
     h.apply(&mut d, op).unwrap();
-    assert_eq!(
-        shape(&d),
-        vec![(a, None), (a1, Some(a)), (c, None), (b, None)]
-    );
+    assert_eq!(shape(&d), vec![(a, None), (a1, Some(a)), (c, None), (b, None)]);
     // B and C into A: they become A's last children, in order.
     let op = plan_track_moves(&d, &[2, 3], 0, TrackPlace::Into).unwrap();
     h.apply(&mut d, op).unwrap();
-    assert_eq!(
-        shape(&d),
-        vec![(a, None), (a1, Some(a)), (c, Some(a)), (b, Some(a))]
-    );
+    assert_eq!(shape(&d), vec![(a, None), (a1, Some(a)), (c, Some(a)), (b, Some(a))]);
     // Dropping A into its own child is refused.
     assert!(plan_track_moves(&d, &[0], 1, TrackPlace::Into).is_err());
     // One undo step per drop.
@@ -200,12 +125,8 @@ fn several_selected_subtrees_move_together_in_one_step() {
 fn named_zoom_regions_are_saved_with_the_project() {
     use plumspirit_engine::model::project::ZoomRegion;
     let (mut d, _) = doc();
-    d.project_mut()
-        .zoom_regions
-        .push(ZoomRegion::new("Intro", 960, 0.125, 40.5, 9.0));
-    d.project_mut()
-        .zoom_regions
-        .push(ZoomRegion::new("Drop", 61_440, 0.03125, 12.0, 4.5));
+    d.project_mut().zoom_regions.push(ZoomRegion::new("Intro", 960, 0.125, 40.5, 9.0));
+    d.project_mut().zoom_regions.push(ZoomRegion::new("Drop", 61_440, 0.03125, 12.0, 4.5));
     let bytes = project_to_bytes(&d).unwrap();
     let (back, _) = project_from_bytes(&bytes).unwrap();
     assert_eq!(back.project().zoom_regions, d.project().zoom_regions);
@@ -232,34 +153,17 @@ fn adding_and_deleting_several_subtrees_is_undoable_and_survives_save() {
     let (mut d, mut h) = doc();
     // Notes in every track so a restore is visible in the fingerprint.
     for i in 0..d.track_count() {
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert(note(480 * i as u64, 60 + i as u8), false)
-            .unwrap();
+        d.track_mut(i).unwrap().notes.insert(note(480 * i as u64, 60 + i as u8), false).unwrap();
     }
     let ids: Vec<TrackId> = d.tracks().iter().map(|t| t.id()).collect();
     let (a, a1, b, c) = (ids[0], ids[1], ids[2], ids[3]);
-    // Add: two subtracks under B (one step), then a track at the end.
-    // Undoing an addition does not hand its track ids back (ids are never
-    // reused), so the comparison leaves out the id counter.
+    // Add: two subtracks under B (one step), then a track at the end. Undoing an addition does not hand its track ids
+    // back (ids are never reused), so the comparison leaves out the id counter.
     let before_add = (d.fingerprint(), shape(&d));
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 2,
-            count: 2,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 2, count: 2 }).unwrap();
     h.apply(&mut d, Operation::AddTrack).unwrap();
     assert_eq!(d.track_count(), 7);
-    let b_kids: Vec<u32> = d
-        .tracks()
-        .iter()
-        .filter(|t| t.parent() == Some(b))
-        .map(|t| t.id().0)
-        .collect();
+    let b_kids: Vec<u32> = d.tracks().iter().filter(|t| t.parent() == Some(b)).map(|t| t.id().0).collect();
     assert_eq!(b_kids.len(), 2);
     d.validate_hierarchy().unwrap();
     let added = d.state_fingerprint();
@@ -269,10 +173,7 @@ fn adding_and_deleting_several_subtrees_is_undoable_and_survives_save() {
     h.apply(
         &mut d,
         Operation::Group {
-            ops: vec![
-                Operation::DeleteTrack { index: 2 },
-                Operation::DeleteTrack { index: 0 },
-            ],
+            ops: vec![Operation::DeleteTrack { index: 2 }, Operation::DeleteTrack { index: 0 }],
             label: "Delete Tracks",
         },
     )

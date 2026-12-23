@@ -21,12 +21,7 @@ pub struct Pager {
     truncated: bool,
 }
 impl Pager {
-    pub fn new(
-        roots: Vec<PathBuf>,
-        query: &str,
-        cap: usize,
-        check: &mut dyn FnMut() -> bool,
-    ) -> Result<Self, Error> {
+    pub fn new(roots: Vec<PathBuf>, query: &str, cap: usize, check: &mut dyn FnMut() -> bool) -> Result<Self, Error> {
         let mut normalized = Vec::new();
         normalized.try_reserve(16).map_err(|_| Error::Memory)?;
         for root in roots.into_iter().take(16) {
@@ -53,11 +48,7 @@ impl Pager {
                 "",
                 &mut files,
                 &mut entries,
-                ScanLimits {
-                    files: MAX_FILES,
-                    path_bytes: MAX_PATH,
-                    no_links: true,
-                },
+                ScanLimits { files: MAX_FILES, path_bytes: MAX_PATH, no_links: true },
                 &mut || {
                     if !check() {
                         stopped = true;
@@ -90,11 +81,7 @@ impl Pager {
         })
     }
     pub fn retained_bytes(&self) -> usize {
-        self.roots
-            .iter()
-            .chain(self.files.iter())
-            .map(|p| p.as_os_str().len() * 2 + 128)
-            .sum::<usize>()
+        self.roots.iter().chain(self.files.iter()).map(|p| p.as_os_str().len() * 2 + 128).sum::<usize>()
             + self.files.capacity() * std::mem::size_of::<PathBuf>()
             + self.query.capacity()
             + 4096
@@ -125,17 +112,8 @@ impl Pager {
             page: self.page + 1,
             ..Inventory::default()
         };
-        out.faces
-            .try_reserve_exact(self.cap)
-            .map_err(|_| Error::Memory)?;
-        let mut control = Control {
-            check,
-            stopped: false,
-            limited: false,
-            truncated: false,
-            bytes: 0,
-            decoded: 0,
-        };
+        out.faces.try_reserve_exact(self.cap).map_err(|_| Error::Memory)?;
+        let mut control = Control { check, stopped: false, limited: false, truncated: false, bytes: 0, decoded: 0 };
         while self.has_more() && out.faces.len() < self.cap {
             if !control.proceed() {
                 break;
@@ -187,10 +165,7 @@ impl Pager {
             }
             self.source = Some(identity);
             out.files += 1;
-            let mut reader = Reader {
-                file: &mut file,
-                control: &mut control,
-            };
+            let mut reader = Reader { file: &mut file, control: &mut control };
             let Some(head) = reader.read_at(0, 12) else {
                 if reader.control.limited || reader.control.stopped {
                     break;
@@ -209,8 +184,8 @@ impl Pager {
                 if !reader.control.proceed() {
                     break;
                 }
-                let names = directory(&mut reader, self.face)
-                    .and_then(|dir| read_face_with(&mut reader, dir, self.face));
+                let names =
+                    directory(&mut reader, self.face).and_then(|dir| read_face_with(&mut reader, dir, self.face));
                 if reader.control.limited || reader.control.stopped {
                     break;
                 }

@@ -1,6 +1,5 @@
-//! The context matrix (v0.9 §043 / §281, V09-S10, `docs/v0_9/CONTEXT_MATRIX.md`):
-//! every context-sensitive action, run from each context where it applies,
-//! through the entry point its menu, button or key uses (test_support).
+//! The context matrix (v0.9 §043 / §281, V09-S10, `docs/v0_9/CONTEXT_MATRIX.md`): every context-sensitive action, run
+//! from each context where it applies, through the entry point its menu, button or key uses (test_support).
 //!
 //! The fixture: track 0 (with subtrack 1), track 2 (with a linked copy of
 //! its clip), track 3 (in folder "Drums"), track 4 (empty).
@@ -12,9 +11,7 @@ use super::track_list::{ClipIntent, MainView};
 use crate::ui::track_panel::{ConductorAdd, TrackAction};
 use plumspirit_engine::history::{History, HistoryLimits, Operation};
 use plumspirit_engine::model::project::Bpm;
-use plumspirit_engine::model::{
-    ClipId, ContentRef, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, TrackId,
-};
+use plumspirit_engine::model::{ClipId, ContentRef, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, TrackId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ctx {
@@ -60,33 +57,17 @@ pub(super) fn fixture() -> PlumDocument {
         d.add_track().unwrap();
     }
     let mut h = History::new(HistoryLimits::default());
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
     assert_eq!(d.track_count(), 5);
     for i in 0..4 {
         let recs: Vec<NoteRecord> = (0..8u64).map(|k| note(k * 240, 60 + i as u8)).collect();
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     let t3 = d.track(3).unwrap().id();
     let f = d.project_mut().folders.create(FOLDER, Some(t3));
     d.project_mut().folders.set_member(t3, f);
     let t2 = d.track(2).unwrap().id();
-    let op = plumspirit_engine::editor::clips::duplicate_clips(
-        &d,
-        &[(ClipId::Primary(t2), 2, 3840)],
-        true,
-    )
-    .unwrap();
+    let op = plumspirit_engine::editor::clips::duplicate_clips(&d, &[(ClipId::Primary(t2), 2, 3840)], true).unwrap();
     h.apply(&mut d, op).unwrap();
     d
 }
@@ -122,15 +103,10 @@ fn enter(h: &mut Harness, c: Ctx) {
             h.set_nothing();
         }
     }
-    h.app.main_view = if c == Ctx::Notes {
-        MainView::PianoRoll
-    } else {
-        MainView::TrackList
-    };
+    h.app.main_view = if c == Ctx::Notes { MainView::PianoRoll } else { MainView::TrackList };
 }
 
-/// The track a context acts on with the active-track buttons and keys
-/// (`None`: the Conductor).
+/// The track a context acts on with the active-track buttons and keys (`None`: the Conductor).
 fn active_of(c: Ctx) -> Option<usize> {
     match c {
         Ctx::Conductor => None,
@@ -165,10 +141,9 @@ fn undo(h: &mut Harness) {
     assert!(h.command(Command::Undo), "undo enabled");
 }
 
-/// §043's example: Add Track works from every context (the panel's button,
-/// Ctrl+Shift+N, the Song / Conductor / empty-space menus all run
-/// `Command::AddTrack`); the new track is the active one — also from the
-/// Conductor, which it leaves.
+/// §043's example: Add Track works from every context (the panel's button, Ctrl+Shift+N, the Song / Conductor /
+/// empty-space menus all run `Command::AddTrack`); the new track is the active one — also from the Conductor, which it
+/// leaves.
 #[test]
 fn add_track_works_from_every_context() {
     for c in ALL {
@@ -179,19 +154,15 @@ fn add_track_works_from_every_context() {
         let after = ids(&h);
         assert_eq!(after.len(), before.len() + 1, "{c:?}");
         assert_eq!(&after[..before.len()], &before[..], "{c:?}: appended");
-        assert!(
-            !h.app.conductor_selected(),
-            "{c:?}: the new track is active"
-        );
+        assert!(!h.app.conductor_selected(), "{c:?}: the new track is active");
         assert_eq!(h.app.active_track(), before.len(), "{c:?}");
         undo(&mut h);
         assert_eq!(ids(&h), before, "{c:?}: one undo step");
     }
 }
 
-/// §043's example: Delete Track (the panel's button / Song menu) works from
-/// every track context — the active track, or the selection it belongs to —
-/// and refuses the Conductor with a message.
+/// §043's example: Delete Track (the panel's button / Song menu) works from every track context — the active track, or
+/// the selection it belongs to — and refuses the Conductor with a message.
 #[test]
 fn delete_track_works_from_every_context_and_refuses_the_conductor() {
     for c in ALL {
@@ -201,10 +172,7 @@ fn delete_track_works_from_every_context_and_refuses_the_conductor() {
         h.track_action(TrackAction::Delete);
         match c {
             Ctx::Conductor => {
-                assert!(
-                    matches!(h.app.dialog, Some(Dialog::Message { .. })),
-                    "{c:?}"
-                );
+                assert!(matches!(h.app.dialog, Some(Dialog::Message { .. })), "{c:?}");
                 assert_eq!(ids(&h), before, "{c:?}");
                 continue;
             }
@@ -218,20 +186,15 @@ fn delete_track_works_from_every_context_and_refuses_the_conductor() {
             Ctx::FolderMember => vec![before[3]],
             _ => vec![before[2]],
         };
-        let want: Vec<TrackId> = before
-            .iter()
-            .copied()
-            .filter(|t| !gone.contains(t))
-            .collect();
+        let want: Vec<TrackId> = before.iter().copied().filter(|t| !gone.contains(t)).collect();
         assert_eq!(ids(&h), want, "{c:?}");
         undo(&mut h);
         assert_eq!(ids(&h), before, "{c:?}: one undo step");
     }
 }
 
-/// The track menu's Delete Track(s) (panel row, Track List row, clip menu
-/// Track ▸ — one builder, one action) acts on the clicked track or the
-/// selection it belongs to; a parent takes its subtracks.
+/// The track menu's Delete Track(s) (panel row, Track List row, clip menu Track ▸ — one builder, one action) acts on
+/// the clicked track or the selection it belongs to; a parent takes its subtracks.
 #[test]
 fn the_track_menus_delete_acts_on_the_clicked_track_or_its_selection() {
     for (c, clicked, gone) in [
@@ -249,16 +212,12 @@ fn the_track_menus_delete_acts_on_the_clicked_track_or_its_selection() {
         let before = ids(&h);
         h.track_action(TrackAction::DeleteTracks(clicked));
         let _ = h.confirm_delete();
-        let want: Vec<TrackId> = (0..before.len())
-            .filter(|k| !gone.contains(k))
-            .map(|k| before[k])
-            .collect();
+        let want: Vec<TrackId> = (0..before.len()).filter(|k| !gone.contains(k)).map(|k| before[k]).collect();
         assert_eq!(ids(&h), want, "{c:?} clicked {clicked}");
     }
 }
 
-/// Add Track Below from every track context (the clicked row's level and
-/// folder), Add Subtrack under the clicked track.
+/// Add Track Below from every track context (the clicked row's level and folder), Add Subtrack under the clicked track.
 #[test]
 fn add_track_below_and_add_subtrack_work_from_every_track_context() {
     for (c, clicked) in [
@@ -280,11 +239,7 @@ fn add_track_below_and_add_subtrack_work_from_every_track_context() {
         assert_eq!(h.doc().track_count(), n + 1, "{c:?}");
         assert_eq!(h.app.active_track(), end, "{c:?}: the new track is active");
         assert_eq!(depth(&h, end), level, "{c:?}: same level");
-        assert_eq!(
-            h.doc().project().folders.folder_of(h.id(end)),
-            folder,
-            "{c:?}: same folder"
-        );
+        assert_eq!(h.doc().project().folders.folder_of(h.id(end)), folder, "{c:?}: same folder");
         undo(&mut h);
         h.track_action(TrackAction::AddSubtrack(clicked));
         assert_eq!(h.doc().track_count(), n + 1, "{c:?}");
@@ -293,42 +248,27 @@ fn add_track_below_and_add_subtrack_work_from_every_track_context() {
     }
 }
 
-/// §041: Add Piano Roll Clip from the track menu (on the clicked row) and
-/// Insert / Song menu (on the active track) — one owned clip, one bar at
-/// the edit cursor, selected, one undo step; from the Conductor a sentence
-/// and no edit. Insert shows the Track List (where the clip is).
+/// §041: Add Piano Roll Clip from the track menu (on the clicked row) and Insert / Song menu (on the active track) —
+/// one owned clip, one bar at the edit cursor, selected, one undo step; from the Conductor a sentence and no edit.
+/// Insert shows the Track List (where the clip is).
 #[test]
 fn add_piano_roll_clip_works_from_every_track_context() {
     let check = |h: &mut Harness, track: usize, c: Ctx| {
         let layout = h.doc().clips().layout();
-        let added: Vec<_> = layout
-            .placements
-            .iter()
-            .filter(|p| matches!(p.content, ContentRef::Owned(_)))
-            .collect();
+        let added: Vec<_> = layout.placements.iter().filter(|p| matches!(p.content, ContentRef::Owned(_))).collect();
         assert_eq!(added.len(), 1, "{c:?}");
         let p = added[0];
         assert_eq!(p.track, h.id(track), "{c:?}");
         assert_eq!((p.start, p.length), (0, Some(1920)), "{c:?}");
         assert_eq!(
-            h.app
-                .track_list
-                .selected
-                .iter()
-                .copied()
-                .collect::<Vec<_>>(),
+            h.app.track_list.selected.iter().copied().collect::<Vec<_>>(),
             vec![p.id],
             "{c:?}: the new clip is selected"
         );
         assert_eq!(h.app.active_track(), track, "{c:?}");
         undo(h);
         assert!(
-            !h.doc()
-                .clips()
-                .layout()
-                .placements
-                .iter()
-                .any(|p| matches!(p.content, ContentRef::Owned(_))),
+            !h.doc().clips().layout().placements.iter().any(|p| matches!(p.content, ContentRef::Owned(_))),
             "{c:?}: one undo step"
         );
     };
@@ -341,12 +281,7 @@ fn add_piano_roll_clip_works_from_every_track_context() {
             None => {
                 assert!(h.status().contains("Conductor holds no notes"), "{c:?}");
                 assert!(
-                    !h.doc()
-                        .clips()
-                        .layout()
-                        .placements
-                        .iter()
-                        .any(|p| matches!(p.content, ContentRef::Owned(_))),
+                    !h.doc().clips().layout().placements.iter().any(|p| matches!(p.content, ContentRef::Owned(_))),
                     "{c:?}"
                 );
             }
@@ -369,8 +304,7 @@ fn add_piano_roll_clip_works_from_every_track_context() {
     }
 }
 
-/// Mute / Solo from the track menu: the clicked track, or the selection it
-/// belongs to (TT).
+/// Mute / Solo from the track menu: the clicked track, or the selection it belongs to (TT).
 #[test]
 fn mute_and_solo_act_on_the_clicked_track_or_its_selection() {
     for (c, act, muted) in [
@@ -383,9 +317,7 @@ fn mute_and_solo_act_on_the_clicked_track_or_its_selection() {
         let mut h = Harness::new(fixture());
         enter(&mut h, c);
         h.track_action(act);
-        let now: Vec<usize> = (0..h.doc().track_count())
-            .filter(|&i| h.doc().tracks()[i].mute)
-            .collect();
+        let now: Vec<usize> = (0..h.doc().track_count()).filter(|&i| h.doc().tracks()[i].mute).collect();
         assert_eq!(now, muted, "{c:?}");
         h.track_action(TrackAction::PlayAll);
         assert!(h.doc().tracks().iter().all(|t| !t.mute), "{c:?}");
@@ -409,17 +341,10 @@ fn clip_keys_act_on_the_selected_clips() {
         h.chord(Command::OpenTool("duplicate"));
         let after = h.doc().clips().layout().placements.len();
         assert_eq!(after, n + sel, "{c:?}: one copy per selected clip");
-        assert_eq!(
-            h.app.track_list.selected.len(),
-            sel,
-            "{c:?}: copies selected"
-        );
+        assert_eq!(h.app.track_list.selected.len(), sel, "{c:?}: copies selected");
         undo_if(&mut h, sel > 0);
-        let primaries_shown = |h: &Harness| {
-            plumspirit_engine::view::track_list::TrackListModel::build(h.doc())
-                .row(2)
-                .len()
-        };
+        let primaries_shown =
+            |h: &Harness| plumspirit_engine::view::track_list::TrackListModel::build(h.doc()).row(2).len();
         let shown = primaries_shown(&h);
         enter(&mut h, c);
         // Mute (the clip menu's intent) takes the selection.
@@ -445,27 +370,21 @@ fn undo_if(h: &mut Harness, yes: bool) {
     }
 }
 
-/// The Conductor's adds: from the Conductor menu (row: edit position; lane:
-/// the clicked tick) and the Song menu in every context — each opens its
-/// dialog.
+/// The Conductor's adds: from the Conductor menu (row: edit position; lane: the clicked tick) and the Song menu in
+/// every context — each opens its dialog.
 #[test]
 fn conductor_adds_open_their_dialogs_from_every_context() {
     for c in ALL {
-        for (what, at) in [
-            (ConductorAdd::Marker, Some(960)),
-            (ConductorAdd::TimeSignature, None),
-            (ConductorAdd::Tempo, Some(1920)),
-        ] {
+        for (what, at) in
+            [(ConductorAdd::Marker, Some(960)), (ConductorAdd::TimeSignature, None), (ConductorAdd::Tempo, Some(1920))]
+        {
             let mut h = Harness::new(fixture());
             enter(&mut h, c);
             h.track_action(TrackAction::ConductorAdd(what, at));
             let ok = matches!(
                 (&h.app.dialog, what),
                 (Some(Dialog::Marker { .. }), ConductorAdd::Marker)
-                    | (
-                        Some(Dialog::TimeSignature { .. }),
-                        ConductorAdd::TimeSignature
-                    )
+                    | (Some(Dialog::TimeSignature { .. }), ConductorAdd::TimeSignature)
                     | (Some(Dialog::Tempo { .. }), ConductorAdd::Tempo)
             );
             assert!(ok, "{c:?} {what:?}: {:?}", h.app.dialog.is_some());
@@ -514,19 +433,14 @@ fn note_commands_need_a_note_selection() {
     assert!(!h.app.enabled(Command::Cut));
 }
 
-/// V09-S12 (§047, §218): the two merges act on several selected clips (KK)
-/// in the Track List. From KK, Merge Clips in Sequence (the fixture's two
-/// clips share track 2's row) opens the Preview, Apply is one undo step and
-/// Undo restores the clips and the selection exactly; Stacked says why not.
-/// In every other context both are disabled with a sentence (the menus'
-/// tooltip) and Ctrl+J / Ctrl+Alt+J change nothing.
+/// V09-S12 (§047, §218): the two merges act on several selected clips (KK) in the Track List. From KK, Merge Clips in
+/// Sequence (the fixture's two clips share track 2's row) opens the Preview, Apply is one undo step and Undo restores
+/// the clips and the selection exactly; Stacked says why not. In every other context both are disabled with a sentence
+/// (the menus' tooltip) and Ctrl+J / Ctrl+Alt+J change nothing.
 #[test]
 fn the_clip_merges_need_several_clips_and_say_why_everywhere_else() {
     use plumspirit_engine::editor::clip_merge::MergeKind;
-    let (seq, stack) = (
-        Command::MergeClips(MergeKind::Sequence),
-        Command::MergeClips(MergeKind::Stack),
-    );
+    let (seq, stack) = (Command::MergeClips(MergeKind::Sequence), Command::MergeClips(MergeKind::Stack));
     for c in ALL {
         let mut h = Harness::new(fixture());
         enter(&mut h, c);
@@ -539,11 +453,7 @@ fn the_clip_merges_need_several_clips_and_say_why_everywhere_else() {
             h.chord(stack);
             assert!(h.app.dialog.is_none(), "Stacked refused");
             h.chord(seq);
-            assert!(
-                matches!(h.app.dialog, Some(Dialog::MergeClips(_))),
-                "{c:?}: {}",
-                h.status()
-            );
+            assert!(matches!(h.app.dialog, Some(Dialog::MergeClips(_))), "{c:?}: {}", h.status());
             h.dialog_outcome(super::dialogs::DialogOutcome::ClipMergeApply);
             assert!(h.app.dialog.is_none(), "{}", h.status());
             assert_eq!(h.app.track_list.selected.len(), 1, "the merged clip");
@@ -555,11 +465,7 @@ fn the_clip_merges_need_several_clips_and_say_why_everywhere_else() {
             continue;
         }
         let why_seq = h.app.why_disabled(seq).unwrap_or_default();
-        let want = if c == Ctx::Notes {
-            "show the Track List"
-        } else {
-            "two or more clips"
-        };
+        let want = if c == Ctx::Notes { "show the Track List" } else { "two or more clips" };
         for why in [&why_seq, &why_stack] {
             assert!(why.contains(want), "{c:?}: {why}");
         }
@@ -575,10 +481,9 @@ fn the_clip_merges_need_several_clips_and_say_why_everywhere_else() {
     }
 }
 
-/// V09-S13 (§088, §198): Paste Repeat (Ctrl+B) runs on several or one
-/// selected clip (the dialog) and on a note selection (the notes tool); in
-/// every other context it says why — in the menus' tooltip and in the
-/// status bar for the chord — and changes nothing.
+/// V09-S13 (§088, §198): Paste Repeat (Ctrl+B) runs on several or one selected clip (the dialog) and on a note
+/// selection (the notes tool); in every other context it says why — in the menus' tooltip and in the status bar for the
+/// chord — and changes nothing.
 #[test]
 fn paste_repeat_runs_on_clips_or_notes_and_says_why_everywhere_else() {
     for c in ALL {
@@ -590,11 +495,7 @@ fn paste_repeat_runs_on_clips_or_notes_and_says_why_everywhere_else() {
         match c {
             Ctx::Clip | Ctx::Clips => {
                 assert_eq!(why, None, "{c:?}");
-                assert!(
-                    matches!(h.app.dialog, Some(Dialog::RepeatClips(_))),
-                    "{c:?}: {}",
-                    h.status()
-                );
+                assert!(matches!(h.app.dialog, Some(Dialog::RepeatClips(_))), "{c:?}: {}", h.status());
                 h.dialog_outcome(super::dialogs::DialogOutcome::ClipRepeatApply);
                 assert!(h.app.dialog.is_none(), "{c:?}: {}", h.status());
                 assert_ne!(h.doc().state_fingerprint(), fp);
@@ -603,19 +504,12 @@ fn paste_repeat_runs_on_clips_or_notes_and_says_why_everywhere_else() {
             }
             Ctx::Notes => {
                 assert_eq!(why, None);
-                assert_eq!(
-                    h.app.tool.as_ref().map(|t| t.def.id),
-                    Some("paste_repeat_notes")
-                );
+                assert_eq!(h.app.tool.as_ref().map(|t| t.def.id), Some("paste_repeat_notes"));
             }
             _ => {
                 let w = why.unwrap_or_default();
                 assert!(w.contains("Select the clips to paste again"), "{c:?}: {w}");
-                assert!(
-                    h.status().contains("Select the clips"),
-                    "{c:?}: {}",
-                    h.status()
-                );
+                assert!(h.status().contains("Select the clips"), "{c:?}: {}", h.status());
                 assert!(h.app.dialog.is_none() && h.app.tool.is_none(), "{c:?}");
                 assert_eq!(h.doc().state_fingerprint(), fp, "{c:?}");
             }
@@ -623,9 +517,8 @@ fn paste_repeat_runs_on_clips_or_notes_and_says_why_everywhere_else() {
     }
 }
 
-/// B1-0064: Onion Skin from the colour boxes, the toolbar button and the
-/// keyboard: one project setting outside undo that marks the project unsaved
-/// and is saved in the .lup; Track, Subtrack and Folder-member tracks alike.
+/// B1-0064: Onion Skin from the colour boxes, the toolbar button and the keyboard: one project setting outside undo
+/// that marks the project unsaved and is saved in the .lup; Track, Subtrack and Folder-member tracks alike.
 #[test]
 fn onion_tracks_are_set_from_boxes_toolbar_and_keys_and_saved() {
     use plumspirit_engine::model::project::OnionMode;
@@ -638,10 +531,7 @@ fn onion_tracks_are_set_from_boxes_toolbar_and_keys_and_saved() {
     let o = h.doc().project().onion.clone();
     assert_eq!(o.mode, OnionMode::Specific);
     assert_eq!(o.specific, vec![id(&h, 1), id(&h, 3)]);
-    assert!(
-        h.app.open.as_ref().unwrap().dirty(),
-        "unsaved, outside undo"
-    );
+    assert!(h.app.open.as_ref().unwrap().dirty(), "unsaved, outside undo");
     assert!(!h.app.open.as_ref().unwrap().history.can_undo());
     // The toolbar button / Ctrl+Shift+O: off, then back to the list.
     assert!(h.command(Command::ToggleOnion));
@@ -673,21 +563,14 @@ fn onion_tracks_are_set_from_boxes_toolbar_and_keys_and_saved() {
     let bytes = plumspirit_engine::native::lup::project_to_bytes(h.doc()).unwrap();
     let (back, _) = plumspirit_engine::native::lup::project_from_bytes(&bytes).unwrap();
     assert_eq!(back.project().onion, h.doc().project().onion);
-    assert_eq!(
-        super::keybinds::shortcuts_of(Command::ToggleOnion),
-        ["Ctrl+Shift+O"]
-    );
-    assert_eq!(
-        super::keybinds::shortcuts_of(Command::OnionSelectedTracks),
-        ["Ctrl+Alt+O"]
-    );
+    assert_eq!(super::keybinds::shortcuts_of(Command::ToggleOnion), ["Ctrl+Shift+O"]);
+    assert_eq!(super::keybinds::shortcuts_of(Command::OnionSelectedTracks), ["Ctrl+Alt+O"]);
 }
 
-/// B2-D01 (owner screenshot 060457): with the Conductor selected the Onion
-/// Skin's sources are the musical tracks themselves — the track that was
-/// active before is neither excluded nor stands in for the Conductor; the
-/// relative modes show the whole song, Specific its list. Back on a track
-/// nothing changes. Ctrl+Alt+O on the Conductor adds every selected track.
+/// B2-D01 (owner screenshot 060457): with the Conductor selected the Onion Skin's sources are the musical tracks
+/// themselves — the track that was active before is neither excluded nor stands in for the Conductor; the relative
+/// modes show the whole song, Specific its list. Back on a track nothing changes. Ctrl+Alt+O on the Conductor adds
+/// every selected track.
 #[test]
 fn the_conductor_onion_shows_the_musical_tracks_with_none_excluded() {
     use plumspirit_engine::model::project::OnionMode;
@@ -696,10 +579,7 @@ fn the_conductor_onion_shows_the_musical_tracks_with_none_excluded() {
     h.set_track(0);
     h.set_conductor();
     assert!(h.app.conductor_selected());
-    assert!(
-        h.app.onion_ghosts().is_empty(),
-        "Onion off: no notes at all"
-    );
+    assert!(h.app.onion_ghosts().is_empty(), "Onion off: no notes at all");
     // The toolbar button turns on Previous + Next: on the Conductor (no
     // neighbours) the whole song, track 0 included although it was active.
     let all: Vec<usize> = (0..n).collect();
@@ -716,28 +596,22 @@ fn the_conductor_onion_shows_the_musical_tracks_with_none_excluded() {
         let as_track = h.app.onion_ghosts();
         assert!(!as_track.contains(&i), "a track is never its own ghost");
         h.set_conductor();
-        assert_eq!(
-            h.app.onion_ghosts(),
-            (0..n).collect::<Vec<_>>(),
-            "after track {i}"
-        );
+        assert_eq!(h.app.onion_ghosts(), (0..n).collect::<Vec<_>>(), "after track {i}");
     }
     // Specific: the chosen tracks, the first one included.
     assert!(h.command(Command::Onion(OnionMode::Specific)));
     h.track_action(TrackAction::OnionSet(vec![0, 3], true));
     h.set_conductor();
     assert_eq!(h.app.onion_ghosts(), vec![0, 3]);
-    // Ctrl+Alt+O on the Conductor: every selected track is added (none is
-    // "the active track" here).
+    // Ctrl+Alt+O on the Conductor: every selected track is added (none is "the active track" here).
     h.set_conductor();
     h.app.selected_tracks = [h.id(1), h.id(2)].into_iter().collect();
     assert!(h.command(Command::OnionSelectedTracks));
     assert_eq!(h.app.onion_ghosts(), vec![0, 1, 2, 3]);
 }
 
-/// B1-0064 Per-Track Settings: each track keeps its own Onion mode and list;
-/// changing the active track by any path brings them back; off, nothing is
-/// swapped; the entries are saved with the project.
+/// B1-0064 Per-Track Settings: each track keeps its own Onion mode and list; changing the active track by any path
+/// brings them back; off, nothing is swapped; the entries are saved with the project.
 #[test]
 fn per_track_onion_settings_follow_the_active_track_through_the_app() {
     use plumspirit_engine::model::project::OnionMode;
@@ -752,11 +626,7 @@ fn per_track_onion_settings_follow_the_active_track_through_the_app() {
     // Track 0 chooses track 3 instead.
     h.set_track(0);
     h.app.sync_onion_track();
-    assert_eq!(
-        h.doc().project().onion.sources(&ids, 0),
-        vec![4],
-        "nothing own yet: in force"
-    );
+    assert_eq!(h.doc().project().onion.sources(&ids, 0), vec![4], "nothing own yet: in force");
     h.track_action(TrackAction::OnionSet(vec![4], false));
     h.track_action(TrackAction::OnionSet(vec![3], true));
     assert_eq!(h.doc().project().onion.sources(&ids, 0), vec![3]);
@@ -780,16 +650,12 @@ fn per_track_onion_settings_follow_the_active_track_through_the_app() {
     assert_eq!(h.doc().project().onion.mode, OnionMode::Specific);
 }
 
-/// L-G04 (contract §014; "pressing my recording keybind for obs
-/// (alt+shift+7) causes note outlines to mysteriously disappear"): audit
-/// result — no binding uses 7, but egui fires a shortcut without Alt while
-/// Alt is held, so another program's Alt+Shift+… hotkey reached PlumSpirit
-/// as the plain key (Alt+Shift+F7 toggled Ghost Outlines, Alt+Shift+1 – 3
-/// switched the tool). Now Alt matches exactly. A paused Piano Roll frame
-/// with Onion outlines is identical before and after Alt+Shift+7 (and the
-/// keys other layouts make of it: Slash on German, the AltGr variant),
-/// Alt+Shift+F7 / 1 / 2 / 3, a focus loss and return; the plain keys still
-/// work. NOT VERIFIED: OBS itself on Windows.
+/// L-G04 (contract §014; "pressing my recording keybind for obs (alt+shift+7) causes note outlines to mysteriously
+/// disappear"): audit result — no binding uses 7, but egui fires a shortcut without Alt while Alt is held, so another
+/// program's Alt+Shift+… hotkey reached PlumSpirit as the plain key (Alt+Shift+F7 toggled Ghost Outlines, Alt+Shift+1 –
+/// 3 switched the tool). Now Alt matches exactly. A paused Piano Roll frame with Onion outlines is identical before and
+/// after Alt+Shift+7 (and the keys other layouts make of it: Slash on German, the AltGr variant), Alt+Shift+F7 / 1 / 2
+/// / 3, a focus loss and return; the plain keys still work. NOT VERIFIED: OBS itself on Windows.
 #[test]
 fn another_programs_alt_shift_hotkey_changes_nothing_in_the_frame() {
     use plumspirit_engine::model::project::OnionMode;
@@ -820,33 +686,12 @@ fn another_programs_alt_shift_hotkey_changes_nothing_in_the_frame() {
     }
     let before = picture(&mut h);
     assert!(before.0 > 0);
-    let state = |h: &Harness| {
-        (
-            h.app.settings.onion_outlines,
-            h.app.roll.tool,
-            h.doc().state_fingerprint(),
-        )
-    };
+    let state = |h: &Harness| (h.app.settings.onion_outlines, h.app.roll.tool, h.doc().state_fingerprint());
     let was = state(&h);
-    let alt_shift = egui::Modifiers {
-        alt: true,
-        shift: true,
-        ..Default::default()
-    };
-    let altgr_shift = egui::Modifiers {
-        alt: true,
-        shift: true,
-        ctrl: true,
-        command: true,
-        mac_cmd: false,
-    };
-    let press = |key, modifiers, pressed| egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers,
-    };
+    let alt_shift = egui::Modifiers { alt: true, shift: true, ..Default::default() };
+    let altgr_shift = egui::Modifiers { alt: true, shift: true, ctrl: true, command: true, mac_cmd: false };
+    let press =
+        |key, modifiers, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
     for (mods, key) in [
         (alt_shift, egui::Key::Num7),
         (alt_shift, egui::Key::Slash),
@@ -869,27 +714,14 @@ fn another_programs_alt_shift_hotkey_changes_nothing_in_the_frame() {
     assert_eq!(state(&h), was);
     assert_eq!(picture(&mut h), before, "the same frame");
     // The plain keys still work.
-    h.app_frame_events(
-        size,
-        1.0,
-        vec![press(egui::Key::F7, egui::Modifiers::NONE, true)],
-    );
+    h.app_frame_events(size, 1.0, vec![press(egui::Key::F7, egui::Modifiers::NONE, true)]);
     assert_eq!(h.app.settings.onion_outlines, !was.0, "F7");
-    h.app_frame_events(
-        size,
-        1.0,
-        vec![press(egui::Key::Num3, egui::Modifiers::NONE, true)],
-    );
+    h.app_frame_events(size, 1.0, vec![press(egui::Key::Num3, egui::Modifiers::NONE, true)]);
     assert_eq!(h.app.roll.tool, crate::piano_roll::Tool::Erase, "3");
-    // Shift is still matched loosely (the Shift rows come first): Alt+Up
-    // moves the track even with Shift held.
+    // Shift is still matched loosely (the Shift rows come first): Alt+Up moves the track even with Shift held.
     let rows = |h: &Harness| h.doc().tracks().iter().map(|t| t.id()).collect::<Vec<_>>();
     let order = rows(&h);
-    let mods = egui::Modifiers {
-        alt: true,
-        shift: true,
-        ..Default::default()
-    };
+    let mods = egui::Modifiers { alt: true, shift: true, ..Default::default() };
     h.set_track(2);
     h.modifiers = mods;
     h.app_frame_events(size, 1.0, vec![press(egui::Key::ArrowUp, mods, true)]);
@@ -897,10 +729,9 @@ fn another_programs_alt_shift_hotkey_changes_nothing_in_the_frame() {
     assert_ne!(rows(&h), order, "Alt+Shift+Up: Move Track Up");
 }
 
-/// L-G06 (contract §013 / §024: "Piano Roll clean thin note outlines ... and
-/// no shadow gradients"): a Piano Roll frame — exact notes, exact Onion
-/// ghosts with outlines, dense tiles — holds no blurred (shadow) rectangle,
-/// and every triangle the roll builds itself is one flat colour.
+/// L-G06 (contract §013 / §024: "Piano Roll clean thin note outlines ... and no shadow gradients"): a Piano Roll frame
+/// — exact notes, exact Onion ghosts with outlines, dense tiles — holds no blurred (shadow) rectangle, and every
+/// triangle the roll builds itself is one flat colour.
 #[test]
 fn the_piano_roll_draws_no_shadow_gradients() {
     use plumspirit_engine::model::project::OnionMode;
@@ -938,17 +769,13 @@ fn the_piano_roll_draws_no_shadow_gradients() {
         }
         assert!(triangles > 0, "{zoomed_out}");
         let st = h.app.roll.stats;
-        assert!(
-            st.onion_primitives > 0 && st.primitives > 0,
-            "{zoomed_out}: {st:?}"
-        );
+        assert!(st.onion_primitives > 0 && st.primitives > 0, "{zoomed_out}: {st:?}");
     }
 }
 
-/// L-G02: what colours the keys through the app — by default the tracks the
-/// Piano Roll shows (the active track and its subtracks, plus the ghosts
-/// while the Onion is on), the chosen scope otherwise; the choice is a
-/// setting, reset brings the default back.
+/// L-G02: what colours the keys through the app — by default the tracks the Piano Roll shows (the active track and its
+/// subtracks, plus the ghosts while the Onion is on), the chosen scope otherwise; the choice is a setting, reset brings
+/// the default back.
 #[test]
 fn the_keys_follow_the_roll_with_onion_on_and_off() {
     use plumspirit_engine::model::project::OnionMode;
@@ -985,13 +812,11 @@ fn the_keys_follow_the_roll_with_onion_on_and_off() {
     assert!(h.app.settings.key_follow_roll, "reset: follow the roll");
 }
 
-/// L-G03 (contract §013; Flopp: "apply per track onion settings after
-/// selecting only one should probably reset all the other tracks' onions
-/// too"): Show Only Selected Tracks replaces the ghosts (an earlier
-/// multi-track list does not persist), Add and Remove keep the others, an
-/// Alt+click on a colour box shows only that track, Ctrl+Alt+Shift+O is
-/// Replace; with Per-Track Settings, "Use This Setting for Every Track"
-/// resets the tracks' own. Outside undo, saved with the project.
+/// L-G03 (contract §013; Flopp: "apply per track onion settings after selecting only one should probably reset all the
+/// other tracks' onions too"): Show Only Selected Tracks replaces the ghosts (an earlier multi-track list does not
+/// persist), Add and Remove keep the others, an Alt+click on a colour box shows only that track, Ctrl+Alt+Shift+O is
+/// Replace; with Per-Track Settings, "Use This Setting for Every Track" resets the tracks' own. Outside undo, saved
+/// with the project.
 #[test]
 fn onion_replace_add_and_remove_are_distinct_and_per_track_resets_on_request() {
     use plumspirit_engine::model::project::OnionMode;
@@ -1033,40 +858,22 @@ fn onion_replace_add_and_remove_are_distinct_and_per_track_resets_on_request() {
     h.set_tracks(&[2, 1, 4]);
     h.app.main_view = MainView::PianoRoll;
     h.app_frame(egui::vec2(1600.0, 900.0), 1.0);
-    let mods = egui::Modifiers {
-        alt: true,
-        shift: true,
-        command: true,
-        ctrl: true,
-        mac_cmd: false,
-    };
+    let mods = egui::Modifiers { alt: true, shift: true, command: true, ctrl: true, mac_cmd: false };
     h.app_frame_events(
         egui::vec2(1600.0, 900.0),
         1.0,
-        vec![egui::Event::Key {
-            key: egui::Key::O,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: mods,
-        }],
+        vec![egui::Event::Key { key: egui::Key::O, physical_key: None, pressed: true, repeat: false, modifiers: mods }],
     );
     assert_eq!(h.doc().project().onion.mode, OnionMode::Specific);
     assert_eq!(shown(&h, 2), vec![1, 4]);
-    assert_eq!(
-        super::keybinds::shortcuts_of(Command::OnionShowOnlySelected),
-        ["Ctrl+Alt+Shift+O"]
-    );
+    assert_eq!(super::keybinds::shortcuts_of(Command::OnionShowOnlySelected), ["Ctrl+Alt+Shift+O"]);
     // Outside undo, saved with the project.
     assert!(!h.app.open.as_ref().unwrap().history.can_undo());
     let bytes = plumspirit_engine::native::lup::project_to_bytes(h.doc()).unwrap();
     let (back, _) = plumspirit_engine::native::lup::project_from_bytes(&bytes).unwrap();
     assert_eq!(back.project().onion, h.doc().project().onion);
     // Per-Track Settings: each track keeps its own until reset.
-    assert!(
-        !h.command(Command::OnionUseForEveryTrack),
-        "only with Per-Track Settings"
-    );
+    assert!(!h.command(Command::OnionUseForEveryTrack), "only with Per-Track Settings");
     h.set_track(2);
     h.app.sync_onion_track();
     assert!(h.command(Command::ToggleOnionPerTrack));
@@ -1087,20 +894,14 @@ fn onion_replace_add_and_remove_are_distinct_and_per_track_resets_on_request() {
     assert_eq!(shown(&h, 0), vec![1, 4], "no longer its own [3]");
 }
 
-/// B1-0086: Onion ghosts are drawn the same way whether the active edit
-/// target is a track, a subtrack or a clip opened in the Piano Roll (the
-/// linked copy on track 2 at tick 3840: ghosts in song time, shifted into
-/// the clip's view).
+/// B1-0086: Onion ghosts are drawn the same way whether the active edit target is a track, a subtrack or a clip opened
+/// in the Piano Roll (the linked copy on track 2 at tick 3840: ghosts in song time, shifted into the clip's view).
 #[test]
 fn onion_ghosts_draw_for_a_track_a_subtrack_and_an_open_clip() {
     let mut d = fixture();
     // Track 3 also plays where track 2's linked copy is placed.
     let recs: Vec<NoteRecord> = (0..8u64).map(|k| note(3840 + k * 240, 62)).collect();
-    d.track_mut(3)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(3).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mut h = Harness::new(d);
     let screen = egui::Vec2::new(1366.0, 768.0);
     let ghosts_drawn = |h: &mut Harness| {
@@ -1125,10 +926,9 @@ fn onion_ghosts_draw_for_a_track_a_subtrack_and_an_open_clip() {
     assert_eq!(ghosts_drawn(&mut h), 0, "off");
 }
 
-/// B1-0065 (proposal image12: "text overlay shouldn't block me from seeing
-/// the notes"): the roll's banners — Conductor, "Editing <clip>" — are drawn
-/// in the ruler strip, on the row of its time-signature label, not over the
-/// notes; at 100 % and 175 % UI scale.
+/// B1-0065 (proposal image12: "text overlay shouldn't block me from seeing the notes"): the roll's banners — Conductor,
+/// "Editing <clip>" — are drawn in the ruler strip, on the row of its time-signature label, not over the notes; at 100
+/// % and 175 % UI scale.
 #[test]
 fn roll_banners_sit_in_the_ruler_not_over_the_notes() {
     use crate::ui::testkit::texts;
@@ -1147,10 +947,7 @@ fn roll_banners_sit_in_the_ruler_not_over_the_notes() {
         let y_of = |t: &str| shown.iter().find(|s| s.0.starts_with(t)).map(|s| s.1);
         let ruler_y = y_of("4/4").expect("time signature label in the ruler").y;
         let banner = y_of("Conductor — tempo").expect("Conductor banner");
-        assert!(
-            (banner.y - ruler_y).abs() < 4.0,
-            "{scale} %: {banner:?} vs ruler {ruler_y}"
-        );
+        assert!((banner.y - ruler_y).abs() < 4.0, "{scale} %: {banner:?} vs ruler {ruler_y}");
         let (_, placed) = clips(&h);
         h.set_track(2);
         h.clip(ClipIntent::Open(placed));
@@ -1165,19 +962,14 @@ fn roll_banners_sit_in_the_ruler_not_over_the_notes() {
             .min_by(|a, b| a.y.total_cmp(&b.y))
             .expect("clip banner");
         let ry = ruler_y.expect("time signature label in the ruler");
-        assert!(
-            (editing.y - ry).abs() < 4.0,
-            "{scale} %: {editing:?} vs ruler {ry}"
-        );
+        assert!((editing.y - ry).abs() < 4.0, "{scale} %: {editing:?} vs ruler {ry}");
     }
 }
 
-/// B1-0065: the Progressor readout over the Piano Roll — a click on its chip
-/// collapses / expands it, a drag moves it — at 30 / 100 / 175 % UI scale;
-/// the notes under the rest of it stay reachable (only the chip reacts).
-/// B1-0107: the Track List shows the Progressor and, with clips selected,
-/// Selection Analytics of their notes, over its clip area; the readout's
-/// chip collapses it without touching the clip selection.
+/// B1-0065: the Progressor readout over the Piano Roll — a click on its chip collapses / expands it, a drag moves it —
+/// at 30 / 100 / 175 % UI scale; the notes under the rest of it stay reachable (only the chip reacts). B1-0107: the
+/// Track List shows the Progressor and, with clips selected, Selection Analytics of their notes, over its clip area;
+/// the readout's chip collapses it without touching the clip selection.
 #[test]
 fn the_track_list_shows_the_progressor_and_selection_analytics_of_its_clips() {
     let mut h = Harness::new(fixture());
@@ -1191,10 +983,7 @@ fn the_track_list_shows_the_progressor_and_selection_analytics_of_its_clips() {
     let list = h.app.track_list.areas.list;
     let p = h.app.overlay_views[0].expect("Progressor over the Track List");
     assert!(list.contains_rect(p.rect), "{:?} in {list:?}", p.rect);
-    assert!(
-        h.app.overlay_views[1].is_none(),
-        "no clips selected: no Selection Analytics"
-    );
+    assert!(h.app.overlay_views[1].is_none(), "no clips selected: no Selection Analytics");
     // Select the clips of tracks 0 and 2: 16 notes of 120 ticks (the fixture).
     let ids: Vec<_> = [0usize, 2]
         .iter()
@@ -1207,11 +996,7 @@ fn the_track_list_shows_the_progressor_and_selection_analytics_of_its_clips() {
     }
     let v = h.app.overlay_views[1].expect("Selection Analytics over the Track List");
     assert!(list.contains_rect(v.rect));
-    let text = h
-        .app
-        .sel_stats
-        .text(0, &h.app.settings.progressor)
-        .expect("text");
+    let text = h.app.sel_stats.text(0, &h.app.settings.progressor).expect("text");
     assert!(text.starts_with("Sel 16 · "), "{text}");
     // The chip collapses the readout; the clips stay selected.
     let press = |p: egui::Pos2, down: bool| egui::Event::PointerButton {
@@ -1225,11 +1010,7 @@ fn the_track_list_shows_the_progressor_and_selection_analytics_of_its_clips() {
     h.app_frame_events(screen, 1.0, vec![egui::Event::PointerMoved(c)]);
     h.app_frame_events(screen, 1.0, vec![press(c, true), press(c, false)]);
     assert!(h.app.settings.progressor.collapsed, "the chip collapses it");
-    assert_eq!(
-        h.app.track_list.selection().len(),
-        2,
-        "clips still selected"
-    );
+    assert_eq!(h.app.track_list.selection().len(), 2, "clips still selected");
     // Hide Text Overlays hides both.
     h.app.settings.hide_text_overlays = true;
     h.app_frame(screen, 1.0);
@@ -1259,21 +1040,14 @@ fn the_progressor_chip_collapses_and_moves_the_readout_at_every_scale() {
         let c = v.chip.center();
         h.app_frame_events(screen, 1.0, vec![egui::Event::PointerMoved(c)]);
         h.app_frame_events(screen, 1.0, vec![press(c, true), press(c, false)]);
-        assert!(
-            h.app.settings.progressor.collapsed,
-            "{scale} %: click collapses"
-        );
+        assert!(h.app.settings.progressor.collapsed, "{scale} %: click collapses");
         h.app_frame(screen, 1.0);
         let small = h.app.overlay_views[0].unwrap();
         assert!(small.rect.height() < v.rect.height(), "{scale} %");
         // Drag the chip 40 points left (the readout is in the top-right
         // corner): the offset grows inwards by about that much.
         let c = small.chip.center();
-        h.app_frame_events(
-            screen,
-            1.0,
-            vec![egui::Event::PointerMoved(c), press(c, true)],
-        );
+        h.app_frame_events(screen, 1.0, vec![egui::Event::PointerMoved(c), press(c, true)]);
         for k in 1..=4 {
             let p = c - egui::vec2(10.0 * k as f32, 0.0);
             h.app_frame_events(screen, 1.0, vec![egui::Event::PointerMoved(p)]);
@@ -1281,39 +1055,22 @@ fn the_progressor_chip_collapses_and_moves_the_readout_at_every_scale() {
         h.app_frame_events(screen, 1.0, vec![press(c - egui::vec2(40.0, 0.0), false)]);
         let off = h.app.settings.progressor.offset;
         assert!(off[0] > 20.0 && off[0] <= 40.5, "{scale} %: {off:?}");
-        assert!(
-            h.app.settings.progressor.collapsed,
-            "{scale} %: a drag is not a click"
-        );
+        assert!(h.app.settings.progressor.collapsed, "{scale} %: a drag is not a click");
     }
 }
 
 /// One key press (with its text for printable keys) as whole-frame input.
 fn key_events(key: egui::Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
-    let mut v = vec![egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers,
-    }];
+    let mut v = vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }];
     if modifiers.is_none() && key.symbol_or_name().chars().count() == 1 {
         v.push(egui::Event::Text(key.symbol_or_name().to_lowercase()));
     }
-    v.push(egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: false,
-        repeat: false,
-        modifiers,
-    });
+    v.push(egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers });
     v
 }
 
-/// B1-0068: while a text field has keyboard focus no shortcut fires — plain
-/// keys (tool 1 / 2 / 3, Delete, Home), Ctrl / Alt chords (Ctrl+A, Ctrl+Z,
-/// Alt+Up), Space and Tab all go to the field; after Escape the same key
-/// works again.
+/// B1-0068: while a text field has keyboard focus no shortcut fires — plain keys (tool 1 / 2 / 3, Delete, Home), Ctrl /
+/// Alt chords (Ctrl+A, Ctrl+Z, Alt+Up), Space and Tab all go to the field; after Escape the same key works again.
 #[test]
 fn shortcuts_never_fire_while_a_text_field_has_focus() {
     use crate::ui::testkit::texts;
@@ -1344,12 +1101,7 @@ fn shortcuts_never_fire_while_a_text_field_has_focus() {
     h.app_frame_events(screen, 1.0, vec![press(field, true), press(field, false)]);
     h.app_frame(screen, 1.0);
     assert!(h.ctx.egui_wants_keyboard_input(), "the Gate box has focus");
-    let (fp, sel, tool, view) = (
-        h.doc().fingerprint(),
-        h.app.selected_count(),
-        h.app.roll.tool,
-        h.app.main_view,
-    );
+    let (fp, sel, tool, view) = (h.doc().fingerprint(), h.app.selected_count(), h.app.roll.tool, h.app.main_view);
     assert!(sel > 0);
     for (key, mods) in [
         (Key::Num2, Modifiers::NONE),
@@ -1376,9 +1128,8 @@ fn shortcuts_never_fire_while_a_text_field_has_focus() {
     assert_ne!(h.app.roll.tool, tool, "the shortcut works outside the box");
 }
 
-/// B1-0068: opening a dialog or window (Track Properties, a tool window,
-/// Settings, Keyboard Shortcuts) keeps the note selection and the Piano
-/// Roll / Track List scroll.
+/// B1-0068: opening a dialog or window (Track Properties, a tool window, Settings, Keyboard Shortcuts) keeps the note
+/// selection and the Piano Roll / Track List scroll.
 #[test]
 fn opening_dialogs_keeps_the_selection_and_the_scroll() {
     let mut h = Harness::new(fixture());
@@ -1411,26 +1162,18 @@ fn opening_dialogs_keeps_the_selection_and_the_scroll() {
         let v = h.app.roll.view;
         assert_eq!(v.time.origin_tick, roll.time.origin_tick, "{c:?}");
         assert_eq!(v.pitch.scroll_rows, roll.pitch.scroll_rows, "{c:?}");
-        assert_eq!(
-            h.app.track_list.view.time.origin_tick, list.time.origin_tick,
-            "{c:?}"
-        );
-        assert_eq!(
-            h.app.track_list.view.pitch.scroll_rows, list.pitch.scroll_rows,
-            "{c:?}"
-        );
+        assert_eq!(h.app.track_list.view.time.origin_tick, list.time.origin_tick, "{c:?}");
+        assert_eq!(h.app.track_list.view.pitch.scroll_rows, list.pitch.scroll_rows, "{c:?}");
         h.app.dialog = None;
     }
 }
 
 // ------------------------------------------------------------------------
-// v1.0-beta1 (B1-0010 / B1-0181, B1-S64): the beta1 actions from the nine
-// contexts. `docs/v1_0_beta1/CONTEXT_MATRIX.md` lists every cell.
-// ------------------------------------------------------------------------
+// v1.0-beta1 (B1-0010 / B1-0181, B1-S64): the beta1 actions from the nine contexts. `docs/v1_0_beta1/CONTEXT_MATRIX.md`
+// lists every cell. ------------------------------------------------------------------------
 
-/// Context-free beta1 commands — Help (F1), Lua Plugins, Project Properties
-/// (Change PPQN), the overlap switch, Tab — run from every context and keep
-/// the selection (clips, notes, tracks) as it was.
+/// Context-free beta1 commands — Help (F1), Lua Plugins, Project Properties (Change PPQN), the overlap switch, Tab —
+/// run from every context and keep the selection (clips, notes, tracks) as it was.
 #[test]
 fn beta1_window_and_switch_commands_work_from_every_context() {
     for c in ALL {
@@ -1440,16 +1183,8 @@ fn beta1_window_and_switch_commands_work_from_every_context() {
         let notes = h.app.selected_count();
         assert!(h.command(Command::ShowHelp), "{c:?}: F1");
         assert!(h.app.help.open);
-        let want = if c == Ctx::Notes {
-            "piano-roll"
-        } else {
-            "track-list"
-        };
-        assert_eq!(
-            crate::app::help::TOPICS[h.app.help.current].id,
-            want,
-            "{c:?}: the context's topic"
-        );
+        let want = if c == Ctx::Notes { "piano-roll" } else { "track-list" };
+        assert_eq!(crate::app::help::TOPICS[h.app.help.current].id, want, "{c:?}: the context's topic");
         assert!(h.command(Command::ShowLuaPlugins), "{c:?}");
         assert!(h.app.lua_plugins_window.open);
         assert!(h.command(Command::ProjectProperties), "{c:?}");
@@ -1471,9 +1206,8 @@ fn beta1_window_and_switch_commands_work_from_every_context() {
     }
 }
 
-/// B1-0097 in the matrix: in the Track List, Slice / Copy act on the
-/// selected clips (K, KK); with no clip selected they are off there (C, T,
-/// S, F, TT, 0 — a note command needs the Piano Roll); in the Piano Roll
+/// B1-0097 in the matrix: in the Track List, Slice / Copy act on the selected clips (K, KK); with no clip selected they
+/// are off there (C, T, S, F, TT, 0 — a note command needs the Piano Roll); in the Piano Roll
 /// (N) they act on the notes. Each edit is one Undo step.
 #[test]
 fn beta1_slice_and_copy_follow_the_selected_clips_or_notes() {
@@ -1493,21 +1227,11 @@ fn beta1_slice_and_copy_follow_the_selected_clips_or_notes() {
         let placements = h.doc().clips().layout().placements.len();
         let notes = h.doc().track(2).unwrap().notes.len();
         assert!(h.command(Command::SliceNotes), "{c:?}");
-        assert_eq!(
-            h.app.open.as_ref().unwrap().history.undo_len(),
-            steps + 1,
-            "{c:?}: one undo step"
-        );
+        assert_eq!(h.app.open.as_ref().unwrap().history.undo_len(), steps + 1, "{c:?}: one undo step");
         if clip_ctx {
-            assert!(
-                h.doc().clips().layout().placements.len() > placements,
-                "{c:?}: the clips were sliced"
-            );
+            assert!(h.doc().clips().layout().placements.len() > placements, "{c:?}: the clips were sliced");
         } else {
-            assert!(
-                h.doc().track(2).unwrap().notes.len() > notes,
-                "{c:?}: the notes were sliced"
-            );
+            assert!(h.doc().track(2).unwrap().notes.len() > notes, "{c:?}: the notes were sliced");
         }
         undo(&mut h);
         enter(&mut h, c);
@@ -1520,10 +1244,9 @@ fn beta1_slice_and_copy_follow_the_selected_clips_or_notes() {
     }
 }
 
-/// B2-A02: every cached view equals a fresh build of the document as it is
-/// now — the track rows' note counts, the Track List's clips, the roll's
-/// edit target (its notes exist unless the roll is locked) — and the keys
-/// the running audio and the Inspector compare change with every edit.
+/// B2-A02: every cached view equals a fresh build of the document as it is now — the track rows' note counts, the Track
+/// List's clips, the roll's edit target (its notes exist unless the roll is locked) — and the keys the running audio
+/// and the Inspector compare change with every edit.
 fn fresh(h: &mut Harness, what: &str, last: &mut Option<(u64, u64)>) {
     let generation = h.app.doc_generation();
     let doc = h.app.open.as_ref().expect("a project").doc.clone();
@@ -1534,19 +1257,12 @@ fn fresh(h: &mut Harness, what: &str, last: &mut Option<(u64, u64)>) {
     );
     let cached = h.app.track_list.model(&doc, generation);
     let built = plumspirit_engine::view::track_list::TrackListModel::build(&doc);
-    assert_eq!(
-        cached.row_count(),
-        built.row_count(),
-        "{what}: Track List rows"
-    );
+    assert_eq!(cached.row_count(), built.row_count(), "{what}: Track List rows");
     for t in 0..built.row_count() {
         assert_eq!(cached.row(t), built.row(t), "{what}: clips of track {t}");
     }
     h.app.sync_clip_session();
-    if !matches!(
-        h.app.editor_mode(),
-        super::clip_session::EditorMode::Locked(_)
-    ) {
+    if !matches!(h.app.editor_mode(), super::clip_session::EditorMode::Locked(_)) {
         assert!(
             plumspirit_engine::editor::note_view(&doc, h.app.edit_target()).is_ok(),
             "{what}: the roll's edit target exists"
@@ -1554,10 +1270,7 @@ fn fresh(h: &mut Harness, what: &str, last: &mut Option<(u64, u64)>) {
     }
     let keys = (doc.analysis_revision(), doc.export_key());
     if let Some(prev) = *last {
-        assert_ne!(
-            keys, prev,
-            "{what}: the audio / Inspector keys follow the edit"
-        );
+        assert_ne!(keys, prev, "{what}: the audio / Inspector keys follow the edit");
     }
     *last = Some(keys);
 }
@@ -1591,21 +1304,10 @@ fn cached_views_equal_fresh_builds_across_clip_moves_tools_and_delete_track() {
     h.app.apply_tool(&ctx);
     assert_ne!(h.doc().state_fingerprint(), before_tool, "{}", h.status());
     // The copies sit where the moved clip plays: song 960 + 240 k on track 4.
-    let copies: Vec<u64> = h
-        .doc()
-        .track(3)
-        .unwrap()
-        .notes
-        .iter()
-        .filter(|n| n.attrs.pitch() == 62)
-        .map(|n| n.start_tick)
-        .collect();
+    let copies: Vec<u64> =
+        h.doc().track(3).unwrap().notes.iter().filter(|n| n.attrs.pitch() == 62).map(|n| n.start_tick).collect();
     assert_eq!(copies, (0..8u64).map(|k| 960 + k * 240).collect::<Vec<_>>());
-    fresh(
-        &mut h,
-        "Duplicate to track 4 from the moved clip",
-        &mut last,
-    );
+    fresh(&mut h, "Duplicate to track 4 from the moved clip", &mut last);
     undo(&mut h);
     assert_eq!(h.doc().state_fingerprint(), before_tool);
     last = None;
@@ -1623,15 +1325,11 @@ fn cached_views_equal_fresh_builds_across_clip_moves_tools_and_delete_track() {
     fresh(&mut h, "redo of Delete Track", &mut last);
 }
 
-/// B2-A02: a v0.8 project (no clips: every track its own identity clip)
-/// opens with fresh views; moving its first clip, editing it and undoing
-/// keep them fresh.
+/// B2-A02: a v0.8 project (no clips: every track its own identity clip) opens with fresh views; moving its first clip,
+/// editing it and undoing keep them fresh.
 #[test]
 fn an_old_v08_project_keeps_fresh_views_through_clip_edits() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../plumspirit_engine/tests/fixtures/v08/multi_subchannel_v08.lup"
-    );
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../plumspirit_engine/tests/fixtures/v08/multi_subchannel_v08.lup");
     let bytes = std::fs::read(path).expect("the v0.8 fixture");
     let (doc, _) = plumspirit_engine::native::lup::project_from_bytes(&bytes).expect("opens");
     assert!(doc.clips_are_identity());
@@ -1661,12 +1359,10 @@ fn selected_ids(h: &Harness) -> Vec<TrackId> {
     h.app.selected_tracks.iter().copied().collect()
 }
 
-/// B2-F03 (§007): Add Tracks… (Song menu, the panel's button, Ctrl+Alt+N —
-/// all `Command::AddTracks`) from every context: the dialog names the place
-/// (below the active track at its level and folder; the end from the
-/// Conductor) and changes nothing; confirmed, the tracks appear there in
-/// one undo step, all selected with the first one active, without clips
-/// (the Piano Roll is locked on them); Undo / Redo restore the ids.
+/// B2-F03 (§007): Add Tracks… (Song menu, the panel's button, Ctrl+Alt+N — all `Command::AddTracks`) from every
+/// context: the dialog names the place (below the active track at its level and folder; the end from the Conductor) and
+/// changes nothing; confirmed, the tracks appear there in one undo step, all selected with the first one active,
+/// without clips (the Piano Roll is locked on them); Undo / Redo restore the ids.
 #[test]
 fn add_tracks_works_from_every_context() {
     use plumspirit_engine::editor::folders::AddTracksAt;
@@ -1682,11 +1378,7 @@ fn add_tracks_works_from_every_context() {
         assert_eq!(ids(&h), before, "{c:?}: the dialog changes nothing");
         let folders = &h.doc().project().folders;
         let (start, level, folder) = match d.at {
-            AddTracksAt::Below(a) => (
-                h.doc().subtree_end(a),
-                depth(&h, a),
-                folders.folder_of(h.id(a)),
-            ),
+            AddTracksAt::Below(a) => (h.doc().subtree_end(a), depth(&h, a), folders.folder_of(h.id(a))),
             _ => (before.len(), 0, 0),
         };
         h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(d.at, 3));
@@ -1698,10 +1390,7 @@ fn add_tracks_works_from_every_context() {
             assert_eq!(depth(&h, k), level, "{c:?}: same level");
             let f = h.doc().project().folders.folder_of(h.id(k));
             assert_eq!(f, folder, "{c:?}: same folder");
-            assert!(
-                plumspirit_engine::editor::clips::default_pick(h.doc(), k).is_none(),
-                "{c:?}: no clip"
-            );
+            assert!(plumspirit_engine::editor::clips::default_pick(h.doc(), k).is_none(), "{c:?}: no clip");
         }
         assert_eq!(h.app.active_track(), start, "{c:?}: the first is active");
         assert!(!h.app.conductor_selected(), "{c:?}");
@@ -1714,10 +1403,9 @@ fn add_tracks_works_from_every_context() {
     }
 }
 
-/// B2-F03: the menus' own places — the track row's Add Tracks Below… (the
-/// clicked row, not the active one), the folder header's Add Tracks to
-/// Folder… (members at the folder's end, the folder expanded), the empty
-/// space's / Conductor's Add Tracks… (the end) — and Ctrl+Alt+N.
+/// B2-F03: the menus' own places — the track row's Add Tracks Below… (the clicked row, not the active one), the folder
+/// header's Add Tracks to Folder… (members at the folder's end, the folder expanded), the empty space's / Conductor's
+/// Add Tracks… (the end) — and Ctrl+Alt+N.
 #[test]
 fn add_tracks_from_the_track_folder_and_empty_space_menus_and_the_keyboard() {
     use plumspirit_engine::editor::folders::AddTracksAt;
@@ -1734,56 +1422,32 @@ fn add_tracks_from_the_track_folder_and_empty_space_menus_and_the_keyboard() {
     // The folder header: collapsed first; the new members follow track 3.
     let f = h.doc().project().folders.folder_of(h.id(5));
     assert_ne!(f, 0);
-    h.app
-        .doc_mut()
-        .unwrap()
-        .project_mut()
-        .folders_collapsed
-        .insert(f);
+    h.app.doc_mut().unwrap().project_mut().folders_collapsed.insert(f);
     h.track_action(TrackAction::AddTracks(Some(AddTracksAt::Folder(f))));
     let d = add_tracks_dialog(&h);
-    assert!(
-        d.place.contains(&format!("folder “{FOLDER}”")),
-        "{}",
-        d.place
-    );
+    assert!(d.place.contains(&format!("folder “{FOLDER}”")), "{}", d.place);
     h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(d.at, 4));
-    assert_eq!(
-        plumspirit_engine::editor::folders::folder_roots(h.doc(), f),
-        vec![5, 6, 7, 8, 9]
-    );
-    assert!(
-        !h.doc().project().folders_collapsed.contains(&f),
-        "expanded"
-    );
+    assert_eq!(plumspirit_engine::editor::folders::folder_roots(h.doc(), f), vec![5, 6, 7, 8, 9]);
+    assert!(!h.doc().project().folders_collapsed.contains(&f), "expanded");
     // The empty space / Conductor menu: the end.
     let n = h.doc().track_count();
     h.track_action(TrackAction::AddTracks(Some(AddTracksAt::End)));
-    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(
-        add_tracks_dialog(&h).at,
-        1,
-    ));
+    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(add_tracks_dialog(&h).at, 1));
     assert_eq!(h.doc().track_count(), n + 1);
     assert_eq!(h.app.active_track(), n);
     assert!(h.status().contains("Added a track"));
     // Ctrl+Alt+N opens the dialog (not Ctrl+N's New Project).
     h.app.dialog = None;
     h.set_track(0);
-    let ctrl_alt = egui::Modifiers {
-        alt: true,
-        ctrl: true,
-        command: true,
-        ..Default::default()
-    };
+    let ctrl_alt = egui::Modifiers { alt: true, ctrl: true, command: true, ..Default::default() };
     h.keybinds_frame(egui::Key::N, ctrl_alt);
     assert_eq!(add_tracks_dialog(&h).at, AddTracksAt::Below(0));
 }
 
-/// B2-F03: the count is checked before anything changes — a positive whole
-/// number (separators allowed), at most what the project can still hold,
-/// memory against what the PC has free; the line says the resulting count,
-/// the memory and, for large counts, the rows; a large count asks once more
-/// (a changed count asks again), Cancel / an unconfirmed count add nothing.
+/// B2-F03: the count is checked before anything changes — a positive whole number (separators allowed), at most what
+/// the project can still hold, memory against what the PC has free; the line says the resulting count, the memory and,
+/// for large counts, the rows; a large count asks once more (a changed count asks again), Cancel / an unconfirmed count
+/// add nothing.
 #[test]
 fn add_tracks_checks_the_count_and_asks_once_more_for_large_ones() {
     use super::dialogs::{ADD_TRACKS_CONFIRM, AddTracksDraft, add_tracks_preflight};
@@ -1799,17 +1463,10 @@ fn add_tracks_checks_the_count_and_asks_once_more_for_large_ones() {
     assert!(line.contains("65,535 tracks") && line.contains("65,530 more rows"));
     let (n, line) = add_tracks_preflight(" 16 ", 5, Some(1 << 30)).unwrap();
     assert_eq!(n, 16);
-    assert!(
-        line.starts_with("The project will have 21 tracks"),
-        "{line}"
-    );
+    assert!(line.starts_with("The project will have 21 tracks"), "{line}");
     assert!(!line.contains("rows"));
     let tight = Some((2 * 1000 * new_track_bytes()) as u64 - 1);
-    assert!(
-        add_tracks_preflight("1000", 5, tight)
-            .unwrap_err()
-            .contains("memory")
-    );
+    assert!(add_tracks_preflight("1000", 5, tight).unwrap_err().contains("memory"));
     let mut d = AddTracksDraft {
         at: AddTracksAt::End,
         place: String::new(),
@@ -1833,10 +1490,9 @@ fn add_tracks_checks_the_count_and_asks_once_more_for_large_ones() {
     assert!(d.error.is_some());
 }
 
-/// B2-F03: a large count through the app — 20,000 tracks at the end in one
-/// step; the list scrolls to the first new track (out of view), draws only
-/// the visible rows, one frame's cost stays bounded; Undo / Redo; the
-/// project saves and reopens with them.
+/// B2-F03: a large count through the app — 20,000 tracks at the end in one step; the list scrolls to the first new
+/// track (out of view), draws only the visible rows, one frame's cost stays bounded; Undo / Redo; the project saves and
+/// reopens with them.
 #[test]
 fn a_large_add_tracks_scrolls_to_them_and_keeps_frames_bounded() {
     use plumspirit_engine::editor::folders::AddTracksAt;
@@ -1846,10 +1502,7 @@ fn a_large_add_tracks_scrolls_to_them_and_keeps_frames_bounded() {
     h.app.main_view = MainView::PianoRoll;
     let _ = h.app_frame(size, 1.0);
     let t = std::time::Instant::now();
-    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(
-        AddTracksAt::End,
-        20_000,
-    ));
+    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(AddTracksAt::End, 20_000));
     let add = t.elapsed();
     assert_eq!(h.doc().track_count(), 20_005);
     assert_eq!(h.app.active_track(), 5);
@@ -1866,19 +1519,11 @@ fn a_large_add_tracks_scrolls_to_them_and_keeps_frames_bounded() {
         "row of track 5 (after the folder header) in view: {top} in {:?}",
         g.list
     );
-    assert!(
-        g.rows.len() < 100,
-        "only the visible rows: {}",
-        g.rows.len()
-    );
+    assert!(g.rows.len() < 100, "only the visible rows: {}", g.rows.len());
     assert_eq!(g.scroll, 0.0, "in view already: no scroll");
-    // From the Conductor, more at the end: row 20,006, out of view — the
-    // list scrolls to it.
+    // From the Conductor, more at the end: row 20,006, out of view — the list scrolls to it.
     h.set_conductor();
-    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(
-        AddTracksAt::End,
-        10,
-    ));
+    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(AddTracksAt::End, 10));
     assert_eq!(h.app.active_track(), 20_005);
     let _ = h.app_frame(size, 1.0);
     let g = &h.app.row_geometry;
@@ -1906,10 +1551,9 @@ fn ids_of(d: &PlumDocument) -> Vec<TrackId> {
     d.tracks().iter().map(|t| t.id()).collect()
 }
 
-/// B2-S27 measurement (prints; run with `--ignored --nocapture`, in
-/// release for the numbers in docs/PERFORMANCE.md): the first frame after
-/// Add Tracks… of 5,000 – 40,000 tracks on a project with clips grows
-/// linearly with the count (it was quadratic: the analysis inputs).
+/// B2-S27 measurement (prints; run with `--ignored --nocapture`, in release for the numbers in docs/PERFORMANCE.md):
+/// the first frame after Add Tracks… of 5,000 – 40,000 tracks on a project with clips grows linearly with the count (it
+/// was quadratic: the analysis inputs).
 #[test]
 #[ignore]
 fn add_tracks_first_frame_cost() {
@@ -1920,37 +1564,26 @@ fn add_tracks_first_frame_cost() {
         h.set_track(2);
         h.app.main_view = MainView::PianoRoll;
         let _ = h.app_frame(size, 1.0);
-        h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(
-            AddTracksAt::End,
-            n,
-        ));
+        h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(AddTracksAt::End, n));
         let t = std::time::Instant::now();
         let _ = h.app_frame(size, 1.0);
         println!("{n} tracks added: first frame {:?}", t.elapsed());
     }
 }
 
-/// B2-F03: with Add Tracks… beside Add Track, every button under the
-/// track panel stays whole inside the panel (the row wraps), at 100 % and
-/// at a 150 % monitor scale.
+/// B2-F03: with Add Tracks… beside Add Track, every button under the track panel stays whole inside the panel (the row
+/// wraps), at 100 % and at a 150 % monitor scale.
 #[test]
 fn the_track_panels_buttons_all_fit_beside_add_tracks() {
-    fn text_in(
-        shapes: &[egui::epaint::ClippedShape],
-        label: &str,
-    ) -> Option<(egui::Rect, egui::Rect)> {
+    fn text_in(shapes: &[egui::epaint::ClippedShape], label: &str) -> Option<(egui::Rect, egui::Rect)> {
         fn find(s: &egui::Shape, label: &str) -> Option<egui::Rect> {
             match s {
-                egui::Shape::Text(t) if t.galley.text() == label => {
-                    Some(t.galley.rect.translate(t.pos.to_vec2()))
-                }
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.galley.rect.translate(t.pos.to_vec2())),
                 egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, label)),
                 _ => None,
             }
         }
-        shapes
-            .iter()
-            .find_map(|c| find(&c.shape, label).map(|r| (r, c.clip_rect)))
+        shapes.iter().find_map(|c| find(&c.shape, label).map(|r| (r, c.clip_rect)))
     }
     for native in [1.0, 1.5] {
         let mut h = Harness::new(fixture());
@@ -1960,37 +1593,32 @@ fn the_track_panels_buttons_all_fit_beside_add_tracks() {
         let shapes = h.app_frame(egui::vec2(1280.0, 800.0), native);
         for label in ["+ Add Track", "Add Tracks…", "Delete Track"] {
             let (r, clip) = text_in(&shapes, label).unwrap_or_else(|| panic!("{label}"));
+            // v1.1.2: the Pattern picker may sit left of the track panel, so
+            // the panel's width is measured from its own left edge.
             assert!(
-                clip.contains_rect(r) && r.right() <= crate::ui::track_panel::PANEL_WIDTH,
+                clip.contains_rect(r) && r.right() <= clip.left() + crate::ui::track_panel::PANEL_WIDTH,
                 "{native}: “{label}” at {r:?} clipped by {clip:?}"
             );
         }
     }
 }
 
-/// B2-F03: palette cycling — 32 tracks added below track 2 take the track
-/// colors in order: Curated by id (24 distinct colors in a row), Rainbow-16
-/// by place (each new track differs from the one before; the 17th repeats
-/// the first), the tracks after them shift on by 32 places.
+/// B2-F03: palette cycling — 32 tracks added below track 2 take the track colors in order: Curated by id (24 distinct
+/// colors in a row), Rainbow-16 by place (each new track differs from the one before; the 17th repeats the first), the
+/// tracks after them shift on by 32 places.
 #[test]
 fn added_tracks_cycle_the_track_palette_in_order() {
     use crate::ui::theme::{TrackColorMode, TrackPalette};
     use plumspirit_engine::editor::folders::AddTracksAt;
     let mut h = Harness::new(fixture());
     h.set_track(2);
-    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(
-        AddTracksAt::Below(2),
-        32,
-    ));
+    h.dialog_outcome(super::dialogs::DialogOutcome::AddTracks(AddTracksAt::Below(2), 32));
     let ids: Vec<u32> = h.doc().tracks().iter().map(|t| t.id().0).collect();
     let new = &ids[3..35];
     for mode in [TrackColorMode::Curated, TrackColorMode::Rainbow16] {
         let p = TrackPalette::new(mode, ids.iter().copied());
         let c: Vec<egui::Color32> = new.iter().map(|&id| p.color(id, None, true, 255)).collect();
-        assert!(
-            c.windows(2).all(|w| w[0] != w[1]),
-            "{mode:?}: neighbors differ"
-        );
+        assert!(c.windows(2).all(|w| w[0] != w[1]), "{mode:?}: neighbors differ");
         match mode {
             TrackColorMode::Rainbow16 => {
                 assert!((0..16).all(|k| c[k] == c[k + 16]), "16-cycle by place");
@@ -2012,11 +1640,7 @@ fn simple_transforms_keep_context_lockouts_and_one_undo() {
         for cmd in [Command::FlipX, Command::FlipY] {
             let mut d = fixture();
             for i in 0..4 {
-                d.track_mut(i)
-                    .unwrap()
-                    .notes
-                    .insert_sorted_batch(&[note(201, 73)], false)
-                    .unwrap();
+                d.track_mut(i).unwrap().notes.insert_sorted_batch(&[note(201, 73)], false).unwrap();
             }
             let mut h = Harness::new(d);
             enter(&mut h, c);
@@ -2030,17 +1654,9 @@ fn simple_transforms_keep_context_lockouts_and_one_undo() {
             let targets = h.app.selection_targets().len();
             assert!(h.command(cmd), "{c:?}: quick route enabled");
             if targets > 1 {
-                assert_eq!(
-                    h.doc().fingerprint(),
-                    before,
-                    "{c:?}: never partly edit several clips"
-                );
+                assert_eq!(h.doc().fingerprint(), before, "{c:?}: never partly edit several clips");
             } else {
-                assert_ne!(
-                    h.doc().fingerprint(),
-                    before,
-                    "{c:?}: quick transform applied"
-                );
+                assert_ne!(h.doc().fingerprint(), before, "{c:?}: quick transform applied");
                 undo(&mut h);
                 assert_eq!(h.doc().fingerprint(), before, "{c:?}: exact Undo");
                 assert!(h.command(Command::Redo));
@@ -2061,20 +1677,14 @@ fn simple_scale_keeps_factor_preview_and_quantize_shortcut_opens_one_tool() {
     let mut h = Harness::new(fixture());
     h.set_notes(0);
     let before = h.doc().fingerprint();
-    for (cmd, axis) in [
-        (Command::ScaleX, super::dialogs::ScaleAxis::X),
-        (Command::ScaleY, super::dialogs::ScaleAxis::Y),
-    ] {
+    for (cmd, axis) in
+        [(Command::ScaleX, super::dialogs::ScaleAxis::X), (Command::ScaleY, super::dialogs::ScaleAxis::Y)]
+    {
         assert!(h.command(cmd));
-        assert!(matches!(
-            h.app.dialog,
-            Some(Dialog::Scale { preview: true, .. })
-        ));
+        assert!(matches!(h.app.dialog, Some(Dialog::Scale { preview: true, .. })));
         assert_eq!(h.doc().fingerprint(), before, "opening never edits");
         h.app.dialog = None;
-        h.app
-            .apply_scale(axis, "1.5", Default::default(), &h.ctx)
-            .unwrap();
+        h.app.apply_scale(axis, "1.5", Default::default(), &h.ctx).unwrap();
         if h.doc().fingerprint() != before {
             undo(&mut h);
         }
@@ -2086,10 +1696,7 @@ fn simple_scale_keeps_factor_preview_and_quantize_shortcut_opens_one_tool() {
     assert_eq!(h.doc().fingerprint(), before);
     assert!(h.command(Command::OpenTool("quantize")));
     assert_eq!(h.app.tool.as_ref().unwrap().def.id, "quantize");
-    assert_eq!(
-        super::keybinds::command_from_id("Quantize"),
-        Some(Command::Quantize)
-    );
+    assert_eq!(super::keybinds::command_from_id("Quantize"), Some(Command::Quantize));
     assert_eq!(Command::OpenTool("flip").label(), "Advanced Flip");
 }
 
@@ -2100,11 +1707,7 @@ fn simple_menu_pointer_routes_keep_quick_actions_and_remove_edit_quantize() {
     }
     fn click(h: &mut Harness, name: &str) {
         let t = frame(h, vec![]);
-        let p = t
-            .iter()
-            .find(|(s, _)| s == name)
-            .unwrap_or_else(|| panic!("{name}: {t:?}"))
-            .1;
+        let p = t.iter().find(|(s, _)| s == name).unwrap_or_else(|| panic!("{name}: {t:?}")).1;
         frame(
             h,
             vec![
@@ -2125,11 +1728,7 @@ fn simple_menu_pointer_routes_keep_quick_actions_and_remove_edit_quantize() {
         );
     }
     let mut d = fixture();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(201, 73)], false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(201, 73)], false).unwrap();
     let mut h = Harness::new(d);
     h.set_notes(0);
     frame(&mut h, vec![]);
@@ -2139,10 +1738,7 @@ fn simple_menu_pointer_routes_keep_quick_actions_and_remove_edit_quantize() {
     click(&mut h, "Tools");
     click(&mut h, "Simple");
     click(&mut h, "Scale X…");
-    assert!(matches!(
-        h.app.dialog,
-        Some(Dialog::Scale { preview: true, .. })
-    ));
+    assert!(matches!(h.app.dialog, Some(Dialog::Scale { preview: true, .. })));
     assert_eq!(h.doc().fingerprint(), before);
     h.app.dialog = None;
     click(&mut h, "Tools");
@@ -2174,9 +1770,8 @@ fn chopper_v2_legacy_names_focus_the_existing_session() {
 }
 
 // ------------------------------------------------------------------------
-// v1.0-beta2 (B2-F29, contract §023): the Track List's keyboard, through the
-// shortcut dispatcher (real key and clipboard events) in every context.
-// ------------------------------------------------------------------------
+// v1.0-beta2 (B2-F29, contract §023): the Track List's keyboard, through the shortcut dispatcher (real key and
+// clipboard events) in every context. ------------------------------------------------------------------------
 
 fn steps(h: &Harness) -> usize {
     h.app.open.as_ref().map_or(0, |o| o.history.undo_len())
@@ -2186,31 +1781,20 @@ fn steps(h: &Harness) -> usize {
 fn drawn_clips(h: &Harness) -> Vec<(ClipId, u64)> {
     let m = plumspirit_engine::view::track_list::TrackListModel::build(h.doc());
     (0..h.doc().track_count())
-        .flat_map(|t| {
-            m.row(t)
-                .iter()
-                .filter(|r| !r.empty)
-                .map(|r| (r.id, r.start))
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|t| m.row(t).iter().filter(|r| !r.empty).map(|r| (r.id, r.start)).collect::<Vec<_>>())
         .collect()
 }
 
 fn start_of(h: &Harness, id: ClipId) -> u64 {
-    drawn_clips(h)
-        .into_iter()
-        .find(|c| c.0 == id)
-        .map(|c| c.1)
-        .expect("the clip is drawn")
+    drawn_clips(h).into_iter().find(|c| c.0 == id).map(|c| c.1).expect("the clip is drawn")
 }
 
 const CTRL: egui::Modifiers = egui::Modifiers::COMMAND;
 const NONE: egui::Modifiers = egui::Modifiers::NONE;
 
-/// Ctrl+C / Ctrl+V / Ctrl+X arrive as clipboard events: in the Track List
-/// they act on the selected clips (each edit one Undo step) and, with no
-/// clip selected, say why and leave the hidden notes alone; in the Piano
-/// Roll they act on the notes.
+/// Ctrl+C / Ctrl+V / Ctrl+X arrive as clipboard events: in the Track List they act on the selected clips (each edit one
+/// Undo step) and, with no clip selected, say why and leave the hidden notes alone; in the Piano Roll they act on the
+/// notes.
 #[test]
 fn clipboard_keys_act_on_the_selected_clips_in_the_track_list() {
     for c in ALL {
@@ -2228,15 +1812,8 @@ fn clipboard_keys_act_on_the_selected_clips_in_the_track_list() {
             }
             _ => {
                 assert!(h.app.clip_clipboard.is_none(), "{c:?}");
-                assert!(
-                    h.app.clipboard.as_ref().is_none_or(|b| b.is_empty()),
-                    "{c:?}"
-                );
-                assert!(
-                    h.status().contains("Copy acts on the clips"),
-                    "{c:?}: {}",
-                    h.status()
-                );
+                assert!(h.app.clipboard.as_ref().is_none_or(|b| b.is_empty()), "{c:?}");
+                assert!(h.status().contains("Copy acts on the clips"), "{c:?}: {}", h.status());
             }
         }
         if clip_ctx {
@@ -2263,26 +1840,17 @@ fn clipboard_keys_act_on_the_selected_clips_in_the_track_list() {
             assert_eq!(steps(&h), before + 1);
         } else {
             h.shortcut_events(vec![egui::Event::Paste(String::new())]);
-            assert!(
-                h.status().contains("pastes copied clips"),
-                "{c:?}: {}",
-                h.status()
-            );
+            assert!(h.status().contains("pastes copied clips"), "{c:?}: {}", h.status());
             h.shortcut_events(vec![egui::Event::Cut]);
-            assert!(
-                h.status().contains("Cut acts on the clips"),
-                "{c:?}: {}",
-                h.status()
-            );
+            assert!(h.status().contains("Cut acts on the clips"), "{c:?}: {}", h.status());
             assert_eq!(h.doc().state_fingerprint(), fp, "{c:?}: nothing changed");
             assert_eq!(steps(&h), before, "{c:?}");
         }
     }
 }
 
-/// Ctrl+A (and Edit → Select All) selects every clip the Track List draws
-/// there, and the notes in the Piano Roll; neither touches the other's
-/// selection.
+/// Ctrl+A (and Edit → Select All) selects every clip the Track List draws there, and the notes in the Piano Roll;
+/// neither touches the other's selection.
 #[test]
 fn select_all_selects_the_clips_in_the_track_list_and_the_notes_in_the_piano_roll() {
     for c in ALL {
@@ -2296,8 +1864,7 @@ fn select_all_selects_the_clips_in_the_track_list_and_the_notes_in_the_piano_rol
             assert!(h.app.selected_count() >= notes);
             continue;
         }
-        let all: std::collections::BTreeSet<ClipId> =
-            drawn_clips(&h).into_iter().map(|c| c.0).collect();
+        let all: std::collections::BTreeSet<ClipId> = drawn_clips(&h).into_iter().map(|c| c.0).collect();
         assert!(all.len() >= 4, "{c:?}");
         assert_eq!(h.app.track_list.selected, all, "{c:?}: every clip");
         assert_eq!(h.app.selected_count(), notes, "{c:?}: notes untouched");
@@ -2309,10 +1876,9 @@ fn select_all_selects_the_clips_in_the_track_list_and_the_notes_in_the_piano_rol
     }
 }
 
-/// ← / → nudge the selected clips one Snap step (one beat with Snap off),
-/// one Undo step each, keeping their ids; ← stops at the song's start and
-/// says why when a clip is already there; with no clip selected the key
-/// says why; the Piano Roll leaves the arrows alone.
+/// ← / → nudge the selected clips one Snap step (one beat with Snap off), one Undo step each, keeping their ids; ←
+/// stops at the song's start and says why when a clip is already there; with no clip selected the key says why; the
+/// Piano Roll leaves the arrows alone.
 #[test]
 fn arrows_nudge_the_selected_clips_one_undo_step_each() {
     for c in ALL {
@@ -2329,19 +1895,10 @@ fn arrows_nudge_the_selected_clips_one_undo_step_each() {
             Ctx::Clip | Ctx::Clips => {
                 let beat = 480;
                 let now = starts(&h);
-                assert_eq!(
-                    now,
-                    was.iter().map(|s| s + beat).collect::<Vec<_>>(),
-                    "{c:?}"
-                );
+                assert_eq!(now, was.iter().map(|s| s + beat).collect::<Vec<_>>(), "{c:?}");
                 assert_eq!(steps(&h), before + 1, "{c:?}: one Undo step");
                 assert_eq!(
-                    h.app
-                        .track_list
-                        .selected
-                        .iter()
-                        .copied()
-                        .collect::<Vec<_>>(),
+                    h.app.track_list.selected.iter().copied().collect::<Vec<_>>(),
                     sel,
                     "{c:?}: the same clips stay selected"
                 );
@@ -2360,11 +1917,7 @@ fn arrows_nudge_the_selected_clips_one_undo_step_each() {
                     // The track's own clip starts at 0: ← has no room.
                     assert_eq!(start_of(&h, primary), 0);
                     h.key(egui::Key::ArrowLeft, NONE);
-                    assert!(
-                        h.status().contains("beginning of the song"),
-                        "{}",
-                        h.status()
-                    );
+                    assert!(h.status().contains("beginning of the song"), "{}", h.status());
                     assert_eq!(h.doc().state_fingerprint(), fp);
                 } else {
                     // A step larger than the room left stops at tick 0.
@@ -2376,19 +1929,11 @@ fn arrows_nudge_the_selected_clips_one_undo_step_each() {
             }
             Ctx::Notes => {
                 h.key(egui::Key::ArrowLeft, NONE);
-                assert_eq!(
-                    h.doc().state_fingerprint(),
-                    fp,
-                    "the Piano Roll leaves ← / → alone"
-                );
+                assert_eq!(h.doc().state_fingerprint(), fp, "the Piano Roll leaves ← / → alone");
                 assert!(!h.status().contains("udg"), "{}", h.status());
             }
             _ => {
-                assert!(
-                    h.status().contains("to nudge them"),
-                    "{c:?}: {}",
-                    h.status()
-                );
+                assert!(h.status().contains("to nudge them"), "{c:?}: {}", h.status());
                 assert_eq!(h.doc().state_fingerprint(), fp, "{c:?}");
                 assert_eq!(steps(&h), before, "{c:?}");
             }
@@ -2396,9 +1941,8 @@ fn arrows_nudge_the_selected_clips_one_undo_step_each() {
     }
 }
 
-/// Ctrl+Shift+F (View → Zoom to Selection) frames the selected clips in
-/// the Track List and the selected notes in the Piano Roll; without a
-/// selection it says why and keeps the view.
+/// Ctrl+Shift+F (View → Zoom to Selection) frames the selected clips in the Track List and the selected notes in the
+/// Piano Roll; without a selection it says why and keeps the view.
 #[test]
 fn zoom_to_selection_frames_the_selected_clips_or_notes() {
     let screen = egui::vec2(1400.0, 900.0);
@@ -2412,10 +1956,7 @@ fn zoom_to_selection_frames_the_selected_clips_or_notes() {
         h.app_frame(screen, 1.0);
         enter(&mut h, c);
         let (tl, roll) = (h.app.track_list.view, h.app.roll.view);
-        h.key(
-            egui::Key::F,
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-        );
+        h.key(egui::Key::F, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
         match c {
             Ctx::Clip | Ctx::Clips => {
                 let sel = h.app.track_list.selection();
@@ -2437,11 +1978,7 @@ fn zoom_to_selection_frames_the_selected_clips_or_notes() {
                 assert!(x1 - x0 > w * 0.8, "{x0} .. {x1} in {w}: {}", h.status());
             }
             _ => {
-                assert!(
-                    h.status().contains("to zoom to them"),
-                    "{c:?}: {}",
-                    h.status()
-                );
+                assert!(h.status().contains("to zoom to them"), "{c:?}: {}", h.status());
                 assert_eq!(h.app.track_list.view.time, tl.time, "{c:?}");
                 assert_eq!(h.app.roll.view.time, roll.time, "{c:?}");
             }
@@ -2466,10 +2003,7 @@ fn jump_to_playhead_brings_the_playhead_into_either_view() {
         h.app.roll.view.time.origin_tick = 500_000;
         h.app.follow_suspended = true;
         let doc_before = h.doc().state_fingerprint();
-        h.key(
-            egui::Key::Home,
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-        );
+        h.key(egui::Key::Home, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
         let (t, w) = if view == MainView::TrackList {
             (h.app.track_list.view.time, h.app.track_list.width())
         } else {
@@ -2478,11 +2012,7 @@ fn jump_to_playhead_brings_the_playhead_into_either_view() {
         let x = t.tick_to_x(1_920);
         assert!((0.0..=w).contains(&x), "{view:?}: {x} in {w}");
         assert!(!h.app.follow_suspended, "{view:?}");
-        assert_eq!(
-            h.app.transport.position(),
-            1_920,
-            "{view:?}: only the view moves"
-        );
+        assert_eq!(h.app.transport.position(), 1_920, "{view:?}: only the view moves");
         assert_eq!(h.doc().state_fingerprint(), doc_before);
     }
 }
@@ -2496,34 +2026,23 @@ fn the_track_list_keys_are_rebindable_rows_with_their_meanings() {
     assert_eq!(first_key(Command::NudgeClipsRight), "→");
     assert_eq!(first_key(Command::ZoomToSelection), "Ctrl+Shift+F");
     assert_eq!(first_key(Command::JumpToPlayhead), "Ctrl+Shift+Home");
-    for c in [
-        Command::Delete,
-        Command::SelectAll,
-        Command::SliceNotes,
-        Command::OpenTool("duplicate"),
-        Command::PasteRepeat,
-    ] {
+    for c in
+        [Command::Delete, Command::SelectAll, Command::SliceNotes, Command::OpenTool("duplicate"), Command::PasteRepeat]
+    {
         assert!(track_list_meaning(c).is_some(), "{c:?}");
         assert!(super::keybinds::bindable().contains(&c), "{c:?}");
     }
     assert!(track_list_meaning(Command::Undo).is_none());
-    for c in [
-        Command::NudgeClipsLeft,
-        Command::NudgeClipsRight,
-        Command::ZoomToSelection,
-        Command::JumpToPlayhead,
-    ] {
+    for c in [Command::NudgeClipsLeft, Command::NudgeClipsRight, Command::ZoomToSelection, Command::JumpToPlayhead] {
         assert!(super::keybinds::bindable().contains(&c), "{c:?}");
         assert!(!c.acts_on_notes(), "{c:?}: never a note command");
     }
 }
 
-/// L-S33 (contract §023, L-I01): Play Only Selected Tracks and Restore All
-/// Tracks (L-S20) from every context. The tracks it plays are those the
-/// track actions act on (the selection, else the current track — a
-/// parent's own notes, as its Mute / Solo); from the Conductor with
-/// nothing selected it says what to do and changes nothing. No Mute /
-/// Solo flag changes, nothing is dirtied, Restore All brings the song back.
+/// L-S33 (contract §023, L-I01): Play Only Selected Tracks and Restore All Tracks (L-S20) from every context. The
+/// tracks it plays are those the track actions act on (the selection, else the current track — a parent's own notes, as
+/// its Mute / Solo); from the Conductor with nothing selected it says what to do and changes nothing. No Mute / Solo
+/// flag changes, nothing is dirtied, Restore All brings the song back.
 #[test]
 fn play_only_selected_and_restore_all_work_from_every_context() {
     for c in ALL {
@@ -2532,10 +2051,7 @@ fn play_only_selected_and_restore_all_work_from_every_context() {
         let flags: Vec<(bool, bool)> = h.doc().tracks().iter().map(|t| (t.mute, t.solo)).collect();
         let dirty = h.app.open.as_ref().unwrap().dirty();
         assert!(h.app.enabled(Command::PlayOnlySelected), "{c:?}");
-        assert!(
-            !h.app.enabled(Command::RestoreAllTracks),
-            "{c:?}: nothing to restore"
-        );
+        assert!(!h.app.enabled(Command::RestoreAllTracks), "{c:?}: nothing to restore");
         assert!(h.command(Command::PlayOnlySelected), "{c:?}");
         let want: Option<Vec<usize>> = match c {
             Ctx::Conductor => None,
@@ -2549,11 +2065,7 @@ fn play_only_selected_and_restore_all_work_from_every_context() {
             None => {
                 assert_eq!(monitor, None, "{c:?}");
                 let s = h.app.status.as_ref().expect("a message");
-                assert!(
-                    s.text.starts_with("Select the tracks to play first"),
-                    "{c:?}: {}",
-                    s.text
-                );
+                assert!(s.text.starts_with("Select the tracks to play first"), "{c:?}: {}", s.text);
                 assert!(!h.app.enabled(Command::RestoreAllTracks), "{c:?}");
             }
             Some(w) => {
@@ -2573,18 +2085,13 @@ fn play_only_selected_and_restore_all_work_from_every_context() {
         }
         let after: Vec<(bool, bool)> = h.doc().tracks().iter().map(|t| (t.mute, t.solo)).collect();
         assert_eq!(after, flags, "{c:?}: no Mute / Solo flag changed");
-        assert_eq!(
-            h.app.open.as_ref().unwrap().dirty(),
-            dirty,
-            "{c:?}: not dirtied"
-        );
+        assert_eq!(h.app.open.as_ref().unwrap().dirty(), dirty, "{c:?}: not dirtied");
     }
 }
 
-/// L-S33: the current track's Mute / Solo (L-F10, the toolbar's large
-/// M / S and their keys) act on the track the context makes current — the
-/// subtrack itself, the folder member, the clip's track — and are off for
-/// the Conductor; a second press restores the flag.
+/// L-S33: the current track's Mute / Solo (L-F10, the toolbar's large M / S and their keys) act on the track the
+/// context makes current — the subtrack itself, the folder member, the clip's track — and are off for the Conductor; a
+/// second press restores the flag.
 #[test]
 fn current_track_mute_and_solo_work_from_every_context_and_not_on_the_conductor() {
     for c in ALL {
@@ -2597,21 +2104,13 @@ fn current_track_mute_and_solo_work_from_every_context_and_not_on_the_conductor(
             };
             let flag = |h: &Harness, i: usize| {
                 let tr = &h.doc().tracks()[i];
-                if cmd == Command::MuteCurrentTrack {
-                    tr.mute
-                } else {
-                    tr.solo
-                }
+                if cmd == Command::MuteCurrentTrack { tr.mute } else { tr.solo }
             };
             let before: Vec<bool> = (0..h.doc().track_count()).map(|i| flag(&h, i)).collect();
             assert!(h.command(cmd), "{c:?}: {cmd:?}");
             let now: Vec<bool> = (0..h.doc().track_count()).map(|i| flag(&h, i)).collect();
             let changed: Vec<usize> = (0..now.len()).filter(|&i| now[i] != before[i]).collect();
-            assert_eq!(
-                changed,
-                vec![t],
-                "{c:?}: {cmd:?} changes the current track only"
-            );
+            assert_eq!(changed, vec![t], "{c:?}: {cmd:?} changes the current track only");
             assert!(h.command(cmd), "{c:?}: {cmd:?} again");
             let back: Vec<bool> = (0..h.doc().track_count()).map(|i| flag(&h, i)).collect();
             assert_eq!(back, before, "{c:?}: {cmd:?} twice restores");
@@ -2619,10 +2118,9 @@ fn current_track_mute_and_solo_work_from_every_context_and_not_on_the_conductor(
     }
 }
 
-/// L-S33: an empty project (one empty track) and a project with only the
-/// Conductor selected: Play Only Selected plays the empty track or says
-/// what to do; Selection Analytics Charts open without a selection and say
-/// so instead of analyzing anything.
+/// L-S33: an empty project (one empty track) and a project with only the Conductor selected: Play Only Selected plays
+/// the empty track or says what to do; Selection Analytics Charts open without a selection and say so instead of
+/// analyzing anything.
 #[test]
 fn launch_actions_in_an_empty_project_do_what_they_say() {
     let mut h = Harness::new(PlumDocument::new_project("empty".into(), Bpm::DEFAULT, 480));
@@ -2644,15 +2142,11 @@ fn launch_actions_in_an_empty_project_do_what_they_say() {
     for _ in 0..3 {
         h.app_frame(egui::vec2(1280.0, 900.0), 1.0);
     }
-    assert!(
-        h.app.sel_charts.chart.columns.is_empty(),
-        "no selection: nothing analyzed"
-    );
+    assert!(h.app.sel_charts.chart.columns.is_empty(), "no selection: nothing analyzed");
 }
 
-/// L-S33 (§023 "selection across Clips"): clips selected on several tracks
-/// in the Track List — Play Only Selected Tracks plays the tracks those
-/// clips are on (not only the track of the first one).
+/// L-S33 (§023 "selection across Clips"): clips selected on several tracks in the Track List — Play Only Selected
+/// Tracks plays the tracks those clips are on (not only the track of the first one).
 #[test]
 fn play_only_selected_plays_the_tracks_of_clips_selected_across_tracks() {
     let mut h = Harness::new(fixture());

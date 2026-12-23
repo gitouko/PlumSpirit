@@ -23,17 +23,9 @@ enum Icon {
 }
 
 fn tri(p: &egui::Painter, c: Pos2, w: f32, h: f32, left: bool, color: Color32) {
-    let (a, b) = if left {
-        (c.x + w / 2.0, c.x - w / 2.0)
-    } else {
-        (c.x - w / 2.0, c.x + w / 2.0)
-    };
+    let (a, b) = if left { (c.x + w / 2.0, c.x - w / 2.0) } else { (c.x - w / 2.0, c.x + w / 2.0) };
     p.add(Shape::convex_polygon(
-        vec![
-            Pos2::new(a, c.y - h / 2.0),
-            Pos2::new(b, c.y),
-            Pos2::new(a, c.y + h / 2.0),
-        ],
+        vec![Pos2::new(a, c.y - h / 2.0), Pos2::new(b, c.y), Pos2::new(a, c.y + h / 2.0)],
         color,
         Stroke::NONE,
     ));
@@ -41,26 +33,12 @@ fn tri(p: &egui::Painter, c: Pos2, w: f32, h: f32, left: bool, color: Color32) {
 
 fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let c = r.center();
-    let bar = |x: f32| {
-        p.rect_filled(
-            Rect::from_center_size(Pos2::new(x, c.y), Vec2::new(2.0, 10.0)),
-            0.0,
-            color,
-        )
-    };
+    let bar = |x: f32| p.rect_filled(Rect::from_center_size(Pos2::new(x, c.y), Vec2::new(2.0, 10.0)), 0.0, color);
     match icon {
         Icon::Play => tri(p, c + Vec2::new(1.0, 0.0), 9.0, 11.0, false, color),
         Icon::Pause => {
-            p.rect_filled(
-                Rect::from_center_size(c - Vec2::new(2.5, 0.0), Vec2::new(3.0, 10.0)),
-                0.0,
-                color,
-            );
-            p.rect_filled(
-                Rect::from_center_size(c + Vec2::new(2.5, 0.0), Vec2::new(3.0, 10.0)),
-                0.0,
-                color,
-            );
+            p.rect_filled(Rect::from_center_size(c - Vec2::new(2.5, 0.0), Vec2::new(3.0, 10.0)), 0.0, color);
+            p.rect_filled(Rect::from_center_size(c + Vec2::new(2.5, 0.0), Vec2::new(3.0, 10.0)), 0.0, color);
         }
         Icon::Stop => {
             p.rect_filled(Rect::from_center_size(c, Vec2::new(9.0, 9.0)), 0.0, color);
@@ -84,14 +62,7 @@ fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     }
 }
 
-fn icon_button(
-    ui: &mut egui::Ui,
-    pal: &Palette,
-    icon: Icon,
-    enabled: bool,
-    active: bool,
-    tip: &str,
-) -> bool {
+fn icon_button(ui: &mut egui::Ui, pal: &Palette, icon: Icon, enabled: bool, active: bool, tip: &str) -> bool {
     let size = Vec2::new(28.0, 22.0);
     let mut b = Button::new("").min_size(size);
     if active {
@@ -107,11 +78,7 @@ fn icon_button(
             egui::StrokeKind::Inside,
         );
     }
-    let color = if enabled {
-        pal.text
-    } else {
-        pal.text_weak.gamma_multiply(0.6)
-    };
+    let color = if enabled { pal.text } else { pal.text_weak.gamma_multiply(0.6) };
     paint_icon(ui.painter(), resp.rect, icon, color);
     resp.clicked()
 }
@@ -123,6 +90,23 @@ pub enum FollowShown {
     On,
     /// On, but paused because the user scrolled during playback.
     Paused,
+}
+
+/// A text button that is filled and outlined while it is on.
+fn switch(
+    ui: &mut egui::Ui, pal: &Palette, enabled: bool, text: impl Into<egui::WidgetText>, width: f32, on: bool,
+    tip: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    let mut b = Button::new(text).min_size(Vec2::new(width, 22.0));
+    if on {
+        b = b.fill(pal.accent_weak);
+    }
+    let resp = ui.add_enabled(enabled, b).on_hover_text(tip);
+    if on {
+        let radius = ui.visuals().widgets.inactive.corner_radius;
+        ui.painter().rect_stroke(resp.rect, radius, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
+    }
+    resp
 }
 
 pub struct TransportInput<'a> {
@@ -139,10 +123,11 @@ pub struct TransportInput<'a> {
     pub status: Option<(&'a str, bool)>,
     /// Loop: on, and whether a range is set (with its text for the tooltip).
     pub loop_on: bool,
+    /// V11-PLY-04: Repeat Song is on.
+    pub repeat_song: bool,
     pub loop_text: Option<String>,
     pub speed: &'a str,
-    /// B1-0135: the default output chip — label, tooltip (provider, health),
-    /// warning state — and the chooser's entries.
+    /// B1-0135: the default output chip — label, tooltip (provider, health), warning state — and the chooser's entries.
     pub output_label: &'a str,
     pub output_tip: &'a str,
     pub output_warn: bool,
@@ -162,8 +147,7 @@ pub struct TransportOutput {
     pub tempo_focused: bool,
     /// The speed field was committed (Enter) with this text.
     pub speed: Option<String>,
-    /// A default output was chosen / the list should be refreshed / Audio
-    /// Settings should open.
+    /// A default output was chosen / the list should be refreshed / Audio Settings should open.
     pub output_chosen: Option<OutputTarget>,
     pub outputs_refresh: bool,
     pub audio_settings: bool,
@@ -171,11 +155,7 @@ pub struct TransportOutput {
 
 /// The chooser's entries (transport menu and Audio Settings): every output,
 /// unavailable ones greyed with their reason; the current one stays visible.
-pub fn output_entries(
-    ui: &mut egui::Ui,
-    outputs: &[OutputInfo],
-    current: &OutputTarget,
-) -> Option<OutputTarget> {
+pub fn output_entries(ui: &mut egui::Ui, outputs: &[OutputInfo], current: &OutputTarget) -> Option<OutputTarget> {
     let mut chosen = None;
     for o in outputs {
         let selected = &o.target == current;
@@ -199,11 +179,8 @@ pub fn output_entries(
 }
 
 pub fn transport_bar(
-    ui: &mut egui::Ui,
-    input: &TransportInput<'_>,
-    tempo_text: &mut String,
-    speed_field: &mut crate::ui::toolbar::NumericField,
-    pal: &Palette,
+    ui: &mut egui::Ui, input: &TransportInput<'_>, tempo_text: &mut String,
+    speed_field: &mut crate::ui::toolbar::NumericField, pal: &Palette,
 ) -> TransportOutput {
     let mut out = TransportOutput::default();
     // B1-0062: wraps instead of clipping when the window is narrow in points.
@@ -276,19 +253,7 @@ pub fn transport_bar(
                 "Follow Playhead is off: the view stays where you put it. Click to turn it on.",
             ),
         };
-        let mut b = Button::new(text).min_size(Vec2::new(60.0, 22.0));
-        if active {
-            b = b.fill(pal.accent_weak);
-        }
-        let resp = ui.add_enabled(d, b).on_hover_text(tip);
-        if active {
-            ui.painter().rect_stroke(
-                resp.rect,
-                ui.visuals().widgets.inactive.corner_radius,
-                Stroke::new(1.0, pal.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
+        let resp = switch(ui, pal, d, text, 60.0, active, tip);
         if resp.clicked() {
             out.command = Some(Command::ToggleFollow);
         }
@@ -307,21 +272,23 @@ pub fn transport_bar(
                 "No loop range yet: click to loop the selection (a Select Range, selected notes or a chapter), or Shift+drag on the ruler.".to_owned(),
             ),
         };
-        let mut b = Button::new(text).min_size(Vec2::new(44.0, 22.0));
-        if input.loop_on {
-            b = b.fill(pal.accent_weak);
-        }
-        let resp = ui.add_enabled(d, b).on_hover_text(tip);
-        if input.loop_on {
-            ui.painter().rect_stroke(
-                resp.rect,
-                ui.visuals().widgets.inactive.corner_radius,
-                Stroke::new(1.0, pal.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
+        let resp = switch(ui, pal, d, text, 44.0, input.loop_on, tip);
         if resp.clicked() {
             out.command = Some(Command::ToggleLoop);
+        }
+        // V11-PLY-04 (DOCX p.9): Repeat Song. A Loop range that is on wins (D24).
+        let tip = match (input.repeat_song, input.loop_on) {
+            (true, true) => "Repeat Song is on, but the Loop range is on and takes precedence. Click to turn Repeat Song off.".to_owned(),
+            (true, false) => format!("Repeat Song is on: at the end of the song playback starts again from the beginning. Click to turn it off{}.", hint(Command::ToggleRepeatSong)),
+            (false, _) => format!("Repeat Song is off: playback stops at the end of the song. Click to repeat the whole song{}.", hint(Command::ToggleRepeatSong)),
+        };
+        let resp = switch(ui, pal, d, RichText::new("Repeat").color(if input.repeat_song {
+            pal.text
+        } else {
+            pal.text_weak
+        }), 52.0, input.repeat_song, tip);
+        if resp.clicked() {
+            out.command = Some(Command::ToggleRepeatSong);
         }
         ui.add_space(space::MICRO);
         out.speed = crate::ui::toolbar::wrap_group(ui, "speed", true, |ui| {
@@ -399,9 +366,8 @@ pub fn transport_bar(
             .response;
         resp.on_hover_text(input.output_tip);
         ui.separator();
-        // Remaining width: the name truncates, Browse… stays visible; when
-        // less than a readable name is left (B1-0062: large UI scale), the
-        // SoundFont group starts the next row.
+        // Remaining width: the name truncates, Browse… stays visible; when less than a readable name is left (B1-0062:
+        // large UI scale), the SoundFont group starts the next row.
         let browse_w = 72.0;
         let status_w = if input.status.is_some() { 150.0 } else { 0.0 };
         if ui.available_size_before_wrap().x < 80.0 + 100.0 + browse_w {

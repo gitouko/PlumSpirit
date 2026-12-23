@@ -1,0 +1,15 @@
+{
+  "crate": "libmimalloc-sys",
+  "version": "0.1.49",
+  "license": "MIT",
+  "upstream_package_checksum": "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9",
+  "modified_file": "c_src/mimalloc/v3/src/prim/windows/prim.c",
+  "original_sha256": "5cde60fcef94cd79ab816030be00f8c1bdf18fab343563508c681ec6e762d1f1",
+  "patched_sha256": "510e80ea2d7a1acc12bfed8218b39bbcfd2e3a53891a50be2b7d08fc2e2fc3fd",
+  "patch": "no large/huge OS page privilege request; no ntdll NtAllocateVirtualMemoryEx lookup",
+  "removed_files": [
+    ".gitignore",
+    "c_src/mimalloc/v2/.github/workflows/{release,stale,test}.yaml",
+    "c_src/mimalloc/v3/.github/workflows/{release,stale,test}.yaml"
+  ]
+}

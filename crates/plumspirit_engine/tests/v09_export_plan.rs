@@ -1,26 +1,19 @@
-//! V09-S16 (contract §053, §247; V09-0039): the canonical export plan
-//! (`docs/EXPORT_PLAN.md`).
+//! V09-S16 (contract §053, §247; V09-0039): the canonical export plan (`docs/EXPORT_PLAN.md`).
 //!
-//! Step 2a — the golden export corpus. Every case below is exported with
-//! every option combination and the SHA-256 of the written bytes is compared
-//! with `fixtures/v09/export_golden.txt`, recorded with the export path as it
-//! was before the plan was refactored (clips through `export_image`, 80586db).
-//! The refactor must not change a single byte. Regenerate the file only for a
-//! deliberate change of the exported bytes:
-//! `PLUMSPIRIT_WRITE_GOLDEN=1 cargo test -p plumspirit_engine --test v09_export_plan`.
+//! Step 2a — the golden export corpus. Every case below is exported with every option combination and the SHA-256 of
+//! the written bytes is compared with `fixtures/v09/export_golden.txt`, recorded with the export path as it was before
+//! the plan was refactored (clips through `export_image`, 80586db). The refactor must not change a single byte.
+//! Regenerate the file only for a deliberate change of the exported bytes: `PLUMSPIRIT_WRITE_GOLDEN=1 cargo test -p
+//! plumspirit_engine --test v09_export_plan`.
 //!
-//! Deliberate changes so far: V09-S23 step 4 (V09-0102) writes notes of one
-//! channel and key that start together shortest first (`midi::overlap`).
-//! Four lines changed — `multi_subchannel_v08+clips` without layers, where a
-//! linked copy puts two notes of channel 2, key 21 at tick 100,720 longer
-//! first: their two Note Ons swap places, nothing else moves (same length,
-//! same events per tick).
+//! Deliberate changes so far: V09-S23 step 4 (V09-0102) writes notes of one channel and key that start together
+//! shortest first (`midi::overlap`). Four lines changed — `multi_subchannel_v08+clips` without layers, where a linked
+//! copy puts two notes of channel 2, key 21 at tick 100,720 longer first: their two Note Ons swap places, nothing else
+//! moves (same length, same events per tick).
 
 mod common;
 
-use plumspirit_engine::editor::clips::{
-    add_clip, delete_clips, duplicate_clips, move_clips, resize_clip, set_muted,
-};
+use plumspirit_engine::editor::clips::{add_clip, delete_clips, duplicate_clips, move_clips, resize_clip, set_muted};
 use plumspirit_engine::history::Operation;
 use plumspirit_engine::midi::{
     ExportOptions, WideKeys, export_to_bytes_with, plan_export_with, validate_exported_bytes,
@@ -34,21 +27,19 @@ use plumspirit_engine::model::{Bpm, ClipId, ContentRef, NoteOffKind, NoteRecord,
 // SHA-256 (FIPS 180-4), std only.
 
 const K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+    0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+    0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+    0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+    0xc67178f2,
 ];
 
 fn sha256(data: &[u8]) -> String {
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
+    let mut h: [u32; 8] =
+        [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
     let mut msg = data.to_vec();
     let bits = (data.len() as u64).wrapping_mul(8);
     msg.push(0x80);
@@ -64,20 +55,13 @@ fn sha256(data: &[u8]) -> String {
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ (!e & g);
-            let t1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
@@ -99,14 +83,8 @@ fn sha256(data: &[u8]) -> String {
 
 #[test]
 fn the_test_sha256_matches_the_standard_vectors() {
-    assert_eq!(
-        sha256(b""),
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    );
-    assert_eq!(
-        sha256(b"abc"),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
+    assert_eq!(sha256(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     assert_eq!(
         sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
         "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
@@ -118,9 +96,8 @@ fn the_test_sha256_matches_the_standard_vectors() {
 
 use common::corpus::*;
 
-/// What exporting `d` with `o` gives: `<sha256> <length>` of the bytes (each
-/// file also validated against the plan, and exported twice to the same
-/// bytes), or the refusal.
+/// What exporting `d` with `o` gives: `<sha256> <length>` of the bytes (each file also validated against the plan, and
+/// exported twice to the same bytes), or the refusal.
 fn outcome(d: &PlumDocument, o: ExportOptions) -> String {
     let plan = plan_export_with(d, o);
     if let Some(b) = plan.blockers.first() {
@@ -129,13 +106,8 @@ fn outcome(d: &PlumDocument, o: ExportOptions) -> String {
     match export_to_bytes_with(d, &plan) {
         Err(e) => format!("error {}", &sha256(e.user_message().as_bytes())[..16]),
         Ok(bytes) => {
-            validate_exported_bytes(d, &plan, &bytes)
-                .unwrap_or_else(|e| panic!("the written file validates: {e}"));
-            assert_eq!(
-                export_to_bytes_with(d, &plan).unwrap(),
-                bytes,
-                "deterministic"
-            );
+            validate_exported_bytes(d, &plan, &bytes).unwrap_or_else(|e| panic!("the written file validates: {e}"));
+            assert_eq!(export_to_bytes_with(d, &plan).unwrap(), bytes, "deterministic");
             format!("{} {}", sha256(&bytes), bytes.len())
         }
     }
@@ -185,23 +157,10 @@ fn the_corpus_covers_clips_corrections_rescale_fillers_layers_and_wide_keys() {
         }
     }
     let d = get("clips_corrections");
-    assert!(
-        plan_export_with(d, ExportOptions::default())
-            .corrections
-            .iter()
-            .flatten()
-            .count()
-            >= 2
-    );
+    assert!(plan_export_with(d, ExportOptions::default()).corrections.iter().flatten().count() >= 2);
     let d = get("clips_ppqn_96000");
-    assert!(
-        plan_export_with(d, ExportOptions::default())
-            .rescale
-            .is_some()
-    );
-    let bytes = |d: &PlumDocument| {
-        export_to_bytes_with(d, &plan_export_with(d, ExportOptions::default())).unwrap()
-    };
+    assert!(plan_export_with(d, ExportOptions::default()).rescale.is_some());
+    let bytes = |d: &PlumDocument| export_to_bytes_with(d, &plan_export_with(d, ExportOptions::default())).unwrap();
     // Gap fillers: a Sequencer-Specific "PlumSpirit gap" meta in the file.
     let gap = bytes(get("clips_gap_fillers"));
     assert!(gap.windows(2).any(|w| w == [0xFF, 0x7F]));
@@ -213,17 +172,8 @@ fn the_corpus_covers_clips_corrections_rescale_fillers_layers_and_wide_keys() {
     for name in ["keys256_v09", "keys256_v09+clips"] {
         let d = get(name);
         assert_eq!(combos(d).len(), 16, "{name}");
-        for w in [
-            WideKeys::Discard,
-            WideKeys::Fold,
-            WideKeys::Clamp,
-            WideKeys::Experimental,
-        ] {
-            let o = ExportOptions {
-                wide_keys: w,
-                apply_corrections: false,
-                ..ExportOptions::default()
-            };
+        for w in [WideKeys::Discard, WideKeys::Fold, WideKeys::Clamp, WideKeys::Experimental] {
+            let o = ExportOptions { wide_keys: w, apply_corrections: false, ..ExportOptions::default() };
             assert!(plan_export_with(d, o).blockers.is_empty(), "{name} {w:?}");
         }
     }
@@ -254,10 +204,7 @@ impl Rng {
 
 /// Every placed clip id and primary of `d`.
 fn clip_ids(d: &PlumDocument) -> Vec<ClipId> {
-    let mut v: Vec<ClipId> = (0..d.track_count())
-        .flat_map(|i| d.placements_on(i))
-        .map(|p| p.id)
-        .collect();
+    let mut v: Vec<ClipId> = (0..d.track_count()).flat_map(|i| d.placements_on(i)).map(|p| p.id).collect();
     v.dedup();
     v
 }
@@ -274,24 +221,14 @@ fn with_text(d: &mut PlumDocument, ticks: &[u64]) {
         let text = RawEvent {
             tick: 0,
             anchor: 0,
-            kind: RawKind::Meta {
-                meta_type: plumspirit_engine::model::events::meta::TEXT,
-                payload,
-            },
+            kind: RawKind::Meta { meta_type: plumspirit_engine::model::events::meta::TEXT, payload },
         };
         let mut pending: Vec<u64> = ticks.to_vec();
         for e in t.events.events() {
             while pending.first().is_some_and(|&p| p <= e.tick) {
-                out.push(RawEvent {
-                    tick: pending.remove(0),
-                    ..text
-                })
-                .unwrap();
+                out.push(RawEvent { tick: pending.remove(0), ..text }).unwrap();
             }
-            assert!(
-                matches!(e.kind, RawKind::Channel { .. }),
-                "song() has only controllers"
-            );
+            assert!(matches!(e.kind, RawKind::Channel { .. }), "song() has only controllers");
             out.push(*e).unwrap();
         }
         for p in pending {
@@ -319,13 +256,7 @@ fn random_layout(seed: u64, steps: usize) -> PlumDocument {
         let at = r.below(64) * q / 2 + r.below(3) * 7;
         let op = match r.below(7) {
             0 => move_clips(&d, &[(id, track, at)]),
-            1 => resize_clip(
-                &d,
-                id,
-                at,
-                r.below(16) * q / 4,
-                Some(1 + r.below(12) * q / 2),
-            ),
+            1 => resize_clip(&d, id, at, r.below(16) * q / 4, Some(1 + r.below(12) * q / 2)),
             2 => duplicate_clips(&d, &[(id, track, at)], true),
             3 => duplicate_clips(&d, &[(id, track, at)], false),
             4 => set_muted(&d, &[id], r.below(3) == 0),
@@ -335,15 +266,13 @@ fn random_layout(seed: u64, steps: usize) -> PlumDocument {
         if let Ok(op) = op {
             apply(&mut d, op);
         }
-        // Give owned contents notes now and then (directly: the export reads
-        // whatever the content holds).
+        // Give owned contents notes now and then (directly: the export reads whatever the content holds).
         if r.below(3) == 0
             && let Some(c) = d.clips().contents().last().map(|c| c.id)
         {
             let base = r.below(8) * q / 4;
-            let recs: Vec<NoteRecord> = (0..6u64)
-                .map(|k| note(base + k * q / 3, q / 2, 50 + k as u8 * 3, (k % 2) as u8))
-                .collect();
+            let recs: Vec<NoteRecord> =
+                (0..6u64).map(|k| note(base + k * q / 3, q / 2, 50 + k as u8 * 3, (k % 2) as u8)).collect();
             let store = d.notes_of_mut(ContentRef::Owned(c)).unwrap();
             if store.is_empty() {
                 store.insert_sorted_batch(&recs, false).unwrap();
@@ -366,10 +295,7 @@ fn random_clip_layouts_export_the_same_bytes_as_their_materialized_copy() {
                     tick_correction: [-37i64, 41, 0][(seed % 3) as usize],
                     correction_from_measure: (seed % 2) as u32,
                     key_correction: [0i16, 5, -3][(seed % 3) as usize],
-                    gate: GatePercent::from_hundredths(
-                        [10_000, 15_000, 4_000][(seed % 3) as usize],
-                    )
-                    .unwrap(),
+                    gate: GatePercent::from_hundredths([10_000, 15_000, 4_000][(seed % 3) as usize]).unwrap(),
                     key_range: (20, 110),
                     ..TrackProps::default()
                 },
@@ -399,11 +325,7 @@ fn a_plan_made_before_the_clips_changed_is_refused() {
     let plan = plan_export_with(&d, ExportOptions::default());
     let moved = clip_song(960);
     let err = export_to_bytes_with(&moved, &plan).unwrap_err();
-    assert!(
-        err.user_message().contains("different state"),
-        "{}",
-        err.user_message()
-    );
+    assert!(err.user_message().contains("different state"), "{}", err.user_message());
 }
 
 #[test]
@@ -432,45 +354,18 @@ fn the_plan_reads_clip_notes_and_events_in_place() {
 fn a_document_copy_shares_its_events_until_one_side_is_edited() {
     let d = song(960);
     let mut copy = d.clone();
-    assert!(
-        copy.track(0)
-            .unwrap()
-            .events
-            .same_as(&d.track(0).unwrap().events)
-    );
+    assert!(copy.track(0).unwrap().events.same_as(&d.track(0).unwrap().events));
     let before = d.track(0).unwrap().events.clone();
     copy.track_mut(0)
         .unwrap()
         .events
-        .push(RawEvent {
-            tick: 1_000_000,
-            anchor: 0,
-            kind: RawKind::Channel {
-                status: 0xB0,
-                data: [7, 1],
-            },
-        })
+        .push(RawEvent { tick: 1_000_000, anchor: 0, kind: RawKind::Channel { status: 0xB0, data: [7, 1] } })
         .unwrap();
-    assert!(
-        !copy
-            .track(0)
-            .unwrap()
-            .events
-            .same_as(&d.track(0).unwrap().events)
-    );
-    assert_eq!(
-        d.track(0).unwrap().events,
-        before,
-        "the original is untouched"
-    );
+    assert!(!copy.track(0).unwrap().events.same_as(&d.track(0).unwrap().events));
+    assert_eq!(d.track(0).unwrap().events, before, "the original is untouched");
     assert_eq!(copy.track(0).unwrap().events.len(), before.len() + 1);
     // Other tracks still share.
-    assert!(
-        copy.track(1)
-            .unwrap()
-            .events
-            .same_as(&d.track(1).unwrap().events)
-    );
+    assert!(copy.track(1).unwrap().events.same_as(&d.track(1).unwrap().events));
 }
 
 // ---------------------------------------------------------------------------
@@ -514,11 +409,7 @@ fn the_snapshot_is_exactly_what_the_exporter_writes() {
                 continue;
             }
             let bytes = s.to_bytes().unwrap();
-            assert_eq!(
-                bytes,
-                export_to_bytes_with(&d, &plan).unwrap(),
-                "{name} {opts}"
-            );
+            assert_eq!(bytes, export_to_bytes_with(&d, &plan).unwrap(), "{name} {opts}");
             let file = semantic_from_bytes_with(&bytes, o.wide_keys == WideKeys::Experimental)
                 .unwrap_or_else(|e| panic!("{name} {opts}: {e}"));
             // The streams, without bytes, are the file (§247).
@@ -541,8 +432,8 @@ fn the_snapshot_is_exactly_what_the_exporter_writes() {
             // digest is the file's, notes exact wherever Standard MIDI is
             // unambiguous; one Note On per planned note.
             use common::smf_digest::{compare, digest, snapshot_digest};
-            let fd = digest(&bytes, o.wide_keys == WideKeys::Experimental)
-                .unwrap_or_else(|e| panic!("{name} {opts}: {e}"));
+            let fd =
+                digest(&bytes, o.wide_keys == WideKeys::Experimental).unwrap_or_else(|e| panic!("{name} {opts}: {e}"));
             let sd = snapshot_digest(&s);
             compare(&sd, &fd).unwrap_or_else(|e| panic!("{name} {opts}: {e}"));
             assert_eq!(fd.note_ons() as u64, s.note_count(), "{name} {opts}");
@@ -554,46 +445,25 @@ fn the_snapshot_is_exactly_what_the_exporter_writes() {
             let ws = s.write(&mut cur, Default::default()).unwrap();
             let overlaps = s.same_key_overlaps();
             assert_eq!(ws.same_key, overlaps, "{name} {opts}");
-            let nested: Vec<usize> = overlaps
-                .iter()
-                .filter(|(_, o)| o.nested > 0)
-                .map(|&(t, _)| t)
-                .collect();
+            let nested: Vec<usize> = overlaps.iter().filter(|(_, o)| o.nested > 0).map(|&(t, _)| t).collect();
             let v = validate_exported_bytes(&d, &plan, &bytes).unwrap();
             // (A lossy change of resolution can move notes together; the
             // counts are the project's, the validation the file's.)
             if plan.rescale.as_ref().is_none_or(|r| r.exact) {
                 assert_eq!(v.tracks_with_different_pairing, nested, "{name} {opts}");
-                assert_eq!(
-                    sd.tracks.iter().any(|t| !t.nested_keys.is_empty()),
-                    !nested.is_empty(),
-                    "{name} {opts}"
-                );
+                assert_eq!(sd.tracks.iter().any(|t| !t.nested_keys.is_empty()), !nested.is_empty(), "{name} {opts}");
             }
             // V09-0050: Maximum Compatibility (every status byte) holds the
             // same events, with no running status, and loads in Kiva too.
-            let x = ExportSnapshot::take(
-                &d,
-                ExportOptions {
-                    explicit_status: true,
-                    ..o
-                },
-            );
+            let x = ExportSnapshot::take(&d, ExportOptions { explicit_status: true, ..o });
             let xb = x.to_bytes().unwrap();
             let xd = digest(&xb, o.wide_keys == WideKeys::Experimental)
                 .unwrap_or_else(|e| panic!("{name} {opts} explicit: {e}"));
             compare(&fd, &xd).unwrap_or_else(|e| panic!("{name} {opts} explicit: {e}"));
-            compare(&snapshot_digest(&x), &xd)
-                .unwrap_or_else(|e| panic!("{name} {opts} explicit: {e}"));
-            assert!(
-                xd.tracks.iter().all(|t| t.running_status == 0),
-                "{name} {opts}: explicit status"
-            );
+            compare(&snapshot_digest(&x), &xd).unwrap_or_else(|e| panic!("{name} {opts} explicit: {e}"));
+            assert!(xd.tracks.iter().all(|t| t.running_status == 0), "{name} {opts}: explicit status");
             assert!(xb.len() >= bytes.len(), "{name} {opts}");
-            assert!(
-                common::kiva::kiva_load(&xb).clean(),
-                "{name} {opts} explicit"
-            );
+            assert!(common::kiva::kiva_load(&xb).clean(), "{name} {opts} explicit");
             // The tempo map a player of the file follows.
             let mut tempos: Vec<(u64, u32)> = file
                 .tracks
@@ -617,29 +487,15 @@ fn a_snapshot_is_unchanged_by_later_edits_of_the_document() {
     let before = s.semantic();
     let bytes = s.to_bytes().unwrap();
     // Edit notes, clips and events after the snapshot was taken.
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(5, 100, 99, 3)], false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(5, 100, 99, 3)], false).unwrap();
     let p1 = primary(&d, 1);
     let op = move_clips(&d, &[(p1, 2, 70 * 960)]).unwrap();
     apply(&mut d, op);
     let t2 = d.track(2).unwrap();
     let edit = plumspirit_engine::editor::controllers::prepare_rename(t2, "Renamed").unwrap();
-    apply(
-        &mut d,
-        Operation::Events {
-            edit,
-            label: "Rename",
-        },
-    );
+    apply(&mut d, Operation::Events { edit, label: "Rename" });
     assert!(!s.is_current(&d, ExportOptions::default()));
-    assert_eq!(
-        s.semantic(),
-        before,
-        "the snapshot keeps the state it was taken at"
-    );
+    assert_eq!(s.semantic(), before, "the snapshot keeps the state it was taken at");
     assert_eq!(s.to_bytes().unwrap(), bytes);
     let now = ExportSnapshot::take(&d, ExportOptions::default());
     assert_ne!(now.semantic(), before);
@@ -659,26 +515,14 @@ fn the_export_key_moves_with_every_export_relevant_edit_and_not_with_view_state(
     edits.push((
         "notes",
         Box::new(|d| {
-            d.track_mut(0)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&[note(7, 10, 60, 0)], false)
-                .unwrap();
+            d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(7, 10, 60, 0)], false).unwrap();
         }),
     ));
     edits.push((
         "track events (rename)",
         Box::new(|d| {
-            let edit =
-                plumspirit_engine::editor::controllers::prepare_rename(d.track(1).unwrap(), "X")
-                    .unwrap();
-            apply(
-                d,
-                Operation::Events {
-                    edit,
-                    label: "Rename",
-                },
-            );
+            let edit = plumspirit_engine::editor::controllers::prepare_rename(d.track(1).unwrap(), "X").unwrap();
+            apply(d, Operation::Events { edit, label: "Rename" });
         }),
     ));
     edits.push((
@@ -686,31 +530,14 @@ fn the_export_key_moves_with_every_export_relevant_edit_and_not_with_view_state(
         Box::new(|d| {
             let edit = d
                 .conductor()
-                .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(
-                    Bpm::parse("133.5").unwrap(),
-                ))
+                .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(Bpm::parse("133.5").unwrap()))
                 .unwrap();
-            apply(
-                d,
-                Operation::Conductor {
-                    edit,
-                    label: "Tempo",
-                },
-            );
+            apply(d, Operation::Conductor { edit, label: "Tempo" });
         }),
     ));
     edits.push((
         "track properties",
-        Box::new(|d| {
-            props(
-                d,
-                1,
-                TrackProps {
-                    key_correction: 2,
-                    ..TrackProps::default()
-                },
-            )
-        }),
+        Box::new(|d| props(d, 1, TrackProps { key_correction: 2, ..TrackProps::default() })),
     ));
     edits.push((
         "explicit end",
@@ -767,12 +594,7 @@ fn the_export_key_moves_with_every_export_relevant_edit_and_not_with_view_state(
     edits.push((
         "key range",
         Box::new(|d| {
-            apply(
-                d,
-                Operation::SetKeyRange {
-                    keys: KeyRange::Extended256,
-                },
-            );
+            apply(d, Operation::SetKeyRange { keys: KeyRange::Extended256 });
         }),
     ));
     for (what, edit) in &edits {
@@ -790,14 +612,12 @@ fn the_export_key_moves_with_every_export_relevant_edit_and_not_with_view_state(
     assert_eq!(key(&d), k0, "view state leaves the export key alone");
 }
 
-/// V09-S23 step 5 (V09-0099, "no single oracle"): every golden-corpus export,
-/// compact and explicit status, read by a second standard parser — Python's
-/// mido via `tools/mido_check.py` (a test tool, not a dependency) — equals
-/// the independent Rust reader's digest event for event. Files mido refuses
-/// must be exactly the experimental 256-key ones (8-bit key bytes are not
-/// Standard MIDI). Skipped with a message when mido is not installed
-/// (`PLUMSPIRIT_REQUIRE_MIDO=1` makes it mandatory). Heavy (≈ 400 files
-/// through Python, about 90 s): run with `--ignored` when export changes.
+/// V09-S23 step 5 (V09-0099, "no single oracle"): every golden-corpus export, compact and explicit status, read by a
+/// second standard parser — Python's mido via `tools/mido_check.py` (a test tool, not a dependency) — equals the
+/// independent Rust reader's digest event for event. Files mido refuses must be exactly the experimental 256-key ones
+/// (8-bit key bytes are not Standard MIDI). Skipped with a message when mido is not installed
+/// (`PLUMSPIRIT_REQUIRE_MIDO=1` makes it mandatory). Heavy (≈ 400 files through Python, about 90 s): run with
+/// `--ignored` when export changes.
 #[test]
 #[ignore = "heavy: about 400 files through Python's mido (TEST_IMPACT engine::midi heavy)"]
 fn every_corpus_export_reads_the_same_in_a_second_standard_parser() {
@@ -808,10 +628,7 @@ fn every_corpus_export_reads_the_same_in_a_second_standard_parser() {
     for (name, d) in corpus() {
         for (opts, o) in combos(&d) {
             for explicit_status in [false, true] {
-                let o = ExportOptions {
-                    explicit_status,
-                    ..o
-                };
+                let o = ExportOptions { explicit_status, ..o };
                 let plan = plan_export_with(&d, o);
                 let Ok(bytes) = export_to_bytes_with(&d, &plan) else {
                     continue;
@@ -820,12 +637,7 @@ fn every_corpus_export_reads_the_same_in_a_second_standard_parser() {
                 let path = dir.join(format!("{}.mid", files.len()));
                 std::fs::write(&path, &bytes).unwrap();
                 let lines = digest_lines(&digest(&bytes, wide).unwrap());
-                files.push((
-                    format!("{name} {opts} x{explicit_status}"),
-                    path,
-                    wide,
-                    lines,
-                ));
+                files.push((format!("{name} {opts} x{explicit_status}"), path, wide, lines));
             }
         }
     }

@@ -1,17 +1,12 @@
-//! Wave H note tools (TEST_MATRIX T-FID-H*): Note Properties, Mute, Join,
-//! Group, Note Repeat, Slide — behaviour on small fixtures, plus the model
-//! changes they rely on (group column, mute bit) through history, `.lup`,
-//! export, playback and analytics.
+//! Wave H note tools (TEST_MATRIX T-FID-H*): Note Properties, Mute, Join, Group, Note Repeat, Slide — behaviour on
+//! small fixtures, plus the model changes they rely on (group column, mute bit) through history, `.lup`, export,
+//! playback and analytics.
 
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId};
 use plumspirit_engine::transform::param::ParamValue;
 use plumspirit_engine::transform::registry::BuildCtx;
 use plumspirit_engine::transform::run::collect_for;
-use plumspirit_engine::transform::{
-    Ctx, Limits, ParamSet, TNote, TrackScope, TransformRun, run_kernel, tool,
-};
+use plumspirit_engine::transform::{Ctx, Limits, ParamSet, TNote, TrackScope, TransformRun, run_kernel, tool};
 
 fn rec(start: u64, dur: u64, pitch: u8, vel: u8) -> NoteRecord {
     NoteRecord {
@@ -27,37 +22,23 @@ fn doc(notes: &[NoteRecord]) -> PlumDocument {
     let mut d = PlumDocument::new_project("h".into(), Bpm::DEFAULT, 960);
     let mut v = notes.to_vec();
     v.sort_by_key(|r| r.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&v, true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
     d
 }
 
 fn run_doc(d: &PlumDocument, id: &str, set: &[(&str, ParamValue)]) -> TransformRun {
-    let t = tool(id)
-        .or_else(|| plumspirit_engine::transform::command_tool(id))
-        .unwrap();
+    let t = tool(id).or_else(|| plumspirit_engine::transform::command_tool(id)).unwrap();
     let mut ps = ParamSet::defaults(&(t.spec)().params);
     for (k, val) in set {
         ps.set(k, val.clone());
     }
-    let sc = [TrackScope {
-        index: 0,
-        all: false,
-        content: None,
-    }];
+    let sc = [TrackScope { index: 0, all: false, content: None }];
     let src = collect_for(t, d, &sc, 1 << 24).unwrap();
     let mut ctx = Ctx::simple(960);
     ctx.groups = std::sync::Arc::new(d.project().groups.clone());
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = t.kernel(&ps, &b).unwrap();
-    run_kernel(k.as_ref(), &src, t.boundary(&ps), &Limits::default(), None).unwrap()
+    run_kernel(k.as_ref(), &src, t.boundary(&ps), &Limits::preview(Some(1 << 30)), None).unwrap()
 }
 
 fn run(id: &str, notes: &[NoteRecord], set: &[(&str, ParamValue)]) -> Vec<TNote> {
@@ -65,20 +46,12 @@ fn run(id: &str, notes: &[NoteRecord], set: &[(&str, ParamValue)]) -> Vec<TNote>
 }
 
 fn on(n: u8) -> (&'static str, ParamValue) {
-    (
-        plumspirit_engine::transform::param::ADV_KEYS[usize::from(n) - 1],
-        ParamValue::Bool(true),
-    )
+    (plumspirit_engine::transform::param::ADV_KEYS[usize::from(n) - 1], ParamValue::Bool(true))
 }
 
 #[test]
 fn join_glues_touching_fragments_and_functions_change_how() {
-    let frags = [
-        rec(0, 100, 60, 40),
-        rec(100, 200, 60, 80),
-        rec(300, 50, 60, 120),
-        rec(350, 150, 60, 60),
-    ];
+    let frags = [rec(0, 100, 60, 40), rec(100, 200, 60, 80), rec(300, 50, 60, 120), rec(350, 150, 60, 60)];
     let base = run("join", &frags, &[]);
     assert_eq!(base.len(), 1);
     assert_eq!((base[0].start, base[0].dur, base[0].vel), (0, 500, 40));
@@ -119,31 +92,18 @@ fn note_repeat_subdivides_inside_the_span() {
         vec![(0, 240), (240, 240), (480, 240), (720, 240)]
     );
     // A gap shortens each repeat.
-    let g = run(
-        "repeat",
-        &[rec(0, 960, 60, 100)],
-        &[("len", ch(4)), on(2), ("a2.gap", ParamValue::Int(40))],
-    );
+    let g = run("repeat", &[rec(0, 960, 60, 100)], &[("len", ch(4)), on(2), ("a2.gap", ParamValue::Int(40))]);
     assert!(g.iter().all(|n| n.dur == 200));
     // A partial last repeat stays inside the note unless overflow is on.
     let p = run("repeat", &[rec(0, 600, 60, 100)], &[("len", ch(4))]);
     assert_eq!(p.last().map(|n| (n.start, n.dur)), Some((480, 120)));
-    let o = run(
-        "repeat",
-        &[rec(0, 600, 60, 100)],
-        &[("len", ch(4)), ("overflow", ParamValue::Bool(true))],
-    );
+    let o = run("repeat", &[rec(0, 600, 60, 100)], &[("len", ch(4)), ("overflow", ParamValue::Bool(true))]);
     assert_eq!(o.last().map(|n| (n.start, n.dur)), Some((480, 240)));
     // Recursion is bounded by depth (4 × 2² = 16 notes) and keeps the span.
     let rr = run(
         "repeat",
         &[rec(0, 960, 60, 100)],
-        &[
-            ("len", ch(4)),
-            on(10),
-            ("a10.depth", ParamValue::Int(2)),
-            ("a10.div", ParamValue::Int(2)),
-        ],
+        &[("len", ch(4)), on(10), ("a10.depth", ParamValue::Int(2)), ("a10.div", ParamValue::Int(2))],
     );
     assert_eq!(rr.len(), 16);
     assert!(rr.iter().all(|n| n.end() <= 960));
@@ -160,11 +120,7 @@ fn mute_notes_sets_the_note_flag_in_one_click() {
     // Unmute Notes / toggle act on the selected notes, undoable.
     assert!(tool("mute").is_none());
     assert!(plumspirit_engine::transform::removed_tool("mute").is_some());
-    let notes = [
-        rec(0, 100, 60, 20),
-        rec(100, 100, 64, 90),
-        rec(200, 100, 67, 120),
-    ];
+    let notes = [rec(0, 100, 60, 20), rec(100, 100, 64, 90), rec(200, 100, 67, 120)];
     let all = run("mute_notes", &notes, &[]);
     assert!(all.iter().all(|n| n.muted()));
     let d = doc(&notes);
@@ -185,11 +141,7 @@ fn mute_notes_sets_the_note_flag_in_one_click() {
 fn muted_notes_do_not_play_export_or_count_but_save_and_reload() {
     use plumspirit_engine::analysis::{AnalysisIndex, DEFAULT_WINDOW_NS, Scope, Timing};
     use plumspirit_engine::playback::{PlaybackIndex, Scheduler, SchedulerLimits, SynthSink};
-    let notes = [
-        rec(0, 480, 60, 100),
-        rec(0, 480, 64, 100),
-        rec(960, 480, 67, 100),
-    ];
+    let notes = [rec(0, 480, 60, 100), rec(0, 480, 64, 100), rec(960, 480, 67, 100)];
     // Only the E4 is selected and muted.
     let mut d0 = doc(&notes);
     {
@@ -201,15 +153,7 @@ fn muted_notes_do_not_play_export_or_count_but_save_and_reload() {
     let mut d = d0.clone();
     let mut h = plumspirit_engine::history::History::default();
     plumspirit_engine::transform::commit(&mut h, &mut d, &r, "Mute").unwrap();
-    assert_eq!(
-        d.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .filter(|v| v.attrs.muted())
-            .count(),
-        1
-    );
+    assert_eq!(d.track(0).unwrap().notes.iter().filter(|v| v.attrs.muted()).count(), 1);
     // Playback: two notes sound.
     #[derive(Default)]
     struct P(Vec<u8>);
@@ -241,22 +185,14 @@ fn muted_notes_do_not_play_export_or_count_but_save_and_reload() {
     assert!(!p.0.contains(&64), "{:?}", p.0);
     // Analytics: two notes in total, poly 1 at tick 100.
     let a = AnalysisIndex::for_document(&d);
-    let m = a.metrics(
-        &Scope::Project,
-        &Timing::for_document(&d),
-        100,
-        DEFAULT_WINDOW_NS,
-    );
+    let m = a.metrics(&Scope::Project, &Timing::for_document(&d), 100, DEFAULT_WINDOW_NS);
     assert_eq!(m.total_notes, 2);
     assert_eq!(m.poly, 1);
     // Export: the muted note is not written.
     let bytes = plumspirit_engine::midi::export::export_to_bytes(&d).unwrap();
     let (re, _) = plumspirit_engine::midi::import::import_bytes(&bytes).unwrap();
-    let pitches: Vec<u8> = re
-        .tracks()
-        .iter()
-        .flat_map(|t| t.notes.iter().map(|v| v.attrs.pitch()).collect::<Vec<_>>())
-        .collect();
+    let pitches: Vec<u8> =
+        re.tracks().iter().flat_map(|t| t.notes.iter().map(|v| v.attrs.pitch()).collect::<Vec<_>>()).collect();
     assert_eq!(pitches.len(), 2);
     assert!(!pitches.contains(&64));
     // .lup keeps it, muted.
@@ -269,17 +205,9 @@ fn muted_notes_do_not_play_export_or_count_but_save_and_reload() {
 
 #[test]
 fn groups_are_created_saved_reloaded_undone_and_locked() {
-    let notes = [
-        rec(0, 100, 60, 90),
-        rec(100, 100, 62, 90),
-        rec(200, 100, 64, 90),
-    ];
+    let notes = [rec(0, 100, 60, 90), rec(100, 100, 62, 90), rec(200, 100, 64, 90)];
     let d0 = doc(&notes);
-    let r = run_doc(
-        &d0,
-        "group",
-        &[on(4), ("a4.name", ParamValue::Text("Riff".into()))],
-    );
+    let r = run_doc(&d0, "group", &[on(4), ("a4.name", ParamValue::Text("Riff".into()))]);
     assert!(r.notes.iter().all(|n| n.group == 1));
     let mut d = d0.clone();
     let mut h = plumspirit_engine::history::History::default();
@@ -325,21 +253,11 @@ fn groups_are_created_saved_reloaded_undone_and_locked() {
 #[test]
 fn group_instance_clones_are_linked_and_ungroup_goes_one_level_up() {
     let notes = [rec(0, 100, 60, 90), rec(300, 100, 62, 90)];
-    let r = run_doc(
-        &doc(&notes),
-        "group",
-        &[
-            on(9),
-            ("a9.count", ParamValue::Int(2)),
-            ("a9.gap", ParamValue::Int(100)),
-        ],
-    );
+    let r =
+        run_doc(&doc(&notes), "group", &[on(9), ("a9.count", ParamValue::Int(2)), ("a9.gap", ParamValue::Int(100))]);
     // Original group 1 + clones 2, 3 offset by span 400 + gap 100.
     let starts: Vec<(u64, u32)> = r.notes.iter().map(|n| (n.start, n.group)).collect();
-    assert_eq!(
-        starts,
-        vec![(0, 1), (300, 1), (500, 2), (800, 2), (1000, 3), (1300, 3)]
-    );
+    assert_eq!(starts, vec![(0, 1), (300, 1), (500, 2), (800, 2), (1000, 3), (1300, 3)]);
     let t = r.groups.unwrap();
     assert!(t.entries().iter().all(|g| g.link == 1), "{t:?}");
     // Nested grouping, then ungroup one level.
@@ -359,15 +277,10 @@ fn slide_writes_pitch_bend_glides_and_respects_the_bend_range() {
     use plumspirit_engine::transform::output::Lane;
     let notes = [rec(0, 480, 60, 90), rec(480, 960, 62, 90)];
     let r = run_doc(&doc(&notes), "slide", &[]);
-    // Notes unchanged; one glide from 60 into 62: starts 2 semitones below
-    // (bend 0 at ±2) and ends at the centre.
+    // Notes unchanged; one glide from 60 into 62: starts 2 semitones below (bend 0 at ±2) and ends at the centre.
     assert_eq!(r.notes.len(), 2);
-    let pb: Vec<(u64, u16)> = r
-        .events
-        .iter()
-        .filter(|e| e.lane == Lane::PitchBend)
-        .map(|e| (e.tick, e.value))
-        .collect();
+    let pb: Vec<(u64, u16)> =
+        r.events.iter().filter(|e| e.lane == Lane::PitchBend).map(|e| (e.tick, e.value)).collect();
     assert_eq!(pb.first(), Some(&(480, 0)));
     assert_eq!(pb.last().map(|p| p.1), Some(8192));
     assert!(pb.windows(2).all(|w| w[0].1 <= w[1].1), "monotone glide");
@@ -377,20 +290,9 @@ fn slide_writes_pitch_bend_glides_and_respects_the_bend_range() {
     assert!(r.events.is_empty());
     assert!(r.message.unwrap().contains("exceed the bend range"));
     // With range 12 and RPN 0 it is written, with the RPN first.
-    let r = run_doc(
-        &doc(&wide),
-        "slide",
-        &[
-            ("range", ParamValue::Int(12)),
-            ("rpn", ParamValue::Bool(true)),
-        ],
-    );
+    let r = run_doc(&doc(&wide), "slide", &[("range", ParamValue::Int(12)), ("rpn", ParamValue::Bool(true))]);
     assert!(r.events.iter().any(|e| e.lane == Lane::Cc(101)));
-    assert!(
-        r.events
-            .iter()
-            .any(|e| e.lane == Lane::Cc(6) && e.value == 12)
-    );
+    assert!(r.events.iter().any(|e| e.lane == Lane::Cc(6) && e.value == 12));
     // Committing writes the events into the track (one undo step).
     let mut d = doc(&wide);
     let before = d.state_fingerprint();
@@ -421,34 +323,13 @@ fn note_properties_set_mixed_fields_and_create_missing_groups() {
     );
     assert!(r.notes.iter().all(|n| n.vel == 77 && n.group == 5));
     // Unset fields stay mixed.
-    assert_eq!(
-        r.notes.iter().map(|n| n.dur).collect::<Vec<_>>(),
-        vec![100, 200]
-    );
+    assert_eq!(r.notes.iter().map(|n| n.dur).collect::<Vec<_>>(), vec![100, 200]);
     assert!(r.groups.unwrap().get(5).is_some());
     // Relative mode and the lock mask.
-    let rel = run(
-        "note_props",
-        &notes,
-        &[
-            on(1),
-            ("a1.vel", ParamValue::Int(10)),
-            ("a1.pitch", ParamValue::Int(2)),
-        ],
-    );
-    assert_eq!(
-        rel.iter().map(|n| (n.vel, n.pitch)).collect::<Vec<_>>(),
-        vec![(30, 62), (100, 66)]
-    );
-    let locked = run(
-        "note_props",
-        &notes,
-        &[on(1), ("a1.vel", ParamValue::Int(10)), on(7)],
-    );
-    assert_eq!(
-        locked.iter().map(|n| n.vel).collect::<Vec<_>>(),
-        vec![20, 90]
-    );
+    let rel = run("note_props", &notes, &[on(1), ("a1.vel", ParamValue::Int(10)), ("a1.pitch", ParamValue::Int(2))]);
+    assert_eq!(rel.iter().map(|n| (n.vel, n.pitch)).collect::<Vec<_>>(), vec![(30, 62), (100, 66)]);
+    let locked = run("note_props", &notes, &[on(1), ("a1.vel", ParamValue::Int(10)), on(7)]);
+    assert_eq!(locked.iter().map(|n| n.vel).collect::<Vec<_>>(), vec![20, 90]);
     // Normalization: loudest → 110.
     let nm = run("note_props", &notes, &[on(5)]);
     assert_eq!(nm.iter().map(|n| n.vel).max(), Some(110));
@@ -482,27 +363,15 @@ fn group_notes_options_of_generators_register_saved_groups() {
         &mut d,
         plumspirit_engine::history::Operation::Group {
             ops: vec![
-                plumspirit_engine::history::Operation::SetGroups {
-                    table: Box::new(table),
-                    label: "Paste",
-                },
-                plumspirit_engine::history::Operation::Prepared {
-                    edit,
-                    label: "Paste",
-                },
+                plumspirit_engine::history::Operation::SetGroups { table: Box::new(table), label: "Paste" },
+                plumspirit_engine::history::Operation::Prepared { edit, label: "Paste" },
             ],
             label: "Paste",
         },
     )
     .unwrap();
-    let pasted: std::collections::BTreeSet<u32> = d
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .filter(|v| v.start_tick >= 10_000)
-        .map(|v| v.group)
-        .collect();
+    let pasted: std::collections::BTreeSet<u32> =
+        d.track(0).unwrap().notes.iter().filter(|v| v.start_tick >= 10_000).map(|v| v.group).collect();
     assert_eq!(pasted.into_iter().collect::<Vec<_>>(), vec![3, 4]);
     h.undo(&mut d).unwrap();
     assert_eq!(d.state_fingerprint(), before);

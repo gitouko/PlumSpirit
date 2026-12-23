@@ -1,10 +1,8 @@
-//! `fast_hash`: hash maps and sets for small integer keys (grid cells,
-//! keys, indices) with a fast, deterministic multiply–rotate hasher instead
-//! of the standard library's SipHash — the stroke tools look cells up tens of
-//! millions of times per run (V09-S39 step 4: the Note Brush's discs,
-//! tiles, fills and smudge buckets). Not for keys an attacker chooses: the
-//! hasher has no per-process key. Iteration order is deterministic (no
-//! random state) but arbitrary; results never depend on it.
+//! `fast_hash`: hash maps and sets for small integer keys (grid cells, keys, indices) with a fast, deterministic
+//! multiply–rotate hasher instead of the standard library's SipHash — the stroke tools look cells up tens of millions
+//! of times per run (V09-S39 step 4: the Note Brush's discs, tiles, fills and smudge buckets). Not for keys an attacker
+//! chooses: the hasher has no per-process key. Iteration order is deterministic (no random state) but arbitrary;
+//! results never depend on it.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -17,7 +15,8 @@ const K: u64 = 0x517C_C1B7_2722_0A95;
 
 impl Hasher for FastHasher {
     fn finish(&self) -> u64 {
-        self.0
+        // The best mixed bits are the highest; the table picks its place by the lowest.
+        self.0.rotate_left(26)
     }
 
     fn write(&mut self, bytes: &[u8]) {

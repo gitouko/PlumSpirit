@@ -68,19 +68,13 @@ impl Snapshot {
     }
     pub(super) fn table(&self, lua: &Lua) -> mlua::Result<Table> {
         if !self.valid() {
-            return Err(super::stop(
-                super::Category::Runtime,
-                "Invalid native transport snapshot.",
-            ));
+            return Err(super::stop(super::Category::Runtime, "Invalid native transport snapshot."));
         }
         let t = lua.create_table()?;
         t.set("schema", 1)?;
         t.set("midi_output", self.midi_status.name())?;
         t.set("midi_pending", self.midi_pending)?;
-        t.set(
-            "action_revision",
-            super::ticks::to_lua(self.action_revision)?,
-        )?;
+        t.set("action_revision", super::ticks::to_lua(self.action_revision)?)?;
         t.set("project", super::ticks::to_lua(self.stamp.serial)?)?;
         t.set("revision", super::ticks::to_lua(self.stamp.revision)?)?;
         t.set(
@@ -123,10 +117,7 @@ impl Snapshot {
                 division.set("kind", "ppqn")?;
                 division.set("ppqn", ppqn)?;
             }
-            TimingKind::Smpte {
-                frames_per_second,
-                ticks_per_frame,
-            } => {
+            TimingKind::Smpte { frames_per_second, ticks_per_frame } => {
                 division.set("kind", "smpte")?;
                 division.set("frames_per_second", frames_per_second)?;
                 division.set("ticks_per_frame", ticks_per_frame)?;
@@ -142,10 +133,7 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
         "snapshot",
         lua.create_function(|lua, ()| {
             super::reactive::check_read(lua)?;
-            let granted = lua
-                .app_data_ref::<super::handles::Granted>()
-                .map(|g| Arc::clone(&g.0))
-                .unwrap_or_default();
+            let granted = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
             Host::require(&granted, Capability::ReadPlayback)?;
             // An observer reads exactly the captured event; ordinary jobs read fixed run facts.
             let observed = lua.app_data_ref::<super::reactive::Scope>().and_then(|s| {
@@ -155,8 +143,7 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
                 })
             });
             let snapshot = observed.or_else(|| {
-                lua.app_data_ref::<super::handles::WorldSlot>()
-                    .and_then(|w| w.0.as_ref().and_then(|w| w.info.playback))
+                lua.app_data_ref::<super::handles::WorldSlot>().and_then(|w| w.0.as_ref().and_then(|w| w.info.playback))
             });
             snapshot.map(|s| s.table(lua)).transpose()
         })?,

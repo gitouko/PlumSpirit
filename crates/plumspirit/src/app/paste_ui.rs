@@ -1,16 +1,14 @@
-//! The paste options every colour-art plugin shares (Image to MIDI,
-//! Spiderweb): where the colours go (new Subtracks / Subchannels of one Track
-//! with the signed Subchannel Paste Offset / chosen destinations), the MIDI
-//! channel rule, the insertion tick, and the mapping preview shown before
-//! Apply (contract §031–032, §040). The engine side is
+//! The paste options every colour-art plugin shares (Image to MIDI, Spiderweb): where the colours go (new Subtracks /
+//! Subchannels of one Track with the signed Subchannel Paste Offset / chosen destinations), the MIDI channel rule, the
+//! insertion tick, and the mapping preview shown before Apply (contract §031–032, §040). The engine side is
 //! `plumspirit_engine::transform::paste`.
 
 use egui::{RichText, Ui};
 use plumspirit_engine::model::{PlumDocument, SubchannelId, TrackId};
 use plumspirit_engine::transform::TNote;
 use plumspirit_engine::transform::paste::{
-    BELOW_ZERO, BelowZero, CHANNEL_RULES, ChannelRule, Dest, ExistingDest, Generated, PASTE_MODES,
-    PasteMode, PastePlan, PasteSpec,
+    BELOW_ZERO, BelowZero, CHANNEL_RULES, ChannelRule, Dest, ExistingDest, Generated, PASTE_MODES, PasteMode,
+    PastePlan, PasteSpec,
 };
 
 /// The window's paste settings (kept per plugin while PlumSpirit runs).
@@ -28,15 +26,7 @@ pub struct PasteOptions {
 
 impl Default for PasteOptions {
     fn default() -> Self {
-        PasteOptions {
-            mode: 1,
-            offset: 0,
-            below: 0,
-            channel_rule: 0,
-            fixed_channel: 1,
-            at: 0,
-            existing: Vec::new(),
-        }
+        PasteOptions { mode: 1, offset: 0, below: 0, channel_rule: 0, fixed_channel: 1, at: 0, existing: Vec::new() }
     }
 }
 
@@ -70,36 +60,25 @@ impl PasteOptions {
 
 fn combo(ui: &mut Ui, id: &str, label: &str, value: &mut usize, options: &[&str]) -> bool {
     let before = *value;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(options[(*value).min(options.len() - 1)])
-        .show_ui(ui, |ui| {
-            for (i, o) in options.iter().enumerate() {
-                ui.selectable_value(value, i, *o);
-            }
-        });
+    egui::ComboBox::from_id_salt(id).selected_text(options[(*value).min(options.len() - 1)]).show_ui(ui, |ui| {
+        for (i, o) in options.iter().enumerate() {
+            ui.selectable_value(value, i, *o);
+        }
+    });
     ui.label(label);
     *value != before
 }
 
-/// The paste controls; `cursor` is the transport cursor (the "At the cursor"
-/// button). Returns whether anything changed.
+/// The paste controls; `cursor` is the transport cursor (the "At the cursor" button). Returns whether anything changed.
 pub fn options_ui(
-    ui: &mut Ui,
-    id: &str,
-    o: &mut PasteOptions,
-    doc: &PlumDocument,
-    dest_index: usize,
-    art: Option<&Generated>,
+    ui: &mut Ui, id: &str, o: &mut PasteOptions, doc: &PlumDocument, dest_index: usize, art: Option<&Generated>,
     cursor: u64,
 ) -> bool {
     let before = o.clone();
     ui.horizontal(|ui| {
         combo(ui, &format!("{id}-mode"), "", &mut o.mode, PASTE_MODES);
     });
-    let dest_label = doc
-        .track(dest_index)
-        .map(|_| doc.track_label(dest_index))
-        .unwrap_or_default();
+    let dest_label = doc.track(dest_index).map(|_| doc.track_label(dest_index)).unwrap_or_default();
     ui.label(RichText::new(format!("Destination: {dest_label} (the active track)")).weak());
     ui.horizontal(|ui| {
         ui.label("Insert at tick");
@@ -130,13 +109,7 @@ pub fn options_ui(
     }
     if o.mode != 2 {
         ui.horizontal(|ui| {
-            combo(
-                ui,
-                &format!("{id}-ch"),
-                "MIDI channel of new ones",
-                &mut o.channel_rule,
-                CHANNEL_RULES,
-            );
+            combo(ui, &format!("{id}-ch"), "MIDI channel of new ones", &mut o.channel_rule, CHANNEL_RULES);
         });
         if o.channel_rule == 3 {
             ui.horizontal(|ui| {
@@ -149,14 +122,7 @@ pub fn options_ui(
 }
 
 /// Existing mapping: a destination per colour.
-fn existing_ui(
-    ui: &mut Ui,
-    id: &str,
-    o: &mut PasteOptions,
-    doc: &PlumDocument,
-    dest_index: usize,
-    art: &Generated,
-) {
+fn existing_ui(ui: &mut Ui, id: &str, o: &mut PasteOptions, doc: &PlumDocument, dest_index: usize, art: &Generated) {
     let counts = art.counts();
     if o.existing.len() < art.colors.len() {
         o.existing.resize(art.colors.len(), ExistingDest::Skip);
@@ -164,19 +130,14 @@ fn existing_ui(
     let Some(dest) = doc.track(dest_index) else {
         return;
     };
-    let subs: Vec<(SubchannelId, String)> = dest
-        .subchannels()
-        .entries()
-        .iter()
-        .map(|e| (e.id, e.display_name()))
-        .collect();
+    let subs: Vec<(SubchannelId, String)> =
+        dest.subchannels().entries().iter().map(|e| (e.id, e.display_name())).collect();
     let label = |d: &ExistingDest| -> String {
         match d {
             ExistingDest::Skip => "Leave out".into(),
-            ExistingDest::Track(t) => doc
-                .index_of(*t)
-                .map(|i| doc.track_label(i))
-                .unwrap_or_else(|| "(missing track)".into()),
+            ExistingDest::Track(t) => {
+                doc.index_of(*t).map(|i| doc.track_label(i)).unwrap_or_else(|| "(missing track)".into())
+            }
             ExistingDest::Subchannel(s) => subs
                 .iter()
                 .find(|x| x.0 == *s)
@@ -184,60 +145,40 @@ fn existing_ui(
                 .unwrap_or_else(|| "(missing subchannel)".into()),
         }
     };
-    egui::ScrollArea::vertical()
-        .id_salt(format!("{id}-existing"))
-        .max_height(160.0)
-        .show(ui, |ui| {
-            for (c, info) in art.colors.iter().enumerate() {
-                if counts.get(c).copied().unwrap_or(0) == 0 {
-                    continue;
-                }
-                ui.horizontal(|ui| {
-                    swatch(ui, info.rgb);
-                    ui.label(format!("{} ({})", info.name, counts[c]));
-                    let cur = o.existing[c];
-                    egui::ComboBox::from_id_salt((id, "ex", c))
-                        .selected_text(label(&cur))
-                        .width(200.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut o.existing[c],
-                                ExistingDest::Skip,
-                                "Leave out",
-                            );
-                            for (sid, name) in &subs {
-                                ui.selectable_value(
-                                    &mut o.existing[c],
-                                    ExistingDest::Subchannel(*sid),
-                                    format!("{name} (this track)"),
-                                );
-                            }
-                            ui.separator();
-                            for i in 0..doc.track_count() {
-                                if let Some(t) = doc.track(i) {
-                                    ui.selectable_value(
-                                        &mut o.existing[c],
-                                        ExistingDest::Track(t.id()),
-                                        doc.track_label(i),
-                                    );
-                                }
-                            }
-                        });
-                });
+    egui::ScrollArea::vertical().id_salt(format!("{id}-existing")).max_height(160.0).show(ui, |ui| {
+        for (c, info) in art.colors.iter().enumerate() {
+            if counts.get(c).copied().unwrap_or(0) == 0 {
+                continue;
             }
-        });
+            ui.horizontal(|ui| {
+                swatch(ui, info.rgb);
+                ui.label(format!("{} ({})", info.name, counts[c]));
+                let cur = o.existing[c];
+                egui::ComboBox::from_id_salt((id, "ex", c)).selected_text(label(&cur)).width(200.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut o.existing[c], ExistingDest::Skip, "Leave out");
+                    for (sid, name) in &subs {
+                        ui.selectable_value(
+                            &mut o.existing[c],
+                            ExistingDest::Subchannel(*sid),
+                            format!("{name} (this track)"),
+                        );
+                    }
+                    ui.separator();
+                    for i in 0..doc.track_count() {
+                        if let Some(t) = doc.track(i) {
+                            ui.selectable_value(&mut o.existing[c], ExistingDest::Track(t.id()), doc.track_label(i));
+                        }
+                    }
+                });
+            });
+        }
+    });
 }
 
 pub fn swatch(ui: &mut Ui, rgb: [u8; 3]) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(r, 0.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-    ui.painter().rect_stroke(
-        r,
-        0.0,
-        egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
-        egui::StrokeKind::Inside,
-    );
+    ui.painter().rect_filled(r, 0.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+    ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Inside);
 }
 
 /// The mapping preview: colour → destination, before Apply.
@@ -246,39 +187,35 @@ pub fn mapping_ui(ui: &mut Ui, id: &str, plan: &PastePlan, art: &Generated) {
         .id_salt(format!("{id}-mapping"))
         .default_open(plan.colors.len() <= 8)
         .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt(format!("{id}-mapping-scroll"))
-                .max_height(160.0)
-                .show(ui, |ui| {
-                    for p in &plan.colors {
-                        let info = &art.colors[p.color as usize];
-                        ui.horizontal(|ui| {
-                            swatch(ui, info.rgb);
-                            let to = match &p.dest {
-                                Dest::NewSubtrack { name, channel, .. } => {
-                                    format!("new Subtrack “{name}”, channel {}", channel + 1)
-                                }
-                                Dest::Subchannel { id, channel, new } => format!(
-                                    "{} Subchannel {}, channel {}",
-                                    if *new { "new" } else { "existing" },
-                                    id.number(),
-                                    channel + 1
-                                ),
-                                Dest::Track { channel, .. } => {
-                                    format!("chosen track, channel {}", channel + 1)
-                                }
-                                Dest::Skipped(why) => format!("left out ({why})"),
-                            };
-                            ui.label(format!("{} · {} notes → {to}", info.name, p.notes));
-                        });
-                    }
-                });
+            egui::ScrollArea::vertical().id_salt(format!("{id}-mapping-scroll")).max_height(160.0).show(ui, |ui| {
+                for p in &plan.colors {
+                    let info = &art.colors[p.color as usize];
+                    ui.horizontal(|ui| {
+                        swatch(ui, info.rgb);
+                        let to = match &p.dest {
+                            Dest::NewSubtrack { name, channel, .. } => {
+                                format!("new Subtrack “{name}”, channel {}", channel + 1)
+                            }
+                            Dest::Subchannel { id, channel, new } => format!(
+                                "{} Subchannel {}, channel {}",
+                                if *new { "new" } else { "existing" },
+                                id.number(),
+                                channel + 1
+                            ),
+                            Dest::Track { channel, .. } => {
+                                format!("chosen track, channel {}", channel + 1)
+                            }
+                            Dest::Skipped(why) => format!("left out ({why})"),
+                        };
+                        ui.label(format!("{} · {} notes → {to}", info.name, p.notes));
+                    });
+                }
+            });
         });
 }
 
-/// The notes to draw on the destination track as the preview: absolute ticks,
-/// the destination Subchannel's id (new Subtracks: the colour number, so each
-/// colour is drawn apart).
+/// The notes to draw on the destination track as the preview: absolute ticks, the destination Subchannel's id (new
+/// Subtracks: the colour number, so each colour is drawn apart).
 pub fn preview_notes(art: &Generated, plan: &PastePlan, at: u64) -> Vec<TNote> {
     let mut map: Vec<Option<(u32, u8)>> = vec![None; art.colors.len()];
     for p in &plan.colors {

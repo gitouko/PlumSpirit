@@ -1,6 +1,5 @@
-//! Shared helpers of the tool test suites (`v07_tools`, `v09_tool_definitions`):
-//! schema-driven random parameter values and the pointer stroke the stroke
-//! tools (Draw, Paint, Select lassos) read. One copy, used by both.
+//! Shared helpers of the tool test suites (`v07_tools`, `v09_tool_definitions`): schema-driven random parameter values
+//! and the pointer stroke the stroke tools (Draw, Paint, Select lassos) read. One copy, used by both.
 
 #![allow(dead_code)]
 
@@ -9,9 +8,8 @@ use plumspirit_engine::transform::param::{ParamKind, ParamSpec, ParamValue};
 use plumspirit_engine::transform::rng::Rng;
 use plumspirit_engine::transform::{Curve, Outside, Stroke, StrokePoint};
 
-/// A random value for a spec in a project of key range `keys` (moderate
-/// magnitudes so most runs fit; keyed ranges reach 255 in 256-Key Mode).
-/// `None` for kinds without a meaningful random value (free text).
+/// A random value for a spec in a project of key range `keys` (moderate magnitudes so most runs fit; keyed ranges reach
+/// 255 in 256-Key Mode). `None` for kinds without a meaningful random value (free text).
 pub fn random_value(spec: &ParamSpec, r: &mut Rng, keys: KeyRange) -> Option<ParamValue> {
     let range = spec.range_in(keys);
     Some(match &spec.kind {
@@ -50,8 +48,7 @@ pub fn random_value(spec: &ParamSpec, r: &mut Rng, keys: KeyRange) -> Option<Par
             // give some points their own smoothness.
             let over = [0.0, 0.0, 0.0, 0.0, 0.5, 2.0][r.range_i64(0, 5) as usize];
             let y = |r: &mut Rng| -over + r.unit() * (1.0 + 2.0 * over);
-            let mut pts: Vec<(f64, f64)> =
-                (0..r.range_i64(2, 5)).map(|_| (r.unit(), y(r))).collect();
+            let mut pts: Vec<(f64, f64)> = (0..r.range_i64(2, 5)).map(|_| (r.unit(), y(r))).collect();
             // v0.9 §104: ends are free, so half the draws leave them inside.
             if r.chance(0.5) {
                 pts.push((0.0, y(r)));
@@ -71,19 +68,12 @@ pub fn random_value(spec: &ParamSpec, r: &mut Rng, keys: KeyRange) -> Option<Par
             }
             ParamValue::Curve(c.sanitized())
         }
-        // B1-S35: Note Properties' expression fields get a formula (some read
-        // the seeded rnd, some leave the field empty); other text keeps its
-        // default.
+        // B1-S35: Note Properties' expression fields get a formula (some read the seeded rnd, some leave the field
+        // empty); other text keeps its default.
         ParamKind::Text { .. } if spec.key.starts_with("n12.") && spec.key != "n12.consts" => {
             const FORMULAS: [&str; 8] = [
-                "",
-                "round(rnd * 127)",
-                "k + round(rnd * 6) - 3",
-                "v * (0.5 + rnd)",
-                "index % 16 + 1",
-                "g + floor(rnd * 120)",
-                "(t + index * 7) % 3840",
-                "math.max(1, v - 10)",
+                "", "round(rnd * 127)", "k + round(rnd * 6) - 3", "v * (0.5 + rnd)", "index % 16 + 1",
+                "g + floor(rnd * 120)", "(t + index * 7) % 3840", "math.max(1, v - 10)",
             ];
             ParamValue::Text(FORMULAS[r.range_i64(0, 7) as usize].to_owned())
         }
@@ -116,9 +106,8 @@ pub fn random_value(spec: &ParamSpec, r: &mut Rng, keys: KeyRange) -> Option<Par
     })
 }
 
-/// A pointer stroke for the stroke tools: a closed zig-zag around key 64
-/// (moved up by `shift` semitones) over ticks 0–15,600, drawn at varying
-/// speed.
+/// A pointer stroke for the stroke tools: a closed zig-zag around key 64 (moved up by `shift` semitones) over ticks
+/// 0–15,600, drawn at varying speed.
 pub fn stroke(shift: u8) -> Stroke {
     let mut points = Vec::new();
     for k in 0..40u64 {
@@ -129,10 +118,6 @@ pub fn stroke(shift: u8) -> Stroke {
             t: (k * k) as f64 * 0.004,
         });
     }
-    points.push(StrokePoint {
-        tick: 0,
-        pitch: 40.0 + f64::from(shift),
-        t: 7.0,
-    });
+    points.push(StrokePoint { tick: 0, pitch: 40.0 + f64::from(shift), t: 7.0 });
     Stroke { points }
 }

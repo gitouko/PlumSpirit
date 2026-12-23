@@ -1,7 +1,6 @@
-//! Tool presets: a tool configuration (never musical content — that is a
-//! `.psc` score). Plain UTF-8 text, one `key=value` per line, deterministic
-//! (keys sorted), validated against the tool's parameter specs. Presets are
-//! data only: nothing in them is ever executed (contract §146).
+//! Tool presets: a tool configuration (never musical content — that is a `.psc` score). Plain UTF-8 text, one
+//! `key=value` per line, deterministic (keys sorted), validated against the tool's parameter specs. Presets are data
+//! only: nothing in them is ever executed (contract §146).
 //!
 //! ```text
 //! PlumSpirit Preset 1
@@ -33,11 +32,7 @@ pub struct Preset {
 
 /// Serializes deterministically (same preset → same bytes).
 pub fn to_text(p: &Preset) -> String {
-    let mut s = format!(
-        "{MAGIC} {VERSION}\ntool={}\nname={}\n",
-        p.tool,
-        clean_name(&p.name)
-    );
+    let mut s = format!("{MAGIC} {VERSION}\ntool={}\nname={}\n", p.tool, clean_name(&p.name));
     for (k, v) in p.values.iter() {
         s.push_str("p.");
         s.push_str(k);
@@ -50,36 +45,19 @@ pub fn to_text(p: &Preset) -> String {
 
 /// A display-safe name: no control characters, trimmed, ≤ 100 characters.
 pub fn clean_name(n: &str) -> String {
-    n.chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME_CHARS)
-        .collect::<String>()
-        .trim()
-        .to_string()
+    n.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect::<String>().trim().to_string()
 }
 
 /// Parses and validates a preset for a tool with `specs`. Unknown keys (from
 /// newer versions) are skipped and reported; invalid values refuse the file.
 pub fn parse(text: &str, tool: &str, specs: &[ParamSpec]) -> Result<(Preset, Vec<String>), String> {
     if text.len() > MAX_BYTES {
-        return Err(format!(
-            "The preset is larger than {} KB, so it is not a PlumSpirit preset.",
-            MAX_BYTES / 1024
-        ));
+        return Err(format!("The preset is larger than {} KB, so it is not a PlumSpirit preset.", MAX_BYTES / 1024));
     }
     let mut lines = text.lines();
-    let head = lines
-        .next()
-        .unwrap_or("")
-        .trim_start_matches('\u{feff}')
-        .trim();
-    let version = head
-        .strip_prefix(MAGIC)
-        .map(str::trim)
-        .ok_or("This file is not a PlumSpirit preset.")?;
-    let version: u32 = version
-        .parse()
-        .map_err(|_| "The preset's version line is damaged.".to_string())?;
+    let head = lines.next().unwrap_or("").trim_start_matches('\u{feff}').trim();
+    let version = head.strip_prefix(MAGIC).map(str::trim).ok_or("This file is not a PlumSpirit preset.")?;
+    let version: u32 = version.parse().map_err(|_| "The preset's version line is damaged.".to_string())?;
     if version > VERSION {
         return Err(format!(
             "This preset was saved by a newer PlumSpirit (preset version {version}); update PlumSpirit to load it."
@@ -97,9 +75,8 @@ pub fn parse(text: &str, tool: &str, specs: &[ParamSpec]) -> Result<(Preset, Vec
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
-        let (k, v) = line
-            .split_once('=')
-            .ok_or_else(|| format!("Line {} of the preset is not \"key=value\".", i + 2))?;
+        let (k, v) =
+            line.split_once('=').ok_or_else(|| format!("Line {} of the preset is not \"key=value\".", i + 2))?;
         match k {
             "tool" => tool_name = Some(v.trim().to_string()),
             "name" => name = clean_name(v),
@@ -117,13 +94,21 @@ pub fn parse(text: &str, tool: &str, specs: &[ParamSpec]) -> Result<(Preset, Vec
                     values.set(key, ParamValue::Text(v.trim().to_string()));
                     continue;
                 }
+                // v1.2 Graph Controls: per-parameter graphs (`graph.<param>…`),
+                // validated against the parameter they drive.
+                if key.starts_with(super::graph::PREFIX) && !specs.iter().any(|s| s.key == key) {
+                    match super::graph::parse_preset_value(key, v, specs)? {
+                        Some(val) => values.set(key, val),
+                        None => skipped.push(key.to_string()),
+                    }
+                    continue;
+                }
                 let Some(spec) = specs.iter().find(|s| s.key == key) else {
                     skipped.push(key.to_string());
                     continue;
                 };
-                let val = ParamValue::parse(&spec.kind, v).ok_or_else(|| {
-                    format!("The preset's value for \"{}\" is not valid.", spec.label)
-                })?;
+                let val = ParamValue::parse(&spec.kind, v)
+                    .ok_or_else(|| format!("The preset's value for \"{}\" is not valid.", spec.label))?;
                 values.set(key, val);
             }
         }
@@ -134,18 +119,9 @@ pub fn parse(text: &str, tool: &str, specs: &[ParamSpec]) -> Result<(Preset, Vec
         return Err(notice.to_owned());
     }
     if t != tool {
-        return Err(format!(
-            "This preset is for the tool \"{t}\", not \"{tool}\"."
-        ));
+        return Err(format!("This preset is for the tool \"{t}\", not \"{tool}\"."));
     }
-    Ok((
-        Preset {
-            tool: t,
-            name,
-            values,
-        },
-        skipped,
-    ))
+    Ok((Preset { tool: t, name, values }, skipped))
 }
 
 #[cfg(test)]
@@ -166,11 +142,7 @@ mod tests {
     fn presets_roundtrip_byte_identically() {
         let mut v = ParamSet::defaults(&specs());
         v.set("n", ParamValue::Int(7));
-        let p = Preset {
-            tool: "x".into(),
-            name: "My\u{7}preset ".into(),
-            values: v,
-        };
+        let p = Preset { tool: "x".into(), name: "My\u{7}preset ".into(), values: v };
         let t = to_text(&p);
         let (q, skipped) = parse(&t, "x", &specs()).unwrap();
         assert!(skipped.is_empty());
@@ -184,11 +156,7 @@ mod tests {
         let curve = Curve::new(vec![(0.123456789012345, 1e-9), (0.9, 0.812345678901234)]);
         values.set("f", ParamValue::Float(0.123456789012345));
         values.set("k", ParamValue::Curve(curve));
-        let preset = Preset {
-            tool: "x".into(),
-            name: "precise".into(),
-            values,
-        };
+        let preset = Preset { tool: "x".into(), name: "precise".into(), values };
         let text = to_text(&preset);
         let (reopened, skipped) = parse(&text, "x", &specs()).unwrap();
         assert!(skipped.is_empty());
@@ -200,30 +168,17 @@ mod tests {
         // B2-F01: the order travels as `p.order`; a preset without it (every
         // preset before beta2) leaves the declared order.
         let mut v = ParamSet::defaults(&specs());
-        v.set(
-            crate::transform::order::ORDER_KEY,
-            ParamValue::Text("n06,n08,m_overlaps,m_pitch_offset".into()),
-        );
-        let p = Preset {
-            tool: "x".into(),
-            name: "ordered".into(),
-            values: v,
-        };
+        v.set(crate::transform::order::ORDER_KEY, ParamValue::Text("n06,n08,m_overlaps,m_pitch_offset".into()));
+        let p = Preset { tool: "x".into(), name: "ordered".into(), values: v };
         let t = to_text(&p);
-        assert!(
-            t.contains("\np.order=n06,n08,m_overlaps,m_pitch_offset\n"),
-            "{t}"
-        );
+        assert!(t.contains("\np.order=n06,n08,m_overlaps,m_pitch_offset\n"), "{t}");
         let (q, skipped) = parse(&t, "x", &specs()).unwrap();
         assert!(skipped.is_empty());
         assert_eq!(q.values, p.values);
         assert_eq!(to_text(&q), t);
         let (old, _) = parse("PlumSpirit Preset 1\ntool=x\np.n=3\n", "x", &specs()).unwrap();
         assert!(old.values.get_raw("order").is_none());
-        let long = format!(
-            "PlumSpirit Preset 1\ntool=x\np.order={}\n",
-            "n".repeat(5000)
-        );
+        let long = format!("PlumSpirit Preset 1\ntool=x\np.order={}\n", "n".repeat(5000));
         assert!(parse(&long, "x", &specs()).unwrap_err().contains("order"));
     }
 
@@ -231,11 +186,7 @@ mod tests {
     fn malformed_presets_are_refused_with_sentences() {
         let s = specs();
         assert!(parse("hello", "x", &s).is_err());
-        assert!(
-            parse("PlumSpirit Preset 99\ntool=x\n", "x", &s)
-                .unwrap_err()
-                .contains("newer")
-        );
+        assert!(parse("PlumSpirit Preset 99\ntool=x\n", "x", &s).unwrap_err().contains("newer"));
         assert!(parse("PlumSpirit Preset 1\ntool=y\n", "x", &s).is_err());
         assert!(parse("PlumSpirit Preset 1\ntool=x\np.c=9\n", "x", &s).is_err());
         assert!(parse("PlumSpirit Preset 1\ntool=x\nnoequals\n", "x", &s).is_err());
@@ -260,28 +211,18 @@ mod tests {
             .with_smoothness(0.5)
             .with_outside(Outside::Reflect);
         v.set("k", ParamValue::Curve(c.clone()));
-        let p = Preset {
-            tool: "x".into(),
-            name: "free".into(),
-            values: v,
-        };
+        let p = Preset { tool: "x".into(), name: "free".into(), values: v };
         let t = to_text(&p);
         let (q, _) = parse(&t, "x", &specs()).unwrap();
         assert_eq!(q.values.get_raw("k"), Some(&ParamValue::Curve(c)));
         assert_eq!(to_text(&q), t);
         // A v0.8 preset (smooth flag) loads unchanged and writes the same bytes.
-        let v08 = format!(
-            "{MAGIC} 1\ntool=x\nname=old\np.k=1;0.000000,0.000000;0.400000,0.700000;1.000000,1.000000\n"
-        );
+        let v08 = format!("{MAGIC} 1\ntool=x\nname=old\np.k=1;0.000000,0.000000;0.400000,0.700000;1.000000,1.000000\n");
         let (o, skipped) = parse(&v08, "x", &specs()).unwrap();
         assert!(skipped.is_empty());
-        let Some(ParamValue::Curve(k)) = o.values.get_raw("k") else {
-            panic!("no curve")
-        };
+        let Some(ParamValue::Curve(k)) = o.values.get_raw("k") else { panic!("no curve") };
         assert_eq!((k.smoothness, k.outside), (1.0, Outside::Clamp));
         assert_eq!(k.points, vec![(0.0, 0.0), (0.4, 0.7), (1.0, 1.0)]);
-        assert!(
-            to_text(&o).ends_with("p.k=1;0.000000,0.000000;0.400000,0.700000;1.000000,1.000000\n")
-        );
+        assert!(to_text(&o).ends_with("p.k=1;0.000000,0.000000;0.400000,0.700000;1.000000,1.000000\n"));
     }
 }

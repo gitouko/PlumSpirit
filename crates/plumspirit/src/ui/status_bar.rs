@@ -15,15 +15,13 @@ pub struct StatusInput<'a> {
     pub left: String,
     pub position: String,
     pub job: Option<(String, Option<f32>)>,
-    /// L-H02: the running job may be canceled safely (loading: nothing is
-    /// written) — a Cancel link is shown with it.
+    /// L-H02: the running job may be canceled safely (loading: nothing is written) — a Cancel link is shown with it.
     pub job_cancelable: bool,
     pub message: Option<(&'a str, StatusKind)>,
     pub has_details: bool,
     /// "CPU: 3.2%  |  RAM: 184 MiB / 2.0 GiB" (bottom right), when shown.
     pub metrics: Option<String>,
-    /// "Last: Saved project — 1.31 s" (how long the last significant operation
-    /// took), when any.
+    /// "Last: Saved project — 1.31 s" (how long the last significant operation took), when any.
     pub last_task: Option<String>,
 }
 
@@ -103,10 +101,7 @@ pub fn status_bar(ui: &mut egui::Ui, input: &StatusInput<'_>, pal: &Palette) -> 
             }
         });
     });
-    StatusOut {
-        details,
-        cancel_job,
-    }
+    StatusOut { details, cancel_job }
 }
 
 #[cfg(test)]
@@ -120,20 +115,14 @@ mod tests {
                 position: "Bar 123 · Beat 4 · Tick 1,234".into(),
                 job: None,
                 job_cancelable: false,
-                message: Some((
-                    "Project data released; saved files remain on disk.",
-                    super::StatusKind::Info,
-                )),
+                message: Some(("Project data released; saved files remain on disk.", super::StatusKind::Info)),
                 has_details: true,
                 metrics: Some("CPU: 15.5% | RAM: 1.5 GiB / 63.7 GiB".into()),
                 last_task: Some("Last: Imported MIDI — 1.25 s".into()),
             };
             let mut out = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(width, 80.0),
-                    )),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 80.0))),
                     ..Default::default()
                 },
                 |ui| {
@@ -152,20 +141,13 @@ mod tests {
                             "primary text must start inside its region at {width}"
                         );
                     }
-                    let rect = t
-                        .galley
-                        .rect
-                        .translate(t.pos.to_vec2())
-                        .intersect(shape.clip_rect);
+                    let rect = t.galley.rect.translate(t.pos.to_vec2()).intersect(shape.clip_rect);
                     if rect.is_positive() {
                         rects.push(rect);
                     }
                 }
             }
-            assert!(
-                rects.len() >= 3,
-                "primary text, status message and Details must be visible at {width}"
-            );
+            assert!(rects.len() >= 3, "primary text, status message and Details must be visible at {width}");
             for (i, a) in rects.iter().enumerate() {
                 for b in &rects[i + 1..] {
                     assert!(!a.intersects(*b), "{width}: {a:?} overlaps {b:?}");
@@ -193,10 +175,7 @@ mod tests {
             let mut got = super::StatusOut::default();
             let mut out = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1366.0, 40.0),
-                    )),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1366.0, 40.0))),
                     events,
                     ..Default::default()
                 },
@@ -225,12 +204,7 @@ mod tests {
         };
         let (_, none, texts) = run(false, vec![]);
         assert!(none.is_none());
-        assert!(
-            texts
-                .iter()
-                .any(|t| t.contains("reading") && t.contains("42%")),
-            "{texts:?}"
-        );
+        assert!(texts.iter().any(|t| t.contains("reading") && t.contains("42%")), "{texts:?}");
         let (got, at, _) = run(true, vec![]);
         assert!(!got.cancel_job);
         let at = at.expect("a Cancel link");

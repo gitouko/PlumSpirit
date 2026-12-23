@@ -1,22 +1,19 @@
-//! The Zoom tool (contract §64): View → Zoom Tool… (F8), a modeless window.
-//! Plain zooming keeps working as before (wheel, toolbar, Fit Song); the tool
-//! adds ten functions:
+//! The Zoom tool (contract §64): View → Zoom Tool… (F8), a modeless window. Plain zooming keeps working as before
+//! (wheel, toolbar, Fit Song); the tool adds ten functions:
 //!
 //! 1. named zoom regions (saved with the project, `.lup` section `ZOOM`);
 //! 2. fit the active track; 3. fit the selected notes' subchannels;
 //! 4. fit a pitch range; 5. fit a time range (positions such as `5` or `5:2:0`);
 //! 6. a synchronized overview (the whole active track with the visible window;
 //!    clicking it moves the Piano Roll, zooming the roll moves the window);
-//! 7. a temporary magnifier lens (hold Z over the Piano Roll while the window
-//!    is open);
+//! 7. a temporary magnifier lens (hold Z over the Piano Roll while the window is open);
 //! 8. back / forward through the views the tool jumped between (Ctrl+[ / Ctrl+]);
 //! 9. an optional animated (180 ms) transition;
 //! 10. density-aware auto-fit (the 2nd–98th percentile of the track's notes, so
 //!     a few far-away notes do not shrink the art).
 //!
-//! Every jump costs O(notes of the active track) at most (once per click);
-//! the overview is cached per track revision and size; nothing runs per frame
-//! except the lens (bounded to the notes inside it).
+//! Every jump costs O(notes of the active track) at most (once per click); the overview is cached per track revision
+//! and size; nothing runs per frame except the lens (bounded to the notes inside it).
 
 use super::PlumSpiritApp;
 use crate::piano_roll::viewport::RollView;
@@ -71,8 +68,7 @@ fn lerp_view(a: RollView, b: RollView, t: f64) -> RollView {
     // Zoom interpolates geometrically, positions linearly.
     let ppt = (a.time.pixels_per_tick.ln() * (1.0 - t) + b.time.pixels_per_tick.ln() * t).exp();
     v.time.pixels_per_tick = ppt;
-    v.time.origin_tick =
-        (a.time.origin_tick as f64 * (1.0 - t) + b.time.origin_tick as f64 * t).round() as u64;
+    v.time.origin_tick = (a.time.origin_tick as f64 * (1.0 - t) + b.time.origin_tick as f64 * t).round() as u64;
     v.pitch.row_height = (a.pitch.row_height.ln() * (1.0 - t) + b.pitch.row_height.ln() * t).exp();
     v.pitch.scroll_rows = a.pitch.scroll_rows * (1.0 - t) + b.pitch.scroll_rows * t;
     v
@@ -144,10 +140,7 @@ impl PlumSpiritApp {
     }
 
     /// Bounding box (t0, t1, lo, hi) of the active track's notes that pass `f`.
-    fn track_box(
-        &self,
-        f: impl Fn(&plumspirit_engine::model::NoteView) -> bool,
-    ) -> Option<(u64, u64, u8, u8)> {
+    fn track_box(&self, f: impl Fn(&plumspirit_engine::model::NoteView) -> bool) -> Option<(u64, u64, u8, u8)> {
         let t = plumspirit_engine::editor::note_view(self.doc()?, self.edit_target()).ok()?;
         let mut b: Option<(u64, u64, u8, u8)> = None;
         for n in t.notes.iter() {
@@ -171,10 +164,7 @@ impl PlumSpiritApp {
     }
 
     fn zoom_fit_subchannels(&mut self) {
-        let Some(t) = self
-            .doc()
-            .and_then(|d| plumspirit_engine::editor::note_view(d, self.edit_target()).ok())
-        else {
+        let Some(t) = self.doc().and_then(|d| plumspirit_engine::editor::note_view(d, self.edit_target()).ok()) else {
             return;
         };
         let mut subs: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
@@ -194,10 +184,7 @@ impl PlumSpiritApp {
 
     /// Density-aware fit: the 2nd–98th percentile of starts and pitches.
     fn zoom_auto_fit(&mut self) {
-        let Some(t) = self
-            .doc()
-            .and_then(|d| plumspirit_engine::editor::note_view(d, self.edit_target()).ok())
-        else {
+        let Some(t) = self.doc().and_then(|d| plumspirit_engine::editor::note_view(d, self.edit_target()).ok()) else {
             return;
         };
         let n = t.notes.len();
@@ -229,10 +216,7 @@ impl PlumSpiritApp {
             }
             u8::MAX
         };
-        let beat = self
-            .doc()
-            .and_then(|d| d.division().musical_ppqn())
-            .unwrap_or(960);
+        let beat = self.doc().and_then(|d| d.division().musical_ppqn()).unwrap_or(960);
         self.zoom_fit(a, z.max(a + beat), pq(0.02), pq(0.98));
     }
 
@@ -250,10 +234,7 @@ impl PlumSpiritApp {
     /// Counts per overview cell for the active track (cached).
     fn zoom_overview(&mut self) -> Option<Overview> {
         let t = plumspirit_engine::editor::note_view(self.doc()?, self.edit_target()).ok()?;
-        let key = (
-            crate::piano_roll::render::host_key(t.host()),
-            t.notes.revision(),
-        );
+        let key = (crate::piano_roll::render::host_key(t.host()), t.notes.revision());
         if self.zoom.overview.as_ref().map(|o| o.0) != Some(key) {
             let mut b: Option<(u64, u64, u8, u8)> = None;
             for n in t.notes.iter() {
@@ -269,8 +250,7 @@ impl PlumSpiritApp {
             let mut cells = vec![0u32; OV_COLS * OV_ROWS];
             for n in t.notes.iter() {
                 let c0 = ((n.start_tick - a) as f64 / span as f64 * OV_COLS as f64) as usize;
-                let c1 =
-                    (((n.end_tick() - a) as f64 / span as f64 * OV_COLS as f64) as usize).max(c0);
+                let c1 = (((n.end_tick() - a) as f64 / span as f64 * OV_COLS as f64) as usize).max(c0);
                 let r = ((f64::from(n.attrs.pitch() - lo) / rows) * OV_ROWS as f64) as usize;
                 let r = OV_ROWS - 1 - r.min(OV_ROWS - 1);
                 for c in c0.min(OV_COLS - 1)..=c1.min(OV_COLS - 1) {
@@ -302,18 +282,12 @@ impl PlumSpiritApp {
         }
         let mut act: Option<A> = None;
         let mut open = true;
-        let regions = self
-            .doc()
-            .map(|d| d.project().zoom_regions.clone())
-            .unwrap_or_default();
+        let regions = self.doc().map(|d| d.project().zoom_regions.clone()).unwrap_or_default();
         let overview = self.zoom_overview();
         let view = self.roll.view;
         let (vw, vh) = (self.roll.view_width(), self.roll.view_height());
         let pal = &crate::ui::theme::ui_palette(ctx);
-        let (can_back, can_fwd) = (
-            self.zoom.pos > 0,
-            self.zoom.pos + 1 < self.zoom.history.len(),
-        );
+        let (can_back, can_fwd) = (self.zoom.pos > 0, self.zoom.pos + 1 < self.zoom.history.len());
         let mut z = std::mem::take(&mut self.zoom);
         egui::Window::new("Zoom")
             .id(egui::Id::new("plumspirit-zoom"))
@@ -325,10 +299,8 @@ impl PlumSpiritApp {
             .show(ctx, |ui| {
                 // 6. Overview (synchronized with the Piano Roll).
                 if let Some((cells, (a, zt), (lo, hi))) = &overview {
-                    let (rect, resp) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 72.0),
-                        egui::Sense::click_and_drag(),
-                    );
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), egui::Sense::click_and_drag());
                     let p = ui.painter_at(rect);
                     p.rect_filled(rect, 0.0, pal.roll_black_row);
                     let max = cells.iter().copied().max().unwrap_or(1).max(1);
@@ -361,9 +333,7 @@ impl PlumSpiritApp {
                     let t1 = t0 + vw / view.time.pixels_per_tick;
                     let top_pitch = view.pitch.rows() - view.pitch.scroll_rows;
                     let bottom_pitch = top_pitch - vh / view.pitch.row_height;
-                    let y_of = |pp: f64| {
-                        rect.bottom() - (((pp - f64::from(*lo)) / rows) as f32) * rect.height()
-                    };
+                    let y_of = |pp: f64| rect.bottom() - (((pp - f64::from(*lo)) / rows) as f32) * rect.height();
                     let win = egui::Rect::from_min_max(
                         egui::pos2(x_of(t0), y_of(top_pitch)),
                         egui::pos2(x_of(t1), y_of(bottom_pitch)),
@@ -374,17 +344,26 @@ impl PlumSpiritApp {
                         && let Some(pos) = resp.interact_pointer_pos()
                     {
                         let t = *a as f64 + f64::from((pos.x - rect.left()) / rect.width()) * span;
-                        let pp = f64::from(*lo)
-                            + f64::from((rect.bottom() - pos.y) / rect.height()) * rows;
+                        let pp = f64::from(*lo) + f64::from((rect.bottom() - pos.y) / rect.height()) * rows;
                         act = Some(A::Center(t.max(0.0) as u64, pp));
                     }
-                    resp.on_hover_text("The active track; the frame is the Piano Roll's view. Click or drag to move the view.");
+                    resp.on_hover_text(
+                        "The active track; the frame is the Piano Roll's view. Click or drag to move the view.",
+                    );
                 }
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(can_back, egui::Button::new("◀ Back")).on_hover_text(super::commands::Command::ZoomBack.shortcut()).clicked() {
+                    if ui
+                        .add_enabled(can_back, egui::Button::new("◀ Back"))
+                        .on_hover_text(super::commands::Command::ZoomBack.shortcut())
+                        .clicked()
+                    {
                         act = Some(A::Back);
                     }
-                    if ui.add_enabled(can_fwd, egui::Button::new("Forward ▶")).on_hover_text(super::commands::Command::ZoomForward.shortcut()).clicked() {
+                    if ui
+                        .add_enabled(can_fwd, egui::Button::new("Forward ▶"))
+                        .on_hover_text(super::commands::Command::ZoomForward.shortcut())
+                        .clicked()
+                    {
                         act = Some(A::Forward);
                     }
                     ui.checkbox(&mut z.animate, "Animate");
@@ -395,10 +374,18 @@ impl PlumSpiritApp {
                     if ui.button("Fit Track").clicked() {
                         act = Some(A::FitTrack);
                     }
-                    if ui.button("Fit Subchannels").on_hover_text("The subchannels of the selected notes (or the active subchannel)").clicked() {
+                    if ui
+                        .button("Fit Subchannels")
+                        .on_hover_text("The subchannels of the selected notes (or the active subchannel)")
+                        .clicked()
+                    {
                         act = Some(A::FitSubs);
                     }
-                    if ui.button("Auto-Fit").on_hover_text("The dense part of the track: 2nd–98th percentile of its notes").clicked() {
+                    if ui
+                        .button("Auto-Fit")
+                        .on_hover_text("The dense part of the track: 2nd–98th percentile of its notes")
+                        .clicked()
+                    {
                         act = Some(A::Auto);
                     }
                 });
@@ -422,15 +409,8 @@ impl PlumSpiritApp {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut z.name)
-                            .hint_text("Region name")
-                            .desired_width(150.0),
-                    );
-                    if ui
-                        .add_enabled(regions.len() < MAX_ZOOM_REGIONS, egui::Button::new("Save View"))
-                        .clicked()
-                    {
+                    ui.add(egui::TextEdit::singleline(&mut z.name).hint_text("Region name").desired_width(150.0));
+                    if ui.add_enabled(regions.len() < MAX_ZOOM_REGIONS, egui::Button::new("Save View")).clicked() {
                         act = Some(A::Save);
                     }
                 });
@@ -459,11 +439,7 @@ impl PlumSpiritApp {
         match a {
             A::Save => {
                 let name = self.zoom.name.trim().to_owned();
-                let name = if name.is_empty() {
-                    format!("View {}", regions.len() + 1)
-                } else {
-                    name
-                };
+                let name = if name.is_empty() { format!("View {}", regions.len() + 1) } else { name };
                 let v = self.roll.view;
                 let r = ZoomRegion::new(
                     &name,
@@ -477,10 +453,7 @@ impl PlumSpiritApp {
                 if let Some(d) = self.doc_mut() {
                     d.project_mut().zoom_regions.push(r);
                     self.zoom.name.clear();
-                    self.set_status(
-                        format!("Saved the view “{name}” (with the project)."),
-                        StatusKind::Info,
-                    );
+                    self.set_status(format!("Saved the view “{name}” (with the project)."), StatusKind::Info);
                 }
             }
             A::Go(i) => {
@@ -525,12 +498,7 @@ impl PlumSpiritApp {
             }
             A::FitTime => {
                 let meter = self.meter.as_ref().map(|m| m.1.clone());
-                let r = meter.map(|m| {
-                    (
-                        m.parse_position(&self.zoom.time_from),
-                        m.parse_position(&self.zoom.time_to),
-                    )
-                });
+                let r = meter.map(|m| (m.parse_position(&self.zoom.time_from), m.parse_position(&self.zoom.time_to)));
                 match r {
                     Some((Ok(a), Ok(b))) if a != b => {
                         let keep = self.roll.view;
@@ -568,10 +536,7 @@ impl PlumSpiritApp {
         if !held {
             return;
         }
-        let Some(t) = self
-            .doc()
-            .and_then(|d| plumspirit_engine::editor::note_view(d, self.edit_target()).ok())
-        else {
+        let Some(t) = self.doc().and_then(|d| plumspirit_engine::editor::note_view(d, self.edit_target()).ok()) else {
             return;
         };
         let v = self.roll.view;
@@ -586,21 +551,14 @@ impl PlumSpiritApp {
         }
         let ppt = v.time.pixels_per_tick * mag;
         let rh = v.pitch.row_height * mag;
-        let tick_at = |x: f32| {
-            v.time.origin_tick as f64 + f64::from(x - area.left()) / v.time.pixels_per_tick
-        };
-        let pitch_at = |y: f32| {
-            v.pitch.rows() - (f64::from(y - area.top()) / v.pitch.row_height + v.pitch.scroll_rows)
-        };
+        let tick_at = |x: f32| v.time.origin_tick as f64 + f64::from(x - area.left()) / v.time.pixels_per_tick;
+        let pitch_at = |y: f32| v.pitch.rows() - (f64::from(y - area.top()) / v.pitch.row_height + v.pitch.scroll_rows);
         let (ct, cp) = (tick_at(pos.x), pitch_at(pos.y));
         let half_t = f64::from(size.x) / 2.0 / ppt;
         let half_p = f64::from(size.y) / 2.0 / rh;
         let t0 = (ct - half_t).max(0.0) as u64;
         let t1 = (ct + half_t).max(0.0) as u64 + 1;
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            egui::Id::new("zoom-lens"),
-        ));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("zoom-lens")));
         let pal = &crate::ui::theme::ui_palette(ctx);
         let palette = crate::ui::theme::note_palette(ctx);
         let dark = ctx.theme() == egui::Theme::Dark;
@@ -620,22 +578,14 @@ impl PlumSpiritApp {
             }
             let r = egui::Rect::from_min_max(
                 egui::pos2(x_of(n.start_tick as f64), y_of(pf + 1.0)),
-                egui::pos2(
-                    x_of(n.end_tick() as f64).max(x_of(n.start_tick as f64) + 2.0),
-                    y_of(pf),
-                ),
+                egui::pos2(x_of(n.end_tick() as f64).max(x_of(n.start_tick as f64) + 2.0), y_of(pf)),
             );
             let c = crate::ui::theme::subchannel_color(&palette, n.sub.0, dark);
             mesh.add_colored_rect(r.shrink(0.5), c);
             drawn += 1;
         });
         p.add(egui::Shape::mesh(mesh));
-        painter.rect_stroke(
-            lens,
-            0.0,
-            egui::Stroke::new(1.0, pal.text_weak),
-            egui::StrokeKind::Inside,
-        );
+        painter.rect_stroke(lens, 0.0, egui::Stroke::new(1.0, pal.text_weak), egui::StrokeKind::Inside);
         painter.text(
             lens.left_bottom() + egui::vec2(6.0, -4.0),
             egui::Align2::LEFT_BOTTOM,
@@ -646,9 +596,8 @@ impl PlumSpiritApp {
     }
 }
 
-/// B1-S43 (B1-0087 – B1-0090): Fit 128 / 256 Keys, Lock Fit Range, the Y
-/// zoom floor at the keys, and typed zooms beyond the limits clamped, through
-/// whole application frames.
+/// B1-S43 (B1-0087 – B1-0090): Fit 128 / 256 Keys, Lock Fit Range, the Y zoom floor at the keys, and typed zooms beyond
+/// the limits clamped, through whole application frames.
 #[cfg(test)]
 mod fit_tests {
     use super::super::commands::Command;
@@ -671,11 +620,7 @@ mod fit_tests {
                 )
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         d
     }
 
@@ -696,11 +641,9 @@ mod fit_tests {
         (r.view.pitch.row_height * rows - r.view_height()).abs() < 1e-6
     }
 
-    /// L-F11 (contract §008): in the Piano Roll, Ctrl+Shift+wheel (a mouse
-    /// wheel or a two-finger trackpad scroll) zooms the pitch rows around the
-    /// pointer — the key under it stays — and never the time axis; Ctrl alone
-    /// zooms time and keeps the rows; a plain wheel scrolls without zooming;
-    /// fractional deltas zoom fractionally.
+    /// L-F11 (contract §008): in the Piano Roll, Ctrl+Shift+wheel (a mouse wheel or a two-finger trackpad scroll) zooms
+    /// the pitch rows around the pointer — the key under it stays — and never the time axis; Ctrl alone zooms time and
+    /// keeps the rows; a plain wheel scrolls without zooming; fractional deltas zoom fractionally.
     #[test]
     fn ctrl_shift_wheel_zooms_the_pitch_rows_around_the_pointer() {
         let mut h = Harness::new(song(960));
@@ -725,19 +668,9 @@ mod fit_tests {
             );
             h.app_frame(size, 1.0);
         };
-        let key_at = |h: &Harness| {
-            h.app
-                .roll
-                .view
-                .pitch
-                .y_to_pitch(f64::from(p.y - area.top()))
-        };
+        let key_at = |h: &Harness| h.app.roll.view.pitch.y_to_pitch(f64::from(p.y - area.top()));
         let cs = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
-        let (rh, key, ppt) = (
-            h.app.roll.view.pitch.row_height,
-            key_at(&h),
-            h.app.roll.view.time.pixels_per_tick,
-        );
+        let (rh, key, ppt) = (h.app.roll.view.pitch.row_height, key_at(&h), h.app.roll.view.time.pixels_per_tick);
         wheel(&mut h, egui::vec2(0.0, 80.0), cs);
         assert!(h.app.roll.view.pitch.row_height > rh * 1.2);
         assert_eq!(key_at(&h), key, "the key under the pointer stays");
@@ -746,10 +679,7 @@ mod fit_tests {
         let before = h.app.roll.view.pitch.row_height;
         wheel(&mut h, egui::vec2(0.0, 0.5), cs);
         let after = h.app.roll.view.pitch.row_height;
-        assert!(
-            after > before && after < before * 1.01,
-            "{before} → {after}"
-        );
+        assert!(after > before && after < before * 1.01, "{before} → {after}");
         // Ctrl alone: time, the rows stay.
         wheel(&mut h, egui::vec2(0.0, 120.0), egui::Modifiers::COMMAND);
         assert!(h.app.roll.view.time.pixels_per_tick > ppt);
@@ -761,12 +691,10 @@ mod fit_tests {
         assert_ne!(h.app.roll.view.pitch.scroll_rows, scroll);
     }
 
-    /// L-F02 (contract §010; Flopp: "particularly for vertical zoom which i
-    /// personally prefer at 128"): with Default Y View = Fit All Keys every
-    /// new view — a project created or opened, Reset View — shows all keys
-    /// exactly (128, or 256 in 256-Key Mode), stays fitted on resize (Lock
-    /// Fit Range), is kept across Track List / Piano Roll switches, and the
-    /// choice survives a restart.
+    /// L-F02 (contract §010; Flopp: "particularly for vertical zoom which i personally prefer at 128"): with Default Y
+    /// View = Fit All Keys every new view — a project created or opened, Reset View — shows all keys exactly (128, or
+    /// 256 in 256-Key Mode), stays fitted on resize (Lock Fit Range), is kept across Track List / Piano Roll switches,
+    /// and the choice survives a restart.
     #[test]
     fn a_remembered_fit_all_keys_view_opens_every_project_and_survives_switches() {
         let mut h = Harness::new(song(960));
@@ -803,10 +731,7 @@ mod fit_tests {
         h.app_frame(egui::vec2(1400.0, 700.0), 1.0);
         roll(&mut h, 1400.0, 900.0, 1.0);
         assert!(fits(&h, 256.0), "{}", h.app.roll.view.pitch.row_height);
-        assert!(
-            h.app.roll.view.pitch.row_height >= MIN_ROW_HEIGHT,
-            "no zero-pixel rows"
-        );
+        assert!(h.app.roll.view.pitch.row_height >= MIN_ROW_HEIGHT, "no zero-pixel rows");
         // A restart reads the choice back.
         let back = crate::settings::parse(&crate::settings::to_json(&h.app.settings));
         assert!(back.settings.default_fit_keys);
@@ -815,6 +740,31 @@ mod fit_tests {
         assert!(h.command(Command::ResetView));
         roll(&mut h, 1400.0, 900.0, 1.0);
         assert!(!fits(&h, 256.0));
+    }
+
+    #[test]
+    fn the_128_keys_button_above_the_keyboard_fits_every_midi_key() {
+        // V11-SNP-01: the control sits in the roll's top-left corner (the ruler
+        // row beside the keyboard), so it is always visible.
+        let mut h = Harness::new(song(960));
+        roll(&mut h, 1400.0, 900.0, 1.0);
+        assert!(!fits(&h, 128.0));
+        let area = h.app.roll.notes_rect().expect("the note area");
+        let p = egui::pos2(area.left() - 20.0, area.top() - 6.0);
+        let size = egui::vec2(1400.0, 900.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.app_frame_events(size, 1.0, vec![egui::Event::PointerMoved(p)]);
+        h.app_frame_events(size, 1.0, vec![button(true)]);
+        h.app_frame_events(size, 1.0, vec![button(false)]);
+        roll(&mut h, 1400.0, 900.0, 1.0);
+        assert!(fits(&h, 128.0), "{}", h.app.roll.view.pitch.row_height);
+        let hv = h.app.roll.view_height();
+        assert_eq!(h.app.roll.view.pitch.visible_pitches(hv - 1e-6), (0, 127));
     }
 
     #[test]
@@ -827,8 +777,7 @@ mod fit_tests {
         assert_eq!(h.app.roll.view.pitch.scroll_rows, 0.0);
         let hv = h.app.roll.view_height();
         assert_eq!(h.app.roll.view.pitch.visible_pitches(hv - 1e-6), (0, 127));
-        // The window (or the graph panels) change the roll's height: Lock
-        // Fit Range keeps the 128 keys fitted.
+        // The window (or the graph panels) change the roll's height: Lock Fit Range keeps the 128 keys fitted.
         let before = h.app.roll.view_height();
         roll(&mut h, 1400.0, 700.0, 1.0);
         assert!(h.app.roll.view_height() < before);
@@ -896,9 +845,7 @@ mod fit_tests {
         let mut h = Harness::new(song(960));
         roll(&mut h, 1400.0, 900.0, 1.0);
         assert!(!h.app.enabled(Command::FitAllKeys), "standard keys");
-        h.app.apply_op(Operation::SetKeyRange {
-            keys: KeyRange::Extended256,
-        });
+        h.app.apply_op(Operation::SetKeyRange { keys: KeyRange::Extended256 });
         roll(&mut h, 1400.0, 900.0, 1.0);
         assert!(h.command(Command::FitAllKeys));
         roll(&mut h, 1400.0, 900.0, 1.0);
@@ -940,9 +887,7 @@ mod fit_tests {
         h.app.commit_zoom_text("1e6", false);
         assert_eq!(
             h.app.track_list.row_percent(),
-            f64::from(
-                super::super::track_list::MAX_ROW_H / super::super::track_list::DEFAULT_ROW_H
-            ) * 100.0
+            f64::from(super::super::track_list::MAX_ROW_H / super::super::track_list::DEFAULT_ROW_H) * 100.0
         );
     }
 }

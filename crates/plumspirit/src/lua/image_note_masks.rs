@@ -70,15 +70,7 @@ fn parse(t: &Table) -> mlua::Result<Mapping> {
     }
     ops::keys(
         t,
-        &[
-            b"start_tick",
-            b"end_tick",
-            b"first_key",
-            b"last_key",
-            b"orientation",
-            b"sample",
-            b"threshold",
-        ],
+        &[b"start_tick", b"end_tick", b"first_key", b"last_key", b"orientation", b"sample", b"threshold"],
         "Note mask",
     )?;
     let start = crate::lua::ticks::from_lua(&option(t, "start_tick", 0)?, "Note mask start tick")?;
@@ -103,21 +95,11 @@ fn parse(t: &Table) -> mlua::Result<Mapping> {
         "all" => Policy::All,
         "average" => Policy::Average,
         _ => {
-            return Err(bad(
-                "Note mask sample must be start, center, any, all or average.",
-            ));
+            return Err(bad("Note mask sample must be start, center, any, all or average."));
         }
     };
     let threshold = integer(option(t, "threshold", 128)?, 255, "Note mask threshold")? as u8;
-    Ok(Mapping {
-        start,
-        end,
-        first,
-        last,
-        orientation,
-        policy,
-        threshold,
-    })
+    Ok(Mapping { start, end, first, last, orientation, policy, threshold })
 }
 impl Stored {
     pub(in crate::lua) fn domain(&self) -> (u64, u64) {
@@ -130,11 +112,7 @@ impl Stored {
         if key < m.first || key > m.last {
             return (0., false);
         }
-        let pitch = if m.orientation == im::Orientation::PianoRoll {
-            m.last - key
-        } else {
-            key - m.first
-        };
+        let pitch = if m.orientation == im::Orientation::PianoRoll { m.last - key } else { key - m.first };
         let keys = usize::from(m.last) - usize::from(m.first) + 1;
         let line = (2 * usize::from(pitch) + 1) * self.lines / (2 * keys);
         let span = u128::from(m.end - m.start);
@@ -142,12 +120,8 @@ impl Stored {
         let last = u128::from(m.end);
         let (left, right) = match m.policy {
             Policy::Start | Policy::Center => {
-                let tick = u128::from(start)
-                    + if matches!(m.policy, Policy::Center) {
-                        u128::from(gate) / 2
-                    } else {
-                        0
-                    };
+                let tick =
+                    u128::from(start) + if matches!(m.policy, Policy::Center) { u128::from(gate) / 2 } else { 0 };
                 if tick < first || tick >= last {
                     return (0., false);
                 }
@@ -179,11 +153,7 @@ impl Stored {
     }
 }
 fn build(
-    width: u32,
-    height: u32,
-    pixels: &[u8],
-    mapping: Mapping,
-    allocation: Reservation,
+    width: u32, height: u32, pixels: &[u8], mapping: Mapping, allocation: Reservation,
     check: impl Fn() -> mlua::Result<()>,
 ) -> mlua::Result<Stored> {
     let (time, lines) = if mapping.orientation == im::Orientation::PianoRoll {
@@ -194,11 +164,8 @@ fn build(
     let len = (time + 1) * lines;
     let mut sums = Vec::new();
     let mut counts = Vec::new();
-    sums.try_reserve_exact(len)
-        .map_err(|_| stop(Category::Memory, "Note mask sums could not be allocated."))?;
-    counts
-        .try_reserve_exact(len)
-        .map_err(|_| stop(Category::Memory, "Note mask counts could not be allocated."))?;
+    sums.try_reserve_exact(len).map_err(|_| stop(Category::Memory, "Note mask sums could not be allocated."))?;
+    counts.try_reserve_exact(len).map_err(|_| stop(Category::Memory, "Note mask counts could not be allocated."))?;
     for line in 0..lines {
         sums.push(0u32);
         counts.push(0u32);
@@ -220,93 +187,48 @@ fn build(
         }
     }
     check()?;
-    Ok(Stored {
-        width,
-        height,
-        time,
-        lines,
-        mapping,
-        sums,
-        counts,
-        _allocation: allocation,
-    })
+    Ok(Stored { width, height, time, lines, mapping, sums, counts, _allocation: allocation })
 }
 pub(super) fn create(
-    lua: &Lua,
-    job: Arc<JobLease>,
-    width: u32,
-    height: u32,
-    pixels: &[u8],
-    options: Table,
+    lua: &Lua, job: Arc<JobLease>, width: u32, height: u32, pixels: &[u8], options: Table,
 ) -> mlua::Result<Sampler> {
     check_scope(lua, &job, "mask")?;
     {
-        let mut slot = lua
-            .app_data_mut::<ImageSlot>()
-            .ok_or_else(|| bad("Image scope unavailable."))?;
+        let mut slot = lua.app_data_mut::<ImageSlot>().ok_or_else(|| bad("Image scope unavailable."))?;
         if slot.sampler_attempts >= MAX_SAMPLERS {
-            return Err(stop(
-                Category::Budget,
-                "At most16note-mask sampler attempts are allowed per job.",
-            ));
+            return Err(stop(Category::Budget, "At most16note-mask sampler attempts are allowed per job."));
         }
         slot.sampler_attempts += 1;
     }
-    let budget = lua
-        .app_data_ref::<NativeBudget>()
-        .ok_or_else(|| bad("Native mask accounting unavailable."))?
-        .clone();
+    let budget = lua.app_data_ref::<NativeBudget>().ok_or_else(|| bad("Native mask accounting unavailable."))?.clone();
     let metadata = budget.reserve(METADATA).map_err(|e| e.lua())?;
     let mapping = parse(&options)?;
     let cells = u64::from(width) * u64::from(height);
     {
         let mut slot = lua.app_data_mut::<ImageSlot>().unwrap();
         if slot.sampler_pixels.saturating_add(cells) > MAX_PIXELS {
-            return Err(stop(
-                Category::Budget,
-                "Note-mask samplers may index at most16M cells cumulatively per job.",
-            ));
+            return Err(stop(Category::Budget, "Note-mask samplers may index at most16M cells cumulatively per job."));
         }
         slot.sampler_pixels += cells;
     }
-    let lines = if mapping.orientation == im::Orientation::PianoRoll {
-        height
-    } else {
-        width
-    };
+    let lines = if mapping.orientation == im::Orientation::PianoRoll { height } else { width };
     let bytes = (cells + u64::from(lines)) as usize * 8;
     let allocation = budget.reserve(bytes).map_err(|e| e.lua())?;
-    let stored = build(width, height, pixels, mapping, allocation, || {
-        notes::check_budget(lua)
-    })?;
+    let stored = build(width, height, pixels, mapping, allocation, || notes::check_budget(lua))?;
     let data = Rc::new(RefCell::new(Some(stored)));
-    lua.app_data_mut::<ImageSlot>()
-        .unwrap()
-        .samplers
-        .push(Rc::downgrade(&data));
-    Ok(Sampler {
-        job,
-        data,
-        _metadata: metadata,
-    })
+    lua.app_data_mut::<ImageSlot>().unwrap().samplers.push(Rc::downgrade(&data));
+    Ok(Sampler { job, data, _metadata: metadata })
 }
 impl Sampler {
     fn with<T>(&self, lua: &Lua, f: impl FnOnce(&Stored) -> mlua::Result<T>) -> mlua::Result<T> {
         check_scope(lua, &self.job, "note mask sampler")?;
-        let data = self
-            .data
-            .try_borrow()
-            .map_err(|_| bad("Note mask sampler is busy."))?;
-        f(data
-            .as_ref()
-            .ok_or_else(|| stop(Category::Expired, "This note mask sampler is closed."))?)
+        let data = self.data.try_borrow().map_err(|_| bad("Note mask sampler is busy."))?;
+        f(data.as_ref().ok_or_else(|| stop(Category::Expired, "This note mask sampler is closed."))?)
     }
 }
 
 pub(in crate::lua) fn with_native<T>(
-    lua: &Lua,
-    value: &AnyUserData,
-    f: impl FnOnce(&Stored) -> mlua::Result<T>,
+    lua: &Lua, value: &AnyUserData, f: impl FnOnce(&Stored) -> mlua::Result<T>,
 ) -> mlua::Result<T> {
     value.borrow::<Sampler>()?.with(lua, f)
 }
@@ -317,18 +239,14 @@ fn dense(t: &Table, max: usize, expected: Option<usize>) -> mlua::Result<usize> 
     }
     let len = t.raw_len();
     if len > max || expected.is_some_and(|n| n != len) {
-        return Err(bad(
-            "Note mask columns must have equal lengths of at most4096.",
-        ));
+        return Err(bad("Note mask columns must have equal lengths of at most4096."));
     }
     let mut count = 0;
     for pair in t.clone().pairs::<Value, Value>() {
         let (k, _) = pair?;
         count += 1;
         if count > len || !matches!(k,Value::Integer(i)if i>=1 && i as u64<=len as u64) {
-            return Err(bad(
-                "Note mask columns must be dense arrays with no extra fields.",
-            ));
+            return Err(bad("Note mask columns must be dense arrays with no extra fields."));
         }
     }
     if count != len {
@@ -339,15 +257,12 @@ fn dense(t: &Table, max: usize, expected: Option<usize>) -> mlua::Result<usize> 
 impl UserData for Sampler {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("count_notes", queries::count);
-        m.add_method(
-            "sample",
-            |lua, this, (start, gate, key): (Value, Value, Value)| {
-                let start = crate::lua::ticks::from_lua(&start, "Note mask sample start")?;
-                let gate = crate::lua::ticks::from_lua(&gate, "Note mask sample gate")?;
-                let key = integer(key, 255, "Note mask sample key")? as u8;
-                this.with(lua, |s| Ok(s.sample(start, gate, key)))
-            },
-        );
+        m.add_method("sample", |lua, this, (start, gate, key): (Value, Value, Value)| {
+            let start = crate::lua::ticks::from_lua(&start, "Note mask sample start")?;
+            let gate = crate::lua::ticks::from_lua(&gate, "Note mask sample gate")?;
+            let key = integer(key, 255, "Note mask sample key")? as u8;
+            this.with(lua, |s| Ok(s.sample(start, gate, key)))
+        });
         m.add_method("sample_batch", |lua, this, table: Table| {
             if table.metatable().is_some() {
                 return Err(bad("Note mask batch must be a plain table."));
@@ -367,14 +282,8 @@ impl UserData for Sampler {
                     if i.is_multiple_of(256) {
                         notes::check_budget(lua)?;
                     }
-                    let tick = crate::lua::ticks::from_lua(
-                        &start.raw_get::<Value>(i)?,
-                        "Note mask sample start",
-                    )?;
-                    let duration = crate::lua::ticks::from_lua(
-                        &gate.raw_get::<Value>(i)?,
-                        "Note mask sample gate",
-                    )?;
+                    let tick = crate::lua::ticks::from_lua(&start.raw_get::<Value>(i)?, "Note mask sample start")?;
+                    let duration = crate::lua::ticks::from_lua(&gate.raw_get::<Value>(i)?, "Note mask sample gate")?;
                     let pitch = integer(key.raw_get(i)?, 255, "Note mask sample key")? as u8;
                     let (value, yes) = s.sample(tick, duration, pitch);
                     coverage.raw_set(i, value)?;
@@ -402,24 +311,13 @@ impl UserData for Sampler {
                 t.set("threshold", p.threshold)?;
                 t.set(
                     "orientation",
-                    if p.orientation == im::Orientation::PianoRoll {
-                        "piano_roll"
-                    } else {
-                        "upstream"
-                    },
+                    if p.orientation == im::Orientation::PianoRoll { "piano_roll" } else { "upstream" },
                 )?;
                 t.set("index_bytes", (s.sums.capacity() + s.counts.capacity()) * 4)?;
                 Ok(t)
             })
         });
-        m.add_method("close", |_, this, ()| {
-            Ok(this
-                .data
-                .try_borrow_mut()
-                .ok()
-                .and_then(|mut d| d.take())
-                .is_some())
-        });
+        m.add_method("close", |_, this, ()| Ok(this.data.try_borrow_mut().ok().and_then(|mut d| d.take()).is_some()));
     }
 }
 #[cfg(test)]

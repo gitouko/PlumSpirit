@@ -1,6 +1,5 @@
-//! The tool kernels, grouped by family. Every tool is a [`ToolDef`]: a spec
-//! function (declarative parameters, advanced-function names) and a build
-//! function that turns parameter values into a [`Kernel`].
+//! The tool kernels, grouped by family. Every tool is a [`ToolDef`]: a spec function (declarative parameters,
+//! advanced-function names) and a build function that turns parameter values into a [`Kernel`].
 //!
 //! Two kernel shapes cover every tool:
 //! * [`Pointwise`] — a per-note rule (0..k outputs per note) with a bounded time
@@ -8,7 +7,9 @@
 //! * [`Contextual`] — a rule over the whole source (chords, neighbours,
 //!   statistics, generators); previews from a worker run.
 
+pub mod adv_move;
 pub mod brush;
+pub mod capture_slices;
 pub mod claw;
 pub mod displacement_map;
 pub mod duplicate;
@@ -17,12 +18,15 @@ pub mod editors;
 pub mod fl;
 pub mod flip;
 pub mod flow;
+pub mod gate_shaper;
 pub mod geometry;
 pub mod gravity;
 pub mod group;
 pub mod harmony;
 pub mod kaleido;
+pub mod liquify;
 pub mod mask;
+pub mod math_exp;
 pub mod note_outline;
 pub mod notes;
 pub mod orbit;
@@ -31,15 +35,20 @@ pub mod particle;
 pub mod paste_repeat;
 pub mod plugins;
 pub mod pulse;
+pub mod recolor;
 pub mod riff;
 pub mod ripple;
+pub mod scramble;
+pub mod slice_v12;
 pub mod slide;
 pub mod snap;
 pub mod space3d;
 pub mod stretch;
+pub mod time_manipulator;
 pub mod tiny_planet;
 pub mod trails;
 pub mod tumours;
+pub mod tumours_v2;
 pub mod vortex;
 pub mod warp_transform;
 pub mod xfield;
@@ -49,8 +58,7 @@ pub mod xgrid;
 use super::registry::ToolDef;
 use super::{Growth, Kernel, Output, PointKernel, Source, SourceStats, TNote, TransformError};
 
-/// Kernels behind one-click commands (`registry::command_tool`): never
-/// listed as tools.
+/// Kernels behind one-click commands (`registry::command_tool`): never listed as tools.
 pub static COMMANDS: &[ToolDef] = &[notes::MUTE_NOTES, edit::SLICE_NOTES, edit::DUPLICATE_OCTAVE];
 
 /// Every registered tool, in menu order.
@@ -81,6 +89,10 @@ pub static ALL: &[ToolDef] = &[
     editors::LEGATO,
     notes::NOTE_PROPS,
     notes::JOIN,
+    gate_shaper::GATE_SHAPER,
+    // v1.4 (parity S25): Spiderweb's Liquify on the notes' colors.
+    liquify::LIQUIFY,
+    recolor::RECOLOR,
     notes::REPEAT,
     group::GROUP,
     slide::SLIDE,
@@ -117,9 +129,21 @@ pub static ALL: &[ToolDef] = &[
     space3d::TOOL3D,
     // V09-S50: Tumours (contract §149, §150, §255).
     tumours::TUMOURS,
+    // v1.2 (contract §019): Scramble.
+    scramble::SCRAMBLE,
+    // v1.2 (contract §016): Math Functions — Experimental Manipulator.
+    math_exp::MATH_EXPERIMENTAL,
+    // v1.4 (contract §030 – §031): Time Manipulator.
+    time_manipulator::TIME_MANIPULATOR,
+    // v1.2 (contract §021): Advanced Move.
+    adv_move::ADVANCED_MOVE,
+    // v1.2 (contract §025): Capture Slices.
+    capture_slices::CAPTURE_SLICES,
     plugins::HZ_CHOP,
     plugins::SAFOR,
     paste_repeat::PASTE_REPEAT_NOTES,
+    // v1.2 (contract §020): Tumours V2 — Line / Curve Growth.
+    tumours_v2::TUMOURS_V2,
     // V09-S51: the Note Generators (Simple, then Advanced).
     super::generator::lines::LINES,
     super::generator::rect::RECT,
@@ -131,15 +155,22 @@ pub static ALL: &[ToolDef] = &[
     super::generator::lsystem::LSYSTEM,
     super::generator::spirograph::SPIROGRAPH,
     super::generator::growth::GROWTH,
+    // v1.2 (contract §015): Math Functions — Generator.
+    super::generator::math::MATH,
+    // v1.2 (contract §021): Text MIDI Art.
+    super::generator::text::TEXT,
+    // v1.2 (contract §022): Funnel Generator.
+    super::generator::funnel::FUNNEL,
+    // v1.2 (contract §026): 3D Box / Shape.
+    super::generator::box3d::BOX3D,
+    // v1.4 (parity S35 / S36): Hz Bass Generator.
+    super::generator::hz_bass::HZ_BASS,
 ];
 
-/// v1.0-beta2 B2-F16: whether tool `id`'s source preparation can read or
-/// write tracks outside its scope (a mask, map, reference or destination
-/// track, the visible tracks) — its result then depends on what those
-/// tracks show, so a preview of it is keyed by
-/// [`PlumDocument::analysis_revision`](crate::model::PlumDocument::analysis_revision)
-/// (every placement and content) besides the scope's notes. Every arm of
-/// [`prepare`] that reads another track is listed.
+/// v1.0-beta2 B2-F16: whether tool `id`'s source preparation can read or write tracks outside its scope (a mask, map,
+/// reference or destination track, the visible tracks) — its result then depends on what those tracks show, so a
+/// preview of it is keyed by [`PlumDocument::analysis_revision`](crate::model::PlumDocument::analysis_revision) (every
+/// placement and content) besides the scope's notes. Every arm of [`prepare`] that reads another track is listed.
 pub fn reads_other_tracks(id: &str) -> bool {
     matches!(
         id,
@@ -159,19 +190,20 @@ pub fn reads_other_tracks(id: &str) -> bool {
             | "wave"
             | "subpaint"
             | "duplicate"
+            // v1.2: reference tracks (Slice n12, Advanced Move n11 / n20,
+            // Math Experimental n18, Capture Slices).
+            | "slice"
+            | "advanced_move"
+            | "math_experimental"
+            | "capture_slices"
     )
 }
 
 /// Tool-specific source preparation (auxiliary tracks, destinations), run by
 /// [`super::run::collect_with`] after the selection is collected.
 pub fn prepare(
-    id: &str,
-    doc: &crate::model::PlumDocument,
-    scopes: &[super::TrackScope],
-    p: &super::Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&super::Ctx>,
+    id: &str, doc: &crate::model::PlumDocument, scopes: &[super::TrackScope], p: &super::Params, src: &mut Source,
+    limit: usize, ctx: Option<&super::Ctx>,
 ) -> Result<(), TransformError> {
     match id {
         "draw" => brush::draw_prepare(doc, p, src, limit, ctx),
@@ -179,6 +211,10 @@ pub fn prepare(
         "snap_scale" => snap::snap_prepare(doc, p, src, limit, ctx),
         "clip_mask" => mask::prepare(doc, scopes, p, src, limit, ctx),
         "displacement_map" => displacement_map::prepare(doc, scopes, p, src, limit, ctx),
+        "slice" => slice_v12::prepare(doc, scopes, p, src, limit, ctx),
+        "advanced_move" => adv_move::prepare(doc, scopes, p, src, limit, ctx),
+        "math_experimental" => math_exp::prepare(doc, scopes, p, src, limit, ctx),
+        "capture_slices" => capture_slices::prepare(doc, scopes, p, src, limit, ctx),
         "tumours" => tumours::prepare(doc, scopes, p, src, limit, ctx),
         "pulse_field" => pulse::prepare(doc, p, src, limit),
         "particle_burst" => particle::prepare(doc, p, src, limit),
@@ -219,6 +255,10 @@ impl<F: Fn(&TNote, &mut Output) + Send + Sync> Kernel for Pointwise<F> {
     fn as_point(&self) -> Option<&dyn PointKernel> {
         Some(self)
     }
+
+    fn per_note(&self) -> Option<&dyn PointKernel> {
+        Some(self)
+    }
 }
 
 impl<F: Fn(&TNote, &mut Output) + Send + Sync> PointKernel for Pointwise<F> {
@@ -227,10 +267,7 @@ impl<F: Fn(&TNote, &mut Output) + Send + Sync> PointKernel for Pointwise<F> {
     }
 
     fn source_window(&self, t0: u64, t1: u64) -> (u64, u64) {
-        (
-            t0.saturating_sub(self.behind),
-            t1.saturating_add(self.ahead),
-        )
+        (t0.saturating_sub(self.behind), t1.saturating_add(self.ahead))
     }
 }
 
@@ -242,9 +279,7 @@ pub struct Contextual<F: Fn(&Source, &mut Output) -> Result<(), TransformError> 
     pub estimate: Option<u64>,
 }
 
-impl<F: Fn(&Source, &mut Output) -> Result<(), TransformError> + Send + Sync> Kernel
-    for Contextual<F>
-{
+impl<F: Fn(&Source, &mut Output) -> Result<(), TransformError> + Send + Sync> Kernel for Contextual<F> {
     fn growth(&self) -> Growth {
         self.growth
     }
@@ -270,16 +305,11 @@ pub fn boxed<K: Kernel + 'static>(k: K) -> Result<Box<dyn Kernel>, TransformErro
 #[inline]
 pub fn pos(n: &TNote, s: &SourceStats) -> f64 {
     let span = s.max_start.saturating_sub(s.min_start);
-    if span == 0 {
-        0.0
-    } else {
-        (n.start.saturating_sub(s.min_start)) as f64 / span as f64
-    }
+    if span == 0 { 0.0 } else { (n.start.saturating_sub(s.min_start)) as f64 / span as f64 }
 }
 
-/// Smooth deterministic 1-D noise in [-1, 1] with correlation length `period`
-/// (value noise, cosine interpolation) — "random walk" values that depend only
-/// on the position, so lazy previews agree with Apply.
+/// Smooth deterministic 1-D noise in [-1, 1] with correlation length `period` (value noise, cosine interpolation) —
+/// "random walk" values that depend only on the position, so lazy previews agree with Apply.
 pub fn smooth_noise(seed: u64, salt: u64, x: u64, period: u64) -> f64 {
     use super::rng::Rng;
     let period = period.max(1);
@@ -293,22 +323,11 @@ pub fn smooth_noise(seed: u64, salt: u64, x: u64, period: u64) -> f64 {
 
 /// Musical note values offered for steps and units.
 pub const NOTE_VALUES: &[&str] = &[
-    "1 bar",
-    "1/2",
-    "1/4",
-    "1/8",
-    "1/16",
-    "1/32",
-    "1/64",
-    "1/4 triplet",
-    "1/8 triplet",
-    "1/16 triplet",
-    "Snap",
+    "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/4 triplet", "1/8 triplet", "1/16 triplet", "Snap",
     "Custom ticks",
 ];
 
-/// The note values without "Custom ticks" (grids of the v0.9 functions:
-/// metric positions, swing units, accent grids).
+/// The note values without "Custom ticks" (grids of the v0.9 functions: metric positions, swing units, accent grids).
 pub fn art_grid_values() -> &'static [&'static str] {
     &NOTE_VALUES[..NOTE_VALUES.len() - 1]
 }
@@ -343,15 +362,7 @@ pub fn note_value(choice: usize, custom: u64, ctx: &super::Ctx) -> u64 {
 }
 
 /// Time multiplication (FL: right = slower ×1–×4, left = faster ×2–×8).
-pub const TIME_MULS: &[&str] = &[
-    "×8 faster",
-    "×4 faster",
-    "×2 faster",
-    "×1",
-    "×2 slower",
-    "×3 slower",
-    "×4 slower",
-];
+pub const TIME_MULS: &[&str] = &["×8 faster", "×4 faster", "×2 faster", "×1", "×2 slower", "×3 slower", "×4 slower"];
 
 /// (numerator, denominator) of a time multiplication choice.
 pub fn time_mul(choice: usize) -> (u64, u64) {
@@ -368,11 +379,7 @@ pub fn time_mul(choice: usize) -> (u64, u64) {
 
 /// For every note, the next strictly later start among the notes (and
 /// `extra` context notes) with the same key. O(n log n).
-pub fn next_onsets<K: Ord + Copy>(
-    notes: &[TNote],
-    extra: &[TNote],
-    key: impl Fn(&TNote) -> K,
-) -> Vec<Option<u64>> {
+pub fn next_onsets<K: Ord + Copy>(notes: &[TNote], extra: &[TNote], key: impl Fn(&TNote) -> K) -> Vec<Option<u64>> {
     let mut all: Vec<(K, u64, Option<usize>)> = notes
         .iter()
         .enumerate()
@@ -403,11 +410,7 @@ pub fn next_onsets<K: Ord + Copy>(
 /// Exponential time warp of [0,1] (Claw's curve): a = 0 is identity.
 #[inline]
 pub fn warp(u: f64, a: f64) -> f64 {
-    if a.abs() < 1e-9 {
-        u
-    } else {
-        ((a * u).exp() - 1.0) / (a.exp() - 1.0)
-    }
+    if a.abs() < 1e-9 { u } else { ((a * u).exp() - 1.0) / (a.exp() - 1.0) }
 }
 
 #[cfg(test)]
@@ -415,13 +418,7 @@ mod helper_tests {
     use super::*;
 
     fn n(start: u64, pitch: u8) -> TNote {
-        TNote {
-            start,
-            dur: 1,
-            pitch,
-            vel: 1,
-            ..TNote::default()
-        }
+        TNote { start, dur: 1, pitch, vel: 1, ..TNote::default() }
     }
 
     #[test]

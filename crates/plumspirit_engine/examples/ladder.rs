@@ -5,22 +5,17 @@
 //!     [--sizes 1000000,10000000,100000000,250000000] [--shapes dense,tracks,…] [--out DIR]
 //! ```
 //!
-//! Deterministic fixtures built note by note into the store (no second copy of
-//! the notes, so the largest sizes fit as far as memory allows), then the engine
-//! operations a session goes through, each timed (wall and CPU, Linux
-//! `/proc/self/stat`) with the RSS after it: analysis index + Progressor
-//! queries, playback index + seeks, viewport queries + a density raster,
-//! export (write + validate), import, `.lup` save (write + verify) and load,
-//! a 10 % move through the undo history and its undo, and the teardown.
-//! Queries report p50 / p95 / p99. Before each memory-heavy step the probe
-//! compares what it needs with `MemAvailable` and prints `NOT RUN (out of
-//! resources …)` instead of running it — an honest gap, never a guess.
+//! Deterministic fixtures built note by note into the store (no second copy of the notes, so the largest sizes fit as
+//! far as memory allows), then the engine operations a session goes through, each timed (wall and CPU, Linux
+//! `/proc/self/stat`) with the RSS after it: analysis index + Progressor queries, playback index + seeks, viewport
+//! queries + a density raster, export (write + validate), import, `.lup` save (write + verify) and load, a 10 % move
+//! through the undo history and its undo, and the teardown. Queries report p50 / p95 / p99. Before each memory-heavy
+//! step the probe compares what it needs with `MemAvailable` and prints `NOT RUN (out of resources …)` instead of
+//! running it — an honest gap, never a guess.
 //!
-//! Shapes: `dense` (16 tracks, chords every sixteenth, 960 PPQN), `tracks`
-//! (1,024 tracks), `ppqn` (30,720 PPQN), `cc` (a controller every 4 notes),
-//! `keys256` (a 256-key project), `vel1` (velocity 1), `dup` (same-key
-//! duplicates), `ch16` (16 channels → 16 inferred subchannels per track),
-//! `clips` (1,000 linked clip placements).
+//! Shapes: `dense` (16 tracks, chords every sixteenth, 960 PPQN), `tracks` (1,024 tracks), `ppqn` (30,720 PPQN), `cc`
+//! (a controller every 4 notes), `keys256` (a 256-key project), `vel1` (velocity 1), `dup` (same-key duplicates),
+//! `ch16` (16 channels → 16 inferred subchannels per track), `clips` (1,000 linked clip placements).
 
 use plumspirit_engine::analysis::{AnalysisIndex, DEFAULT_WINDOW_NS, Scope, Timing};
 use plumspirit_engine::editor::{self, EditControl};
@@ -47,11 +42,7 @@ fn status_kb(key: &str) -> Option<u64> {
 fn available_bytes() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/meminfo").ok()?;
     let l = s.lines().find(|l| l.starts_with("MemAvailable:"))?;
-    l.split_whitespace()
-        .nth(1)?
-        .parse::<u64>()
-        .ok()
-        .map(|kb| kb * 1024)
+    l.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
 fn cpu_s() -> Option<f64> {
@@ -84,13 +75,7 @@ fn step<T>(name: &str, f: impl FnOnce() -> T) -> T {
 fn pct(name: &str, mut v: Vec<Duration>) {
     v.sort();
     let at = |q: f64| v[((v.len() as f64 - 1.0) * q).round() as usize].as_secs_f64() * 1e3;
-    println!(
-        "  {name:<46} p50 {:.3} ms · p95 {:.3} ms · p99 {:.3} ms ({} runs)",
-        at(0.5),
-        at(0.95),
-        at(0.99),
-        v.len()
-    );
+    println!("  {name:<46} p50 {:.3} ms · p95 {:.3} ms · p99 {:.3} ms ({} runs)", at(0.5), at(0.95), at(0.99), v.len());
 }
 
 /// Skips a step whose memory need exceeds what is available.
@@ -166,16 +151,8 @@ fn build(shape: &str, n: usize) -> PlumDocument {
                 } else {
                     (24 + rng.next() % 80) as u8
                 };
-                let velocity = if shape == "vel1" {
-                    1
-                } else {
-                    1 + (rng.next() % 127) as u8
-                };
-                let channel = if shape == "ch16" {
-                    (i % 16) as u8
-                } else {
-                    (ti % 16) as u8
-                };
+                let velocity = if shape == "vel1" { 1 } else { 1 + (rng.next() % 127) as u8 };
+                let channel = if shape == "ch16" { (i % 16) as u8 } else { (ti % 16) as u8 };
                 let attrs = if pitch > 127 {
                     NoteAttrs::new_wide(pitch, velocity, channel, 0, NoteOffKind::NoteOff)
                 } else {
@@ -191,10 +168,7 @@ fn build(shape: &str, n: usize) -> PlumDocument {
                 });
             }
             let track = doc.track_mut(ti + 1).expect("track");
-            track
-                .notes
-                .append_sorted(&batch, count - done)
-                .expect("append");
+            track.notes.append_sorted(&batch, count - done).expect("append");
             if shape == "cc" {
                 for (k, r) in batch.iter().enumerate() {
                     if k.is_multiple_of(4) && r.start_tick >= cc_tick {
@@ -202,10 +176,7 @@ fn build(shape: &str, n: usize) -> PlumDocument {
                         let ev = RawEvent {
                             tick: r.start_tick,
                             anchor: 0,
-                            kind: RawKind::Channel {
-                                status: 0xB0 | (ti % 16) as u8,
-                                data: [1, (k % 128) as u8],
-                            },
+                            kind: RawKind::Channel { status: 0xB0 | (ti % 16) as u8, data: [1, (k % 128) as u8] },
                         };
                         track.events.push(ev).expect("cc");
                     }
@@ -214,34 +185,21 @@ fn build(shape: &str, n: usize) -> PlumDocument {
             done += take;
         }
         if shape == "ch16" {
-            doc.track_mut(ti + 1)
-                .expect("track")
-                .infer_subchannels_from_channels();
+            doc.track_mut(ti + 1).expect("track").infer_subchannels_from_channels();
         }
     }
     if shape == "clips" {
-        // 1,000 linked one-bar copies of track 1's clip on every track, one
-        // undo step (the Track List's Duplicate): the clip is first cut to its
-        // first bar, so each copy plays one bar, not the whole track again.
+        // 1,000 linked one-bar copies of track 1's clip on every track, one undo step (the Track List's Duplicate): the
+        // clip is first cut to its first bar, so each copy plays one bar, not the whole track again.
         let first = doc.track(1).expect("track").id();
         let end = doc.track(1).expect("track").content_end_tick();
         let bar = ppq * 4;
         let mut h = History::new(HistoryLimits::for_system_memory(available_bytes()));
-        let cut =
-            plumspirit_engine::editor::clips::slice_clips(&doc, &[ClipId::Primary(first)], bar)
-                .expect("slice");
+        let cut = plumspirit_engine::editor::clips::slice_clips(&doc, &[ClipId::Primary(first)], bar).expect("slice");
         h.apply(&mut doc, cut).expect("apply slice");
-        let copies: Vec<(ClipId, usize, u64)> = (0..1000u64)
-            .map(|k| {
-                (
-                    ClipId::Primary(first),
-                    1 + (k as usize) % tracks,
-                    end + bar + k * bar,
-                )
-            })
-            .collect();
-        let op =
-            plumspirit_engine::editor::clips::duplicate_clips(&doc, &copies, true).expect("clips");
+        let copies: Vec<(ClipId, usize, u64)> =
+            (0..1000u64).map(|k| (ClipId::Primary(first), 1 + (k as usize) % tracks, end + bar + k * bar)).collect();
+        let op = plumspirit_engine::editor::clips::duplicate_clips(&doc, &copies, true).expect("clips");
         h.apply(&mut doc, op).expect("apply clips");
     }
     doc
@@ -278,9 +236,7 @@ fn run(shape: &str, n: usize, dir: &std::path::Path) {
     }
 
     if fits("playback index", n as u64 * 4) {
-        let idx = step("playback index build", || {
-            Arc::new(PlaybackIndex::build(&doc, 48_000))
-        });
+        let idx = step("playback index build", || Arc::new(PlaybackIndex::build(&doc, 48_000)));
         let mut sched = Scheduler::new(Arc::clone(&idx), SchedulerLimits::default());
         let mut sink = NullSink;
         let mut v = Vec::new();
@@ -325,23 +281,14 @@ fn run(shape: &str, n: usize, dir: &std::path::Path) {
     let mid = dir.join(format!("ladder-{shape}-{n}.mid"));
     let exported = if fits("export", 256 << 20) {
         step("export (plan + write + validate)", || {
-            midi::export_to_path(
-                &doc,
-                &midi::plan_export(&doc),
-                &mid,
-                ExportControl::default(),
-            )
-            .map(|r| (r.write_duration, r.validate_duration))
+            midi::export_to_path(&doc, &midi::plan_export(&doc), &mid, ExportControl::default())
+                .map(|r| (r.write_duration, r.validate_duration))
         })
     } else {
         Err(midi::ExportError::Cancelled)
     };
     match &exported {
-        Ok((w, v)) => println!(
-            "    write {:.0} ms + validate {:.0} ms",
-            w.as_secs_f64() * 1e3,
-            v.as_secs_f64() * 1e3
-        ),
+        Ok((w, v)) => println!("    write {:.0} ms + validate {:.0} ms", w.as_secs_f64() * 1e3, v.as_secs_f64() * 1e3),
         Err(e) if *e != midi::ExportError::Cancelled => {
             println!("    export refused: {}", e.user_message())
         }
@@ -350,9 +297,7 @@ fn run(shape: &str, n: usize, dir: &std::path::Path) {
 
     let lup = dir.join(format!("ladder-{shape}-{n}.lup"));
     if fits("save .lup", 256 << 20) {
-        match step(".lup save (write + verify + rename)", || {
-            native::save_project(&doc, &lup, LupControl::default())
-        }) {
+        match step(".lup save (write + verify + rename)", || native::save_project(&doc, &lup, LupControl::default())) {
             Ok(r) => println!(
                 "    write {:.0} ms + verify {:.0} ms, {:.0} MB",
                 r.write_duration.as_secs_f64() * 1e3,
@@ -370,41 +315,27 @@ fn run(shape: &str, n: usize, dir: &std::path::Path) {
         tr.notes.select_in_region(0, end / 10, 0, 255);
         let mut h = History::new(HistoryLimits::for_system_memory(available_bytes()));
         step("move 10 % of track 1 (+1 beat, through undo)", || {
-            let e =
-                editor::prepare_move(&doc, 1usize, 960, 0, EditControl::default()).expect("move");
-            h.apply(
-                &mut doc,
-                Operation::Prepared {
-                    edit: e,
-                    label: "Move",
-                },
-            )
-            .expect("apply")
+            let e = editor::prepare_move(&doc, 1usize, 960, 0, EditControl::default()).expect("move");
+            h.apply(&mut doc, Operation::Prepared { edit: e, label: "Move" }).expect("apply")
         });
         step("undo the move", || h.undo(&mut doc).expect("undo"));
     }
 
     // Reopening: the imported / loaded copies live next to the original.
     if exported.is_ok() && fits("import (a second copy)", store) {
-        let (d, _) = step("import the exported file", || {
-            midi::import_file(&mid, ImportControl::default()).expect("import")
-        });
+        let (d, _) =
+            step("import the exported file", || midi::import_file(&mid, ImportControl::default()).expect("import"));
         step("teardown of the imported copy", || drop(d));
     }
     if lup.exists() && fits("load .lup (a second copy)", store) {
-        let (d, _) = step(".lup load", || {
-            native::load_project(&lup, LupControl::default()).expect("load")
-        });
+        let (d, _) = step(".lup load", || native::load_project(&lup, LupControl::default()).expect("load"));
         assert_eq!(d.note_count(), doc.note_count());
         step("teardown of the loaded copy", || drop(d));
     }
     let _ = std::fs::remove_file(&mid);
     let _ = std::fs::remove_file(&lup);
     step("teardown (drop the project)", || drop(doc));
-    println!(
-        "  peak RSS {:.0} MB",
-        status_kb("VmHWM:").unwrap_or(0) as f64 / 1024.0
-    );
+    println!("  peak RSS {:.0} MB", status_kb("VmHWM:").unwrap_or(0) as f64 / 1024.0);
 }
 
 fn main() {
@@ -414,22 +345,8 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--sizes" => {
-                sizes = args
-                    .next()
-                    .expect("sizes")
-                    .split(',')
-                    .map(|s| s.parse().expect("size"))
-                    .collect()
-            }
-            "--shapes" => {
-                shapes = args
-                    .next()
-                    .expect("shapes")
-                    .split(',')
-                    .map(String::from)
-                    .collect()
-            }
+            "--sizes" => sizes = args.next().expect("sizes").split(',').map(|s| s.parse().expect("size")).collect(),
+            "--shapes" => shapes = args.next().expect("shapes").split(',').map(String::from).collect(),
             "--out" => dir = PathBuf::from(args.next().expect("dir")),
             _ => {}
         }

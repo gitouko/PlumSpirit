@@ -1,10 +1,8 @@
-//! View → Note Color Preferences… (v0.9 contract §064–§068, §214): how
-//! subchannel note colours are chosen — **Random by Seed** (a stored seed;
-//! the same seed gives the same palette after a restart) or **Manual** (up to
-//! 16 chosen colours, deterministic automatic colours after them). The
-//! preferences are application settings (every project, every restart); the
-//! resolved palette lives in the egui context (`theme::note_palette`) and
-//! colours every note: Piano Roll, dense tiles, Onion, keyboard, swatches.
+//! View → Note Color Preferences… (v0.9 contract §064–§068, §214): how subchannel note colours are chosen — **Random by
+//! Seed** (a stored seed; the same seed gives the same palette after a restart) or **Manual** (up to 16 chosen colours,
+//! deterministic automatic colours after them). The preferences are application settings (every project, every
+//! restart); the resolved palette lives in the egui context (`theme::note_palette`) and colours every note: Piano Roll,
+//! dense tiles, Onion, keyboard, swatches.
 
 use super::PlumSpiritApp;
 use crate::ui::theme::{self, MANUAL_NOTE_COLORS, NoteColorMode, NoteColorPrefs, NotePalette};
@@ -27,22 +25,14 @@ pub struct Edit {
     pub prefs: Option<NoteColorPrefs>,
 }
 
-/// A fresh seed for "New Seed" (stored once chosen, so the palette it gives
-/// stays the same afterwards).
+/// A fresh seed for "New Seed" (stored once chosen, so the palette it gives stays the same afterwards).
 fn new_seed(previous: u64) -> u64 {
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     let s = (t ^ previous.rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 16;
-    if s == 0 || s == previous {
-        previous.wrapping_add(1).max(1)
-    } else {
-        s
-    }
+    if s == 0 || s == previous { previous.wrapping_add(1).max(1) } else { s }
 }
 
-/// Swaps Manual colours `a` and `b` (reorder), filling the list with the
-/// defaults first so positions are stable.
+/// Swaps Manual colours `a` and `b` (reorder), filling the list with the defaults first so positions are stable.
 pub fn swap_manual(prefs: &mut NoteColorPrefs, a: usize, b: usize) {
     let mut m = prefs.manual_colors();
     if a < m.len() && b < m.len() {
@@ -51,8 +41,7 @@ pub fn swap_manual(prefs: &mut NoteColorPrefs, a: usize, b: usize) {
     prefs.manual = m;
 }
 
-/// Sets Manual colour `k` (0-based), filling the list with the defaults
-/// first.
+/// Sets Manual colour `k` (0-based), filling the list with the defaults first.
 pub fn set_manual(prefs: &mut NoteColorPrefs, k: usize, rgb: [u8; 3]) {
     let mut m = prefs.manual_colors();
     if let Some(c) = m.get_mut(k) {
@@ -69,12 +58,13 @@ pub fn reset_manual(prefs: &mut NoteColorPrefs, k: usize) {
     }
 }
 
-/// Draws the window's content; returns the new preferences when anything
-/// changed (the caller applies and saves them).
+/// Draws the window's content; returns the new preferences when anything changed (the caller applies and saves them).
 pub fn ui(ui: &mut egui::Ui, prefs: &NoteColorPrefs, dark: bool) -> Edit {
     let mut p = prefs.clone();
     let mut changed = false;
-    ui.label("How subchannels get their note colors. These preferences are kept for every project and survive a restart.");
+    ui.label(
+        "How subchannels get their note colors. These preferences are kept for every project and survive a restart.",
+    );
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         for m in NoteColorMode::ALL {
@@ -91,9 +81,7 @@ pub fn ui(ui: &mut egui::Ui, prefs: &NoteColorPrefs, dark: bool) -> Edit {
     ui.add_space(6.0);
     match p.mode {
         NoteColorMode::Rainbow16 => {
-            ui.label(
-                "Subchannels 1–16 use the rainbow in order; 17 repeats 1, 18 repeats 2, and so on.",
-            );
+            ui.label("Subchannels 1–16 use the rainbow in order; 17 repeats 1, 18 repeats 2, and so on.");
         }
         NoteColorMode::RandomBySeed => {
             ui.horizontal(|ui| {
@@ -102,11 +90,7 @@ pub fn ui(ui: &mut egui::Ui, prefs: &NoteColorPrefs, dark: bool) -> Edit {
                     .add(crate::ui::stepper::Stepper::new(&mut p.seed).speed(1.0))
                     .on_hover_text("Any whole number. 0 is PlumSpirit's own palette.")
                     .changed();
-                if ui
-                    .button("New Seed")
-                    .on_hover_text("Chooses another seed and keeps it.")
-                    .clicked()
-                {
+                if ui.button("New Seed").on_hover_text("Chooses another seed and keeps it.").clicked() {
                     p.seed = new_seed(p.seed);
                     changed = true;
                 }
@@ -122,55 +106,45 @@ pub fn ui(ui: &mut egui::Ui, prefs: &NoteColorPrefs, dark: bool) -> Edit {
         }
         NoteColorMode::Manual => {
             let colors = p.manual_colors();
-            egui::Grid::new("manual-note-colors")
-                .num_columns(4)
-                .spacing([10.0, 4.0])
-                .show(ui, |ui| {
-                    for (k, c) in colors.iter().enumerate() {
-                        ui.label(RichText::new(format!("{:>2}", k + 1)).monospace());
-                        let mut rgb = *c;
-                        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
-                            set_manual(&mut p, k, rgb);
-                            changed = true;
-                        }
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(k > 0, egui::Button::new("◀").small())
-                                .on_hover_text("Move one place earlier")
-                                .clicked()
-                            {
-                                swap_manual(&mut p, k, k - 1);
-                                changed = true;
-                            }
-                            if ui
-                                .add_enabled(
-                                    k + 1 < MANUAL_NOTE_COLORS,
-                                    egui::Button::new("▶").small(),
-                                )
-                                .on_hover_text("Move one place later")
-                                .clicked()
-                            {
-                                swap_manual(&mut p, k, k + 1);
-                                changed = true;
-                            }
-                        });
-                        let default = NoteColorPrefs::default_manual().get(k).copied();
+            egui::Grid::new("manual-note-colors").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
+                for (k, c) in colors.iter().enumerate() {
+                    ui.label(RichText::new(format!("{:>2}", k + 1)).monospace());
+                    let mut rgb = *c;
+                    if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                        set_manual(&mut p, k, rgb);
+                        changed = true;
+                    }
+                    ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(default != Some(*c), egui::Button::new("Reset").small())
-                            .on_hover_text("This color back to its default")
+                            .add_enabled(k > 0, egui::Button::new("◀").small())
+                            .on_hover_text("Move one place earlier")
                             .clicked()
                         {
-                            reset_manual(&mut p, k);
+                            swap_manual(&mut p, k, k - 1);
                             changed = true;
                         }
-                        ui.end_row();
+                        if ui
+                            .add_enabled(k + 1 < MANUAL_NOTE_COLORS, egui::Button::new("▶").small())
+                            .on_hover_text("Move one place later")
+                            .clicked()
+                        {
+                            swap_manual(&mut p, k, k + 1);
+                            changed = true;
+                        }
+                    });
+                    let default = NoteColorPrefs::default_manual().get(k).copied();
+                    if ui
+                        .add_enabled(default != Some(*c), egui::Button::new("Reset").small())
+                        .on_hover_text("This color back to its default")
+                        .clicked()
+                    {
+                        reset_manual(&mut p, k);
+                        changed = true;
                     }
-                });
-            if ui
-                .button("Reset All")
-                .on_hover_text("All 16 colors back to PlumSpirit's own palette")
-                .clicked()
-            {
+                    ui.end_row();
+                }
+            });
+            if ui.button("Reset All").on_hover_text("All 16 colors back to PlumSpirit's own palette").clicked() {
                 p.manual = NoteColorPrefs::default_manual();
                 changed = true;
             }
@@ -179,29 +153,16 @@ pub fn ui(ui: &mut egui::Ui, prefs: &NoteColorPrefs, dark: bool) -> Edit {
     ui.add_space(8.0);
     ui.label(RichText::new("Preview").strong());
     preview(ui, &NotePalette::new(p.clone()), dark);
-    Edit {
-        prefs: changed.then_some(p),
-    }
+    Edit { prefs: changed.then_some(p) }
 }
 
-/// Subchannels 1–24 as notes at velocity 1, 64 and 127 (the expansion after
-/// 16 is visible).
+/// Subchannels 1–24 as notes at velocity 1, 64 and 127 (the expansion after 16 is visible).
 pub(super) fn preview(ui: &mut egui::Ui, palette: &NotePalette, dark: bool) {
-    let cell = Vec2::new(
-        (ui.available_width() / PREVIEW_SUBCHANNELS as f32).clamp(4.0, 18.0),
-        30.0,
-    );
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(cell.x * PREVIEW_SUBCHANNELS as f32, cell.y + 14.0),
-        Sense::hover(),
-    );
+    let cell = Vec2::new((ui.available_width() / PREVIEW_SUBCHANNELS as f32).clamp(4.0, 18.0), 30.0);
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(cell.x * PREVIEW_SUBCHANNELS as f32, cell.y + 14.0), Sense::hover());
     let p = ui.painter_at(rect);
-    let bg = theme::palette(if dark {
-        egui::Theme::Dark
-    } else {
-        egui::Theme::Light
-    })
-    .roll_bg;
+    let bg = theme::palette(if dark { egui::Theme::Dark } else { egui::Theme::Light }).roll_bg;
     p.rect_filled(rect, 0.0, bg);
     for id in 0..PREVIEW_SUBCHANNELS {
         let x = rect.left() + id as f32 * cell.x;
@@ -220,18 +181,13 @@ pub(super) fn preview(ui: &mut egui::Ui, palette: &NotePalette, dark: bool) {
                 egui::Align2::CENTER_CENTER,
                 (id + 1).to_string(),
                 egui::FontId::proportional(9.0),
-                if id == 16 {
-                    Color32::from_rgb(0xE0, 0xB0, 0x5E)
-                } else {
-                    ui.visuals().weak_text_color()
-                },
+                if id == 16 { Color32::from_rgb(0xE0, 0xB0, 0x5E) } else { ui.visuals().weak_text_color() },
             );
         }
     }
 }
 
-/// The note palette of the application settings: the note colour
-/// preferences with the Selection Opacity (v0.9 §119).
+/// The note palette of the application settings: the note colour preferences with the Selection Opacity (v0.9 §119).
 pub(super) fn palette_of(settings: &crate::settings::Settings) -> NotePalette {
     NotePalette::new(settings.note_colors.clone()).with_selection(settings.selection_opacity)
 }
@@ -249,41 +205,21 @@ impl PlumSpiritApp {
         if self.settings.track_color_mode == theme::TrackColorMode::Manual {
             self.settings.track_color_manual.hash(&mut hash);
         }
-        let stamp =
-            self.open
-                .as_ref()
-                .map_or((0, 0, self.settings.track_color_mode, hash.finish()), |o| {
-                    (
-                        o.generation,
-                        o.doc.structure_revision(),
-                        self.settings.track_color_mode,
-                        hash.finish(),
-                    )
-                });
+        let stamp = self.open.as_ref().map_or((0, 0, self.settings.track_color_mode, hash.finish()), |o| {
+            (o.generation, o.doc.structure_revision(), self.settings.track_color_mode, hash.finish())
+        });
         let id = egui::Id::new("plumspirit-track-palette");
         if let Some(c) = ctx.data(|d| d.get_temp::<CachedTrackPalette>(id))
             && c.stamp == stamp
         {
             return c.palette;
         }
-        let ids = self
-            .doc()
-            .into_iter()
-            .flat_map(|d| d.tracks())
-            .map(|t| t.id().0);
+        let ids = self.doc().into_iter().flat_map(|d| d.tracks()).map(|t| t.id().0);
         let palette = Arc::new(
             theme::TrackPalette::new(self.settings.track_color_mode, ids)
                 .with_manual(&self.settings.track_color_manual),
         );
-        ctx.data_mut(|d| {
-            d.insert_temp(
-                id,
-                CachedTrackPalette {
-                    stamp,
-                    palette: palette.clone(),
-                },
-            )
-        });
+        ctx.data_mut(|d| d.insert_temp(id, CachedTrackPalette { stamp, palette: palette.clone() }));
         palette
     }
     pub(super) fn sync_track_colors(&self, ctx: &egui::Context) {
@@ -297,19 +233,14 @@ impl PlumSpiritApp {
             theme::set_note_palette(ctx, Arc::new(next));
         }
     }
-    /// Puts the current preferences' palette into the context (start-up and
-    /// every change).
+    /// Puts the current preferences' palette into the context (start-up and every change).
     pub(super) fn apply_note_colors(&self, ctx: &egui::Context) {
-        theme::set_note_palette(
-            ctx,
-            Arc::new(palette_of(&self.settings).with_tracks(self.track_palette(ctx))),
-        );
+        theme::set_note_palette(ctx, Arc::new(palette_of(&self.settings).with_tracks(self.track_palette(ctx))));
     }
 
-    /// v0.9 §119: sets the Selection Opacity (an application setting; the
-    /// palette is replaced, so the exact renderer, the dense tiles, the
-    /// velocity lane and previews all follow it at once). `now`: save at
-    /// once (the dialog), else a moment later (a dragged slider).
+    /// v0.9 §119: sets the Selection Opacity (an application setting; the palette is replaced, so the exact renderer,
+    /// the dense tiles, the velocity lane and previews all follow it at once). `now`: save at once (the dialog), else a
+    /// moment later (a dragged slider).
     pub(super) fn set_selection_opacity(&mut self, percent: u8, ctx: &egui::Context, now: bool) {
         let v = percent.min(100);
         if v == self.settings.selection_opacity {
@@ -319,13 +250,9 @@ impl PlumSpiritApp {
         self.apply_note_colors(ctx);
         if now {
             self.save_settings();
-            self.set_status(
-                format!("Selection opacity: {v} %."),
-                crate::app::StatusKind::Info,
-            );
+            self.set_status(format!("Selection opacity: {v} %."), crate::app::StatusKind::Info);
         } else {
-            self.settings_save_at =
-                Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
+            self.settings_save_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
         }
         ctx.request_repaint();
     }
@@ -394,9 +321,7 @@ impl PlumSpiritApp {
                             });
                     });
             });
-        if track_mode != self.settings.track_color_mode
-            || track_manual != self.settings.track_color_manual
-        {
+        if track_mode != self.settings.track_color_mode || track_manual != self.settings.track_color_manual {
             self.settings.track_color_mode = track_mode;
             self.settings.track_color_manual = track_manual;
             self.apply_note_colors(ctx);
@@ -407,18 +332,11 @@ impl PlumSpiritApp {
             self.open_track_properties(o.active_track);
         }
         if let Some(p) = edit.prefs {
-            log::info!(
-                "note colors: {} (seed {}, {} manual color(s))",
-                p.mode.label(),
-                p.seed,
-                p.manual.len()
-            );
+            log::info!("note colors: {} (seed {}, {} manual color(s))", p.mode.label(), p.seed, p.manual.len());
             self.settings.note_colors = p;
             self.apply_note_colors(ctx);
-            // Saved a moment later, so dragging the seed or a colour does not
-            // write the file every frame.
-            self.settings_save_at =
-                Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
+            // Saved a moment later, so dragging the seed or a colour does not write the file every frame.
+            self.settings_save_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
             ctx.request_repaint();
         }
         if !open {
@@ -433,10 +351,7 @@ mod tests {
 
     #[test]
     fn manual_edits_reorder_and_reset_keep_sixteen_colours() {
-        let mut p = NoteColorPrefs {
-            mode: NoteColorMode::Manual,
-            ..NoteColorPrefs::default()
-        };
+        let mut p = NoteColorPrefs { mode: NoteColorMode::Manual, ..NoteColorPrefs::default() };
         let d = NoteColorPrefs::default_manual();
         set_manual(&mut p, 3, [1, 2, 3]);
         assert_eq!(p.manual.len(), MANUAL_NOTE_COLORS);
@@ -460,11 +375,8 @@ mod tests {
     #[test]
     fn general_color_preferences_keeps_note_settings_and_exposes_both_panels() {
         use super::super::test_support::Harness;
-        let mut h = Harness::new(plumspirit_engine::model::PlumDocument::new_project(
-            "colors".into(),
-            Default::default(),
-            480,
-        ));
+        let mut h =
+            Harness::new(plumspirit_engine::model::PlumDocument::new_project("colors".into(), Default::default(), 480));
         h.app.settings.note_colors.seed = 72;
         h.app.settings.note_colors.manual = vec![[14, 80, 230]; 16];
         let before = h.app.settings.clone();
@@ -472,25 +384,15 @@ mod tests {
         let mut labels = Vec::new();
         for _ in 0..3 {
             h.ctx.begin_pass(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(680.0, 520.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(680.0, 520.0))),
                 ..Default::default()
             });
             h.app.note_colors_ui(&h.ctx);
             let mut out = h.ctx.end_pass();
             out.textures_delta.clear();
-            labels = crate::ui::testkit::texts(&out.shapes)
-                .into_iter()
-                .map(|(t, _)| t)
-                .collect();
+            labels = crate::ui::testkit::texts(&out.shapes).into_iter().map(|(t, _)| t).collect();
         }
-        for label in [
-            "General Color Preferences",
-            "Note Color Preferences",
-            "Track Color Preferences",
-        ] {
+        for label in ["General Color Preferences", "Note Color Preferences", "Track Color Preferences"] {
             assert!(labels.iter().any(|t| t == label), "{label}: {labels:?}");
         }
         assert_eq!(h.app.settings, before);
@@ -501,11 +403,7 @@ mod tests {
     fn track_palette_tracks_structure_undo_and_nested_tracks_without_touching_midi() {
         use super::super::test_support::Harness;
         use plumspirit_engine::history::{Operation, TrackPlace, plan_track_moves};
-        let mut doc = plumspirit_engine::model::PlumDocument::new_project(
-            "tracks".into(),
-            Default::default(),
-            480,
-        );
+        let mut doc = plumspirit_engine::model::PlumDocument::new_project("tracks".into(), Default::default(), 480);
         for _ in 1..33 {
             doc.add_track().unwrap();
         }
@@ -516,10 +414,7 @@ mod tests {
         let before = plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap();
         h.app.sync_track_colors(&h.ctx);
         assert_eq!(theme::note_palette(&h.ctx).key(), key);
-        assert_eq!(
-            plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap(),
-            before
-        );
+        assert_eq!(plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap(), before);
         let op = plan_track_moves(h.doc(), &[2], 0, TrackPlace::Into).unwrap();
         h.app.apply_op(op).unwrap();
         h.app.sync_track_colors(&h.ctx);
@@ -534,22 +429,10 @@ mod tests {
         let id = h.doc().track(0).unwrap().id();
         let mut props = h.doc().track(0).unwrap().props().clone();
         props.onion_color = Some([1, 2, 3]);
-        h.app
-            .apply_op(Operation::TrackProps {
-                track: id,
-                props,
-                end: None,
-                label: "Color",
-            })
-            .unwrap();
+        h.app.apply_op(Operation::TrackProps { track: id, props, end: None, label: "Color" }).unwrap();
         h.app.sync_track_colors(&h.ctx);
         assert_eq!(
-            theme::note_palette(&h.ctx).track_color(
-                id.0,
-                h.doc().track(0).unwrap().props().onion_color,
-                true,
-                255
-            ),
+            theme::note_palette(&h.ctx).track_color(id.0, h.doc().track(0).unwrap().props().onion_color, true, 255),
             Color32::from_rgb(1, 2, 3)
         );
     }
@@ -557,11 +440,8 @@ mod tests {
     #[test]
     fn applying_a_manual_track_palette_preserves_notes_midi_and_explicit_overrides() {
         use super::super::test_support::Harness;
-        let mut h = Harness::new(plumspirit_engine::model::PlumDocument::new_project(
-            "manual".into(),
-            Default::default(),
-            480,
-        ));
+        let mut h =
+            Harness::new(plumspirit_engine::model::PlumDocument::new_project("manual".into(), Default::default(), 480));
         let before = plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap();
         let note = h.app.settings.note_colors.clone();
         h.app.settings.track_color_mode = theme::TrackColorMode::Manual;
@@ -570,20 +450,13 @@ mod tests {
         let p = theme::note_palette(&h.ctx);
         let c = p.track_color(h.doc().track(0).unwrap().id().0, None, true, 255);
         assert_eq!([c.r(), c.g(), c.b()], [19, 37, 101]);
-        assert_eq!(
-            p.track_color(0, Some([9, 8, 7]), true, 255),
-            Color32::from_rgb(9, 8, 7)
-        );
+        assert_eq!(p.track_color(0, Some([9, 8, 7]), true, 255), Color32::from_rgb(9, 8, 7));
         assert_eq!(h.app.settings.note_colors, note);
-        assert_eq!(
-            plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap(),
-            before
-        );
+        assert_eq!(plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap(), before);
         assert!(!h.app.open.as_ref().unwrap().dirty());
         h.app.open_note_colors();
-        h.app.note_color_window.track_presets.pending = Some(
-            super::super::color_presets::track_adapter(theme::TrackColorMode::Rainbow16, &[]),
-        );
+        h.app.note_color_window.track_presets.pending =
+            Some(super::super::color_presets::track_adapter(theme::TrackColorMode::Rainbow16, &[]));
         let before = h.app.settings.clone();
         for _ in 0..2 {
             h.ctx.begin_pass(Default::default());
@@ -608,10 +481,7 @@ mod tests {
         let mut out = Edit::default();
         for _ in 0..2 {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(900.0, 900.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 900.0))),
                 ..Default::default()
             };
             let mut full = ctx.run_ui(input, |ui| {
@@ -622,17 +492,12 @@ mod tests {
         out
     }
 
-    /// The window draws in both modes and both themes and changes nothing by
-    /// itself.
+    /// The window draws in both modes and both themes and changes nothing by itself.
     #[test]
     fn the_window_draws_and_waits_for_a_change() {
         for mode in NoteColorMode::ALL {
             for dark in [true, false] {
-                let p = NoteColorPrefs {
-                    mode,
-                    seed: 7,
-                    manual: Vec::new(),
-                };
+                let p = NoteColorPrefs { mode, seed: 7, manual: Vec::new() };
                 assert_eq!(frame(&p, dark), Edit::default());
             }
         }

@@ -1,19 +1,16 @@
 //! Restores PlumSpirit's track tree and subchannels from a MIDI file that
 //! PlumSpirit exported with structure records (see `seqspec::TrackNodeRecord`).
 //!
-//! A Standard MIDI File has a flat list of tracks and 16 MIDI channels; it cannot
-//! say that a track is a subtrack of another or that two groups of notes on the
-//! same MIDI channel are different subchannels. When PlumSpirit exports such a
-//! project it writes one record per `MTrk` chunk. On import:
+//! A Standard MIDI File has a flat list of tracks and 16 MIDI channels; it cannot say that a track is a subtrack of
+//! another or that two groups of notes on the same MIDI channel are different subchannels. When PlumSpirit exports such
+//! a project it writes one record per `MTrk` chunk. On import:
 //!
 //! * no record at all → the ordinary mapping (every chunk a top-level track, one
 //!   subchannel per MIDI channel used) stands;
-//! * every chunk has exactly one well-formed record and together they describe a
-//!   valid tree → the tree, the subchannel tables and every note's subchannel are
-//!   restored, and extra "layer" chunks are merged back into their track;
-//! * anything else (a record missing, damaged or contradictory — e.g. a file
-//!   edited in another program) → the records are ignored and the ordinary mapping
-//!   stands, with a warning. Nothing is invented.
+//! * every chunk has exactly one well-formed record and together they describe a valid tree → the tree, the subchannel
+//!   tables and every note's subchannel are restored, and extra "layer" chunks are merged back into their track;
+//! * anything else (a record missing, damaged or contradictory — e.g. a file edited in another program) → the records
+//!   are ignored and the ordinary mapping stands, with a warning. Nothing is invented.
 //!
 //! The records are always removed from the imported events (they are regenerated
 //! on export), so they can never be duplicated.
@@ -31,11 +28,7 @@ pub enum StructureOutcome {
     /// The file has no PlumSpirit structure records.
     NotPresent,
     /// Tree and subchannels restored.
-    Restored {
-        subtracks: usize,
-        subchannels: usize,
-        layers_merged: usize,
-    },
+    Restored { subtracks: usize, subchannels: usize, layers_merged: usize },
     /// Records were present but unusable; the ordinary mapping was kept.
     Ignored(String),
 }
@@ -44,11 +37,7 @@ impl StructureOutcome {
     pub fn message(&self) -> Option<String> {
         match self {
             StructureOutcome::NotPresent => None,
-            StructureOutcome::Restored {
-                subtracks,
-                subchannels,
-                ..
-            } => Some(format!(
+            StructureOutcome::Restored { subtracks, subchannels, .. } => Some(format!(
                 "PlumSpirit data in the file restored {subtracks} subtrack(s) and {subchannels} subchannel(s) exactly."
             )),
             StructureOutcome::Ignored(why) => Some(format!(
@@ -62,10 +51,7 @@ fn find_records(doc: &PlumDocument, i: usize) -> Vec<(usize, Option<TrackNodeRec
     let t = &doc.tracks()[i];
     let mut out = Vec::new();
     for (k, e) in t.events.events().iter().enumerate() {
-        if let RawKind::Meta {
-            meta_type: seqspec::META_SEQUENCER_SPECIFIC,
-            payload,
-        } = e.kind
+        if let RawKind::Meta { meta_type: seqspec::META_SEQUENCER_SPECIFIC, payload } = e.kind
             && let Some((ty, body)) = seqspec::parse(t.events.payload(payload))
             && ty == TYPE_TRACK_NODE
         {
@@ -79,8 +65,7 @@ fn find_records(doc: &PlumDocument, i: usize) -> Vec<(usize, Option<TrackNodeRec
 /// docs). O(notes) for tracks whose subchannels are restored.
 pub fn restore_structure(doc: &mut PlumDocument) -> StructureOutcome {
     let n = doc.track_count();
-    let found: Vec<Vec<(usize, Option<TrackNodeRecord>)>> =
-        (0..n).map(|i| find_records(doc, i)).collect();
+    let found: Vec<Vec<(usize, Option<TrackNodeRecord>)>> = (0..n).map(|i| find_records(doc, i)).collect();
     if found.iter().all(Vec::is_empty) {
         return StructureOutcome::NotPresent;
     }
@@ -109,10 +94,7 @@ struct Plan {
     primary: HashMap<u32, usize>,
 }
 
-fn plan_restore(
-    doc: &PlumDocument,
-    found: &[Vec<(usize, Option<TrackNodeRecord>)>],
-) -> Result<Plan, String> {
+fn plan_restore(doc: &PlumDocument, found: &[Vec<(usize, Option<TrackNodeRecord>)>]) -> Result<Plan, String> {
     let mut chunks = Vec::with_capacity(found.len());
     for (i, recs) in found.iter().enumerate() {
         match recs.as_slice() {
@@ -135,10 +117,7 @@ fn plan_restore(
             last_layer.insert(r.node, 0);
         } else {
             // Layers follow their track directly, in order.
-            let prev = i
-                .checked_sub(1)
-                .map(|p| &chunks[p])
-                .ok_or("a layer comes first")?;
+            let prev = i.checked_sub(1).map(|p| &chunks[p]).ok_or("a layer comes first")?;
             if prev.node != r.node || prev.layer + 1 != r.layer || !r.subs.is_empty() {
                 return Err(format!("MIDI track {} is a misplaced layer", i + 1));
             }
@@ -160,10 +139,7 @@ fn plan_restore(
             };
             let sub = r.map[k].1;
             if own.subs.binary_search_by_key(&sub, |s| s.0).is_err() {
-                return Err(format!(
-                    "MIDI track {} maps to an unknown subchannel",
-                    i + 1
-                ));
+                return Err(format!("MIDI track {} maps to an unknown subchannel", i + 1));
             }
         }
         if let Some(p) = r.parent
@@ -207,19 +183,15 @@ fn apply(doc: &mut PlumDocument, plan: Plan) -> StructureOutcome {
         }
     }
     // Parents (by node id → the node's track id in this document).
-    let parents: Vec<Option<TrackId>> = plan
-        .chunks
-        .iter()
-        .map(|r| r.parent.map(|p| id_of(plan.primary[&p], doc)))
-        .collect();
+    let parents: Vec<Option<TrackId>> =
+        plan.chunks.iter().map(|r| r.parent.map(|p| id_of(plan.primary[&p], doc))).collect();
     for (i, p) in parents.into_iter().enumerate() {
         if plan.chunks[i].layer == 0 {
             doc.track_mut(i).expect("chunk exists").set_parent(p);
         }
     }
-    // Merge each track's layers into it: one k-way merge per track (O(notes),
-    // however many layers), then drop the layer chunks (back to front so
-    // indices stay valid).
+    // Merge each track's layers into it: one k-way merge per track (O(notes), however many layers), then drop the layer
+    // chunks (back to front so indices stay valid).
     let mut remove = Vec::new();
     let mut i = 0;
     while i < n {
@@ -229,8 +201,7 @@ fn apply(doc: &mut PlumDocument, plan: Plan) -> StructureOutcome {
         }
         if end > i + 1 {
             let merged = {
-                let parts: Vec<&crate::model::NoteStore> =
-                    (i..end).map(|k| &doc.tracks()[k].notes).collect();
+                let parts: Vec<&crate::model::NoteStore> = (i..end).map(|k| &doc.tracks()[k].notes).collect();
                 crate::model::NoteStore::merge_sorted(&parts)
             };
             match merged {

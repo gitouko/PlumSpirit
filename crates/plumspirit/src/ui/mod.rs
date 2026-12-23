@@ -1,5 +1,4 @@
-//! UI building blocks (panels, theme, fonts). They render state and return user
-//! intents; they never own document data.
+//! UI building blocks (panels, theme, fonts). They render state and return user intents; they never own document data.
 
 pub mod empty_state;
 pub mod fonts;

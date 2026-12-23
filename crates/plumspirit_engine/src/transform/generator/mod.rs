@@ -1,33 +1,31 @@
 //! Note generators (v0.9 §151, §162, §163, §239, §240, §256;
 //! `docs/GENERATORS.md`): the Generator family's shared engine.
 //!
-//! A generator is an ordinary tool of [`Family::Generator`] that needs no
-//! selection: the platform writes its output into the active track (or
-//! opened clip) with Preview on by default, Apply / Cancel / Reset,
-//! presets and one Undo step, like every tool. What the engine adds:
+//! A generator is an ordinary tool of [`Family::Generator`] that needs no selection: the platform writes its output
+//! into the active track (or opened clip) with Preview on by default, Apply / Cancel / Reset, presets and one Undo
+//! step, like every tool. What the engine adds:
 //!
-//! * the **shared controls** every generator has ([`base_specs`], keys
-//!   `gen.*`): where (the cursor, the ruler's time selection, the selected
-//!   notes' box), length, pitch range, resolution (the grid notes land on —
-//!   the Piano Roll snap by default), velocity, gate, subchannel, seed,
-//!   keep the selection, and the boundary policies;
+//! * the **shared controls** every generator has ([`base_specs`], keys `gen.*`): where (the cursor, the ruler's time
+//!   selection, the selected notes' box), length, pitch range, resolution (the grid notes land on — the Piano Roll snap
+//!   by default), velocity, gate, subchannel, seed, keep the selection, and the boundary policies;
 //! * the [`Frame`]: the generation box those controls give;
-//! * **recipes without storage** (§163): a generator only *describes* its
-//!   shapes to a pen ([`Shapes::draw`]); the kernel runs it twice — through
-//!   a counting pen for the exact preflight ([`Kernel::estimate_source`],
-//!   nothing allocated) and through the emitting pen straight into the
-//!   run's output (its cap, boundary policies and cancel token). Before
-//!   anything is drawn, [`Shapes::bound`] gives a cheap upper bound
-//!   ([`Kernel::estimate`]).
+//! * **recipes without storage** (§163): a generator only *describes* its shapes to a pen ([`Shapes::draw`]); the
+//!   kernel runs it twice — through a counting pen for the exact preflight ([`Kernel::estimate_source`], nothing
+//!   allocated) and through the emitting pen straight into the run's output (its cap, boundary policies and cancel
+//!   token). Before anything is drawn, [`Shapes::bound`] gives a cheap upper bound ([`Kernel::estimate`]).
 
 pub mod arcs;
 pub mod area;
+pub mod box3d;
 pub mod circles;
 pub mod custom;
 pub mod draw;
+pub mod funnel;
 pub mod growth;
+pub mod hz_bass;
 pub mod lines;
 pub mod lsystem;
+pub mod math;
 pub mod parametric;
 pub mod path;
 pub mod pen;
@@ -35,6 +33,7 @@ pub mod polygons;
 pub mod rect;
 pub mod region;
 pub mod spirograph;
+pub mod text;
 
 pub use pen::{Band, Brush, Counter, Draw, Emitter, Fold, Maps, Pen, RowMap, Sink, TimeMap};
 
@@ -47,11 +46,13 @@ use crate::model::project::KeyRange;
 
 /// The Advanced generators (registry ids; the others are Simple — §151).
 pub const ADVANCED: &[&str] = &[
-    "gen.custom",
-    "gen.parametric",
-    "gen.lsystem",
-    "gen.spirograph",
-    "gen.growth",
+    "gen.custom", "gen.parametric", "gen.lsystem", "gen.spirograph", "gen.growth",
+    // v1.2 (contract §015): Math Functions — Generator.
+    "gen.math",   // v1.2 (contract §021): Text MIDI Art.
+    "gen.text",   // v1.2 (contract §022): Funnel Generator.
+    "gen.funnel", // v1.2 (contract §026): 3D Box / Shape (the four shared functions only).
+    "gen.box3d",  // v1.4 (parity S35 / S36): Hz Bass Generator.
+    "gen.hz_bass",
 ];
 
 /// Whether generator `id` is one of the five Advanced ones.
@@ -94,21 +95,16 @@ pub fn base_specs() -> Vec<ParamSpec> {
     v
 }
 
-/// The seed control (§162 "Seed where random"): only generators with a
-/// function that draws random values add it to their own controls (a seed
-/// that changes nothing is not offered — the v0.7 harness checks).
+/// The seed control (§162 "Seed where random"): only generators with a function that draws random values add it to
+/// their own controls (a seed that changes nothing is not offered — the v0.7 harness checks).
 pub fn seed_spec() -> ParamSpec {
     seed("gen.seed")
 }
 
-/// A generator's spec: the Generator family, the shared controls, then
-/// `own` (base controls, [`seed_spec`] when random, and the functions'
-/// switches / controls declared by id in `functions`).
+/// A generator's spec: the Generator family, the shared controls, then `own` (base controls, [`seed_spec`] when random,
+/// and the functions' switches / controls declared by id in `functions`).
 pub fn spec(
-    id: &'static str,
-    name: &'static str,
-    summary: &'static str,
-    own: Vec<ParamSpec>,
+    id: &'static str, name: &'static str, summary: &'static str, own: Vec<ParamSpec>,
     functions: &[(&'static str, &'static str, u16)],
 ) -> ToolSpec {
     let mut params = base_specs();
@@ -120,10 +116,7 @@ pub fn spec(
         summary,
         params,
         advanced: Vec::new(),
-        functions: functions
-            .iter()
-            .map(|&(id, name, order)| FunctionSpec { id, name, order })
-            .collect(),
+        functions: functions.iter().map(|&(id, name, order)| FunctionSpec { id, name, order }).collect(),
         needs_selection: false,
         context: false,
     }
@@ -150,8 +143,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The box the shared controls give in `ctx` (the selection's statistics
-    /// for "Selected notes' box").
+    /// The box the shared controls give in `ctx` (the selection's statistics for "Selected notes' box").
     pub fn of(p: &Params, ctx: &Ctx, stats: &SourceStats) -> Frame {
         let top = ctx.keys.max_pitch();
         let clamp_p = |k: &str| p.int(k).clamp(0, i64::from(top)) as u8;
@@ -204,8 +196,7 @@ impl Frame {
         self.t0 as f64 + u * self.width()
     }
 
-    /// Row coordinate at `v` (0 = the lowest pitch's row centre, 1 = the
-    /// highest's).
+    /// Row coordinate at `v` (0 = the lowest pitch's row centre, 1 = the highest's).
     #[inline]
     pub fn y(&self, v: f64) -> f64 {
         f64::from(self.lo) + 0.5 + v * f64::from(self.hi - self.lo)
@@ -222,9 +213,8 @@ impl Frame {
     }
 }
 
-/// Where the counting pass stops (the platform's hard cap on output notes,
-/// `Limits::max_notes`, never exceeds it): beyond, the count is `COUNT_CAP
-/// + 1` and the preflight refuses the run.
+/// Where the counting pass before a run stops. Beyond, the estimate says "more
+/// than" ([`Estimate::open`]): no preview is drawn, Apply makes the notes.
 pub const COUNT_CAP: u64 = 50_000_000;
 
 /// What a generator does: describe its shapes, and bound them.
@@ -237,34 +227,33 @@ pub trait Shapes: Send + Sync {
     /// drawing (cheap: the stats-only preflight on the UI thread).
     fn bound(&self, f: &Frame) -> u64;
 
-    /// A cheap lower bound of the notes [`Shapes::draw`] makes in `f` (0 =
-    /// unknown, the default). When it passes [`COUNT_CAP`] the counting
-    /// pass refuses at once instead of counting that far (V09-S52: a
-    /// sampled line over a huge box).
+    /// A cheap lower bound of the notes [`Shapes::draw`] makes in `f` (0 = unknown, the default). When it passes
+    /// [`COUNT_CAP`] nothing is counted (V09-S52: a sampled line over a huge box).
     fn floor(&self, _f: &Frame) -> u64 {
         0
     }
 
-    /// The pen's maps (row fold / scale snap, time grid pull) for `f`;
-    /// identity unless the generator asks (V09-S52). Maps never add notes,
-    /// so [`Shapes::bound`] holds with them.
+    /// A note for the run's message (v1.3: a font drawn with a substitute).
+    fn note(&self) -> Option<String> {
+        None
+    }
+
+    /// The pen's maps (row fold / scale snap, time grid pull) for `f`; identity unless the generator asks (V09-S52).
+    /// Maps never add notes, so [`Shapes::bound`] holds with them.
     fn maps(&self, _f: &Frame) -> Maps {
         Maps::default()
     }
 
-    /// The source, before anything is counted or drawn (V09-S61: the
-    /// growth's External Track Field reads the auxiliary notes its
-    /// preparation collected). Shapes that read it bound themselves for
-    /// any source in [`Shapes::bound`], which comes first; an error (a cap
-    /// only the source can pass) refuses the run — the estimate counts
-    /// nothing for it.
+    /// The source, before anything is counted or drawn (V09-S61: the growth's External Track Field reads the auxiliary
+    /// notes its preparation collected). Shapes that read it bound themselves for any source in [`Shapes::bound`],
+    /// which comes first; an error (a cap only the source can pass) refuses the run — the estimate counts nothing for
+    /// it.
     fn source(&self, _src: &Source, _f: &Frame) -> Result<(), TransformError> {
         Ok(())
     }
 }
 
-/// The kernel of every generator: the selection kept (when asked), then the
-/// shapes rasterized into the active track.
+/// The kernel of every generator: the selection kept (when asked), then the shapes rasterized into the active track.
 pub struct GenKernel<S: Shapes> {
     shapes: S,
     frame: Frame,
@@ -275,33 +264,28 @@ pub struct GenKernel<S: Shapes> {
     bound: u64,
 }
 
-/// Builds the kernel of a generator with `shapes` (the target track: the
-/// active one's slot, else the first).
-pub fn kernel<S: Shapes + 'static>(
-    p: &Params,
-    b: &BuildCtx,
-    shapes: S,
+/// Builds the kernel of a generator with `shapes` (the target track: the active one's slot, else the first).
+pub fn kernel<S: Shapes + 'static>(p: &Params, b: &BuildCtx, shapes: S) -> Result<Box<dyn Kernel>, TransformError> {
+    kernel_in(Frame::of(p, b.ctx, b.stats), p, b, shapes)
+}
+
+/// v1.4: [`kernel`] for shapes whose notes are already exact ticks (the Hz bass's waves): the pen's grid is one tick,
+/// so nothing is moved to the resolution grid.
+pub fn kernel_on_ticks<S: Shapes + 'static>(
+    p: &Params, b: &BuildCtx, shapes: S,
 ) -> Result<Box<dyn Kernel>, TransformError> {
-    let frame = Frame::of(p, b.ctx, b.stats);
-    let slot = b
-        .ctx
-        .active
-        .and_then(|a| b.tracks.iter().position(|t| t.index == a))
-        .unwrap_or(0);
-    let subs = b
-        .tracks
-        .get(slot)
-        .map(|t| t.subs.clone())
-        .unwrap_or_default();
+    let mut frame = Frame::of(p, b.ctx, b.stats);
+    frame.step = 1;
+    kernel_in(frame, p, b, shapes)
+}
+
+fn kernel_in<S: Shapes + 'static>(
+    frame: Frame, p: &Params, b: &BuildCtx, shapes: S,
+) -> Result<Box<dyn Kernel>, TransformError> {
+    let slot = b.ctx.active.and_then(|a| b.tracks.iter().position(|t| t.index == a)).unwrap_or(0);
+    let subs = b.tracks.get(slot).map(|t| t.subs.clone()).unwrap_or_default();
     let bound = shapes.bound(&frame);
-    Ok(Box::new(GenKernel {
-        shapes,
-        frame,
-        keep: p.flag("gen.keep"),
-        slot: slot as u16,
-        subs,
-        bound,
-    }))
+    Ok(Box::new(GenKernel { shapes, frame, keep: p.flag("gen.keep"), slot: slot as u16, subs, bound }))
 }
 
 impl<S: Shapes> GenKernel<S> {
@@ -310,18 +294,13 @@ impl<S: Shapes> GenKernel<S> {
         if self.keep { n } else { 0 }
     }
 
-    /// The exact number of notes the shapes make (the counting pen; past
-    /// [`COUNT_CAP`] it stops: any limit refuses that many).
+    /// The exact number of notes the shapes make (the counting pen), or `COUNT_CAP + 1` past [`COUNT_CAP`].
     pub fn count(&self) -> u64 {
         if self.shapes.floor(&self.frame) > COUNT_CAP {
             return COUNT_CAP + 1;
         }
-        let mut pen = Pen::new(
-            Counter::capped(COUNT_CAP),
-            self.frame.step,
-            self.frame.band(),
-        )
-        .with_maps(self.shapes.maps(&self.frame));
+        let mut pen = Pen::new(Counter::capped(COUNT_CAP), self.frame.step, self.frame.band())
+            .with_maps(self.shapes.maps(&self.frame));
         self.shapes.draw(&self.frame, &mut pen);
         pen.finish().notes
     }
@@ -341,14 +320,18 @@ impl<S: Shapes> Kernel for GenKernel<S> {
         // A refusal comes from `run`, which calls it again.
         let _ = self.shapes.source(src, &self.frame);
         let n = src.notes.len() as u64;
-        Estimate::for_notes(n, self.kept(n).saturating_add(self.count()))
+        let made = self.count();
+        Estimate { open: made > COUNT_CAP, ..Estimate::for_notes(n, self.kept(n).saturating_add(made.min(COUNT_CAP))) }
+    }
+
+    /// Counting draws every shape once more.
+    fn loose_bound(&self, src: &Source) -> Option<u64> {
+        Some(self.kept(src.notes.len() as u64).saturating_add(self.bound))
     }
 
     fn run(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         if src.tracks.is_empty() {
-            return Err(TransformError::Invalid(
-                "Choose a track (or open a clip) to generate notes into.".into(),
-            ));
+            return Err(TransformError::Invalid("Choose a track (or open a clip) to generate notes into.".into()));
         }
         self.shapes.source(src, &self.frame)?;
         if self.keep {
@@ -371,26 +354,13 @@ impl<S: Shapes> Kernel for GenKernel<S> {
             ch,
             flags: 0,
         };
-        let mut pen = Pen::new(
-            Emitter {
-                out,
-                tpl,
-                subs: &self.subs,
-            },
-            self.frame.step,
-            self.frame.band(),
-        )
-        .with_maps(self.shapes.maps(&self.frame));
+        let mut pen = Pen::new(Emitter { out, tpl, subs: &self.subs }, self.frame.step, self.frame.band())
+            .with_maps(self.shapes.maps(&self.frame));
         self.shapes.draw(&self.frame, &mut pen);
         let em = pen.finish();
+        if let Some(note) = self.shapes.note() {
+            em.out.message.get_or_insert(note);
+        }
         em.out.check()
-    }
-}
-
-/// The frame's shared brush with velocity `vel` (1 – 127).
-pub fn with_vel(b: Brush, vel: f64) -> Brush {
-    Brush {
-        vel: vel.round().clamp(1.0, 127.0) as u8,
-        ..b
     }
 }

@@ -1,8 +1,7 @@
-//! Formulas laid along a shape's path (`notes/pattern.py`): a **shape**
-//! (a drawing x(t), y(t) fitted between the path's ends, then laid along it)
-//! and a **pattern** (one loop y(x) repeated sideways along the path, maybe
-//! moved along it too). Shape first, then pattern. Work is in screen units
-//! x' = x / k (k: beats per key on screen when the formula was put on).
+//! Formulas laid along a shape's path (`notes/pattern.py`): a **shape** (a drawing x(t), y(t) fitted between the path's
+//! ends, then laid along it) and a **pattern** (one loop y(x) repeated sideways along the path, maybe moved along it
+//! too). Shape first, then pattern. Work is in screen units x' = x / k (k: beats per key on screen when the formula was
+//! put on).
 
 use super::P;
 use super::curves::sample;
@@ -27,53 +26,21 @@ pub type Numbers = &'static [(&'static str, f64)];
 
 pub const PATTERN_PRESETS: [(&str, &str, Numbers); 12] = [
     ("wave", "height * sin(x * 2 * pi)", &[("height", 4.0)]),
-    (
-        "zigzag",
-        "height * 2 / pi * asin(sin(x * 2 * pi))",
-        &[("height", 4.0)],
-    ),
+    ("zigzag", "height * 2 / pi * asin(sin(x * 2 * pi))", &[("height", 4.0)]),
     ("bounce", "height * abs(sin(x * pi))", &[("height", 4.0)]),
-    (
-        "square",
-        "height * max(-1, min(1, steep * sin(x * 2 * pi)))",
-        &[("height", 4.0), ("steep", 8.0)],
-    ),
-    (
-        "saw",
-        "height * 2 * (x - floor(x + 0.5))",
-        &[("height", 4.0)],
-    ),
+    ("square", "height * max(-1, min(1, steep * sin(x * 2 * pi)))", &[("height", 4.0), ("steep", 8.0)]),
+    ("saw", "height * 2 * (x - floor(x + 0.5))", &[("height", 4.0)]),
     ("teeth", "height * (1 - abs(2 * x - 1))", &[("height", 4.0)]),
-    (
-        "spikes",
-        "height * (1 - abs(2 * x - 1))^sharp",
-        &[("height", 4.0), ("sharp", 3.0)],
-    ),
-    (
-        "bumps",
-        "height * sqrt(max(0, 1 - (2 * x - 1)^2))",
-        &[("height", 4.0)],
-    ),
+    ("spikes", "height * (1 - abs(2 * x - 1))^sharp", &[("height", 4.0), ("sharp", 3.0)]),
+    ("bumps", "height * sqrt(max(0, 1 - (2 * x - 1)^2))", &[("height", 4.0)]),
     (
         "stairs",
         "height * min(steps, floor((1 - abs(2 * x - 1)) * (steps + 1))) / steps",
         &[("height", 4.0), ("steps", 3.0)],
     ),
-    (
-        "swell",
-        "height * sin(x * pi) * sin(x * waves * 2 * pi)",
-        &[("height", 4.0), ("waves", 4.0)],
-    ),
-    (
-        "fade",
-        "height * (1 - x) * sin(x * waves * 2 * pi)",
-        &[("height", 4.0), ("waves", 4.0)],
-    ),
-    (
-        "curls",
-        "height * (1 - cos(x * 2 * pi)) / 2",
-        &[("height", 4.0), ("curl", 2.0)],
-    ),
+    ("swell", "height * sin(x * pi) * sin(x * waves * 2 * pi)", &[("height", 4.0), ("waves", 4.0)]),
+    ("fade", "height * (1 - x) * sin(x * waves * 2 * pi)", &[("height", 4.0), ("waves", 4.0)]),
+    ("curls", "height * (1 - cos(x * 2 * pi)) / 2", &[("height", 4.0), ("curl", 2.0)]),
 ];
 /// Presets that also move the line along the path (`along`).
 pub const PRESET_ALONG: [(&str, &str); 1] = [("curls", "curl * sin(x * 2 * pi) / (2 * pi)")];
@@ -81,12 +48,7 @@ pub const PRESET_ALONG: [(&str, &str); 1] = [("curls", "curl * sin(x * 2 * pi) /
 /// (id, x(t), y(t), its numbers) — the shape presets.
 pub const SHAPE_PRESETS: [(&str, &str, &str, Numbers); 12] = [
     ("circle", "cos(t * 2 * pi)", "sin(t * 2 * pi)", &[]),
-    (
-        "spiral",
-        "t * cos(t * turns * 2 * pi)",
-        "t * sin(t * turns * 2 * pi)",
-        &[("turns", 3.0)],
-    ),
+    ("spiral", "t * cos(t * turns * 2 * pi)", "t * sin(t * turns * 2 * pi)", &[("turns", 3.0)]),
     (
         "flower",
         "(1 + depth * cos(petals * t * 2 * pi)) * cos(t * 2 * pi)",
@@ -99,39 +61,14 @@ pub const SHAPE_PRESETS: [(&str, &str, &str, Numbers); 12] = [
         "13 * cos(t * 2 * pi) - 5 * cos(4 * pi * t) - 2 * cos(6 * pi * t) - cos(8 * pi * t)",
         &[],
     ),
-    (
-        "figure8",
-        "sin(t * 2 * pi)",
-        "sin(t * 2 * pi) * cos(t * 2 * pi)",
-        &[],
-    ),
+    ("figure8", "sin(t * 2 * pi)", "sin(t * 2 * pi) * cos(t * 2 * pi)", &[]),
     ("slow", "t", "t^bend", &[("bend", 2.0)]),
     ("fast", "t", "1 - (1 - t)^bend", &[("bend", 2.0)]),
-    (
-        "scurve",
-        "t",
-        "t^steep / (t^steep + (1 - t)^steep)",
-        &[("steep", 2.0)],
-    ),
-    (
-        "reverse_s",
-        "t^steep / (t^steep + (1 - t)^steep)",
-        "t",
-        &[("steep", 2.0)],
-    ),
+    ("scurve", "t", "t^steep / (t^steep + (1 - t)^steep)", &[("steep", 2.0)]),
+    ("reverse_s", "t^steep / (t^steep + (1 - t)^steep)", "t", &[("steep", 2.0)]),
     ("quarter", "sin(t * pi / 2)", "1 - cos(t * pi / 2)", &[]),
-    (
-        "exponential",
-        "t",
-        "(exp(steep * t) - 1) / (exp(steep) - 1)",
-        &[("steep", 5.0)],
-    ),
-    (
-        "logarithmic",
-        "t",
-        "ln(1 + steep * t) / ln(1 + steep)",
-        &[("steep", 20.0)],
-    ),
+    ("exponential", "t", "(exp(steep * t) - 1) / (exp(steep) - 1)", &[("steep", 5.0)]),
+    ("logarithmic", "t", "ln(1 + steep * t) / ln(1 + steep)", &[("steep", 20.0)]),
 ];
 
 // ------------------------------------------------------------------ Python conversions
@@ -161,8 +98,7 @@ fn get_float(d: &Value, key: &str, default: f64) -> Option<f64> {
     }
 }
 
-/// `{str(a): float(b) for a, b in dict(d.get("vars", {})).items()}`; None
-/// when Python raises. Later duplicates win.
+/// `{str(a): float(b) for a, b in dict(d.get("vars", {})).items()}`; None when Python raises. Later duplicates win.
 fn vars_of(d: &Value) -> Option<Vec<(String, f64)>> {
     let mut out: Vec<(String, f64)> = Vec::new();
     let mut put = |k: String, v: f64| {
@@ -236,10 +172,7 @@ pub fn clean_loop(c: &Value) -> Option<Value> {
     sharp.sort_unstable();
     sharp.dedup();
     if !sharp.is_empty() {
-        out.set(
-            "sharp",
-            Value::Arr(sharp.into_iter().map(|a| Value::Num(a as f64)).collect()),
-        );
+        out.set("sharp", Value::Arr(sharp.into_iter().map(|a| Value::Num(a as f64)).collect()));
     }
     if let Some(s) = c.get("sym").and_then(Value::as_str)
         && matches!(s, "mirror" | "turn" | "flip")
@@ -286,10 +219,8 @@ pub fn clean_pattern(p: Option<&Value>) -> Option<Value> {
     let p = p.filter(|p| matches!(p, Value::Obj(_)))?;
     let lp = hand_loop(p);
     let values = vars_of(p)?;
-    let (mut text, mut along) = (
-        p.get("formula").map_or_else(String::new, py_str),
-        p.get("along").map_or_else(String::new, py_str),
-    );
+    let (mut text, mut along) =
+        (p.get("formula").map_or_else(String::new, py_str), p.get("along").map_or_else(String::new, py_str));
     let names = match pattern_names(&text, &along) {
         Ok(n) => n,
         Err(_) => {
@@ -300,24 +231,15 @@ pub fn clean_pattern(p: Option<&Value>) -> Option<Value> {
         }
     };
     let mut out = Value::obj();
-    out.set(
-        "preset",
-        Value::Str(p.get("preset").map_or_else(String::new, py_str)),
-    );
+    out.set("preset", Value::Str(p.get("preset").map_or_else(String::new, py_str)));
     out.set("formula", Value::Str(text));
     out.set("vars", vars_value(&names, &values));
     let loops = get_float(p, "loops", LOOPS_DEFAULT)?;
     out.set("loops", Value::Num(loops));
-    out.set(
-        "each",
-        Value::Bool(p.get("each").is_some_and(Value::truthy)),
-    );
+    out.set("each", Value::Bool(p.get("each").is_some_and(Value::truthy)));
     let k = get_float(p, "k", 1.0)?;
     out.set("k", Value::Num(k));
-    out.set(
-        "mirror",
-        Value::Bool(p.get("mirror").is_some_and(Value::truthy)),
-    );
+    out.set("mirror", Value::Bool(p.get("mirror").is_some_and(Value::truthy)));
     let scale = get_float(p, "scale", 1.0)?;
     out.set("scale", Value::Num(scale));
     if !(loops > 0.0 && k > 0.0 && scale.is_finite()) {
@@ -341,10 +263,7 @@ pub fn clean_shape_formula(p: Option<&Value>) -> Option<Value> {
     let p = p.filter(|p| matches!(p, Value::Obj(_)))?;
     let lp = hand_loop(p);
     let values = vars_of(p)?;
-    let (mut tx, mut ty) = (
-        p.get("x").map_or_else(String::new, py_str),
-        p.get("y").map_or_else(String::new, py_str),
-    );
+    let (mut tx, mut ty) = (p.get("x").map_or_else(String::new, py_str), p.get("y").map_or_else(String::new, py_str));
     let names = match shape_names(&tx, &ty) {
         Ok(n) => n,
         Err(_) => {
@@ -355,19 +274,13 @@ pub fn clean_shape_formula(p: Option<&Value>) -> Option<Value> {
         }
     };
     let mut out = Value::obj();
-    out.set(
-        "preset",
-        Value::Str(p.get("preset").map_or_else(String::new, py_str)),
-    );
+    out.set("preset", Value::Str(p.get("preset").map_or_else(String::new, py_str)));
     out.set("x", Value::Str(tx));
     out.set("y", Value::Str(ty));
     out.set("vars", vars_value(&names, &values));
     let k = get_float(p, "k", 1.0)?;
     out.set("k", Value::Num(k));
-    out.set(
-        "mirror",
-        Value::Bool(p.get("mirror").is_some_and(Value::truthy)),
-    );
+    out.set("mirror", Value::Bool(p.get("mirror").is_some_and(Value::truthy)));
     if k.is_nan() || k <= 0.0 {
         return None;
     }
@@ -384,17 +297,12 @@ pub fn clean_shape_formula(p: Option<&Value>) -> Option<Value> {
 // ------------------------------------------------------------------ loops and shapes
 
 fn sym_of(p: &Value) -> Option<&str> {
-    p.get("sym")
-        .and_then(Value::as_str)
-        .filter(|s| SYMS.contains(s))
+    p.get("sym").and_then(Value::as_str).filter(|s| SYMS.contains(s))
 }
 
 fn vars_pairs(p: &Value) -> Vec<(String, f64)> {
     match p.get("vars") {
-        Some(Value::Obj(o)) => o
-            .iter()
-            .map(|(k, v)| (k.clone(), v.as_f64().unwrap_or(f64::NAN)))
-            .collect(),
+        Some(Value::Obj(o)) => o.iter().map(|(k, v)| (k.clone(), v.as_f64().unwrap_or(f64::NAN))).collect(),
         _ => Vec::new(),
     }
 }
@@ -408,19 +316,11 @@ fn run(f: &Formula, xs: &[f64], vars: &[(String, f64)], var: &str) -> Result<Vec
     let vals = f.bind(vars);
     let mut out = Vec::with_capacity(xs.len());
     for &x in xs {
-        let y = vals
-            .as_ref()
-            .ok_or(())
-            .and_then(|v| f.eval(x, v).map_err(|_| ()))
-            .ok()
-            .filter(|y| y.is_finite());
+        let y = vals.as_ref().ok_or(()).and_then(|v| f.eval(x, v).map_err(|_| ())).ok().filter(|y| y.is_finite());
         match y {
             Some(y) => out.push(y),
             None => {
-                return Err(format!(
-                    "It can't be worked out at {var} = {}.",
-                    super::np::pyround(x, 3)
-                ));
+                return Err(format!("It can't be worked out at {var} = {}.", super::np::pyround(x, 3)));
             }
         }
     }
@@ -472,10 +372,7 @@ fn hand_points(p: &Value) -> Option<(Vec<f64>, Vec<f64>)> {
     let l = p.get("loop").filter(|l| l.truthy())?;
     let pts = pts_of(l.get("pts")?)?;
     let a = sample(&pts, 64);
-    Some((
-        a.iter().map(|q| q[0]).collect(),
-        a.iter().map(|q| q[1]).collect(),
-    ))
+    Some((a.iter().map(|q| q[0]).collect(), a.iter().map(|q| q[1]).collect()))
 }
 
 /// One loop: the loop edited by hand, else the formula's; mirrored / scaled.
@@ -485,11 +382,7 @@ pub fn loop_points(p: &Value) -> Result<(Vec<f64>, Vec<f64>), String> {
         None => formula_loop(p)?,
     };
     let scale = getf(p, "scale");
-    let f = if p.get("mirror").is_some_and(Value::truthy) {
-        -scale
-    } else {
-        scale
-    };
+    let f = if p.get("mirror").is_some_and(Value::truthy) { -scale } else { scale };
     Ok((u, v.iter().map(|x| x * f).collect()))
 }
 
@@ -525,10 +418,7 @@ pub fn fitted_shape(a: &[P]) -> Result<(Vec<f64>, Vec<f64>), String> {
     let length = hypot(d[0], d[1]);
     let (c, s) = (d[0] / length / length, d[1] / length / length);
     let q: Vec<P> = a.iter().map(|p| [p[0] - a[0][0], p[1] - a[0][1]]).collect();
-    Ok((
-        q.iter().map(|q| q[0] * c + q[1] * s).collect(),
-        q.iter().map(|q| q[1] * c - q[0] * s).collect(),
-    ))
+    Ok((q.iter().map(|q| q[0] * c + q[1] * s).collect(), q.iter().map(|q| q[1] * c - q[0] * s).collect()))
 }
 
 fn bounds(a: &[P]) -> (P, P) {
@@ -558,10 +448,7 @@ pub fn symmetric_shape(a: &[P], sym: &str) -> Result<(Vec<f64>, Vec<f64>), Strin
         let (p, m) = (a[0], a[half]);
         let second: Vec<P> = if sym == "turn" {
             let pm = [p[0] + m[0], p[1] + m[1]];
-            first[1..]
-                .iter()
-                .map(|r| [pm[0] - r[0], pm[1] - r[1]])
-                .collect()
+            first[1..].iter().map(|r| [pm[0] - r[0], pm[1] - r[1]]).collect()
         } else {
             let d = [m[0] - p[0], m[1] - p[1]];
             let ln = hypot(d[0], d[1]);
@@ -576,10 +463,7 @@ pub fn symmetric_shape(a: &[P], sym: &str) -> Result<(Vec<f64>, Vec<f64>), Strin
                     let q = [r[0] - p[0], r[1] - p[1]];
                     // q @ d: OpenBLAS dgemv on x86-64 (fused multiply-add)
                     let w = q[0].mul_add(d[0], q[1] * d[1]);
-                    [
-                        p[0] + 2.0 * (w * d[0]) - q[0],
-                        p[1] + 2.0 * (w * d[1]) - q[1],
-                    ]
+                    [p[0] + 2.0 * (w * d[0]) - q[0], p[1] + 2.0 * (w * d[1]) - q[1]]
                 })
                 .collect()
         };
@@ -614,10 +498,7 @@ pub fn formula_shape(p: &Value) -> Result<(Vec<f64>, Vec<f64>), String> {
         match (x, y) {
             (Some(x), Some(y)) if x.is_finite() && y.is_finite() => a.push([x, y]),
             _ => {
-                return Err(format!(
-                    "It can't be worked out at t = {}.",
-                    super::np::pyround(t, 3)
-                ));
+                return Err(format!("It can't be worked out at t = {}.", super::np::pyround(t, 3)));
             }
         }
     }
@@ -633,11 +514,7 @@ pub fn shape_points(p: &Value) -> Result<(Vec<f64>, Vec<f64>), String> {
         Some(uv) => uv,
         None => formula_shape(p)?,
     };
-    if p.get("mirror").is_some_and(Value::truthy) {
-        Ok((u, v.iter().map(|x| -x).collect()))
-    } else {
-        Ok((u, v))
-    }
+    if p.get("mirror").is_some_and(Value::truthy) { Ok((u, v.iter().map(|x| -x).collect())) } else { Ok((u, v)) }
 }
 
 // ------------------------------------------------------------------ laying along paths
@@ -646,16 +523,9 @@ pub fn shape_points(p: &Value) -> Result<(Vec<f64>, Vec<f64>), String> {
 fn normals(pts: &[P]) -> Vec<P> {
     let unit = |d: P| {
         let n = np_hypot(d[0], d[1]);
-        if n > 1e-12 {
-            [d[0] / n, d[1] / n]
-        } else {
-            [0.0, 0.0]
-        }
+        if n > 1e-12 { [d[0] / n, d[1] / n] } else { [0.0, 0.0] }
     };
-    let d: Vec<P> = pts
-        .windows(2)
-        .map(|w| unit([w[1][0] - w[0][0], w[1][1] - w[0][1]]))
-        .collect();
+    let d: Vec<P> = pts.windows(2).map(|w| unit([w[1][0] - w[0][0], w[1][1] - w[0][1]])).collect();
     let mut t = Vec::with_capacity(pts.len());
     t.push(d[0]);
     for w in d.windows(2) {
@@ -670,8 +540,7 @@ fn normals(pts: &[P]) -> Vec<P> {
         .collect()
 }
 
-/// Points at distances `s` along the path moved `v` to its side (`_lay`);
-/// before its start / past its end: straight on.
+/// Points at distances `s` along the path moved `v` to its side (`_lay`); before its start / past its end: straight on.
 fn lay(pts: &[P], lengths: &[f64], s: &[f64], v: &[f64]) -> Vec<P> {
     let xs: Vec<f64> = pts.iter().map(|q| q[0]).collect();
     let ys: Vec<f64> = pts.iter().map(|q| q[1]).collect();
@@ -735,36 +604,20 @@ pub fn shape_paths(paths: Vec<Vec<P>>, p: &Value) -> Vec<Vec<P>> {
             }
             let s: Vec<f64> = u.iter().map(|x| x * total).collect();
             let w: Vec<f64> = v.iter().map(|x| x * total).collect();
-            lay(&a, &ln, &s, &w)
-                .into_iter()
-                .map(|q| [q[0] * k, q[1]])
-                .collect()
+            lay(&a, &ln, &s, &w).into_iter().map(|q| [q[0] * k, q[1]]).collect()
         })
         .collect()
 }
 
-/// The pattern laid along each path (pieces of one curve); unchanged if the
-/// formula can't be worked out.
+/// The pattern laid along each path (pieces of one curve); unchanged if the formula can't be worked out.
 pub fn pattern_paths(paths: Vec<Vec<P>>, p: &Value) -> Vec<Vec<P>> {
     let Ok((u, v)) = loop_points(p) else {
         return paths;
     };
     let k = getf(p, "k");
     let loops = getf(p, "loops");
-    let screens: Vec<Vec<P>> = paths
-        .iter()
-        .map(|path| path.iter().map(|q| [q[0] / k, q[1]]).collect())
-        .collect();
-    let lengths: Vec<Vec<f64>> = screens
-        .iter()
-        .map(|a| {
-            if a.len() > 1 {
-                cum_lengths(a)
-            } else {
-                vec![0.0]
-            }
-        })
-        .collect();
+    let screens: Vec<Vec<P>> = paths.iter().map(|path| path.iter().map(|q| [q[0] / k, q[1]]).collect()).collect();
+    let lengths: Vec<Vec<f64>> = screens.iter().map(|a| if a.len() > 1 { cum_lengths(a) } else { vec![0.0] }).collect();
     let ends: Vec<f64> = lengths.iter().map(|ln| ln[ln.len() - 1]).collect();
     let spans: Vec<(f64, f64)> = if p.get("each").is_some_and(Value::truthy) {
         ends.iter().map(|&e| (0.0, e)).collect()
@@ -803,11 +656,7 @@ pub fn pattern_paths(paths: Vec<Vec<P>>, p: &Value) -> Vec<Vec<P>> {
         // max(LOOP_SAMPLES, ceil(need / LOOP_SAMPLES) * LOOP_SAMPLES)
         let c = (need / LOOP_SAMPLES as f64).ceil();
         let ls = LOOP_SAMPLES as i64;
-        let mut per: i64 = if c * ls as f64 > ls as f64 {
-            if c < 1e12 { c as i64 * ls } else { 1 << 50 }
-        } else {
-            ls
-        };
+        let mut per: i64 = if c * ls as f64 > ls as f64 { if c < 1e12 { c as i64 * ls } else { 1 << 50 } } else { ls };
         per = per.min((MAX_POINTS / (last - first).max(1)).max(8));
         let t = linspace(0.0, 1.0, per as usize + 1);
         let uu: Vec<f64> = t.iter().map(|&x| interp(x, &ut, &u)).collect();
@@ -832,9 +681,7 @@ pub fn pattern_paths(paths: Vec<Vec<P>>, p: &Value) -> Vec<Vec<P>> {
         for x in &mut s {
             *x = *x / loops * total - offset;
         }
-        let inside: Vec<usize> = (0..s.len())
-            .filter(|&i| s[i] >= 0.0 && s[i] <= size)
-            .collect();
+        let inside: Vec<usize> = (0..s.len()).filter(|&i| s[i] >= 0.0 && s[i] <= size).collect();
         let (Some(&i0), Some(&i1)) = (inside.first(), inside.last()) else {
             out.push(back(a));
             continue;
@@ -858,8 +705,7 @@ pub fn pattern_paths(paths: Vec<Vec<P>>, p: &Value) -> Vec<Vec<P>> {
 
 /// Whether the holder (shape / stroke / funnel curve) has formulas.
 pub fn has_formula(holder: &Value) -> bool {
-    holder.get("shape").is_some_and(Value::truthy)
-        || holder.get("pattern").is_some_and(Value::truthy)
+    holder.get("shape").is_some_and(Value::truthy) || holder.get("pattern").is_some_and(Value::truthy)
 }
 
 /// The paths with the holder's shape, then its pattern, on them.

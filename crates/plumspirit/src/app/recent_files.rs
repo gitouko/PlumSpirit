@@ -15,19 +15,12 @@ impl PlumSpiritApp {
     /// Re-checks which entries' files exist (at most every 2 s unless forced).
     pub(super) fn refresh_recent_status(&mut self, force: bool) {
         if !force
-            && self
-                .recent_checked
-                .is_some_and(|t| t.elapsed() < STATUS_INTERVAL)
+            && self.recent_checked.is_some_and(|t| t.elapsed() < STATUS_INTERVAL)
             && self.recent_missing.len() == self.recent.entries().len()
         {
             return;
         }
-        self.recent_missing = self
-            .recent
-            .entries()
-            .iter()
-            .map(|e| !e.path.is_file())
-            .collect();
+        self.recent_missing = self.recent.entries().iter().map(|e| !e.path.is_file()).collect();
         self.recent_checked = Some(Instant::now());
     }
 
@@ -35,10 +28,7 @@ impl PlumSpiritApp {
         if let Some(dir) = &self.config_dir
             && let Err(e) = recent::save(dir, &self.recent)
         {
-            log::error!(
-                "could not save the recent files list to {}: {e}",
-                dir.display()
-            );
+            log::error!("could not save the recent files list to {}: {e}", dir.display());
         }
         self.refresh_recent_status(true);
     }
@@ -50,12 +40,7 @@ impl PlumSpiritApp {
         self.save_recent();
     }
 
-    pub(super) fn apply_recent_action(
-        &mut self,
-        a: RecentAction,
-        frame: &eframe::Frame,
-        ctx: &egui::Context,
-    ) {
+    pub(super) fn apply_recent_action(&mut self, a: RecentAction, frame: &eframe::Frame, ctx: &egui::Context) {
         match a {
             RecentAction::Open(p) => {
                 if !p.is_file() {
@@ -74,11 +59,7 @@ impl PlumSpiritApp {
                 }
             }
             RecentAction::Locate(old) => {
-                let dir = old
-                    .parent()
-                    .filter(|d| d.is_dir())
-                    .map(Path::to_path_buf)
-                    .or_else(|| self.last_dir.clone());
+                let dir = old.parent().filter(|d| d.is_dir()).map(Path::to_path_buf).or_else(|| self.last_dir.clone());
                 if !files::NATIVE_DIALOGS {
                     self.dialog = Some(Dialog::PathPrompt {
                         purpose: PromptPurpose::Locate(old),
@@ -100,10 +81,7 @@ impl PlumSpiritApp {
                 if self.recent.remove(&p) {
                     self.save_recent();
                     self.set_status(
-                        format!(
-                            "Removed {} from Recent Files (the file is not touched).",
-                            p.display()
-                        ),
+                        format!("Removed {} from Recent Files (the file is not touched).", p.display()),
                         StatusKind::Info,
                     );
                 }
@@ -111,16 +89,16 @@ impl PlumSpiritApp {
             RecentAction::ClearMissing => {
                 let n = self.recent.clear_missing(Path::is_file);
                 self.save_recent();
-                self.set_status(
-                    format!("Removed {n} missing file(s) from Recent Files."),
-                    StatusKind::Info,
-                );
+                self.set_status(format!("Removed {n} missing file(s) from Recent Files."), StatusKind::Info);
             }
             RecentAction::Clear => {
                 let n = self.recent.clear();
                 self.save_recent();
                 self.set_status(
-                    format!("Cleared {n} entr{} from Recent Files (pinned ones stay; no file is touched).", if n == 1 { "y" } else { "ies" }),
+                    format!(
+                        "Cleared {n} entr{} from Recent Files (pinned ones stay; no file is touched).",
+                        if n == 1 { "y" } else { "ies" }
+                    ),
                     StatusKind::Info,
                 );
             }
@@ -130,10 +108,7 @@ impl PlumSpiritApp {
     /// Locate…: the entry follows the file to `new`, which is then opened.
     pub(super) fn located(&mut self, old: &Path, new: PathBuf, ctx: &egui::Context) {
         if !new.is_file() {
-            self.set_status(
-                format!("{} does not exist.", new.display()),
-                StatusKind::Warning,
-            );
+            self.set_status(format!("{} does not exist.", new.display()), StatusKind::Warning);
             return;
         }
         self.recent.relocate(old, &recent::canonical(&new));

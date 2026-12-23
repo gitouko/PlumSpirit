@@ -1,8 +1,6 @@
-//! `phrase_detect`: phrases of a time-ordered note list — split where a
-//! rest longer than a threshold separates two onsets (silence measured from
-//! the latest end so far, so overlapping notes never make a rest), and
-//! optionally at every bar line — plus a phrase's contour slope. Flat
-//! bounds into the index list, no allocation per phrase.
+//! `phrase_detect`: phrases of a time-ordered note list — split where a rest longer than a threshold separates two
+//! onsets (silence measured from the latest end so far, so overlapping notes never make a rest), and optionally at
+//! every bar line — plus a phrase's contour slope. Flat bounds into the index list, no allocation per phrase.
 
 use super::super::TNote;
 use crate::view::grid::MeterMap;
@@ -15,10 +13,8 @@ pub struct Phrases {
 }
 
 impl Phrases {
-    /// Splits `idx` (indices into `notes`, sorted by start) before a note
-    /// that starts more than `rest` ticks after every earlier note of the
-    /// phrase has ended, and — with `bars` — before the first note of each
-    /// new bar.
+    /// Splits `idx` (indices into `notes`, sorted by start) before a note that starts more than `rest` ticks after
+    /// every earlier note of the phrase has ended, and — with `bars` — before the first note of each new bar.
     pub fn of(notes: &[TNote], idx: &[usize], rest: u64, bars: Option<&MeterMap>) -> Phrases {
         let mut bounds = Vec::new();
         let mut sounding_until = 0u64;
@@ -43,15 +39,9 @@ impl Phrases {
         Phrases { bounds }
     }
 
-    /// [`Phrases::of`] with each note's own threshold: the rest before note
-    /// `idx[k]` splits when it is longer than `rest(idx[k])` (a Control
-    /// Sweep of the rest, E0422).
-    pub fn of_by(
-        notes: &[TNote],
-        idx: &[usize],
-        rest: &dyn Fn(usize) -> u64,
-        bars: Option<&MeterMap>,
-    ) -> Phrases {
+    /// [`Phrases::of`] with each note's own threshold: the rest before note `idx[k]` splits when it is longer than
+    /// `rest(idx[k])` (a Control Sweep of the rest, E0422).
+    pub fn of_by(notes: &[TNote], idx: &[usize], rest: &dyn Fn(usize) -> u64, bars: Option<&MeterMap>) -> Phrases {
         let mut bounds = Vec::new();
         let mut sounding_until = 0u64;
         let mut prev_start = None;
@@ -75,9 +65,8 @@ impl Phrases {
         Phrases { bounds }
     }
 
-    /// [`Phrases::of`] without bar lines, with each note's own threshold:
-    /// the rest before note `idx[k]` splits when it is longer than
-    /// `rest(idx[k])` (V09-S38: Paint V2's swept phrase rest).
+    /// [`Phrases::of`] without bar lines, with each note's own threshold: the rest before note `idx[k]` splits when it
+    /// is longer than `rest(idx[k])` (V09-S38: Paint V2's swept phrase rest).
     pub fn of_with(notes: &[TNote], idx: &[usize], rest: &dyn Fn(usize) -> u64) -> Phrases {
         let mut bounds = Vec::new();
         let mut sounding_until = 0u64;
@@ -141,13 +130,7 @@ mod tests {
     use crate::model::timing::Division;
 
     fn note(start: u64, dur: u64, pitch: u8) -> TNote {
-        TNote {
-            start,
-            dur,
-            pitch,
-            vel: 100,
-            ..Default::default()
-        }
+        TNote { start, dur, pitch, vel: 100, ..Default::default() }
     }
 
     #[test]
@@ -176,9 +159,7 @@ mod tests {
 
     #[test]
     fn contour_slopes_are_least_squares_fits() {
-        let rising: Vec<TNote> = (0..8)
-            .map(|k| note(k * 240, 100, 60 + 2 * k as u8))
-            .collect();
+        let rising: Vec<TNote> = (0..8).map(|k| note(k * 240, 100, 60 + 2 * k as u8)).collect();
         let idx: Vec<usize> = (0..8).collect();
         assert!((contour_slope(&rising, &idx) - 2.0 / 240.0).abs() < 1e-12);
         let flat = vec![note(0, 10, 60), note(0, 10, 72)];

@@ -1,14 +1,10 @@
-//! Embedded branding (B1-0175): the owner's official PlumSpirit logo (the plum)
-//! and wordmark (the plum left of "Plum" + "Spirit"), derived from the owner's
-//! artwork by `tools/make_icons.py` — transparent, un-matted (no white fringe)
-//! PNGs in `assets/brand/`; provenance and hashes in
-//! `docs/references/v1_0_beta1/LOGO_PROVENANCE.md` (B1-0176).
+//! Embedded branding (B1-0175): the owner's official PlumSpirit logo (the plum) and wordmark (the plum left of "Plum" +
+//! "Spirit"), derived from the owner's artwork by `tools/make_icons.py` — transparent, un-matted (no white fringe) PNGs
+//! in `assets/brand/`; provenance and hashes in `docs/references/v1_0_beta1/LOGO_PROVENANCE.md` (B1-0176).
 //!
-//! Each image comes in a few pixel sizes; a draw takes the smallest one at
-//! least as large as its on-screen pixels (UI scale and display density
-//! included), decoded once on first use and kept as a texture. The light
-//! theme's wordmark has the owner's colors; the dark theme's has its letters
-//! lightened (hue kept) so they read on the dark background.
+//! Each image comes in a few pixel sizes; a draw takes the smallest one at least as large as its on-screen pixels (UI
+//! scale and display density included), decoded once on first use and kept as a texture. The light theme's wordmark has
+//! the owner's colors; the dark theme's has its letters lightened (hue kept) so they read on the dark background.
 
 use std::collections::HashMap;
 
@@ -21,33 +17,15 @@ const LOGO: [(u32, &[u8]); 4] = [
 ];
 /// The wordmark for light backgrounds, by height in pixels.
 const WORDMARK_LIGHT: [(u32, &[u8]); 3] = [
-    (
-        72,
-        include_bytes!("../../../assets/brand/wordmark_light_72.png"),
-    ),
-    (
-        144,
-        include_bytes!("../../../assets/brand/wordmark_light_144.png"),
-    ),
-    (
-        288,
-        include_bytes!("../../../assets/brand/wordmark_light_288.png"),
-    ),
+    (72, include_bytes!("../../../assets/brand/wordmark_light_72.png")),
+    (144, include_bytes!("../../../assets/brand/wordmark_light_144.png")),
+    (288, include_bytes!("../../../assets/brand/wordmark_light_288.png")),
 ];
 /// The wordmark for dark backgrounds, by height in pixels.
 const WORDMARK_DARK: [(u32, &[u8]); 3] = [
-    (
-        72,
-        include_bytes!("../../../assets/brand/wordmark_dark_72.png"),
-    ),
-    (
-        144,
-        include_bytes!("../../../assets/brand/wordmark_dark_144.png"),
-    ),
-    (
-        288,
-        include_bytes!("../../../assets/brand/wordmark_dark_288.png"),
-    ),
+    (72, include_bytes!("../../../assets/brand/wordmark_dark_72.png")),
+    (144, include_bytes!("../../../assets/brand/wordmark_dark_144.png")),
+    (288, include_bytes!("../../../assets/brand/wordmark_dark_288.png")),
 ];
 
 /// One branding image.
@@ -61,11 +39,7 @@ pub enum Brand {
 impl Brand {
     /// The wordmark for the current theme.
     pub fn wordmark(dark: bool) -> Brand {
-        if dark {
-            Brand::WordmarkDark
-        } else {
-            Brand::WordmarkLight
-        }
+        if dark { Brand::WordmarkDark } else { Brand::WordmarkLight }
     }
 
     fn sizes(self) -> &'static [(u32, &'static [u8])] {
@@ -85,15 +59,10 @@ impl Brand {
     }
 }
 
-/// The size (height) of `brand` to draw `px` pixels tall: the smallest at
-/// least that tall, else the largest.
+/// The size (height) of `brand` to draw `px` pixels tall: the smallest at least that tall, else the largest.
 pub fn pick(brand: Brand, px: f32) -> (u32, &'static [u8]) {
     let sizes = brand.sizes();
-    sizes
-        .iter()
-        .copied()
-        .find(|(h, _)| *h as f32 >= px)
-        .unwrap_or(sizes[sizes.len() - 1])
+    sizes.iter().copied().find(|(h, _)| *h as f32 >= px).unwrap_or(sizes[sizes.len() - 1])
 }
 
 /// Decodes an embedded PNG (straight alpha).
@@ -110,11 +79,7 @@ pub fn window_icon() -> egui::IconData {
     let img = image::load_from_memory_with_format(LOGO[3].1, image::ImageFormat::Png)
         .expect("embedded logo decodes")
         .to_rgba8();
-    egui::IconData {
-        width: img.width(),
-        height: img.height(),
-        rgba: img.into_raw(),
-    }
+    egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
 }
 
 /// The branding textures, decoded on first use, one per (image, size).
@@ -125,20 +90,11 @@ pub struct BrandTextures {
 
 impl BrandTextures {
     /// `brand` drawn `height` points tall: its texture and on-screen size.
-    pub fn sized(
-        &mut self,
-        ctx: &egui::Context,
-        brand: Brand,
-        height: f32,
-    ) -> egui::load::SizedTexture {
+    pub fn sized(&mut self, ctx: &egui::Context, brand: Brand, height: f32) -> egui::load::SizedTexture {
         let px = height * ctx.pixels_per_point();
         let (h, png) = pick(brand, px);
         let tex = self.loaded.entry((brand, h)).or_insert_with(|| {
-            ctx.load_texture(
-                format!("{}-{h}", brand.name()),
-                decode(png),
-                egui::TextureOptions::LINEAR,
-            )
+            ctx.load_texture(format!("{}-{h}", brand.name()), decode(png), egui::TextureOptions::LINEAR)
         });
         let [w, hh] = tex.size();
         let width = height * w as f32 / hh.max(1) as f32;
@@ -151,9 +107,7 @@ mod tests {
     use super::*;
 
     fn rgba(png: &[u8]) -> image::RgbaImage {
-        image::load_from_memory_with_format(png, image::ImageFormat::Png)
-            .unwrap()
-            .to_rgba8()
+        image::load_from_memory_with_format(png, image::ImageFormat::Png).unwrap().to_rgba8()
     }
 
     #[test]
@@ -176,43 +130,27 @@ mod tests {
         }
     }
 
-    /// B1-0175: transparent, dark-safe assets — clear corners, and no opaque
-    /// neutral near-white pixel on the outline (the old white background's
-    /// fringe; the dark wordmark's pale lavender letters are tinted, not
-    /// white).
+    /// B1-0175: transparent, dark-safe assets — clear corners, and no opaque neutral near-white pixel on the outline
+    /// (the old white background's fringe; the dark wordmark's pale lavender letters are tinted, not white).
     #[test]
     fn branding_is_transparent_without_a_white_fringe() {
-        let all = LOGO
-            .iter()
-            .chain(WORDMARK_LIGHT.iter())
-            .chain(WORDMARK_DARK.iter());
+        let all = LOGO.iter().chain(WORDMARK_LIGHT.iter()).chain(WORDMARK_DARK.iter());
         for (s, png) in all {
             let img = rgba(png);
             let (w, h) = (img.width(), img.height());
             for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
-                assert_eq!(
-                    img.get_pixel(x, y)[3],
-                    0,
-                    "{s}: corner ({x}, {y}) not clear"
-                );
+                assert_eq!(img.get_pixel(x, y)[3], 0, "{s}: corner ({x}, {y}) not clear");
             }
             let clear = |x: i64, y: i64| {
-                x < 0
-                    || y < 0
-                    || x >= w as i64
-                    || y >= h as i64
-                    || img.get_pixel(x as u32, y as u32)[3] == 0
+                x < 0 || y < 0 || x >= w as i64 || y >= h as i64 || img.get_pixel(x as u32, y as u32)[3] == 0
             };
             let mut fringe = 0;
             for y in 0..h {
                 for x in 0..w {
                     let p = img.get_pixel(x, y);
                     let (xi, yi) = (x as i64, y as i64);
-                    let edge = p[3] > 0
-                        && (clear(xi - 1, yi)
-                            || clear(xi + 1, yi)
-                            || clear(xi, yi - 1)
-                            || clear(xi, yi + 1));
+                    let edge =
+                        p[3] > 0 && (clear(xi - 1, yi) || clear(xi + 1, yi) || clear(xi, yi - 1) || clear(xi, yi + 1));
                     if edge
                         && p[3] >= 96
                         && p[0].min(p[1]).min(p[2]) >= 220

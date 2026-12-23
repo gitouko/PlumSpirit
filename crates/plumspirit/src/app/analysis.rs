@@ -1,23 +1,18 @@
 //! Keeps the analysis engine's index in step with the document and answers
 //! position queries for the Progressor (and other consumers).
 //!
-//! * The index is derived data, rebuilt incrementally: small edits (a few
-//!   chunks) synchronously, large ones (opening a project, huge pastes) on a
-//!   worker thread with a cancel flag. One build runs at a time; edits made
-//!   meanwhile are picked up when it finishes (its result becomes the base of
-//!   the next incremental build), so builds never pile up.
-//! * A result is only *used* when it describes the current document exactly
-//!   (same chunks, same corrections); until then the last values are shown as
-//!   "updating", never as current.
+//! * The index is derived data, rebuilt incrementally: small edits (a few chunks) synchronously, large ones (opening a
+//!   project, huge pastes) on a worker thread with a cancel flag. One build runs at a time; edits made meanwhile are
+//!   picked up when it finishes (its result becomes the base of the next incremental build), so builds never pile up.
+//! * A result is only *used* when it describes the current document exactly (same chunks, same corrections); until then
+//!   the last values are shown as "updating", never as current.
 //! * Position queries are synchronous and cheap (binary searches over the
 //!   index), so seeking and scrubbing never queue work.
 //! * Peaks (optional template fields) come from a [`PeakProfile`] built on a
 //!   worker when first needed, per scope and tempo map.
 
 use plumspirit_engine::analysis::profile::{PeakProfile, window_peak_poly};
-use plumspirit_engine::analysis::{
-    AnalysisIndex, Metrics, Scope, Timing, TrackInput, document_corrections,
-};
+use plumspirit_engine::analysis::{AnalysisIndex, Metrics, Scope, Timing, TrackInput, document_corrections};
 use plumspirit_engine::model::PlumDocument;
 use plumspirit_engine::model::correction::Correction;
 use std::sync::Arc;
@@ -25,8 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-/// Chunks rebuilt synchronously at most (≈ 4096 notes each, ~50 µs per chunk);
-/// more go to a worker.
+/// Chunks rebuilt synchronously at most (≈ 4096 notes each, ~50 µs per chunk); more go to a worker.
 pub const SYNC_CHUNKS: usize = 48;
 
 /// Cheap per-frame key of everything the index depends on.
@@ -57,13 +51,9 @@ impl NotesKey {
             clips: if doc.clips_are_identity() {
                 0
             } else {
-                doc.clips().contents().iter().fold(
-                    doc.clips().revision().wrapping_add(1),
-                    |a, c| {
-                        a.wrapping_mul(0x100_0000_01B3)
-                            .wrapping_add(c.notes.content_revision())
-                    },
-                )
+                doc.clips().contents().iter().fold(doc.clips().revision().wrapping_add(1), |a, c| {
+                    a.wrapping_mul(0x100_0000_01B3).wrapping_add(c.notes.content_revision())
+                })
             },
         }
     }
@@ -84,10 +74,7 @@ impl TimingKey {
             doc_generation,
             structure: doc.structure_revision(),
             tempo: doc.tempo_revision(),
-            events: doc
-                .tracks()
-                .iter()
-                .fold(0u64, |a, t| a.wrapping_add(t.events_revision())),
+            events: doc.tracks().iter().fold(0u64, |a, t| a.wrapping_add(t.events_revision())),
         }
     }
 }
@@ -107,9 +94,8 @@ struct ProfileJob {
     cancel: Arc<AtomicBool>,
 }
 
-/// Profile updates that re-sweep at most this many blocks (≈ 256 event
-/// ticks each, well under a millisecond in all) run at once, so peaks stay
-/// current through small edits; larger ones go to a worker.
+/// Profile updates that re-sweep at most this many blocks (≈ 256 event ticks each, well under a millisecond in all) run
+/// at once, so peaks stay current through small edits; larger ones go to a worker.
 const SYNC_UPDATE_BLOCKS: usize = 64;
 /// Starts and ends of changed pieces examined at once for such an update
 /// (a few chunks); more: the delta is taken on the worker.
@@ -134,14 +120,8 @@ pub struct Peaks {
 
 #[cfg(test)]
 impl Peaks {
-    pub const NONE: Peaks = Peaks {
-        window: false,
-        so_far: false,
-    };
-    pub const ALL: Peaks = Peaks {
-        window: true,
-        so_far: true,
-    };
+    pub const NONE: Peaks = Peaks { window: false, so_far: false };
+    pub const ALL: Peaks = Peaks { window: true, so_far: true };
 }
 
 /// One analysed position (what consumers display).
@@ -151,9 +131,8 @@ pub struct Snapshot {
     pub peak_nps: Option<u64>,
     pub peak_poly: Option<u64>,
     pub peak_poly_1s: Option<u64>,
-    /// v0.9 V09-S17: notes that have ended at or before the position — the
-    /// MIDI Player's Passed, as Kiva counts (`docs/PLAYER.md` P4); the
-    /// Progressor's Notes count started notes (`metrics.notes_passed`).
+    /// v0.9 V09-S17: notes that have ended at or before the position — the MIDI Player's Passed, as Kiva counts
+    /// (`docs/PLAYER.md` P4); the Progressor's Notes count started notes (`metrics.notes_passed`).
     pub ended: u64,
     /// The values describe an earlier version of the document.
     pub stale: bool,
@@ -176,8 +155,7 @@ pub struct Finished {
     pub notes: u64,
 }
 
-/// Readers of the analysis at once: the Progressor (or Selection
-/// Analytics) and the MIDI Player.
+/// Readers of the analysis at once: the Progressor (or Selection Analytics) and the MIDI Player.
 const CONSUMERS: usize = 2;
 
 #[derive(Default)]
@@ -189,12 +167,10 @@ pub struct AnalysisService {
     corrections: Vec<Option<Correction>>,
     timing: Option<(TimingKey, Arc<Timing>)>,
     job: Option<BuildJob>,
-    /// Peak profiles, most recently used first, at most [`CONSUMERS`]: the
-    /// Progressor and the MIDI Player query different scopes at once
-    /// (v0.9 V09-S17, `docs/PLAYER.md` P4) and must not cancel each other.
-    /// Each keeps the index it describes: the base of its ranged update
-    /// after an edit (v0.9 V09-S18, `docs/INSPECTOR.md` I6), and its address
-    /// stays reserved while the key names it.
+    /// Peak profiles, most recently used first, at most [`CONSUMERS`]: the Progressor and the MIDI Player query
+    /// different scopes at once (v0.9 V09-S17, `docs/PLAYER.md` P4) and must not cancel each other. Each keeps the
+    /// index it describes: the base of its ranged update after an edit (v0.9 V09-S18, `docs/INSPECTOR.md` I6), and its
+    /// address stays reserved while the key names it.
     profiles: Vec<(ProfileKey, Arc<PeakProfile>, Arc<AnalysisIndex>)>,
     /// Running profile builds, at most [`CONSUMERS`].
     profile_jobs: Vec<ProfileJob>,
@@ -206,8 +182,7 @@ pub struct AnalysisService {
     /// Position queries answered from the index (not from the last-query
     /// cache): formatting the readout never adds to it (§202).
     pub queries_computed: u64,
-    /// Peak profiles brought up to date at once by a ranged update
-    /// (diagnostics, tests).
+    /// Peak profiles brought up to date at once by a ranged update (diagnostics, tests).
     pub profiles_updated: u64,
 }
 
@@ -225,9 +200,8 @@ impl AnalysisService {
         }
     }
 
-    /// L-H03: raises every running build's cancel flag without waiting
-    /// (Close Project, on the GUI thread, before [`AnalysisService::release`]
-    /// drains them on the reaper).
+    /// L-H03: raises every running build's cancel flag without waiting (Close Project, on the GUI thread, before
+    /// [`AnalysisService::release`] drains them on the reaper).
     pub fn cancel_jobs(&self) {
         if let Some(j) = &self.job {
             j.cancel.store(true, Ordering::Relaxed);
@@ -250,10 +224,7 @@ impl AnalysisService {
 
     /// The index, when it describes the current document.
     pub fn index(&self) -> Option<&Arc<AnalysisIndex>> {
-        self.current
-            .is_some()
-            .then_some(self.index.as_ref())
-            .flatten()
+        self.current.is_some().then_some(self.index.as_ref()).flatten()
     }
 
     /// A build is running.
@@ -263,11 +234,7 @@ impl AnalysisService {
 
     pub fn heap_bytes(&self) -> usize {
         self.index.as_ref().map_or(0, |i| i.heap_bytes())
-            + self
-                .profiles
-                .iter()
-                .map(|(_, p, _)| p.heap_bytes())
-                .sum::<usize>()
+            + self.profiles.iter().map(|(_, p, _)| p.heap_bytes()).sum::<usize>()
     }
 
     /// Per frame: follows document changes, starts / collects builds. Returns
@@ -285,10 +252,7 @@ impl AnalysisService {
                 Ok(result) => {
                     let job = self.job.take().expect("checked");
                     if let Some(idx) = result {
-                        finished = Some(Finished {
-                            elapsed: job.started.elapsed(),
-                            notes: job.notes,
-                        });
+                        finished = Some(Finished { elapsed: job.started.elapsed(), notes: job.notes });
                         // L-S48: the index it replaces is freed on the
                         // reaper (560 MB at 562M notes: a 78 ms frame on the
                         // owner's PC when the Undo of an Import Into settled).
@@ -337,21 +301,14 @@ impl AnalysisService {
             let c2 = Arc::clone(&cancel);
             let (tx, rx) = std::sync::mpsc::channel();
             let notes = doc.note_count() as u64;
-            let spawned = std::thread::Builder::new()
-                .name("plumspirit-analysis".into())
-                .spawn(move || {
-                    let r = AnalysisIndex::build(&inputs, prev.as_deref(), Some(&c2));
-                    let _ = tx.send(r);
-                });
+            let spawned = std::thread::Builder::new().name("plumspirit-analysis".into()).spawn(move || {
+                let r = AnalysisIndex::build(&inputs, prev.as_deref(), Some(&c2));
+                let _ = tx.send(r);
+            });
             match spawned {
                 Ok(_) => {
                     self.builds_started += 1;
-                    self.job = Some(BuildJob {
-                        rx,
-                        cancel,
-                        started: Instant::now(),
-                        notes,
-                    });
+                    self.job = Some(BuildJob { rx, cancel, started: Instant::now(), notes });
                 }
                 Err(e) => log::warn!("analysis thread could not start: {e}"),
             }
@@ -359,36 +316,18 @@ impl AnalysisService {
         finished
     }
 
-    /// The scope's analysis at `tick`. `peaks`: also the peak fields (built in
-    /// the background when first asked for; `None` until ready). Returns the
-    /// last values (marked stale) while the index is being updated, and `None`
-    /// before anything was ever analysed.
-    pub fn query(
-        &mut self,
-        tick: u64,
-        scope: &Scope,
-        window_ns: u64,
-        peaks: Peaks,
-    ) -> Option<Snapshot> {
-        let (Some(notes), Some(idx), Some((tkey, timing))) =
-            (self.current, self.index.clone(), self.timing.clone())
+    /// The scope's analysis at `tick`. `peaks`: also the peak fields (built in the background when first asked for;
+    /// `None` until ready). Returns the last values (marked stale) while the index is being updated, and `None` before
+    /// anything was ever analysed.
+    pub fn query(&mut self, tick: u64, scope: &Scope, window_ns: u64, peaks: Peaks) -> Option<Snapshot> {
+        let (Some(notes), Some(idx), Some((tkey, timing))) = (self.current, self.index.clone(), self.timing.clone())
         else {
             // The same consumer's last answer (its scope and window), else
             // the most recent one.
-            let same = self
-                .last
-                .iter()
-                .find(|(k, _)| k.scope == *scope && k.window_ns == window_ns);
-            return same.or(self.last.first()).map(|(_, s)| Snapshot {
-                stale: true,
-                ..s.clone()
-            });
+            let same = self.last.iter().find(|(k, _)| k.scope == *scope && k.window_ns == window_ns);
+            return same.or(self.last.first()).map(|(_, s)| Snapshot { stale: true, ..s.clone() });
         };
-        let profile = if peaks.so_far {
-            self.ensure_profile(&idx, tkey, &timing, scope, window_ns)
-        } else {
-            None
-        };
+        let profile = if peaks.so_far { self.ensure_profile(&idx, tkey, &timing, scope, window_ns) } else { None };
         let qkey = QueryKey {
             tick,
             notes,
@@ -431,19 +370,9 @@ impl AnalysisService {
     }
 
     fn ensure_profile(
-        &mut self,
-        idx: &Arc<AnalysisIndex>,
-        tkey: TimingKey,
-        timing: &Arc<Timing>,
-        scope: &Scope,
-        window_ns: u64,
+        &mut self, idx: &Arc<AnalysisIndex>, tkey: TimingKey, timing: &Arc<Timing>, scope: &Scope, window_ns: u64,
     ) -> Option<Arc<PeakProfile>> {
-        let key = ProfileKey {
-            index: Arc::as_ptr(idx) as usize,
-            timing: tkey,
-            scope: scope.clone(),
-            window_ns,
-        };
+        let key = ProfileKey { index: Arc::as_ptr(idx) as usize, timing: tkey, scope: scope.clone(), window_ns };
         if let Some(i) = self.profiles.iter().position(|(k, _, _)| *k == key) {
             let hit = self.profiles.remove(i);
             let p = Arc::clone(&hit.1);
@@ -464,17 +393,15 @@ impl AnalysisService {
                 Err(TryRecvError::Empty) => return None,
             }
         }
-        // v0.9 V09-S18 (`docs/INSPECTOR.md` I6): the same consumer's profile
-        // of an earlier index (same tempo map, scope and window) is updated
-        // where the notes changed instead of rebuilt — at once when small.
+        // v0.9 V09-S18 (`docs/INSPECTOR.md` I6): the same consumer's profile of an earlier index (same tempo map, scope
+        // and window) is updated where the notes changed instead of rebuilt — at once when small.
         let mut base = None;
-        if let Some(b) = self.profiles.iter().position(|(k, _, _)| {
-            k.timing == key.timing && k.scope == key.scope && k.window_ns == key.window_ns
-        }) {
-            let (prev_p, prev_i) = (
-                Arc::clone(&self.profiles[b].1),
-                Arc::clone(&self.profiles[b].2),
-            );
+        if let Some(b) = self
+            .profiles
+            .iter()
+            .position(|(k, _, _)| k.timing == key.timing && k.scope == key.scope && k.window_ns == key.window_ns)
+        {
+            let (prev_p, prev_i) = (Arc::clone(&self.profiles[b].1), Arc::clone(&self.profiles[b].2));
             if let Some(delta) = idx.delta_since_within(&prev_i, scope, SYNC_DELTA_EVENTS)
                 && prev_p.update_blocks(&delta, timing) <= SYNC_UPDATE_BLOCKS
                 && let Some(p) = prev_p.update(idx, scope, timing, &delta, None)
@@ -517,22 +444,15 @@ impl AnalysisService {
             })
             .is_ok()
         {
-            self.profile_jobs.push(ProfileJob {
-                key,
-                index: Arc::clone(idx),
-                rx,
-                cancel,
-            });
+            self.profile_jobs.push(ProfileJob { key, index: Arc::clone(idx), rx, cancel });
         }
         None
     }
 
-    /// Keeps a finished profile (most recently used first, at most
-    /// [`CONSUMERS`]).
+    /// Keeps a finished profile (most recently used first, at most [`CONSUMERS`]).
     fn keep_profile(&mut self, key: ProfileKey, p: Arc<PeakProfile>, index: Arc<AnalysisIndex>) {
-        // It supersedes the same consumer's (scope and window) older one.
-        // L-S48: what leaves may hold the last reference to an old index
-        // (hundreds of MB at 500M notes): freed on the reaper.
+        // It supersedes the same consumer's (scope and window) older one. L-S48: what leaves may hold the last
+        // reference to an old index (hundreds of MB at 500M notes): freed on the reaper.
         let (mut gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.profiles)
             .into_iter()
             .partition(|(k, _, _)| k.scope == key.scope && k.window_ns == key.window_ns);
@@ -551,15 +471,11 @@ impl AnalysisService {
         self.timing.as_ref().map(|(_, t)| t)
     }
 
-    /// The scope's peak profile of the current index when it is ready —
-    /// started on a worker, or updated at once after a small edit, exactly as
-    /// a peak query does. The MIDI Inspector's whole-song peaks and charts
-    /// (v0.9 V09-S18, `docs/INSPECTOR.md` I9). `None` while the index or the
-    /// profile is being brought up to date.
+    /// The scope's peak profile of the current index when it is ready — started on a worker, or updated at once after a
+    /// small edit, exactly as a peak query does. The MIDI Inspector's whole-song peaks and charts (v0.9 V09-S18,
+    /// `docs/INSPECTOR.md` I9). `None` while the index or the profile is being brought up to date.
     pub fn profile(&mut self, scope: &Scope, window_ns: u64) -> Option<Arc<PeakProfile>> {
-        let (Some(_), Some(idx), Some((tkey, timing))) =
-            (self.current, self.index.clone(), self.timing.clone())
-        else {
+        let (Some(_), Some(idx), Some((tkey, timing))) = (self.current, self.index.clone(), self.timing.clone()) else {
             return None;
         };
         self.ensure_profile(&idx, tkey, &timing, scope, window_ns)
@@ -587,11 +503,7 @@ mod tests {
         let mut d = PlumDocument::new_project("a".into(), Bpm::DEFAULT, 960);
         let a = NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
         let recs: Vec<NoteRecord> = (0..n).map(|i| NoteRecord::new(i * 10, 30, a)).collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, true)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
         d
     }
 
@@ -613,9 +525,7 @@ mod tests {
         let mut svc = AnalysisService::default();
         svc.sync(&d, 1);
         assert!(svc.index().is_some(), "small: synchronous");
-        let s = svc
-            .query(5000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-            .unwrap();
+        let s = svc.query(5000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
         assert_eq!(s.metrics.notes_passed, 501);
         assert!(!s.stale);
         let big = doc(400_000);
@@ -623,9 +533,7 @@ mod tests {
         assert!(svc.sync(&big, 1).is_none());
         assert!(svc.busy(), "large: on a worker");
         wait(&mut svc, &big);
-        let s = svc
-            .query(10, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-            .unwrap();
+        let s = svc.query(10, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
         assert_eq!(s.metrics.total_notes, 400_000);
     }
 
@@ -634,47 +542,29 @@ mod tests {
         let mut d = doc(100_000);
         let mut svc = AnalysisService::default();
         wait(&mut svc, &d);
-        let before = svc
-            .query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-            .unwrap();
+        let before = svc.query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
         let mut h = History::default();
         let a = NoteAttrs::new(70, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        h.apply(
-            &mut d,
-            Operation::InsertNote {
-                track: 0.into(),
-                record: NoteRecord::new(499_990, 100, a),
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::InsertNote { track: 0.into(), record: NoteRecord::new(499_990, 100, a) }).unwrap();
         svc.sync(&d, 1);
-        let after = svc
-            .query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-            .unwrap();
+        let after = svc.query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
         assert!(!after.stale, "one chunk: rebuilt at once");
         assert_eq!(after.metrics.total_notes, before.metrics.total_notes + 1);
         assert_eq!(after.metrics.poly, before.metrics.poly + 1);
         // A huge edit goes to the worker: meanwhile the old values are stale.
         d.track_mut(0).unwrap().notes.select_all();
-        h.apply(&mut d, Operation::DeleteSelected { track: 0.into() })
-            .unwrap();
+        h.apply(&mut d, Operation::DeleteSelected { track: 0.into() }).unwrap();
         svc.sync(&d, 1);
         if svc.index().is_none() {
-            let s = svc
-                .query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-                .unwrap();
+            let s = svc.query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
             assert!(s.stale);
         }
         wait(&mut svc, &d);
-        let s = svc
-            .query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-            .unwrap();
+        let s = svc.query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
         assert_eq!(s.metrics.total_notes, 0);
         h.undo(&mut d).unwrap();
         wait(&mut svc, &d);
-        let s = svc
-            .query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-            .unwrap();
+        let s = svc.query(500_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
         assert_eq!(s.metrics, after.metrics, "undo restores the exact values");
     }
 
@@ -688,33 +578,18 @@ mod tests {
         d.track_mut(0).unwrap().notes.select_all();
         for i in 0..20 {
             let delta = if i % 2 == 0 { 7 } else { -3 };
-            h.apply(
-                &mut d,
-                Operation::Resize {
-                    track: 0.into(),
-                    delta,
-                },
-            )
-            .unwrap();
+            h.apply(&mut d, Operation::Resize { track: 0.into(), delta }).unwrap();
             svc.sync(&d, 1);
             assert!(svc.busy() || svc.index().is_some());
         }
         wait(&mut svc, &d);
         let builds = svc.builds_started - started;
-        assert!(
-            builds < 20,
-            "{builds} builds for 20 edits: they must coalesce"
-        );
+        assert!(builds < 20, "{builds} builds for 20 edits: they must coalesce");
         let fresh = AnalysisIndex::for_document(&d);
         let timing = Timing::for_document(&d);
         for t in [0, 123_456, 2_000_000, 3_999_999] {
-            let s = svc
-                .query(t, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-                .unwrap();
-            assert_eq!(
-                s.metrics,
-                fresh.metrics(&Scope::Project, &timing, t, DEFAULT_WINDOW_NS)
-            );
+            let s = svc.query(t, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
+            assert_eq!(s.metrics, fresh.metrics(&Scope::Project, &timing, t, DEFAULT_WINDOW_NS));
         }
     }
 
@@ -723,23 +598,13 @@ mod tests {
         let d = doc(20_000);
         let mut svc = AnalysisService::default();
         wait(&mut svc, &d);
-        let s = svc
-            .query(100_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::ALL)
-            .unwrap();
-        assert!(
-            s.peak_poly_1s.is_some(),
-            "window peak is exact without the profile"
-        );
+        let s = svc.query(100_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::ALL).unwrap();
+        assert!(s.peak_poly_1s.is_some(), "window peak is exact without the profile");
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            let s = svc
-                .query(100_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::ALL)
-                .unwrap();
+            let s = svc.query(100_000, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::ALL).unwrap();
             if let (Some(p), Some(n)) = (s.peak_poly, s.peak_nps) {
-                assert_eq!(
-                    p, 3,
-                    "notes of 30 ticks every 10 ticks overlap three at a time"
-                );
+                assert_eq!(p, 3, "notes of 30 ticks every 10 ticks overlap three at a time");
                 assert!(n > 0);
                 break;
             }
@@ -748,23 +613,16 @@ mod tests {
         }
     }
 
-    /// v0.9 V09-S17 (`docs/PLAYER.md` P4): the Progressor (audible tracks)
-    /// and the MIDI Player (the whole project) query different scopes every
-    /// frame; each keeps its peak profile and its last answer instead of
-    /// cancelling the other's.
+    /// v0.9 V09-S17 (`docs/PLAYER.md` P4): the Progressor (audible tracks) and the MIDI Player (the whole project)
+    /// query different scopes every frame; each keeps its peak profile and its last answer instead of cancelling the
+    /// other's.
     #[test]
     fn two_consumers_with_different_scopes_keep_their_peak_profiles() {
         let mut d = doc(20_000);
         d.add_track().unwrap();
         let a = NoteAttrs::new(72, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        let recs: Vec<NoteRecord> = (0..5_000)
-            .map(|i| NoteRecord::new(i * 40, 200, a))
-            .collect();
-        d.track_mut(1)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, true)
-            .unwrap();
+        let recs: Vec<NoteRecord> = (0..5_000).map(|i| NoteRecord::new(i * 40, 200, a)).collect();
+        d.track_mut(1).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
         let first: Scope = Scope::Tracks([d.track(0).unwrap().id()].into_iter().collect());
         let project = Scope::Project;
         let mut svc = AnalysisService::default();
@@ -781,10 +639,7 @@ mod tests {
             {
                 break (a, b);
             }
-            assert!(
-                Instant::now() < deadline,
-                "a profile was canceled by the other consumer"
-            );
+            assert!(Instant::now() < deadline, "a profile was canceled by the other consumer");
             std::thread::sleep(Duration::from_millis(1));
         };
         assert_eq!(a, truth(&d, 100_000, &first));
@@ -813,50 +668,27 @@ mod tests {
         let project = Scope::Project;
         let mut svc = AnalysisService::default();
         wait(&mut svc, &d);
-        assert_eq!(
-            settle(&mut svc, &d, 300_000, &project),
-            truth(&d, 300_000, &project)
-        );
+        assert_eq!(settle(&mut svc, &d, 300_000, &project), truth(&d, 300_000, &project));
         let a = NoteAttrs::new(64, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
         for (k, at) in [250_000u64, 10, 599_990, 300_000].into_iter().enumerate() {
             // A burst of 40 long notes: poly +40 over 20,000 ticks, NPS +40.
             let recs: Vec<NoteRecord> = (0..40).map(|_| NoteRecord::new(at, 20_000, a)).collect();
-            d.track_mut(0)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
             let updated = svc.profiles_updated;
             let jobs = svc.profile_jobs.len();
             svc.sync(&d, 1);
             for t in [0, at, at + 5_000, 300_000, 650_000] {
-                let s = svc
-                    .query(t, &project, DEFAULT_WINDOW_NS, Peaks::ALL)
-                    .expect("analysed");
-                assert!(
-                    !s.stale && s.peak_poly.is_some(),
-                    "edit {k}: peaks current at once"
-                );
+                let s = svc.query(t, &project, DEFAULT_WINDOW_NS, Peaks::ALL).expect("analysed");
+                assert!(!s.stale && s.peak_poly.is_some(), "edit {k}: peaks current at once");
                 assert_eq!(s, truth(&d, t, &project), "edit {k} at tick {t}");
             }
-            assert_eq!(
-                svc.profiles_updated,
-                updated + 1,
-                "edit {k}: one ranged update"
-            );
+            assert_eq!(svc.profiles_updated, updated + 1, "edit {k}: one ranged update");
             assert_eq!(svc.profile_jobs.len(), jobs, "edit {k}: no worker");
         }
         // A large edit (every note's length): the worker, then exact again.
         d.track_mut(0).unwrap().notes.select_all();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .set_selected_durations(77)
-            .unwrap();
-        assert_eq!(
-            settle(&mut svc, &d, 300_000, &project),
-            truth(&d, 300_000, &project)
-        );
+        d.track_mut(0).unwrap().notes.set_selected_durations(77).unwrap();
+        assert_eq!(settle(&mut svc, &d, 300_000, &project), truth(&d, 300_000, &project));
         assert_eq!(svc.profiles.len(), 1, "the superseded profile is dropped");
     }
 
@@ -875,9 +707,8 @@ mod tests {
         }
     }
 
-    /// The service's answer at `tick` once it has caught up (frames are
-    /// simulated: sync + query until the values are current and the peaks
-    /// arrived). Nothing is played.
+    /// The service's answer at `tick` once it has caught up (frames are simulated: sync + query until the values are
+    /// current and the peaks arrived). Nothing is played.
     fn settle(svc: &mut AnalysisService, d: &PlumDocument, tick: u64, scope: &Scope) -> Snapshot {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
@@ -894,9 +725,8 @@ mod tests {
         }
     }
 
-    /// Paused at T: every kind of project change the contract lists updates
-    /// Notes / NPS / Poly / PPS and the peaks without playback, to exactly what
-    /// a fresh analysis of the changed document says (§070, §071, §228).
+    /// Paused at T: every kind of project change the contract lists updates Notes / NPS / Poly / PPS and the peaks
+    /// without playback, to exactly what a fresh analysis of the changed document says (§070, §071, §228).
     #[test]
     fn paused_progressor_follows_every_kind_of_project_change() {
         use plumspirit_engine::model::{Interp, TempoValue, TrackProps};
@@ -945,23 +775,12 @@ mod tests {
 
         // One note at T.
         let a = NoteAttrs::new(90, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        h.apply(
-            &mut d,
-            Operation::InsertNote {
-                track: 0.into(),
-                record: NoteRecord::new(T, 10, a),
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::InsertNote { track: 0.into(), record: NoteRecord::new(T, 10, a) }).unwrap();
         check("insert one note at T", &d, true);
 
         // Delete notes before the playhead.
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .select_range(200_000, 400_000, false);
-        h.apply(&mut d, Operation::DeleteSelected { track: 0.into() })
-            .unwrap();
+        d.track_mut(0).unwrap().notes.select_range(200_000, 400_000, false);
+        h.apply(&mut d, Operation::DeleteSelected { track: 0.into() }).unwrap();
         check("delete notes before T", &d, true);
 
         // Undo / redo.
@@ -970,44 +789,24 @@ mod tests {
         h.redo(&mut d).unwrap();
         check("redo the delete", &d, true);
 
-        // HZ-Chop and SAFOR (transform-platform plugins, committed like every
-        // tool: one undo step).
+        // HZ-Chop and SAFOR (transform-platform plugins, committed like every tool: one undo step).
         for id in ["hz_chop", "safor"] {
-            d.track_mut(0)
-                .unwrap()
-                .notes
-                .select_range(500_000, 650_000, false);
+            d.track_mut(0).unwrap().notes.select_range(500_000, 650_000, false);
             let def = tool(id).unwrap();
             let values = ParamSet::defaults(&(def.spec)().params);
-            let scopes = [TrackScope {
-                index: 0,
-                all: false,
-                content: None,
-            }];
+            let scopes = [TrackScope { index: 0, all: false, content: None }];
             let src = collect_for(def, &d, &scopes, 10_000_000).unwrap();
             let ctx = Ctx::simple(960);
-            let b = BuildCtx {
-                ctx: &ctx,
-                stats: &src.stats,
-                tracks: &src.tracks,
-            };
+            let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
             let k = def.kernel(&values, &b).unwrap();
-            let run = run_kernel(
-                k.as_ref(),
-                &src,
-                def.boundary(&values),
-                &Limits::default(),
-                None,
-            )
-            .unwrap();
+            let run =
+                run_kernel(k.as_ref(), &src, def.boundary(&values), &Limits::preview(Some(1 << 30)), None).unwrap();
             commit(&mut h, &mut d, &run, "Plugin").unwrap();
             check(id, &d, id == "hz_chop");
         }
 
         // Add a track with notes around T, then delete it.
-        let recs: Vec<NoteRecord> = (0..5000)
-            .map(|i| NoteRecord::new(T - 25_000 + i * 10, 400, a))
-            .collect();
+        let recs: Vec<NoteRecord> = (0..5000).map(|i| NoteRecord::new(T - 25_000 + i * 10, 400, a)).collect();
         let mut store = plumspirit_engine::model::NoteStore::new();
         store.insert_sorted_batch(&recs, false).unwrap();
         let t = plumspirit_engine::model::Track::from_parts_exact(
@@ -1016,18 +815,9 @@ mod tests {
             plumspirit_engine::model::EventStore::new(),
             None,
         );
-        h.apply(
-            &mut d,
-            Operation::InsertTracks {
-                index: 1,
-                tracks: vec![t],
-                label: "Add Track",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::InsertTracks { index: 1, tracks: vec![t], label: "Add Track" }).unwrap();
         check("add a track with notes", &d, true);
-        h.apply(&mut d, Operation::DeleteTrack { index: 1 })
-            .unwrap();
+        h.apply(&mut d, Operation::DeleteTrack { index: 1 }).unwrap();
         check("delete that track", &d, true);
         h.apply(&mut d, Operation::AddTrack).unwrap();
         check("add an empty track", &d, false);
@@ -1035,21 +825,9 @@ mod tests {
         // Tempo automation before T: NPS / PPS windows are in seconds.
         let edit = d
             .conductor()
-            .prepare_set_tempo(
-                None,
-                300_000,
-                TempoValue::Bpm(Bpm::from_integer(240).unwrap()),
-                Interp::Linear,
-            )
+            .prepare_set_tempo(None, 300_000, TempoValue::Bpm(Bpm::from_integer(240).unwrap()), Interp::Linear)
             .unwrap();
-        h.apply(
-            &mut d,
-            Operation::Conductor {
-                edit,
-                label: "Tempo",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
         check("tempo edit", &d, true);
         h.undo(&mut d).unwrap();
         check("undo the tempo edit", &d, true);
@@ -1058,16 +836,7 @@ mod tests {
         let mut props: TrackProps = d.track(0).unwrap().props().clone();
         props.tick_correction = 20_000;
         let id = d.track(0).unwrap().id();
-        h.apply(
-            &mut d,
-            Operation::TrackProps {
-                track: id,
-                props,
-                end: None,
-                label: "Track Properties",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::TrackProps { track: id, props, end: None, label: "Track Properties" }).unwrap();
         check("track correction", &d, true);
     }
 
@@ -1082,53 +851,31 @@ mod tests {
         let mut h = History::default();
         let a = NoteAttrs::new(70, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
         let t0 = Instant::now();
-        h.apply(
-            &mut d,
-            Operation::InsertNote {
-                track: 0.into(),
-                record: NoteRecord::new(6_000_005, 50, a),
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::InsertNote { track: 0.into(), record: NoteRecord::new(6_000_005, 50, a) }).unwrap();
         svc.sync(&d, 1);
         let took = t0.elapsed();
         assert!(svc.index().is_some(), "patched in the same frame");
         assert_eq!(svc.builds_started, builds, "no background rebuild");
-        let s = svc
-            .query(6_000_010, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE)
-            .unwrap();
+        let s = svc.query(6_000_010, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::NONE).unwrap();
         let idx = AnalysisIndex::for_document(&d);
-        let m = idx.metrics(
-            &Scope::Project,
-            &Timing::for_document(&d),
-            6_000_010,
-            DEFAULT_WINDOW_NS,
-        );
+        let m = idx.metrics(&Scope::Project, &Timing::for_document(&d), 6_000_010, DEFAULT_WINDOW_NS);
         assert_eq!(s.metrics, m);
         eprintln!("one-note edit, 1.2M notes: edit + sync {took:?}");
     }
 
-    /// §202: the Progressor's text is formatting only — another template
-    /// with the same fields, number format or text never queries again; a
-    /// field that needs other data (a peak) does.
+    /// §202: the Progressor's text is formatting only — another template with the same fields, number format or text
+    /// never queries again; a field that needs other data (a peak) does.
     #[test]
     fn editing_the_progressor_text_never_recomputes_the_analysis() {
-        use crate::app::progressor::{
-            NumberFormat, ProgressorSettings, Readout, Template, Token, render_text,
-        };
+        use crate::app::progressor::{NumberFormat, ProgressorSettings, Readout, Template, Token, render_text};
         let d = doc(5_000);
         let mut svc = AnalysisService::default();
         wait(&mut svc, &d);
         let mut ps = ProgressorSettings::default();
         let frame = |svc: &mut AnalysisService, ps: &ProgressorSettings| {
             let t: Template = Template::parse(&ps.template);
-            let peaks = Peaks {
-                window: t.uses(|k| k == Token::PeakPoly1s),
-                so_far: t.uses(Token::needs_peaks),
-            };
-            let s = svc
-                .query(20_000, &Scope::Project, ps.window_ns(), peaks)
-                .unwrap();
+            let peaks = Peaks { window: t.uses(|k| k == Token::PeakPoly1s), so_far: t.uses(Token::needs_peaks) };
+            let s = svc.query(20_000, &Scope::Project, ps.window_ns(), peaks).unwrap();
             let r = Readout {
                 notes: s.metrics.notes_passed,
                 total: s.metrics.total_notes,
@@ -1146,18 +893,11 @@ mod tests {
         ps.number_format = NumberFormat::Plain;
         let c = frame(&mut svc, &ps);
         assert_ne!(a, b);
-        assert!(
-            b.starts_with("Σ 2,001 of 5,000 · ") && b.ends_with(" NPS"),
-            "{b}"
-        );
+        assert!(b.starts_with("Σ 2,001 of 5,000 · ") && b.ends_with(" NPS"), "{b}");
         assert!(c.starts_with("Σ 2001 of 5000"), "{c}");
         assert_eq!(svc.queries_computed, n, "text edits: no new query");
         ps.template = "{peak_poly_1s}".into();
         frame(&mut svc, &ps);
-        assert_eq!(
-            svc.queries_computed,
-            n + 1,
-            "a field needing other data queries"
-        );
+        assert_eq!(svc.queries_computed, n + 1, "a field needing other data queries");
     }
 }

@@ -1,6 +1,4 @@
-//! Snap to Scale's v0.9 kernel (V09-S39 step 5, `docs/TRANSFORM_ENGINE.md`
-//! "Snap to Scale"): the functions declared by id beside the v0.8 kernel
-//! (`edit.rs` `snap_build`, untouched), with Control Sweeps per note.
+//! Snap to Scale (`docs/TRANSFORM_ENGINE.md` "Snap to Scale"), with Control Sweeps per note.
 
 use super::super::param::*;
 use super::super::registry::BuildCtx;
@@ -10,31 +8,23 @@ use super::super::theory::{KEY_NAMES, Scale, SnapMode, scale_names};
 use super::super::{Growth, Kernel, Output, Source, SourceStats, TNote, TransformError};
 use super::edit::sub_index;
 use super::{note_value, pos};
+use crate::transform::shared::fast_hash::FastMap;
 
 // ===================================================== Snap to Scale (v0.9)
 
 pub(super) const SNAP_CANDIDATES: &[&str] = &["Major and minor", "All modes", "All scales"];
 pub(super) const SNAP_WINDOW: &[&str] = &["The whole selection", "Every bar", "Every N bars"];
-pub(super) const SNAP_TUNING: &[&str] = &[
-    "Just intonation",
-    "24-TET (the listed cents to quarter tones)",
-    "Pythagorean",
-    "Listed cents",
-];
-pub(super) const SNAP_CHORD: &[&str] = &[
-    "Tonic triad",
-    "Degree triad per bar (on its lowest note)",
-    "Chord list (one per bar)",
-];
+pub(super) const SNAP_TUNING: &[&str] =
+    &["Just intonation", "24-TET (the listed cents to quarter tones)", "Pythagorean", "Listed cents"];
+pub(super) const SNAP_CHORD: &[&str] =
+    &["Tonic triad", "Degree triad per bar (on its lowest note)", "Chord list (one per bar)"];
 pub(super) const SNAP_PER: &[&str] = &["Bar", "Beat", "Chord length"];
 pub(super) const SNAP_RULES: &[&str] = &["Melodic minor", "Bebop major", "Bebop dominant"];
 
-/// Snap to Scale's prepared layer in [`Source::aux`] ([`snap_prepare`]):
-/// n05's reference notes.
+/// Snap to Scale's prepared layer in [`Source::aux`] ([`snap_prepare`]): n05's reference notes.
 const SNAP_AUX_REF: usize = 0;
 
-/// 5-limit just intonation and Pythagorean ratios by semitones above the
-/// root (n03).
+/// 5-limit just intonation and Pythagorean ratios by semitones above the root (n03).
 const JUST_RATIOS: [(f64, f64); 12] = [
     (1.0, 1.0),
     (16.0, 15.0),
@@ -70,16 +60,13 @@ fn detect_candidates(which: usize) -> &'static [usize] {
     match which {
         0 => &[0, 1],
         1 => &[0, 4, 5, 6, 7, 1, 8],
-        _ => &[
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
-        ],
+        _ => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
     }
 }
 
-/// n01: the key and scale fitting the notes best — the largest total
-/// length of notes in the scale; on a tie the scale whose root sounds
-/// longest, then the one with fewer pitch classes, then the earlier menu
-/// entry, then the lower root. `weights[pc]`: total length per pitch class.
+/// n01: the key and scale fitting the notes best — the largest total length of notes in the scale; on a tie the scale
+/// whose root sounds longest, then the one with fewer pitch classes, then the earlier menu entry, then the lower root.
+/// `weights[pc]`: total length per pitch class.
 fn detect_scale(weights: &[u64; 12], which: usize) -> (usize, usize) {
     // (fit, root's length, −classes, −menu index, −root), (root, scale).
     type Ranked = ((u64, u64, i64, i64, i64), (usize, usize));
@@ -87,16 +74,8 @@ fn detect_scale(weights: &[u64; 12], which: usize) -> (usize, usize) {
     for &si in detect_candidates(which) {
         for root in 0..12usize {
             let mask = Scale::new(root, si).mask();
-            let fit: u64 = (0..12)
-                .filter(|pc| mask & (1 << pc) != 0)
-                .fold(0u64, |a, pc| a.saturating_add(weights[pc]));
-            let key = (
-                fit,
-                weights[root],
-                -i64::from(mask.count_ones()),
-                -(si as i64),
-                -(root as i64),
-            );
+            let fit: u64 = (0..12).filter(|pc| mask & (1 << pc) != 0).fold(0u64, |a, pc| a.saturating_add(weights[pc]));
+            let key = (fit, weights[root], -i64::from(mask.count_ones()), -(si as i64), -(root as i64));
             if best.as_ref().is_none_or(|b| key > b.0) {
                 best = Some((key, (root, si)));
             }
@@ -105,8 +84,7 @@ fn detect_scale(weights: &[u64; 12], which: usize) -> (usize, usize) {
     best.map_or((0, 0), |b| b.1)
 }
 
-/// Snap to Scale's v0.8 settings (the v0.8 kernel's closure reads the same
-/// values; [`Snap9`] re-reads them here, unchanged).
+/// Snap to Scale's v0.8 settings.
 #[derive(Clone, Debug)]
 struct Snap8 {
     root: usize,
@@ -126,10 +104,7 @@ impl Snap8 {
     fn from(p: &Params, b: &BuildCtx) -> Snap8 {
         let root = p.choice("key");
         let base = if p.adv(1) {
-            let mask = p
-                .list("a1.pcs")
-                .iter()
-                .fold(0u16, |m, &c| m | 1 << c.rem_euclid(12));
+            let mask = p.list("a1.pcs").iter().fold(0u16, |m, &c| m | 1 << c.rem_euclid(12));
             Scale::from_mask(root as u8, mask.max(1))
         } else {
             Scale::new(root, p.choice("scale"))
@@ -137,24 +112,12 @@ impl Snap8 {
         Snap8 {
             root,
             base,
-            weights: if p.adv(2) {
-                p.list("a2.weights")
-            } else {
-                Vec::new()
-            },
+            weights: if p.adv(2) { p.list("a2.weights") } else { Vec::new() },
             dir: p.adv(3).then(|| p.choice("a3.dir")),
             melodic: p.adv(4),
             chord: p.adv(5),
-            zones: if p.adv(6) {
-                p.list("a6.scales")
-            } else {
-                Vec::new()
-            },
-            sub_scales: if p.adv(7) {
-                p.list("a7.scales")
-            } else {
-                Vec::new()
-            },
+            zones: if p.adv(6) { p.list("a6.scales") } else { Vec::new() },
+            sub_scales: if p.adv(7) { p.list("a7.scales") } else { Vec::new() },
             tie: p.adv(8).then(|| p.choice("a8.tie")),
             morph: p.adv(9).then(|| Scale::new(root, p.choice("a9.to"))),
             bar: b.ctx.bar(),
@@ -165,10 +128,7 @@ impl Snap8 {
 /// Chord names (`C Am F#m7 …`) as pitch-class masks.
 fn chord_masks(what: &str, text: &str) -> Result<Vec<u16>, TransformError> {
     let mut masks = Vec::new();
-    for tok in text
-        .split([' ', ',', ';', '|'])
-        .filter(|t| !t.trim().is_empty())
-    {
+    for tok in text.split([' ', ',', ';', '|']).filter(|t| !t.trim().is_empty()) {
         let c = super::super::theory::parse_chord(tok.trim()).ok_or_else(|| {
             TransformError::Invalid(format!(
                 "{what}: “{}” is not a chord name (for example C, Am, F#m7, Bbmaj7).",
@@ -178,9 +138,7 @@ fn chord_masks(what: &str, text: &str) -> Result<Vec<u16>, TransformError> {
         masks.push(c.pitch_classes());
     }
     if masks.is_empty() {
-        return Err(TransformError::Invalid(format!(
-            "{what}: type at least one chord, for example “Am F C G”."
-        )));
+        return Err(TransformError::Invalid(format!("{what}: type at least one chord, for example “Am F C G”.")));
     }
     Ok(masks)
 }
@@ -193,16 +151,13 @@ pub(super) struct SnapNew {
     detect: Option<(usize, usize, u64)>,
     /// n02: leave notes shorter than (ticks), leave weak beats.
     passing: Option<(u64, bool)>,
-    /// n03: tuning (0 just, 1 24-TET, 2 Pythagorean, 3 listed), cents,
-    /// bend range (semitones), allocate free channels.
+    /// n03: tuning (0 just, 1 24-TET, 2 Pythagorean, 3 listed), cents, bend range (semitones), allocate free channels.
     tuning: Option<(usize, Vec<i64>, i64, bool)>,
     /// n04: avoid unisons, keep the spacing, chord tolerance (ticks).
     voices: Option<(bool, bool, u64)>,
-    /// n05: reference kind (0 track, 1 subchannel), number, per bar, least
-    /// occurrences.
+    /// n05: reference kind (0 track, 1 subchannel), number, per bar, least occurrences.
     reference: Option<(usize, i64, bool, u64)>,
-    /// n06: grid (ticks), chord kind (0 tonic, 1 degree per bar, 2 list),
-    /// the list's masks.
+    /// n06: grid (ticks), chord kind (0 tonic, 1 degree per bar, 2 list), the list's masks.
     metric: Option<(u64, usize, Vec<u16>)>,
     /// n07: palette (subchannel positions by distance).
     palette: Option<Vec<i64>>,
@@ -219,20 +174,13 @@ pub(super) struct SnapNew {
 }
 
 impl SnapNew {
-    /// The settings (chord texts that do not parse give no chords: the
-    /// build refuses them first, [`SnapNew::check`]).
+    /// The settings (chord texts that do not parse give no chords: the build refuses them first, [`SnapNew::check`]).
     pub(super) fn from(p: &Params, ctx: &super::super::Ctx) -> SnapNew {
         SnapNew {
-            detect: p.flag("n01").then(|| {
-                (
-                    p.choice("n01.cands"),
-                    p.choice("n01.window"),
-                    p.int("n01.bars").max(1) as u64,
-                )
-            }),
-            passing: p
-                .flag("n02")
-                .then(|| (p.ticks("n02.short"), p.choice("n02.weak") == 1)),
+            detect: p
+                .flag("n01")
+                .then(|| (p.choice("n01.cands"), p.choice("n01.window"), p.int("n01.bars").max(1) as u64)),
+            passing: p.flag("n02").then(|| (p.ticks("n02.short"), p.choice("n02.weak") == 1)),
             tuning: p.flag("n03").then(|| {
                 (
                     p.choice("n03.tuning"),
@@ -241,20 +189,11 @@ impl SnapNew {
                     p.choice("n03.channels") == 1,
                 )
             }),
-            voices: p.flag("n04").then(|| {
-                (
-                    p.choice("n04.unisons") == 0,
-                    p.choice("n04.prefer") == 1,
-                    p.ticks("n04.tol"),
-                )
-            }),
+            voices: p
+                .flag("n04")
+                .then(|| (p.choice("n04.unisons") == 0, p.choice("n04.prefer") == 1, p.ticks("n04.tol"))),
             reference: p.flag("n05").then(|| {
-                (
-                    p.choice("n05.ref"),
-                    p.int("n05.num"),
-                    p.choice("n05.window") == 1,
-                    p.int("n05.least").max(1) as u64,
-                )
+                (p.choice("n05.ref"), p.int("n05.num"), p.choice("n05.window") == 1, p.int("n05.least").max(1) as u64)
             }),
             metric: p.flag("n06").then(|| {
                 (
@@ -267,18 +206,13 @@ impl SnapNew {
             approach: p.flag("n08").then(|| p.ticks("n08.window")),
             progression: p.flag("n09").then(|| {
                 (
-                    chord_masks("Chord progression snap", &p.text("n09.chords"))
-                        .unwrap_or_default(),
+                    chord_masks("Chord progression snap", &p.text("n09.chords")).unwrap_or_default(),
                     p.choice("n09.per"),
                     p.ticks("n09.len").max(1),
                 )
             }),
-            direction: p
-                .flag("n10")
-                .then(|| (p.choice("n10.rule"), p.choice("n10.key"))),
-            shift: p
-                .flag("n11")
-                .then(|| (p.int("n11.shift").max(1), p.ticks("n11.tol"))),
+            direction: p.flag("n10").then(|| (p.choice("n10.rule"), p.choice("n10.key"))),
+            shift: p.flag("n11").then(|| (p.int("n11.shift").max(1), p.ticks("n11.tol"))),
             mark: p.adv(10).then(|| p.int("a10.sub")),
         }
     }
@@ -293,28 +227,11 @@ impl SnapNew {
         }
         Ok(())
     }
-
-    /// Whether any function declared by id is on (a10 is v0.8's).
-    pub(super) fn any(&self) -> bool {
-        self.detect.is_some()
-            || self.passing.is_some()
-            || self.tuning.is_some()
-            || self.voices.is_some()
-            || self.reference.is_some()
-            || self.metric.is_some()
-            || self.palette.is_some()
-            || self.approach.is_some()
-            || self.progression.is_some()
-            || self.direction.is_some()
-            || self.shift.is_some()
-    }
 }
 
-/// The v0.9 Snap to Scale kernel (V09-S39 step 5): the v0.8 rule re-read
-/// from the same parameters, with the functions declared by id at their
-/// stages and the Control Sweeps evaluated per note inside the kernel
-/// (n01's windows, n04 / n11's chords, n08's next notes and n10's lines
-/// read across notes).
+/// The v0.9 Snap to Scale kernel (V09-S39 step 5): the v0.8 rule re-read from the same parameters, with the functions
+/// declared by id at their stages and the Control Sweeps evaluated per note inside the kernel (n01's windows, n04 /
+/// n11's chords, n08's next notes and n10's lines read across notes).
 pub(super) struct Snap9 {
     v8: Snap8,
     new: SnapNew,
@@ -323,12 +240,11 @@ pub(super) struct Snap9 {
     stats: SourceStats,
 }
 
-/// A distinct scale (root, mask) in a run's table: notes keep its index,
-/// not a copy.
+/// A distinct scale (root, mask) in a run's table: notes keep its index, not a copy.
 #[derive(Default)]
 struct ScaleTable {
     scales: Vec<Scale>,
-    at: super::super::shared::fast_hash::FastMap<(u8, u16), u32>,
+    at: FastMap<(u8, u16), u32>,
 }
 
 impl ScaleTable {
@@ -345,11 +261,7 @@ impl ScaleTable {
 }
 
 impl Snap9 {
-    pub(super) fn build(
-        p: &Params,
-        b: &BuildCtx,
-        new: SnapNew,
-    ) -> Result<Box<dyn Kernel>, TransformError> {
+    pub(super) fn build(p: &Params, b: &BuildCtx, new: SnapNew) -> Result<Box<dyn Kernel>, TransformError> {
         SnapNew::check(p)?;
         Ok(Box::new(Snap9 {
             v8: Snap8::from(p, b),
@@ -374,25 +286,16 @@ impl Snap9 {
         };
         let v = &self.v8;
         let stats = &self.stats;
-        let first_bar = notes
-            .iter()
-            .map(|x| x.start)
-            .min()
-            .map_or(0, |t| bar_place(&self.ctx.meter, t).0);
+        let first_bar = notes.iter().map(|x| x.start).min().map_or(0, |t| bar_place(&self.ctx.meter, t).0);
         let mut table = ScaleTable::default();
         let mut message: Vec<String> = Vec::new();
         // ---- 1. Each note's scale: v0.8's base, or (n01) the detected one
-        // of its window; then v0.8's zones (a6), subchannel scales (a7) and
-        // morph (a9).
+        // of its window; then v0.8's zones (a6), subchannel scales (a7) and morph (a9).
         let mut base_of: Vec<u32> = Vec::with_capacity(n);
         {
             // (window kind, N, window) → detected scale id.
-            let mut found: super::super::shared::fast_hash::FastMap<(usize, u64, u64, usize), u32> =
-                Default::default();
-            let mut weights: super::super::shared::fast_hash::FastMap<
-                (usize, u64, u64),
-                [u64; 12],
-            > = Default::default();
+            let mut found: FastMap<(usize, u64, u64, usize), u32> = Default::default();
+            let mut weights: FastMap<(usize, u64, u64), [u64; 12]> = Default::default();
             let window = |cfg: &SnapNew, t: u64| -> Option<(usize, u64, u64, usize)> {
                 cfg.detect.map(|(cands, w, bars)| {
                     let bar = self.bar_of(t, first_bar);
@@ -419,10 +322,7 @@ impl Snap9 {
             for (i, x) in notes.iter().enumerate() {
                 let id = match window(lv.at(i), x.start) {
                     Some(key) => *found.entry(key).or_insert_with(|| {
-                        let w = weights
-                            .get(&(key.0, key.1, key.2))
-                            .copied()
-                            .unwrap_or([0; 12]);
+                        let w = weights.get(&(key.0, key.1, key.2)).copied().unwrap_or([0; 12]);
                         let (root, si) = detect_scale(&w, key.3);
                         table.id(Scale::new(root, si))
                     }),
@@ -441,11 +341,7 @@ impl Snap9 {
                 names.sort();
                 names.dedup_by(|a, b| a.2 == b.2 && a.0 == b.0);
                 let list: Vec<String> = names.iter().take(4).map(|x| x.2.clone()).collect();
-                message.push(format!(
-                    "Detected {}{}.",
-                    list.join(", "),
-                    if names.len() > 4 { ", …" } else { "" }
-                ));
+                message.push(format!("Detected {}{}.", list.join(", "), if names.len() > 4 { ", …" } else { "" }));
             }
         }
         let mut sc_of: Vec<u32> = Vec::with_capacity(n);
@@ -468,18 +364,11 @@ impl Snap9 {
             sc_of.push(if changed { table.id(sc) } else { base_of[i] });
         }
         // ---- 2. Each note's target keys (a pitch-class mask): the scale's,
-        // or v0.8's chord-aware mask (a5); n05's reference classes, n06's
-        // chord on strong positions, n09's progression chord, n10's
-        // directional scale — the latest that applies wins.
-        let mut mask: Vec<u16> = sc_of
-            .iter()
-            .map(|&s| table.scales[s as usize].mask())
-            .collect();
+        // or v0.8's chord-aware mask (a5); n05's reference classes, n06's chord on strong positions, n09's progression
+        // chord, n10's directional scale — the latest that applies wins.
+        let mut mask: Vec<u16> = sc_of.iter().map(|&s| table.scales[s as usize].mask()).collect();
         // The root a note's tuning is taken from (n03).
-        let mut root_of: Vec<u8> = sc_of
-            .iter()
-            .map(|&s| table.scales[s as usize].root)
-            .collect();
+        let mut root_of: Vec<u8> = sc_of.iter().map(|&s| table.scales[s as usize].root).collect();
         if v.chord {
             let mut i = 0;
             while i < n {
@@ -519,14 +408,11 @@ impl Snap9 {
             };
             // Occurrences per pitch class: overall, and per bar.
             let mut all = [0u64; 12];
-            let mut by_bar: super::super::shared::fast_hash::FastMap<u64, [u64; 12]> =
-                Default::default();
+            let mut by_bar: FastMap<u64, [u64; 12]> = Default::default();
             for r in &refs {
                 let pc = usize::from(r.pitch % 12);
                 all[pc] += 1;
-                by_bar
-                    .entry(self.bar_of(r.start, first_bar))
-                    .or_insert([0; 12])[pc] += 1;
+                by_bar.entry(self.bar_of(r.start, first_bar)).or_insert([0; 12])[pc] += 1;
             }
             let mut empty = 0usize;
             for (i, x) in notes.iter().enumerate() {
@@ -534,17 +420,11 @@ impl Snap9 {
                     continue;
                 };
                 let counts = if per_bar {
-                    by_bar
-                        .get(&self.bar_of(x.start, first_bar))
-                        .copied()
-                        .unwrap_or([0; 12])
+                    by_bar.get(&self.bar_of(x.start, first_bar)).copied().unwrap_or([0; 12])
                 } else {
                     all
                 };
-                let m = (0..12).fold(
-                    0u16,
-                    |m, pc| if counts[pc] >= least { m | 1 << pc } else { m },
-                );
+                let m = (0..12).fold(0u16, |m, pc| if counts[pc] >= least { m | 1 << pc } else { m });
                 if m == 0 {
                     empty += 1;
                 } else {
@@ -559,7 +439,7 @@ impl Snap9 {
         }
         if (0..lv.all().len()).any(|g| lv.all()[g].metric.is_some()) {
             // Per bar, its lowest note (degree triads).
-            let mut lowest: super::super::shared::fast_hash::FastMap<u64, u8> = Default::default();
+            let mut lowest: FastMap<u64, u8> = Default::default();
             for x in notes {
                 let b = self.bar_of(x.start, first_bar);
                 let e = lowest.entry(b).or_insert(x.pitch);
@@ -575,9 +455,7 @@ impl Snap9 {
                 }
                 let b = self.bar_of(x.start, first_bar);
                 let sc = &table.scales[sc_of[i] as usize];
-                let triad = |d: i64| {
-                    (0..3).fold(0u16, |m, k| m | 1 << sc.pitch_of(d + 2 * k).rem_euclid(12))
-                };
+                let triad = |d: i64| (0..3).fold(0u16, |m, k| m | 1 << sc.pitch_of(d + 2 * k).rem_euclid(12));
                 mask[i] = match kind {
                     0 => triad(0),
                     1 => {
@@ -648,8 +526,7 @@ impl Snap9 {
         }
         if (0..lv.all().len()).any(|g| lv.all()[g].approach.is_some()) {
             // Starts per (track, key), ascending.
-            let mut at: super::super::shared::fast_hash::FastMap<(u16, u8), Vec<(u64, usize)>> =
-                Default::default();
+            let mut at: FastMap<(u16, u8), Vec<(u64, usize)>> = Default::default();
             for (j, x) in notes.iter().enumerate() {
                 at.entry((x.track, x.pitch)).or_default().push((x.start, j));
             }
@@ -663,18 +540,12 @@ impl Snap9 {
                 if keep[i] || ok(i, i64::from(x.pitch)) || w == 0 {
                     continue;
                 }
-                let hit = [x.pitch.checked_sub(1), x.pitch.checked_add(1)]
-                    .into_iter()
-                    .flatten()
-                    .any(|q| {
-                        at.get(&(x.track, q)).is_some_and(|v| {
-                            let k = v.partition_point(|e| e.0 <= x.start);
-                            v[k..]
-                                .iter()
-                                .take_while(|e| e.0 <= x.start.saturating_add(w))
-                                .any(|e| ok(e.1, i64::from(q)))
-                        })
-                    });
+                let hit = [x.pitch.checked_sub(1), x.pitch.checked_add(1)].into_iter().flatten().any(|q| {
+                    at.get(&(x.track, q)).is_some_and(|v| {
+                        let k = v.partition_point(|e| e.0 <= x.start);
+                        v[k..].iter().take_while(|e| e.0 <= x.start.saturating_add(w)).any(|e| ok(e.1, i64::from(q)))
+                    })
+                });
                 if hit {
                     keep[i] = true;
                 }
@@ -716,9 +587,7 @@ impl Snap9 {
                         }
                     };
                     let mut b = a + 1;
-                    while b < idx.len()
-                        && notes[idx[b]].start <= notes[first].start.saturating_add(tol)
-                    {
+                    while b < idx.len() && notes[idx[b]].start <= notes[first].start.saturating_add(tol) {
                         b += 1;
                     }
                     let group = &idx[a..b];
@@ -726,10 +595,7 @@ impl Snap9 {
                         // n11: the smallest transposition within ±most putting
                         // the most notes on target keys (down first on a tie).
                         let count = |s: i64| {
-                            group
-                                .iter()
-                                .filter(|&&i| !keep[i] && ok(i, i64::from(notes[i].pitch) + s))
-                                .count()
+                            group.iter().filter(|&&i| !keep[i] && ok(i, i64::from(notes[i].pitch) + s)).count()
                         };
                         // Shifts 0, −1, +1, −2, +2, …: a later one only when
                         // it puts strictly more notes on target keys.
@@ -768,8 +634,7 @@ impl Snap9 {
                                 }
                             })
                             .collect();
-                        let solve =
-                            |strict: bool| voice_dp(&members, &cands, notes, strict, spacing);
+                        let solve = |strict: bool| voice_dp(&members, &cands, notes, strict, spacing);
                         let pick = if avoid {
                             solve(true).or_else(|| {
                                 no_voicing += 1;
@@ -789,14 +654,11 @@ impl Snap9 {
             }
         }
         if no_voicing > 0 {
-            message.push(format!(
-                "Voice-aware snap: {no_voicing} chord(s) could not avoid unisons."
-            ));
+            message.push(format!("Voice-aware snap: {no_voicing} chord(s) could not avoid unisons."));
         }
         // v0.8's rule per note (its melodic memory runs over every note; a
         // map type of its own, so the v0.8 closure's stays inlined there).
-        let mut prev: super::super::shared::fast_hash::FastMap<(u16, u32), (i64, i64)> =
-            Default::default();
+        let mut prev: FastMap<(u16, u32), (i64, i64)> = Default::default();
         let mut target: Vec<i64> = Vec::with_capacity(n);
         for (i, x) in notes.iter().enumerate() {
             let p0 = i64::from(x.pitch);
@@ -891,35 +753,19 @@ impl Snap9 {
             (Vec::new(), Vec::new())
         };
         for (pitch, tpl) in &outs {
-            out.emit(
-                i128::from(tpl.start),
-                i128::from(tpl.dur),
-                *pitch,
-                i64::from(tpl.vel),
-                tpl,
-            );
+            out.emit(i128::from(tpl.start), i128::from(tpl.dur), *pitch, i64::from(tpl.vel), tpl);
             out.check()?;
         }
-        // The bend range (RPN 0: CC 101 / 100 = 0, data entry MSB / LSB) just
-        // before the bends that need it.
+        // The bend range (RPN 0: CC 101 / 100 = 0, data entry MSB / LSB) just before the bends that need it.
         for (track, ch, at, r) in rpn {
             let t0 = i128::from(at.saturating_sub(4));
             let lane = super::super::output::Lane::Cc;
-            for (k, (cc, value)) in [(101u8, 0i64), (100, 0), (6, r), (38, 0)]
-                .into_iter()
-                .enumerate()
-            {
+            for (k, (cc, value)) in [(101u8, 0i64), (100, 0), (6, r), (38, 0)].into_iter().enumerate() {
                 out.emit_event(track, lane(cc), ch, t0 + k as i128, value);
             }
         }
         for (track, ch, t, value) in bends {
-            if !out.emit_event(
-                track,
-                super::super::output::Lane::PitchBend,
-                ch,
-                i128::from(t),
-                value,
-            ) {
+            if !out.emit_event(track, super::super::output::Lane::PitchBend, ch, i128::from(t), value) {
                 break;
             }
         }
@@ -927,22 +773,14 @@ impl Snap9 {
         out.check()
     }
 
-    /// n03: each note's tuning (cents from equal temperament for its key
-    /// above its scale's root) as a pitch-bend value; with "allocate" each
-    /// note to a channel where nothing else sounds detuned differently
-    /// (its own first, then 0 – 15 without 9; the unselected notes sound
-    /// untuned); per channel a bend at each note's start when it changes
-    /// (with the bend range — RPN 0 — before the first and whenever the
-    /// range changes), and back to the centre after the channel's last note.
-    /// Returns the range writes and the pitch-bend points (track, channel,
-    /// tick, value).
+    /// n03: each note's tuning (cents from equal temperament for its key above its scale's root) as a pitch-bend value;
+    /// with "allocate" each note to a channel where nothing else sounds detuned differently (its own first, then 0 – 15
+    /// without 9; the unselected notes sound untuned); per channel a bend at each note's start when it changes (with
+    /// the bend range — RPN 0 — before the first and whenever the range changes), and back to the centre after the
+    /// channel's last note. Returns the range writes and the pitch-bend points (track, channel, tick, value).
     #[allow(clippy::type_complexity)]
     fn tune(
-        &self,
-        src: &Source,
-        lv: &PerLevel<SnapNew>,
-        root_of: &[u8],
-        outs: &mut [(i64, TNote)],
+        &self, src: &Source, lv: &PerLevel<SnapNew>, root_of: &[u8], outs: &mut [(i64, TNote)],
         message: &mut Vec<String>,
     ) -> (Vec<(u16, u8, u64, i64)>, Vec<(u16, u8, u64, i64)>) {
         // (value, range) per note; None = untouched.
@@ -955,22 +793,14 @@ impl Snap9 {
             };
             allocate |= *alloc;
             let iv = (pitch - i64::from(root_of[i])).rem_euclid(12) as usize;
-            let listed = |k: usize| -> f64 {
-                if cents.is_empty() {
-                    0.0
-                } else {
-                    cents[k % cents.len()] as f64
-                }
-            };
+            let listed = |k: usize| -> f64 { if cents.is_empty() { 0.0 } else { cents[k % cents.len()] as f64 } };
             let c = match tuning {
                 0 => 1200.0 * (JUST_RATIOS[iv].0 / JUST_RATIOS[iv].1).log2() - 100.0 * iv as f64,
                 1 => (listed(iv) / 50.0).round() * 50.0,
                 2 => 1200.0 * (PYTH_RATIOS[iv].0 / PYTH_RATIOS[iv].1).log2() - 100.0 * iv as f64,
                 _ => listed(iv),
             };
-            let value = (8192.0 + c / 100.0 / *range as f64 * 8192.0)
-                .round()
-                .clamp(0.0, 16_383.0) as i64;
+            let value = (8192.0 + c / 100.0 / *range as f64 * 8192.0).round().clamp(0.0, 16_383.0) as i64;
             want.push(Some((value, *range)));
         }
         // Channels: with "allocate", greedy in start order per track.
@@ -979,18 +809,11 @@ impl Snap9 {
         if allocate {
             // Unselected notes per (track, channel): (start, end) by start
             // with the running latest end (they sound untuned).
-            let mut fixed: super::super::shared::fast_hash::FastMap<(u16, u8), Vec<(u64, u64)>> =
-                Default::default();
+            let mut fixed: FastMap<(u16, u8), Vec<(u64, u64)>> = Default::default();
             for x in src.context.iter() {
-                fixed
-                    .entry((x.track, x.ch))
-                    .or_default()
-                    .push((x.start, x.end()));
+                fixed.entry((x.track, x.ch)).or_default().push((x.start, x.end()));
             }
-            let mut runs: super::super::shared::fast_hash::FastMap<
-                (u16, u8),
-                (Vec<u64>, Vec<u64>),
-            > = Default::default();
+            let mut runs: FastMap<(u16, u8), (Vec<u64>, Vec<u64>)> = Default::default();
             for (k, mut v) in fixed {
                 v.sort_unstable();
                 let mut m = 0;
@@ -1010,8 +833,7 @@ impl Snap9 {
                 })
             };
             // Per (track, channel): (value, latest end) of the notes placed.
-            let mut state: super::super::shared::fast_hash::FastMap<(u16, u8), (i64, u64)> =
-                Default::default();
+            let mut state: FastMap<(u16, u8), (i64, u64)> = Default::default();
             let mut order: Vec<usize> = (0..outs.len()).filter(|&i| want[i].is_some()).collect();
             order.sort_by_key(|&i| (outs[i].1.track, outs[i].1.start, i));
             for i in order {
@@ -1019,13 +841,9 @@ impl Snap9 {
                 let x = outs[i].1;
                 let fits = |ch: u8| {
                     (value == 8192 || !busy(x.track, ch, x.start, x.end()))
-                        && state
-                            .get(&(x.track, ch))
-                            .is_none_or(|&(w, end)| w == value || end <= x.start)
+                        && state.get(&(x.track, ch)).is_none_or(|&(w, end)| w == value || end <= x.start)
                 };
-                let pick = std::iter::once(x.ch)
-                    .chain((0..16u8).filter(|&c| c != 9 && c != x.ch))
-                    .find(|&c| fits(c));
+                let pick = std::iter::once(x.ch).chain((0..16u8).filter(|&c| c != 9 && c != x.ch)).find(|&c| fits(c));
                 let ch = match pick {
                     Some(c) => c,
                     None => {
@@ -1042,14 +860,10 @@ impl Snap9 {
             }
         }
         // Bend points per (track, channel) in start order.
-        let mut by_ch: super::super::shared::fast_hash::FastMap<(u16, u8), Vec<usize>> =
-            Default::default();
+        let mut by_ch: FastMap<(u16, u8), Vec<usize>> = Default::default();
         for (i, w) in want.iter().enumerate() {
             if w.is_some() {
-                by_ch
-                    .entry((outs[i].1.track, outs[i].1.ch))
-                    .or_default()
-                    .push(i);
+                by_ch.entry((outs[i].1.track, outs[i].1.ch)).or_default().push(i);
             }
         }
         let mut keys: Vec<(u16, u8)> = by_ch.keys().copied().collect();
@@ -1087,16 +901,8 @@ impl Snap9 {
         if bent > 0 || moved > 0 {
             message.push(format!(
                 "Tuning: {bent} pitch bend(s){}{}{}.",
-                if moved > 0 {
-                    format!(", {moved} note(s) to free channels")
-                } else {
-                    String::new()
-                },
-                if stuck > 0 {
-                    format!(", {stuck} found no free channel")
-                } else {
-                    String::new()
-                },
+                if moved > 0 { format!(", {moved} note(s) to free channels") } else { String::new() },
+                if stuck > 0 { format!(", {stuck} found no free channel") } else { String::new() },
                 if conflicts > 0 {
                     format!(", {conflicts} overlap a differently tuned note on their channel")
                 } else {
@@ -1108,11 +914,10 @@ impl Snap9 {
     }
 }
 
-/// n10: whether each note's line goes up — towards its voice's next note
-/// (same track and subchannel) of another key, else from the previous one;
-/// up when neither differs.
+/// n10: whether each note's line goes up — towards its voice's next note (same track and subchannel) of another key,
+/// else from the previous one; up when neither differs.
 fn line_directions(notes: &[TNote]) -> Vec<bool> {
-    let mut by_voice: std::collections::HashMap<(u16, u32), Vec<usize>> = Default::default();
+    let mut by_voice: FastMap<(u16, u32), Vec<usize>> = Default::default();
     for (i, x) in notes.iter().enumerate() {
         by_voice.entry((x.track, x.sub)).or_default().push(i);
     }
@@ -1120,15 +925,8 @@ fn line_directions(notes: &[TNote]) -> Vec<bool> {
     for idx in by_voice.values() {
         for (k, &i) in idx.iter().enumerate() {
             let p = notes[i].pitch;
-            let next = idx[k + 1..]
-                .iter()
-                .map(|&j| notes[j].pitch)
-                .find(|&q| q != p);
-            let prev = idx[..k]
-                .iter()
-                .rev()
-                .map(|&j| notes[j].pitch)
-                .find(|&q| q != p);
+            let next = idx[k + 1..].iter().map(|&j| notes[j].pitch).find(|&q| q != p);
+            let prev = idx[..k].iter().rev().map(|&j| notes[j].pitch).find(|&q| q != p);
             up[i] = match (next, prev) {
                 (Some(q), _) => q > p,
                 (None, Some(q)) => p > q,
@@ -1139,17 +937,10 @@ fn line_directions(notes: &[TNote]) -> Vec<bool> {
     up
 }
 
-/// n04: the chord's targets (members by key; `cands[k]`: the keys member
-/// `k` may take) with the least total movement (or spacing change, then
-/// movement) — consecutive members of distinct keys strictly rising when
-/// `strict`. None when no choice satisfies it.
-fn voice_dp(
-    members: &[usize],
-    cands: &[Vec<i64>],
-    notes: &[TNote],
-    strict: bool,
-    spacing: bool,
-) -> Option<Vec<i64>> {
+/// n04: the chord's targets (members by key; `cands[k]`: the keys member `k` may take) with the least total movement
+/// (or spacing change, then movement) — consecutive members of distinct keys strictly rising when `strict`. None when
+/// no choice satisfies it.
+fn voice_dp(members: &[usize], cands: &[Vec<i64>], notes: &[TNote], strict: bool, spacing: bool) -> Option<Vec<i64>> {
     let m = members.len();
     let p = |k: usize| i64::from(notes[members[k]].pitch);
     // cost[k][c], from[k][c]
@@ -1173,11 +964,7 @@ fn voice_dp(
                 if strict && p(k) > p(k - 1) && t <= u {
                     continue;
                 }
-                let step = if spacing {
-                    ((t - u) - (p(k) - p(k - 1))).abs() * 1000 + mv
-                } else {
-                    mv
-                };
+                let step = if spacing { ((t - u) - (p(k) - p(k - 1))).abs() * 1000 + mv } else { mv };
                 let total = prev + step;
                 if best.is_none_or(|b| total < b.0) {
                     best = Some((total, c));
@@ -1189,14 +976,13 @@ fn voice_dp(
         cost.push(row);
         from.push(back);
     }
-    let (mut c, _) = cost[m - 1]
-        .iter()
-        .enumerate()
-        .filter_map(|(c, x)| x.map(|v| (c, v)))
-        .fold(None::<(usize, i64)>, |b, (c, v)| match b {
+    let (mut c, _) = cost[m - 1].iter().enumerate().filter_map(|(c, x)| x.map(|v| (c, v))).fold(
+        None::<(usize, i64)>,
+        |b, (c, v)| match b {
             Some((_, bv)) if bv <= v => b,
             _ => Some((c, v)),
-        })?;
+        },
+    )?;
     let mut out = vec![0i64; m];
     for k in (0..m).rev() {
         out[k] = cands[k][c];
@@ -1209,11 +995,7 @@ fn voice_dp(
 fn scale_label(s: &Scale) -> String {
     let names = scale_names();
     let idx = (0..names.len()).find(|&i| Scale::new(usize::from(s.root), i).mask() == s.mask());
-    format!(
-        "{} {}",
-        KEY_NAMES[usize::from(s.root) % 12],
-        idx.map_or("(custom)", |i| names[i])
-    )
+    format!("{} {}", KEY_NAMES[usize::from(s.root) % 12], idx.map_or("(custom)", |i| names[i]))
 }
 
 impl Kernel for Snap9 {
@@ -1226,17 +1008,11 @@ impl Kernel for Snap9 {
     }
 }
 
-/// Snap to Scale's source preparation (V09-S39 step 5): n05's reference
-/// notes (a track by its number, 0 = the active track, or the active
-/// track's notes on one subchannel position) over the selection's span;
-/// n03's "allocate free channels" reads the active track's unselected
-/// notes sounding there (they keep their channels).
+/// Snap to Scale's source preparation (V09-S39 step 5): n05's reference notes (a track by its number, 0 = the active
+/// track, or the active track's notes on one subchannel position) over the selection's span; n03's "allocate free
+/// channels" reads the active track's unselected notes sounding there (they keep their channels).
 pub fn snap_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&super::super::Ctx>,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize, ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     let refs = p.flag("n05");
     let alloc = p.flag("n03") && p.choice("n03.channels") == 1;
@@ -1254,15 +1030,11 @@ pub fn snap_prepare(
     if refs {
         let num = p.int("n05.num");
         let (index, sub) = if p.choice("n05.ref") == 1 {
-            let id = usize::try_from(num)
-                .ok()
-                .and_then(|i| active.subs.get(i))
-                .map(|s| s.0)
-                .ok_or_else(|| {
-                    TransformError::Invalid(format!(
-                        "Reference scale: the active track has no subchannel at position {num} (0 = its first)."
-                    ))
-                })?;
+            let id = usize::try_from(num).ok().and_then(|i| active.subs.get(i)).map(|s| s.0).ok_or_else(|| {
+                TransformError::Invalid(format!(
+                    "Reference scale: the active track has no subchannel at position {num} (0 = its first)."
+                ))
+            })?;
             (active.index, Some(id))
         } else if num == 0 {
             (active.index, None)

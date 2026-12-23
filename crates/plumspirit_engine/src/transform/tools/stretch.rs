@@ -1,14 +1,9 @@
-//! Score Stretch's v0.9 kernel (V09-S39 step 8, `docs/TRANSFORM_ENGINE.md`
-//! "Score Stretch"): the functions declared by id beside the v0.8 kernel
-//! (`edit.rs` `stretch_build`, untouched — a module of its own so the v0.8
-//! closure compiles as before), with Control Sweeps per note.
+//! Score Stretch (`docs/TRANSFORM_ENGINE.md` "Score Stretch"), with Control Sweeps per note.
 //!
-//! One time map moves every note — n05's rests, n03's anchors, n09's bars or
-//! n10's two factors when one is on, else v0.8's (a9 segment, a5 curve, a8
-//! seconds, or the factor around the pivot; n01 sets the factor and the
-//! pivot) — then n06 keeps the groove, v0.8's a3 / a4 / a7 / a10 and n02
-//! shape the lengths, onsets and keys, n08 slows the end down, n07 couples
-//! the keys to the stretch, n11 caps the lengths and n04 thins the result.
+//! One time map moves every note — n05's rests, n03's anchors, n09's bars or n10's two factors when one is on, else
+//! v0.8's (a9 segment, a5 curve, a8 seconds, or the factor around the pivot; n01 sets the factor and the pivot) — then
+//! n06 keeps the groove, v0.8's a3 / a4 / a7 / a10 and n02 shape the lengths, onsets and keys, n08 slows the end down,
+//! n07 couples the keys to the stretch, n11 caps the lengths and n04 thins the result.
 
 use super::super::param::*;
 use super::super::registry::BuildCtx;
@@ -32,8 +27,7 @@ const NPS_WINDOW_US: u64 = 1_000_000;
 /// Samples of n08's slow-down table.
 const STOP_STEPS: usize = 1024;
 
-/// Score Stretch's v0.8 settings (the v0.8 kernel's closure reads the same
-/// values; [`Stretch9`] re-reads them here, unchanged).
+/// Score Stretch's v0.8 settings.
 #[derive(Clone, Debug)]
 struct Stretch8 {
     s0: u64,
@@ -54,11 +48,7 @@ struct Stretch8 {
 
 impl Stretch8 {
     fn from(p: &Params, b: &BuildCtx) -> Stretch8 {
-        let s0 = if b.stats.is_empty() {
-            0
-        } else {
-            b.stats.min_start
-        };
+        let s0 = if b.stats.is_empty() { 0 } else { b.stats.min_start };
         let e0 = b.stats.max_end.max(s0.saturating_add(1));
         let mut f = p.float("factor") / 100.0;
         if p.adv(1) {
@@ -82,11 +72,7 @@ impl Stretch8 {
             gates_only: p.adv(3),
             onsets_only: p.adv(4),
             curve: p.adv(5).then(|| p.curve("a5.curve")),
-            factors: if p.adv(6) {
-                p.list("a6.factors")
-            } else {
-                Vec::new()
-            },
+            factors: if p.adv(6) { p.list("a6.factors") } else { Vec::new() },
             snap: p.adv(7).then_some(b.ctx.snap.max(1)),
             seconds: p.adv(8),
             segment: p.adv(9).then(|| {
@@ -100,8 +86,7 @@ impl Stretch8 {
     }
 }
 
-/// Score Stretch's settings of the functions declared by id (V09-S39 step
-/// 8), per Control Sweep level ([`PerLevel`]).
+/// Score Stretch's settings of the functions declared by id (V09-S39 step 8), per Control Sweep level ([`PerLevel`]).
 #[derive(Clone, Debug, Default)]
 pub(super) struct StretchNew {
     /// n01: from / to beats per bar.
@@ -110,8 +95,7 @@ pub(super) struct StretchNew {
     short: Option<u64>,
     /// n03: anchors (from ‰, to ‰), sorted by from, with the ends.
     anchors: Option<Vec<(f64, f64)>>,
-    /// n04: keep NPS at (0 the original, 1 a limit), the limit, keep the
-    /// (0 loudest, 1 outline).
+    /// n04: keep NPS at (0 the original, 1 a limit), the limit, keep the (0 loudest, 1 outline).
     nps: Option<(usize, u64, usize)>,
     /// n05: phrase split rest (ticks), rest factor.
     rests: Option<(u64, f64)>,
@@ -141,9 +125,7 @@ fn anchors_of(list: &[i64]) -> Vec<(f64, f64)> {
         }
     }
     pts.sort_unstable_by_key(|p| p.0);
-    pts.iter()
-        .map(|&(a, b)| (a as f64 / 1000.0, b as f64 / 1000.0))
-        .collect()
+    pts.iter().map(|&(a, b)| (a as f64 / 1000.0, b as f64 / 1000.0)).collect()
 }
 
 /// The piecewise-linear anchor map at `u` (0 – 1).
@@ -159,58 +141,23 @@ fn anchor_eval(pts: &[(f64, f64)], u: f64) -> f64 {
 impl StretchNew {
     pub(super) fn from(p: &Params, ctx: &Ctx) -> StretchNew {
         StretchNew {
-            meter: p
-                .flag("n01")
-                .then(|| (p.int("n01.from").max(1), p.int("n01.to").max(1))),
+            meter: p.flag("n01").then(|| (p.int("n01.from").max(1), p.int("n01.to").max(1))),
             short: p.flag("n02").then(|| p.ticks("n02.short")),
             anchors: p.flag("n03").then(|| anchors_of(&p.list("n03.anchors"))),
-            nps: p.flag("n04").then(|| {
-                (
-                    p.choice("n04.at"),
-                    p.int("n04.limit").max(1) as u64,
-                    p.choice("n04.keep"),
-                )
-            }),
-            rests: p
-                .flag("n05")
-                .then(|| (p.ticks("n05.rest"), p.float("n05.factor") / 100.0)),
-            groove: p.flag("n06").then(|| {
-                (
-                    note_value(p.choice("n06.grid"), 0, ctx),
-                    (p.float("n06.keep") / 100.0).clamp(0.0, 1.0),
-                )
-            }),
+            nps: p.flag("n04").then(|| (p.choice("n04.at"), p.int("n04.limit").max(1) as u64, p.choice("n04.keep"))),
+            rests: p.flag("n05").then(|| (p.ticks("n05.rest"), p.float("n05.factor") / 100.0)),
+            groove: p
+                .flag("n06")
+                .then(|| (note_value(p.choice("n06.grid"), 0, ctx), (p.float("n06.keep") / 100.0).clamp(0.0, 1.0))),
             tape: p.flag("n07").then(|| p.float("n07.semis")),
-            stop: p
-                .flag("n08")
-                .then(|| (p.ticks("n08.len").max(1), p.int("n08.drop").max(0))),
+            stop: p.flag("n08").then(|| (p.ticks("n08.len").max(1), p.int("n08.drop").max(0))),
             bars: p.flag("n09").then(|| {
-                let v: Vec<f64> = p
-                    .list("n09.factors")
-                    .iter()
-                    .map(|&f| f.max(1) as f64 / 100.0)
-                    .collect();
+                let v: Vec<f64> = p.list("n09.factors").iter().map(|&f| f.max(1) as f64 / 100.0).collect();
                 if v.is_empty() { vec![1.0] } else { v }
             }),
-            asym: p
-                .flag("n10")
-                .then(|| (p.float("n10.before") / 100.0, p.float("n10.after") / 100.0)),
+            asym: p.flag("n10").then(|| (p.float("n10.before") / 100.0, p.float("n10.after") / 100.0)),
             cap: p.flag("n11").then(|| p.choice("n11.at") == 1),
         }
-    }
-
-    pub(super) fn any(&self) -> bool {
-        self.meter.is_some()
-            || self.short.is_some()
-            || self.anchors.is_some()
-            || self.nps.is_some()
-            || self.rests.is_some()
-            || self.groove.is_some()
-            || self.tape.is_some()
-            || self.stop.is_some()
-            || self.bars.is_some()
-            || self.asym.is_some()
-            || self.cap.is_some()
     }
 
     /// Whether a new time map replaces v0.8's.
@@ -237,9 +184,8 @@ impl Img {
     }
 }
 
-/// The v0.9 Score Stretch kernel (V09-S39 step 8): the v0.8 rule re-read
-/// from the same parameters, with the functions declared by id at their
-/// stages and the Control Sweeps evaluated per note inside the kernel.
+/// The v0.9 Score Stretch kernel (V09-S39 step 8): the v0.8 rule re-read from the same parameters, with the functions
+/// declared by id at their stages and the Control Sweeps evaluated per note inside the kernel.
 pub(super) struct Stretch9 {
     v8: Stretch8,
     new: StretchNew,
@@ -255,11 +201,7 @@ pub(super) struct Stretch9 {
 }
 
 impl Stretch9 {
-    pub(super) fn build(
-        p: &Params,
-        b: &BuildCtx,
-        new: StretchNew,
-    ) -> Result<Box<dyn Kernel>, TransformError> {
+    pub(super) fn build(p: &Params, b: &BuildCtx, new: StretchNew) -> Result<Box<dyn Kernel>, TransformError> {
         let v8 = Stretch8::from(p, b);
         let stop = new.stop.is_some().then(|| {
             let c = p.curve("n08.curve");
@@ -286,11 +228,7 @@ impl Stretch9 {
                 "Tape stop: the slow-down curve stops the tape too early (it must leave at least 5 % of the speed on average); lower the curve.".into(),
             ));
         }
-        let growth = if new.nps.is_some() {
-            Growth::Thin
-        } else {
-            Growth::Map
-        };
+        let growth = if new.nps.is_some() { Growth::Thin } else { Growth::Map };
         Ok(Box::new(Stretch9 {
             bar0: bar_bounds(&b.ctx.meter, v8.s0).0,
             v8,
@@ -330,8 +268,7 @@ impl Stretch9 {
         pivot + (t - pivot) * f
     }
 
-    /// The note's factor (v0.8: a6 by subchannel, else the factor; n01 the
-    /// meter's ratio) and pivot.
+    /// The note's factor (v0.8: a6 by subchannel, else the factor; n01 the meter's ratio) and pivot.
     fn factor(&self, x: &TNote, c: &StretchNew) -> (f64, f64) {
         let v = &self.v8;
         let (mut f, mut pivot) = (v.f, v.pivot);
@@ -340,19 +277,14 @@ impl Stretch9 {
             pivot = self.bar0 as f64;
         }
         if !v.factors.is_empty() {
-            let si = self
-                .subs
-                .get(usize::from(x.track))
-                .and_then(|t| t.iter().position(|s| s.0 == x.sub))
-                .unwrap_or(0);
+            let si = self.subs.get(usize::from(x.track)).and_then(|t| t.iter().position(|s| s.0 == x.sub)).unwrap_or(0);
             f = v.factors[si % v.factors.len()] as f64 / 100.0;
         }
         (f, pivot)
     }
 
-    /// The time map of the note's settings at tick `t`: n03's anchors, n09's
-    /// bars, n10's two factors, else v0.8's (n05's rests translate whole
-    /// phrases: `shift`).
+    /// The time map of the note's settings at tick `t`: n03's anchors, n09's bars, n10's two factors, else v0.8's
+    /// (n05's rests translate whole phrases: `shift`).
     fn map(&self, t: f64, f: f64, pivot: f64, c: &StretchNew, w: &World, shift: f64) -> f64 {
         let v = &self.v8;
         if c.rests.is_some() {
@@ -422,8 +354,7 @@ impl Stretch9 {
         let v = &self.v8;
         // ---- The time map, n06's groove, v0.8's lengths and onsets, n02,
         // v0.8's snap and keys, n07's tape coupling.
-        let mut imgs: Vec<Img> = Vec::with_capacity(n);
-        for (i, x) in notes.iter().enumerate() {
+        let place = |i: usize, x: &TNote| {
             let c = lv.at(i);
             let (fx, pivot) = self.factor(x, c);
             let shift = w.shift.get(i).copied().unwrap_or(0.0);
@@ -445,11 +376,7 @@ impl Stretch9 {
             }
             if v.gates_only {
                 ns = s;
-                ne = if c.maps() {
-                    s + (me - ms)
-                } else {
-                    s + (e - s) * fx
-                };
+                ne = if c.maps() { s + (me - ms) } else { s + (e - s) * fx };
             } else if v.onsets_only {
                 ne = ns + (e - s);
             }
@@ -476,14 +403,17 @@ impl Stretch9 {
                     pitch += (-semis * local.log2()).round() as i64;
                 }
             }
-            imgs.push(Img {
-                s: ns,
-                e: ne,
-                pitch,
-                i: i as u32,
-                gone: false,
-            });
+            Img { s: ns, e: ne, pitch, i: i as u32, gone: false }
+        };
+        let send = |m: &Img, out: &mut Output| {
+            let x = &notes[m.i as usize];
+            let (s, d) = m.ticks();
+            out.emit(s, d, m.pitch, i64::from(x.vel), x)
+        };
+        if !any(|c| c.stop.is_some() || c.cap.is_some() || c.nps.is_some()) {
+            return out.each_note(notes, |i, x, out| Ok(send(&place(i, x), out)));
         }
+        let mut imgs: Vec<Img> = notes.iter().enumerate().map(|(i, x)| place(i, x)).collect();
         // ---- n08: the end slowed to a stop.
         if any(|c| c.stop.is_some()) {
             let end = imgs.iter().map(|m| m.e).fold(f64::NEG_INFINITY, f64::max);
@@ -522,9 +452,7 @@ impl Stretch9 {
                 removed += 1;
                 continue;
             }
-            let x = &notes[m.i as usize];
-            let (s, d) = m.ticks();
-            if !out.emit(s, d, m.pitch, i64::from(x.vel), x) {
+            if !send(m, out) {
                 return out.check();
             }
         }
@@ -537,10 +465,8 @@ impl Stretch9 {
         out.check()
     }
 
-    /// n11: per track, every image's end at most at the next later start
-    /// (of the same key, or any) among the images — unless its source note
-    /// already reached past its own next onset (an overlap the selection
-    /// had is not a new one).
+    /// n11: per track, every image's end at most at the next later start (of the same key, or any) among the images —
+    /// unless its source note already reached past its own next onset (an overlap the selection had is not a new one).
     fn cap(&self, notes: &[TNote], imgs: &mut [Img], lv: &PerLevel<StretchNew>) {
         let starts: Vec<TNote> = imgs
             .iter()
@@ -567,10 +493,7 @@ impl Stretch9 {
             let (next_out, next_src) = if anyk {
                 (any_out.as_ref().unwrap()[k], any_src.as_ref().unwrap()[i])
             } else {
-                (
-                    by_key_out.as_ref().unwrap()[k],
-                    by_key_src.as_ref().unwrap()[i],
-                )
+                (by_key_out.as_ref().unwrap()[k], by_key_src.as_ref().unwrap()[i])
             };
             if next_src.is_some_and(|ns| notes[i].end() > ns) {
                 continue;
@@ -586,51 +509,33 @@ impl Stretch9 {
         }
     }
 
-    /// n04: in time order, while the one-second window ending at an image's
-    /// start holds more starts than its budget — the original's NPS at that
-    /// image's source note (the window keeps its source's density), or the
-    /// limit — the window's kept image of lowest priority goes: the
-    /// quietest (or the inner voices, then the bottoms), ties spread evenly
-    /// (`density_window::sweep_budget_keep`).
+    /// n04: in time order, while the one-second window ending at an image's start holds more starts than its budget —
+    /// the original's NPS at that image's source note (the window keeps its source's density), or the limit — the
+    /// window's kept image of lowest priority goes: the quietest (or the inner voices, then the bottoms), ties spread
+    /// evenly (`density_window::sweep_budget_keep`).
     fn thin(&self, src: &Source, imgs: &mut [Img], lv: &PerLevel<StretchNew>) {
         let notes = &src.notes;
         let n = imgs.len();
         let mut tt = TempoTime::new(&self.ctx);
         // Time order of the images.
-        let mut by_start: Vec<(i128, u32)> = imgs
-            .iter()
-            .enumerate()
-            .map(|(k, m)| (m.ticks().0, k as u32))
-            .collect();
+        let mut by_start: Vec<(i128, u32)> = imgs.iter().enumerate().map(|(k, m)| (m.ticks().0, k as u32)).collect();
         by_start.sort_unstable();
         let order: Vec<usize> = by_start.iter().map(|x| x.1 as usize).collect();
         drop(by_start);
         let tick = |m: &Img| m.ticks().0.clamp(0, i128::from(u64::MAX >> 2)) as u64;
-        let times: Vec<u64> = order
-            .iter()
-            .map(|&k| tt.micros_at(tick(&imgs[k])))
-            .collect();
-        // The original's NPS at each source note's start (only when a note
-        // keeps the original).
-        let original = lv
-            .all()
-            .iter()
-            .any(|c| c.nps.is_some_and(|p| p.0 == 0))
-            .then(|| {
-                let src_times: Vec<u64> = notes.iter().map(|x| tt.micros_at(x.start)).collect();
-                trailing_counts(&src_times, NPS_WINDOW_US)
-            });
+        let times: Vec<u64> = order.iter().map(|&k| tt.micros_at(tick(&imgs[k]))).collect();
+        // The original's NPS at each source note's start (only when a note keeps the original).
+        let original = lv.all().iter().any(|c| c.nps.is_some_and(|p| p.0 == 0)).then(|| {
+            let src_times: Vec<u64> = notes.iter().map(|x| tt.micros_at(x.start)).collect();
+            trailing_counts(&src_times, NPS_WINDOW_US)
+        });
         // Priority (higher stays): velocity, or the onset role (tops, then
         // bottoms, inner voices last); then the van der Corput order.
         let mut rank = vec![0u32; n];
         for (r, &k) in spread_order(n).iter().enumerate() {
             rank[k as usize] = r as u32;
         }
-        let roles = lv
-            .all()
-            .iter()
-            .any(|c| c.nps.is_some_and(|p| p.2 == 1))
-            .then(|| onset_roles(notes));
+        let roles = lv.all().iter().any(|c| c.nps.is_some_and(|p| p.2 == 1)).then(|| onset_roles(notes));
         let mut priority = Vec::with_capacity(n);
         let mut removable = Vec::with_capacity(n);
         for &k in &order {
@@ -647,10 +552,7 @@ impl Stretch9 {
         let cap_of = |q: usize| -> usize {
             let i = imgs[order[q]].i as usize;
             match lv.at(i).nps {
-                Some((0, _, _)) => original
-                    .as_ref()
-                    .map_or(usize::MAX, |o| o[i] as usize)
-                    .max(1),
+                Some((0, _, _)) => original.as_ref().map_or(usize::MAX, |o| o[i] as usize).max(1),
                 Some((_, limit, _)) => limit.min(usize::MAX as u64) as usize,
                 None => usize::MAX,
             }
@@ -707,9 +609,8 @@ impl Stretch9 {
     }
 }
 
-/// What the run reads across notes: each note's n05 phrase shift, n09's
-/// bars (start, length) from the selection's first bar and the stretched
-/// length of the bars before each.
+/// What the run reads across notes: each note's n05 phrase shift, n09's bars (start, length) from the selection's first
+/// bar and the stretched length of the bars before each.
 #[derive(Clone, Debug, Default)]
 struct World {
     shift: Vec<f64>,

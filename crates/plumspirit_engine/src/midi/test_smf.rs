@@ -1,5 +1,4 @@
-//! Synthetic Standard MIDI Files for the worker-equivalence tests
-//! (v1.0-beta1 B1-0161 / B1-0162).
+//! Synthetic Standard MIDI Files for the worker-equivalence tests (v1.0-beta1 B1-0161 / B1-0162).
 
 pub(crate) fn vlq(mut v: u64) -> Vec<u8> {
     let mut out = vec![(v & 0x7F) as u8];
@@ -39,10 +38,9 @@ pub(crate) fn smf(declared: u16, chunks: &[Vec<u8>]) -> Vec<u8> {
 
 pub(crate) const EOT: &[u8] = &[0xFF, 0x2F, 0x00];
 
-/// Tracks with tempo / meta / SysEx, running status, same-key overlaps,
-/// unmatched Note On / Off, controllers, running status across a meta, a
-/// system message, data after End of Track, a track without End of Track, an
-/// unknown chunk between tracks and a wrong declared count.
+/// Tracks with tempo / meta / SysEx, running status, same-key overlaps, unmatched Note On / Off, controllers, running
+/// status across a meta, a system message, data after End of Track, a track without End of Track, an unknown chunk
+/// between tracks and a wrong declared count.
 pub(crate) fn rich() -> Vec<u8> {
     let conductor = chunk(
         b"MTrk",
@@ -84,15 +82,11 @@ pub(crate) fn rich() -> Vec<u8> {
     );
     let unknown = chunk(b"XFIH", &[(0, &[1, 2, 3])]);
     let no_eot = chunk(b"MTrk", &[(0, &[0x93, 72, 40]), (8, &[0x83, 72, 0])]);
-    let wide = chunk(
-        b"MTrk",
-        &[(0, &[0x94, 0x7F, 1]), (1, &[0x84, 0x7F, 0]), (0, EOT)],
-    );
+    let wide = chunk(b"MTrk", &[(0, &[0x94, 0x7F, 1]), (1, &[0x84, 0x7F, 0]), (0, EOT)]);
     smf(9, &[conductor, notes, lenient, unknown, no_eot, wide])
 }
 
-/// A deterministic stream of mutated copies of `base` (byte changes, high
-/// bits flipped, truncations, insertions).
+/// A deterministic stream of mutated copies of `base` (byte changes, high bits flipped, truncations, insertions).
 pub(crate) fn mutations(base: &[u8], count: usize) -> Vec<Vec<u8>> {
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
     let mut next = move || {

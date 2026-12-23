@@ -1,19 +1,15 @@
-//! `density_window`: how dense the music is around each note, on the
-//! canonical definitions of `analysis/canonical.rs` — **NPS** at `t` counts
-//! the starts in the trailing window `(t − W, t]` (all starts `≤ t` while
-//! less than `W` has passed), **Poly** at `t` counts the notes sounding over
-//! half-open `[start, end)` — so a tool's "notes per second" means what the
-//! Inspector and the Progressor show. Times are whatever the caller measures
-//! in (microseconds through [`super::tempo_time`] for NPS, ticks for tick
-//! windows).
+//! `density_window`: how dense the music is around each note, on the canonical definitions of `analysis/canonical.rs` —
+//! **NPS** at `t` counts the starts in the trailing window `(t − W, t]` (all starts `≤ t` while less than `W` has
+//! passed), **Poly** at `t` counts the notes sounding over half-open `[start, end)` — so a tool's "notes per second"
+//! means what the Inspector and the Progressor show. Times are whatever the caller measures in (microseconds through
+//! [`super::tempo_time`] for NPS, ticks for tick windows).
 
 use super::super::TNote;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-/// For starts `times` sorted ascending: the number of starts in the
-/// trailing window `(t − window, t]` at each start `t` — ties included (every
-/// start at the same time counts). O(n).
+/// For starts `times` sorted ascending: the number of starts in the trailing window `(t − window, t]` at each start `t`
+/// — ties included (every start at the same time counts). O(n).
 pub fn trailing_counts(times: &[u64], window: u64) -> Vec<u32> {
     let mut out = vec![0; times.len()];
     let mut lo = 0;
@@ -30,13 +26,10 @@ pub fn trailing_counts(times: &[u64], window: u64) -> Vec<u32> {
     out
 }
 
-/// For starts `times` sorted ascending: the times `t` whose trailing window
-/// `(t − window, t]` holds at least `n` starts (the NPS count of
-/// [`trailing_counts`] at any `t`, not only at starts), as sorted disjoint
-/// half-open ranges, touching ranges merged (V09-S38, Clipping Mask n07:
-/// `n` starts lie in the window exactly when some run of `n` consecutive
-/// starts `s_i … s_{i+n−1}` has `s_{i+n−1} ≤ t < s_i + window`). O(n);
-/// `n` = 0 counts as 1.
+/// For starts `times` sorted ascending: the times `t` whose trailing window `(t − window, t]` holds at least `n` starts
+/// (the NPS count of [`trailing_counts`] at any `t`, not only at starts), as sorted disjoint half-open ranges, touching
+/// ranges merged (V09-S38, Clipping Mask n07: `n` starts lie in the window exactly when some run of `n` consecutive
+/// starts `s_i … s_{i+n−1}` has `s_{i+n−1} ≤ t < s_i + window`). O(n); `n` = 0 counts as 1.
 pub fn dense_ranges(times: &[u64], window: u64, n: usize) -> Vec<(u64, u64)> {
     let n = n.max(1);
     let mut out: Vec<(u64, u64)> = Vec::new();
@@ -66,19 +59,12 @@ pub struct TrailingWindow {
 
 impl TrailingWindow {
     pub fn new(window: u64) -> TrailingWindow {
-        TrailingWindow {
-            window,
-            times: VecDeque::new(),
-        }
+        TrailingWindow { window, times: VecDeque::new() }
     }
 
     /// Accepted starts in `(t − window, t]` (times asked never decrease).
     pub fn count_at(&mut self, t: u64) -> usize {
-        while self
-            .times
-            .front()
-            .is_some_and(|&f| t.checked_sub(self.window).is_some_and(|edge| f <= edge))
-        {
+        while self.times.front().is_some_and(|&f| t.checked_sub(self.window).is_some_and(|edge| f <= edge)) {
             self.times.pop_front();
         }
         self.times.len()
@@ -91,9 +77,8 @@ impl TrailingWindow {
     }
 }
 
-/// Range add / range max over trailing-window counts (the windows a start
-/// lies in are a contiguous run of window ends): a bottom-up segment tree,
-/// 32-bit, 2n + n entries, no recursion.
+/// Range add / range max over trailing-window counts (the windows a start lies in are a contiguous run of window ends):
+/// a bottom-up segment tree, 32-bit, 2n + n entries, no recursion.
 struct LoadTree {
     n: usize,
     h: u32,
@@ -111,12 +96,7 @@ impl LoadTree {
         for p in (1..n).rev() {
             t[p] = t[2 * p].max(t[2 * p + 1]);
         }
-        LoadTree {
-            n,
-            h: usize::BITS - n.leading_zeros(),
-            t,
-            d: vec![0; n],
-        }
+        LoadTree { n, h: usize::BITS - n.leading_zeros(), t, d: vec![0; n] }
     }
 
     /// A tree over `values` padded to a power of two (every node's leaves
@@ -128,9 +108,8 @@ impl LoadTree {
         LoadTree::new(&v)
     }
 
-    /// The first position in `[a, b)` whose value is at least `v` (a
-    /// [`LoadTree::padded`] tree): the covering nodes left to right, then a
-    /// descent into the first one that reaches `v`.
+    /// The first position in `[a, b)` whose value is at least `v` (a [`LoadTree::padded`] tree): the covering nodes
+    /// left to right, then a descent into the first one that reaches `v`.
     fn first_at_least(&mut self, a: usize, b: usize, v: i32) -> Option<usize> {
         if a >= b {
             return None;
@@ -161,11 +140,7 @@ impl LoadTree {
                 while p < self.n {
                     acc = acc.saturating_add(self.d[p]);
                     let c = 2 * p;
-                    p = if self.t[c].saturating_add(acc) >= v {
-                        c
-                    } else {
-                        c + 1
-                    };
+                    p = if self.t[c].saturating_add(acc) >= v { c } else { c + 1 };
                 }
                 return Some(p - self.n);
             }
@@ -184,9 +159,7 @@ impl LoadTree {
     fn build(&mut self, mut p: usize) {
         while p > 1 {
             p >>= 1;
-            self.t[p] = self.t[2 * p]
-                .max(self.t[2 * p + 1])
-                .saturating_add(self.d[p]);
+            self.t[p] = self.t[2 * p].max(self.t[2 * p + 1]).saturating_add(self.d[p]);
         }
     }
 
@@ -251,9 +224,8 @@ impl LoadTree {
     }
 }
 
-/// For starts `times` sorted ascending, the run of window ends `[lo, hi)`
-/// whose trailing window `(t − window, t]` holds each start: two sweeps,
-/// O(n).
+/// For starts `times` sorted ascending, the run of window ends `[lo, hi)` whose trailing window `(t − window, t]` holds
+/// each start: two sweeps, O(n).
 fn holding_ranges(times: &[u64], window: u64) -> Vec<(u32, u32)> {
     let mut out = Vec::with_capacity(times.len());
     let mut hi = 0usize;
@@ -295,51 +267,36 @@ fn sliding_max(counts: &[u32], ranges: &[(u32, u32)]) -> Vec<u32> {
     out
 }
 
-/// For starts `times` sorted ascending: at each start, the count of the
-/// busiest trailing window `(t − window, t]` that holds it (≥ its own
-/// window's count). O(n).
+/// For starts `times` sorted ascending: at each start, the count of the busiest trailing window `(t − window, t]` that
+/// holds it (≥ its own window's count). O(n).
 pub fn holding_loads(times: &[u64], window: u64) -> Vec<u32> {
     let counts = trailing_counts(times, window);
     sliding_max(&counts, &holding_ranges(times, window))
 }
 
-/// A budget on starts per trailing window (V09-S35, Flam n11 and the later
-/// budget functions): which of the starts `times` (sorted ascending) to keep
-/// so that every window `(t − window, t]` holds at most `cap` kept starts,
-/// removing only the positions listed in `removable` — in that order (the
-/// caller's priority), each one only while some window holding it is still
-/// over `cap`. Positions not listed are always kept, so a window of them
-/// alone may stay over. Deterministic; O(n log n) (O(n) when no window is
-/// over: counts only fall, so a start in no over-full window stays).
+/// A budget on starts per trailing window (V09-S35, Flam n11 and the later budget functions): which of the starts
+/// `times` (sorted ascending) to keep so that every window `(t − window, t]` holds at most `cap` kept starts, removing
+/// only the positions listed in `removable` — in that order (the caller's priority), each one only while some window
+/// holding it is still over `cap`. Positions not listed are always kept, so a window of them alone may stay over.
+/// Deterministic; O(n log n) (O(n) when no window is over: counts only fall, so a start in no over-full window stays).
 pub fn budget_keep(times: &[u64], window: u64, cap: usize, removable: &[usize]) -> Vec<bool> {
     budget_keep_if(times, window, cap, removable, |_| true)
 }
 
-/// [`budget_keep`] where a start goes only when `allow(q)` agrees — asked
-/// once for each listed start at the moment a window holding it is over the
-/// budget (V09-S36, Join n04: a start goes by joining its fragment into the
-/// note before it, which the caller's gates may refuse; a refused start
-/// stays and counts).
+/// [`budget_keep`] where a start goes only when `allow(q)` agrees — asked once for each listed start at the moment a
+/// window holding it is over the budget (V09-S36, Join n04: a start goes by joining its fragment into the note before
+/// it, which the caller's gates may refuse; a refused start stays and counts).
 #[inline]
 pub fn budget_keep_if(
-    times: &[u64],
-    window: u64,
-    cap: usize,
-    removable: &[usize],
-    allow: impl FnMut(usize) -> bool,
+    times: &[u64], window: u64, cap: usize, removable: &[usize], allow: impl FnMut(usize) -> bool,
 ) -> Vec<bool> {
     budget_keep_if_by(times, window, |_| cap, removable, allow)
 }
 
-/// [`budget_keep_if`] with a budget per start (`cap(q)`; Join n04 under a
-/// Control Sweep, E0422): start `q` goes while a window holding it holds
-/// more than its own budget.
+/// [`budget_keep_if`] with a budget per start (`cap(q)`; Join n04 under a Control Sweep, E0422): start `q` goes while a
+/// window holding it holds more than its own budget.
 pub fn budget_keep_if_by(
-    times: &[u64],
-    window: u64,
-    cap: impl Fn(usize) -> usize,
-    removable: &[usize],
-    mut allow: impl FnMut(usize) -> bool,
+    times: &[u64], window: u64, cap: impl Fn(usize) -> usize, removable: &[usize], mut allow: impl FnMut(usize) -> bool,
 ) -> Vec<bool> {
     let mut keep = vec![true; times.len()];
     if times.is_empty() {
@@ -349,16 +306,10 @@ pub fn budget_keep_if_by(
     let ranges = holding_ranges(times, window);
     let loads = sliding_max(&counts, &ranges);
     let cap32 = |q: usize| u32::try_from(cap(q)).unwrap_or(u32::MAX);
-    if !removable
-        .iter()
-        .any(|&q| q < times.len() && loads[q] > cap32(q))
-    {
+    if !removable.iter().any(|&q| q < times.len() && loads[q] > cap32(q)) {
         return keep;
     }
-    let counts: Vec<i32> = counts
-        .into_iter()
-        .map(|c| i32::try_from(c).unwrap_or(i32::MAX))
-        .collect();
+    let counts: Vec<i32> = counts.into_iter().map(|c| i32::try_from(c).unwrap_or(i32::MAX)).collect();
     let mut tree = LoadTree::new(&counts);
     for &q in removable {
         if q >= times.len() || !keep[q] || loads[q] <= cap32(q) {
@@ -374,53 +325,14 @@ pub fn budget_keep_if_by(
     keep
 }
 
-/// A cap on starts per trailing window kept by a sweep (V09-S35, Slide n11's
-/// event rate): the starts `times` (sorted ascending) join in time order;
-/// when a start makes its window `(t − window, t]` hold more than `cap` kept
-/// starts, the kept removable start of that window with the lowest
-/// `priority` goes (ties: the latest), so every window ends within the cap
-/// unless only fixed starts are left in it. Unlike [`budget_keep`] (removals
-/// in the caller's order, which may empty early windows), each removal is
-/// forced by a window that is over at that moment, so dense stretches keep
-/// `cap` per window. O(n log n).
-pub fn sweep_cap_keep(
-    times: &[u64],
-    window: u64,
-    cap: usize,
-    priority: &[u64],
-    removable: &[bool],
-) -> Vec<bool> {
-    use std::cmp::Reverse;
-    use std::collections::{BTreeSet, VecDeque};
-    let mut keep = vec![true; times.len()];
-    let mut in_window: VecDeque<usize> = VecDeque::new();
-    let mut kept = 0usize;
-    let mut candidates: BTreeSet<(u64, Reverse<usize>)> = BTreeSet::new();
-    for (k, &t) in times.iter().enumerate() {
-        while let Some(&j) = in_window.front() {
-            if t - times[j] < window {
-                break;
-            }
-            in_window.pop_front();
-            if keep[j] {
-                kept -= 1;
-                candidates.remove(&(priority[j], Reverse(j)));
-            }
-        }
-        in_window.push_back(k);
-        kept += 1;
-        if removable[k] {
-            candidates.insert((priority[k], Reverse(k)));
-        }
-        if kept > cap
-            && let Some(&(p, Reverse(j))) = candidates.first()
-        {
-            candidates.remove(&(p, Reverse(j)));
-            keep[j] = false;
-            kept -= 1;
-        }
-    }
-    keep
+/// A cap on starts per trailing window kept by a sweep (V09-S35, Slide n11's event rate): the starts `times` (sorted
+/// ascending) join in time order; when a start makes its window `(t − window, t]` hold more than `cap` kept starts, the
+/// kept removable start of that window with the lowest `priority` goes (ties: the latest), so every window ends within
+/// the cap unless only fixed starts are left in it. Unlike [`budget_keep`] (removals in the caller's order, which may
+/// empty early windows), each removal is forced by a window that is over at that moment, so dense stretches keep `cap`
+/// per window. O(n log n).
+pub fn sweep_cap_keep(times: &[u64], window: u64, cap: usize, priority: &[u64], removable: &[bool]) -> Vec<bool> {
+    sweep_keep(times, window, |_| cap, priority, removable, true)
 }
 
 /// A budget per trailing window kept by a sweep (V09-S39, Score Stretch
@@ -434,11 +346,14 @@ pub fn sweep_cap_keep(
 /// start ends within its budget unless only fixed starts are left in it.
 /// O(n log n).
 pub fn sweep_budget_keep(
-    times: &[u64],
-    window: u64,
-    cap: impl Fn(usize) -> usize,
-    priority: &[u64],
-    removable: &[bool],
+    times: &[u64], window: u64, cap: impl Fn(usize) -> usize, priority: &[u64], removable: &[bool],
+) -> Vec<bool> {
+    sweep_keep(times, window, cap, priority, removable, false)
+}
+
+/// The sweep of both; `one`: at most one start goes for each that joins.
+fn sweep_keep(
+    times: &[u64], window: u64, cap: impl Fn(usize) -> usize, priority: &[u64], removable: &[bool], one: bool,
 ) -> Vec<bool> {
     use std::cmp::Reverse;
     use std::collections::{BTreeSet, VecDeque};
@@ -470,14 +385,16 @@ pub fn sweep_budget_keep(
             candidates.remove(&(p, Reverse(j)));
             keep[j] = false;
             kept -= 1;
+            if one {
+                break;
+            }
         }
     }
     keep
 }
 
-/// Poly at each note's start — the notes sounding at that tick, the note
-/// itself included when it is not zero-length (`starts ≤ t − ends ≤ t`) —
-/// for `idx` sorted by start. O(n log n).
+/// Poly at each note's start — the notes sounding at that tick, the note itself included when it is not zero-length
+/// (`starts ≤ t − ends ≤ t`) — for `idx` sorted by start. O(n log n).
 pub fn poly_at_starts(notes: &[TNote], idx: &[usize]) -> Vec<u32> {
     let mut out = vec![0; idx.len()];
     let mut ends: BinaryHeap<Reverse<u64>> = BinaryHeap::new();
@@ -501,36 +418,23 @@ pub fn poly_at_starts(notes: &[TNote], idx: &[usize]) -> Vec<u32> {
     out
 }
 
-/// A polyphony ceiling reached by trimming ends, never by removing a note
-/// (V09-S34, Articulate n11 and the later polyphony-bounded functions): for
-/// `idx` sorted by start, the end each note keeps so that at most `cap`
-/// notes sound at any tick (half-open `[start, end)`, as Poly counts) —
-/// wherever trimming can do it. Poly only rises at an onset, so at each
-/// onset tick where more than `cap` sound, sounding notes are cut to end
-/// at that tick, smallest `rank` first, among those already at least
-/// `shortest` long there (at least 1: a note starting at the tick is never
-/// cut to nothing). Where no note may be cut the onset stays over the cap.
-/// `rank(i)` orders note `i` (ties by index). Returns the ends in `idx`
-/// order. O(n log n), no allocation per note beyond the tables.
+/// A polyphony ceiling reached by trimming ends, never by removing a note (V09-S34, Articulate n11 and the later
+/// polyphony-bounded functions): for `idx` sorted by start, the end each note keeps so that at most `cap` notes sound
+/// at any tick (half-open `[start, end)`, as Poly counts) — wherever trimming can do it. Poly only rises at an onset,
+/// so at each onset tick where more than `cap` sound, sounding notes are cut to end at that tick, smallest `rank`
+/// first, among those already at least `shortest` long there (at least 1: a note starting at the tick is never cut to
+/// nothing). Where no note may be cut the onset stays over the cap. `rank(i)` orders note `i` (ties by index). Returns
+/// the ends in `idx` order. O(n log n), no allocation per note beyond the tables.
 pub fn poly_ceiling_ends<K: Ord + Copy>(
-    notes: &[TNote],
-    idx: &[usize],
-    cap: usize,
-    shortest: u64,
-    rank: impl Fn(usize) -> K,
+    notes: &[TNote], idx: &[usize], cap: usize, shortest: u64, rank: impl Fn(usize) -> K,
 ) -> Vec<u64> {
     poly_ceiling_ends_by(notes, idx, |_| cap, shortest, rank)
 }
 
-/// [`poly_ceiling_ends`] with a cap per note (`cap(i)` for note `i`;
-/// Articulate n11 under a Control Sweep, E0422): at each onset tick the
-/// smallest cap of the notes starting there holds.
+/// [`poly_ceiling_ends`] with a cap per note (`cap(i)` for note `i`; Articulate n11 under a Control Sweep, E0422): at
+/// each onset tick the smallest cap of the notes starting there holds.
 pub fn poly_ceiling_ends_by<K: Ord + Copy>(
-    notes: &[TNote],
-    idx: &[usize],
-    cap_of: impl Fn(usize) -> usize,
-    shortest: u64,
-    rank: impl Fn(usize) -> K,
+    notes: &[TNote], idx: &[usize], cap_of: impl Fn(usize) -> usize, shortest: u64, rank: impl Fn(usize) -> K,
 ) -> Vec<u64> {
     let mut end: Vec<u64> = idx.iter().map(|&i| notes[i].end()).collect();
     let mut gone = vec![false; idx.len()];
@@ -590,37 +494,25 @@ pub fn poly_ceiling_ends_by<K: Ord + Copy>(
     end
 }
 
-/// Which notes stay so that at most `cap` sound at any tick (half-open
-/// `[start, end)`, as Poly counts), per track or over all (V09-S35: Limit
-/// n03, Chord Stamp n11): at each onset where more sound, sounding notes go
-/// in `order` — the largest [`PolyOrder::Static`] key first (ties: the later
-/// start, then the later note), or the middle of the sounding pitches (the
-/// lower of two middles, so the outer voices stay longest and the top last;
-/// a Fenwick tree over the 256 keys). Muted and zero-length notes never
-/// sound and always stay. O(n log n).
+/// Which notes stay so that at most `cap` sound at any tick (half-open `[start, end)`, as Poly counts), per track or
+/// over all (V09-S35: Limit n03, Chord Stamp n11): at each onset where more sound, sounding notes go in `order` — the
+/// largest [`PolyOrder::Static`] key first (ties: the later start, then the later note), or the middle of the sounding
+/// pitches (the lower of two middles, so the outer voices stay longest and the top last; a Fenwick tree over the 256
+/// keys). Muted and zero-length notes never sound and always stay. O(n log n).
 pub enum PolyOrder<'a> {
     /// One key per note.
     Static(&'a [u64]),
     MiddlePitch,
 }
 
-pub fn poly_cap_keep(
-    notes: &[TNote],
-    cap: usize,
-    per_track: bool,
-    order: PolyOrder<'_>,
-) -> Vec<bool> {
+pub fn poly_cap_keep(notes: &[TNote], cap: usize, per_track: bool, order: PolyOrder<'_>) -> Vec<bool> {
     poly_cap_keep_by(notes, |_| cap, per_track, order)
 }
 
-/// [`poly_cap_keep`] with a cap per note (`cap(i)`; Limit n03 / Chord
-/// Stamp n11 under a Control Sweep, E0422): at each onset the smallest cap
-/// of the notes starting there holds.
+/// [`poly_cap_keep`] with a cap per note (`cap(i)`; Limit n03 / Chord Stamp n11 under a Control Sweep, E0422): at each
+/// onset the smallest cap of the notes starting there holds.
 pub fn poly_cap_keep_by(
-    notes: &[TNote],
-    cap_of: impl Fn(usize) -> usize,
-    per_track: bool,
-    order: PolyOrder<'_>,
+    notes: &[TNote], cap_of: impl Fn(usize) -> usize, per_track: bool, order: PolyOrder<'_>,
 ) -> Vec<bool> {
     use std::collections::BTreeSet;
     let n = notes.len();
@@ -644,11 +536,7 @@ pub fn poly_cap_keep_by(
     // The middle pitch: sounding notes per key (a Fenwick tree over the 256
     // keys) and, per key, by (start, index) — the newest goes first.
     let mut fen = [0i32; 257];
-    let mut at_key: Vec<BTreeSet<(u64, u32)>> = if inner {
-        vec![BTreeSet::new(); 256]
-    } else {
-        Vec::new()
-    };
+    let mut at_key: Vec<BTreeSet<(u64, u32)>> = if inner { vec![BTreeSet::new(); 256] } else { Vec::new() };
     let mut count = 0usize;
     let fen_add = |fen: &mut [i32; 257], p: u8, d: i32| {
         let mut k = usize::from(p) + 1;
@@ -742,45 +630,28 @@ pub fn poly_cap_keep_by(
     keep
 }
 
-/// Extensions granted in a priority order while at most `cap` notes sound
-/// (half-open, as Poly counts; V09-S36: Legato's polyphony-bounded legato).
-/// `base`: intervals `[s, e)` that sound in any case; `ext[k] = (a, b)`:
-/// note k's wanted extension `[a, b)` (none when `b <= a`), tried in
-/// `order`. A granted extension sounds at every point of it, and is refused
-/// wherever `cap` notes already sound: with `partial` it is granted up to
-/// the first such point (nothing when that is `a`), else whole or not at
-/// all. Returns each extension's granted end (`b` when `b <= a`, `a` when
-/// refused). A range-add / range-max tree over the distinct times:
-/// O((n + m) log(n + m)).
+/// Extensions granted in a priority order while at most `cap` notes sound (half-open, as Poly counts; V09-S36: Legato's
+/// polyphony-bounded legato). `base`: intervals `[s, e)` that sound in any case; `ext[k] = (a, b)`: note k's wanted
+/// extension `[a, b)` (none when `b <= a`), tried in `order`. A granted extension sounds at every point of it, and is
+/// refused wherever `cap` notes already sound: with `partial` it is granted up to the first such point (nothing when
+/// that is `a`), else whole or not at all. Returns each extension's granted end (`b` when `b <= a`, `a` when refused).
+/// A range-add / range-max tree over the distinct times: O((n + m) log(n + m)).
 pub fn capped_extensions(
-    base: &[(u64, u64)],
-    ext: &[(u64, u64)],
-    order: &[usize],
-    cap: u32,
-    partial: bool,
+    base: &[(u64, u64)], ext: &[(u64, u64)], order: &[usize], cap: u32, partial: bool,
 ) -> Vec<u64> {
     capped_extensions_by(base, ext, order, |_| cap, partial)
 }
 
-/// [`capped_extensions`] with a cap per extension (`cap(k)` for `ext[k]`;
-/// Legato n04 under a Control Sweep, E0422): each is granted while fewer
-/// than its own cap sound.
+/// [`capped_extensions`] with a cap per extension (`cap(k)` for `ext[k]`; Legato n04 under a Control Sweep, E0422):
+/// each is granted while fewer than its own cap sound.
 pub fn capped_extensions_by(
-    base: &[(u64, u64)],
-    ext: &[(u64, u64)],
-    order: &[usize],
-    cap: impl Fn(usize) -> u32,
-    partial: bool,
+    base: &[(u64, u64)], ext: &[(u64, u64)], order: &[usize], cap: impl Fn(usize) -> u32, partial: bool,
 ) -> Vec<u64> {
     let mut xs: Vec<u64> = base
         .iter()
         .filter(|iv| iv.1 > iv.0)
         .flat_map(|&(s, e)| [s, e])
-        .chain(
-            ext.iter()
-                .filter(|iv| iv.1 > iv.0)
-                .flat_map(|&(a, b)| [a, b]),
-        )
+        .chain(ext.iter().filter(|iv| iv.1 > iv.0).flat_map(|&(a, b)| [a, b]))
         .collect();
     xs.sort_unstable();
     xs.dedup();
@@ -851,10 +722,7 @@ mod tests {
                 assert!(w[0].1 < w[1].0, "case {case}: not disjoint {got:?}");
             }
             for t in 0..100u64 {
-                let count = times
-                    .iter()
-                    .filter(|&&s| s <= t && (t < window || s > t - window))
-                    .count();
+                let count = times.iter().filter(|&&s| s <= t && (t < window || s > t - window)).count();
                 let inside = got.iter().any(|&(a, b)| a <= t && t < b);
                 assert_eq!(
                     inside,
@@ -865,16 +733,13 @@ mod tests {
         }
     }
 
-    /// `capped_extensions` against a tick-by-tick replay of its rule on
-    /// small random cases (both modes), and the padded tree's first-at-least
-    /// against a scan.
+    /// `capped_extensions` against a tick-by-tick replay of its rule on small random cases (both modes), and the padded
+    /// tree's first-at-least against a scan.
     #[test]
     fn capped_extensions_equal_a_tick_by_tick_replay() {
         let mut x: u64 = 0xCA9_0036;
         let mut next = |m: u64| {
-            x = x
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (x >> 33) % m
         };
         for case in 0..400 {
@@ -952,10 +817,7 @@ mod tests {
         for w in [1u64, 5, 10, 11, 50, 1000] {
             let c = trailing_counts(&times, w);
             for (k, &t) in times.iter().enumerate() {
-                let brute = times
-                    .iter()
-                    .filter(|&&s| s <= t && (t < w || s > t - w))
-                    .count() as u32;
+                let brute = times.iter().filter(|&&s| s <= t && (t < w || s > t - w)).count() as u32;
                 assert_eq!(c[k], brute, "w {w} t {t}");
             }
         }
@@ -982,11 +844,7 @@ mod tests {
 
     /// Brute force: the kept starts in the trailing window ending at `t`.
     fn kept_in(times: &[u64], keep: &[bool], t: u64, w: u64) -> usize {
-        times
-            .iter()
-            .zip(keep)
-            .filter(|&(&s, &k)| k && s <= t && (t < w || s > t - w))
-            .count()
+        times.iter().zip(keep).filter(|&(&s, &k)| k && s <= t && (t < w || s > t - w)).count()
     }
 
     #[test]
@@ -996,12 +854,9 @@ mod tests {
             let l = holding_loads(&times, w);
             let all = vec![true; times.len()];
             for (q, &t) in times.iter().enumerate() {
-                let brute = times
-                    .iter()
-                    .filter(|&&e| e >= t && e - t < w)
-                    .map(|&e| kept_in(&times, &all, e, w))
-                    .max()
-                    .unwrap() as u32;
+                let brute =
+                    times.iter().filter(|&&e| e >= t && e - t < w).map(|&e| kept_in(&times, &all, e, w)).max().unwrap()
+                        as u32;
                 assert_eq!(l[q], brute, "w {w} q {q}");
             }
         }
@@ -1010,16 +865,12 @@ mod tests {
 
     #[test]
     fn sweep_cap_keep_keeps_every_window_within_the_cap_by_forced_removals() {
-        // A seeded sweep against a brute-force replay of the rule (in time
-        // order a start joins; while its window holds more than the cap, the
-        // lowest-priority removable kept start of the window goes, ties the
-        // latest); every window ends within the cap unless only fixed starts
-        // are left in it.
+        // A seeded sweep against a brute-force replay of the rule (in time order a start joins; while its window holds
+        // more than the cap, the lowest-priority removable kept start of the window goes, ties the latest); every
+        // window ends within the cap unless only fixed starts are left in it.
         let mut x: u64 = 0x05EE_9CA9;
         let mut next = |m: u64| {
-            x = x
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (x >> 33) % m
         };
         for round in 0..200 {
@@ -1053,15 +904,10 @@ mod tests {
                         fixed += usize::from(!removable[j]);
                     }
                 }
-                assert!(
-                    kept <= cap.max(fixed),
-                    "round {round}: window at {}",
-                    times[k]
-                );
+                assert!(kept <= cap.max(fixed), "round {round}: window at {}", times[k]);
             }
         }
-        // A dense uniform stretch keeps the cap per window, not the cap in
-        // all: 512 starts over two windows, cap 100.
+        // A dense uniform stretch keeps the cap per window, not the cap in all: 512 starts over two windows, cap 100.
         let times: Vec<u64> = (0..512u64).map(|k| k * 3906).collect();
         let keep = sweep_cap_keep(&times, 1_000_000, 100, &[0; 512], &[true; 512]);
         let n = keep.iter().filter(|&&k| k).count();
@@ -1070,16 +916,12 @@ mod tests {
 
     #[test]
     fn sweep_budget_keep_keeps_every_window_within_its_own_budget() {
-        // A seeded sweep against a brute-force replay (in time order a start
-        // joins; while the window ending at it holds more than its budget,
-        // the lowest-priority removable kept start of the window goes, ties
-        // the latest); a constant budget whose windows never go over by more
-        // than one equals `sweep_cap_keep`.
+        // A seeded sweep against a brute-force replay (in time order a start joins; while the window ending at it holds
+        // more than its budget, the lowest-priority removable kept start of the window goes, ties the latest); a
+        // constant budget whose windows never go over by more than one equals `sweep_cap_keep`.
         let mut x: u64 = 0x0B0D_6E75;
         let mut next = |m: u64| {
-            x = x
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (x >> 33) % m
         };
         for round in 0..200 {
@@ -1131,15 +973,12 @@ mod tests {
 
     #[test]
     fn budget_keep_removes_only_listed_starts_in_order_until_every_window_fits() {
-        // A seeded sweep against a brute-force replay of the rule (in the
-        // listed order, a start goes exactly when a window holding it is over
-        // the cap at that moment); after the run every window is within the
-        // cap unless no removable start is left in it.
+        // A seeded sweep against a brute-force replay of the rule (in the listed order, a start goes exactly when a
+        // window holding it is over the cap at that moment); after the run every window is within the cap unless no
+        // removable start is left in it.
         let mut x: u64 = 0xB0D6E7;
         let mut next = |m: u64| {
-            x = x
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (x >> 33) % m
         };
         for round in 0..200 {
@@ -1168,37 +1007,28 @@ mod tests {
             for &e in &times {
                 if kept_in(&times, &keep, e, w) > cap {
                     // Over the cap only with no removable start left in it.
-                    let left = times.iter().enumerate().any(|(q, &s)| {
-                        keep[q] && removable.contains(&q) && s <= e && (e < w || s > e - w)
-                    });
+                    let left = times
+                        .iter()
+                        .enumerate()
+                        .any(|(q, &s)| keep[q] && removable.contains(&q) && s <= e && (e < w || s > e - w));
                     assert!(!left, "round {round}: window at {e} still over");
                 }
             }
         }
-        // The order decides which go: cap 1 in one window, the first listed
-        // removable starts go first.
-        assert_eq!(
-            budget_keep(&[0, 1, 2, 3], 10, 1, &[3, 2, 1, 0]),
-            vec![true, false, false, false]
-        );
-        assert_eq!(
-            budget_keep(&[0, 1, 2, 3], 10, 2, &[0, 1, 2, 3]),
-            vec![false, false, true, true]
-        );
+        // The order decides which go: cap 1 in one window, the first listed removable starts go first.
+        assert_eq!(budget_keep(&[0, 1, 2, 3], 10, 1, &[3, 2, 1, 0]), vec![true, false, false, false]);
+        assert_eq!(budget_keep(&[0, 1, 2, 3], 10, 2, &[0, 1, 2, 3]), vec![false, false, true, true]);
         assert_eq!(budget_keep(&[5, 5], 1, 1, &[]), vec![true, true]);
     }
 
-    /// V09-S36 (Join n04): `budget_keep_if` is `budget_keep` with a veto —
-    /// asked only for a start a window holding it is over for at that
-    /// moment, a vetoed start stays and counts; brute-force replays on 200
-    /// seeded cases, the veto every third question.
+    /// V09-S36 (Join n04): `budget_keep_if` is `budget_keep` with a veto — asked only for a start a window holding it
+    /// is over for at that moment, a vetoed start stays and counts; brute-force replays on 200 seeded cases, the veto
+    /// every third question.
     #[test]
     fn budget_keep_if_asks_only_when_over_and_keeps_vetoed_starts() {
         let mut x: u64 = 0x0005_EED0_F70B;
         let mut next = |m: u64| {
-            x = x
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (x >> 33) % m
         };
         for round in 0..200 {
@@ -1238,20 +1068,12 @@ mod tests {
             budget_keep(&[0, 1, 2, 3], 10, 1, &[3, 2, 1, 0])
         );
         // A veto keeps the start: the next listed one goes instead.
-        assert_eq!(
-            budget_keep_if(&[0, 1, 2, 3], 10, 3, &[3, 2], |q| q != 3),
-            vec![true, true, false, true]
-        );
+        assert_eq!(budget_keep_if(&[0, 1, 2, 3], 10, 3, &[3, 2], |q| q != 3), vec![true, true, false, true]);
     }
 
     #[test]
     fn poly_at_starts_counts_half_open_sounding_notes() {
-        let n = |start, dur| TNote {
-            start,
-            dur,
-            pitch: 60,
-            ..Default::default()
-        };
+        let n = |start, dur| TNote { start, dur, pitch: 60, ..Default::default() };
         let notes = vec![n(0, 10), n(0, 0), n(5, 10), n(10, 5), n(10, 5), n(20, 1)];
         let idx: Vec<usize> = (0..notes.len()).collect();
         let p = poly_at_starts(&notes, &idx);
@@ -1265,27 +1087,16 @@ mod tests {
 
     /// Poly at `t` of notes with the given ends (brute force).
     fn poly(notes: &[TNote], end: &[u64], t: u64) -> usize {
-        notes
-            .iter()
-            .zip(end)
-            .filter(|(m, e)| m.start <= t && t < **e)
-            .count()
+        notes.iter().zip(end).filter(|(m, e)| m.start <= t && t < **e).count()
     }
 
     #[test]
     fn poly_ceiling_trims_ends_to_the_cap_in_rank_order() {
-        let n = |start, dur, vel| TNote {
-            start,
-            dur,
-            vel,
-            pitch: 60,
-            ..Default::default()
-        };
+        let n = |start, dur, vel| TNote { start, dur, vel, pitch: 60, ..Default::default() };
         // Four notes: at tick 30 four sound; cap 2.
         let notes = vec![n(0, 100, 50), n(10, 40, 90), n(20, 200, 70), n(30, 10, 60)];
         let idx: Vec<usize> = (0..notes.len()).collect();
-        // Oldest first: at 20 three sound → note 0 cut at 20; at 30 note 1
-        // is the oldest still sounding → cut at 30.
+        // Oldest first: at 20 three sound → note 0 cut at 20; at 30 note 1 is the oldest still sounding → cut at 30.
         let e = poly_ceiling_ends(&notes, &idx, 2, 1, |i| notes[i].start);
         assert_eq!(e, vec![20, 30, 220, 40]);
         // Longest first: at 20 note 2 (200) is too new (shortest 15), note 0
@@ -1303,9 +1114,8 @@ mod tests {
 
     #[test]
     fn poly_ceiling_holds_everywhere_trimming_can_and_never_removes_a_note() {
-        // A deterministic pseudo-random stack; every result note keeps a
-        // positive length, never grows, and Poly ≤ cap at every onset where
-        // some sounding note was cuttable.
+        // A deterministic pseudo-random stack; every result note keeps a positive length, never grows, and Poly ≤ cap
+        // at every onset where some sounding note was cuttable.
         let mut x = 0x9E37_79B9_7F4A_7C15u64;
         let mut r = |m: u64| {
             x ^= x << 13;
@@ -1349,17 +1159,13 @@ mod tests {
         }
     }
 
-    /// `poly_cap_keep` against a brute-force replay of its rule: at each
-    /// onset, while more than the cap sound, remove the largest key (ties:
-    /// the later start, then the later note) or the newest note at the
-    /// lower middle pitch.
+    /// `poly_cap_keep` against a brute-force replay of its rule: at each onset, while more than the cap sound, remove
+    /// the largest key (ties: the later start, then the later note) or the newest note at the lower middle pitch.
     #[test]
     fn poly_cap_keep_equals_a_brute_force_replay() {
         let mut x: u64 = 0x9013_55AB;
         let mut next = |m: u64| {
-            x = x
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (x >> 33) % m
         };
         for case in 0..200 {
@@ -1379,18 +1185,12 @@ mod tests {
             let cap = 1 + next(4) as usize;
             let per_track = case % 2 == 0;
             for middle in [false, true] {
-                let order = if middle {
-                    PolyOrder::MiddlePitch
-                } else {
-                    PolyOrder::Static(&keys)
-                };
+                let order = if middle { PolyOrder::MiddlePitch } else { PolyOrder::Static(&keys) };
                 let got = poly_cap_keep(&notes, cap, per_track, order);
                 // Brute force.
                 let mut keep = vec![true; n];
-                let mut onsets: Vec<(u16, u64)> = notes
-                    .iter()
-                    .map(|x| (if per_track { x.track } else { 0 }, x.start))
-                    .collect();
+                let mut onsets: Vec<(u16, u64)> =
+                    notes.iter().map(|x| (if per_track { x.track } else { 0 }, x.start)).collect();
                 onsets.sort_unstable();
                 onsets.dedup();
                 for (scope, t) in onsets {
@@ -1410,8 +1210,7 @@ mod tests {
                             break;
                         }
                         let v = if middle {
-                            let mut ps: Vec<u8> =
-                                sounding.iter().map(|&i| notes[i].pitch).collect();
+                            let mut ps: Vec<u8> = sounding.iter().map(|&i| notes[i].pitch).collect();
                             ps.sort_unstable();
                             let p = ps[(ps.len() - 1) / 2];
                             *sounding
@@ -1420,10 +1219,7 @@ mod tests {
                                 .max_by_key(|&&i| (notes[i].start, i))
                                 .unwrap()
                         } else {
-                            *sounding
-                                .iter()
-                                .max_by_key(|&&i| (keys[i], notes[i].start, i))
-                                .unwrap()
+                            *sounding.iter().max_by_key(|&&i| (keys[i], notes[i].start, i)).unwrap()
                         };
                         keep[v] = false;
                     }

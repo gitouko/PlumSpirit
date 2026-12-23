@@ -1,7 +1,6 @@
 //! Viewport math shared by renderers. No GUI types.
 //!
-//! View state (scroll position, zoom) is separate from document state: panning and
-//! zooming never modify notes.
+//! View state (scroll position, zoom) is separate from document state: panning and zooming never modify notes.
 
 pub mod grid;
 pub mod lod;
@@ -11,10 +10,9 @@ pub mod track_list;
 
 /// Horizontal mapping between ticks and pixels.
 ///
-/// Large timelines: absolute ticks are `u64`, but converting e.g. tick
-/// 9,000,000,000,123 straight to `f32`/`f64` loses the low digits. Positions are
-/// therefore always computed *relative to* `origin_tick` in integer arithmetic first
-/// and only the (small) difference is converted to floating point.
+/// Large timelines: absolute ticks are `u64`, but converting e.g. tick 9,000,000,000,123 straight to `f32`/`f64` loses
+/// the low digits. Positions are therefore always computed *relative to* `origin_tick` in integer arithmetic first and
+/// only the (small) difference is converted to floating point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimeAxis {
     /// Tick shown at x = 0 of the note area.
@@ -23,22 +21,17 @@ pub struct TimeAxis {
     pub pixels_per_tick: f64,
 }
 
-/// Smallest and largest horizontal zoom (pixels per tick). B1-0090: these are
-/// precision limits, not musical ones. At the smallest, the largest tick
-/// (2^64) spans about 18 million points. At the largest, one tick — the
-/// smallest position a note can have, and the step the view's origin moves
-/// by — is 64 points wide, so scrolling stays smooth enough to place notes
-/// tick by tick; at 30,720 PPQN that is about two million points per quarter
-/// note. Typed zooms beyond either end are clamped, not refused.
+/// Smallest and largest horizontal zoom (pixels per tick). B1-0090: these are precision limits, not musical ones. At
+/// the smallest, the largest tick (2^64) spans about 18 million points. At the largest, one tick — the smallest
+/// position a note can have, and the step the view's origin moves by — is 64 points wide, so scrolling stays smooth
+/// enough to place notes tick by tick; at 30,720 PPQN that is about two million points per quarter note. Typed zooms
+/// beyond either end are clamped, not refused.
 pub const MIN_PIXELS_PER_TICK: f64 = 1e-12;
 pub const MAX_PIXELS_PER_TICK: f64 = 64.0;
 
 impl TimeAxis {
     pub fn new(origin_tick: u64, pixels_per_tick: f64) -> Self {
-        TimeAxis {
-            origin_tick,
-            pixels_per_tick: clamp_zoom(pixels_per_tick),
-        }
+        TimeAxis { origin_tick, pixels_per_tick: clamp_zoom(pixels_per_tick) }
     }
 
     /// X coordinate (relative to the note area's left edge) of `tick`. Ticks before
@@ -69,15 +62,10 @@ impl TimeAxis {
     /// Zooms to `pixels_per_tick`, keeping the tick under `anchor_x` fixed.
     pub fn zoom_around(&mut self, anchor_x: f64, pixels_per_tick: f64) {
         let new_ppt = clamp_zoom(pixels_per_tick);
-        // The anchor is `anchor_x / ppt` ticks after the origin before and after
-        // the zoom; only that (small) difference is computed in floating point, so
-        // huge absolute ticks keep full precision.
+        // The anchor is `anchor_x / ppt` ticks after the origin before and after the zoom; only that (small) difference
+        // is computed in floating point, so huge absolute ticks keep full precision.
         let delta = anchor_x / self.pixels_per_tick - anchor_x / new_ppt;
-        let delta = if delta.is_finite() {
-            delta.round()
-        } else {
-            0.0
-        };
+        let delta = if delta.is_finite() { delta.round() } else { 0.0 };
         let origin = i128::from(self.origin_tick) + delta as i128;
         self.origin_tick = origin.clamp(0, i128::from(u64::MAX)) as u64;
         self.pixels_per_tick = new_ppt;
@@ -98,12 +86,10 @@ pub fn clamp_zoom(ppt: f64) -> f64 {
     ppt.clamp(MIN_PIXELS_PER_TICK, MAX_PIXELS_PER_TICK)
 }
 
-/// Vertical mapping between pitches and pixels. The project's top key (127,
-/// or 255 in 256-Key Mode) is at the top.
+/// Vertical mapping between pitches and pixels. The project's top key (127, or 255 in 256-Key Mode) is at the top.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PitchAxis {
-    /// Rows scrolled from the top (row 0 = the top key). Fractional values
-    /// allowed.
+    /// Rows scrolled from the top (row 0 = the top key). Fractional values allowed.
     pub scroll_rows: f64,
     /// Height of one pitch row in pixels.
     pub row_height: f64,
@@ -112,12 +98,10 @@ pub struct PitchAxis {
     pub top: u8,
 }
 
-/// Smallest and largest pitch-row height in points. At the smallest, all 128
-/// pitches take 64 points (256 keys: 128 points) — half a point is the
-/// smallest row a screen can still show. B1-0090: the largest is a precision
-/// limit, not a musical one: 16,384 points per semitone (one key is many
-/// screens tall). Row positions are computed in `f64` and only visible rows
-/// are drawn, so every row stays exact to the pixel.
+/// Smallest and largest pitch-row height in points. At the smallest, all 128 pitches take 64 points (256 keys: 128
+/// points) — half a point is the smallest row a screen can still show. B1-0090: the largest is a precision limit, not a
+/// musical one: 16,384 points per semitone (one key is many screens tall). Row positions are computed in `f64` and only
+/// visible rows are drawn, so every row stays exact to the pixel.
 pub const MIN_ROW_HEIGHT: f64 = 0.5;
 pub const MAX_ROW_HEIGHT: f64 = 16_384.0;
 
@@ -149,11 +133,7 @@ impl PitchAxis {
     /// Pitch for `y`, clamped into 0..=top (for drags that leave the area).
     pub fn y_to_pitch_clamped(&self, y: f64) -> u8 {
         let row = (y / self.row_height + self.scroll_rows).floor();
-        let row = if row.is_finite() {
-            row.clamp(0.0, f64::from(self.top))
-        } else {
-            0.0
-        };
+        let row = if row.is_finite() { row.clamp(0.0, f64::from(self.top)) } else { 0.0 };
         self.top - row as u8
     }
 
@@ -161,9 +141,7 @@ impl PitchAxis {
     pub fn visible_pitches(&self, height_px: f64) -> (u8, u8) {
         let last = f64::from(self.top);
         let top_row = self.scroll_rows.floor().clamp(0.0, last) as u8;
-        let bottom_row = ((height_px / self.row_height) + self.scroll_rows)
-            .ceil()
-            .clamp(0.0, last) as u8;
+        let bottom_row = ((height_px / self.row_height) + self.scroll_rows).ceil().clamp(0.0, last) as u8;
         (self.top - bottom_row, self.top - top_row)
     }
 
@@ -174,11 +152,7 @@ impl PitchAxis {
 
     pub fn clamp_scroll(&mut self, height_px: f64) {
         let max = self.max_scroll(height_px);
-        self.scroll_rows = if self.scroll_rows.is_finite() {
-            self.scroll_rows.clamp(0.0, max)
-        } else {
-            0.0
-        };
+        self.scroll_rows = if self.scroll_rows.is_finite() { self.scroll_rows.clamp(0.0, max) } else { 0.0 };
     }
 }
 
@@ -216,11 +190,7 @@ mod tests {
 
     #[test]
     fn pitch_axis() {
-        let a = PitchAxis {
-            scroll_rows: 0.0,
-            row_height: 10.0,
-            top: MAX_PITCH,
-        };
+        let a = PitchAxis { scroll_rows: 0.0, row_height: 10.0, top: MAX_PITCH };
         assert_eq!(a.pitch_top_y(127), 0.0);
         assert_eq!(a.pitch_top_y(126), 10.0);
         assert_eq!(a.y_to_pitch(5.0), Some(127));
@@ -235,11 +205,7 @@ mod tests {
     /// 256-Key Mode: 256 rows, pitch 255 on top, every row maps both ways.
     #[test]
     fn pitch_axis_with_256_keys() {
-        let a = PitchAxis {
-            scroll_rows: 0.0,
-            row_height: 10.0,
-            top: crate::model::note::MAX_PITCH_256,
-        };
+        let a = PitchAxis { scroll_rows: 0.0, row_height: 10.0, top: crate::model::note::MAX_PITCH_256 };
         assert_eq!(a.rows(), 256.0);
         assert_eq!(a.pitch_top_y(255), 0.0);
         assert_eq!(a.pitch_top_y(0), 2550.0);

@@ -1,16 +1,15 @@
-//! FL Studio-inspired Piano Roll tools (original PlumSpirit implementations of
-//! the documented behaviour — docs/references/v0_7/FL_TOOL_BEHAVIOR.md).
-//! Wave D: Arpeggiator, Articulate, Chopper.
+//! FL Studio-inspired Piano Roll tools (original PlumSpirit implementations of the documented behaviour —
+//! docs/references/v0_7/FL_TOOL_BEHAVIOR.md). Wave D: Arpeggiator, Articulate, Chopper.
 
-use super::super::boundary::{self, PitchPolicy};
+use super::super::boundary::{self, PitchPolicy, TickPolicy};
 use super::super::drivers::Place;
 use super::super::param::*;
 use super::super::registry::{BuildCtx, Family, FunctionSpec, ToolDef, ToolSpec};
 use super::super::rng::{Rng, hash, note_key, salt};
 use super::super::shared::chord_groups::ChordGroups;
 use super::super::shared::density_window::{
-    PolyOrder, TrailingWindow, budget_keep, budget_keep_if_by, holding_loads, poly_cap_keep_by,
-    poly_ceiling_ends_by, trailing_counts,
+    PolyOrder, TrailingWindow, budget_keep, budget_keep_if_by, holding_loads, poly_cap_keep_by, poly_ceiling_ends_by,
+    trailing_counts,
 };
 use super::super::shared::euclid::Euclid;
 use super::super::shared::metric_position::metric_position;
@@ -20,52 +19,31 @@ use super::super::shared::seeded_stream::{region_seed, salt_of, stream};
 use super::super::shared::tempo_time::{MAX_HZ, MIN_HZ, TempoTime};
 use super::super::sweep::{PerLevel, Rebuild, SweptParams};
 use super::super::theory::{KEY_NAMES, Scale, scale_names};
-use super::super::{
-    FLAG_MUTED, Growth, Kernel, Output, PointKernel, Source, TNote, TransformError,
-};
+use super::super::{FLAG_MUTED, Growth, Kernel, Output, PointKernel, Source, TNote, TransformError};
 use super::{
-    Contextual, NOTE_VALUES, Pointwise, TIME_MULS, art_grid_values, boxed, next_onsets, note_value,
-    per_track, pos, smooth_noise, time_mul, warp,
+    Contextual, NOTE_VALUES, Pointwise, TIME_MULS, art_grid_values, boxed, next_onsets, note_value, per_track, pos,
+    smooth_noise, time_mul, warp,
 };
+use crate::transform::shared::fast_hash::FastMap;
 
-/// Onset groups (chords) of a time-ordered index list: notes starting within
-/// `tol` ticks of the group's first note (the shared `chord_groups` helper,
-/// V09-S34).
+/// Onset groups (chords) of a time-ordered index list: notes starting within `tol` ticks of the group's first note (the
+/// shared `chord_groups` helper, V09-S34).
 fn chords(src: &Source, idx: &[usize], tol: u64) -> ChordGroups {
     ChordGroups::of(&src.notes, idx, tol)
 }
 
 // ================================================================ Arpeggiator
 
-pub const ARPEGGIATE: ToolDef = ToolDef {
-    id: "arpeggiate",
-    spec: arp_spec,
-    build: arp_build,
-};
+pub const ARPEGGIATE: ToolDef = ToolDef { id: "arpeggiate", spec: arp_spec, build: arp_build };
 
 const ARP_PATTERNS: &[&str] = &[
-    "Up",
-    "Down",
-    "Up-Down",
-    "Down-Up",
-    "Converge",
-    "Diverge",
-    "Thumb (low note between)",
-    "Pinky (top note between)",
-    "Random (seeded)",
-    "Custom (list)",
+    "Up", "Down", "Up-Down", "Down-Up", "Converge", "Diverge", "Thumb (low note between)", "Pinky (top note between)",
+    "Random (seeded)", "Custom (list)",
 ];
 const PATTERN_MODES: &[&str] = &["Normal", "Flip vertical", "Alternate"];
-const RANGE_MODES: &[&str] = &[
-    "Normal (low → high)",
-    "Flip (high → low)",
-    "Alternate (low → high → low)",
-];
-const SYNC_MODES: &[&str] = &[
-    "Time (play the pattern once)",
-    "Block (until every chord note ends)",
-    "Chord (until any chord note ends)",
-];
+const RANGE_MODES: &[&str] = &["Normal (low → high)", "Flip (high → low)", "Alternate (low → high → low)"];
+const SYNC_MODES: &[&str] =
+    &["Time (play the pattern once)", "Block (until every chord note ends)", "Chord (until any chord note ends)"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const ARPEGGIATE_HELP: &[(&str, &str)] = &[
@@ -86,96 +64,39 @@ const ARPEGGIATE_HELP: &[(&str, &str)] = &[
         "Normal plays the pattern as it is; Flip Vertical turns it upside down (the top note where the lowest was); Alternate flips every other cycle.",
     ),
     ("step", "The length of one arpeggio step, as a note value."),
-    (
-        "step.ticks",
-        "For Custom: the length of one arpeggio step, in ticks.",
-    ),
-    (
-        "mul",
-        "Makes the steps faster (×2 faster halves each step) or slower than the chosen step length.",
-    ),
-    (
-        "range",
-        "How many octaves the arpeggio spans: the chord's notes repeated in each octave above.",
-    ),
-    (
-        "range.mode",
-        "The order of the octaves: low to high, high to low, or low to high and back down.",
-    ),
+    ("step.ticks", "For Custom: the length of one arpeggio step, in ticks."),
+    ("mul", "Makes the steps faster (×2 faster halves each step) or slower than the chosen step length."),
+    ("range", "How many octaves the arpeggio spans: the chord's notes repeated in each octave above."),
+    ("range.mode", "The order of the octaves: low to high, high to low, or low to high and back down."),
     (
         "sync",
         "How long the arpeggio runs: the pattern once, until every note of the chord has ended, or until the first of them ends.",
     ),
-    (
-        "gate",
-        "Each step's note length as a share of the step (100 % = notes touch, lower = shorter, detached notes).",
-    ),
-    (
-        "levels",
-        "Blends each step's velocity from the chord note's own (0) to the pattern velocity (1).",
-    ),
+    ("gate", "Each step's note length as a share of the step (100 % = notes touch, lower = shorter, detached notes)."),
+    ("levels", "Blends each step's velocity from the chord note's own (0) to the pattern velocity (1)."),
     (
         "tol",
         "Notes that start within this many ticks of a chord's first note belong to that chord (0 = only notes starting together).",
     ),
-    (
-        "group",
-        "Puts each chord's arpeggio into a note group of its own, so it can be selected as one.",
-    ),
-    (
-        "a1",
-        "Splits every step into quicker sub-notes jumping between octaves, repeated at deeper levels.",
-    ),
-    (
-        "a1.depth",
-        "How many times the split repeats inside each sub-note.",
-    ),
-    (
-        "a1.branch",
-        "How many sub-notes each step splits into (the original pitch, an octave down, an octave up …).",
-    ),
-    (
-        "a2",
-        "Controls how far the arpeggio may jump between consecutive steps.",
-    ),
+    ("group", "Puts each chord's arpeggio into a note group of its own, so it can be selected as one."),
+    ("a1", "Splits every step into quicker sub-notes jumping between octaves, repeated at deeper levels."),
+    ("a1.depth", "How many times the split repeats inside each sub-note."),
+    ("a1.branch", "How many sub-notes each step splits into (the original pitch, an octave down, an octave up …)."),
+    ("a2", "Controls how far the arpeggio may jump between consecutive steps."),
     (
         "a2.mode",
         "Prevent moves a step by octaves until it is within Largest Jump of the previous step; Encourage jumps an octave away whenever the move would be smaller.",
     ),
-    (
-        "a2.max",
-        "The jump size, in semitones, that Prevent never exceeds and Encourage always reaches.",
-    ),
-    (
-        "a3",
-        "Morphs the arpeggio from the main pattern into a second one across the selection.",
-    ),
+    ("a2.max", "The jump size, in semitones, that Prevent never exceeds and Encourage always reaches."),
+    ("a3", "Morphs the arpeggio from the main pattern into a second one across the selection."),
     ("a3.b", "The pattern the arpeggio morphs toward."),
-    (
-        "a3.curve",
-        "How far the morph has gone along the selection's time span (0 = the main pattern, 1 = Contour B).",
-    ),
-    (
-        "a4",
-        "Changes how many steps play, from the selection's start to its end.",
-    ),
-    (
-        "a4.from",
-        "The step density at the selection's start (×2 = twice as many, twice as short steps).",
-    ),
+    ("a3.curve", "How far the morph has gone along the selection's time span (0 = the main pattern, 1 = Contour B)."),
+    ("a4", "Changes how many steps play, from the selection's start to its end."),
+    ("a4.from", "The step density at the selection's start (×2 = twice as many, twice as short steps)."),
     ("a4.to", "The step density at the selection's end."),
-    (
-        "a5",
-        "Adds layers that play the same pattern at other rates against the main one, for polyrhythms.",
-    ),
-    (
-        "a5.layers",
-        "Each layer's steps per pattern cycle (3 against a 4-step pattern gives 3 against 4).",
-    ),
-    (
-        "a6",
-        "Gives the arpeggio's steps the track's subchannels in turn.",
-    ),
+    ("a5", "Adds layers that play the same pattern at other rates against the main one, for polyrhythms."),
+    ("a5.layers", "Each layer's steps per pattern cycle (3 against a 4-step pattern gives 3 against 4)."),
+    ("a6", "Gives the arpeggio's steps the track's subchannels in turn."),
     (
         "a6.seq",
         "The subchannel of each step in turn, by its place in the track's list (0 = the first); the list repeats.",
@@ -188,46 +109,19 @@ const ARPEGGIATE_HELP: &[(&str, &str)] = &[
     ),
     ("a7.key", "For Diatonic: the key of the scale."),
     ("a7.scale", "For Diatonic: the scale the mirror follows."),
-    (
-        "a8",
-        "Shapes velocity and length across every pattern cycle, for accents.",
-    ),
-    (
-        "a8.vel",
-        "The velocity multiplier from a cycle's first step (left) to its last (right).",
-    ),
-    (
-        "a8.gate",
-        "The length multiplier from a cycle's first step (left) to its last (right).",
-    ),
-    (
-        "a9",
-        "Adds copies of the arpeggio that start a few steps later and transposed, like a canon.",
-    ),
-    (
-        "a9.copies",
-        "How many voices play, the original included (1 = no copies).",
-    ),
-    (
-        "a9.phase",
-        "How many steps later each copy starts than the one before.",
-    ),
-    (
-        "a9.semis",
-        "How many semitones each copy is transposed from the one before.",
-    ),
-    (
-        "a10",
-        "Moves each chord's arpeggio by whole octaves relative to the previous chord's.",
-    ),
+    ("a8", "Shapes velocity and length across every pattern cycle, for accents."),
+    ("a8.vel", "The velocity multiplier from a cycle's first step (left) to its last (right)."),
+    ("a8.gate", "The length multiplier from a cycle's first step (left) to its last (right)."),
+    ("a9", "Adds copies of the arpeggio that start a few steps later and transposed, like a canon."),
+    ("a9.copies", "How many voices play, the original included (1 = no copies)."),
+    ("a9.phase", "How many steps later each copy starts than the one before."),
+    ("a9.semis", "How many semitones each copy is transposed from the one before."),
+    ("a10", "Moves each chord's arpeggio by whole octaves relative to the previous chord's."),
     (
         "a10.goal",
         "Minimize keeps the arpeggio close to the previous chord's register; Maximize makes it jump as far as possible.",
     ),
-    (
-        "n01",
-        "Plays only the steps of a Euclidean rhythm: Pulses hits spread as evenly as possible over Steps.",
-    ),
+    ("n01", "Plays only the steps of a Euclidean rhythm: Pulses hits spread as evenly as possible over Steps."),
     ("n01.steps", "The length of the rhythm, in steps."),
     ("n01.pulses", "How many of those steps play."),
     ("n01.rot", "Rotates the rhythm by this many steps."),
@@ -235,175 +129,70 @@ const ARPEGGIATE_HELP: &[(&str, &str)] = &[
         "n01.rest",
         "What the steps that do not play do: stay silent, lengthen the previous note over them, or tie into the next note (it starts earlier).",
     ),
-    (
-        "n01.phase",
-        "Restart the rhythm with each chord, or let it run on from chord to chord.",
-    ),
+    ("n01.phase", "Restart the rhythm with each chord, or let it run on from chord to chord."),
     ("n02", "Turns steps into quick bursts of repeated notes."),
-    (
-        "n02.repeats",
-        "How many notes each step bursts into, step by step in turn (1 = no burst); the list repeats.",
-    ),
+    ("n02.repeats", "How many notes each step bursts into, step by step in turn (1 = no burst); the list repeats."),
     (
         "n02.amount",
         "How much of the burst plays along the selection's time span (0 = single notes, 1 = all the repeats).",
     ),
-    (
-        "n02.decay",
-        "Each repeat of a burst is this much quieter than the one before.",
-    ),
-    (
-        "n02.gate",
-        "Each repeat's length as a share of its slot in the burst.",
-    ),
-    (
-        "n03",
-        "Sets the step rate in real time (steps per second or milliseconds per step), whatever the tempo.",
-    ),
-    (
-        "n03.unit",
-        "Whether the rates below are steps per second (Hz) or milliseconds per step.",
-    ),
+    ("n02.decay", "Each repeat of a burst is this much quieter than the one before."),
+    ("n02.gate", "Each repeat's length as a share of its slot in the burst."),
+    ("n03", "Sets the step rate in real time (steps per second or milliseconds per step), whatever the tempo."),
+    ("n03.unit", "Whether the rates below are steps per second (Hz) or milliseconds per step."),
     ("n03.from", "The rate at the selection's start."),
     ("n03.to", "The rate at the selection's end."),
-    (
-        "n03.curve",
-        "How the rate travels from the start rate to the end rate across the selection.",
-    ),
+    ("n03.curve", "How the rate travels from the start rate to the end rate across the selection."),
     (
         "n04",
         "Walks through the pattern by a stride instead of step by step: each step moves this many places in the pattern.",
     ),
-    (
-        "n04.stride",
-        "How many places in the pattern each step moves.",
-    ),
-    (
-        "n04.change",
-        "Added to the stride after every full cycle, so the walk speeds up or slows down.",
-    ),
-    (
-        "n04.ends",
-        "At the pattern's end, wrap around to the start or bounce back.",
-    ),
-    (
-        "n04.start",
-        "The place in the pattern the walk starts from (0 = the first).",
-    ),
-    (
-        "n05",
-        "Fills the gaps between the arpeggio's notes with passing notes.",
-    ),
-    (
-        "n05.fill",
-        "Which notes fill the gaps: the key and scale, its pentatonic, or every semitone.",
-    ),
-    (
-        "n05.key",
-        "The key of the scale the passing notes come from.",
-    ),
+    ("n04.stride", "How many places in the pattern each step moves."),
+    ("n04.change", "Added to the stride after every full cycle, so the walk speeds up or slows down."),
+    ("n04.ends", "At the pattern's end, wrap around to the start or bounce back."),
+    ("n04.start", "The place in the pattern the walk starts from (0 = the first)."),
+    ("n05", "Fills the gaps between the arpeggio's notes with passing notes."),
+    ("n05.fill", "Which notes fill the gaps: the key and scale, its pentatonic, or every semitone."),
+    ("n05.key", "The key of the scale the passing notes come from."),
     ("n05.scale", "The scale the passing notes come from."),
-    (
-        "n05.most",
-        "At most this many passing notes between two arpeggio notes (spread evenly through the gap).",
-    ),
-    (
-        "n05.vel",
-        "The passing notes' velocity as a share of the note they follow.",
-    ),
-    (
-        "n06",
-        "Makes the last steps before a chord change glide toward the next chord's lowest note.",
-    ),
+    ("n05.most", "At most this many passing notes between two arpeggio notes (spread evenly through the gap)."),
+    ("n05.vel", "The passing notes' velocity as a share of the note they follow."),
+    ("n06", "Makes the last steps before a chord change glide toward the next chord's lowest note."),
     ("n06.steps", "How many of the last steps glide."),
     (
         "n06.path",
         "The notes the glide steps through: every semitone, the key and scale, or the next chord's own notes.",
     ),
     ("n06.key", "For Key and Scale: the key of the scale."),
-    (
-        "n06.scale",
-        "For Key and Scale: the scale the glide steps through.",
-    ),
-    (
-        "n06.shape",
-        "How the glide moves from the current note to the target (a straight line by default).",
-    ),
-    (
-        "n07",
-        "Adds a pedal note under the arpeggio: the chord's lowest or top note, held or struck again.",
-    ),
-    (
-        "n07.anchor",
-        "Which chord note becomes the pedal: the lowest, the highest, or both.",
-    ),
-    (
-        "n07.every",
-        "Strike the pedal again every this many steps (0 = hold it through the chord).",
-    ),
-    (
-        "n07.oct",
-        "Moves the pedal this many octaves down (0 = at the chord note's own pitch).",
-    ),
-    (
-        "n07.vel",
-        "The pedal's velocity as a share of its chord note's.",
-    ),
-    (
-        "n08",
-        "Fits a whole number of pattern cycles into each chord, so the arpeggio ends with the chord.",
-    ),
+    ("n06.scale", "For Key and Scale: the scale the glide steps through."),
+    ("n06.shape", "How the glide moves from the current note to the target (a straight line by default)."),
+    ("n07", "Adds a pedal note under the arpeggio: the chord's lowest or top note, held or struck again."),
+    ("n07.anchor", "Which chord note becomes the pedal: the lowest, the highest, or both."),
+    ("n07.every", "Strike the pedal again every this many steps (0 = hold it through the chord)."),
+    ("n07.oct", "Moves the pedal this many octaves down (0 = at the chord note's own pitch)."),
+    ("n07.vel", "The pedal's velocity as a share of its chord note's."),
+    ("n08", "Fits a whole number of pattern cycles into each chord, so the arpeggio ends with the chord."),
     ("n08.cycles", "How many pattern cycles fill each chord."),
     (
         "n08.round",
         "Exact Ticks fits the cycles exactly; Nearest Grid Step rounds the step to the snap; At Least One Cycle plays fewer cycles where steps would get shorter than Shortest Step.",
     ),
     ("n08.min", "No step is made shorter than this, in ticks."),
-    (
-        "n09",
-        "Walks the pattern by seeded chance: each step stays, moves up, moves down or leaps.",
-    ),
-    (
-        "n09.w",
-        "The relative chances of staying, moving up, moving down and leaping, in that order.",
-    ),
+    ("n09", "Walks the pattern by seeded chance: each step stays, moves up, moves down or leaps."),
+    ("n09.w", "The relative chances of staying, moving up, moving down and leaping, in that order."),
     ("n09.leap", "The largest leap, in places of the pattern."),
-    (
-        "n09.mem",
-        "How many recent moves cannot be repeated straight away (0 = any move may repeat).",
-    ),
-    (
-        "n10",
-        "Keeps the arpeggio playing through short rests between chords.",
-    ),
+    ("n09.mem", "How many recent moves cannot be repeated straight away (0 = any move may repeat)."),
+    ("n10", "Keeps the arpeggio playing through short rests between chords."),
     (
         "n10.until",
         "How far the latched arpeggio plays: to the next chord, to the end of the bar, or for at most Longest Fill.",
     ),
-    (
-        "n10.fill",
-        "For Longest Fill: the longest stretch, in ticks, the arpeggio plays on into a rest.",
-    ),
-    (
-        "n10.below",
-        "Only rests shorter than this (ticks) are filled.",
-    ),
-    (
-        "n10.fade",
-        "The velocity multiplier across the filled rest (1 = full, 0 = silent).",
-    ),
-    (
-        "n11",
-        "Keeps the arpeggio under a notes-per-second limit, measured in a sliding window.",
-    ),
-    (
-        "n11.nps",
-        "The most notes per second the arpeggio may play on one track.",
-    ),
-    (
-        "n11.window",
-        "The length of the sliding window the notes are counted in.",
-    ),
+    ("n10.fill", "For Longest Fill: the longest stretch, in ticks, the arpeggio plays on into a rest."),
+    ("n10.below", "Only rests shorter than this (ticks) are filled."),
+    ("n10.fade", "The velocity multiplier across the filled rest (1 = full, 0 = silent)."),
+    ("n11", "Keeps the arpeggio under a notes-per-second limit, measured in a sliding window."),
+    ("n11.nps", "The most notes per second the arpeggio may play on one track."),
+    ("n11.window", "The length of the sliding window the notes are counted in."),
     (
         "n11.how",
         "Lengthen Steps drops notes over the limit and lengthens the note before; Drop Off-Steps removes every other step first; Merge Octave Copies removes doubled octaves first.",
@@ -413,14 +202,7 @@ const ARPEGGIATE_HELP: &[(&str, &str)] = &[
 fn arp_spec() -> ToolSpec {
     let mut p = vec![
         choice("pattern", "Pattern", ARP_PATTERNS, 0),
-        list(
-            "custom",
-            "Custom steps (chord index, −1 = top)",
-            -64,
-            64,
-            256,
-            &[0, 1, 2, 1],
-        ),
+        list("custom", "Custom steps (chord index, −1 = top)", -64, 64, 256, &[0, 1, 2, 1]),
         list("pvel", "Pattern velocities", 1, 127, 256, &[100]),
         choice("mode", "Pattern mode", PATTERN_MODES, 0),
         choice("step", "Step", NOTE_VALUES, 4),
@@ -430,14 +212,7 @@ fn arp_spec() -> ToolSpec {
         choice("range.mode", "Range pattern", RANGE_MODES, 0),
         choice("sync", "Sync", SYNC_MODES, 1),
         float("gate", "Gate", 1.0, 100.0, 90.0, "%"),
-        float(
-            "levels",
-            "Levels (source → pattern velocity)",
-            0.0,
-            1.0,
-            0.0,
-            "",
-        ),
+        float("levels", "Levels (source → pattern velocity)", 0.0, 1.0, 0.0, ""),
         ticks("tol", "Chord tolerance", 0, 1 << 30, 0),
         flag("group", "Group notes", false),
         seed("seed"),
@@ -449,12 +224,7 @@ fn arp_spec() -> ToolSpec {
         int("a2.max", "Largest jump (semitones)", 1, 48, 7).adv(2),
         adv_switch(3, "Pitch-contour morph"),
         choice("a3.b", "Contour B", ARP_PATTERNS, 1).adv(3),
-        curve(
-            "a3.curve",
-            "A → B across the selection",
-            Curve::line(0.0, 1.0),
-        )
-        .adv(3),
+        curve("a3.curve", "A → B across the selection", Curve::line(0.0, 1.0)).adv(3),
         adv_switch(4, "Density envelope"),
         float("a4.from", "Density at start", 0.25, 8.0, 1.0, "×").adv(4),
         float("a4.to", "Density at end", 0.25, 8.0, 2.0, "×").adv(4),
@@ -464,38 +234,18 @@ fn arp_spec() -> ToolSpec {
         list("a6.seq", "Subchannel positions", 0, 4095, 256, &[0, 1]).adv(6),
         adv_switch(7, "Harmonic reflection"),
         pitch("a7.axis", "Axis", 60).adv(7),
-        choice(
-            "a7.kind",
-            "Reflection",
-            &["Chromatic", "Diatonic (in key)"],
-            0,
-        )
-        .adv(7),
+        choice("a7.kind", "Reflection", &["Chromatic", "Diatonic (in key)"], 0).adv(7),
         choice("a7.key", "Key", &KEY_NAMES, 0).adv(7),
         choice("a7.scale", "Scale", scale_names(), 0).adv(7),
         adv_switch(8, "Accent trajectory"),
-        curve(
-            "a8.vel",
-            "Velocity across each cycle",
-            Curve::line(1.0, 0.5),
-        )
-        .overshoot()
-        .adv(8),
-        curve("a8.gate", "Gate across each cycle", Curve::flat(1.0))
-            .overshoot()
-            .adv(8),
+        curve("a8.vel", "Velocity across each cycle", Curve::line(1.0, 0.5)).overshoot().adv(8),
+        curve("a8.gate", "Gate across each cycle", Curve::flat(1.0)).overshoot().adv(8),
         adv_switch(9, "Phase-staggered copies"),
         int("a9.copies", "Copies", 1, 4, 1).adv(9),
         int("a9.phase", "Phase offset (steps)", 1, 16, 1).adv(9),
         int("a9.semis", "Transpose per copy", -24, 24, 12).adv(9),
         adv_switch(10, "Adaptive voice leading"),
-        choice(
-            "a10.goal",
-            "Goal",
-            &["Minimize movement", "Maximize movement"],
-            0,
-        )
-        .adv(10),
+        choice("a10.goal", "Goal", &["Minimize movement", "Maximize movement"], 0).adv(10),
         // V09-S34: functions declared by stable id (TOOL_CATALOG n01 … n11).
         flag("n01", "Euclidean step gate", false),
         int("n01.steps", "Steps", 1, 64, 8),
@@ -505,23 +255,14 @@ fn arp_spec() -> ToolSpec {
         choice("n01.phase", "Phase", ARP_EUCLID_PHASE, 0),
         flag("n02", "Ratchet bursts", false),
         list("n02.repeats", "Repeats per step", 1, 16, 64, &[1, 2, 1, 4]),
-        curve(
-            "n02.amount",
-            "Burst amount across the selection",
-            Curve::flat(1.0),
-        ),
+        curve("n02.amount", "Burst amount across the selection", Curve::flat(1.0)),
         float("n02.decay", "Decay per repeat", 0.0, 50.0, 15.0, "%"),
         float("n02.gate", "Burst gate", 5.0, 100.0, 60.0, "%"),
         flag("n03", "Real-time rate (Hz / ms)", false),
         choice("n03.unit", "Unit", ARP_RATE_UNITS, 0),
         float("n03.from", "Start rate", 0.1, 2000.0, 8.0, ""),
         float("n03.to", "End rate", 0.1, 2000.0, 8.0, ""),
-        curve(
-            "n03.curve",
-            "Start → end across the selection",
-            Curve::line(0.0, 1.0),
-        )
-        .overshoot(),
+        curve("n03.curve", "Start → end across the selection", Curve::line(0.0, 1.0)).overshoot(),
         flag("n04", "Modular stride walk", false),
         int("n04.stride", "Stride", 1, 24, 2),
         int("n04.change", "Stride change per cycle", -8, 8, 0),
@@ -549,14 +290,7 @@ fn arp_spec() -> ToolSpec {
         choice("n08.round", "Rounding", ARP_FIT_ROUNDING, 0),
         ticks("n08.min", "Shortest step", 1, 1 << 30, 30),
         flag("n09", "Markov ladder walk", false),
-        list(
-            "n09.w",
-            "Weights: stay, up, down, leap",
-            0,
-            100,
-            4,
-            &[10, 40, 40, 10],
-        ),
+        list("n09.w", "Weights: stay, up, down, leap", 0, 100, 4, &[10, 40, 40, 10]),
         int("n09.leap", "Largest leap", 2, 24, 4),
         int("n09.mem", "Memory (moves not repeated)", 0, 3, 1),
         flag("n10", "Latch across rests", false),
@@ -578,84 +312,29 @@ fn arp_spec() -> ToolSpec {
         summary: "Turns chords into arpeggios: a pattern walks the chord notes over an octave range at a step length, until the chord (or block) ends.",
         params: p,
         advanced: vec![
-            "Fractal octave cascade",
-            "Voice-crossing control",
-            "Pitch-contour morph",
-            "Density envelope",
-            "Polyrhythmic layers",
-            "Subchannel cycler",
-            "Harmonic reflection",
-            "Accent trajectory",
-            "Phase-staggered copies",
-            "Adaptive voice leading",
+            "Fractal octave cascade", "Voice-crossing control", "Pitch-contour morph", "Density envelope",
+            "Polyrhythmic layers", "Subchannel cycler", "Harmonic reflection", "Accent trajectory",
+            "Phase-staggered copies", "Adaptive voice leading",
         ],
         functions: vec![
-            FunctionSpec {
-                id: "n01",
-                name: "Euclidean step gate",
-                order: 110,
-            },
-            FunctionSpec {
-                id: "n02",
-                name: "Ratchet bursts",
-                order: 120,
-            },
-            FunctionSpec {
-                id: "n03",
-                name: "Real-time rate (Hz / ms)",
-                order: 130,
-            },
-            FunctionSpec {
-                id: "n04",
-                name: "Modular stride walk",
-                order: 140,
-            },
-            FunctionSpec {
-                id: "n05",
-                name: "Scale passing-tone fill",
-                order: 150,
-            },
-            FunctionSpec {
-                id: "n06",
-                name: "Chord-change glide",
-                order: 160,
-            },
-            FunctionSpec {
-                id: "n07",
-                name: "Pedal anchor voice",
-                order: 170,
-            },
-            FunctionSpec {
-                id: "n08",
-                name: "Fit cycles to the chord",
-                order: 180,
-            },
-            FunctionSpec {
-                id: "n09",
-                name: "Markov ladder walk",
-                order: 190,
-            },
-            FunctionSpec {
-                id: "n10",
-                name: "Latch across rests",
-                order: 200,
-            },
-            FunctionSpec {
-                id: "n11",
-                name: "NPS ceiling",
-                order: 700,
-            },
+            FunctionSpec { id: "n01", name: "Euclidean step gate", order: 110 },
+            FunctionSpec { id: "n02", name: "Ratchet bursts", order: 120 },
+            FunctionSpec { id: "n03", name: "Real-time rate (Hz / ms)", order: 130 },
+            FunctionSpec { id: "n04", name: "Modular stride walk", order: 140 },
+            FunctionSpec { id: "n05", name: "Scale passing-tone fill", order: 150 },
+            FunctionSpec { id: "n06", name: "Chord-change glide", order: 160 },
+            FunctionSpec { id: "n07", name: "Pedal anchor voice", order: 170 },
+            FunctionSpec { id: "n08", name: "Fit cycles to the chord", order: 180 },
+            FunctionSpec { id: "n09", name: "Markov ladder walk", order: 190 },
+            FunctionSpec { id: "n10", name: "Latch across rests", order: 200 },
+            FunctionSpec { id: "n11", name: "NPS ceiling", order: 700 },
         ],
         needs_selection: true,
         context: false,
     }
 }
 
-const ARP_RESTS: &[&str] = &[
-    "Silence",
-    "Hold the previous step",
-    "Tie into the next step",
-];
+const ARP_RESTS: &[&str] = &["Silence", "Hold the previous step", "Tie into the next step"];
 const ARP_EUCLID_PHASE: &[&str] = &["Restart with each chord", "Run on across chords"];
 const ARP_RATE_UNITS: &[&str] = &["Hz (steps per second)", "Milliseconds per step"];
 const ARP_FILLS: &[&str] = &["Key and scale", "Pentatonic of the scale", "Chromatic"];
@@ -741,28 +420,22 @@ fn pattern_seq(kind: usize, l: usize, custom: &[i64], rng: Option<&mut Rng>) -> 
             v
         }
         _ => {
-            let c: Vec<usize> = custom
-                .iter()
-                .map(|&x| x.rem_euclid(l as i64) as usize)
-                .collect();
+            let c: Vec<usize> = custom.iter().map(|&x| x.rem_euclid(l as i64) as usize).collect();
             if c.is_empty() { up } else { c }
         }
     }
 }
 
-/// The Arpeggiator's functions declared by stable id (V09-S34; TOOL_CATALOG
-/// `arpeggiate` n01 … n11). `None` = switched off; with every one off the
-/// kernel runs exactly as in v0.8.
+/// The Arpeggiator's functions declared by stable id (V09-S34; TOOL_CATALOG `arpeggiate` n01 … n11). `None` = switched
+/// off; with every one off the kernel runs exactly as in v0.8.
 #[derive(Default)]
 struct ArpNew {
     /// n01: the pattern, rest steps (0 silence, 1 hold the previous step,
     /// 2 tie into the next step), run on across chords.
     euclid: Option<(Euclid, usize, bool)>,
-    /// n02: repeats per step, amount across the selection, decay per repeat
-    /// and burst gate (fractions).
+    /// n02: repeats per step, amount across the selection, decay per repeat and burst gate (fractions).
     ratchet: Option<(Vec<i64>, Curve, f64, f64)>,
-    /// n03: milliseconds per step (else Hz), start, end, curve across the
-    /// selection.
+    /// n03: milliseconds per step (else Hz), start, end, curve across the selection.
     rate: Option<(bool, f64, f64, Curve)>,
     /// n04: stride, change per cycle, bounce (else wrap), start index.
     stride: Option<(i64, i64, bool, i64)>,
@@ -771,24 +444,19 @@ struct ArpNew {
     /// n06: glide steps, path (0 chromatic, 1 key and scale, 2 the next
     /// chord's tones), the key-and-scale lattice, shape.
     glide: Option<(usize, usize, Lattice, Curve)>,
-    /// n07: anchor (0 lowest, 1 highest, 2 both), re-strike every (0 =
-    /// hold), octave, velocity (fraction).
+    /// n07: anchor (0 lowest, 1 highest, 2 both), re-strike every (0 = hold), octave, velocity (fraction).
     pedal: Option<(usize, u64, i64, f64)>,
-    /// n08: cycles per chord, rounding (0 exact ticks, 1 nearest grid step,
-    /// 2 at least one cycle), shortest step.
+    /// n08: cycles per chord, rounding (0 exact ticks, 1 nearest grid step, 2 at least one cycle), shortest step.
     fit: Option<(f64, usize, u64)>,
     /// n09: weights (stay, up, down, leap), largest leap, memory.
     markov: Option<([f64; 4], i64, usize)>,
-    /// n10: until (0 next chord, 1 bar end, 2 longest fill), longest fill,
-    /// only rests shorter than, fade.
+    /// n10: until (0 next chord, 1 bar end, 2 longest fill), longest fill, only rests shorter than, fade.
     latch: Option<(usize, u64, u64, Curve)>,
-    /// n11: most notes per second, window (µs), strategy (0 lengthen steps,
-    /// 1 drop off-steps, 2 merge octave copies).
+    /// n11: most notes per second, window (µs), strategy (0 lengthen steps, 1 drop off-steps, 2 merge octave copies).
     ceiling: Option<(u64, u64, usize)>,
 }
 
-/// One arpeggio step: its start, length, and whether it lies in a latched
-/// rest (n10).
+/// One arpeggio step: its start, length, and whether it lies in a latched rest (n10).
 #[derive(Clone, Copy, Debug)]
 struct ArpStep {
     t: u64,
@@ -805,16 +473,8 @@ enum ArpFit {
     Exact { span: u64, per: f64 },
 }
 
-/// n08: the clock that fits `cycles` pattern cycles of `base_len` steps
-/// into `span` ticks.
-fn arp_fit(
-    cycles: f64,
-    rounding: usize,
-    shortest: u64,
-    span: u64,
-    base_len: usize,
-    snap: u64,
-) -> ArpFit {
+/// n08: the clock that fits `cycles` pattern cycles of `base_len` steps into `span` ticks.
+fn arp_fit(cycles: f64, rounding: usize, shortest: u64, span: u64, base_len: usize, snap: u64) -> ArpFit {
     let l = base_len.max(1) as f64;
     let span = span.max(1);
     let step = |c: f64| span as f64 / (c * l);
@@ -826,22 +486,15 @@ fn arp_fit(
         }
         2 => {
             let fit = (span as f64 / (shortest as f64 * l)).floor();
-            ArpFit::Exact {
-                span,
-                per: cycles.min(fit).max(1.0) * l,
-            }
+            ArpFit::Exact { span, per: cycles.min(fit).max(1.0) * l }
         }
         _ if step(cycles) < shortest as f64 => ArpFit::Uniform(shortest),
-        _ => ArpFit::Exact {
-            span,
-            per: cycles * l,
-        },
+        _ => ArpFit::Exact { span, per: cycles * l },
     }
 }
 
-/// n05: the ladder with up to `most` lattice pitches between neighbours,
-/// evenly chosen, each a copy of the lower neighbour's note at `vel` × its
-/// velocity.
+/// n05: the ladder with up to `most` lattice pitches between neighbours, evenly chosen, each a copy of the lower
+/// neighbour's note at `vel` × its velocity.
 fn arp_fill(full: &[(i64, TNote)], lat: Lattice, most: usize, vel: f64) -> Vec<(i64, TNote)> {
     if most == 0 || full.len() < 2 {
         return full.to_vec();
@@ -851,11 +504,7 @@ fn arp_fill(full: &[(i64, TNote)], lat: Lattice, most: usize, vel: f64) -> Vec<(
         let ((a, n), b) = (w[0], w[1].0);
         out.push(w[0]);
         let (lo, hi) = (a.min(b), a.max(b));
-        let m = if hi - lo > 1 {
-            lat.steps_between(lo, hi - 1).max(0) as usize
-        } else {
-            0
-        };
+        let m = if hi - lo > 1 { lat.steps_between(lo, hi - 1).max(0) as usize } else { 0 };
         let take = most.min(m);
         let dir = if b > a { 1 } else { -1 };
         let mut tpl = n;
@@ -869,8 +518,7 @@ fn arp_fill(full: &[(i64, TNote)], lat: Lattice, most: usize, vel: f64) -> Vec<(
     out
 }
 
-/// n09's state: its stream, weights (stay, up, down, leap), largest leap,
-/// memory and the last moves (newest first).
+/// n09's state: its stream, weights (stay, up, down, leap), largest leap, memory and the last moves (newest first).
 struct ArpMarkov {
     rng: Rng,
     w: [f64; 4],
@@ -909,8 +557,7 @@ impl ArpWalk {
             return (k % len.max(1) as u64) as usize;
         }
         let len = len.max(1) as i64;
-        // Markov alone bounces (a line inside the chord); the stride's ends
-        // decide otherwise.
+        // Markov alone bounces (a line inside the chord); the stride's ends decide otherwise.
         let bounce = self.stride.is_none_or(|s| s.2);
         if !bounce || len == 1 {
             return self.pos.rem_euclid(len) as usize;
@@ -922,18 +569,10 @@ impl ArpWalk {
 
     /// Moves on after step `k`.
     fn advance(&mut self, k: u64) {
-        let s = self
-            .stride
-            .map_or(1, |(s, c, _)| s + c * (k / self.base_len) as i64);
+        let s = self.stride.map_or(1, |(s, c, _)| s + c * (k / self.base_len) as i64);
         let mv = match &mut self.markov {
             None => s,
-            Some(ArpMarkov {
-                rng,
-                w,
-                leap,
-                mem,
-                recent,
-            }) => {
+            Some(ArpMarkov { rng, w, leap, mem, recent }) => {
                 let mut ws = *w;
                 for (kind, x) in ws.iter_mut().enumerate() {
                     if recent[..(*mem).min(3)].contains(&(kind as u8)) {
@@ -958,10 +597,9 @@ impl ArpWalk {
     }
 }
 
-/// The step clock of one layer of one chord: steps from `start` while
-/// before `end` (`limit`, or the end of a latched rest — steps at or after
-/// `limit` are latched): uniform (`lstep`), exact (n08) or in real time
-/// (n03, the layer's step scaled by `ratio`). Lazy: no buffer of steps.
+/// The step clock of one layer of one chord: steps from `start` while before `end` (`limit`, or the end of a latched
+/// rest — steps at or after `limit` are latched): uniform (`lstep`), exact (n08) or in real time (n03, the layer's step
+/// scaled by `ratio`). Lazy: no buffer of steps.
 #[derive(Clone, Copy)]
 struct ArpClock<'a> {
     rate: Option<&'a (bool, f64, f64, Curve)>,
@@ -1010,18 +648,14 @@ impl ArpClock<'_> {
                     self.done = true;
                     u128::from(self.end)
                 } else {
-                    u128::from(tt.tick_at_micros(at.round() as u64))
-                        .max(u128::from(t) + u128::from(self.min_gap))
+                    u128::from(tt.tick_at_micros(at.round() as u64)).max(u128::from(t) + u128::from(self.min_gap))
                 }
             }
             _ => u128::from(t) + u128::from(self.lstep),
         };
         let next = next.max(u128::from(t) + 1);
-        let step = ArpStep {
-            t,
-            len: u64::try_from(next - u128::from(t)).unwrap_or(u64::MAX),
-            latched: t >= self.limit,
-        };
+        let step =
+            ArpStep { t, len: u64::try_from(next - u128::from(t)).unwrap_or(u64::MAX), latched: t >= self.limit };
         match u64::try_from(next) {
             Ok(n) => self.t = n,
             Err(_) => self.done = true,
@@ -1057,8 +691,7 @@ struct Arp {
     lead: Option<bool>,
     new: ArpNew,
     ctx: super::super::Ctx,
-    /// With Control Sweeps (E0422): what each level's settings are built
-    /// from (a chord takes its first note's).
+    /// With Control Sweeps (E0422): what each level's settings are built from (a chord takes its first note's).
     swept: Option<std::sync::Arc<Rebuild>>,
 }
 
@@ -1075,14 +708,10 @@ impl Arp {
         }
     }
 
-    /// The run with each chord's settings `at` (its first note's level's
-    /// under Control Sweeps, E0422).
+    /// The run with each chord's settings `at` (its first note's level's under Control Sweeps, E0422).
     #[inline]
     fn run_at<'a>(
-        &'a self,
-        src: &Source,
-        out: &mut Output,
-        at: impl Fn(&[usize]) -> &'a Arp,
+        &'a self, src: &Source, out: &mut Output, at: impl Fn(&[usize]) -> &'a Arp,
     ) -> Result<(), TransformError> {
         let mark = out.mark();
         let base = out.notes.len();
@@ -1115,13 +744,8 @@ impl Arp {
                 match me.range_mode {
                     1 => full.reverse(),
                     2 => {
-                        let back: Vec<(i64, TNote)> = full
-                            .iter()
-                            .rev()
-                            .skip(1)
-                            .take(full.len().saturating_sub(2))
-                            .copied()
-                            .collect();
+                        let back: Vec<(i64, TNote)> =
+                            full.iter().rev().skip(1).take(full.len().saturating_sub(2)).copied().collect();
                         full.extend(back);
                     }
                     _ => {}
@@ -1132,20 +756,13 @@ impl Arp {
                     if let Some(pm) = prev_mean {
                         let best = (-2..=2i64)
                             .map(|o| (o, (mean + 12.0 * o as f64 - pm).abs()))
-                            .min_by(|a, b| {
-                                if minimize {
-                                    a.1.total_cmp(&b.1)
-                                } else {
-                                    b.1.total_cmp(&a.1)
-                                }
-                            })
+                            .min_by(|a, b| if minimize { a.1.total_cmp(&b.1) } else { b.1.total_cmp(&a.1) })
                             .map_or(0, |x| x.0);
                         for x in &mut full {
                             x.0 += 12 * best;
                         }
                     }
-                    prev_mean =
-                        Some(full.iter().map(|x| x.0 as f64).sum::<f64>() / full.len() as f64);
+                    prev_mean = Some(full.iter().map(|x| x.0 as f64).sum::<f64>() / full.len() as f64);
                 }
                 // n05: passing tones between the ladder's neighbours.
                 if let Some((lat, most, vel)) = &me.new.fill {
@@ -1165,29 +782,16 @@ impl Arp {
                     }
                     None => me.step,
                 };
-                let group = if me.group {
-                    (hash(&[slot as u64, start, 0xA7]) as u32) | 1
-                } else {
-                    0
-                };
+                let group = if me.group { (hash(&[slot as u64, start, 0xA7]) as u32) | 1 } else { 0 };
                 // Layers: (steps per cycle) — the first is the pattern itself.
                 let base_len = {
                     let mut r = Rng::for_index(me.seed, salt::ORDER, start ^ ((slot as u64) << 48));
-                    pattern_seq(me.pattern, l, &me.custom, Some(&mut r))
-                        .len()
-                        .max(1)
+                    pattern_seq(me.pattern, l, &me.custom, Some(&mut r)).len().max(1)
                 };
                 // n08: whole cycles fill the chord.
                 let span_end = if limit == u64::MAX { end_all } else { limit };
                 let fit = me.new.fit.map(|(c, rounding, shortest)| {
-                    arp_fit(
-                        c,
-                        rounding,
-                        shortest,
-                        span_end.saturating_sub(start),
-                        base_len,
-                        me.ctx.snap,
-                    )
+                    arp_fit(c, rounding, shortest, span_end.saturating_sub(start), base_len, me.ctx.snap)
                 });
                 let exact = match fit {
                     Some(ArpFit::Uniform(s)) => {
@@ -1204,9 +808,7 @@ impl Arp {
                 let layers: Vec<u64> = if me.layers.is_empty() {
                     vec![step]
                 } else {
-                    std::iter::once(step)
-                        .chain(me.layers.iter().map(|&n| (cycle / n.max(1) as u64).max(1)))
-                        .collect()
+                    std::iter::once(step).chain(me.layers.iter().map(|&n| (cycle / n.max(1) as u64).max(1))).collect()
                 };
                 // The next chord of the track (n06, n10).
                 let next = (ci + 1 < groups.len()).then(|| groups.get(ci + 1));
@@ -1239,11 +841,7 @@ impl Arp {
                         // step) too, never n03's real time, so a chord plays
                         // the cycles it asks for (and the preflight's
                         // ⌈1.5·C⌉ patterns hold).
-                        rate: if li == 0 && fit.is_some() {
-                            None
-                        } else {
-                            me.new.rate.as_ref()
-                        },
+                        rate: if li == 0 && fit.is_some() { None } else { me.new.rate.as_ref() },
                         fit: if li == 0 { exact } else { None },
                         once: me.sync == 0,
                         start,
@@ -1279,11 +877,7 @@ impl Arp {
                     };
                     let mut clock = clock;
                     let mut walk = ArpWalk::new(self, &[slot as u64, start, li as u64], base_len);
-                    let glide_from = self
-                        .new
-                        .glide
-                        .as_ref()
-                        .map_or(usize::MAX, |g| main.saturating_sub(g.0));
+                    let glide_from = self.new.glide.as_ref().map_or(usize::MAX, |g| main.saturating_sub(g.0));
                     let mut glide_p0: Option<i64> = None;
                     let mut tie: Option<u64> = None;
                     let mut last_played: Option<(usize, usize)> = None;
@@ -1300,11 +894,7 @@ impl Arp {
                             main_end = t.saturating_add(st.len).min(limit);
                         }
                         let cyc = k / base_len as u64;
-                        let mut r = Rng::for_index(
-                            me.seed,
-                            salt::ORDER,
-                            start ^ cyc ^ ((slot as u64) << 48),
-                        );
+                        let mut r = Rng::for_index(me.seed, salt::ORDER, start ^ cyc ^ ((slot as u64) << 48));
                         let seq = pattern_seq(me.pattern, l, &me.custom, Some(&mut r));
                         let phase = walk.phase(k, seq.len());
                         let mut ix = seq[phase % seq.len()];
@@ -1336,11 +926,7 @@ impl Arp {
                             };
                         }
                         if let Some((mode, max)) = me.crossing
-                            && let Some(prev) = out
-                                .notes
-                                .last()
-                                .filter(|_| k > 0)
-                                .map(|n| i64::from(n.pitch))
+                            && let Some(prev) = out.notes.last().filter(|_| k > 0).map(|n| i64::from(n.pitch))
                         {
                             if mode == 0 {
                                 while p - prev > max {
@@ -1359,17 +945,11 @@ impl Arp {
                             && (k as usize) >= glide_from
                         {
                             let p0 = *glide_p0.get_or_insert(p);
-                            let target = g
-                                .iter()
-                                .map(|&i| i64::from(src.notes[i].pitch))
-                                .min()
-                                .unwrap_or(p0);
+                            let target = g.iter().map(|&i| i64::from(src.notes[i].pitch)).min().unwrap_or(p0);
                             let lat = match path {
                                 0 => Lattice::chromatic(),
                                 1 => *scale,
-                                _ => Lattice::of_pitches(
-                                    g.iter().map(|&i| i64::from(src.notes[i].pitch)),
-                                ),
+                                _ => Lattice::of_pitches(g.iter().map(|&i| i64::from(src.notes[i].pitch))),
                             };
                             let gl = main - glide_from;
                             let j = k as usize - glide_from;
@@ -1381,15 +961,12 @@ impl Arp {
                             let pos = me.sub_seq[(gen_k % me.sub_seq.len() as u64) as usize];
                             let tr = &src.tracks[slot];
                             if !tr.subs.is_empty() {
-                                let (id, _) =
-                                    tr.subs[(pos.rem_euclid(tr.subs.len() as i64)) as usize];
+                                let (id, _) = tr.subs[(pos.rem_euclid(tr.subs.len() as i64)) as usize];
                                 tpl.sub = id;
                             }
                         }
-                        let pv = me.pvel
-                            [(k % me.pvel.len().max(1) as u64) as usize % me.pvel.len().max(1)];
-                        let mut vel =
-                            f64::from(tpl.vel) * (1.0 - me.levels) + pv as f64 * me.levels;
+                        let pv = me.pvel[(k % me.pvel.len().max(1) as u64) as usize % me.pvel.len().max(1)];
+                        let mut vel = f64::from(tpl.vel) * (1.0 - me.levels) + pv as f64 * me.levels;
                         let mut gate = me.gate / 100.0;
                         if let Some((cv, cg)) = &me.accent {
                             let ph = phase as f64 / seq.len().max(1) as f64;
@@ -1460,18 +1037,15 @@ impl Arp {
                         let copies = me.copies.map_or(1, |c| c.0);
                         for c in 0..copies {
                             let (tc, pc) = match me.copies {
-                                Some((_, ph, semis)) => (
-                                    t0 as i128
-                                        + i128::from(c) * i128::from(ph) * i128::from(st.len),
-                                    p + c * semis,
-                                ),
+                                Some((_, ph, semis)) => {
+                                    (t0 as i128 + i128::from(c) * i128::from(ph) * i128::from(st.len), p + c * semis)
+                                }
                                 None => (t0 as i128, p),
                             };
                             // n02: the step as a burst of repeats.
                             let reps = me.new.ratchet.as_ref().map_or(1, |(r, amount, _, _)| {
                                 let n = r[(k as usize) % r.len()].clamp(1, 16);
-                                1 + ((n - 1) as f64 * amount.eval(t_norm).clamp(0.0, 1.0)).round()
-                                    as i64
+                                1 + ((n - 1) as f64 * amount.eval(t_norm).clamp(0.0, 1.0)).round() as i64
                             });
                             match &me.new.ratchet {
                                 Some((_, _, decay, bgate)) if reps > 1 => {
@@ -1523,11 +1097,7 @@ impl Arp {
                     out.set_dim(0);
                     for &(t, len) in &anchors {
                         for &w in picks {
-                            let n = if w == 0 {
-                                ladder[0]
-                            } else {
-                                ladder[ladder.len() - 1]
-                            };
+                            let n = if w == 0 { ladder[0] } else { ladder[ladder.len() - 1] };
                             let mut tpl = n;
                             tpl.group = group;
                             out.emit(
@@ -1559,31 +1129,14 @@ impl Arp {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn emit_cascade(
-        &self,
-        out: &mut Output,
-        t: i128,
-        dur: u64,
-        p: i64,
-        vel: i64,
-        tpl: &TNote,
-        depth: u32,
-    ) {
+    fn emit_cascade(&self, out: &mut Output, t: i128, dur: u64, p: i64, vel: i64, tpl: &TNote, depth: u32) {
         match self.fractal {
             Some((max_depth, branch)) if depth < max_depth && dur >= branch as u64 => {
                 let sub = dur / branch as u64;
                 for b in 0..branch {
                     let dir = if b % 2 == 0 { 1 } else { -1 };
                     let pb = p + dir * 12 * ((b + 1) / 2);
-                    self.emit_cascade(
-                        out,
-                        t + i128::from(b) * i128::from(sub),
-                        sub,
-                        pb,
-                        vel,
-                        tpl,
-                        depth + 1,
-                    );
+                    self.emit_cascade(out, t + i128::from(b) * i128::from(sub), sub, pb, vel, tpl, depth + 1);
                 }
             }
             _ => {
@@ -1593,23 +1146,15 @@ impl Arp {
     }
 }
 
-/// n11: keeps the notes emitted since `mark` (`base` in `out.notes`) under
-/// `nps` notes per second in every trailing window of `window_us` (the
-/// canonical NPS window, through the tempo map), per track in time order.
-/// Strategies 1 / 2 first drop their preferred notes — off-steps, or octave
-/// copies of a lower note at the same start — wherever a window holding them
-/// is over the ceiling; then any note still over it goes, and strategy 0
-/// lengthens the previous kept note over each dropped one.
+/// n11: keeps the notes emitted since `mark` (`base` in `out.notes`) under `nps` notes per second in every trailing
+/// window of `window_us` (the canonical NPS window, through the tempo map), per track in time order. Strategies 1 / 2
+/// first drop their preferred notes — off-steps, or octave copies of a lower note at the same start — wherever a window
+/// holding them is over the ceiling; then any note still over it goes, and strategy 0 lengthens the previous kept note
+/// over each dropped one.
 #[allow(clippy::too_many_arguments)]
 fn arp_ceiling(
-    out: &mut Output,
-    mark: super::super::output::Mark,
-    base: usize,
-    off_steps: &[bool],
-    tt: &mut TempoTime,
-    nps: u64,
-    window_us: u64,
-    how: usize,
+    out: &mut Output, mark: super::super::output::Mark, base: usize, off_steps: &[bool], tt: &mut TempoTime, nps: u64,
+    window_us: u64, how: usize,
 ) {
     let n = out.notes.len() - base;
     if n == 0 {
@@ -1619,8 +1164,7 @@ fn arp_ceiling(
     let notes = &out.notes[base..];
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by_key(|&i| (notes[i].track, notes[i].start, notes[i].pitch, i));
-    // Octave copies: a note whose pitch class a lower note at the same start
-    // (same track) already has.
+    // Octave copies: a note whose pitch class a lower note at the same start (same track) already has.
     let mut copy = vec![false; n];
     let mut seen = 0u16;
     for (j, &i) in order.iter().enumerate() {
@@ -1635,20 +1179,13 @@ fn arp_ceiling(
         copy[i] = seen & pc != 0;
         seen |= pc;
     }
-    let times: Vec<u64> = order
-        .iter()
-        .map(|&i| tt.micros_at(notes[i].start))
-        .collect();
+    let times: Vec<u64> = order.iter().map(|&i| tt.micros_at(notes[i].start)).collect();
     let mut keep = vec![true; n];
     let mut new_end = vec![0u64; n];
     let mut lo = 0;
     while lo < n {
         let track = notes[order[lo]].track;
-        let hi = lo
-            + order[lo..]
-                .iter()
-                .take_while(|&&i| notes[i].track == track)
-                .count();
+        let hi = lo + order[lo..].iter().take_while(|&&i| notes[i].track == track).count();
         if how != 0 {
             // A note lies in an overloaded window when a window ending at
             // it or within `window_us` after it holds more than `cap`.
@@ -1660,8 +1197,7 @@ fn arp_ceiling(
                 }
                 let i = order[j];
                 let preferred = if how == 1 { off_steps[i] } else { copy[i] };
-                let loaded = next_over != usize::MAX
-                    && times[next_over] < times[j].saturating_add(window_us);
+                let loaded = next_over != usize::MAX && times[next_over] < times[j].saturating_add(window_us);
                 if preferred && loaded {
                     keep[i] = false;
                 }
@@ -1704,11 +1240,7 @@ fn arp_ceiling(
 
 /// n03: the fastest rate the settings reach, in Hz.
 fn arp_rate_max_hz((ms, from, to, _): &(bool, f64, f64, Curve)) -> f64 {
-    if *ms {
-        1000.0 / from.min(*to).max(0.1)
-    } else {
-        from.max(*to)
-    }
+    if *ms { 1000.0 / from.min(*to).max(0.1) } else { from.max(*to) }
 }
 
 /// The Arpeggiator's settings from `p` and the bound of its output.
@@ -1718,11 +1250,7 @@ fn arp_of(p: &Params, b: &BuildCtx) -> (Arp, u64) {
     let new = ArpNew {
         euclid: p.flag("n01").then(|| {
             (
-                Euclid::new(
-                    p.int("n01.steps") as u32,
-                    p.int("n01.pulses").max(0) as u32,
-                    p.int("n01.rot"),
-                ),
+                Euclid::new(p.int("n01.steps") as u32, p.int("n01.pulses").max(0) as u32, p.int("n01.rot")),
                 p.choice("n01.rest"),
                 p.choice("n01.phase") == 1,
             )
@@ -1732,29 +1260,14 @@ fn arp_of(p: &Params, b: &BuildCtx) -> (Arp, u64) {
             if r.is_empty() {
                 r = vec![1];
             }
-            (
-                r,
-                p.curve("n02.amount"),
-                p.float("n02.decay") / 100.0,
-                p.float("n02.gate") / 100.0,
-            )
+            (r, p.curve("n02.amount"), p.float("n02.decay") / 100.0, p.float("n02.gate") / 100.0)
         }),
-        rate: p.flag("n03").then(|| {
-            (
-                p.choice("n03.unit") == 1,
-                p.float("n03.from"),
-                p.float("n03.to"),
-                p.curve("n03.curve"),
-            )
-        }),
-        stride: p.flag("n04").then(|| {
-            (
-                p.int("n04.stride"),
-                p.int("n04.change"),
-                p.choice("n04.ends") == 1,
-                p.int("n04.start"),
-            )
-        }),
+        rate: p
+            .flag("n03")
+            .then(|| (p.choice("n03.unit") == 1, p.float("n03.from"), p.float("n03.to"), p.curve("n03.curve"))),
+        stride: p
+            .flag("n04")
+            .then(|| (p.int("n04.stride"), p.int("n04.change"), p.choice("n04.ends") == 1, p.int("n04.start"))),
         fill: p.flag("n05").then(|| {
             let sc = Scale::new(p.choice("n05.key"), p.choice("n05.scale"));
             let lat = match p.choice("n05.fill") {
@@ -1772,44 +1285,20 @@ fn arp_of(p: &Params, b: &BuildCtx) -> (Arp, u64) {
                 p.curve("n06.shape"),
             )
         }),
-        pedal: p.flag("n07").then(|| {
-            (
-                p.choice("n07.anchor"),
-                p.int("n07.every") as u64,
-                p.int("n07.oct"),
-                p.float("n07.vel") / 100.0,
-            )
-        }),
-        fit: p.flag("n08").then(|| {
-            (
-                p.float("n08.cycles"),
-                p.choice("n08.round"),
-                p.ticks("n08.min").max(1),
-            )
-        }),
+        pedal: p
+            .flag("n07")
+            .then(|| (p.choice("n07.anchor"), p.int("n07.every") as u64, p.int("n07.oct"), p.float("n07.vel") / 100.0)),
+        fit: p.flag("n08").then(|| (p.float("n08.cycles"), p.choice("n08.round"), p.ticks("n08.min").max(1))),
         markov: p.flag("n09").then(|| {
             let w = p.list("n09.w");
             let g = |i: usize| w.get(i).copied().unwrap_or(0) as f64;
-            (
-                [g(0), g(1), g(2), g(3)],
-                p.int("n09.leap"),
-                p.int("n09.mem") as usize,
-            )
+            ([g(0), g(1), g(2), g(3)], p.int("n09.leap"), p.int("n09.mem") as usize)
         }),
-        latch: p.flag("n10").then(|| {
-            (
-                p.choice("n10.until"),
-                p.ticks("n10.fill"),
-                p.ticks("n10.below"),
-                p.curve("n10.fade"),
-            )
-        }),
+        latch: p
+            .flag("n10")
+            .then(|| (p.choice("n10.until"), p.ticks("n10.fill"), p.ticks("n10.below"), p.curve("n10.fade"))),
         ceiling: p.flag("n11").then(|| {
-            (
-                p.int("n11.nps").max(1) as u64,
-                (p.float("n11.window") * 1000.0).round() as u64,
-                p.choice("n11.how"),
-            )
+            (p.int("n11.nps").max(1) as u64, (p.float("n11.window") * 1000.0).round() as u64, p.choice("n11.how"))
         }),
     };
     let a = Arp {
@@ -1829,106 +1318,66 @@ fn arp_of(p: &Params, b: &BuildCtx) -> (Arp, u64) {
         tol: p.ticks("tol"),
         group: p.flag("group"),
         seed: p.seed("seed"),
-        fractal: p
-            .adv(1)
-            .then(|| (p.int("a1.depth") as u32, p.int("a1.branch"))),
+        fractal: p.adv(1).then(|| (p.int("a1.depth") as u32, p.int("a1.branch"))),
         crossing: p.adv(2).then(|| (p.choice("a2.mode"), p.int("a2.max"))),
         morph: p.adv(3).then(|| (p.choice("a3.b"), p.curve("a3.curve"))),
         density: p.adv(4).then(|| (p.float("a4.from"), p.float("a4.to"))),
-        layers: if p.adv(5) {
-            p.list("a5.layers")
-        } else {
-            Vec::new()
-        },
-        sub_seq: if p.adv(6) {
-            p.list("a6.seq")
-        } else {
-            Vec::new()
-        },
+        layers: if p.adv(5) { p.list("a5.layers") } else { Vec::new() },
+        sub_seq: if p.adv(6) { p.list("a6.seq") } else { Vec::new() },
         reflect: p.adv(7).then(|| {
-            (
-                p.int("a7.axis"),
-                p.choice("a7.kind") == 1,
-                Scale::new(p.choice("a7.key"), p.choice("a7.scale")),
-            )
+            (p.int("a7.axis"), p.choice("a7.kind") == 1, Scale::new(p.choice("a7.key"), p.choice("a7.scale")))
         }),
         accent: p.adv(8).then(|| (p.curve("a8.vel"), p.curve("a8.gate"))),
-        copies: p
-            .adv(9)
-            .then(|| (p.int("a9.copies"), p.int("a9.phase"), p.int("a9.semis"))),
+        copies: p.adv(9).then(|| (p.int("a9.copies"), p.int("a9.phase"), p.int("a9.semis"))),
         lead: p.adv(10).then(|| p.choice("a10.goal") == 0),
         new,
         ctx: b.ctx.clone(),
         swept: None,
     };
-    // Bound: Σ steps over every note (a chord is no longer than its longest
-    // note) × layers × copies × cascade.
+    // Bound: Σ steps over every note (a chord is no longer than its longest note) × layers × copies × cascade.
     let mut fastest = match a.density {
         Some((x, y)) => (step as f64 / x.max(y)).max(1.0) as u64,
         None => step,
     };
-    // n03: real-time steps are never closer than the fastest rate at the
-    // slowest tempo allows; n08: never shorter than its shortest step
-    // (whole cycles may be shorter with "at least one cycle": below).
+    // n03: real-time steps are never closer than the fastest rate at the slowest tempo allows; n08: never shorter than
+    // its shortest step (whole cycles may be shorter with "at least one cycle": below).
     if let Some(r) = &a.new.rate {
         let hz = arp_rate_max_hz(r);
-        let layer_speedup = a
-            .layers
-            .iter()
-            .map(|&n| n.max(1) as f64)
-            .fold(1.0, f64::max);
+        let layer_speedup = a.layers.iter().map(|&n| n.max(1) as f64).fold(1.0, f64::max);
         let tt = TempoTime::new(b.ctx);
         fastest = fastest.min(tt.min_ticks_per_step(hz * layer_speedup));
     }
     if let Some((_, rounding, shortest)) = a.new.fit {
-        fastest = fastest.min(if rounding == 1 {
-            shortest.max(1).min(b.ctx.snap.max(1))
-        } else {
-            shortest.max(1)
-        });
+        fastest = fastest.min(if rounding == 1 { shortest.max(1).min(b.ctx.snap.max(1)) } else { shortest.max(1) });
     }
     // n05: a ladder grows by up to `most` notes per gap.
     let fill = a.new.fill.as_ref().map_or(1, |f| f.1 as u64 + 1);
-    // Patterns per chord (sync "Time", n08): a pattern walks the ladder
-    // (chord notes × octaves × n05's fill, about twice with the up-and-down
-    // range) once, or twice for the back-and-forth patterns (Up-Down,
-    // Down-Up, Thumb, Pinky), or the custom list; summed over the chords.
-    let back_and_forth = if matches!(a.pattern, 2 | 3 | 6 | 7) {
-        2
-    } else {
-        1
-    };
+    // Patterns per chord (sync "Time", n08): a pattern walks the ladder (chord notes × octaves × n05's fill, about
+    // twice with the up-and-down range) once, or twice for the back-and-forth patterns (Up-Down, Down-Up, Thumb,
+    // Pinky), or the custom list; summed over the chords.
+    let back_and_forth = if matches!(a.pattern, 2 | 3 | 6 | 7) { 2 } else { 1 };
     let range_mul = if a.range_mode == 2 { 2 } else { 1 };
-    let per_note = (a.range.max(1) as u64)
-        .saturating_mul(fill)
-        .saturating_mul(back_and_forth * range_mul);
+    let per_note = (a.range.max(1) as u64).saturating_mul(fill).saturating_mul(back_and_forth * range_mul);
     let patterns = (b.stats.count as u64)
         .saturating_mul(per_note + a.custom.len() as u64 + 1)
         .saturating_mul(1 + a.layers.len() as u64);
     // A chord's notes may start up to `tol` after its first note.
-    let mut total = b
-        .stats
-        .steps_bound(fastest)
-        .saturating_add((b.stats.count as u64).saturating_mul(a.tol / fastest.max(1) + 1));
+    let mut total =
+        b.stats.steps_bound(fastest).saturating_add((b.stats.count as u64).saturating_mul(a.tol / fastest.max(1) + 1));
     // n08: a chord plays at most ⌈1.5 · cycles⌉ patterns (the nearest grid
     // step may be up to a third shorter than the exact one), plus one step.
     if let Some((c, _, _)) = a.new.fit {
-        let fit = patterns
-            .saturating_mul((1.5 * c.max(1.0)).ceil() as u64)
-            .saturating_add(b.stats.count as u64);
+        let fit = patterns.saturating_mul((1.5 * c.max(1.0)).ceil() as u64).saturating_add(b.stats.count as u64);
         total = total.min(fit);
     }
     for &n in &a.layers {
         total = total.saturating_add(
-            b.stats
-                .steps_bound((fastest.min(step).saturating_mul(64) / n.max(1) as u64).max(1))
-                .saturating_mul(64),
+            b.stats.steps_bound((fastest.min(step).saturating_mul(64) / n.max(1) as u64).max(1)).saturating_mul(64),
         );
     }
     if a.sync == 0 {
-        // No sync: every chord plays its pattern once per layer, whatever its
-        // length — a pattern is at most 2 × the ladder (chord notes × octaves,
-        // twice with the up-and-down range), or the custom pattern's length.
+        // No sync: every chord plays its pattern once per layer, whatever its length — a pattern is at most 2 × the
+        // ladder (chord notes × octaves, twice with the up-and-down range), or the custom pattern's length.
         total = patterns;
     }
     if matches!(a.new.fit, Some((_, 2, _))) {
@@ -1942,20 +1391,13 @@ fn arp_of(p: &Params, b: &BuildCtx) -> (Arp, u64) {
         let per_track = (b.tracks.len().max(1) as u64)
             .saturating_mul(span / fastest.max(1) + 1)
             .saturating_add(b.stats.count as u64);
-        total = total.saturating_add(
-            per_rest
-                .min(per_track)
-                .saturating_mul(1 + a.layers.len() as u64),
-        );
+        total = total.saturating_add(per_rest.min(per_track).saturating_mul(1 + a.layers.len() as u64));
     }
-    // n07: one anchor (two with "Both") per re-strike, or per chord when
-    // held.
+    // n07: one anchor (two with "Both") per re-strike, or per chord when held.
     let anchors = a.new.pedal.map_or(0u64, |(w, every, _, _)| {
         let picks = if w == 2 { 2 } else { 1 };
         let count = b.stats.count as u64;
-        let per = total
-            .checked_div(every)
-            .map_or(count, |q| q.saturating_add(count));
+        let per = total.checked_div(every).map_or(count, |q| q.saturating_add(count));
         per.saturating_mul(picks)
     });
     // n02: steps cycle through the repeat list, so a chord's steps burst
@@ -1963,10 +1405,7 @@ fn arp_of(p: &Params, b: &BuildCtx) -> (Arp, u64) {
     if let Some((r, _, _, _)) = &a.new.ratchet {
         let sum: u64 = r.iter().map(|&x| x.clamp(1, 16) as u64).sum();
         let len = r.len().max(1) as u64;
-        total = total
-            .saturating_mul(sum)
-            .div_ceil(len)
-            .saturating_add((b.stats.count as u64).saturating_mul(sum));
+        total = total.saturating_mul(sum).div_ceil(len).saturating_add((b.stats.count as u64).saturating_mul(sum));
     }
     if let Some((c, _, _)) = a.copies {
         total = total.saturating_mul(c as u64);
@@ -1997,11 +1436,7 @@ fn arp_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
 
 // ================================================================ Articulate
 
-pub const ARTICULATE: ToolDef = ToolDef {
-    id: "articulate",
-    spec: art_spec,
-    build: art_build,
-};
+pub const ARTICULATE: ToolDef = ToolDef { id: "articulate", spec: art_spec, build: art_build };
 
 const STYLES: &[&str] = &["Legato", "Portato", "Staccato", "Custom"];
 
@@ -2015,331 +1450,118 @@ const ARTICULATE_HELP: &[(&str, &str)] = &[
         "multiply",
         "For Custom: each note's length as a share of the distance to the next onset (or of its own length with Use Lengths).",
     ),
-    (
-        "gap",
-        "Leaves a small gap (1/32 of the distance, at least one tick) wherever a note would reach the next onset.",
-    ),
-    (
-        "use_lengths",
-        "Scales each note's own length instead of measuring to the next onset.",
-    ),
-    (
-        "chop",
-        "Also cuts any note that is still sounding where a later note starts.",
-    ),
-    (
-        "just_chop",
-        "Only cuts notes where a later note starts; every other length stays as it is.",
-    ),
+    ("gap", "Leaves a small gap (1/32 of the distance, at least one tick) wherever a note would reach the next onset."),
+    ("use_lengths", "Scales each note's own length instead of measuring to the next onset."),
+    ("chop", "Also cuts any note that is still sounding where a later note starts."),
+    ("just_chop", "Only cuts notes where a later note starts; every other length stays as it is."),
     (
         "only_sel",
         "Measures to the next selected note only; off, unselected notes of the track count as next onsets too.",
     ),
-    (
-        "variation",
-        "Lengthens or shortens each note at random by up to this share (seeded).",
-    ),
-    (
-        "a1",
-        "Keeps a gap before each next onset, its size following a curve across the selection.",
-    ),
-    (
-        "a1.curve",
-        "The gap from the selection's start (left) to its end (right), as a share of Largest Gap.",
-    ),
-    (
-        "a1.max",
-        "The gap, in ticks, where the curve is at its top.",
-    ),
-    (
-        "a2",
-        "Makes the length percentage travel from a start value to an end value across the selection.",
-    ),
+    ("variation", "Lengthens or shortens each note at random by up to this share (seeded)."),
+    ("a1", "Keeps a gap before each next onset, its size following a curve across the selection."),
+    ("a1.curve", "The gap from the selection's start (left) to its end (right), as a share of Largest Gap."),
+    ("a1.max", "The gap, in ticks, where the curve is at its top."),
+    ("a2", "Makes the length percentage travel from a start value to an end value across the selection."),
     ("a2.from", "The length percentage at the selection's start."),
     ("a2.to", "The length percentage at the selection's end."),
-    (
-        "a2.shape",
-        "How the percentage travels: 1 = evenly, above 1 = slowly at first, below 1 = quickly at first.",
-    ),
-    (
-        "a3",
-        "Makes louder notes longer and softer ones shorter, or the reverse.",
-    ),
-    (
-        "a3.amount",
-        "+ makes loud notes longer and soft ones shorter; − the reverse; 0 = no effect.",
-    ),
-    (
-        "a4",
-        "Changes the length by register: one percentage at a low key, another at a high key, blended between.",
-    ),
-    (
-        "a4.lo",
-        "The low key where Length at the Low Pivot applies (and below).",
-    ),
-    (
-        "a4.hi",
-        "The high key where Length at the High Pivot applies (and above).",
-    ),
+    ("a2.shape", "How the percentage travels: 1 = evenly, above 1 = slowly at first, below 1 = quickly at first."),
+    ("a3", "Makes louder notes longer and softer ones shorter, or the reverse."),
+    ("a3.amount", "+ makes loud notes longer and soft ones shorter; − the reverse; 0 = no effect."),
+    ("a4", "Changes the length by register: one percentage at a low key, another at a high key, blended between."),
+    ("a4.lo", "The low key where Length at the Low Pivot applies (and below)."),
+    ("a4.hi", "The high key where Length at the High Pivot applies (and above)."),
     ("a4.low", "The length percentage at the low pivot."),
     ("a4.high", "The length percentage at the high pivot."),
-    (
-        "a5",
-        "Gives every note of a chord the length worked out for its lowest note, so chords stay together.",
-    ),
-    (
-        "a6",
-        "Steps through a list of styles, one onset after another.",
-    ),
-    (
-        "a6.seq",
-        "The style of each onset in turn: 0 legato, 1 portato, 2 staccato; the list repeats.",
-    ),
-    (
-        "a7",
-        "Varies lengths with smooth seeded noise, so neighboring notes vary alike.",
-    ),
-    (
-        "a7.amount",
-        "The largest lengthening or shortening, as a share of the length.",
-    ),
-    (
-        "a7.len",
-        "How many ticks the variation takes to change course (longer = slower, smoother changes).",
-    ),
+    ("a5", "Gives every note of a chord the length worked out for its lowest note, so chords stay together."),
+    ("a6", "Steps through a list of styles, one onset after another."),
+    ("a6.seq", "The style of each onset in turn: 0 legato, 1 portato, 2 staccato; the list repeats."),
+    ("a7", "Varies lengths with smooth seeded noise, so neighboring notes vary alike."),
+    ("a7.amount", "The largest lengthening or shortening, as a share of the length."),
+    ("a7.len", "How many ticks the variation takes to change course (longer = slower, smoother changes)."),
     (
         "a8",
         "Spreads the lengths by rank: the shortest note becomes Shortest, the longest becomes Longest, the rest between in their order.",
     ),
-    (
-        "a8.min",
-        "The length, in ticks, given to the shortest note.",
-    ),
+    ("a8.min", "The length, in ticks, given to the shortest note."),
     ("a8.max", "The length, in ticks, given to the longest note."),
-    (
-        "a8.shape",
-        "How the lengths are spread between Shortest and Longest (1 = evenly by rank).",
-    ),
-    (
-        "a9",
-        "Copies a phrase's articulation: one length percentage per onset in turn.",
-    ),
+    ("a8.shape", "How the lengths are spread between Shortest and Longest (1 = evenly by rank)."),
+    ("a9", "Copies a phrase's articulation: one length percentage per onset in turn."),
     (
         "a9.ratios",
         "The length of each onset in turn, as a percentage of the distance to the next onset; the list repeats.",
     ),
-    (
-        "a10",
-        "Makes every note end a fixed number of ticks after (overlap) or before (gap) the next onset.",
-    ),
-    (
-        "a10.ticks",
-        "+ overlaps the next onset by this many ticks; − ends this many ticks before it.",
-    ),
-    (
-        "n01",
-        "Ends each note a fixed time in milliseconds before the next onset, whatever the tempo.",
-    ),
-    (
-        "n01.gap",
-        "The silence, in milliseconds, before the next onset.",
-    ),
-    (
-        "n01.short",
-        "No note is made shorter than this, in milliseconds.",
-    ),
-    (
-        "n01.to",
-        "Measure to the next onset of the whole track, or the next note on the same key.",
-    ),
-    (
-        "n02",
-        "Sets the length by the note's place in the bar, one gate per grid position.",
-    ),
+    ("a10", "Makes every note end a fixed number of ticks after (overlap) or before (gap) the next onset."),
+    ("a10.ticks", "+ overlaps the next onset by this many ticks; − ends this many ticks before it."),
+    ("n01", "Ends each note a fixed time in milliseconds before the next onset, whatever the tempo."),
+    ("n01.gap", "The silence, in milliseconds, before the next onset."),
+    ("n01.short", "No note is made shorter than this, in milliseconds."),
+    ("n01.to", "Measure to the next onset of the whole track, or the next note on the same key."),
+    ("n02", "Sets the length by the note's place in the bar, one gate per grid position."),
     ("n02.grid", "The grid the bar is divided into."),
-    (
-        "n02.gates",
-        "The gate of each grid position from the bar line, in percent; the list repeats.",
-    ),
-    (
-        "n02.between",
-        "Notes between grid positions take the nearest position's gate, or a blend of the two.",
-    ),
-    (
-        "n03",
-        "Lengthens the last note of each phrase, and eases the notes leading up to it.",
-    ),
-    (
-        "n03.rest",
-        "A silence at least this long, in ticks, ends a phrase.",
-    ),
-    (
-        "n03.split",
-        "Phrases end at rests only, or at rests and bar lines.",
-    ),
-    (
-        "n03.last",
-        "The phrase's last note's length as a percentage of its own (never past the next phrase's start).",
-    ),
-    (
-        "n03.approach",
-        "How many onsets before the last one lengthen gradually toward it.",
-    ),
-    (
-        "n03.shape",
-        "How the approach notes grow toward the last note's length.",
-    ),
-    (
-        "n04",
-        "Shortens notes where many notes start close together, and lengthens them where few do.",
-    ),
-    (
-        "n04.window",
-        "The time, in ticks, over which recent note starts are counted.",
-    ),
-    (
-        "n04.sparse",
-        "The gate where the count is at or below Sparse At.",
-    ),
-    (
-        "n04.dense",
-        "The gate where the count is at or above Dense At.",
-    ),
-    (
-        "n04.sparse_at",
-        "How many starts in the window count as sparse.",
-    ),
-    (
-        "n04.dense_at",
-        "How many starts in the window count as dense.",
-    ),
-    (
-        "n05",
-        "Connects small steps legato and shortens notes before larger leaps.",
-    ),
-    (
-        "n05.within",
-        "Steps up to this many semitones to the next note are played legato (connected).",
-    ),
-    (
-        "n05.curve",
-        "The gate multiplier for larger intervals, from no leap (left) to Largest Interval (right).",
-    ),
-    (
-        "n05.largest",
-        "The interval, in semitones, at the right end of the curve; larger leaps count as this.",
-    ),
+    ("n02.gates", "The gate of each grid position from the bar line, in percent; the list repeats."),
+    ("n02.between", "Notes between grid positions take the nearest position's gate, or a blend of the two."),
+    ("n03", "Lengthens the last note of each phrase, and eases the notes leading up to it."),
+    ("n03.rest", "A silence at least this long, in ticks, ends a phrase."),
+    ("n03.split", "Phrases end at rests only, or at rests and bar lines."),
+    ("n03.last", "The phrase's last note's length as a percentage of its own (never past the next phrase's start)."),
+    ("n03.approach", "How many onsets before the last one lengthen gradually toward it."),
+    ("n03.shape", "How the approach notes grow toward the last note's length."),
+    ("n04", "Shortens notes where many notes start close together, and lengthens them where few do."),
+    ("n04.window", "The time, in ticks, over which recent note starts are counted."),
+    ("n04.sparse", "The gate where the count is at or below Sparse At."),
+    ("n04.dense", "The gate where the count is at or above Dense At."),
+    ("n04.sparse_at", "How many starts in the window count as sparse."),
+    ("n04.dense_at", "How many starts in the window count as dense."),
+    ("n05", "Connects small steps legato and shortens notes before larger leaps."),
+    ("n05.within", "Steps up to this many semitones to the next note are played legato (connected)."),
+    ("n05.curve", "The gate multiplier for larger intervals, from no leap (left) to Largest Interval (right)."),
+    ("n05.largest", "The interval, in semitones, at the right end of the curve; larger leaps count as this."),
     (
         "n05.next",
         "Which next note the interval is measured to: the lowest note of the next onset, or the nearest key among them.",
     ),
-    (
-        "n06",
-        "Sets the length by the tempo at each note: one gate at a slow tempo, another at a fast one.",
-    ),
-    (
-        "n06.slow",
-        "The tempo at and below which Gate at Slow applies.",
-    ),
-    (
-        "n06.fast",
-        "The tempo at and above which Gate at Fast applies.",
-    ),
+    ("n06", "Sets the length by the tempo at each note: one gate at a slow tempo, another at a fast one."),
+    ("n06.slow", "The tempo at and below which Gate at Slow applies."),
+    ("n06.fast", "The tempo at and above which Gate at Fast applies."),
     ("n06.at_slow", "The gate at the slow tempo."),
     ("n06.at_fast", "The gate at the fast tempo."),
-    (
-        "n06.shape",
-        "How the gate moves from the slow value to the fast one as the tempo rises.",
-    ),
-    (
-        "n07",
-        "Snaps every gate to one of a few allowed ratios, for uniform articulation.",
-    ),
-    (
-        "n07.ratios",
-        "The allowed gates, in percent of the distance to the next onset.",
-    ),
-    (
-        "n07.round",
-        "Snap to the nearest allowed ratio, the next lower, or the next higher.",
-    ),
-    (
-        "n07.strength",
-        "How far each gate moves toward its snapped ratio (100 % = exactly onto it).",
-    ),
-    (
-        "n08",
-        "Sets the length by each note's voice in its chord: bass, inner voices and top voice apart.",
-    ),
+    ("n06.shape", "How the gate moves from the slow value to the fast one as the tempo rises."),
+    ("n07", "Snaps every gate to one of a few allowed ratios, for uniform articulation."),
+    ("n07.ratios", "The allowed gates, in percent of the distance to the next onset."),
+    ("n07.round", "Snap to the nearest allowed ratio, the next lower, or the next higher."),
+    ("n07.strength", "How far each gate moves toward its snapped ratio (100 % = exactly onto it)."),
+    ("n08", "Sets the length by each note's voice in its chord: bass, inner voices and top voice apart."),
     (
         "n08.ranks",
         "The gate of each voice in turn, in percent, counted from the bottom or the top; the last entry covers further voices.",
     ),
     ("n08.top", "The gate of the chord's top voice."),
-    (
-        "n08.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
+    ("n08.tol", "Notes that start within this many ticks of each other count as one chord."),
     (
         "n08.from",
         "Count the voices from the bottom (the lowest note first) or from the top (the note under the top voice first).",
     ),
-    (
-        "n09",
-        "Changes the length each time the same key repeats, for a fading or growing repetition.",
-    ),
-    (
-        "n09.change",
-        "How much each repeat's length changes from the one before (− shortens, + lengthens).",
-    ),
-    (
-        "n09.reset",
-        "A rest at least this long, in ticks, on that key starts the count again.",
-    ),
-    (
-        "n09.floor",
-        "The shortest a repeat can become, as a share of its length (the longest is the inverse).",
-    ),
+    ("n09", "Changes the length each time the same key repeats, for a fading or growing repetition."),
+    ("n09.change", "How much each repeat's length changes from the one before (− shortens, + lengthens)."),
+    ("n09.reset", "A rest at least this long, in ticks, on that key starts the count again."),
+    ("n09.floor", "The shortest a repeat can become, as a share of its length (the longest is the inverse)."),
     (
         "n09.key",
         "What counts as the same note: the key, the key on the same channel, or the key on the same subchannel.",
     ),
-    (
-        "n10",
-        "Copies the articulation of a reference: each note takes the gate of the nearest reference onset.",
-    ),
+    ("n10", "Copies the articulation of a reference: each note takes the gate of the nearest reference onset."),
     (
         "n10.ref",
         "Where the reference notes come from: the track's unselected notes, a subchannel of the track, or another track.",
     ),
-    (
-        "n10.num",
-        "The reference's number: a subchannel number for A Subchannel, a track number for A Track.",
-    ),
-    (
-        "n10.window",
-        "A reference onset at most this many ticks away from a note is matched to it.",
-    ),
-    (
-        "n10.blend",
-        "How far each note's gate moves toward the reference's (100 % = the same).",
-    ),
-    (
-        "n11",
-        "Shortens notes so that no more than a set number sound at once on a track.",
-    ),
-    (
-        "n11.most",
-        "The most notes that may sound at the same moment on one track.",
-    ),
-    (
-        "n11.first",
-        "Which notes are shortened first: the longest, the oldest, or the quietest.",
-    ),
-    (
-        "n11.short",
-        "No note is shortened below this length, in ticks.",
-    ),
+    ("n10.num", "The reference's number: a subchannel number for A Subchannel, a track number for A Track."),
+    ("n10.window", "A reference onset at most this many ticks away from a note is matched to it."),
+    ("n10.blend", "How far each note's gate moves toward the reference's (100 % = the same)."),
+    ("n11", "Shortens notes so that no more than a set number sound at once on a track."),
+    ("n11.most", "The most notes that may sound at the same moment on one track."),
+    ("n11.first", "Which notes are shortened first: the longest, the oldest, or the quietest."),
+    ("n11.short", "No note is shortened below this length, in ticks."),
 ];
 
 fn art_spec() -> ToolSpec {
@@ -2354,52 +1576,22 @@ fn art_spec() -> ToolSpec {
         float("variation", "Variation", 0.0, 100.0, 0.0, "%"),
         seed("seed"),
         adv_switch(1, "Gap envelope"),
-        curve(
-            "a1.curve",
-            "Gap across the selection",
-            Curve::line(0.0, 1.0),
-        )
-        .overshoot()
-        .adv(1),
+        curve("a1.curve", "Gap across the selection", Curve::line(0.0, 1.0)).overshoot().adv(1),
         ticks("a1.max", "Largest gap", 1, 1 << 40, 240).adv(1),
         adv_switch(2, "Gate curve (start % → end %)"),
         float("a2.from", "Start", 10.0, 200.0, 100.0, "%").adv(2),
         float("a2.to", "End", 10.0, 200.0, 40.0, "%").adv(2),
         float("a2.shape", "Curvature", 0.2, 5.0, 1.0, "").adv(2),
         adv_switch(3, "Velocity-aware response"),
-        float(
-            "a3.amount",
-            "Louder → longer (+) / shorter (−)",
-            -1.0,
-            1.0,
-            0.5,
-            "",
-        )
-        .adv(3),
+        float("a3.amount", "Louder → longer (+) / shorter (−)", -1.0, 1.0, 0.5, "").adv(3),
         adv_switch(4, "Register-dependent"),
         pitch("a4.lo", "Low pivot", 36).adv(4),
         pitch("a4.hi", "High pivot", 96).adv(4),
         float("a4.low", "Length at the low pivot", 10.0, 200.0, 100.0, "%").adv(4),
-        float(
-            "a4.high",
-            "Length at the high pivot",
-            10.0,
-            200.0,
-            50.0,
-            "%",
-        )
-        .adv(4),
+        float("a4.high", "Length at the high pivot", 10.0, 200.0, 50.0, "%").adv(4),
         adv_switch(5, "Chord-group articulation"),
         adv_switch(6, "Alternating pattern"),
-        list(
-            "a6.seq",
-            "Sequence (0 legato, 1 portato, 2 staccato)",
-            0,
-            2,
-            64,
-            &[0, 2, 2],
-        )
-        .adv(6),
+        list("a6.seq", "Sequence (0 legato, 1 portato, 2 staccato)", 0, 2, 64, &[0, 2, 2]).adv(6),
         adv_switch(7, "Correlated micro-gate variation"),
         float("a7.amount", "Amount", 0.0, 100.0, 20.0, "%").adv(7),
         ticks("a7.len", "Correlation length", 1, 1 << 40, 960).adv(7),
@@ -2408,24 +1600,9 @@ fn art_spec() -> ToolSpec {
         ticks("a8.max", "Longest", 1, 1 << 40, 960).adv(8),
         float("a8.shape", "Curvature", 0.2, 5.0, 1.0, "").adv(8),
         adv_switch(9, "Articulation transfer"),
-        list(
-            "a9.ratios",
-            "Gate % per onset (from a phrase)",
-            1,
-            400,
-            4096,
-            &[100, 50, 50, 100],
-        )
-        .adv(9),
+        list("a9.ratios", "Gate % per onset (from a phrase)", 1, 400, 4096, &[100, 50, 50, 100]).adv(9),
         adv_switch(10, "Overlap sculptor"),
-        int(
-            "a10.ticks",
-            "Overlap (+) / gap (−) ticks",
-            -1_000_000,
-            1_000_000,
-            30,
-        )
-        .adv(10),
+        int("a10.ticks", "Overlap (+) / gap (−) ticks", -1_000_000, 1_000_000, 30).adv(10),
         // V09-S34: functions declared by stable id (TOOL_CATALOG n01 … n11).
         flag("n01", "Real-time gap", false),
         float("n01.gap", "Gap", 0.0, 1000.0, 30.0, "ms"),
@@ -2433,14 +1610,7 @@ fn art_spec() -> ToolSpec {
         choice("n01.to", "Measure to", ART_GAP_TO, 0),
         flag("n02", "Metric-position gates", false),
         choice("n02.grid", "Grid", art_grid_values(), 2),
-        list(
-            "n02.gates",
-            "Gate per position",
-            1,
-            400,
-            64,
-            &[100, 60, 80, 60],
-        ),
+        list("n02.gates", "Gate per position", 1, 400, 64, &[100, 60, 80, 60]),
         choice("n02.between", "Between positions", ART_BETWEEN, 0),
         flag("n03", "Phrase-end lengthening", false),
         ticks("n03.rest", "Phrase split rest", 0, 1 << 40, 480),
@@ -2452,20 +1622,8 @@ fn art_spec() -> ToolSpec {
         ticks("n04.window", "Window", 1, 1 << 40, 960),
         float("n04.sparse", "Sparse gate", 10.0, 200.0, 120.0, "%"),
         float("n04.dense", "Dense gate", 10.0, 200.0, 50.0, "%"),
-        int(
-            "n04.sparse_at",
-            "Sparse at (notes per window)",
-            1,
-            100_000,
-            2,
-        ),
-        int(
-            "n04.dense_at",
-            "Dense at (notes per window)",
-            1,
-            100_000,
-            16,
-        ),
+        int("n04.sparse_at", "Sparse at (notes per window)", 1, 100_000, 2),
+        int("n04.dense_at", "Dense at (notes per window)", 1, 100_000, 16),
         flag("n05", "Interval-dependent legato", false),
         int("n05.within", "Legato within (semitones)", 0, 24, 2),
         curve("n05.curve", "Gate over interval", Curve::line(1.0, 0.3)).overshoot(),
@@ -2493,13 +1651,7 @@ fn art_spec() -> ToolSpec {
         choice("n09.key", "Same key means", ART_SAME_KEY, 0),
         flag("n10", "Reference articulation match", false),
         choice("n10.ref", "Reference", ART_REFERENCE, 0),
-        int(
-            "n10.num",
-            "Reference subchannel or track (number)",
-            1,
-            4096,
-            1,
-        ),
+        int("n10.num", "Reference subchannel or track (number)", 1, 4096, 1),
         ticks("n10.window", "Match window", 0, 1 << 40, 240),
         float("n10.blend", "Blend", 0.0, 100.0, 100.0, "%"),
         flag("n11", "Polyphony ceiling trim", false),
@@ -2516,16 +1668,9 @@ fn art_spec() -> ToolSpec {
         summary: "Sets note lengths relative to the next onset: legato, portato, staccato, or custom multiply, gaps and chopped chords.",
         params: p,
         advanced: vec![
-            "Gap envelope",
-            "Gate curve (start % → end %)",
-            "Velocity-aware response",
-            "Register-dependent",
-            "Chord-group articulation",
-            "Alternating pattern",
-            "Correlated micro-gate variation",
-            "Duration quantile mapping",
-            "Articulation transfer",
-            "Overlap sculptor",
+            "Gap envelope", "Gate curve (start % → end %)", "Velocity-aware response", "Register-dependent",
+            "Chord-group articulation", "Alternating pattern", "Correlated micro-gate variation",
+            "Duration quantile mapping", "Articulation transfer", "Overlap sculptor",
         ],
         functions: [
             ("n01", "Real-time gap", 110),
@@ -2568,31 +1713,26 @@ fn style_mult(style: usize, custom: f64) -> (f64, bool) {
     }
 }
 
-/// Articulate's v0.9 functions declared by id (TOOL_CATALOG `articulate`
-/// n01 … n11). `None` = switched off; with every one off the kernel is the
-/// v0.8 one.
+/// Articulate's v0.9 functions declared by id (TOOL_CATALOG `articulate` n01 … n11). `None` = switched off; with every
+/// one off the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct ArtNew {
     /// n01: gap and shortest length in µs; measured to the same key.
     gap: Option<(u64, u64, bool)>,
     /// n02: grid ticks, gate per position (fractions), interpolate.
     metric: Option<(u64, Vec<f64>, bool)>,
-    /// n03: split rest, split at bar lines too, last-note factor, approach
-    /// onsets, approach shape.
+    /// n03: split rest, split at bar lines too, last-note factor, approach onsets, approach shape.
     phrase: Option<(u64, bool, f64, usize, Curve)>,
-    /// n04: window ticks, sparse / dense gate (fractions), sparse / dense
-    /// notes per window.
+    /// n04: window ticks, sparse / dense gate (fractions), sparse / dense notes per window.
     density: Option<(u64, f64, f64, f64, f64)>,
     /// n05: legato within (semitones), gate over the interval, largest
     /// interval, next note = nearest pitch of the next onset.
     interval: Option<(u32, Curve, u32, bool)>,
     /// n06: slow / fast pivot (BPM), gate at slow / fast (fractions), shape.
     tempo: Option<(f64, f64, f64, f64, Curve)>,
-    /// n07: allowed ratios (fractions, ascending, distinct), rounding,
-    /// strength (fraction).
+    /// n07: allowed ratios (fractions, ascending, distinct), rounding, strength (fraction).
     palette: Option<(Vec<f64>, usize, f64)>,
-    /// n08: gate by rank (fractions), top voice gate (fraction), chord
-    /// tolerance, ranks counted from the top.
+    /// n08: gate by rank (fractions), top voice gate (fraction), chord tolerance, ranks counted from the top.
     rank: Option<(Vec<f64>, f64, u64, bool)>,
     /// n09: change per repeat (fraction), reset rest, floor (fraction),
     /// same-key mode (0 key, 1 + channel, 2 + subchannel).
@@ -2600,8 +1740,7 @@ struct ArtNew {
     /// n10: reference (0 unselected notes, 1 subchannel, 2 track), its
     /// number (1-based), match window, blend (fraction).
     reference: Option<(usize, usize, u64, f64)>,
-    /// n11: most sounding notes, trim first (0 longest, 1 oldest, 2
-    /// quietest), shortest length.
+    /// n11: most sounding notes, trim first (0 longest, 1 oldest, 2 quietest), shortest length.
     ceiling: Option<(usize, usize, u64)>,
 }
 
@@ -2611,20 +1750,14 @@ impl ArtNew {
         let pcts = |k: &str| -> Vec<f64> { p.list(k).iter().map(|&v| v as f64 / 100.0).collect() };
         let us = |k: &str| (p.float(k).max(0.0) * 1000.0).round() as u64;
         ArtNew {
-            gap: p
-                .flag("n01")
-                .then(|| (us("n01.gap"), us("n01.short"), p.choice("n01.to") == 1)),
+            gap: p.flag("n01").then(|| (us("n01.gap"), us("n01.short"), p.choice("n01.to") == 1)),
             metric: p.flag("n02").then(|| {
                 let grid = p.choice("n02.grid").min(art_grid_values().len() - 1);
                 let mut gates = pcts("n02.gates");
                 if gates.is_empty() {
                     gates.push(1.0);
                 }
-                (
-                    note_value(grid, 1, ctx).max(1),
-                    gates,
-                    p.choice("n02.between") == 1,
-                )
+                (note_value(grid, 1, ctx).max(1), gates, p.choice("n02.between") == 1)
             }),
             phrase: p.flag("n03").then(|| {
                 (
@@ -2653,13 +1786,7 @@ impl ArtNew {
                 )
             }),
             tempo: p.flag("n06").then(|| {
-                (
-                    p.float("n06.slow"),
-                    p.float("n06.fast"),
-                    pct("n06.at_slow"),
-                    pct("n06.at_fast"),
-                    p.curve("n06.shape"),
-                )
+                (p.float("n06.slow"), p.float("n06.fast"), pct("n06.at_slow"), pct("n06.at_fast"), p.curve("n06.shape"))
             }),
             palette: p.flag("n07").then(|| {
                 let mut r = pcts("n07.ratios");
@@ -2675,36 +1802,17 @@ impl ArtNew {
                 if r.is_empty() {
                     r.push(1.0);
                 }
-                (
-                    r,
-                    pct("n08.top"),
-                    p.ticks("n08.tol"),
-                    p.choice("n08.from") == 1,
-                )
+                (r, pct("n08.top"), p.ticks("n08.tol"), p.choice("n08.from") == 1)
             }),
             repeat: p.flag("n09").then(|| {
-                (
-                    pct("n09.change"),
-                    p.ticks("n09.reset"),
-                    pct("n09.floor").clamp(0.01, 1.0),
-                    p.choice("n09.key"),
-                )
+                (pct("n09.change"), p.ticks("n09.reset"), pct("n09.floor").clamp(0.01, 1.0), p.choice("n09.key"))
             }),
             reference: p.flag("n10").then(|| {
-                (
-                    p.choice("n10.ref"),
-                    p.int("n10.num").max(1) as usize,
-                    p.ticks("n10.window"),
-                    pct("n10.blend"),
-                )
+                (p.choice("n10.ref"), p.int("n10.num").max(1) as usize, p.ticks("n10.window"), pct("n10.blend"))
             }),
-            ceiling: p.flag("n11").then(|| {
-                (
-                    p.int("n11.most").max(1) as usize,
-                    p.choice("n11.first"),
-                    p.ticks("n11.short").max(1),
-                )
-            }),
+            ceiling: p
+                .flag("n11")
+                .then(|| (p.int("n11.most").max(1) as usize, p.choice("n11.first"), p.ticks("n11.short").max(1))),
         }
     }
 
@@ -2724,10 +1832,7 @@ impl ArtNew {
 
     /// Whether the run reads the tempo map or the meter.
     fn needs_ctx(&self) -> bool {
-        self.gap.is_some()
-            || self.metric.is_some()
-            || self.tempo.is_some()
-            || self.phrase.as_ref().is_some_and(|p| p.1)
+        self.gap.is_some() || self.metric.is_some() || self.tempo.is_some() || self.phrase.as_ref().is_some_and(|p| p.1)
     }
 }
 
@@ -2756,29 +1861,20 @@ struct ArtTables {
     repeat: Vec<f64>,
     /// n10: the matched reference ratio (NaN = none within the window).
     reference: Vec<f64>,
-    /// n01: the longest length the real-time gap allows (`u64::MAX` = no
-    /// next onset).
+    /// n01: the longest length the real-time gap allows (`u64::MAX` = no next onset).
     gap: Vec<u64>,
 }
 
 /// `(v − a) / (b − a)` clamped to 0 … 1 (a step at `b` when `a = b`).
 fn art_ramp(v: f64, a: f64, b: f64) -> f64 {
-    if a == b {
-        if v >= b { 1.0 } else { 0.0 }
-    } else {
-        ((v - a) / (b - a)).clamp(0.0, 1.0)
-    }
+    if a == b { if v >= b { 1.0 } else { 0.0 } } else { ((v - a) / (b - a)).clamp(0.0, 1.0) }
 }
 
 /// n07: the allowed ratio `r` snaps to (`ratios` ascending, not empty).
 fn art_snap(ratios: &[f64], round: usize, r: f64) -> f64 {
     let k = ratios.partition_point(|&a| a < r);
     let up = ratios.get(k).copied();
-    let down = if ratios.get(k) == Some(&r) {
-        Some(r)
-    } else {
-        k.checked_sub(1).map(|j| ratios[j])
-    };
+    let down = if ratios.get(k) == Some(&r) { Some(r) } else { k.checked_sub(1).map(|j| ratios[j]) };
     match (round, down, up) {
         (1, Some(d), _) | (2, Some(d), None) => d,
         (2, _, Some(u)) | (1, None, Some(u)) => u,
@@ -2795,9 +1891,8 @@ fn art_snap(ratios: &[f64], round: usize, r: f64) -> f64 {
     }
 }
 
-/// n10: a reference's onsets (notes sorted by start) with their gate ratio —
-/// the onset's longest note over the distance to the next reference onset
-/// (the last onset has none and is left out).
+/// n10: a reference's onsets (notes sorted by start) with their gate ratio — the onset's longest note over the distance
+/// to the next reference onset (the last onset has none and is left out).
 fn art_ref_onsets(refn: &[&TNote]) -> Vec<(u64, f64)> {
     let mut out = Vec::new();
     let mut k = 0;
@@ -2817,8 +1912,7 @@ fn art_ref_onsets(refn: &[&TNote]) -> Vec<(u64, f64)> {
     out
 }
 
-/// n10: the ratio of the reference onset nearest to `t` within `window`
-/// (the earlier one on a tie), NaN when none.
+/// n10: the ratio of the reference onset nearest to `t` within `window` (the earlier one on a tie), NaN when none.
 fn art_nearest(ons: &[(u64, f64)], t: u64, window: u64) -> f64 {
     let p = ons.partition_point(|o| o.0 < t);
     let mut best: Option<(u64, f64)> = None;
@@ -2836,13 +1930,8 @@ fn art_nearest(ons: &[(u64, f64)], t: u64, window: u64) -> f64 {
 impl ArtTables {
     #[allow(clippy::too_many_lines)]
     fn of<'n>(
-        src: &Source,
-        ctx: Option<&super::super::Ctx>,
-        new: &ArtNew,
-        ctxn: &[TNote],
-        next_track: &[Option<u64>],
-        tracks: &[Vec<usize>],
-        nw: &impl Fn(usize) -> &'n ArtNew,
+        src: &Source, ctx: Option<&super::super::Ctx>, new: &ArtNew, ctxn: &[TNote], next_track: &[Option<u64>],
+        tracks: &[Vec<usize>], nw: &impl Fn(usize) -> &'n ArtNew,
     ) -> ArtTables {
         let n = src.notes.len();
         let mut t = ArtTables::default();
@@ -2866,10 +1955,7 @@ impl ArtTables {
                         // the next onset; never past it (a 0 ms gap).
                         let gap = nw(i).gap.map_or(0, |g| g.0);
                         let target = tt.micros_at(nx).saturating_sub(gap);
-                        let end = tt
-                            .tick_at_micros(target.saturating_add(1))
-                            .saturating_sub(1)
-                            .min(nx);
+                        let end = tt.tick_at_micros(target.saturating_add(1)).saturating_sub(1).min(nx);
                         let shortest = tt.ticks_after(x.start, short);
                         end.saturating_sub(x.start).max(shortest)
                     }
@@ -2879,14 +1965,9 @@ impl ArtTables {
         }
         if let (Some((step, gates, interpolate)), Some(ctx)) = (&new.metric, ctx) {
             let at = |s: u64, slots: u64| {
-                if s >= slots {
-                    gates[0]
-                } else {
-                    gates[(s % gates.len() as u64) as usize]
-                }
+                if s >= slots { gates[0] } else { gates[(s % gates.len() as u64) as usize] }
             };
-            // Notes come in time order: the bar is looked up only when a note
-            // leaves the previous one's.
+            // Notes come in time order: the bar is looked up only when a note leaves the previous one's.
             let mut bar: Option<(u64, u64)> = None;
             t.metric = src
                 .notes
@@ -2906,10 +1987,7 @@ impl ArtTables {
                     // Positions at a · step from the bar line; the next one
                     // (or the next bar line) at a1 — saturating at the far end.
                     let a0 = a * step;
-                    let a1 = (a + 1)
-                        .saturating_mul(*step)
-                        .min(bar_len)
-                        .max(a0.saturating_add(1));
+                    let a1 = (a + 1).saturating_mul(*step).min(bar_len).max(a0.saturating_add(1));
                     if *interpolate {
                         let f = (off - a0) as f64 / (a1 - a0) as f64;
                         at(a, slots) + (at(a + 1, slots) - at(a, slots)) * f
@@ -2954,12 +2032,8 @@ impl ArtTables {
                 .collect();
         }
         if let Some((_, curve, largest, nearest)) = &new.interval {
-            let mut all: Vec<(u16, u64, u8)> = src
-                .notes
-                .iter()
-                .chain(ctxn)
-                .map(|x| (x.track, x.start, x.pitch))
-                .collect();
+            let mut all: Vec<(u16, u64, u8)> =
+                src.notes.iter().chain(ctxn).map(|x| (x.track, x.start, x.pitch)).collect();
             all.sort_unstable();
             t.interval = src
                 .notes
@@ -2993,11 +2067,7 @@ impl ArtTables {
                     if iv <= within {
                         ArtStep::Legato
                     } else {
-                        ArtStep::Gate(
-                            curve
-                                .eval((f64::from(iv) / f64::from(*largest)).min(1.0))
-                                .max(0.0),
-                        )
+                        ArtStep::Gate(curve.eval((f64::from(iv) / f64::from(*largest)).min(1.0)).max(0.0))
                     }
                 })
                 .collect();
@@ -3062,8 +2132,7 @@ impl ArtTables {
                                 let x = (approach + 1 - onset) as f64 / (approach + 1) as f64;
                                 1.0 + (f - 1.0) * shape.eval(x)
                             };
-                            let most =
-                                cap.map_or(u64::MAX, |c| c.saturating_sub(src.notes[i].start));
+                            let most = cap.map_or(u64::MAX, |c| c.saturating_sub(src.notes[i].start));
                             ph[i] = (factor, most);
                         }
                         j = i0;
@@ -3078,13 +2147,8 @@ impl ArtTables {
             // one pass with its state (repeat count, latest end) in a table:
             // dense for key / key + channel, a map for subchannel ids.
             let slots = src.tracks.len().max(1) * 256 * if mode == 1 { 16 } else { 1 };
-            let mut dense: Vec<(i32, u64, bool)> = if mode == 2 {
-                Vec::new()
-            } else {
-                vec![(0, 0, false); slots]
-            };
-            let mut sparse: std::collections::HashMap<(u16, u8, u32), (i32, u64, bool)> =
-                std::collections::HashMap::new();
+            let mut dense: Vec<(i32, u64, bool)> = if mode == 2 { Vec::new() } else { vec![(0, 0, false); slots] };
+            let mut sparse: FastMap<(u16, u8, u32), (i32, u64, bool)> = FastMap::default();
             t.repeat = src
                 .notes
                 .iter()
@@ -3095,11 +2159,7 @@ impl ArtTables {
                         sparse.entry((x.track, x.pitch, x.sub)).or_default()
                     } else {
                         let k = usize::from(x.track) * 256 + usize::from(x.pitch);
-                        let k = if mode == 1 {
-                            k * 16 + usize::from(x.ch & 15)
-                        } else {
-                            k
-                        };
+                        let k = if mode == 1 { k * 16 + usize::from(x.ch & 15) } else { k };
                         &mut dense[k]
                     };
                     let (k, end, seen) = *st;
@@ -3115,11 +2175,7 @@ impl ArtTables {
         if let Some((mode, num, window, _)) = new.reference {
             let mut rr = vec![f64::NAN; n];
             if mode == 2 {
-                let mut refn: Vec<&TNote> = src
-                    .aux
-                    .first()
-                    .map(|v| v.iter().collect())
-                    .unwrap_or_default();
+                let mut refn: Vec<&TNote> = src.aux.first().map(|v| v.iter().collect()).unwrap_or_default();
                 refn.sort_by_key(|x| x.start);
                 let ons = art_ref_onsets(&refn);
                 for (i, x) in src.notes.iter().enumerate() {
@@ -3157,8 +2213,7 @@ impl ArtTables {
         t
     }
 
-    /// Stage 1 (the gate ratio, after the frozen functions): n02 → n04 →
-    /// n05 → n06 → n08.
+    /// Stage 1 (the gate ratio, after the frozen functions): n02 → n04 → n05 → n06 → n08.
     fn gate(&self, i: usize, mut m: f64) -> f64 {
         if let Some(g) = self.metric.get(i) {
             m *= g;
@@ -3180,16 +2235,11 @@ impl ArtTables {
         m
     }
 
-    /// Stage 2 (the length, after the frozen functions): n03 → n07 → n09 →
-    /// n10. `base` = what the gate ratio is measured against (the distance
-    /// to the next onset, or the note's own length).
+    /// Stage 2 (the length, after the frozen functions): n03 → n07 → n09 → n10. `base` = what the gate ratio is
+    /// measured against (the distance to the next onset, or the note's own length).
     fn length(&self, i: usize, mut len: f64, base: f64, new: &ArtNew) -> f64 {
         if let Some(&(f, most)) = self.phrase.get(i) {
-            len = if f >= 1.0 {
-                len.max((len * f).min(most as f64))
-            } else {
-                len * f
-            };
+            len = if f >= 1.0 { len.max((len * f).min(most as f64)) } else { len * f };
         }
         if let Some((ratios, round, strength)) = &new.palette
             && base > 0.0
@@ -3219,14 +2269,10 @@ impl ArtTables {
     }
 }
 
-/// n11 (output pass): per track, ends trimmed so no more than `most`
-/// notes sound at any tick where the shortest length allows (the shared
-/// `density_window::poly_ceiling_ends`).
+/// n11 (output pass): per track, ends trimmed so no more than `most` notes sound at any tick where the shortest length
+/// allows (the shared `density_window::poly_ceiling_ends`).
 fn art_ceiling(
-    out: &mut Output,
-    mark: super::super::output::Mark,
-    base: usize,
-    (most, first, shortest): (usize, usize, u64),
+    out: &mut Output, mark: super::super::output::Mark, base: usize, (most, first, shortest): (usize, usize, u64),
     most_of: &dyn Fn(usize) -> usize,
 ) {
     let notes = &out.notes[base..];
@@ -3240,11 +2286,7 @@ fn art_ceiling(
     let mut lo = 0;
     while lo < n {
         let tr = notes[idx[lo]].track;
-        let hi = lo
-            + idx[lo..]
-                .iter()
-                .take_while(|&&i| notes[i].track == tr)
-                .count();
+        let hi = lo + idx[lo..].iter().take_while(|&&i| notes[i].track == tr).count();
         let ends = poly_ceiling_ends_by(notes, &idx[lo..hi], most_of, shortest, |i| {
             let x = &notes[i];
             match first {
@@ -3271,33 +2313,21 @@ fn art_ceiling(
 /// Reads the reference track of Articulate's n10 ("A track") into
 /// `Source::aux` (its notes around the selection, capped).
 pub fn articulate_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&super::super::Ctx>,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize, ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     if !p.flag("n10") || p.choice("n10.ref") != 2 || src.stats.is_empty() {
         return Ok(());
     }
     let num = p.int("n10.num");
-    let track = usize::try_from(num - 1)
-        .ok()
-        .filter(|&i| doc.track(i).is_some())
-        .ok_or_else(|| {
-            TransformError::Invalid(format!(
-                "Track {num} does not exist. Choose the reference track by its number in the track list."
-            ))
-        })?;
+    let track = usize::try_from(num - 1).ok().filter(|&i| doc.track(i).is_some()).ok_or_else(|| {
+        TransformError::Invalid(format!(
+            "Track {num} does not exist. Choose the reference track by its number in the track list."
+        ))
+    })?;
     let w = p.ticks("n10.window");
     let a = src.stats.min_start.saturating_sub(w);
     // Far enough past the selection for the last matched onset's next one.
-    let b = src
-        .stats
-        .max_start
-        .saturating_add(w)
-        .saturating_add(src.stats.span())
-        .saturating_add(1);
+    let b = src.stats.max_start.saturating_add(w).saturating_add(src.stats.span()).saturating_add(1);
     let mut layer = Vec::new();
     // B2-F16: the reference track as the song shows it, on these ticks.
     let shift = ctx.map_or(0, |c| c.shift);
@@ -3322,39 +2352,16 @@ fn art_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
     let variation = p.float("variation") / 100.0;
     let seed = p.seed("seed");
     let a1 = p.adv(1).then(|| (p.curve("a1.curve"), p.ticks("a1.max")));
-    let a2 = p.adv(2).then(|| {
-        (
-            p.float("a2.from") / 100.0,
-            p.float("a2.to") / 100.0,
-            p.float("a2.shape"),
-        )
-    });
+    let a2 = p.adv(2).then(|| (p.float("a2.from") / 100.0, p.float("a2.to") / 100.0, p.float("a2.shape")));
     let a3 = p.adv(3).then(|| p.float("a3.amount"));
-    let a4 = p.adv(4).then(|| {
-        (
-            p.int("a4.lo") as f64,
-            p.int("a4.hi") as f64,
-            p.float("a4.low") / 100.0,
-            p.float("a4.high") / 100.0,
-        )
-    });
+    let a4 = p
+        .adv(4)
+        .then(|| (p.int("a4.lo") as f64, p.int("a4.hi") as f64, p.float("a4.low") / 100.0, p.float("a4.high") / 100.0));
     let a5 = p.adv(5);
-    let a6 = if p.adv(6) {
-        p.list("a6.seq")
-    } else {
-        Vec::new()
-    };
-    let a7 = p
-        .adv(7)
-        .then(|| (p.float("a7.amount") / 100.0, p.ticks("a7.len")));
-    let a8 = p
-        .adv(8)
-        .then(|| (p.ticks("a8.min"), p.ticks("a8.max"), p.float("a8.shape")));
-    let a9 = if p.adv(9) {
-        p.list("a9.ratios")
-    } else {
-        Vec::new()
-    };
+    let a6 = if p.adv(6) { p.list("a6.seq") } else { Vec::new() };
+    let a7 = p.adv(7).then(|| (p.float("a7.amount") / 100.0, p.ticks("a7.len")));
+    let a8 = p.adv(8).then(|| (p.ticks("a8.min"), p.ticks("a8.max"), p.float("a8.shape")));
+    let a9 = if p.adv(9) { p.list("a9.ratios") } else { Vec::new() };
     let a10 = p.adv(10).then(|| p.int("a10.ticks"));
     let stats = b.stats.clone();
     let new = ArtNew::from(p, b.ctx);
@@ -3365,9 +2372,8 @@ fn art_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
     let sctx = b.ctx.clone();
     boxed(Contextual {
         f: move |src: &Source, out: &mut Output| {
-            let lv: Option<PerLevel<ArtNew>> = swept
-                .as_ref()
-                .map(|r| r.levels(&sctx, src, |p, b| ArtNew::from(p, b.ctx)));
+            let lv: Option<PerLevel<ArtNew>> =
+                swept.as_ref().map(|r| r.levels(&sctx, src, |p, b| ArtNew::from(p, b.ctx)));
             let nw_fn = |i: usize| lv.as_ref().map_or(&new, |l| l.at(i));
             let nw = &nw_fn;
             let mark = out.mark();
@@ -3395,9 +2401,7 @@ fn art_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                 }
             }
             // v0.9 functions declared by id: per-note values once per run.
-            let tables = new
-                .per_note()
-                .then(|| ArtTables::of(src, song.as_ref(), &new, ctx, &next, &tracks, nw));
+            let tables = new.per_note().then(|| ArtTables::of(src, song.as_ref(), &new, ctx, &next, &tracks, nw));
             // Length ranks for quantile mapping.
             let ranks: Vec<f64> = if a8.is_some() {
                 let mut order: Vec<usize> = (0..src.notes.len()).collect();
@@ -3438,11 +2442,7 @@ fn art_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                         mult *= (1.0 + am * (f64::from(n.vel) / 127.0 * 2.0 - 1.0)).max(0.05);
                     }
                     if let Some((lo, hi, ml, mh)) = a4 {
-                        let x = if hi > lo {
-                            ((f64::from(n.pitch) - lo) / (hi - lo)).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
+                        let x = if hi > lo { ((f64::from(n.pitch) - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
                         mult *= ml + (mh - ml) * x;
                     }
                     if !a9.is_empty() {
@@ -3499,16 +2499,11 @@ fn art_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     }
                 }
             }
-            for (i, n) in src.notes.iter().enumerate() {
-                out.emit(
-                    i128::from(n.start),
-                    lens[i].round() as i128,
-                    i64::from(n.pitch),
-                    i64::from(n.vel),
-                    n,
-                );
+            out.each_note(&src.notes, |i, n, out| {
+                out.emit(i128::from(n.start), lens[i].round() as i128, i64::from(n.pitch), i64::from(n.vel), n);
                 out.check()?;
-            }
+                Ok(true)
+            })?;
             if let Some(c) = new.ceiling {
                 let most_of = |i: usize| nw(i).ceiling.map_or(c.0, |x| x.0);
                 art_ceiling(out, mark, base_len, c, &most_of);
@@ -3522,20 +2517,10 @@ fn art_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
 
 // ================================================================ Chopper
 
-pub const CHOP: ToolDef = ToolDef {
-    id: "chop",
-    spec: chop_spec,
-    build: chop_build,
-};
+pub const CHOP: ToolDef = ToolDef { id: "chop", spec: chop_spec, build: chop_build };
 
 const CHOP_PATTERNS: &[&str] = &[
-    "Even (unit)",
-    "Pairs 2+2",
-    "Gallop 1+1+2",
-    "Reverse gallop 2+1+1",
-    "Dotted 3+1",
-    "Swing 2+1",
-    "Stutter 1+1+1+5",
+    "Even (unit)", "Pairs 2+2", "Gallop 1+1+2", "Reverse gallop 2+1+1", "Dotted 3+1", "Swing 2+1", "Stutter 1+1+1+5",
     "Custom (list)",
 ];
 
@@ -3553,7 +2538,33 @@ fn builtin_chop(i: usize, custom: &[i64]) -> Vec<i64> {
 }
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
+/// v1.4 n12 (parity S20): Spiderweb 1.8.3's Chop rhythms (the last: drawn).
+const SPW_CHOP_RHYTHMS: &[&str] =
+    &["Even", "Half", "Swing", "Offbeat", "Gallop", "Triplets", "Accent", "Stutter", "Drawn"];
+
 const CHOP_HELP: &[(&str, &str)] = &[
+    (
+        "n12",
+        "Cuts every note by Spiderweb's Chop rhythm, replacing the settings above: the rhythm repeats along the note from its start (not stretched); a rest is a hole, a piece past the end is cut there.",
+    ),
+    ("n12.rhythm", "A built-in rhythm, or Drawn: the pieces you type below."),
+    ("n12.len", "One step of the rhythm, in beats."),
+    ("n12.tick", "Each step is one tick at any PPQN (Step length is ignored)."),
+    ("n12.steps", "How many steps one repeat of a Drawn rhythm lasts."),
+    (
+        "n12.pieces",
+        "The Drawn rhythm's pieces: start, length and velocity in steps, a piece per group, separated by semicolons (e.g. 0 1 100; 1.5 0.5 80).",
+    ),
+    ("n12.abs", "The rhythm counts from the song's start, so a note's first piece can be cut short."),
+    (
+        "n12.runs",
+        "Notes on one key that touch or overlap follow one rhythm, as one long note (Spiderweb does this for Fill shapes).",
+    ),
+    (
+        "n12.vel",
+        "How much the pieces' velocities count: 0 every piece keeps its note's velocity, 100 the rhythm's fully.",
+    ),
+    ("n12.fixed", "The pieces' velocities are velocities (1–127) instead of a percentage of the note's."),
     (
         "pattern",
         "The rhythm each note is sliced into, as slice lengths in units: even slices, pairs, gallops, dotted, swing, stutter, or your own list.",
@@ -3566,26 +2577,14 @@ const CHOP_HELP: &[(&str, &str)] = &[
         "pvel",
         "The velocity of each slice in turn, as a percentage of the note's (Levels decides how much applies); the list repeats.",
     ),
-    (
-        "ptrans",
-        "Transposes each slice in turn by this many semitones; the list repeats.",
-    ),
+    ("ptrans", "Transposes each slice in turn by this many semitones; the list repeats."),
     (
         "holds",
         "Marks slices that are not cut off: a 1 joins that slice to the next one; the list follows the pattern's slices and repeats.",
     ),
-    (
-        "unit",
-        "The length of one unit of the pattern, as a note value.",
-    ),
-    (
-        "unit.ticks",
-        "For Custom: the length of one unit, in ticks.",
-    ),
-    (
-        "mul",
-        "Makes the slices faster (×2 faster halves every slice) or slower than the chosen unit.",
-    ),
+    ("unit", "The length of one unit of the pattern, as a note value."),
+    ("unit.ticks", "For Custom: the length of one unit, in ticks."),
+    ("mul", "Makes the slices faster (×2 faster halves every slice) or slower than the chosen unit."),
     (
         "levels",
         "How much the slice velocities apply: 0 keeps the note's velocity, 1 applies the pattern's percentages fully.",
@@ -3594,83 +2593,44 @@ const CHOP_HELP: &[(&str, &str)] = &[
         "absolute",
         "Aligns the pattern to the song's grid, so slices fall at the same places whatever the note's start; off starts the pattern at each note's start.",
     ),
-    (
-        "group",
-        "Puts each note's slices into a note group of their own, so they can be selected as one.",
-    ),
-    (
-        "a1",
-        "Morphs the slice pattern into a second pattern across the selection.",
-    ),
+    ("group", "Puts each note's slices into a note group of their own, so they can be selected as one."),
+    ("a1", "Morphs the slice pattern into a second pattern across the selection."),
     ("a1.b", "The pattern the slicing morphs toward."),
-    (
-        "a1.curve",
-        "How far the morph has gone along the selection's time span (0 = the main pattern, 1 = Pattern B).",
-    ),
-    (
-        "a2",
-        "Cuts every slice again into smaller equal parts, level after level.",
-    ),
+    ("a1.curve", "How far the morph has gone along the selection's time span (0 = the main pattern, 1 = Pattern B)."),
+    ("a2", "Cuts every slice again into smaller equal parts, level after level."),
     ("a2.depth", "How many levels of further cutting."),
-    (
-        "a2.parts",
-        "How many equal parts each slice is cut into at every level.",
-    ),
+    ("a2.parts", "How many equal parts each slice is cut into at every level."),
     (
         "a3",
         "Keeps each slice only with a chance that follows a curve across the selection (seeded); the rest become silence.",
     ),
-    (
-        "a3.curve",
-        "The chance a slice is kept, from the selection's start (left) to its end (right).",
-    ),
-    (
-        "a4",
-        "Moves the slices through the track's subchannels, slice by slice.",
-    ),
-    (
-        "a4.seq",
-        "How many subchannels each slice moves from the note's own, slice by slice in turn; the list repeats.",
-    ),
+    ("a3.curve", "The chance a slice is kept, from the selection's start (left) to its end (right)."),
+    ("a4", "Moves the slices through the track's subchannels, slice by slice."),
+    ("a4.seq", "How many subchannels each slice moves from the note's own, slice by slice in turn; the list repeats."),
     (
         "a5",
         "Shortens every slice but the note's last, so the slices are detached while the note still ends where it did.",
     ),
-    (
-        "a5.gate",
-        "Each inner slice's length as a share of its slot.",
-    ),
-    (
-        "a6",
-        "Makes high notes slice faster and low notes slower (or the reverse) around a pivot key.",
-    ),
+    ("a5.gate", "Each inner slice's length as a share of its slot."),
+    ("a6", "Makes high notes slice faster and low notes slower (or the reverse) around a pivot key."),
     ("a6.pivot", "The key at which the slice unit is unchanged."),
     (
         "a6.amount",
         "How much the slice rate doubles per octave above the pivot (and halves below); negative reverses it.",
     ),
-    (
-        "a7",
-        "Bunches the slices toward the note's start or end instead of spacing them evenly.",
-    ),
+    ("a7", "Bunches the slices toward the note's start or end instead of spacing them evenly."),
     (
         "a7.dist",
         "+ packs the slices ever closer toward the note's end (speeding up), − toward its start (slowing down); 0 = even spacing.",
     ),
     ("a8", "Shapes the slices' velocity along each note."),
-    (
-        "a8.curve",
-        "The velocity multiplier from the note's start (left) to its end (right).",
-    ),
+    ("a8.curve", "The velocity multiplier from the note's start (left) to its end (right)."),
     ("a9", "Plays each note's slice lengths in reverse order."),
     (
         "a9.mode",
         "Reversed flips every note; Ping-Pong per Note flips about half of them (seeded by the note), alternating the rhythm.",
     ),
-    (
-        "a10",
-        "Groups the slices of each note into smaller note groups of a few slices each.",
-    ),
+    ("a10", "Groups the slices of each note into smaller note groups of a few slices each."),
     ("a10.size", "How many consecutive slices share one group."),
     (
         "n01",
@@ -3683,109 +2643,43 @@ const CHOP_HELP: &[(&str, &str)] = &[
         "n01.by",
         "Rotates the rhythm further for each note (its place on the track), each semitone, or each subchannel; None rotates every note alike.",
     ),
-    (
-        "n02",
-        "Slices at a real-time rate (slices per second or milliseconds per slice), whatever the tempo.",
-    ),
-    (
-        "n02.unit",
-        "Whether the rates below are slices per second (Hz) or milliseconds per slice.",
-    ),
+    ("n02", "Slices at a real-time rate (slices per second or milliseconds per slice), whatever the tempo."),
+    ("n02.unit", "Whether the rates below are slices per second (Hz) or milliseconds per slice."),
     ("n02.from", "The rate at the start."),
     ("n02.to", "The rate at the end."),
-    (
-        "n02.curve",
-        "How the rate travels from the start rate to the end rate.",
-    ),
-    (
-        "n02.along",
-        "Whether the rate's start and end refer to each note, or to the whole selection.",
-    ),
-    (
-        "n03",
-        "Makes the slices step in pitch from the note toward an interval, like a glissando.",
-    ),
-    (
-        "n03.interval",
-        "Where the last slice lands, in semitones from the note (+ up, − down).",
-    ),
-    (
-        "n03.path",
-        "Which pitches the slices step through: every semitone, the key and scale, or octaves only.",
-    ),
+    ("n02.curve", "How the rate travels from the start rate to the end rate."),
+    ("n02.along", "Whether the rate's start and end refer to each note, or to the whole selection."),
+    ("n03", "Makes the slices step in pitch from the note toward an interval, like a glissando."),
+    ("n03.interval", "Where the last slice lands, in semitones from the note (+ up, − down)."),
+    ("n03.path", "Which pitches the slices step through: every semitone, the key and scale, or octaves only."),
     ("n03.key", "For Key and Scale: the key of the scale."),
-    (
-        "n03.scale",
-        "For Key and Scale: the scale the glissando steps through.",
-    ),
-    (
-        "n03.shape",
-        "How the pitch travels from the first slice to the last (a straight line by default).",
-    ),
-    (
-        "n04",
-        "Hands the slices of a chord around its voices, a few voices per slice, like a hocket.",
-    ),
-    (
-        "n04.voices",
-        "How many voices of the chord sound in each slice.",
-    ),
-    (
-        "n04.order",
-        "The order the voices take turns: up from the bass, down from the top, outside-in, or your list.",
-    ),
+    ("n03.scale", "For Key and Scale: the scale the glissando steps through."),
+    ("n03.shape", "How the pitch travels from the first slice to the last (a straight line by default)."),
+    ("n04", "Hands the slices of a chord around its voices, a few voices per slice, like a hocket."),
+    ("n04.voices", "How many voices of the chord sound in each slice."),
+    ("n04.order", "The order the voices take turns: up from the bass, down from the top, outside-in, or your list."),
     (
         "n04.list",
         "For List: the voices' turns by rank from the bass (0 = the bass, 1 = the next …); unlisted voices follow.",
     ),
-    (
-        "n04.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "n05",
-        "Chooses each note's number of slices so the selection plays at a target number of notes per second.",
-    ),
-    (
-        "n05.nps",
-        "The notes per second the slicing aims for, counting the other notes sounding around it.",
-    ),
-    (
-        "n05.curve",
-        "The target as a share of Target NPS across the selection (1 = the full target).",
-    ),
-    (
-        "n05.window",
-        "The time around each note, in milliseconds, over which the sounding notes are counted.",
-    ),
-    (
-        "n05.most",
-        "No note is cut into more than this many slices.",
-    ),
-    (
-        "n06",
-        "Ramps each note's slice velocities toward the velocity of the note that follows.",
-    ),
+    ("n04.tol", "Notes that start within this many ticks of each other count as one chord."),
+    ("n05", "Chooses each note's number of slices so the selection plays at a target number of notes per second."),
+    ("n05.nps", "The notes per second the slicing aims for, counting the other notes sounding around it."),
+    ("n05.curve", "The target as a share of Target NPS across the selection (1 = the full target)."),
+    ("n05.window", "The time around each note, in milliseconds, over which the sounding notes are counted."),
+    ("n05.most", "No note is cut into more than this many slices."),
+    ("n06", "Ramps each note's slice velocities toward the velocity of the note that follows."),
     (
         "n06.next",
         "Which following note: the next onset of the track (its note nearest in pitch), or the next note on the same key.",
     ),
-    (
-        "n06.shape",
-        "How the velocity travels from the note's own to the next note's along the note.",
-    ),
-    (
-        "n06.amount",
-        "How far the ramp reaches toward the next note's velocity (100 % = all the way by the note's end).",
-    ),
+    ("n06.shape", "How the velocity travels from the note's own to the next note's along the note."),
+    ("n06.amount", "How far the ramp reaches toward the next note's velocity (100 % = all the way by the note's end)."),
     (
         "n07",
         "Offsets each note's slice grid by its key, subchannel or chord rank, so the cuts spiral across the chord.",
     ),
-    (
-        "n07.phase",
-        "How far the grid moves per step, as a share of one unit.",
-    ),
+    ("n07.phase", "How far the grid moves per step, as a share of one unit."),
     (
         "n07.by",
         "What counts the steps: semitones from the reference key, the subchannel's place, or the voice's rank in its chord.",
@@ -3795,99 +2689,36 @@ const CHOP_HELP: &[(&str, &str)] = &[
         "n07.mode",
         "Wrap in the Unit keeps the offset within one unit; Accumulate lets it run through the whole pattern.",
     ),
-    (
-        "n08",
-        "Continues slicing into short rests after a note, fading out.",
-    ),
-    (
-        "n08.longest",
-        "The longest stretch, in ticks, the slices continue into a rest.",
-    ),
-    (
-        "n08.below",
-        "Only rests shorter than this, in ticks, are filled.",
-    ),
-    (
-        "n08.fade",
-        "The velocity multiplier across the filled rest (1 = full, 0 = silent).",
-    ),
-    (
-        "n08.next",
-        "The rest ends at the next onset of the track, or the next note on the same key.",
-    ),
-    (
-        "n09",
-        "Changes the slice unit by the note's place in the bar, one factor per grid position.",
-    ),
+    ("n08", "Continues slicing into short rests after a note, fading out."),
+    ("n08.longest", "The longest stretch, in ticks, the slices continue into a rest."),
+    ("n08.below", "Only rests shorter than this, in ticks, are filled."),
+    ("n08.fade", "The velocity multiplier across the filled rest (1 = full, 0 = silent)."),
+    ("n08.next", "The rest ends at the next onset of the track, or the next note on the same key."),
+    ("n09", "Changes the slice unit by the note's place in the bar, one factor per grid position."),
     ("n09.grid", "The grid the bar is divided into."),
-    (
-        "n09.factors",
-        "The factor of each grid position from the bar line; the list repeats.",
-    ),
-    (
-        "n09.factor",
-        "Divide makes the slices that many times shorter; Multiply that many times longer.",
-    ),
-    (
-        "n10",
-        "Cuts each note wherever a reference note starts inside it, instead of the pattern.",
-    ),
+    ("n09.factors", "The factor of each grid position from the bar line; the list repeats."),
+    ("n09.factor", "Divide makes the slices that many times shorter; Multiply that many times longer."),
+    ("n10", "Cuts each note wherever a reference note starts inside it, instead of the pattern."),
     (
         "n10.ref",
         "Where the reference onsets come from: the other selected notes, the track's unselected notes, a subchannel of the track, or all tracks.",
     ),
     ("n10.num", "For A Subchannel: the subchannel's number."),
-    (
-        "n10.merge",
-        "Reference onsets closer together than this, in ticks, make only one cut.",
-    ),
+    ("n10.merge", "Reference onsets closer together than this, in ticks, make only one cut."),
     ("n10.short", "No slice is made shorter than this, in ticks."),
-    (
-        "n11",
-        "Lets the pattern run on from one note to the next instead of starting again at every note.",
-    ),
-    (
-        "n11.per",
-        "Which notes share a running pattern: the whole track, each key, or each subchannel.",
-    ),
-    (
-        "n11.reset",
-        "When the pattern starts again: never, at every bar line, or after a rest longer than Reset Rest.",
-    ),
-    (
-        "n11.rest",
-        "For Rests Longer Than: the rest length, in ticks, that starts the pattern again.",
-    ),
+    ("n11", "Lets the pattern run on from one note to the next instead of starting again at every note."),
+    ("n11.per", "Which notes share a running pattern: the whole track, each key, or each subchannel."),
+    ("n11.reset", "When the pattern starts again: never, at every bar line, or after a rest longer than Reset Rest."),
+    ("n11.rest", "For Rests Longer Than: the rest length, in ticks, that starts the pattern again."),
 ];
 
 fn chop_spec() -> ToolSpec {
     let mut p = vec![
         choice("pattern", "Pattern", CHOP_PATTERNS, 0),
-        list(
-            "custom",
-            "Custom slice lengths (units)",
-            1,
-            64,
-            256,
-            &[1, 1, 2],
-        ),
+        list("custom", "Custom slice lengths (units)", 1, 64, 256, &[1, 1, 2]),
         list("pvel", "Slice velocities %", 1, 200, 256, &[100]),
-        list(
-            "ptrans",
-            "Slice transposition (semitones)",
-            -48,
-            48,
-            256,
-            &[0],
-        ),
-        list(
-            "holds",
-            "Hold (1 = not chopped, joins next)",
-            0,
-            1,
-            256,
-            &[0],
-        ),
+        list("ptrans", "Slice transposition (semitones)", -48, 48, 256, &[0]),
+        list("holds", "Hold (1 = not chopped, joins next)", 0, 1, 256, &[0]),
         choice("unit", "Unit", NOTE_VALUES, 4),
         ticks("unit.ticks", "Custom unit", 1, 1 << 40, 240),
         choice("mul", "Time multiplier", TIME_MULS, 3),
@@ -3897,32 +2728,14 @@ fn chop_spec() -> ToolSpec {
         seed("seed"),
         adv_switch(1, "Multi-pattern morph"),
         choice("a1.b", "Pattern B", CHOP_PATTERNS, 4).adv(1),
-        curve(
-            "a1.curve",
-            "A → B across the selection",
-            Curve::line(0.0, 1.0),
-        )
-        .adv(1),
+        curve("a1.curve", "A → B across the selection", Curve::line(0.0, 1.0)).adv(1),
         adv_switch(2, "Chop depth"),
         int("a2.depth", "Depth", 1, 4, 1).adv(2),
         int("a2.parts", "Parts per level", 2, 4, 2).adv(2),
         adv_switch(3, "Probability map"),
-        curve(
-            "a3.curve",
-            "Keep probability across the selection",
-            Curve::flat(0.6),
-        )
-        .adv(3),
+        curve("a3.curve", "Keep probability across the selection", Curve::flat(0.6)).adv(3),
         adv_switch(4, "Subchannel slice cycling"),
-        list(
-            "a4.seq",
-            "Subchannel steps per slice",
-            -4096,
-            4096,
-            256,
-            &[0, 1],
-        )
-        .adv(4),
+        list("a4.seq", "Subchannel steps per slice", -4096, 4096, 256, &[0, 1]).adv(4),
         adv_switch(5, "Gate-preserve mode"),
         float("a5.gate", "Inner slice gate", 5.0, 100.0, 60.0, "%").adv(5),
         adv_switch(6, "Pitch-dependent density"),
@@ -3931,13 +2744,7 @@ fn chop_spec() -> ToolSpec {
         adv_switch(7, "Time-warp spacing"),
         float("a7.dist", "Distortion", -100.0, 100.0, 60.0, "%").adv(7),
         adv_switch(8, "Velocity transfer curve"),
-        curve(
-            "a8.curve",
-            "Velocity along each note",
-            Curve::line(1.0, 0.3),
-        )
-        .overshoot()
-        .adv(8),
+        curve("a8.curve", "Velocity along each note", Curve::line(1.0, 0.3)).overshoot().adv(8),
         adv_switch(9, "Mirrored slice order"),
         choice("a9.mode", "Order", &["Reversed", "Ping-pong per note"], 0).adv(9),
         adv_switch(10, "Hierarchical chop groups"),
@@ -3963,14 +2770,7 @@ fn chop_spec() -> ToolSpec {
         flag("n04", "Voice hocket", false),
         int("n04.voices", "Voices per slice", 1, 16, 1),
         choice("n04.order", "Order", CHOP_HOCKET_ORDER, 0),
-        list(
-            "n04.list",
-            "Voice order (ranks from the bass)",
-            0,
-            127,
-            128,
-            &[0, 2, 1],
-        ),
+        list("n04.list", "Voice order (ranks from the bass)", 0, 127, 128, &[0, 2, 1]),
         ticks("n04.tol", "Chord tolerance", 0, 1 << 30, 0),
         flag("n05", "Target NPS chop", false),
         int("n05.nps", "Target NPS", 1, 10_000_000, 1000),
@@ -3982,14 +2782,7 @@ fn chop_spec() -> ToolSpec {
         curve("n06.shape", "Ramp shape", Curve::line(0.0, 1.0)).overshoot(),
         float("n06.amount", "Amount", 0.0, 100.0, 100.0, "%"),
         flag("n07", "Pitch phase spiral", false),
-        float(
-            "n07.phase",
-            "Phase per step (% of the unit)",
-            -100.0,
-            100.0,
-            25.0,
-            "%",
-        ),
+        float("n07.phase", "Phase per step (% of the unit)", -100.0, 100.0, 25.0, "%"),
         choice("n07.by", "Step by", CHOP_PHASE_BY, 0),
         pitch("n07.ref", "Reference pitch", 60),
         choice("n07.mode", "Phase", CHOP_PHASE_MODE, 0),
@@ -4000,14 +2793,7 @@ fn chop_spec() -> ToolSpec {
         choice("n08.next", "Next onset of", CHOP_FILL_NEXT, 0),
         flag("n09", "Metric unit map", false),
         choice("n09.grid", "Grid", art_grid_values(), 2),
-        list(
-            "n09.factors",
-            "Unit factor per position",
-            1,
-            64,
-            64,
-            &[1, 2, 2, 2],
-        ),
+        list("n09.factors", "Unit factor per position", 1, 64, 64, &[1, 2, 2, 2]),
         choice("n09.factor", "Factor", CHOP_FACTOR, 0),
         flag("n10", "Onset-synchronous chop", false),
         choice("n10.ref", "Reference", CHOP_REFERENCE, 0),
@@ -4018,6 +2804,17 @@ fn chop_spec() -> ToolSpec {
         choice("n11.per", "Carry per", CHOP_CARRY, 0),
         choice("n11.reset", "Reset at", CHOP_RESET, 0),
         ticks("n11.rest", "Reset rest", 0, 1 << 40, 1920),
+        // v1.4 (parity S20): Spiderweb 1.8.3's Chop page.
+        flag("n12", "Spiderweb chop rhythm", false),
+        choice("n12.rhythm", "Rhythm", SPW_CHOP_RHYTHMS, 0),
+        float("n12.len", "Step length (beats)", 0.001, 10_000.0, 0.25, ""),
+        flag("n12.tick", "Steps of one tick", false),
+        int("n12.steps", "Steps per repeat", 1, 64, 1),
+        text("n12.pieces", "Pieces", 4096, "0 1 100"),
+        flag("n12.abs", "From the song's start", false),
+        flag("n12.runs", "Touching notes as one", false),
+        float("n12.vel", "Rhythm velocities count", 0.0, 100.0, 100.0, "%"),
+        flag("n12.fixed", "Fixed velocities", false),
     ];
     p.extend(boundary::specs(PitchPolicy::Discard));
     with_help(&mut p, CHOP_HELP);
@@ -4028,15 +2825,8 @@ fn chop_spec() -> ToolSpec {
         summary: "Slices notes with a rhythmic pattern (relative to each note, or aligned to the grid).",
         params: p,
         advanced: vec![
-            "Multi-pattern morph",
-            "Chop depth",
-            "Probability map",
-            "Subchannel slice cycling",
-            "Gate-preserve mode",
-            "Pitch-dependent density",
-            "Time-warp spacing",
-            "Velocity transfer curve",
-            "Mirrored slice order",
+            "Multi-pattern morph", "Chop depth", "Probability map", "Subchannel slice cycling", "Gate-preserve mode",
+            "Pitch-dependent density", "Time-warp spacing", "Velocity transfer curve", "Mirrored slice order",
             "Hierarchical chop groups",
         ],
         functions: [
@@ -4051,6 +2841,7 @@ fn chop_spec() -> ToolSpec {
             ("n09", "Metric unit map", 190),
             ("n10", "Onset-synchronous chop", 200),
             ("n11", "Running pattern phase", 210),
+            ("n12", "Spiderweb chop rhythm", 220),
         ]
         .into_iter()
         .map(|(id, name, order)| FunctionSpec { id, name, order })
@@ -4069,30 +2860,22 @@ const CHOP_PHASE_BY: &[&str] = &["Semitone", "Subchannel", "Chord rank"];
 const CHOP_PHASE_MODE: &[&str] = &["Wrap in the unit", "Accumulate through the pattern"];
 const CHOP_FILL_NEXT: &[&str] = &["The track", "The same key"];
 const CHOP_FACTOR: &[&str] = &["Divide", "Multiply"];
-const CHOP_REFERENCE: &[&str] = &[
-    "Other selected notes",
-    "Unselected notes of the track",
-    "A subchannel",
-    "All tracks",
-];
+const CHOP_REFERENCE: &[&str] =
+    &["Other selected notes", "Unselected notes of the track", "A subchannel", "All tracks"];
 const CHOP_CARRY: &[&str] = &["Track", "Key", "Subchannel"];
 const CHOP_RESET: &[&str] = &["Never", "Every bar", "Rests longer than"];
 
-/// The v0.9 functions of the Chopper declared by id (TOOL_CATALOG `chop`
-/// n01 … n11). `None` = switched off; with every one off the kernel is the
-/// v0.8 one.
+/// The v0.9 functions of the Chopper declared by id (TOOL_CATALOG `chop` n01 … n11). `None` = switched off; with every
+/// one off the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct ChopNew {
-    /// n01: the pattern, rotate by (0 none, 1 note, 2 semitone, 3
-    /// subchannel).
+    /// n01: the pattern, rotate by (0 none, 1 note, 2 semitone, 3 subchannel).
     euclid: Option<(Euclid, usize)>,
-    /// n02: milliseconds per slice, start / end rate, curve, along the
-    /// selection.
+    /// n02: milliseconds per slice, start / end rate, curve, along the selection.
     rate: Option<(bool, f64, f64, Curve, bool)>,
     /// n03: interval, path (0 chromatic, 1 scale, 2 octaves), lattice, shape.
     gliss: Option<(i64, usize, Lattice, Curve)>,
-    /// n04: voices per slice, order (0 up, 1 down, 2 outside-in, 3 list),
-    /// list, chord tolerance.
+    /// n04: voices per slice, order (0 up, 1 down, 2 outside-in, 3 list), list, chord tolerance.
     hocket: Option<(u32, usize, Vec<i64>, u64)>,
     /// n05: target NPS, curve over the selection, window µs, most slices.
     target: Option<(f64, Curve, f64, u32)>,
@@ -4105,12 +2888,10 @@ struct ChopNew {
     fill: Option<(u64, u64, Curve, bool)>,
     /// n09: grid ticks, factor per position, multiply.
     metric: Option<(u64, Vec<f64>, bool)>,
-    /// n10: reference (0 other selected, 1 unselected of the track, 2 a
-    /// subchannel, 3 all tracks), subchannel place (1-based), merge,
-    /// shortest slice.
+    /// n10: reference (0 other selected, 1 unselected of the track, 2 a subchannel, 3 all tracks), subchannel place
+    /// (1-based), merge, shortest slice.
     onset: Option<(usize, usize, u64, u64)>,
-    /// n11: carry per (0 track, 1 key, 2 subchannel), reset (0 never, 1
-    /// every bar, 2 rests longer than), reset rest.
+    /// n11: carry per (0 track, 1 key, 2 subchannel), reset (0 never, 1 every bar, 2 rests longer than), reset rest.
     running: Option<(usize, usize, u64)>,
 }
 
@@ -4119,11 +2900,7 @@ impl ChopNew {
         ChopNew {
             euclid: p.flag("n01").then(|| {
                 (
-                    Euclid::new(
-                        p.int("n01.steps").max(1) as u32,
-                        p.int("n01.pulses").max(1) as u32,
-                        p.int("n01.rot"),
-                    ),
+                    Euclid::new(p.int("n01.steps").max(1) as u32, p.int("n01.pulses").max(1) as u32, p.int("n01.rot")),
                     p.choice("n01.by"),
                 )
             }),
@@ -4145,12 +2922,7 @@ impl ChopNew {
                 )
             }),
             hocket: p.flag("n04").then(|| {
-                (
-                    p.int("n04.voices").max(1) as u32,
-                    p.choice("n04.order"),
-                    p.list("n04.list"),
-                    p.ticks("n04.tol"),
-                )
+                (p.int("n04.voices").max(1) as u32, p.choice("n04.order"), p.list("n04.list"), p.ticks("n04.tol"))
             }),
             target: p.flag("n05").then(|| {
                 (
@@ -4160,20 +2932,11 @@ impl ChopNew {
                     p.int("n05.most").max(1) as u32,
                 )
             }),
-            bridge: p.flag("n06").then(|| {
-                (
-                    p.choice("n06.next") == 1,
-                    p.curve("n06.shape"),
-                    p.float("n06.amount") / 100.0,
-                )
-            }),
+            bridge: p
+                .flag("n06")
+                .then(|| (p.choice("n06.next") == 1, p.curve("n06.shape"), p.float("n06.amount") / 100.0)),
             spiral: p.flag("n07").then(|| {
-                (
-                    p.float("n07.phase") / 100.0,
-                    p.choice("n07.by"),
-                    p.int("n07.ref"),
-                    p.choice("n07.mode") == 1,
-                )
+                (p.float("n07.phase") / 100.0, p.choice("n07.by"), p.int("n07.ref"), p.choice("n07.mode") == 1)
             }),
             fill: p.flag("n08").then(|| {
                 (
@@ -4184,11 +2947,7 @@ impl ChopNew {
                 )
             }),
             metric: p.flag("n09").then(|| {
-                let mut f: Vec<f64> = p
-                    .list("n09.factors")
-                    .iter()
-                    .map(|&v| v.max(1) as f64)
-                    .collect();
+                let mut f: Vec<f64> = p.list("n09.factors").iter().map(|&v| v.max(1) as f64).collect();
                 if f.is_empty() {
                     f.push(1.0);
                 }
@@ -4202,13 +2961,7 @@ impl ChopNew {
                     p.ticks("n10.short").max(1),
                 )
             }),
-            running: p.flag("n11").then(|| {
-                (
-                    p.choice("n11.per"),
-                    p.choice("n11.reset"),
-                    p.ticks("n11.rest"),
-                )
-            }),
+            running: p.flag("n11").then(|| (p.choice("n11.per"), p.choice("n11.reset"), p.ticks("n11.rest"))),
         }
     }
 
@@ -4240,8 +2993,7 @@ impl ChopNew {
     }
 }
 
-/// What one note's slicing needs from the other notes (whole-source runs;
-/// the defaults in a per-note run).
+/// What one note's slicing needs from the other notes (whole-source runs; the defaults in a per-note run).
 #[derive(Clone, Copy, Debug, Default)]
 struct ChopInfo {
     /// n01 "per note": the note's place among its track's selected notes.
@@ -4263,19 +3015,14 @@ struct ChopInfo {
     k0: u64,
 }
 
-/// n04: the place of voice `rank` (0 = the bass) of a chord of `size` in
-/// the hocket order.
+/// n04: the place of voice `rank` (0 = the bass) of a chord of `size` in the hocket order.
 fn chop_voice(order: usize, list: &[i64], rank: u32, size: u32) -> u32 {
     let top = size.saturating_sub(1);
     match order {
         1 => top - rank.min(top),
         2 => {
             let from_top = top - rank.min(top);
-            if rank <= from_top {
-                2 * rank
-            } else {
-                2 * from_top + 1
-            }
+            if rank <= from_top { 2 * rank } else { 2 * from_top + 1 }
         }
         3 => match list.iter().position(|&r| r == i64::from(rank)) {
             Some(q) => q as u32,
@@ -4326,10 +3073,7 @@ impl Chop {
 
     /// The place of the note's subchannel in its track's list (0 if absent).
     fn sub_place(&self, n: &TNote) -> i64 {
-        self.subs
-            .get(usize::from(n.track))
-            .and_then(|t| t.iter().position(|s| s.0 == n.sub))
-            .unwrap_or(0) as i64
+        self.subs.get(usize::from(n.track)).and_then(|t| t.iter().position(|s| s.0 == n.sub)).unwrap_or(0) as i64
     }
 
     /// n07: how far the slice grid moves back from its origin (ticks).
@@ -4342,16 +3086,11 @@ impl Chop {
             1 => self.sub_place(n),
             _ => i64::from(info.rank),
         } as f64;
-        let m = if *accumulate {
-            period.max(1.0)
-        } else {
-            unit.max(1.0)
-        };
+        let m = if *accumulate { period.max(1.0) } else { unit.max(1.0) };
         (phi * steps * unit).rem_euclid(m)
     }
 
-    /// The unit of note `n` in ticks: the tool's → [a6 pitch density] → n09
-    /// → n05 (a whole-source unit replaces it).
+    /// The unit of note `n` in ticks: the tool's → [a6 pitch density] → n09 → n05 (a whole-source unit replaces it).
     fn unit_of(&self, n: &TNote, info: &ChopInfo) -> f64 {
         let mut unit = self.unit as f64;
         if let Some((pivot, amt)) = self.density {
@@ -4369,10 +3108,8 @@ impl Chop {
         unit.max(1.0)
     }
 
-    /// Slice boundaries (absolute ticks) of note `n`, ascending, covering
-    /// [s, e] (e = the fill's end with n08), each with its pattern slot; the
-    /// last entry's slot is the pattern step after the note (n11 carries
-    /// it).
+    /// Slice boundaries (absolute ticks) of note `n`, ascending, covering [s, e] (e = the fill's end with n08), each
+    /// with its pattern slot; the last entry's slot is the pattern step after the note (n11 carries it).
     fn bounds(&self, n: &TNote, info: &ChopInfo, cuts: &[u64]) -> Vec<(u64, usize)> {
         let (s, e) = (n.start, n.end().max(info.fill_end));
         let k0 = info.k0 as usize;
@@ -4402,10 +3139,7 @@ impl Chop {
             };
             let mut out: Vec<(u64, usize)> = Vec::new();
             for t in tt.rate_steps(s, e, rate) {
-                if out
-                    .last()
-                    .is_some_and(|l| t < l.0.saturating_add(self.min_gap))
-                {
+                if out.last().is_some_and(|l| t < l.0.saturating_add(self.min_gap)) {
                     continue;
                 }
                 out.push((t, k0 + out.len()));
@@ -4521,16 +3255,12 @@ impl Chop {
             }
             b = merged;
         }
-        let mut pieces: Vec<(u64, u64, usize)> =
-            b.windows(2).map(|w| (w[0].0, w[1].0, w[0].1)).collect();
+        let mut pieces: Vec<(u64, u64, usize)> = b.windows(2).map(|w| (w[0].0, w[1].0, w[0].1)).collect();
         if let Some(a) = self.warp {
             let (s, e) = (n.start as f64, end as f64);
             let span = (e - s).max(1.0);
             let m = |x: u64| (s + warp((x as f64 - s) / span, a) * span).round() as u64;
-            pieces = pieces
-                .into_iter()
-                .map(|(x, y, k)| (m(x), m(y), k))
-                .collect();
+            pieces = pieces.into_iter().map(|(x, y, k)| (m(x), m(y), k)).collect();
         }
         if let Some(mode) = self.mirror
             && pieces.len() > 1
@@ -4546,31 +3276,20 @@ impl Chop {
                 }
             }
         }
-        let parent = if self.group || self.child.is_some() {
-            (note_key(n) as u32) | 1
-        } else {
-            n.group
-        };
+        let parent = if self.group || self.child.is_some() { (note_key(n) as u32) | 1 } else { n.group };
         // n04: k voices of the chord sound per slice, in the hocket order.
-        let hocket = self
-            .new
-            .hocket
-            .as_ref()
-            .filter(|_| info.size >= 2)
-            .map(|h| (h.0.min(info.size), info.size, info.voice));
+        let hocket =
+            self.new.hocket.as_ref().filter(|_| info.size >= 2).map(|h| (h.0.min(info.size), info.size, info.voice));
         let count = pieces.len();
         for (i, (x, y, k)) in pieces.into_iter().enumerate() {
             if y <= x {
                 continue;
             }
-            // V09-0143: the driver dimension is the piece (0 = the note's
-            // first).
+            // V09-0143: the driver dimension is the piece (0 = the note's first).
             out.set_dim(i as u32);
             if let Some((voices, size, voice)) = hocket {
                 let first = (i as u64 * u64::from(voices)) % u64::from(size);
-                if (u64::from(voice) + u64::from(size) - first) % u64::from(size)
-                    >= u64::from(voices)
-                {
+                if (u64::from(voice) + u64::from(size) - first) % u64::from(size) >= u64::from(voices) {
                     continue;
                 }
             }
@@ -4580,17 +3299,8 @@ impl Chop {
 
     #[allow(clippy::too_many_arguments)]
     fn emit_piece(
-        &self,
-        n: &TNote,
-        info: &ChopInfo,
-        out: &mut Output,
-        x: u64,
-        y: u64,
-        k: usize,
-        i: usize,
-        count: usize,
-        parent: u32,
-        depth: u32,
+        &self, n: &TNote, info: &ChopInfo, out: &mut Output, x: u64, y: u64, k: usize, i: usize, count: usize,
+        parent: u32, depth: u32,
     ) {
         if let Some((max, parts)) = self.depth
             && depth < max
@@ -4632,28 +3342,16 @@ impl Chop {
             let u = (x - n.end()) as f64 / (info.fill_end - n.end()) as f64;
             vel *= fade.eval(u).max(0.0);
         }
-        let tr = self
-            .trans
-            .get(k % self.trans.len().max(1))
-            .copied()
-            .unwrap_or(0);
+        let tr = self.trans.get(k % self.trans.len().max(1)).copied().unwrap_or(0);
         // n03: the slices step toward the target interval.
         let mut pitch = i64::from(n.pitch);
         if let Some((interval, path, lattice, shape)) = &self.new.gliss {
-            let f = shape.eval(if count > 1 {
-                i as f64 / (count - 1) as f64
-            } else {
-                0.0
-            });
+            let f = shape.eval(if count > 1 { i as f64 / (count - 1) as f64 } else { 0.0 });
             pitch = match path {
                 1 => {
                     let steps = lattice.steps_between(pitch, pitch + interval);
                     let k = (steps as f64 * f).round() as i64;
-                    if k == 0 {
-                        pitch
-                    } else {
-                        lattice.step(pitch, k)
-                    }
+                    if k == 0 { pitch } else { lattice.step(pitch, k) }
                 }
                 2 => pitch + 12 * (*interval as f64 / 12.0 * f).round() as i64,
                 _ => pitch + (*interval as f64 * f).round() as i64,
@@ -4677,13 +3375,7 @@ impl Chop {
         {
             dur = ((dur as f64) * g / 100.0).round().max(1.0) as u64;
         }
-        out.emit(
-            i128::from(x),
-            i128::from(dur),
-            pitch + tr,
-            vel.round() as i64,
-            &tpl,
-        );
+        out.emit(i128::from(x), i128::from(dur), pitch + tr, vel.round() as i64, &tpl);
     }
 
     /// The per-note values the whole-source functions need.
@@ -4701,8 +3393,7 @@ impl Chop {
                 }
             }
         }
-        // Chords: n04 (its tolerance) and n07 by chord rank (the same
-        // tolerance, else onsets that start together).
+        // Chords: n04 (its tolerance) and n07 by chord rank (the same tolerance, else onsets that start together).
         let tol = match &new.hocket {
             Some(h) => Some(h.3),
             None => new.spiral.as_ref().filter(|s| s.1 == 2).map(|_| 0),
@@ -4722,37 +3413,24 @@ impl Chop {
             }
         }
         // n06 / n08: the next onset of the track or the next note of the key.
-        let by_track = (new.bridge.as_ref().is_some_and(|b| !b.0)
-            || new.fill.as_ref().is_some_and(|f| !f.3))
-        .then(|| {
-            let mut v: Vec<(u16, u64, u8, u8)> = src
-                .notes
-                .iter()
-                .map(|x| (x.track, x.start, x.pitch, x.vel))
-                .collect();
+        let by_track =
+            (new.bridge.as_ref().is_some_and(|b| !b.0) || new.fill.as_ref().is_some_and(|f| !f.3)).then(|| {
+                let mut v: Vec<(u16, u64, u8, u8)> =
+                    src.notes.iter().map(|x| (x.track, x.start, x.pitch, x.vel)).collect();
+                v.sort_unstable();
+                v
+            });
+        let by_key = (new.bridge.as_ref().is_some_and(|b| b.0) || new.fill.as_ref().is_some_and(|f| f.3)).then(|| {
+            let mut v: Vec<(u16, u8, u64, u8)> = src.notes.iter().map(|x| (x.track, x.pitch, x.start, x.vel)).collect();
             v.sort_unstable();
             v
         });
-        let by_key = (new.bridge.as_ref().is_some_and(|b| b.0)
-            || new.fill.as_ref().is_some_and(|f| f.3))
-        .then(|| {
-            let mut v: Vec<(u16, u8, u64, u8)> = src
-                .notes
-                .iter()
-                .map(|x| (x.track, x.pitch, x.start, x.vel))
-                .collect();
-            v.sort_unstable();
-            v
-        });
-        // (next onset tick, the velocity of its note nearest in pitch / of
-        // the key's next note)
+        // (next onset tick, the velocity of its note nearest in pitch / of the key's next note)
         let next_of = |x: &TNote, same_key: bool| -> Option<(u64, u8)> {
             if same_key {
                 let v = by_key.as_ref()?;
                 let p = v.partition_point(|a| (a.0, a.1, a.2) <= (x.track, x.pitch, x.start));
-                v.get(p)
-                    .filter(|a| (a.0, a.1) == (x.track, x.pitch))
-                    .map(|a| (a.2, a.3))
+                v.get(p).filter(|a| (a.0, a.1) == (x.track, x.pitch)).map(|a| (a.2, a.3))
             } else {
                 let v = by_track.as_ref()?;
                 let p = v.partition_point(|a| (a.0, a.1) <= (x.track, x.start));
@@ -4788,18 +3466,13 @@ impl Chop {
                 }
             }
         }
-        // n05: each note's unit from the target NPS over the polyphony
-        // around it (the time-weighted mean of sounding selected notes over
-        // the window centred on the note, or the note when longer).
+        // n05: each note's unit from the target NPS over the polyphony around it (the time-weighted mean of sounding
+        // selected notes over the window centred on the note, or the note when longer).
         if let (Some((_, curve, window, most)), Some(ctx)) = (&new.target, &self.ctx) {
             let mut tt = TempoTime::new(ctx);
-            let spans: Vec<(f64, f64)> = src
-                .notes
-                .iter()
-                .map(|x| (tt.micros_at(x.start) as f64, tt.micros_at(x.end()) as f64))
-                .collect();
-            let mut ev: Vec<(f64, i64)> =
-                spans.iter().flat_map(|&(a, b)| [(a, 1), (b, -1)]).collect();
+            let spans: Vec<(f64, f64)> =
+                src.notes.iter().map(|x| (tt.micros_at(x.start) as f64, tt.micros_at(x.end()) as f64)).collect();
+            let mut ev: Vec<(f64, i64)> = spans.iter().flat_map(|&(a, b)| [(a, 1), (b, -1)]).collect();
             ev.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             let mut times = Vec::with_capacity(ev.len());
             let mut area = Vec::with_capacity(ev.len());
@@ -4816,11 +3489,7 @@ impl Chop {
             }
             let area_at = |t: f64| {
                 let j = times.partition_point(|&x| x <= t);
-                if j == 0 {
-                    0.0
-                } else {
-                    area[j - 1] + after[j - 1] as f64 * (t - times[j - 1])
-                }
+                if j == 0 { 0.0 } else { area[j - 1] + after[j - 1] as f64 * (t - times[j - 1]) }
             };
             let mean_len = match &new.euclid {
                 Some((eu, _)) => eu.steps() as f64 / eu.pulses().max(1) as f64,
@@ -4833,9 +3502,7 @@ impl Chop {
                 let poly = ((area_at(hi) - area_at(lo)) / (hi - lo).max(1.0)).max(1e-9);
                 let nps = self.nw(lv, i).target.as_ref().map_or(0.0, |t| t.0);
                 let target = nps * curve.eval(pos(x, &self.stats)).max(0.0);
-                let slices = (target * (b - a) / 1e6 / poly)
-                    .round()
-                    .clamp(1.0, f64::from(*most));
+                let slices = (target * (b - a) / 1e6 / poly).round().clamp(1.0, f64::from(*most));
                 info[i].unit = (x.dur as f64 / (slices * mean_len.max(1e-9))).max(1.0);
             }
         }
@@ -4854,13 +3521,7 @@ impl Chop {
             };
             for (slot, idx) in tracks.iter().enumerate() {
                 let local = match mode {
-                    1 => starts(
-                        &mut src
-                            .context
-                            .iter()
-                            .filter(|x| usize::from(x.track) == slot)
-                            .map(|x| x.start),
-                    ),
+                    1 => starts(&mut src.context.iter().filter(|x| usize::from(x.track) == slot).map(|x| x.start)),
                     2 => match src.tracks.get(slot).and_then(|t| t.subs.get(num - 1)) {
                         Some(&(sub, _)) => starts(
                             &mut idx
@@ -4874,11 +3535,7 @@ impl Chop {
                     },
                     _ => Vec::new(),
                 };
-                let refs = if matches!(mode, 0 | 3) {
-                    &global
-                } else {
-                    &local
-                };
+                let refs = if matches!(mode, 0 | 3) { &global } else { &local };
                 for &i in idx {
                     let merge = self.nw(lv, i).onset.map_or(0, |o| o.2);
                     let merge = &merge;
@@ -4909,8 +3566,7 @@ impl Chop {
             // key → (k at the chain's last start, k after it, last start,
             // latest end, bar)
             type Chain = (u64, u64, u64, u64, u64);
-            let mut state: std::collections::HashMap<(u16, u32), Chain> =
-                std::collections::HashMap::new();
+            let mut state: FastMap<(u16, u32), Chain> = FastMap::default();
             for (i, x) in src.notes.iter().enumerate() {
                 let key = (
                     x.track,
@@ -4937,10 +3593,7 @@ impl Chop {
                     None => (0, false),
                 };
                 info[i].k0 = k0;
-                let after = self
-                    .bounds(x, &info[i], &cuts)
-                    .last()
-                    .map_or(k0, |l| l.1 as u64);
+                let after = self.bounds(x, &info[i], &cuts).last().map_or(k0, |l| l.1 as u64);
                 let st = state.entry(key).or_insert((0, 0, 0, 0, 0));
                 *st = if chord {
                     (k0, st.1.max(after), x.start, st.3.max(x.end()), bar)
@@ -4953,15 +3606,10 @@ impl Chop {
     }
 }
 
-/// Reads what the Chopper's n10 needs besides the selection: the track's
-/// unselected notes (a subchannel or the track's notes) or every track's
-/// notes around the selection (all tracks).
+/// Reads what the Chopper's n10 needs besides the selection: the track's unselected notes (a subchannel or the track's
+/// notes) or every track's notes around the selection (all tracks).
 pub fn chop_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&super::super::Ctx>,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize, ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     if !p.flag("n10") || src.stats.is_empty() {
         return Ok(());
@@ -5002,27 +3650,18 @@ fn chop_of(p: &Params, b: &BuildCtx) -> (Chop, u64) {
         m.0 = note_value(grid, 1, b.ctx).max(1);
     }
     let tt = TempoTime::new(b.ctx);
-    let max_hz = new.rate.as_ref().map(|(ms, from, to, _, _)| {
-        if *ms {
-            1000.0 / from.min(*to).max(0.1)
-        } else {
-            from.max(*to)
-        }
-    });
+    let max_hz =
+        new.rate.as_ref().map(|(ms, from, to, _, _)| if *ms { 1000.0 / from.min(*to).max(0.1) } else { from.max(*to) });
     let min_gap = max_hz.map_or(1, |hz| tt.min_ticks_per_step(hz));
     let sel_us = if new.rate.is_some() && !b.stats.is_empty() {
         let mut tt = TempoTime::new(b.ctx);
-        (
-            tt.micros_at(b.stats.min_start) as f64,
-            tt.micros_at(b.stats.max_end) as f64,
-        )
+        (tt.micros_at(b.stats.min_start) as f64, tt.micros_at(b.stats.max_end) as f64)
     } else {
         (0.0, 0.0)
     };
     let c = Chop {
         a: builtin_chop(p.choice("pattern"), &custom),
-        b: p.adv(1)
-            .then(|| (builtin_chop(p.choice("a1.b"), &custom), p.curve("a1.curve"))),
+        b: p.adv(1).then(|| (builtin_chop(p.choice("a1.b"), &custom), p.curve("a1.curve"))),
         vels: p.list("pvel"),
         trans: p.list("ptrans"),
         holds: p.list("holds"),
@@ -5031,19 +3670,11 @@ fn chop_of(p: &Params, b: &BuildCtx) -> (Chop, u64) {
         absolute: p.flag("absolute"),
         group: p.flag("group"),
         seed: p.seed("seed"),
-        depth: p
-            .adv(2)
-            .then(|| (p.int("a2.depth") as u32, p.int("a2.parts") as u64)),
+        depth: p.adv(2).then(|| (p.int("a2.depth") as u32, p.int("a2.parts") as u64)),
         keep: p.adv(3).then(|| p.curve("a3.curve")),
-        sub_seq: if p.adv(4) {
-            p.list("a4.seq")
-        } else {
-            Vec::new()
-        },
+        sub_seq: if p.adv(4) { p.list("a4.seq") } else { Vec::new() },
         gate_preserve: p.adv(5).then(|| p.float("a5.gate")),
-        density: p
-            .adv(6)
-            .then(|| (p.int("a6.pivot") as f64, p.float("a6.amount"))),
+        density: p.adv(6).then(|| (p.int("a6.pivot") as f64, p.float("a6.amount"))),
         warp: p.adv(7).then(|| -3.93 * p.float("a7.dist") / 100.0),
         vcurve: p.adv(8).then(|| p.curve("a8.curve")),
         mirror: p.adv(9).then(|| p.choice("a9.mode")),
@@ -5062,16 +3693,12 @@ fn chop_of(p: &Params, b: &BuildCtx) -> (Chop, u64) {
     };
     let min_len = c.a.iter().copied().min().unwrap_or(1).max(1) as u64;
     let mut total = if !c.new.any() {
-        b.stats
-            .steps_bound(finest.saturating_mul(min_len))
-            .saturating_add(b.stats.count as u64)
+        b.stats.steps_bound(finest.saturating_mul(min_len)).saturating_add(b.stats.count as u64)
     } else {
         let count = b.stats.count as u64;
         // n09 divides the unit by at most its largest factor.
         let finest = match &c.new.metric {
-            Some((_, f, false)) => {
-                (finest as f64 / f.iter().copied().fold(1.0, f64::max)).max(1.0) as u64
-            }
+            Some((_, f, false)) => (finest as f64 / f.iter().copied().fold(1.0, f64::max)).max(1.0) as u64,
             _ => finest,
         };
         // The finest slice of the mechanism that places the boundaries.
@@ -5094,12 +3721,7 @@ fn chop_of(p: &Params, b: &BuildCtx) -> (Chop, u64) {
                     (c.a.len() as u64, max_len.div_ceil(min_len))
                 }
             };
-            count.saturating_mul(
-                u64::from(*most)
-                    .saturating_mul(ratio)
-                    .saturating_add(cycle)
-                    .saturating_add(2),
-            )
+            count.saturating_mul(u64::from(*most).saturating_mul(ratio).saturating_add(cycle).saturating_add(2))
         } else {
             b.stats.steps_bound(step)
         };
@@ -5126,11 +3748,128 @@ fn chop_of(p: &Params, b: &BuildCtx) -> (Chop, u64) {
     (c, total)
 }
 
+/// v1.4 n12 (parity S20): the settings as Spiderweb's Chop page.
+fn spiderweb_chop_value(p: &Params) -> Option<crate::json::Value> {
+    use crate::json::Value;
+    use crate::spiderweb::after::{CHOP_RHYTHMS, clean_chop};
+    let num = Value::Num;
+    let mut v = Value::obj();
+    let r = p.choice("n12.rhythm");
+    let (steps, pieces): (f64, Vec<[f64; 3]>) = match CHOP_RHYTHMS.get(r) {
+        Some((_, steps, pieces)) => (*steps, pieces.to_vec()),
+        None => (
+            p.int("n12.steps") as f64,
+            p.text("n12.pieces")
+                .split(';')
+                .filter_map(|g| {
+                    let x: Vec<f64> = g
+                        .split(|c: char| c.is_whitespace() || c == ',')
+                        .filter(|t| !t.is_empty())
+                        .filter_map(|t| t.parse().ok())
+                        .collect();
+                    (x.len() == 3).then(|| [x[0], x[1], x[2]])
+                })
+                .collect(),
+        ),
+    };
+    v.set("steps", num(steps));
+    v.set("pieces", Value::Arr(pieces.iter().map(|q| Value::Arr(q.iter().map(|x| num(*x)).collect())).collect()));
+    v.set("len", num(p.float("n12.len")));
+    if p.flag("n12.tick") {
+        v.set("snap", Value::Str("off".into()));
+    }
+    v.set("vel", num(p.float("n12.vel")));
+    v.set("fixed", Value::Bool(p.flag("n12.fixed")));
+    v.set("abs", Value::Bool(p.flag("n12.abs")));
+    v.set("runs", Value::Bool(p.flag("n12.runs")));
+    clean_chop(Some(&v))
+}
+
+/// v1.4 n12 (parity S20): Spiderweb 1.8.3's Chop (`spiderweb::after:: apply_chop`), each track's notes as one shape.
+/// Its preflight counts the pieces each note can make (the rhythm's repeats along it).
+struct SpiderwebChop {
+    chop: Option<crate::json::Value>,
+    ppq: u32,
+}
+
+impl SpiderwebChop {
+    /// (one repeat's ticks, the span its pieces cover, pieces) — `None`: no chop (the notes stay).
+    fn shape(&self) -> Option<(f64, f64, u64)> {
+        use crate::spiderweb::after::clean_pieces;
+        use crate::spiderweb::fnum;
+        let c = self.chop.as_ref()?;
+        let f = |k: &str| c.get(k).and_then(fnum).unwrap_or(0.0);
+        let pieces = clean_pieces(c.get("pieces"), f("steps").max(1.0), false);
+        let step = if c.get("snap").and_then(crate::json::Value::as_str) == Some("off") {
+            1.0
+        } else {
+            (f("len") * f64::from(self.ppq)).max(1.0)
+        };
+        let cycle = f("steps").max(1.0) * step;
+        Some((cycle, cycle, pieces.len().max(1) as u64))
+    }
+
+    /// At most this many pieces for notes of `dur` ticks in all, `count`
+    /// notes (each note: its repeats plus two partial ones).
+    fn bound(&self, sum_dur: u128, count: u64) -> u64 {
+        match self.shape() {
+            None => count,
+            Some((cycle, span, k)) => {
+                let reps = (sum_dur as f64 / cycle).ceil() + count as f64 * (span / cycle + 2.0);
+                ((reps * k as f64) as u64).max(count)
+            }
+        }
+    }
+}
+
+impl Kernel for SpiderwebChop {
+    fn growth(&self) -> Growth {
+        // (as the Chopper declares; the preflight counts the pieces below)
+        Growth::Generate(u64::MAX / 4)
+    }
+
+    fn estimate(&self, stats: &super::super::SourceStats) -> super::super::Estimate {
+        super::super::Estimate::for_notes(stats.count as u64, self.bound(stats.sum_dur, stats.count as u64))
+    }
+
+    fn run(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
+        use crate::spiderweb::after::{Row, apply_chop};
+        let mut tracks: std::collections::BTreeMap<u16, Vec<Row>> = Default::default();
+        for (i, n) in src.notes.iter().enumerate() {
+            let s = n.start.min(i64::MAX as u64 / 4) as i64;
+            tracks.entry(n.track).or_default().push([
+                s,
+                s.saturating_add(n.dur.min(i64::MAX as u64 / 4) as i64),
+                i64::from(n.pitch),
+                i64::from(n.vel),
+                i as i64,
+            ]);
+        }
+        for (_, rows) in tracks {
+            let rows = match &self.chop {
+                Some(c) => apply_chop(rows, c, self.ppq),
+                None => rows,
+            };
+            for r in rows {
+                out.emit(i128::from(r[0]), i128::from(r[1] - r[0]), r[2], r[3], &src.notes[r[4] as usize]);
+            }
+            out.check()?;
+        }
+        Ok(())
+    }
+}
+
+fn chop_spiderweb_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
+    Ok(Box::new(SpiderwebChop { chop: spiderweb_chop_value(p), ppq: b.ctx.ppq.clamp(1, u64::from(u32::MAX)) as u32 }))
+}
+
 fn chop_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
+    if p.flag("n12") {
+        return chop_spiderweb_build(p, b);
+    }
     let (c, mut total) = chop_of(p, b);
-    // With Control Sweeps (E0422) each note takes its level's settings
-    // (the passes see the whole selection); the bound is the largest over
-    // the swept ranges' corners.
+    // With Control Sweeps (E0422) each note takes its level's settings (the passes see the whole selection); the bound
+    // is the largest over the swept ranges' corners.
     let swept = Rebuild::of(p, b);
     if let Some(rb) = &swept {
         for (_, t) in rb.corners(b.ctx, chop_of) {
@@ -5142,15 +3881,14 @@ fn chop_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
         let sctx = b.ctx.clone();
         boxed(Contextual {
             f: move |src: &Source, out: &mut Output| {
-                let lv: Option<PerLevel<Chop>> = swept
-                    .as_ref()
-                    .map(|r| r.levels(&sctx, src, |p, b| chop_of(p, b).0));
+                let lv: Option<PerLevel<Chop>> = swept.as_ref().map(|r| r.levels(&sctx, src, |p, b| chop_of(p, b).0));
                 let (info, cuts) = c.infos(src, lv.as_ref());
-                for (i, n) in src.notes.iter().enumerate() {
+                out.each_note(&src.notes, |i, n, out| {
                     let me = lv.as_ref().map_or(&*c, |l| l.at(i));
                     me.map(n, &info[i], &cuts, out);
                     out.check()?;
-                }
+                    Ok(true)
+                })?;
                 Ok(())
             },
             growth: Growth::Generate(total),
@@ -5168,42 +3906,18 @@ fn chop_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
 
 // ================================================================ Quantizer
 
-pub const QUANTIZE: ToolDef = ToolDef {
-    id: "quantize",
-    spec: qnt_spec,
-    build: qnt_build,
-};
+pub const QUANTIZE: ToolDef = ToolDef { id: "quantize", spec: qnt_spec, build: qnt_build };
 
-const QNT_MODES: &[&str] = &[
-    "Quantize duration",
-    "Quantize end time",
-    "Leave duration",
-    "Leave end time",
-];
-const QNT_FRAMES: &[&str] = &[
-    "24 fps",
-    "25 fps",
-    "30 fps",
-    "50 fps",
-    "60 fps",
-    "120 fps",
-    "Milliseconds",
-];
+const QNT_MODES: &[&str] = &["Quantize duration", "Quantize end time", "Leave duration", "Leave end time"];
+const QNT_FRAMES: &[&str] = &["24 fps", "25 fps", "30 fps", "50 fps", "60 fps", "120 fps", "Milliseconds"];
 /// Frame rates of n02's fps choices (the last choice is milliseconds).
 const QNT_FPS: [f64; 6] = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0];
-const QNT_FREE: &[&str] = &[
-    "Nearest free step",
-    "Next free step",
-    "Previous free step",
-    "Leave unquantized",
-];
+const QNT_FREE: &[&str] = &["Nearest free step", "Next free step", "Previous free step", "Leave unquantized"];
 const QNT_CLUSTER: &[&str] = &["Earliest", "Loudest", "Centroid", "Latest"];
 const QNT_BETWEEN: &[&str] = &["Octave steps", "Linear"];
 const QNT_GROOVE_VEL: &[&str] = &["Keep", "Take from the groove"];
 const QNT_ANCHOR: &[&str] = &["Song start", "Every bar", "Every beat", "Every marker"];
 const QNT_REANCHOR: &[&str] = &["First note", "Every phrase"];
-/// Most points n05's elastic grid may have across the selection.
-pub const QNT_MAX_ELASTIC: usize = 4_194_304;
 
 /// Ticks of `units` 1/48-beat units.
 fn units48(units: i64, ppq: u64) -> i128 {
@@ -5212,35 +3926,17 @@ fn units48(units: i64, ppq: u64) -> i128 {
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const QUANTIZE_HELP: &[(&str, &str)] = &[
-    (
-        "grid",
-        "The grid note starts are pulled toward, as a note value.",
-    ),
+    ("grid", "The grid note starts are pulled toward, as a note value."),
     ("grid.ticks", "For Custom: the grid step, in ticks."),
-    (
-        "groove",
-        "Pulls the notes toward the onsets of a groove pattern below instead of an even grid.",
-    ),
+    ("groove", "Pulls the notes toward the onsets of a groove pattern below instead of an even grid."),
     (
         "groove.pos",
         "The groove's onsets within one groove length, in 1/48 of a beat (0 = the beat, 24 = half a beat later).",
     ),
-    (
-        "groove.beats",
-        "How many beats one cycle of the groove lasts.",
-    ),
-    (
-        "groove.vel",
-        "The velocity of each groove onset in turn; Levels decides how much the notes take them.",
-    ),
-    (
-        "start",
-        "How far each start moves toward its grid point (0 % = unchanged, 100 % = exactly on it).",
-    ),
-    (
-        "sens",
-        "Only notes within this share of half a grid step from a grid point are moved (100 % = every note).",
-    ),
+    ("groove.beats", "How many beats one cycle of the groove lasts."),
+    ("groove.vel", "The velocity of each groove onset in turn; Levels decides how much the notes take them."),
+    ("start", "How far each start moves toward its grid point (0 % = unchanged, 100 % = exactly on it)."),
+    ("sens", "Only notes within this share of half a grid step from a grid point are moved (100 % = every note)."),
     (
         "dur",
         "For the quantizing modes: how far each length or end moves toward the grid (0 % = unchanged, 100 % = fully).",
@@ -5249,125 +3945,41 @@ const QUANTIZE_HELP: &[(&str, &str)] = &[
         "mode",
         "Quantize Duration snaps lengths to the grid; Quantize End Time snaps the ends; Leave Duration keeps each length; Leave End Time keeps each end where it was.",
     ),
-    (
-        "levels",
-        "Blends each note's velocity from its own (0) to its groove onset's velocity (1).",
-    ),
-    (
-        "a1",
-        "Quantizes dense passages harder (or softer) than sparse ones.",
-    ),
-    (
-        "a1.window",
-        "The time, in ticks, around each note over which density is measured.",
-    ),
-    (
-        "a1.amount",
-        "+ quantizes denser passages more strongly and sparse ones less; − the reverse.",
-    ),
-    (
-        "a2",
-        "Uses one strength for notes ahead of the grid and another for notes behind it.",
-    ),
-    (
-        "a2.early",
-        "The strength for notes that start before their grid point.",
-    ),
-    (
-        "a2.late",
-        "The strength for notes that start after their grid point.",
-    ),
-    (
-        "a3",
-        "Sets the start strength and the length strength by curves across the selection.",
-    ),
-    (
-        "a3.start",
-        "The start strength from the selection's start (left) to its end (right).",
-    ),
-    (
-        "a3.gate",
-        "The length strength from the selection's start (left) to its end (right).",
-    ),
-    (
-        "a4",
-        "Pulls each note toward the nearest point of several grids at once, for polyrhythms.",
-    ),
-    (
-        "a4.grids",
-        "The grid steps, in 1/48 of a beat (12 = sixteenths, 16 = sixteenth triplets).",
-    ),
-    (
-        "a5",
-        "Moves notes of each pitch class (C … B) by its own small offset after quantizing.",
-    ),
-    (
-        "a5.offsets",
-        "The offset for C, C♯ … B in order, in 1/48 of a beat (+ later, − earlier).",
-    ),
+    ("levels", "Blends each note's velocity from its own (0) to its groove onset's velocity (1)."),
+    ("a1", "Quantizes dense passages harder (or softer) than sparse ones."),
+    ("a1.window", "The time, in ticks, around each note over which density is measured."),
+    ("a1.amount", "+ quantizes denser passages more strongly and sparse ones less; − the reverse."),
+    ("a2", "Uses one strength for notes ahead of the grid and another for notes behind it."),
+    ("a2.early", "The strength for notes that start before their grid point."),
+    ("a2.late", "The strength for notes that start after their grid point."),
+    ("a3", "Sets the start strength and the length strength by curves across the selection."),
+    ("a3.start", "The start strength from the selection's start (left) to its end (right)."),
+    ("a3.gate", "The length strength from the selection's start (left) to its end (right)."),
+    ("a4", "Pulls each note toward the nearest point of several grids at once, for polyrhythms."),
+    ("a4.grids", "The grid steps, in 1/48 of a beat (12 = sixteenths, 16 = sixteenth triplets)."),
+    ("a5", "Moves notes of each pitch class (C … B) by its own small offset after quantizing."),
+    ("a5.offsets", "The offset for C, C♯ … B in order, in 1/48 of a beat (+ later, − earlier)."),
     ("a6", "Blends the groove with a second groove (B)."),
     ("a6.pos", "The second groove's onsets, in 1/48 of a beat."),
-    (
-        "a6.mix",
-        "How far the targets move from groove A (0) to groove B (1).",
-    ),
-    (
-        "a7",
-        "Moves every note of a chord by the same amount as its first note, so chords stay intact.",
-    ),
-    (
-        "a7.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "a8",
-        "Shifts the grid for each subchannel, so layers sit at different offsets.",
-    ),
-    (
-        "a8.phase",
-        "The grid offset for each subchannel in turn, in 1/48 of a beat (the list repeats).",
-    ),
-    (
-        "a9",
-        "Keeps part of each note's own timing feel after quantizing (its deviation minus the average deviation).",
-    ),
-    (
-        "a9.keep",
-        "How much of each note's deviation from the grid is kept (0 % = fully quantized).",
-    ),
-    (
-        "a10",
-        "Makes the start strength travel from one value to another across the selection.",
-    ),
+    ("a6.mix", "How far the targets move from groove A (0) to groove B (1)."),
+    ("a7", "Moves every note of a chord by the same amount as its first note, so chords stay intact."),
+    ("a7.tol", "Notes that start within this many ticks of each other count as one chord."),
+    ("a8", "Shifts the grid for each subchannel, so layers sit at different offsets."),
+    ("a8.phase", "The grid offset for each subchannel in turn, in 1/48 of a beat (the list repeats)."),
+    ("a9", "Keeps part of each note's own timing feel after quantizing (its deviation minus the average deviation)."),
+    ("a9.keep", "How much of each note's deviation from the grid is kept (0 % = fully quantized)."),
+    ("a10", "Makes the start strength travel from one value to another across the selection."),
     ("a10.from", "The strength at the selection's start."),
     ("a10.to", "The strength at the selection's end."),
     ("n01", "Swings the grid: every other step is moved later."),
-    (
-        "n01.swing",
-        "Where the off-beat falls within a pair of steps (50 % = straight, 66 % = triplet swing).",
-    ),
+    ("n01.swing", "Where the off-beat falls within a pair of steps (50 % = straight, 66 % = triplet swing)."),
     ("n01.unit", "The note value whose pairs are swung."),
-    (
-        "n01.curve",
-        "How much of the swing applies across the selection (1 = all of it).",
-    ),
-    (
-        "n02",
-        "Snaps to a grid of video frames or milliseconds, in real time.",
-    ),
-    (
-        "n02.grid",
-        "The frame rate, or Milliseconds for a custom step.",
-    ),
+    ("n01.curve", "How much of the swing applies across the selection (1 = all of it)."),
+    ("n02", "Snaps to a grid of video frames or milliseconds, in real time."),
+    ("n02.grid", "The frame rate, or Milliseconds for a custom step."),
     ("n02.ms", "For Milliseconds: the grid step."),
-    (
-        "n02.phase",
-        "Moves the real-time grid later by this many milliseconds.",
-    ),
-    (
-        "n03",
-        "Makes sure no two notes of the same key land on the same grid step; later ones look for a free step.",
-    ),
+    ("n02.phase", "Moves the real-time grid later by this many milliseconds."),
+    ("n03", "Makes sure no two notes of the same key land on the same grid step; later ones look for a free step."),
     (
         "n03.free",
         "Where a colliding note goes: the nearest free step, the next free step, the previous one, or it stays unquantized.",
@@ -5377,136 +3989,49 @@ const QUANTIZE_HELP: &[(&str, &str)] = &[
         "n03.key",
         "What counts as the same note: the key, the key on the same channel, or the key on the same subchannel.",
     ),
-    (
-        "n04",
-        "Snaps notes that start close together onto one shared start.",
-    ),
-    (
-        "n04.window",
-        "Notes starting within this many ticks of a cluster's first note join the cluster.",
-    ),
-    (
-        "n04.target",
-        "Where the cluster lands: on its earliest note, its loudest, its average time, or its latest.",
-    ),
-    (
-        "n04.largest",
-        "A cluster holds at most this many notes; more start a new cluster.",
-    ),
-    (
-        "n05",
-        "Uses a grid whose spacing changes across the selection (accelerating or slowing).",
-    ),
-    (
-        "n05.from",
-        "The grid spacing, in ticks, at the selection's start.",
-    ),
-    (
-        "n05.to",
-        "The grid spacing, in ticks, at the selection's end.",
-    ),
-    (
-        "n05.curve",
-        "How the spacing changes from the start to the end.",
-    ),
-    (
-        "n06",
-        "Gives low and high notes different grids: one at a low key, another at a high key.",
-    ),
-    (
-        "n06.lo",
-        "The low key where Grid at the Low Pivot applies (and below).",
-    ),
-    (
-        "n06.hi",
-        "The high key where Grid at the High Pivot applies (and above).",
-    ),
+    ("n04", "Snaps notes that start close together onto one shared start."),
+    ("n04.window", "Notes starting within this many ticks of a cluster's first note join the cluster."),
+    ("n04.target", "Where the cluster lands: on its earliest note, its loudest, its average time, or its latest."),
+    ("n04.largest", "A cluster holds at most this many notes; more start a new cluster."),
+    ("n05", "Uses a grid whose spacing changes across the selection (accelerating or slowing)."),
+    ("n05.from", "The grid spacing, in ticks, at the selection's start."),
+    ("n05.to", "The grid spacing, in ticks, at the selection's end."),
+    ("n05.curve", "How the spacing changes from the start to the end."),
+    ("n06", "Gives low and high notes different grids: one at a low key, another at a high key."),
+    ("n06.lo", "The low key where Grid at the Low Pivot applies (and below)."),
+    ("n06.hi", "The high key where Grid at the High Pivot applies (and above)."),
     ("n06.low", "The grid step, in ticks, at the low pivot."),
     ("n06.high", "The grid step, in ticks, at the high pivot."),
     (
         "n06.between",
         "Octave Steps changes the grid by the same ratio every octave; Linear changes it evenly by semitone.",
     ),
-    (
-        "n07",
-        "Learns a groove from the selection itself and pulls every note toward it.",
-    ),
+    ("n07", "Learns a groove from the selection itself and pulls every note toward it."),
     ("n07.beats", "How many beats the learned groove spans."),
     ("n07.slots", "How many slots each beat is divided into."),
-    (
-        "n07.vel",
-        "Keep each note's velocity, or take its slot's average velocity.",
-    ),
-    (
-        "n07.strength",
-        "How far each note moves toward its slot's average timing (and velocity).",
-    ),
-    (
-        "n08",
-        "Measures the grid from bar lines, beats or markers, with its own grid in odd meters.",
-    ),
-    (
-        "n08.anchor",
-        "Where the grid restarts: the song's start, every bar, every beat, or every marker.",
-    ),
-    (
-        "n08.grid",
-        "The grid used in bars of the odd meters listed below.",
-    ),
-    (
-        "n08.odd",
-        "The time-signature numerators that count as odd meters (5, 7 …).",
-    ),
-    (
-        "n09",
-        "Pulls notes toward the nearest onset of a reference instead of the grid.",
-    ),
+    ("n07.vel", "Keep each note's velocity, or take its slot's average velocity."),
+    ("n07.strength", "How far each note moves toward its slot's average timing (and velocity)."),
+    ("n08", "Measures the grid from bar lines, beats or markers, with its own grid in odd meters."),
+    ("n08.anchor", "Where the grid restarts: the song's start, every bar, every beat, or every marker."),
+    ("n08.grid", "The grid used in bars of the odd meters listed below."),
+    ("n08.odd", "The time-signature numerators that count as odd meters (5, 7 …)."),
+    ("n09", "Pulls notes toward the nearest onset of a reference instead of the grid."),
     (
         "n09.ref",
         "Where the reference notes come from: the track's unselected notes, a subchannel of the track, or another track.",
     ),
-    (
-        "n09.num",
-        "The reference's number: a subchannel number for A Subchannel, a track number for A Track.",
-    ),
-    (
-        "n09.dist",
-        "Only notes at most this many ticks from a reference onset are pulled.",
-    ),
-    (
-        "n09.strength",
-        "How far a pulled note moves toward its reference onset.",
-    ),
-    (
-        "n10",
-        "Cleans up the gaps between onsets so each is a whole multiple of a unit.",
-    ),
-    (
-        "n10.unit",
-        "The unit the gaps between onsets are measured in, in ticks.",
-    ),
+    ("n09.num", "The reference's number: a subchannel number for A Subchannel, a track number for A Track."),
+    ("n09.dist", "Only notes at most this many ticks from a reference onset are pulled."),
+    ("n09.strength", "How far a pulled note moves toward its reference onset."),
+    ("n10", "Cleans up the gaps between onsets so each is a whole multiple of a unit."),
+    ("n10.unit", "The unit the gaps between onsets are measured in, in ticks."),
     ("n10.mult", "The multiples of the unit a gap may be."),
-    (
-        "n10.anchor",
-        "Where the cleaned rhythm is anchored: the selection's first note, or the start of every phrase.",
-    ),
+    ("n10.anchor", "Where the cleaned rhythm is anchored: the selection's first note, or the start of every phrase."),
     ("n11", "Snaps velocities to a small set of levels."),
-    (
-        "n11.levels",
-        "How many evenly spaced velocity levels there are (used when the list below is empty).",
-    ),
-    (
-        "n11.allowed",
-        "Your own velocity levels (empty = the evenly spaced levels).",
-    ),
-    (
-        "n11.round",
-        "Snap to the nearest level, the next lower, or the next higher.",
-    ),
-    (
-        "n11.strength",
-        "How far each velocity moves toward its level (100 % = onto it).",
-    ),
+    ("n11.levels", "How many evenly spaced velocity levels there are (used when the list below is empty)."),
+    ("n11.allowed", "Your own velocity levels (empty = the evenly spaced levels)."),
+    ("n11.round", "Snap to the nearest level, the next lower, or the next higher."),
+    ("n11.strength", "How far each velocity moves toward its level (100 % = onto it)."),
 ];
 
 #[allow(clippy::too_many_lines)]
@@ -5515,104 +4040,34 @@ fn qnt_spec() -> ToolSpec {
         choice("grid", "Grid", NOTE_VALUES, 4),
         ticks("grid.ticks", "Custom grid", 1, 1 << 40, 240),
         flag("groove", "Use groove template", false),
-        list(
-            "groove.pos",
-            "Groove onsets (1/48 beat)",
-            0,
-            48 * 64,
-            512,
-            &[0, 14, 24, 38],
-        ),
+        list("groove.pos", "Groove onsets (1/48 beat)", 0, 48 * 64, 512, &[0, 14, 24, 38]),
         int("groove.beats", "Groove length (beats)", 1, 64, 1),
-        list(
-            "groove.vel",
-            "Groove velocities",
-            1,
-            127,
-            512,
-            &[110, 70, 100, 70],
-        ),
-        float(
-            "start",
-            "Start time (original → quantized)",
-            0.0,
-            100.0,
-            100.0,
-            "%",
-        ),
+        list("groove.vel", "Groove velocities", 1, 127, 512, &[110, 70, 100, 70]),
+        float("start", "Start time (original → quantized)", 0.0, 100.0, 100.0, "%"),
         float("sens", "Sensitivity", 1.0, 100.0, 100.0, "%"),
-        float(
-            "dur",
-            "Duration (original → quantized)",
-            0.0,
-            100.0,
-            100.0,
-            "%",
-        ),
+        float("dur", "Duration (original → quantized)", 0.0, 100.0, 100.0, "%"),
         choice("mode", "Mode", QNT_MODES, 2),
         float("levels", "Levels (original → groove)", 0.0, 1.0, 0.0, ""),
         adv_switch(1, "Adaptive strength by density"),
         ticks("a1.window", "Density window", 1, 1 << 40, 960).adv(1),
-        float(
-            "a1.amount",
-            "Denser → stronger (+) / weaker (−)",
-            -1.0,
-            1.0,
-            0.5,
-            "",
-        )
-        .adv(1),
+        float("a1.amount", "Denser → stronger (+) / weaker (−)", -1.0, 1.0, 0.5, "").adv(1),
         adv_switch(2, "Separate early / late strengths"),
         float("a2.early", "Early notes", 0.0, 100.0, 100.0, "%").adv(2),
         float("a2.late", "Late notes", 0.0, 100.0, 40.0, "%").adv(2),
         adv_switch(3, "Onset vs gate curves"),
-        curve(
-            "a3.start",
-            "Start strength across the selection",
-            Curve::line(0.2, 1.0),
-        )
-        .adv(3),
-        curve(
-            "a3.gate",
-            "Gate strength across the selection",
-            Curve::line(1.0, 0.2),
-        )
-        .adv(3),
+        curve("a3.start", "Start strength across the selection", Curve::line(0.2, 1.0)).adv(3),
+        curve("a3.gate", "Gate strength across the selection", Curve::line(1.0, 0.2)).adv(3),
         adv_switch(4, "Multi-grid (polyrhythmic)"),
         list("a4.grids", "Grids (1/48 beat)", 1, 48 * 16, 8, &[12, 16]).adv(4),
         adv_switch(5, "Timing offsets per pitch class"),
-        list(
-            "a5.offsets",
-            "C … B offsets (1/48 beat)",
-            -48,
-            48,
-            12,
-            &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        )
-        .adv(5),
+        list("a5.offsets", "C … B offsets (1/48 beat)", -48, 48, 12, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).adv(5),
         adv_switch(6, "Groove interpolation (A ↔ B)"),
-        list(
-            "a6.pos",
-            "Groove B onsets (1/48 beat)",
-            0,
-            48 * 64,
-            512,
-            &[0, 12, 24, 36],
-        )
-        .adv(6),
+        list("a6.pos", "Groove B onsets (1/48 beat)", 0, 48 * 64, 512, &[0, 12, 24, 36]).adv(6),
         float("a6.mix", "A → B", 0.0, 1.0, 0.5, "").adv(6),
         adv_switch(7, "Chord lock"),
         ticks("a7.tol", "Chord tolerance", 0, 1 << 30, 10).adv(7),
         adv_switch(8, "Subchannel phase"),
-        list(
-            "a8.phase",
-            "Grid offset by subchannel (1/48 beat)",
-            -48 * 4,
-            48 * 4,
-            4096,
-            &[0, 6],
-        )
-        .adv(8),
+        list("a8.phase", "Grid offset by subchannel (1/48 beat)", -48 * 4, 48 * 4, 4096, &[0, 6]).adv(8),
         adv_switch(9, "Error-distribution preservation"),
         float("a9.keep", "Expression kept", 0.0, 100.0, 50.0, "%").adv(9),
         adv_switch(10, "Progressive strength envelope"),
@@ -5653,46 +4108,19 @@ fn qnt_spec() -> ToolSpec {
         flag("n08", "Meter-aware anchor", false),
         choice("n08.anchor", "Anchor", QNT_ANCHOR, 1),
         choice("n08.grid", "Grid in odd meters", art_grid_values(), 3),
-        list(
-            "n08.odd",
-            "Odd meters (numerators)",
-            1,
-            64,
-            64,
-            &[5, 7, 9, 11, 13, 15],
-        ),
+        list("n08.odd", "Odd meters (numerators)", 1, 64, 64, &[5, 7, 9, 11, 13, 15]),
         flag("n09", "Onset magnet", false),
         choice("n09.ref", "Reference", ART_REFERENCE, 0),
-        int(
-            "n09.num",
-            "Reference subchannel or track (number)",
-            1,
-            4096,
-            1,
-        ),
+        int("n09.num", "Reference subchannel or track (number)", 1, 4096, 1),
         ticks("n09.dist", "Largest distance", 0, 1 << 40, 120),
         float("n09.strength", "Magnet strength", 0.0, 100.0, 100.0, "%"),
         flag("n10", "IOI ratio cleanup", false),
         ticks("n10.unit", "Unit", 1, 1 << 40, 240),
-        list(
-            "n10.mult",
-            "Allowed multiples",
-            1,
-            64,
-            64,
-            &[1, 2, 3, 4, 6, 8],
-        ),
+        list("n10.mult", "Allowed multiples", 1, 64, 64, &[1, 2, 3, 4, 6, 8]),
         choice("n10.anchor", "Re-anchor", QNT_REANCHOR, 1),
         flag("n11", "Velocity level snap", false),
         int("n11.levels", "Levels", 2, 127, 8),
-        list(
-            "n11.allowed",
-            "Allowed velocities (empty: the levels)",
-            1,
-            127,
-            127,
-            &[],
-        ),
+        list("n11.allowed", "Allowed velocities (empty: the levels)", 1, 127, 127, &[]),
         choice("n11.round", "Rounding", ART_ROUNDING, 0),
         float("n11.strength", "Snap strength", 0.0, 100.0, 100.0, "%"),
     ];
@@ -5705,16 +4133,9 @@ fn qnt_spec() -> ToolSpec {
         summary: "Moves note starts (and lengths or ends) toward a grid or groove, with strength, sensitivity and duration controls.",
         params: p,
         advanced: vec![
-            "Adaptive strength by density",
-            "Separate early / late strengths",
-            "Onset vs gate curves",
-            "Multi-grid (polyrhythmic)",
-            "Timing offsets per pitch class",
-            "Groove interpolation (A ↔ B)",
-            "Chord lock",
-            "Subchannel phase",
-            "Error-distribution preservation",
-            "Progressive strength envelope",
+            "Adaptive strength by density", "Separate early / late strengths", "Onset vs gate curves",
+            "Multi-grid (polyrhythmic)", "Timing offsets per pitch class", "Groove interpolation (A ↔ B)",
+            "Chord lock", "Subchannel phase", "Error-distribution preservation", "Progressive strength envelope",
         ],
         functions: [
             ("n01", "Swing", 110),
@@ -5737,69 +4158,47 @@ fn qnt_spec() -> ToolSpec {
     }
 }
 
-/// The Quantizer's v0.9 functions declared by id (TOOL_CATALOG `quantize`
-/// n01 … n11). `None` = switched off; with every one off the kernel is the
-/// v0.8 one.
+/// The Quantizer's v0.9 functions declared by id (TOOL_CATALOG `quantize` n01 … n11). `None` = switched off; with every
+/// one off the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct QntNew {
-    /// n01: swing unit (ticks), swing (fraction 0.5 … 0.8), its amount over
-    /// the selection.
+    /// n01: swing unit (ticks), swing (fraction 0.5 … 0.8), its amount over the selection.
     swing: Option<(u64, f64, Curve)>,
     /// n02: frame period and phase in µs.
     frame: Option<(f64, f64)>,
-    /// n03: free step (0 nearest, 1 next, 2 previous, 3 leave unquantized),
-    /// search radius in grid steps, same-key mode (0 key, 1 + channel, 2 +
-    /// subchannel).
+    /// n03: free step (0 nearest, 1 next, 2 previous, 3 leave unquantized), search radius in grid steps, same-key mode
+    /// (0 key, 1 + channel, 2 + subchannel).
     slots: Option<(usize, i128, usize)>,
-    /// n04: window, target (0 earliest, 1 loudest, 2 centroid, 3 latest),
-    /// largest cluster.
+    /// n04: window, target (0 earliest, 1 loudest, 2 centroid, 3 latest), largest cluster.
     cluster: Option<(u64, usize, usize)>,
-    /// n05: the elastic grid's points (ascending, distinct) and its largest
-    /// spacing.
+    /// n05: the elastic grid's points (ascending, distinct) and its largest spacing.
     elastic: Option<(std::sync::Arc<Vec<u64>>, u64)>,
     /// n06: low / high pivot, the grid at each, linear (else octave steps).
     register: Option<(i64, i64, u64, u64, bool)>,
     /// n07: groove length (beats), slots per beat, take velocities, strength.
     groove: Option<(u64, u64, bool, f64)>,
-    /// n08: anchor (0 song start, 1 bar, 2 beat, 3 marker), the grid in odd
-    /// meters, the odd numerators (ascending).
+    /// n08: anchor (0 song start, 1 bar, 2 beat, 3 marker), the grid in odd meters, the odd numerators (ascending).
     anchor: Option<(usize, u64, Vec<u64>)>,
     /// n09: reference (0 unselected notes of the track, 1 a subchannel, 2 a
     /// track), its number (1-based), largest distance, strength.
     magnet: Option<(usize, usize, u64, f64)>,
-    /// n10: unit, allowed interval lengths (multiples × unit, ascending, 0
-    /// first), re-anchor every phrase.
+    /// n10: unit, allowed interval lengths (multiples × unit, ascending, 0 first), re-anchor every phrase.
     ioi: Option<(u64, Vec<i128>, bool)>,
     /// n11: levels (ascending, distinct), rounding, strength.
     levels: Option<(Vec<f64>, usize, f64)>,
 }
 
 impl QntNew {
-    fn from(
-        p: &Params,
-        ctx: &super::super::Ctx,
-        stats: &super::super::SourceStats,
-    ) -> Result<QntNew, TransformError> {
+    fn from(p: &Params, ctx: &super::super::Ctx, stats: &super::super::SourceStats) -> Result<QntNew, TransformError> {
         let pct = |k: &str| p.float(k) / 100.0;
         let musical = |k: &str| note_value(p.choice(k).min(art_grid_values().len() - 1), 1, ctx);
         let elastic = if p.flag("n05") {
-            Some(qnt_elastic(
-                p.ticks("n05.from").max(1),
-                p.ticks("n05.to").max(1),
-                &p.curve("n05.curve"),
-                stats,
-            )?)
+            Some(qnt_elastic(p.ticks("n05.from").max(1), p.ticks("n05.to").max(1), &p.curve("n05.curve"), stats)?)
         } else {
             None
         };
         Ok(QntNew {
-            swing: p.flag("n01").then(|| {
-                (
-                    musical("n01.unit"),
-                    pct("n01.swing").clamp(0.5, 0.8),
-                    p.curve("n01.curve"),
-                )
-            }),
+            swing: p.flag("n01").then(|| (musical("n01.unit"), pct("n01.swing").clamp(0.5, 0.8), p.curve("n01.curve"))),
             frame: p.flag("n02").then(|| {
                 let period = match QNT_FPS.get(p.choice("n02.grid")) {
                     Some(fps) => 1e6 / fps,
@@ -5807,20 +4206,12 @@ impl QntNew {
                 };
                 (period, p.float("n02.phase").max(0.0) * 1000.0)
             }),
-            slots: p.flag("n03").then(|| {
-                (
-                    p.choice("n03.free"),
-                    i128::from(p.int("n03.radius").max(1)),
-                    p.choice("n03.key"),
-                )
-            }),
-            cluster: p.flag("n04").then(|| {
-                (
-                    p.ticks("n04.window"),
-                    p.choice("n04.target"),
-                    p.int("n04.largest").max(2) as usize,
-                )
-            }),
+            slots: p
+                .flag("n03")
+                .then(|| (p.choice("n03.free"), i128::from(p.int("n03.radius").max(1)), p.choice("n03.key"))),
+            cluster: p
+                .flag("n04")
+                .then(|| (p.ticks("n04.window"), p.choice("n04.target"), p.int("n04.largest").max(2) as usize)),
             elastic,
             register: p.flag("n06").then(|| {
                 (
@@ -5840,52 +4231,30 @@ impl QntNew {
                 )
             }),
             anchor: p.flag("n08").then(|| {
-                let mut odd: Vec<u64> =
-                    p.list("n08.odd").iter().map(|&v| v.max(1) as u64).collect();
+                let mut odd: Vec<u64> = p.list("n08.odd").iter().map(|&v| v.max(1) as u64).collect();
                 odd.sort_unstable();
                 odd.dedup();
                 (p.choice("n08.anchor"), musical("n08.grid"), odd)
             }),
             magnet: p.flag("n09").then(|| {
-                (
-                    p.choice("n09.ref"),
-                    p.int("n09.num").max(1) as usize,
-                    p.ticks("n09.dist"),
-                    pct("n09.strength"),
-                )
+                (p.choice("n09.ref"), p.int("n09.num").max(1) as usize, p.ticks("n09.dist"), pct("n09.strength"))
             }),
             ioi: p.flag("n10").then(|| {
                 let unit = p.ticks("n10.unit").max(1);
-                let mut m: Vec<u64> = p
-                    .list("n10.mult")
-                    .iter()
-                    .map(|&v| v.max(1) as u64)
-                    .collect();
+                let mut m: Vec<u64> = p.list("n10.mult").iter().map(|&v| v.max(1) as u64).collect();
                 if m.is_empty() {
                     m = (1..=64).collect();
                 }
                 m.push(0);
                 m.sort_unstable();
                 m.dedup();
-                (
-                    unit,
-                    m.iter()
-                        .map(|&k| i128::from(k) * i128::from(unit))
-                        .collect(),
-                    p.choice("n10.anchor") == 1,
-                )
+                (unit, m.iter().map(|&k| i128::from(k) * i128::from(unit)).collect(), p.choice("n10.anchor") == 1)
             }),
             levels: p.flag("n11").then(|| {
-                let mut l: Vec<f64> = p
-                    .list("n11.allowed")
-                    .iter()
-                    .map(|&v| v.clamp(1, 127) as f64)
-                    .collect();
+                let mut l: Vec<f64> = p.list("n11.allowed").iter().map(|&v| v.clamp(1, 127) as f64).collect();
                 if l.is_empty() {
                     let n = p.int("n11.levels").clamp(2, 127);
-                    l = (0..n)
-                        .map(|j| (1.0 + 126.0 * j as f64 / (n - 1) as f64).round())
-                        .collect();
+                    l = (0..n).map(|j| (1.0 + 126.0 * j as f64 / (n - 1) as f64).round()).collect();
                 }
                 l.sort_by(f64::total_cmp);
                 l.dedup();
@@ -5899,25 +4268,17 @@ impl QntNew {
         self.slots.is_some() || self.pulls()
     }
 
-    /// Whether a function decides where starts are pulled (n04, n07, n09,
-    /// n10).
+    /// Whether a function decides where starts are pulled (n04, n07, n09, n10).
     fn pulls(&self) -> bool {
-        self.cluster.is_some()
-            || self.groove.is_some()
-            || self.magnet.is_some()
-            || self.ioi.is_some()
+        self.cluster.is_some() || self.groove.is_some() || self.magnet.is_some() || self.ioi.is_some()
     }
 }
 
-/// n05: the elastic grid across the selection — points from its first start
-/// whose spacing runs from `from` to `to` along `curve` (the place along the
-/// selection, as `pos`), integrated step by step, until one spacing past its
-/// last end. Refused past [`QNT_MAX_ELASTIC`] points.
+/// n05: the elastic grid across the selection — points from its first start whose spacing runs from `from` to `to`
+/// along `curve` (the place along the selection, as `pos`), integrated step by step, until one spacing past its last
+/// end.
 fn qnt_elastic(
-    from: u64,
-    to: u64,
-    curve: &Curve,
-    stats: &super::super::SourceStats,
+    from: u64, to: u64, curve: &Curve, stats: &super::super::SourceStats,
 ) -> Result<(std::sync::Arc<Vec<u64>>, u64), TransformError> {
     let widest = from.max(to);
     if stats.is_empty() {
@@ -5925,24 +4286,19 @@ fn qnt_elastic(
     }
     let lo = stats.min_start;
     let end = stats.max_end.saturating_add(widest);
-    let refuse = || {
-        TransformError::TooLarge(format!(
-            "The elastic grid would need more than {} steps across the selection. Choose wider spacings or select a shorter stretch.",
-            crate::midi::group_digits(QNT_MAX_ELASTIC as u64)
-        ))
-    };
+    let refuse = || TransformError::no_room_for("steps of the elastic grid");
     // Even the widest spacing everywhere needs this many points.
-    if (end - lo) / widest > QNT_MAX_ELASTIC as u64 {
+    if !crate::memory::room_for::<u64>((end - lo) / widest) {
         return Err(refuse());
     }
     let span = stats.max_start.saturating_sub(lo).max(1) as f64;
     let (a, b) = (from as f64, to as f64);
     let mut pts = Vec::new();
     let mut p = lo as f64;
-    for _ in 0..=QNT_MAX_ELASTIC {
+    loop {
         let t = p.round().min(u64::MAX as f64) as u64;
-        if pts.last() != Some(&t) {
-            pts.push(t);
+        if pts.last() != Some(&t) && !crate::memory::try_push(&mut pts, t) {
+            return Err(refuse());
         }
         if t >= end {
             return Ok((std::sync::Arc::new(pts), widest));
@@ -5950,12 +4306,9 @@ fn qnt_elastic(
         let x = ((p - lo as f64) / span).clamp(0.0, 1.0);
         let step = (a + (b - a) * curve.eval(x)).max(1.0);
         let next = p + step;
-        if next <= p {
-            break;
-        }
-        p = next;
+        // Past 2^53 a small step may not move the point.
+        p = if next > p { next } else { p.next_up() };
     }
-    Err(refuse())
 }
 
 /// The grid of one note's start (or end): where the grid restarts, the next
@@ -5967,8 +4320,7 @@ struct NoteGrid {
     grid: u64,
 }
 
-/// Where a note's start is pulled (n04 / n07 / n09 / n10 decide it instead
-/// of the grid).
+/// Where a note's start is pulled (n04 / n07 / n09 / n10 decide it instead of the grid).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pull {
     /// The grid (with the sensitivity window and the start strength).
@@ -5988,11 +4340,7 @@ fn qnt_swing(x: i128, u: u64, f: f64, inverse: bool) -> i128 {
     let r = (x - base) as f64;
     let (uf, sp) = (u as f64, f * 2.0 * u as f64);
     let y = if inverse {
-        if r < sp {
-            r / (2.0 * f)
-        } else {
-            uf + (r - sp) / (2.0 - 2.0 * f)
-        }
+        if r < sp { r / (2.0 * f) } else { uf + (r - sp) / (2.0 - 2.0 * f) }
     } else if r < uf {
         r * 2.0 * f
     } else {
@@ -6001,23 +4349,14 @@ fn qnt_swing(x: i128, u: u64, f: f64, inverse: bool) -> i128 {
     base + y.round() as i128
 }
 
-/// The point of `pts` (ascending) nearest to `t` (the later one on a tie)
-/// and the spacing around it.
+/// The point of `pts` (ascending) nearest to `t` (the later one on a tie) and the spacing around it.
 fn qnt_nearest_point(pts: &[u64], t: i128) -> Option<(i128, u64)> {
     let k = pts.partition_point(|&p| i128::from(p) < t);
     let up = pts.get(k).map(|&p| i128::from(p));
     let down = k.checked_sub(1).map(|j| i128::from(pts[j]));
-    let gap = |a: usize, b: usize| {
-        pts.get(b)
-            .zip(pts.get(a))
-            .map_or(1, |(y, x)| (y - x).max(1))
-    };
+    let gap = |a: usize, b: usize| pts.get(b).zip(pts.get(a)).map_or(1, |(y, x)| (y - x).max(1));
     match (down, up) {
-        (Some(d), Some(u)) => Some(if t - d < u - t {
-            (d, gap(k - 1, k))
-        } else {
-            (u, gap(k - 1, k))
-        }),
+        (Some(d), Some(u)) => Some(if t - d < u - t { (d, gap(k - 1, k)) } else { (u, gap(k - 1, k)) }),
         (None, Some(u)) => Some((u, gap(k, k + 1))),
         (Some(d), None) => Some((d, gap(k.saturating_sub(2), k - 1))),
         (None, None) => None,
@@ -6045,31 +4384,24 @@ struct Qnt {
     /// v0.9 functions declared by id.
     new: QntNew,
     ppq: u64,
-    /// The context, when a function reads the tempo map or the meter (n02,
-    /// n08).
+    /// The context, when a function reads the tempo map or the meter (n02, n08).
     song: Option<super::super::Ctx>,
     /// n08: marker starts in the notes' ticks, ascending.
     markers: Vec<i128>,
-    /// No function changes the grid itself (n01, n02, n05, n08 off): the
-    /// v0.8 target, without n08's anchor clip.
+    /// No function changes the grid itself (n01, n02, n05, n08 off): the v0.8 target, without n08's anchor clip.
     plain: bool,
     /// Some v0.9 function is on (else the kernel runs the v0.8 rule).
     any_new: bool,
 }
 
 impl Qnt {
-    /// v0.8's nearest target of `t` (grid `grid`, multi-grid or groove), with
-    /// its groove index.
+    /// v0.8's nearest target of `t` (grid `grid`, multi-grid or groove), with its groove index.
     fn target(&self, t: i128, origin: i128, grid: u64) -> (i128, Option<usize>) {
         let near = |grid: u64| -> i128 {
             let g = i128::from(grid.max(1));
             let rel = t - origin;
             let down = rel.div_euclid(g) * g;
-            let q = if (rel - down) * 2 >= g {
-                down + g
-            } else {
-                down
-            };
+            let q = if (rel - down) * 2 >= g { down + g } else { down };
             origin + q
         };
         if let Some((pos, period, _)) = &self.groove {
@@ -6128,17 +4460,10 @@ impl Qnt {
             let d = (p - lo) * (hi - lo).signum();
             let full = (hi - lo).abs();
             let k = (full / 12).max(1);
-            if d >= full {
-                1.0
-            } else {
-                (d.div_euclid(12)).clamp(0, k) as f64 / k as f64
-            }
+            if d >= full { 1.0 } else { (d.div_euclid(12)).clamp(0, k) as f64 / k as f64 }
         };
-        let g = if linear {
-            gl as f64 + (gh as f64 - gl as f64) * x
-        } else {
-            gl as f64 * (gh as f64 / gl as f64).powf(x)
-        };
+        let g =
+            if linear { gl as f64 + (gh as f64 - gl as f64) * x } else { gl as f64 * (gh as f64 / gl as f64).powf(x) };
         (g.round() as u64).max(1)
     }
 
@@ -6148,11 +4473,7 @@ impl Qnt {
         if self.sub_phase.is_empty() {
             0
         } else {
-            let si = self
-                .subs
-                .get(usize::from(n.track))
-                .and_then(|t| t.iter().position(|s| s.0 == n.sub))
-                .unwrap_or(0);
+            let si = self.subs.get(usize::from(n.track)).and_then(|t| t.iter().position(|s| s.0 == n.sub)).unwrap_or(0);
             self.sub_phase[si % self.sub_phase.len()]
         }
     }
@@ -6164,11 +4485,7 @@ impl Qnt {
         let mut g = NoteGrid {
             origin: phase,
             next: None,
-            grid: if self.new.register.is_some() {
-                self.register_grid(n.pitch)
-            } else {
-                self.grid
-            },
+            grid: if self.new.register.is_some() { self.register_grid(n.pitch) } else { self.grid },
         };
         let (Some((mode, odd_grid, odd)), Some(ctx)) = (&self.new.anchor, &self.song) else {
             return g;
@@ -6202,44 +4519,38 @@ impl Qnt {
         g
     }
 
-    /// The grid target of `t`: n02's frame grid, n05's elastic grid or the
-    /// v0.8 target (grid / multi-grid / groove, never past n08's next
-    /// anchor), swung by n01 — with its groove index and the local spacing.
+    /// The grid target of `t`: n02's frame grid, n05's elastic grid or the v0.8 target (grid / multi-grid / groove,
+    /// never past n08's next anchor), swung by n01 — with its groove index and the local spacing.
     fn target_grid(
-        &self,
-        t: i128,
-        ng: &NoteGrid,
-        tt: &mut Option<TempoTime<'_>>,
-        swing: Option<(u64, f64)>,
+        &self, t: i128, ng: &NoteGrid, tt: &mut Option<TempoTime<'_>>, swing: Option<(u64, f64)>,
     ) -> (i128, Option<usize>, u64) {
         let swing = swing.filter(|s| s.1 != 0.5);
         let at = match swing {
             Some((u, f)) => ng.origin + qnt_swing(t - ng.origin, u, f, true),
             None => t,
         };
-        let (q, gi, spacing, anchored) =
-            if let (Some((period, phase)), Some(tt)) = (self.new.frame, tt.as_mut()) {
-                let a = at.clamp(0, i128::from(u64::MAX)) as u64;
-                let q = tt.snap_to_grid(a, period, phase);
-                let sp = tt.ticks_after(q, period.round() as u64).max(1);
-                (i128::from(q), None, sp, false)
-            } else if let Some((pts, widest)) = &self.new.elastic {
-                match qnt_nearest_point(pts, at) {
-                    Some((q, sp)) => (q, None, sp, false),
-                    None => (at, None, *widest, false),
-                }
-            } else {
-                let (mut q, mut gi) = self.target(at, ng.origin, ng.grid);
-                let mut anchored = false;
-                if let Some(nx) = ng.next
-                    && (nx < q || (q <= at && nx - at <= at - q))
-                {
-                    q = nx;
-                    gi = None;
-                    anchored = true;
-                }
-                (q, gi, ng.grid, anchored)
-            };
+        let (q, gi, spacing, anchored) = if let (Some((period, phase)), Some(tt)) = (self.new.frame, tt.as_mut()) {
+            let a = at.clamp(0, i128::from(u64::MAX)) as u64;
+            let q = tt.snap_to_grid(a, period, phase);
+            let sp = tt.ticks_after(q, period.round() as u64).max(1);
+            (i128::from(q), None, sp, false)
+        } else if let Some((pts, widest)) = &self.new.elastic {
+            match qnt_nearest_point(pts, at) {
+                Some((q, sp)) => (q, None, sp, false),
+                None => (at, None, *widest, false),
+            }
+        } else {
+            let (mut q, mut gi) = self.target(at, ng.origin, ng.grid);
+            let mut anchored = false;
+            if let Some(nx) = ng.next
+                && (nx < q || (q <= at && nx - at <= at - q))
+            {
+                q = nx;
+                gi = None;
+                anchored = true;
+            }
+            (q, gi, ng.grid, anchored)
+        };
         let q = match swing {
             Some((u, f)) if !anchored => ng.origin + qnt_swing(q - ng.origin, u, f, false),
             _ => q,
@@ -6247,34 +4558,22 @@ impl Qnt {
         (q, gi, spacing)
     }
 
-    /// The quantized (start, dur, velocity, target − start) of `n` with
-    /// strength scale `k`, its start pulled as `pull` says. `NEW` = some
-    /// v0.9 function is on (false: the v0.8 rule, compiled without them).
+    /// The quantized (start, dur, velocity, target − start) of `n` with strength scale `k`, its start pulled as `pull`
+    /// says. `NEW` = some v0.9 function is on (false: the v0.8 rule, compiled without them).
     fn quantize<const NEW: bool>(
-        &self,
-        n: &TNote,
-        k: f64,
-        tt: &mut Option<TempoTime<'_>>,
-        pull: Pull,
+        &self, n: &TNote, k: f64, tt: &mut Option<TempoTime<'_>>, pull: Pull,
     ) -> (i128, i128, i64, i128) {
         let ng = if NEW {
             self.note_grid(n.start, n)
         } else {
-            NoteGrid {
-                origin: self.phase_of(n),
-                next: None,
-                grid: self.grid,
-            }
+            NoteGrid { origin: self.phase_of(n), next: None, grid: self.grid }
         };
         let pull = if NEW { pull } else { Pull::Grid };
         let s = i128::from(n.start);
         let e = s + i128::from(n.dur);
         let t = pos(n, &self.stats);
         let swing = if NEW {
-            self.new
-                .swing
-                .as_ref()
-                .map(|(u, f, c)| (*u, 0.5 + (f - 0.5) * c.eval(t).clamp(0.0, 1.0)))
+            self.new.swing.as_ref().map(|(u, f, c)| (*u, 0.5 + (f - 0.5) * c.eval(t).clamp(0.0, 1.0)))
         } else {
             None
         };
@@ -6308,25 +4607,13 @@ impl Qnt {
             Some(st) => st.clamp(0.0, 1.0),
             None => (ss * k).clamp(0.0, 1.0),
         };
-        let start = if within {
-            s + ((q - s) as f64 * ss).round() as i128
-        } else {
-            s
-        };
-        let pc_off = self
-            .pc_offsets
-            .get(usize::from(n.pitch % 12))
-            .copied()
-            .unwrap_or(0);
+        let start = if within { s + ((q - s) as f64 * ss).round() as i128 } else { s };
+        let pc_off = self.pc_offsets.get(usize::from(n.pitch % 12)).copied().unwrap_or(0);
         let start = start + pc_off;
         let g = i128::from(ng.grid.max(1));
         let qdur = |d: i128| -> i128 {
             let down = d - d.rem_euclid(g);
-            let q = if d.rem_euclid(g) * 2 >= g {
-                down + g
-            } else {
-                down
-            };
+            let q = if d.rem_euclid(g) * 2 >= g { down + g } else { down };
             q.max(g)
         };
         let dur = match self.mode {
@@ -6340,11 +4627,7 @@ impl Qnt {
                 let qe = if !NEW || self.plain {
                     self.target(e, ng.origin, ng.grid).0
                 } else {
-                    let nge = if self.new.anchor.is_some() {
-                        self.note_grid(n.end(), n)
-                    } else {
-                        ng
-                    };
+                    let nge = if self.new.anchor.is_some() { self.note_grid(n.end(), n) } else { ng };
                     self.target_grid(e, &nge, tt, swing).0
                 };
                 let end = e + ((qe - e) as f64 * ds).round() as i128;
@@ -6365,8 +4648,7 @@ impl Qnt {
         (start, dur, vel, q - s)
     }
 
-    /// n11 (order 530, the last step of the note): the velocity snapped to
-    /// the allowed levels at the strength.
+    /// n11 (order 530, the last step of the note): the velocity snapped to the allowed levels at the strength.
     #[inline]
     fn snap_vel(&self, v: i64) -> i64 {
         match &self.new.levels {
@@ -6383,19 +4665,15 @@ impl Qnt {
         self.new.frame.and(self.song.as_ref()).map(TempoTime::new)
     }
 
-    /// n04 / n07 / n09 / n10: where each note's start is pulled (the grid
-    /// unless one of them decides it — n09 within its distance, then n10,
-    /// n07, n04) and, when n07 takes velocities, the mean velocity of each
-    /// note's groove slot.
+    /// n04 / n07 / n09 / n10: where each note's start is pulled (the grid unless one of them decides it — n09 within
+    /// its distance, then n10, n07, n04) and, when n07 takes velocities, the mean velocity of each note's groove slot.
     #[allow(clippy::too_many_lines)]
     fn pulls<'n>(&self, src: &Source, nw: &impl Fn(usize) -> &'n QntNew) -> (Vec<Pull>, Vec<f64>) {
         let n = src.notes.len();
         let mut pull = vec![Pull::Grid; n];
         let mut vel = Vec::new();
         let tracks = (self.new.cluster.is_some() || self.new.ioi.is_some()).then(|| per_track(src));
-        if let (Some((_, target, largest)), None, None) =
-            (self.new.cluster, &self.new.groove, &self.new.ioi)
-        {
+        if let (Some((_, target, largest)), None, None) = (self.new.cluster, &self.new.groove, &self.new.ioi) {
             for idx in tracks.iter().flatten() {
                 let mut k = 0;
                 while k < idx.len() {
@@ -6403,10 +4681,7 @@ impl Qnt {
                     // The cluster's window: its first note's.
                     let window = nw(idx[k]).cluster.map_or(0, |c| c.0);
                     let mut j = k + 1;
-                    while j < idx.len()
-                        && j - k < largest
-                        && src.notes[idx[j]].start - first <= window
-                    {
+                    while j < idx.len() && j - k < largest && src.notes[idx[j]].start - first <= window {
                         j += 1;
                     }
                     let c = &idx[k..j];
@@ -6471,10 +4746,7 @@ impl Qnt {
                 }
             }
             if take {
-                vel = place
-                    .iter()
-                    .map(|&(_, g)| vsum[g] as f64 / count[g].max(1) as f64)
-                    .collect();
+                vel = place.iter().map(|&(_, g)| vsum[g] as f64 / count[g].max(1) as f64).collect();
             }
         }
         if let Some((_, _, phrases)) = &self.new.ioi {
@@ -6488,9 +4760,7 @@ impl Qnt {
             };
             for idx in tracks.iter().flatten() {
                 let starts = if *phrases {
-                    let rest_of = |i: usize| {
-                        u64::try_from(*lens_of(i).0.last().unwrap_or(&0)).unwrap_or(u64::MAX)
-                    };
+                    let rest_of = |i: usize| u64::try_from(*lens_of(i).0.last().unwrap_or(&0)).unwrap_or(u64::MAX);
                     let ph = Phrases::of_by(&src.notes, idx, &rest_of, None);
                     let mut first = vec![false; idx.len()];
                     let mut at = 0;
@@ -6554,11 +4824,8 @@ impl Qnt {
                 best
             };
             if reference == 2 {
-                let mut ons: Vec<u64> = src
-                    .aux
-                    .first()
-                    .map(|v| v.iter().map(|x| x.start).collect())
-                    .unwrap_or_default();
+                let mut ons: Vec<u64> =
+                    src.aux.first().map(|v| v.iter().map(|x| x.start).collect()).unwrap_or_default();
                 ons.sort_unstable();
                 ons.dedup();
                 for (i, x) in src.notes.iter().enumerate() {
@@ -6572,10 +4839,7 @@ impl Qnt {
                 let mut ons: Vec<Vec<u64>> = vec![Vec::new(); slots];
                 let sub = |slot: usize| -> Option<Option<u32>> {
                     if reference == 1 {
-                        src.tracks
-                            .get(slot)
-                            .and_then(|t| t.subs.get(num - 1))
-                            .map(|s| Some(s.0))
+                        src.tracks.get(slot).and_then(|t| t.subs.get(num - 1)).map(|s| Some(s.0))
                     } else {
                         Some(None)
                     }
@@ -6622,21 +4886,15 @@ impl Qnt {
     }
 }
 
-/// n03 (order 520, after the start / length rules): per key, in quantized
-/// order, a note that would share its start with an earlier one or overlap
-/// it moves to the nearest / next / previous free grid step within the
-/// radius, or — leave unquantized, or nothing free — back to its original
-/// start and length.
+/// n03 (order 520, after the start / length rules): per key, in quantized order, a note that would share its start with
+/// an earlier one or overlap it moves to the nearest / next / previous free grid step within the radius, or — leave
+/// unquantized, or nothing free — back to its original start and length.
 fn qnt_slots(
-    src: &Source,
-    res: &mut [(i128, i128, i64, i128)],
-    grid_of: impl Fn(usize) -> u64,
-    (free, _, key_mode): (usize, i128, usize),
-    radius_of: impl Fn(usize) -> i128,
+    src: &Source, res: &mut [(i128, i128, i64, i128)], grid_of: impl Fn(usize) -> u64,
+    (free, _, key_mode): (usize, i128, usize), radius_of: impl Fn(usize) -> i128,
 ) {
-    // (key, quantized start, index): the source is in time order, so the
-    // index breaks ties by the original start. The key packs track, pitch
-    // and the channel or subchannel.
+    // (key, quantized start, index): the source is in time order, so the index breaks ties by the original start. The
+    // key packs track, pitch and the channel or subchannel.
     let mut order: Vec<(u64, i128, u32)> = src
         .notes
         .iter()
@@ -6653,9 +4911,8 @@ fn qnt_slots(
         })
         .collect();
     order.sort_unstable();
-    // Whether [c, c + d) is free of every placed note of the key (`placed`
-    // ascending by start; a note starting `longest` or more before c ends by
-    // c).
+    // Whether [c, c + d) is free of every placed note of the key (`placed` ascending by start; a note starting
+    // `longest` or more before c ends by c).
     let is_free = |placed: &[(i128, i128)], longest: i128, c: i128, d: i128| -> bool {
         // Mostly at the end: the notes come in quantized order.
         let hi = if placed.last().is_none_or(|p| p.0 < c + d) {
@@ -6723,15 +4980,10 @@ fn qnt_slots(
     }
 }
 
-/// Reads the references of the Quantizer's n09 (Onset magnet): the scoped
-/// tracks' unselected notes within the distance of the selection
-/// (`Source::context`), or the reference track's notes (`Source::aux`).
+/// Reads the references of the Quantizer's n09 (Onset magnet): the scoped tracks' unselected notes within the distance
+/// of the selection (`Source::context`), or the reference track's notes (`Source::aux`).
 pub fn quantize_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&super::super::Ctx>,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize, ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     if !p.flag("n09") || src.stats.is_empty() {
         return Ok(());
@@ -6741,14 +4993,11 @@ pub fn quantize_prepare(
     let b = src.stats.max_start.saturating_add(d);
     if p.choice("n09.ref") == 2 {
         let num = p.int("n09.num");
-        let track = usize::try_from(num - 1)
-            .ok()
-            .filter(|&i| doc.track(i).is_some())
-            .ok_or_else(|| {
-                TransformError::Invalid(format!(
-                    "Track {num} does not exist. Choose the reference track by its number in the track list."
-                ))
-            })?;
+        let track = usize::try_from(num - 1).ok().filter(|&i| doc.track(i).is_some()).ok_or_else(|| {
+            TransformError::Invalid(format!(
+                "Track {num} does not exist. Choose the reference track by its number in the track list."
+            ))
+        })?;
         let mut layer = Vec::new();
         // B2-F16: the reference track as the song shows it, on these ticks.
         let shift = ctx.map_or(0, |c| c.shift);
@@ -6770,11 +5019,7 @@ pub fn quantize_prepare(
 fn qnt_of(p: &Params, b: &BuildCtx) -> Result<Qnt, TransformError> {
     let ppq = b.ctx.ppq;
     let grid = note_value(p.choice("grid"), p.ticks("grid.ticks"), b.ctx);
-    let to_ticks = |v: Vec<i64>| -> Vec<u64> {
-        v.into_iter()
-            .map(|u| units48(u, ppq).max(0) as u64)
-            .collect()
-    };
+    let to_ticks = |v: Vec<i64>| -> Vec<u64> { v.into_iter().map(|u| units48(u, ppq).max(0) as u64).collect() };
     let groove = p.flag("groove").then(|| {
         let mut pos = to_ticks(p.list("groove.pos"));
         pos.sort_unstable();
@@ -6782,35 +5027,19 @@ fn qnt_of(p: &Params, b: &BuildCtx) -> Result<Qnt, TransformError> {
         if pos.is_empty() {
             pos.push(0);
         }
-        (
-            pos,
-            (p.int("groove.beats") as u64 * ppq).max(1),
-            p.list("groove.vel"),
-        )
+        (pos, (p.int("groove.beats") as u64 * ppq).max(1), p.list("groove.vel"))
     });
     let new = QntNew::from(p, b.ctx, b.stats)?;
     let song = (new.frame.is_some() || new.anchor.is_some()).then(|| b.ctx.clone());
     let markers = if new.anchor.as_ref().is_some_and(|a| a.0 == 3) {
-        b.ctx
-            .markers
-            .iter()
-            .map(|&m| i128::from(m) - b.ctx.shift)
-            .collect()
+        b.ctx.markers.iter().map(|&m| i128::from(m) - b.ctx.shift).collect()
     } else {
         Vec::new()
     };
     let q = Qnt {
         grid,
-        grids: if p.adv(4) {
-            to_ticks(p.list("a4.grids"))
-                .into_iter()
-                .map(|g| g.max(1))
-                .collect()
-        } else {
-            Vec::new()
-        },
-        groove_b: (p.adv(6) && groove.is_some())
-            .then(|| (to_ticks(p.list("a6.pos")), p.float("a6.mix"))),
+        grids: if p.adv(4) { to_ticks(p.list("a4.grids")).into_iter().map(|g| g.max(1)).collect() } else { Vec::new() },
+        groove_b: (p.adv(6) && groove.is_some()).then(|| (to_ticks(p.list("a6.pos")), p.float("a6.mix"))),
         groove,
         start_s: p.float("start"),
         sens: p.float("sens"),
@@ -6820,18 +5049,12 @@ fn qnt_of(p: &Params, b: &BuildCtx) -> Result<Qnt, TransformError> {
         early_late: p.adv(2).then(|| (p.float("a2.early"), p.float("a2.late"))),
         curves: p.adv(3).then(|| (p.curve("a3.start"), p.curve("a3.gate"))),
         pc_offsets: if p.adv(5) {
-            p.list("a5.offsets")
-                .into_iter()
-                .map(|u| units48(u, ppq))
-                .collect()
+            p.list("a5.offsets").into_iter().map(|u| units48(u, ppq)).collect()
         } else {
             Vec::new()
         },
         sub_phase: if p.adv(8) {
-            p.list("a8.phase")
-                .into_iter()
-                .map(|u| units48(u, ppq))
-                .collect()
+            p.list("a8.phase").into_iter().map(|u| units48(u, ppq)).collect()
         } else {
             Vec::new()
         },
@@ -6862,49 +5085,31 @@ fn qnt_of(p: &Params, b: &BuildCtx) -> Result<Qnt, TransformError> {
 
 fn qnt_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
     let q = qnt_of(p, b)?;
-    // With Control Sweeps (E0422) always the whole-source run, each note
-    // with its level's settings.
+    // With Control Sweeps (E0422) always the whole-source run, each note with its level's settings.
     let swept = Rebuild::of(p, b);
     let sctx = b.ctx.clone();
-    let density = p
-        .adv(1)
-        .then(|| (p.ticks("a1.window"), p.float("a1.amount")));
+    let density = p.adv(1).then(|| (p.ticks("a1.window"), p.float("a1.amount")));
     let chord_tol = p.adv(7).then(|| p.ticks("a7.tol"));
     let keep = p.adv(9).then(|| p.float("a9.keep") / 100.0);
-    if density.is_some()
-        || chord_tol.is_some()
-        || keep.is_some()
-        || q.new.whole()
-        || swept.is_some()
-    {
+    if density.is_some() || chord_tol.is_some() || keep.is_some() || q.new.whole() || swept.is_some() {
         return boxed(Contextual {
             f: move |src: &Source, out: &mut Output| {
                 // Level settings are built where the base ones were; a
                 // level that fails to build keeps the base settings.
-                let lv: Option<PerLevel<Option<Qnt>>> = swept
-                    .as_ref()
-                    .map(|r| r.levels(&sctx, src, |p, b| qnt_of(p, b).ok()));
-                let me =
-                    |i: usize| -> &Qnt { lv.as_ref().and_then(|l| l.at(i).as_ref()).unwrap_or(&q) };
+                let lv: Option<PerLevel<Option<Qnt>>> =
+                    swept.as_ref().map(|r| r.levels(&sctx, src, |p, b| qnt_of(p, b).ok()));
+                let me = |i: usize| -> &Qnt { lv.as_ref().and_then(|l| l.at(i).as_ref()).unwrap_or(&q) };
                 let nw = |i: usize| -> &QntNew { &me(i).new };
                 let dens: Vec<f64> = match density {
                     Some((w, amt)) => {
                         let d = super::editors::local_density(&src.notes, w);
                         let mean = d.iter().map(|&x| x as f64).sum::<f64>() / d.len().max(1) as f64;
-                        d.iter()
-                            .map(|&x| {
-                                (1.0 + amt * (x as f64 / mean.max(1e-9) - 1.0)).clamp(0.0, 2.0)
-                            })
-                            .collect()
+                        d.iter().map(|&x| (1.0 + amt * (x as f64 / mean.max(1e-9) - 1.0)).clamp(0.0, 2.0)).collect()
                     }
                     None => vec![1.0; src.notes.len()],
                 };
                 let mut tt = q.tempo_time();
-                let (pulls, gvel) = if q.new.pulls() {
-                    q.pulls(src, &nw)
-                } else {
-                    (Vec::new(), Vec::new())
-                };
+                let (pulls, gvel) = if q.new.pulls() { q.pulls(src, &nw) } else { (Vec::new(), Vec::new()) };
                 let mut res: Vec<(i128, i128, i64, i128)> = src
                     .notes
                     .iter()
@@ -6968,8 +5173,7 @@ fn qnt_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     }
                 }
                 if let Some(slots) = q.new.slots {
-                    let grid_of =
-                        |i: usize| me(i).note_grid(src.notes[i].start, &src.notes[i]).grid;
+                    let grid_of = |i: usize| me(i).note_grid(src.notes[i].start, &src.notes[i]).grid;
                     let radius_of = |i: usize| nw(i).slots.map_or(slots.1, |x| x.1);
                     qnt_slots(src, &mut res, grid_of, slots, radius_of);
                 }
@@ -6983,21 +5187,10 @@ fn qnt_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
             estimate: None,
         });
     }
-    let mut reach = q
-        .grid
-        .max(q.grids.iter().copied().max().unwrap_or(0))
-        .saturating_mul(2)
+    let mut reach = q.grid.max(q.grids.iter().copied().max().unwrap_or(0)).saturating_mul(2)
         + q.groove.as_ref().map_or(0, |g| g.1.saturating_mul(2))
-        + q.pc_offsets
-            .iter()
-            .map(|x| x.unsigned_abs() as u64)
-            .max()
-            .unwrap_or(0)
-        + q.sub_phase
-            .iter()
-            .map(|x| x.unsigned_abs() as u64)
-            .max()
-            .unwrap_or(0);
+        + q.pc_offsets.iter().map(|x| x.unsigned_abs() as u64).max().unwrap_or(0)
+        + q.sub_phase.iter().map(|x| x.unsigned_abs() as u64).max().unwrap_or(0);
     // v0.9: how far the new per-note functions can move a start.
     if let Some((_, _, gl, gh, _)) = q.new.register {
         reach = reach.saturating_add(gl.max(gh).saturating_mul(2));
@@ -7045,11 +5238,7 @@ fn qnt_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
 
 // ================================================================ Randomizer
 
-pub const RANDOMIZE: ToolDef = ToolDef {
-    id: "randomize",
-    spec: rnd_spec,
-    build: rnd_build,
-};
+pub const RANDOMIZE: ToolDef = ToolDef { id: "randomize", spec: rnd_spec, build: rnd_build };
 
 const RND_MODES: &[&str] = &[
     "Randomize levels of the selected notes",
@@ -7063,114 +5252,44 @@ const RND_MUTATE: &[&str] = &["Pitch", "Onset", "Presence", "All"];
 const RND_MOVE: &[&str] = &["Each note", "Each chord as a block"];
 const RND_CELLS: &[&str] = &["Beat", "Half bar", "Bar"];
 const RND_SILENT: &[&str] = &["The selection", "The track", "All tracks"];
-/// Most bars, cells, regions or beat columns a Randomizer function walks
-/// across the selection (more is refused before anything is allocated).
-pub const RND_MAX_CELLS: u64 = 4_194_304;
-
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const RANDOMIZE_HELP: &[(&str, &str)] = &[
     (
         "mode",
         "Randomize Levels changes the selected notes' velocities (and releases); the Generate modes write random notes over the selection's time span, keeping or replacing the selection.",
     ),
-    (
-        "octave",
-        "For generating: the octave the random notes start from (4 = middle C's).",
-    ),
-    (
-        "range",
-        "For generating: how many octaves above Octave the random notes may reach.",
-    ),
-    (
-        "key",
-        "The key of the scale the random notes are drawn from.",
-    ),
+    ("octave", "For generating: the octave the random notes start from (4 = middle C's)."),
+    ("range", "For generating: how many octaves above Octave the random notes may reach."),
+    ("key", "The key of the scale the random notes are drawn from."),
     ("scale", "The scale the random notes are drawn from."),
-    (
-        "length",
-        "For generating: the length of each random note, and the step between note slots, as a note value.",
-    ),
-    (
-        "length.ticks",
-        "For Custom: the note length and step, in ticks.",
-    ),
-    (
-        "variation",
-        "Makes random notes randomly shorter (−) or longer (+) than Length; 0 = all the same length.",
-    ),
-    (
-        "population",
-        "For generating: the chance that each step of each voice holds a note (100 % = every step).",
-    ),
-    (
-        "stack",
-        "For generating: how many voices are drawn at every step (chords).",
-    ),
-    (
-        "merge",
-        "Joins random notes of the same key that touch or overlap into one longer note.",
-    ),
-    (
-        "vel",
-        "How much velocities change: a random amount up to this share of 127 (− with Bipolar off: only downward).",
-    ),
-    (
-        "rel",
-        "How much release velocities change, as a share of 127.",
-    ),
-    (
-        "bipolar",
-        "Changes go up and down at random; off, they go only in the direction of the amount's sign.",
-    ),
-    (
-        "reset",
-        "Starts every note from velocity 100 before randomizing, instead of its own velocity.",
-    ),
-    (
-        "a1",
-        "Draws pitches as a random walk: each note moves a few scale degrees from the last.",
-    ),
-    (
-        "a1.step",
-        "The largest move between consecutive random notes, in scale degrees.",
-    ),
+    ("length", "For generating: the length of each random note, and the step between note slots, as a note value."),
+    ("length.ticks", "For Custom: the note length and step, in ticks."),
+    ("variation", "Makes random notes randomly shorter (−) or longer (+) than Length; 0 = all the same length."),
+    ("population", "For generating: the chance that each step of each voice holds a note (100 % = every step)."),
+    ("stack", "For generating: how many voices are drawn at every step (chords)."),
+    ("merge", "Joins random notes of the same key that touch or overlap into one longer note."),
+    ("vel", "How much velocities change: a random amount up to this share of 127 (− with Bipolar off: only downward)."),
+    ("rel", "How much release velocities change, as a share of 127."),
+    ("bipolar", "Changes go up and down at random; off, they go only in the direction of the amount's sign."),
+    ("reset", "Starts every note from velocity 100 before randomizing, instead of its own velocity."),
+    ("a1", "Draws pitches as a random walk: each note moves a few scale degrees from the last."),
+    ("a1.step", "The largest move between consecutive random notes, in scale degrees."),
     ("a2", "Draws scale degrees by weights instead of evenly."),
     (
         "a2.weights",
         "The weight of each scale degree, from the tonic up (8 2 5 … favors the tonic, then the third and fifth).",
     ),
-    (
-        "a3",
-        "Keeps a random note only with its pitch class's probability.",
-    ),
-    (
-        "a3.prob",
-        "The keep probability for C, C♯ … B in order, in percent.",
-    ),
-    (
-        "a4",
-        "For Randomize Levels: randomizes a note only with its subchannel's probability.",
-    ),
-    (
-        "a4.weights",
-        "The probability for each subchannel in turn, in percent; the list repeats.",
-    ),
-    (
-        "a5",
-        "Changes the population across the selection's time span.",
-    ),
+    ("a3", "Keeps a random note only with its pitch class's probability."),
+    ("a3.prob", "The keep probability for C, C♯ … B in order, in percent."),
+    ("a4", "For Randomize Levels: randomizes a note only with its subchannel's probability."),
+    ("a4.weights", "The probability for each subchannel in turn, in percent; the list repeats."),
+    ("a5", "Changes the population across the selection's time span."),
     (
         "a5.curve",
         "The population multiplier from the start (left) to the end (right); 0.5 = as set, 1 = twice as dense.",
     ),
-    (
-        "a6",
-        "Thins the random notes so no more than a set number sound at once (and no key overlaps itself).",
-    ),
-    (
-        "a6.max",
-        "The most random notes that may sound at the same moment.",
-    ),
+    ("a6", "Thins the random notes so no more than a set number sound at once (and no key overlaps itself)."),
+    ("a6.max", "The most random notes that may sound at the same moment."),
     (
         "a7",
         "Makes the random notes symmetrical in time (a palindrome) or in pitch (mirrored around the range's center).",
@@ -7179,79 +5298,34 @@ const RANDOMIZE_HELP: &[(&str, &str)] = &[
         "a7.axis",
         "Time mirrors the first half into the second; Pitch mirrors every other note around the center of the range.",
     ),
-    (
-        "a8",
-        "Blends two seeds: each step takes the main seed or the second one by chance.",
-    ),
+    ("a8", "Blends two seeds: each step takes the main seed or the second one by chance."),
     ("a8.seed", "The second seed."),
-    (
-        "a8.mix",
-        "The share of steps that use the second seed (0 = only the main seed, 1 = only the second).",
-    ),
+    ("a8.mix", "The share of steps that use the second seed (0 = only the main seed, 1 = only the second)."),
     ("a9", "Chooses the shape of the random draws."),
     (
         "a9.dist",
         "Uniform draws all values alike; Gaussian favors the middle; Triangular leans to the middle; Exponential favors small changes.",
     ),
-    (
-        "a10",
-        "Learns the selection's intervals and note spacing and generates random notes with the same feel.",
-    ),
-    (
-        "n01",
-        "Gives each region (bar, group of bars or marker section) its own seed, so regions vary independently.",
-    ),
-    (
-        "n01.region",
-        "The size of each region: the whole range, one bar, N bars, or one marker section.",
-    ),
+    ("a10", "Learns the selection's intervals and note spacing and generates random notes with the same feel."),
+    ("n01", "Gives each region (bar, group of bars or marker section) its own seed, so regions vary independently."),
+    ("n01.region", "The size of each region: the whole range, one bar, N bars, or one marker section."),
     ("n01.bars", "For N Bars: how many bars one region spans."),
     ("n01.step", "How far apart the regions' seeds are."),
-    (
-        "n02",
-        "Generates the rhythm as a Markov chain: whether a step sounds depends on whether the step before did.",
-    ),
+    ("n02", "Generates the rhythm as a Markov chain: whether a step sounds depends on whether the step before did."),
     ("n02.nn", "The chance that a note follows a note."),
     ("n02.rn", "The chance that a note follows a rest."),
-    (
-        "n02.grid",
-        "The step of the Markov rhythm, as a note value.",
-    ),
-    (
-        "n03",
-        "Draws the random notes from chord tones of a progression.",
-    ),
-    (
-        "n03.chords",
-        "The progression as scale degrees (1 = the tonic chord); the list repeats.",
-    ),
+    ("n02.grid", "The step of the Markov rhythm, as a note value."),
+    ("n03", "Draws the random notes from chord tones of a progression."),
+    ("n03.chords", "The progression as scale degrees (1 = the tonic chord); the list repeats."),
     ("n03.len", "How long each chord lasts."),
-    (
-        "n03.type",
-        "The chord built on each degree: triad, seventh, ninth or suspended.",
-    ),
-    (
-        "n03.tension",
-        "The share of notes taken from outside the chord (tension notes).",
-    ),
-    (
-        "n04",
-        "Scatters bursts of clustered notes over the selection.",
-    ),
+    ("n03.type", "The chord built on each degree: triad, seventh, ninth or suspended."),
+    ("n03.tension", "The share of notes taken from outside the chord (tension notes)."),
+    ("n04", "Scatters bursts of clustered notes over the selection."),
     ("n04.rate", "How many bursts per bar on average."),
     ("n04.notes", "How many notes each burst holds."),
-    (
-        "n04.time",
-        "How far the notes of a burst spread in time, in ticks.",
-    ),
-    (
-        "n04.pitch",
-        "How far the notes of a burst spread in pitch, in semitones.",
-    ),
-    (
-        "n05",
-        "Fills a shape drawn by an upper and a lower edge with random notes.",
-    ),
+    ("n04.time", "How far the notes of a burst spread in time, in ticks."),
+    ("n04.pitch", "How far the notes of a burst spread in pitch, in semitones."),
+    ("n05", "Fills a shape drawn by an upper and a lower edge with random notes."),
     (
         "n05.upper",
         "The shape's upper edge across the selection, as a share of the generating range (Octave … Octave + Range).",
@@ -7260,94 +5334,37 @@ const RANDOMIZE_HELP: &[(&str, &str)] = &[
         "n05.lower",
         "The shape's lower edge across the selection, as a share of the generating range (Octave … Octave + Range).",
     ),
-    (
-        "n05.density",
-        "How many notes per beat and per semitone fill the shape.",
-    ),
-    (
-        "n05.soft",
-        "How many semitones the edges fade over, so the shape's border is ragged rather than sharp.",
-    ),
-    (
-        "n06",
-        "Repeats a short random motif, changing it a little on every repeat.",
-    ),
+    ("n05.density", "How many notes per beat and per semitone fill the shape."),
+    ("n05.soft", "How many semitones the edges fade over, so the shape's border is ragged rather than sharp."),
+    ("n06", "Repeats a short random motif, changing it a little on every repeat."),
     ("n06.beats", "How many beats the motif lasts."),
-    (
-        "n06.mutation",
-        "The share of the motif's notes changed on each repeat.",
-    ),
-    (
-        "n06.mutate",
-        "What a change alters: the pitch, the onset, whether the note plays, or all of these.",
-    ),
-    (
-        "n06.transpose",
-        "The transposition of each repeat in turn, in semitones; the list repeats.",
-    ),
-    (
-        "n07",
-        "For Randomize Levels: moves some selected notes a few scale degrees up or down (seeded).",
-    ),
+    ("n06.mutation", "The share of the motif's notes changed on each repeat."),
+    ("n06.mutate", "What a change alters: the pitch, the onset, whether the note plays, or all of these."),
+    ("n06.transpose", "The transposition of each repeat in turn, in semitones; the list repeats."),
+    ("n07", "For Randomize Levels: moves some selected notes a few scale degrees up or down (seeded)."),
     ("n07.prob", "The chance that a note (or chord) is moved."),
     ("n07.step", "The largest move, in scale degrees."),
-    (
-        "n07.move",
-        "Each Note moves on its own; Each Chord as a Block moves a chord's notes together.",
-    ),
+    ("n07.move", "Each Note moves on its own; Each Chord as a Block moves a chord's notes together."),
     ("n08", "Adds quieter echoes after some of the notes."),
     ("n08.prob", "The chance that a note gets echoes."),
     ("n08.most", "The most echoes a note can get."),
-    (
-        "n08.delays",
-        "The possible gaps, in ticks, before each echo (one is picked at random for each).",
-    ),
-    (
-        "n08.decay",
-        "How much quieter each echo is than the one before.",
-    ),
-    (
-        "n09",
-        "Divides each cell into a random tuplet (3, 4, 5 …) and places the random notes on it.",
-    ),
+    ("n08.delays", "The possible gaps, in ticks, before each echo (one is picked at random for each)."),
+    ("n08.decay", "How much quieter each echo is than the one before."),
+    ("n09", "Divides each cell into a random tuplet (3, 4, 5 …) and places the random notes on it."),
     ("n09.subs", "The subdivisions a cell may take."),
-    (
-        "n09.weights",
-        "The relative chance of each subdivision, in the same order.",
-    ),
-    (
-        "n09.cell",
-        "The span divided into a tuplet: a beat, half a bar, or a bar.",
-    ),
+    ("n09.weights", "The relative chance of each subdivision, in the same order."),
+    ("n09.cell", "The span divided into a tuplet: a beat, half a bar, or a bar."),
     (
         "n10",
         "Shapes the random notes by their place in the bar: each grid position has its own population and velocity.",
     ),
     ("n10.grid", "The grid the bar is divided into."),
-    (
-        "n10.weights",
-        "The population weight of each grid position in turn, in percent; the list repeats.",
-    ),
-    (
-        "n10.vel",
-        "The velocity of each grid position in turn; the list repeats.",
-    ),
-    (
-        "n11",
-        "Generates random notes only where other notes are silent.",
-    ),
-    (
-        "n11.in",
-        "Whose silence counts: the selection's, the whole track's, or all tracks'.",
-    ),
-    (
-        "n11.rest",
-        "Only rests at least this long, in ticks, are filled.",
-    ),
-    (
-        "n11.margin",
-        "Keeps this many ticks free at both ends of every rest.",
-    ),
+    ("n10.weights", "The population weight of each grid position in turn, in percent; the list repeats."),
+    ("n10.vel", "The velocity of each grid position in turn; the list repeats."),
+    ("n11", "Generates random notes only where other notes are silent."),
+    ("n11.in", "Whose silence counts: the selection's, the whole track's, or all tracks'."),
+    ("n11.rest", "Only rests at least this long, in ticks, are filled."),
+    ("n11.margin", "Keeps this many ticks free at both ends of every rest."),
 ];
 
 #[allow(clippy::too_many_lines)]
@@ -7360,14 +5377,7 @@ fn rnd_spec() -> ToolSpec {
         choice("scale", "Scale", scale_names(), 0),
         choice("length", "Length", NOTE_VALUES, 4),
         ticks("length.ticks", "Custom length", 1, 1 << 40, 240),
-        float(
-            "variation",
-            "Length variation (shorter ↔ longer)",
-            -1.0,
-            1.0,
-            0.0,
-            "",
-        ),
+        float("variation", "Length variation (shorter ↔ longer)", -1.0, 1.0, 0.0, ""),
         float("population", "Population", 0.0, 100.0, 50.0, "%"),
         int("stack", "Stack (polyphony)", 1, 16, 1),
         flag("merge", "Merge same notes", false),
@@ -7379,15 +5389,7 @@ fn rnd_spec() -> ToolSpec {
         adv_switch(1, "Random walk"),
         int("a1.step", "Largest step (scale degrees)", 1, 12, 2).adv(1),
         adv_switch(2, "Weighted scale degrees"),
-        list(
-            "a2.weights",
-            "Weight per degree",
-            0,
-            100,
-            16,
-            &[8, 2, 5, 2, 6, 3, 1],
-        )
-        .adv(2),
+        list("a2.weights", "Weight per degree", 0, 100, 16, &[8, 2, 5, 2, 6, 3, 1]).adv(2),
         adv_switch(3, "Per-pitch probability"),
         list(
             "a3.prob",
@@ -7401,33 +5403,16 @@ fn rnd_spec() -> ToolSpec {
         adv_switch(4, "Per-subchannel probability"),
         list("a4.weights", "Weight by subchannel", 0, 100, 4096, &[1, 1]).adv(4),
         adv_switch(5, "Density envelope"),
-        curve(
-            "a5.curve",
-            "Population across the range",
-            Curve::line(0.2, 1.0),
-        )
-        .adv(5),
+        curve("a5.curve", "Population across the range", Curve::line(0.2, 1.0)).adv(5),
         adv_switch(6, "Overlap constraint solver"),
         int("a6.max", "Most simultaneous notes", 1, 16, 2).adv(6),
         adv_switch(7, "Symmetry-preserving"),
-        choice(
-            "a7.axis",
-            "Mirror",
-            &["Time (palindrome)", "Pitch (around the center)"],
-            0,
-        )
-        .adv(7),
+        choice("a7.axis", "Mirror", &["Time (palindrome)", "Pitch (around the center)"], 0).adv(7),
         adv_switch(8, "Seed morphing"),
         seed("a8.seed").adv(8),
         float("a8.mix", "Seed A → seed B", 0.0, 1.0, 0.5, "").adv(8),
         adv_switch(9, "Distribution choice"),
-        choice(
-            "a9.dist",
-            "Distribution",
-            super::super::rng::Distribution::NAMES,
-            1,
-        )
-        .adv(9),
+        choice("a9.dist", "Distribution", super::super::rng::Distribution::NAMES, 1).adv(9),
         adv_switch(10, "Pattern-conditioned randomness"),
         // V09-S34: functions declared by stable id (TOOL_CATALOG n01 … n11).
         flag("n01", "Seed lattice", false),
@@ -7439,14 +5424,7 @@ fn rnd_spec() -> ToolSpec {
         float("n02.rn", "Rest → note", 0.0, 100.0, 25.0, "%"),
         choice("n02.grid", "Markov grid", art_grid_values(), 4),
         flag("n03", "Chord-tone generation", false),
-        list(
-            "n03.chords",
-            "Chords (scale degrees)",
-            1,
-            7,
-            64,
-            &[1, 6, 4, 5],
-        ),
+        list("n03.chords", "Chords (scale degrees)", 1, 7, 64, &[1, 6, 4, 5]),
         choice("n03.len", "Chord length", RND_CHORD_LEN, 0),
         choice("n03.type", "Chord type", RND_CHORD_TYPES, 0),
         float("n03.tension", "Tension notes", 0.0, 100.0, 10.0, "%"),
@@ -7456,37 +5434,15 @@ fn rnd_spec() -> ToolSpec {
         ticks("n04.time", "Time spread", 0, 1 << 40, 120),
         int("n04.pitch", "Pitch spread (semitones)", 0, 48, 5),
         flag("n05", "Shape fill", false),
-        curve(
-            "n05.upper",
-            "Upper edge",
-            Curve::smooth(vec![(0.0, 0.5), (0.5, 1.0), (1.0, 0.5)]),
-        ),
-        curve(
-            "n05.lower",
-            "Lower edge",
-            Curve::smooth(vec![(0.0, 0.5), (0.5, 0.0), (1.0, 0.5)]),
-        ),
-        float(
-            "n05.density",
-            "Density (notes per beat per semitone)",
-            0.01,
-            64.0,
-            0.5,
-            "",
-        ),
+        curve("n05.upper", "Upper edge", Curve::smooth(vec![(0.0, 0.5), (0.5, 1.0), (1.0, 0.5)])),
+        curve("n05.lower", "Lower edge", Curve::smooth(vec![(0.0, 0.5), (0.5, 0.0), (1.0, 0.5)])),
+        float("n05.density", "Density (notes per beat per semitone)", 0.01, 64.0, 0.5, ""),
         int("n05.soft", "Edge softness (semitones)", 0, 24, 2),
         flag("n06", "Motif mutation", false),
         int("n06.beats", "Motif length (beats)", 1, 64, 4),
         float("n06.mutation", "Mutation per repeat", 0.0, 100.0, 20.0, "%"),
         choice("n06.mutate", "Mutate", RND_MUTATE, 3),
-        list(
-            "n06.transpose",
-            "Transposition per repeat (semitones)",
-            -24,
-            24,
-            64,
-            &[0],
-        ),
+        list("n06.transpose", "Transposition per repeat (semitones)", -24, 24, 64, &[0]),
         flag("n07", "Pitch scatter", false),
         float("n07.prob", "Scatter probability", 0.0, 100.0, 50.0, "%"),
         int("n07.step", "Largest step (scale degrees)", 1, 14, 2),
@@ -7494,14 +5450,7 @@ fn rnd_spec() -> ToolSpec {
         flag("n08", "Stochastic echoes", false),
         float("n08.prob", "Echo probability", 0.0, 100.0, 50.0, "%"),
         int("n08.most", "Most echoes", 1, 16, 3),
-        list(
-            "n08.delays",
-            "Delays (ticks)",
-            1,
-            100_000,
-            32,
-            &[120, 240, 360],
-        ),
+        list("n08.delays", "Delays (ticks)", 1, 100_000, 32, &[120, 240, 360]),
         float("n08.decay", "Decay per echo", 0.0, 90.0, 30.0, "%"),
         flag("n09", "Tuplet dice", false),
         list("n09.subs", "Subdivisions", 1, 32, 32, &[3, 4, 5, 6, 7]),
@@ -7509,22 +5458,8 @@ fn rnd_spec() -> ToolSpec {
         choice("n09.cell", "Cell", RND_CELLS, 0),
         flag("n10", "Metric profile", false),
         choice("n10.grid", "Profile grid", art_grid_values(), 3),
-        list(
-            "n10.weights",
-            "Population weight per position",
-            0,
-            100,
-            64,
-            &[100, 30, 60, 30, 80, 30, 60, 30],
-        ),
-        list(
-            "n10.vel",
-            "Velocity per position",
-            1,
-            127,
-            64,
-            &[120, 70, 95, 70, 110, 70, 95, 70],
-        ),
+        list("n10.weights", "Population weight per position", 0, 100, 64, &[100, 30, 60, 30, 80, 30, 60, 30]),
+        list("n10.vel", "Velocity per position", 1, 127, 64, &[120, 70, 95, 70, 110, 70, 95, 70]),
         flag("n11", "Rest-only generation", false),
         choice("n11.in", "Silent in", RND_SILENT, 0),
         ticks("n11.rest", "Shortest rest", 0, 1 << 40, 240),
@@ -7539,16 +5474,9 @@ fn rnd_spec() -> ToolSpec {
         summary: "Generates random notes in a key and range over the selection's time span, or randomizes the selected notes' levels (repeatable with the seed).",
         params: p,
         advanced: vec![
-            "Random walk",
-            "Weighted scale degrees",
-            "Per-pitch probability",
-            "Per-subchannel probability",
-            "Density envelope",
-            "Overlap constraint solver",
-            "Symmetry-preserving",
-            "Seed morphing",
-            "Distribution choice",
-            "Pattern-conditioned randomness",
+            "Random walk", "Weighted scale degrees", "Per-pitch probability", "Per-subchannel probability",
+            "Density envelope", "Overlap constraint solver", "Symmetry-preserving", "Seed morphing",
+            "Distribution choice", "Pattern-conditioned randomness",
         ],
         functions: [
             ("n01", "Seed lattice", 110),
@@ -7571,20 +5499,17 @@ fn rnd_spec() -> ToolSpec {
     }
 }
 
-/// The Randomizer's v0.9 functions declared by id (TOOL_CATALOG
-/// `randomize` n01 … n11). `None` = switched off; with every one off the
-/// kernel is the v0.8 one.
+/// The Randomizer's v0.9 functions declared by id (TOOL_CATALOG `randomize` n01 … n11). `None` = switched off; with
+/// every one off the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct RndNew {
-    /// n01: region (0 whole range, 1 bar, 2 N bars, 3 marker section), bars
-    /// per region, region seed step.
+    /// n01: region (0 whole range, 1 bar, 2 N bars, 3 marker section), bars per region, region seed step.
     lattice: Option<(usize, u64, u64)>,
     /// n02: note → note and rest → note probabilities, grid ticks.
     markov: Option<(f64, f64, u64)>,
-    /// n03: chord degrees (0-based), chord length (0 bar, 1 two bars, 2 four
-    /// bars, 3 half note, 4 quarter), chord degrees above the root, tension
-    /// share.
-    chords: Option<(Vec<i64>, usize, &'static [i64], f64)>,
+    /// n03: chord degrees (0-based), chord length (0 bar, 1 two bars, 2 four bars, 3 half note, 4 quarter), chord
+    /// degrees above the root, tension share.
+    chords: Option<(Vec<i64>, usize, &'static [i64], f64, usize)>,
     /// n04: bursts per bar, notes per burst, time spread, pitch spread.
     bursts: Option<(f64, u64, u64, i64)>,
     /// n05: upper / lower edge, density, edge softness.
@@ -7598,47 +5523,41 @@ struct RndNew {
     echoes: Option<(f64, u64, Vec<u64>, f64)>,
     /// n09: subdivisions, their weights, cell (0 beat, 1 half bar, 2 bar).
     tuplets: Option<(Vec<u64>, Vec<f64>, usize)>,
-    /// n10: grid ticks, weight per position (fractions), velocity per
-    /// position.
+    /// n10: grid ticks, weight per position (fractions), velocity per position.
     profile: Option<(u64, Vec<f64>, Vec<i64>)>,
-    /// n11: silent in (0 the selection, 1 the track, 2 all tracks), shortest
-    /// rest, margin.
+    /// n11: silent in (0 the selection, 1 the track, 2 all tracks), shortest rest, margin.
     rests: Option<(usize, u64, u64)>,
 }
 
+/// n03's chord shapes in scale degrees.
+fn rnd_chord_shape(kind: usize) -> &'static [i64] {
+    match kind {
+        0 => &[0, 2, 4],
+        1 => &[0, 2, 4, 6],
+        2 => &[0, 2, 4, 6, 8],
+        _ => &[0, 3, 4],
+    }
+}
+
 impl RndNew {
-    fn from(p: &Params, ctx: &super::super::Ctx) -> RndNew {
+    /// `all`: functions built although switched off (a graph switches them per unit, v1.4).
+    fn from(p: &Params, ctx: &super::super::Ctx, all: &[&str]) -> RndNew {
         let pct = |k: &str| p.float(k) / 100.0;
         let musical = |k: &str| note_value(p.choice(k).min(art_grid_values().len() - 1), 1, ctx);
         RndNew {
-            lattice: p.flag("n01").then(|| {
-                (
-                    p.choice("n01.region"),
-                    p.int("n01.bars").max(1) as u64,
-                    p.int("n01.step").max(1) as u64,
-                )
-            }),
-            markov: p
-                .flag("n02")
+            lattice: (p.flag("n01") || all.contains(&"n01"))
+                .then(|| (p.choice("n01.region"), p.int("n01.bars").max(1) as u64, p.int("n01.step").max(1) as u64)),
+            markov: (p.flag("n02") || all.contains(&"n02"))
                 .then(|| (pct("n02.nn"), pct("n02.rn"), musical("n02.grid").max(1))),
-            chords: p.flag("n03").then(|| {
-                let mut degs: Vec<i64> = p
-                    .list("n03.chords")
-                    .iter()
-                    .map(|&d| d.clamp(1, 7) - 1)
-                    .collect();
+            chords: (p.flag("n03") || all.contains(&"n03")).then(|| {
+                let mut degs: Vec<i64> = p.list("n03.chords").iter().map(|&d| d.clamp(1, 7) - 1).collect();
                 if degs.is_empty() {
                     degs.push(0);
                 }
-                let shape: &'static [i64] = match p.choice("n03.type") {
-                    0 => &[0, 2, 4],
-                    1 => &[0, 2, 4, 6],
-                    2 => &[0, 2, 4, 6, 8],
-                    _ => &[0, 3, 4],
-                };
-                (degs, p.choice("n03.len"), shape, pct("n03.tension"))
+                let shape = rnd_chord_shape(p.choice("n03.type"));
+                (degs, p.choice("n03.len"), shape, pct("n03.tension"), p.choice("n03.type"))
             }),
-            bursts: p.flag("n04").then(|| {
+            bursts: (p.flag("n04") || all.contains(&"n04")).then(|| {
                 (
                     p.float("n04.rate").max(0.0),
                     p.int("n04.notes").max(1) as u64,
@@ -7646,15 +5565,10 @@ impl RndNew {
                     p.int("n04.pitch").max(0),
                 )
             }),
-            shape: p.flag("n05").then(|| {
-                (
-                    p.curve("n05.upper"),
-                    p.curve("n05.lower"),
-                    p.float("n05.density").max(0.0),
-                    p.int("n05.soft").max(0),
-                )
+            shape: (p.flag("n05") || all.contains(&"n05")).then(|| {
+                (p.curve("n05.upper"), p.curve("n05.lower"), p.float("n05.density").max(0.0), p.int("n05.soft").max(0))
             }),
-            motif: p.flag("n06").then(|| {
+            motif: (p.flag("n06") || all.contains(&"n06")).then(|| {
                 let mut tr = p.list("n06.transpose");
                 if tr.is_empty() {
                     tr.push(0);
@@ -7666,48 +5580,23 @@ impl RndNew {
                     tr,
                 )
             }),
-            scatter: p.flag("n07").then(|| {
-                (
-                    pct("n07.prob"),
-                    p.int("n07.step").max(1),
-                    p.choice("n07.move") == 1,
-                )
-            }),
-            echoes: p.flag("n08").then(|| {
-                let mut d: Vec<u64> = p
-                    .list("n08.delays")
-                    .iter()
-                    .map(|&x| x.max(1) as u64)
-                    .collect();
+            scatter: p.flag("n07").then(|| (pct("n07.prob"), p.int("n07.step").max(1), p.choice("n07.move") == 1)),
+            echoes: (p.flag("n08") || all.contains(&"n08")).then(|| {
+                let mut d: Vec<u64> = p.list("n08.delays").iter().map(|&x| x.max(1) as u64).collect();
                 if d.is_empty() {
                     d.push(ctx.ppq.max(1));
                 }
-                (
-                    pct("n08.prob"),
-                    p.int("n08.most").max(1) as u64,
-                    d,
-                    pct("n08.decay").clamp(0.0, 0.9),
-                )
+                (pct("n08.prob"), p.int("n08.most").max(1) as u64, d, pct("n08.decay").clamp(0.0, 0.9))
             }),
-            tuplets: p.flag("n09").then(|| {
-                let subs: Vec<u64> = p
-                    .list("n09.subs")
-                    .iter()
-                    .map(|&s| s.clamp(1, 32) as u64)
-                    .collect();
+            tuplets: (p.flag("n09") || all.contains(&"n09")).then(|| {
+                let subs: Vec<u64> = p.list("n09.subs").iter().map(|&s| s.clamp(1, 32) as u64).collect();
                 let subs = if subs.is_empty() { vec![4] } else { subs };
                 let w = p.list("n09.weights");
-                let weights = (0..subs.len())
-                    .map(|i| w.get(i).map_or(1.0, |&x| x.max(0) as f64))
-                    .collect();
+                let weights = (0..subs.len()).map(|i| w.get(i).map_or(1.0, |&x| x.max(0) as f64)).collect();
                 (subs, weights, p.choice("n09.cell"))
             }),
-            profile: p.flag("n10").then(|| {
-                let w: Vec<f64> = p
-                    .list("n10.weights")
-                    .iter()
-                    .map(|&x| x as f64 / 100.0)
-                    .collect();
+            profile: (p.flag("n10") || all.contains(&"n10")).then(|| {
+                let w: Vec<f64> = p.list("n10.weights").iter().map(|&x| x as f64 / 100.0).collect();
                 let v = p.list("n10.vel");
                 (
                     musical("n10.grid").max(1),
@@ -7715,13 +5604,8 @@ impl RndNew {
                     if v.is_empty() { vec![100] } else { v },
                 )
             }),
-            rests: p.flag("n11").then(|| {
-                (
-                    p.choice("n11.in"),
-                    p.ticks("n11.rest"),
-                    p.ticks("n11.margin"),
-                )
-            }),
+            rests: (p.flag("n11") || all.contains(&"n11"))
+                .then(|| (p.choice("n11.in"), p.ticks("n11.rest"), p.ticks("n11.margin"))),
         }
     }
 
@@ -7752,19 +5636,13 @@ impl RndNew {
 }
 
 /// Cells covering `[a, b)`: beats (`kind` 0), half bars (1) or bars (2) of
-/// the meter — `(start, length)`, the first holding `a`. `None` past `cap`
-/// cells (refused at once when even the longest cells would need more).
-fn rnd_cells(
-    meter: &crate::view::grid::MeterMap,
-    ppq: u64,
-    a: u64,
-    b: u64,
-    kind: usize,
-    cap: u64,
-) -> Option<Vec<(u64, u64)>> {
+/// the meter — `(start, length)`, the first holding `a`. `None`
+/// when there is no memory for them (known at once when even the longest cells
+/// need more).
+fn rnd_cells(meter: &crate::view::grid::MeterMap, ppq: u64, a: u64, b: u64, kind: usize) -> Option<Vec<(u64, u64)>> {
     // The longest bar a signature allows: 255 whole notes.
     let longest = ppq.max(1).saturating_mul(4 * 255);
-    if b.saturating_sub(a) / longest > cap {
+    if !crate::memory::room_for::<(u64, u64)>(b.saturating_sub(a) / longest) {
         return None;
     }
     let mut v = Vec::new();
@@ -7775,16 +5653,11 @@ fn rnd_cells(
             0 => (m.beat_start, m.beat_len.max(1)),
             1 => {
                 let h = (m.bar_len / 2).max(1);
-                if t - m.bar_start < h {
-                    (m.bar_start, h)
-                } else {
-                    (m.bar_start + h, (m.bar_len - h).max(1))
-                }
+                if t - m.bar_start < h { (m.bar_start, h) } else { (m.bar_start + h, (m.bar_len - h).max(1)) }
             }
             _ => (m.bar_start, m.bar_len.max(1)),
         };
-        v.push((s, len));
-        if v.len() as u64 > cap {
+        if !crate::memory::try_push(&mut v, (s, len)) {
             return None;
         }
         let next = s.saturating_add(len);
@@ -7794,6 +5667,13 @@ fn rnd_cells(
         t = next;
     }
     Some(v)
+}
+
+/// Adds a generated note; without memory it is noted ([`crate::memory::take_shortage`]) and the run ends.
+fn generate(out: &mut Vec<Gen>, g: Gen) {
+    if !crate::memory::try_push(out, g) {
+        crate::memory::note_shortage(out.len() as u64);
+    }
 }
 
 /// One generated note: start, length, pitch, base velocity.
@@ -7811,10 +5691,13 @@ struct Region {
     seed_b: u64,
 }
 
-/// The Randomizer's generation settings (shared by the slot clock and the
-/// v0.9 generators).
+/// The Randomizer's generation settings (shared by the slot clock and the v0.9 generators).
 struct RndGen<'a> {
     new: &'a RndNew,
+    /// v1.4: every musical grid's ticks (a graph on n02.grid / n10.grid).
+    grids: &'a [u64],
+    /// v1.4: n02, n03, n10, n04, n05 as set (a graph switches them per slot, bar or column).
+    on: [bool; 5],
     /// Control Sweeps evaluated at each generated unit (E0422).
     sp: Option<&'a SweptParams>,
     ctx: Option<&'a super::super::Ctx>,
@@ -7828,8 +5711,7 @@ struct RndGen<'a> {
 }
 
 impl RndGen<'_> {
-    /// Float parameter `key` (the value `base` without a sweep of it) at
-    /// a unit starting at `t` (E0422: Time-measured).
+    /// Float parameter `key` (the value `base` without a sweep of it) at a unit starting at `t` (E0422: Time-measured).
     fn f_at(&self, key: &str, base: f64, t: u64) -> f64 {
         match self.sp {
             Some(sp) if sp.drives(key) => sp.float(key, &rnd_unit(t), Place::unit(0, 1)),
@@ -7853,6 +5735,22 @@ impl RndGen<'_> {
         }
     }
 
+    /// v1.4: menu `key` at a unit starting at `t`.
+    fn c_at(&self, key: &str, base: usize, t: u64) -> usize {
+        match self.sp {
+            Some(sp) if sp.drives(key) => sp.choice(key, &rnd_unit(t), Place::unit(0, 1)),
+            _ => base,
+        }
+    }
+
+    /// v1.4: switch `key` at a unit starting at `t`.
+    fn b_at(&self, key: &str, base: bool, t: u64) -> bool {
+        match self.sp {
+            Some(sp) if sp.drives(key) => sp.flag(key, &rnd_unit(t), Place::unit(0, 1)),
+            _ => base,
+        }
+    }
+
     /// A length with the variation.
     fn length(&self, r: &mut Rng) -> u64 {
         let mut d = self.len as f64;
@@ -7864,10 +5762,7 @@ impl RndGen<'_> {
 
     /// The lowest and highest pitch of the range.
     fn bounds(&self) -> (i64, i64) {
-        (
-            self.scale.pitch_of(self.lo_deg),
-            self.scale.pitch_of(self.lo_deg + self.n_deg),
-        )
+        (self.scale.pitch_of(self.lo_deg), self.scale.pitch_of(self.lo_deg + self.n_deg))
     }
 
     /// The selection's place of `t` (0 … 1).
@@ -7875,23 +5770,34 @@ impl RndGen<'_> {
         (t.saturating_sub(self.t0) as f64 / (self.t1 - self.t0) as f64).clamp(0.0, 1.0)
     }
 
-    /// n10: the population weight and velocity of the grid position of `t`
-    /// in its bar.
+    /// n10: the population weight and velocity of the grid position of `t` in its bar.
     fn profile_at(&self, t: u64) -> Option<(f64, u8)> {
         let ((g, w, v), Some(ctx)) = (self.new.profile.as_ref()?, self.ctx) else {
             return None;
+        };
+        // v1.4: n10 on / off and its grid per slot.
+        if !self.b_at("n10", self.on[2], t) {
+            return None;
+        }
+        let g = &match self.sp {
+            Some(sp) if sp.drives("n10.grid") => {
+                let c = sp.choice("n10.grid", &rnd_unit(t), Place::unit(0, 1));
+                self.grids[c.min(self.grids.len() - 1)]
+            }
+            _ => *g,
         };
         let m = metric_position(&ctx.meter, t);
         let i = ((t - m.bar_start + g / 2) / g) as usize;
         Some((w[i % w.len()], v[i % v.len()].clamp(1, 127) as u8))
     }
 
-    /// n03: the chord-tone and tension pitches of the range at `t` (chord
-    /// index counted from `rs`).
+    /// n03: the chord-tone and tension pitches of the range at `t` (chord index counted from `rs`).
     fn chord_index(&self, t: u64, rs: u64) -> u64 {
-        let Some((_, len, _, _)) = &self.new.chords else {
+        let Some((_, len, _, _, _)) = &self.new.chords else {
             return 0;
         };
+        // v1.4: the chord length per slot.
+        let len = &self.c_at("n03.len", *len, t);
         match (len, self.ctx) {
             (0..=2, Some(ctx)) => {
                 let bars = [1, 2, 4][*len];
@@ -7899,23 +5805,19 @@ impl RndGen<'_> {
                 metric_position(&ctx.meter, t).bar.saturating_sub(a) / bars
             }
             (0..=2, None) => t.saturating_sub(rs) / (self.len.max(1) * 16),
-            (3, _) => {
-                t.saturating_sub(rs) / self.ctx.map_or(960, |c| c.ppq).saturating_mul(2).max(1)
-            }
+            (3, _) => t.saturating_sub(rs) / self.ctx.map_or(960, |c| c.ppq).saturating_mul(2).max(1),
             _ => t.saturating_sub(rs) / self.ctx.map_or(960, |c| c.ppq).max(1),
         }
     }
 
-    /// n03: chord tones and tension tones (scale tones off the chord) in the
-    /// range for chord `k`.
-    fn chord_pitches(&self, k: u64) -> ChordPitches {
-        let Some((degs, _, shape, _)) = &self.new.chords else {
+    /// n03: chord tones and tension tones (scale tones off the chord) in the range for chord `k`.
+    fn chord_pitches(&self, k: u64, kind: usize) -> ChordPitches {
+        let Some((degs, _, _, _, _)) = &self.new.chords else {
             return (Vec::new(), Vec::new());
         };
+        let shape = rnd_chord_shape(kind);
         let root = degs[(k % degs.len() as u64) as usize];
-        let mask = shape.iter().fold(0u16, |m, &d| {
-            m | 1 << self.scale.pitch_of(root + d).rem_euclid(12)
-        });
+        let mask = shape.iter().fold(0u16, |m, &d| m | 1 << self.scale.pitch_of(root + d).rem_euclid(12));
         let (lo, hi) = self.bounds();
         let mut tones = Vec::new();
         let mut tension = Vec::new();
@@ -7929,31 +5831,26 @@ impl RndGen<'_> {
         (tones, tension)
     }
 
-    /// n03: a pitch from chord `pitches` (tension tones at the tension
-    /// share).
+    /// n03: a pitch from chord `pitches` (tension tones at the tension share).
     fn chord_pitch(&self, r: &mut Rng, pitches: &ChordPitches, t: u64) -> i64 {
         let tension = self.new.chords.as_ref().map_or(0.0, |c| c.3);
         let tension = self.pct_at("n03.tension", tension, t);
-        let pool = if !pitches.1.is_empty() && r.chance(tension) || pitches.0.is_empty() {
-            &pitches.1
-        } else {
-            &pitches.0
-        };
+        let pool =
+            if !pitches.1.is_empty() && r.chance(tension) || pitches.0.is_empty() { &pitches.1 } else { &pitches.0 };
         if pool.is_empty() {
             return self.bounds().0;
         }
         pool[r.below(pool.len() as u64) as usize]
     }
 
-    /// A pitch for a generator (bursts, shape fill centres): n03's chords, or
-    /// any scale pitch in the range.
+    /// A pitch for a generator (bursts, shape fill centres): n03's chords, or any scale pitch in the range.
     fn any_pitch(&self, r: &mut Rng, t: u64, rs: u64) -> i64 {
-        if self.new.chords.is_some() {
-            let pitches = self.chord_pitches(self.chord_index(t, rs));
+        if self.new.chords.is_some() && self.b_at("n03", self.on[1], t) {
+            let kind = self.c_at("n03.type", self.new.chords.as_ref().map_or(0, |c| c.4), t);
+            let pitches = self.chord_pitches(self.chord_index(t, rs), kind);
             return self.chord_pitch(r, &pitches, t);
         }
-        self.scale
-            .pitch_of(self.lo_deg + r.below(self.n_deg.max(0) as u64 + 1) as i64)
+        self.scale.pitch_of(self.lo_deg + r.below(self.n_deg.max(0) as u64 + 1) as i64)
     }
 
     /// n04 over `[a, b)`: per bar, `rate` burst centres (the fraction as a
@@ -7962,12 +5859,21 @@ impl RndGen<'_> {
         let (Some((rate, notes, spread, pspread)), Some(ctx)) = (&self.new.bursts, self.ctx) else {
             return;
         };
-        let Some(bars) = rnd_cells(&ctx.meter, ctx.ppq, a, b, 2, RND_MAX_CELLS) else {
+        let Some(bars) = rnd_cells(&ctx.meter, ctx.ppq, a, b, 2) else {
             return;
         };
         let lat = Lattice::of_scale(self.scale);
         let salt = salt_of("n04");
         for (bs, bl) in bars {
+            if crate::memory::is_short() {
+                return;
+            }
+            // v1.4: n04 on / off, its time and pitch spread per bar.
+            if !self.b_at("n04", self.on[3], bs) {
+                continue;
+            }
+            let spread = &(self.i_at("n04.time", *spread as i64, bs).max(0) as u64);
+            let pspread = &self.i_at("n04.pitch", *pspread, bs).max(0);
             // Each bar's rate and burst size (its own under a sweep).
             let rate = self.f_at("n04.rate", *rate, bs).max(0.0);
             let notes = &(self.i_at("n04.notes", *notes as i64, bs).max(1) as u64);
@@ -7979,24 +5885,20 @@ impl RndGen<'_> {
                 let cp = self.any_pitch(&mut rc, centre, region.start);
                 let vel = self.profile_at(centre).map_or(100, |x| x.1);
                 for _ in 0..*notes {
-                    let dt = rc.range_i64(
-                        -(*spread as i64).min(i64::MAX / 2),
-                        (*spread as i64).min(i64::MAX / 2),
-                    );
+                    let dt = rc.range_i64(-(*spread as i64).min(i64::MAX / 2), (*spread as i64).min(i64::MAX / 2));
                     let s = i128::from(centre) + i128::from(dt);
                     let p = lat.nearest(cp + rc.range_i64(-pspread, *pspread));
                     let d = self.length(&mut rc);
                     if s >= i128::from(a) && s < i128::from(b) {
-                        out.push((s as u64, d, p, vel));
+                        generate(out, (s as u64, d, p, vel));
                     }
                 }
             }
         }
     }
 
-    /// n05 over `[a, b)`: per beat column and scale pitch between the two
-    /// edges, `density` notes (the fraction as a chance), tapering over the
-    /// soft edge.
+    /// n05 over `[a, b)`: per beat column and scale pitch between the two edges, `density` notes (the fraction as a
+    /// chance), tapering over the soft edge.
     fn shape_fill(&self, region: &Region, a: u64, b: u64, out: &mut Vec<Gen>) {
         let Some((upper, lower, density, soft)) = &self.new.shape else {
             return;
@@ -8005,7 +5907,16 @@ impl RndGen<'_> {
         let (lo, hi) = self.bounds();
         let salt = salt_of("n05");
         let mut col = a;
-        while col < b {
+        while col < b && !crate::memory::is_short() {
+            // v1.4: n05 on / off and its soft edge per column.
+            if !self.b_at("n05", self.on[4], col) {
+                col = col.saturating_add(beat);
+                if col == u64::MAX {
+                    break;
+                }
+                continue;
+            }
+            let soft = &self.i_at("n05.soft", *soft, col).max(0);
             let x = self.place(col.saturating_add(beat / 2));
             let mut top = lo as f64 + (hi - lo) as f64 * upper.eval(x).clamp(0.0, 1.0);
             let mut bottom = lo as f64 + (hi - lo) as f64 * lower.eval(x).clamp(0.0, 1.0);
@@ -8022,11 +5933,7 @@ impl RndGen<'_> {
                     continue;
                 }
                 let outside = (bottom - p as f64).max(p as f64 - top).max(0.0);
-                let w = if outside <= 0.0 {
-                    1.0
-                } else {
-                    1.0 - outside / (*soft as f64 + 1.0)
-                };
+                let w = if outside <= 0.0 { 1.0 } else { 1.0 - outside / (*soft as f64 + 1.0) };
                 if w <= 0.0 {
                     continue;
                 }
@@ -8036,7 +5943,7 @@ impl RndGen<'_> {
                 for _ in 0..count {
                     let s = col + r.below(width);
                     let vel = self.profile_at(s).map_or(100, |x| x.1);
-                    out.push((s, self.length(&mut r), p, vel));
+                    generate(out, (s, self.length(&mut r), p, vel));
                 }
             }
             col = col.saturating_add(beat);
@@ -8046,20 +5953,31 @@ impl RndGen<'_> {
         }
     }
 
-    /// n06: the motif `motif` (notes of `[region.start, region.start + len)`)
-    /// repeated across the region, each repeat mutating a share of its notes
-    /// independently and transposed by the cycled list.
+    /// n06: the motif `motif` (notes of `[region.start, region.start + len)`) repeated across the region, each repeat
+    /// mutating a share of its notes independently and transposed by the cycled list.
     fn repeat_motif(&self, region: &Region, motif: &[Gen], out: &mut Vec<Gen>) {
-        let Some((m, share, kind, transpose)) = &self.new.motif else {
+        let Some((m, ..)) = &self.new.motif else {
             return;
         };
+        self.repeat_motif_in(region, motif, *m, &|_| true, out);
+    }
+
+    /// [`RndGen::repeat_motif`] with the motif length `m` (ticks) and the repeats `on(k)` (v1.4: a graph on n06 per
+    /// repeat; n06.mutate per repeat).
+    fn repeat_motif_in(&self, region: &Region, motif: &[Gen], m: u64, on: &dyn Fn(u64) -> bool, out: &mut Vec<Gen>) {
+        let Some((_, share, kind, transpose)) = &self.new.motif else {
+            return;
+        };
+        let m = &m.max(1);
         let lat = Lattice::of_scale(self.scale);
         let salt = salt_of("n06");
         let mut k = 1u64;
-        while let Some(off) = m
-            .checked_mul(k)
-            .filter(|o| region.start.saturating_add(*o) < region.end)
-        {
+        while let Some(off) = m.checked_mul(k).filter(|o| region.start.saturating_add(*o) < region.end) {
+            if !on(k) {
+                k += 1;
+                continue;
+            }
+            let kind = &self.c_at("n06.mutate", *kind, region.start.saturating_add(off));
             let tr = transpose[((k - 1) % transpose.len() as u64) as usize];
             // The repeat's mutation share (its own under a sweep).
             let share = self.pct_at("n06.mutation", *share, region.start.saturating_add(off));
@@ -8067,11 +5985,7 @@ impl RndGen<'_> {
                 let mut r = stream(region.seed, salt, &[k, i as u64]);
                 let (mut s, mut p) = (s.saturating_add(off), p + tr);
                 if r.chance(share) {
-                    match if *kind == 3 {
-                        r.below(3) as usize
-                    } else {
-                        *kind
-                    } {
+                    match if *kind == 3 { r.below(3) as usize } else { *kind } {
                         0 => {
                             let step = [-2, -1, 1, 2][r.below(4) as usize];
                             p = lat.step(p, step);
@@ -8084,7 +5998,7 @@ impl RndGen<'_> {
                     }
                 }
                 if s < region.end {
-                    out.push((s, d, p, v));
+                    generate(out, (s, d, p, v));
                 }
             }
             k += 1;
@@ -8094,21 +6008,12 @@ impl RndGen<'_> {
 
 /// A generated unit starting at `t` (what a Time-measured sweep reads).
 fn rnd_unit(t: u64) -> TNote {
-    TNote {
-        start: t,
-        ..TNote::default()
-    }
+    TNote { start: t, ..TNote::default() }
 }
 
 /// n11: the stretches of `[t0, t1)` where the reference notes are silent
 /// for at least `shortest`, each shrunk by `margin` at both ends.
-fn rnd_rests(
-    busy: &mut [(u64, u64)],
-    t0: u64,
-    t1: u64,
-    shortest: u64,
-    margin: u64,
-) -> Vec<(u64, u64)> {
+fn rnd_rests(busy: &mut [(u64, u64)], t0: u64, t1: u64, shortest: u64, margin: u64) -> Vec<(u64, u64)> {
     busy.sort_unstable();
     let mut free = Vec::new();
     let mut at = t0;
@@ -8138,15 +6043,10 @@ fn rnd_rests(
     free
 }
 
-/// Reads the reference notes of the Randomizer's n11 (Rest-only
-/// generation): the scoped tracks' unselected notes sounding in the
-/// selection's range (`Source::context`), or every track's (`Source::aux`).
+/// Reads the reference notes of the Randomizer's n11 (Rest-only generation): the scoped tracks' unselected notes
+/// sounding in the selection's range (`Source::context`), or every track's (`Source::aux`).
 pub fn randomize_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&super::super::Ctx>,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize, ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     if !p.flag("n11") || src.stats.is_empty() || p.choice("mode") == 0 {
         return Ok(());
@@ -8178,10 +6078,14 @@ pub fn randomize_prepare(
 #[allow(clippy::too_many_lines)]
 fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
     let mode = p.choice("mode");
-    let scale = Scale::new(p.choice("key"), p.choice("scale"));
+    let (key0, scale0) = (p.choice("key"), p.choice("scale"));
+    let scale = Scale::new(key0, scale0);
     let octave = p.int("octave");
     let range = p.int("range");
-    let len = note_value(p.choice("length"), p.ticks("length.ticks"), b.ctx);
+    let len_choice = p.choice("length");
+    let len = note_value(len_choice, p.ticks("length.ticks"), b.ctx);
+    // v1.4 (P14-GRAPH-01): every note value's length, for a graph on Length.
+    let lens: Vec<u64> = (0..NOTE_VALUES.len()).map(|c| note_value(c, p.ticks("length.ticks"), b.ctx).max(1)).collect();
     let variation = p.float("variation");
     let population = p.float("population") / 100.0;
     let stack = p.int("stack").max(1) as usize;
@@ -8191,72 +6095,64 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
     let bipolar = p.flag("bipolar");
     let reset = p.flag("reset");
     let seed = p.seed("seed");
-    let walk = p.adv(1).then(|| p.int("a1.step"));
-    let weights = if p.adv(2) {
-        p.list("a2.weights")
-    } else {
-        Vec::new()
-    };
-    let pc_prob = if p.adv(3) {
-        p.list("a3.prob")
-    } else {
-        Vec::new()
-    };
-    let sub_w = if p.adv(4) {
-        p.list("a4.weights")
-    } else {
-        Vec::new()
-    };
-    let dens = p.adv(5).then(|| p.curve("a5.curve"));
+    let (a1_on, walk_step) = (p.adv(1), p.int("a1.step"));
+    // v1.4: the weights list whether a2 is on (a graph switches it per slot).
+    let (a2_on, weights) = (p.adv(2), p.list("a2.weights"));
+    let pc_prob = if p.adv(3) { p.list("a3.prob") } else { Vec::new() };
+    let sub_w = if p.adv(4) { p.list("a4.weights") } else { Vec::new() };
+    let (a5_on, dens_curve) = (p.adv(5), p.curve("a5.curve"));
     let max_sim = p.adv(6).then(|| p.int("a6.max") as usize);
     let sym = p.adv(7).then(|| p.choice("a7.axis"));
+    let (a7_on, a7_axis) = (p.adv(7), p.choice("a7.axis"));
     let morph = p.adv(8).then(|| (p.seed("a8.seed"), p.float("a8.mix")));
-    let dist = if p.adv(9) {
-        super::super::rng::Distribution::from_index(p.choice("a9.dist"))
-    } else {
-        super::super::rng::Distribution::Uniform
-    };
+    let (a9_on, a9_dist) = (p.adv(9), p.choice("a9.dist"));
     let learned = p.adv(10);
-    let new = RndNew::from(p, b.ctx);
-    // Control Sweeps evaluated at each unit (E0422: the generated slots,
-    // bars, columns and repeats at their time, n07's groups by their lead
-    // note, n08's echoes by the echoed note) — every pass over the whole
-    // selection.
+    // v1.4: functions a graph switches per slot are built either way.
+    let switched: Vec<&str> = ["n02", "n03", "n10", "n04", "n05", "n08", "n11", "n06", "n09", "n01"]
+        .into_iter()
+        .filter(|k| b.ctx.sweeps.as_ref().is_some_and(|s| s.drives(k)))
+        .collect();
+    let rnd_on = [p.flag("n02"), p.flag("n03"), p.flag("n10"), p.flag("n04"), p.flag("n05")];
+    let new = RndNew::from(p, b.ctx, &switched);
+    let grids: Vec<u64> = (0..art_grid_values().len()).map(|c| note_value(c, 1, b.ctx).max(1)).collect();
+    // Control Sweeps evaluated at each unit (E0422: the generated slots, bars, columns and repeats at their time, n07's
+    // groups by their lead note, n08's echoes by the echoed note) — every pass over the whole selection.
     let sp = SweptParams::of(p, b);
+    // v1.4 (P14-GRAPH-01): the bounds a graph can give the slot settings.
+    let drives = |k: &str| sp.as_ref().is_some_and(|s| s.drives(k));
+    let stack_max = match &sp {
+        Some(s) if s.drives("stack") => s.int_bounds("stack").1.max(stack as i64).max(1) as usize,
+        _ => stack,
+    };
+    let len_min = if drives("length") { lens.iter().copied().min().unwrap_or(len) } else { len };
+    let learned_any = learned || drives("a10");
+    // v1.4: n04 / n05 switched per bar / column: the slot clock fills where they are off.
+    let mixed_gen = drives("n04") || drives("n05");
     let song = new.needs_ctx().then(|| b.ctx.clone());
     let markers: Vec<u64> = if new.lattice.as_ref().is_some_and(|l| l.0 == 3) {
-        b.ctx
-            .markers
-            .iter()
-            .filter_map(|&m| u64::try_from(i128::from(m) - b.ctx.shift).ok())
-            .collect()
+        b.ctx.markers.iter().filter_map(|&m| u64::try_from(i128::from(m) - b.ctx.shift).ok()).collect()
     } else {
         Vec::new()
     };
     let span = b.stats.span();
     // Learned rhythms step by the notes' own inter-onset intervals.
-    let step_min = if learned {
-        b.stats.min_gap.min(len).max(1)
-    } else {
-        len.max(1)
-    };
+    let step_min = if learned_any { b.stats.min_gap.min(len_min).max(1) } else { len_min.max(1) };
     let slots = (span / step_min).saturating_add(1);
-    let mut est = if mode == 0 {
+    // v1.4: a graph on Mode picks it per note / slot (both paths run).
+    let mode_driven = drives("mode");
+    let mut est = if mode == 0 && !mode_driven {
         b.stats.count as u64
     } else {
-        slots
-            .saturating_mul(stack as u64)
-            .saturating_add(if mode == 1 { b.stats.count as u64 } else { 0 })
+        slots.saturating_mul(stack_max as u64).saturating_add(if mode == 1 || mode_driven {
+            b.stats.count as u64
+        } else {
+            0
+        })
     };
     // v0.9: the generators' bounds (the cells they walk are counted here, so
     // an impossible range is refused before anything runs).
-    if mode != 0 && !b.stats.is_empty() {
-        let refuse = |what: &str| {
-            TransformError::TooLarge(format!(
-                "The Randomizer would need more than {} {what} across the selection. Select a shorter stretch.",
-                crate::midi::group_digits(RND_MAX_CELLS)
-            ))
-        };
+    if (mode != 0 || mode_driven) && !b.stats.is_empty() {
+        let refuse = TransformError::no_room_for;
         let ctx = b.ctx;
         let t0 = b.stats.min_start;
         let t1 = b.stats.max_end.max(t0 + 1);
@@ -8267,24 +6163,14 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                 let (_, s) = super::super::shared::metric_position::bars_region(&ctx.meter, t0, n);
                 t0 - s.min(t0)
             }
-            Some((3, _, _)) => markers
-                .iter()
-                .rev()
-                .find(|&&m| m <= t0)
-                .map_or(0, |&m| t0 - m),
+            Some((3, _, _)) => markers.iter().rev().find(|&&m| m <= t0).map_or(0, |&m| t0 - m),
             _ => 0,
         };
         let a = t0 - reach;
         let regions = match new.lattice {
             Some((1, n, _)) | Some((2, n, _)) => {
-                let bars = rnd_cells(&ctx.meter, ctx.ppq, a, t1, 2, RND_MAX_CELLS)
-                    .ok_or_else(|| refuse("bars"))?
-                    .len() as u64;
-                bars / if new.lattice.is_some_and(|l| l.0 == 2) {
-                    n
-                } else {
-                    1
-                } + 1
+                let bars = rnd_cells(&ctx.meter, ctx.ppq, a, t1, 2).ok_or_else(|| refuse("bars"))?.len() as u64;
+                bars / if new.lattice.is_some_and(|l| l.0 == 2) { n } else { 1 } + 1
             }
             Some((3, _, _)) => markers.len() as u64 + 1,
             _ => 1,
@@ -8300,13 +6186,8 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     ),
                     None => (rate, notes),
                 };
-                let bars = rnd_cells(&ctx.meter, ctx.ppq, a, t1, 2, RND_MAX_CELLS)
-                    .ok_or_else(|| refuse("bars"))?
-                    .len() as u64;
-                bound = bound.saturating_add(
-                    bars.saturating_mul(rate.ceil() as u64)
-                        .saturating_mul(notes),
-                );
+                let bars = rnd_cells(&ctx.meter, ctx.ppq, a, t1, 2).ok_or_else(|| refuse("bars"))?.len() as u64;
+                bound = bound.saturating_add(bars.saturating_mul(rate.ceil() as u64).saturating_mul(notes));
             }
             if let Some((_, _, density, soft)) = &new.shape {
                 let density = &match &sp {
@@ -8314,57 +6195,106 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     None => *density,
                 };
                 let cols = (t1 - a) / ctx.ppq.max(1) + 2;
-                if cols > RND_MAX_CELLS {
-                    return Err(refuse("beats"));
-                }
                 let lo = scale.pitch_of(scale.degree_of(octave * 12).0);
-                let hi = scale
-                    .pitch_of(scale.degree_of(octave * 12).0 + scale.steps.len() as i64 * range);
+                let hi = scale.pitch_of(scale.degree_of(octave * 12).0 + scale.steps.len() as i64 * range);
+                let soft = &match &sp {
+                    Some(sp) if sp.drives("n05.soft") => sp.int_bounds("n05.soft").1.max(*soft),
+                    _ => *soft,
+                };
                 let rows = (hi - lo + 2 * soft + 1).max(1) as u64;
-                bound = bound.saturating_add(
-                    cols.saturating_mul(rows)
-                        .saturating_mul(density.ceil() as u64),
-                );
+                bound = bound.saturating_add(cols.saturating_mul(rows).saturating_mul(density.ceil() as u64));
             }
-        } else {
+        }
+        if !new.other_generator() || mixed_gen {
             let slots = if let Some((subs, _, cell)) = &new.tuplets {
-                let cells = rnd_cells(&ctx.meter, ctx.ppq, a, t1, *cell, RND_MAX_CELLS)
-                    .ok_or_else(|| refuse("cells"))?
-                    .len() as u64;
-                cells.saturating_mul(subs.iter().copied().max().unwrap_or(1))
+                // v1.4: under a graph on n09.cell every cell size may occur;
+                // under one on n09 the plain slots too.
+                let choices: Vec<usize> = if drives("n09.cell") { (0..RND_CELLS.len()).collect() } else { vec![*cell] };
+                let mut most = 0u64;
+                for c in choices {
+                    let cells = rnd_cells(&ctx.meter, ctx.ppq, a, t1, c).ok_or_else(|| refuse("cells"))?.len() as u64;
+                    most = most.max(cells.saturating_mul(subs.iter().copied().max().unwrap_or(1)));
+                }
+                if drives("n09") {
+                    most = most.saturating_add(((t1 - a) / step_min.max(1)).saturating_add(regions));
+                }
+                most
             } else {
-                let step = new.markov.map_or(step_min, |m| m.2);
+                let grid_min = grids.iter().copied().min().unwrap_or(1);
+                let step = match new.markov {
+                    Some(m) if drives("n02") || drives("n02.grid") => {
+                        let g = if drives("n02.grid") { grid_min } else { m.2 };
+                        g.min(step_min)
+                    }
+                    Some(m) => m.2,
+                    None => step_min,
+                };
                 ((t1 - a) / step.max(1)).saturating_add(regions)
             };
-            bound = slots.saturating_mul(stack as u64);
+            bound = bound.saturating_add(slots.saturating_mul(stack_max as u64));
         }
         if new.motif.is_some() {
             bound = bound.saturating_mul(2);
         }
-        est = bound.saturating_add(if mode == 1 { b.stats.count as u64 } else { 0 });
+        est = bound.saturating_add(if mode == 1 || mode_driven { b.stats.count as u64 } else { 0 });
     }
     if let Some((_, most, _, _)) = &new.echoes {
+        let most = match &sp {
+            Some(sp) if sp.drives("n08.most") => sp.int_bounds("n08.most").1.max(*most as i64).max(1) as u64,
+            _ => *most,
+        };
         est = est.saturating_mul(most.saturating_add(1));
     }
+    let (n08_on, n11_on) = (p.flag("n08"), p.flag("n11"));
+    // v1.4: n06 switched per repeat / its length and mutation per region and repeat.
+    let (n09_on, n01_on) = (p.flag("n09"), p.flag("n01"));
+    let (n06_on, n06_beats, ppq_b) = (p.flag("n06"), p.int("n06.beats").max(1), b.ctx.ppq.max(1));
+    let motif_swept = ["n06", "n06.beats", "n06.mutate"].iter().any(|k| drives(k));
     boxed(Contextual {
         f: move |src: &Source, out: &mut Output| {
             let base = out.notes.len();
             // Levels of an existing note.
-            let level = |v: u8, amt: f64, r: &mut Rng| -> i64 {
-                let base = if reset { 100.0 } else { f64::from(v) };
-                let u = if bipolar {
-                    r.bipolar(dist)
+            // v1.4 (P14-GRAPH-01): the velocity amount, Bipolar and the
+            // distribution at time `t` (a graph's value there, or as set).
+            let swp = sp.as_ref();
+            let unit_t = |t: u64| (rnd_unit(t), Place::unit(0, 1));
+            let pct_t = |k: &str, base: f64, t: u64| match swp {
+                Some(s) if s.drives(k) => {
+                    let (n, pl) = unit_t(t);
+                    s.float(k, &n, pl) / 100.0
+                }
+                _ => base,
+            };
+            let flag_t = |k: &str, base: bool, t: u64| match swp {
+                Some(s) if s.drives(k) => {
+                    let (n, pl) = unit_t(t);
+                    s.flag(k, &n, pl)
+                }
+                _ => base,
+            };
+            let dist_t = |t: u64| {
+                if flag_t("a9", a9_on, t) {
+                    let c = match swp {
+                        Some(s) if s.drives("a9.dist") => {
+                            let (n, pl) = unit_t(t);
+                            s.choice("a9.dist", &n, pl)
+                        }
+                        _ => a9_dist,
+                    };
+                    super::super::rng::Distribution::from_index(c)
                 } else {
-                    r.bipolar(dist).abs() * amt.signum()
-                };
+                    super::super::rng::Distribution::Uniform
+                }
+            };
+            let level = |v: u8, amt: f64, t: u64, r: &mut Rng| -> i64 {
+                let dist = dist_t(t);
+                let base = if reset { 100.0 } else { f64::from(v) };
+                let u =
+                    if flag_t("bipolar", bipolar, t) { r.bipolar(dist) } else { r.bipolar(dist).abs() * amt.signum() };
                 (base + u * amt.abs() * 127.0).round() as i64
             };
             // Per-subchannel probability of being randomized (levels mode).
-            let sub_index = |n: &TNote| -> usize {
-                src.track(n.track)
-                    .and_then(|t| t.sub_index(n.sub))
-                    .unwrap_or(0)
-            };
+            let sub_index = |n: &TNote| -> usize { src.track(n.track).and_then(|t| t.sub_index(n.sub)).unwrap_or(0) };
             // n08 (order 600): echoes of everything emitted since `base`.
             let echo = |out: &mut Output| -> Result<(), TransformError> {
                 let Some((prob, most, delays, decay)) = &new.echoes else {
@@ -8376,16 +6306,23 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     let n = out.notes[i];
                     // The echoed note's probability and decay (its own under
                     // a sweep).
-                    let (prob, decay) = match &sp {
+                    let (prob, decay, on, most) = match &sp {
                         Some(sp) => {
                             let pl = Place::unit(i - base, end - base);
                             (
                                 sp.float("n08.prob", &n, pl) / 100.0,
                                 (sp.float("n08.decay", &n, pl) / 100.0).clamp(0.0, 0.9),
+                                // v1.4: on / off and the most echoes per note.
+                                !sp.drives("n08") || sp.flag("n08", &n, pl),
+                                if sp.drives("n08.most") { sp.int("n08.most", &n, pl).max(1) as u64 } else { *most },
                             )
                         }
-                        None => (*prob, *decay),
+                        None => (*prob, *decay, true, *most),
                     };
+                    if !(on && (n08_on || sp.as_ref().is_some_and(|s| s.drives("n08")))) {
+                        continue;
+                    }
+                    let most = &most;
                     let mut r = stream(seed, salt, &[note_key(&n), u64::from(n.track)]);
                     if !r.chance(prob) {
                         continue;
@@ -8395,27 +6332,27 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     for j in 1..=m {
                         t += i128::from(delays[r.below(delays.len() as u64) as usize]);
                         let v = f64::from(n.vel) * (1.0 - decay).powi(j as i32);
-                        out.emit(
-                            t,
-                            i128::from(n.dur),
-                            i64::from(n.pitch),
-                            v.round().max(1.0) as i64,
-                            &n,
-                        );
+                        out.emit(t, i128::from(n.dur), i64::from(n.pitch), v.round().max(1.0) as i64, &n);
                     }
                     out.check()?;
                 }
                 Ok(())
             };
-            if mode == 0 || mode == 1 {
+            let mode_t = |t: u64| match swp {
+                Some(s) if mode_driven => {
+                    let (n, pl) = unit_t(t);
+                    s.choice("mode", &n, pl)
+                }
+                _ => mode,
+            };
+            if mode == 0 || mode == 1 || mode_driven {
                 // n07 (levels mode): pitches moved by scale degrees, per note
                 // or per chord block.
-                let scattered: Vec<i64> = match (&new.scatter, mode) {
+                let scattered: Vec<i64> = match (&new.scatter, if mode_driven { 0 } else { mode }) {
                     (Some((prob, step, blocks)), 0) => {
                         let lat = Lattice::of_scale(&scale);
                         let salt = salt_of("n07");
-                        let mut pv: Vec<i64> =
-                            src.notes.iter().map(|n| i64::from(n.pitch)).collect();
+                        let mut pv: Vec<i64> = src.notes.iter().map(|n| i64::from(n.pitch)).collect();
                         let groups: Vec<Vec<usize>> = if *blocks {
                             let mut g = Vec::new();
                             for idx in per_track(src) {
@@ -8429,20 +6366,15 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                         };
                         // Each group's probability: its lead note's under a
                         // sweep.
-                        let places = sp
-                            .as_ref()
-                            .filter(|s| s.drives("n07.prob"))
-                            .map(|_| super::super::sweep::note_places(src));
+                        let places =
+                            sp.as_ref().filter(|s| s.drives("n07.prob")).map(|_| super::super::sweep::note_places(src));
                         for g in groups {
                             let lead = &src.notes[g[0]];
                             let prob = match (&sp, &places) {
-                                (Some(sp), Some(pl)) => {
-                                    sp.float("n07.prob", lead, pl[g[0]]) / 100.0
-                                }
+                                (Some(sp), Some(pl)) => sp.float("n07.prob", lead, pl[g[0]]) / 100.0,
                                 _ => *prob,
                             };
-                            let mut r =
-                                stream(seed, salt, &[note_key(lead), u64::from(lead.track)]);
+                            let mut r = stream(seed, salt, &[note_key(lead), u64::from(lead.track)]);
                             if !r.chance(prob) {
                                 continue;
                             }
@@ -8457,6 +6389,11 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     _ => Vec::new(),
                 };
                 for (ni, n) in src.notes.iter().enumerate() {
+                    let mode = mode_t(n.start);
+                    if mode == 2 {
+                        // Replace: the note gives way to generated ones.
+                        continue;
+                    }
                     let mut v = i64::from(n.vel);
                     let mut tpl = *n;
                     let randomized = match (mode, sub_w.is_empty()) {
@@ -8469,21 +6406,21 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     };
                     if randomized {
                         let mut r = Rng::for_note(seed, salt::VELOCITY, n);
-                        v = level(n.vel, vel_amt, &mut r);
+                        v = level(n.vel, pct_t("vel", vel_amt, n.start), n.start, &mut r);
                         if rel_amt != 0.0 {
                             let mut r = Rng::for_note(seed, salt::GATE, n);
-                            tpl.rel = level(n.rel, rel_amt, &mut r).clamp(0, 127) as u8;
+                            tpl.rel = level(n.rel, rel_amt, n.start, &mut r).clamp(0, 127) as u8;
                         }
                     }
                     out.emit(
                         i128::from(n.start),
                         i128::from(n.dur),
-                        scattered.get(ni).copied().unwrap_or(i64::from(n.pitch)),
+                        scattered.get(ni).copied().filter(|_| mode == 0).unwrap_or(i64::from(n.pitch)),
                         v,
                         &tpl,
                     );
                 }
-                if mode == 0 {
+                if mode == 0 && !mode_driven {
                     echo(out)?;
                     return out.check();
                 }
@@ -8497,7 +6434,7 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
             let lo_deg = scale.degree_of(octave * 12).0;
             let n_deg = (scale.steps.len() as i64) * range;
             // Learned interval / IOI histograms (pattern-conditioned).
-            let (intervals, iois): (Vec<i64>, Vec<u64>) = if learned {
+            let (intervals, iois): (Vec<i64>, Vec<u64>) = if learned_any {
                 let mut iv = Vec::new();
                 let mut io = Vec::new();
                 for w in src.notes.windows(2) {
@@ -8512,6 +6449,8 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
             };
             let g = RndGen {
                 new: &new,
+                grids: &grids,
+                on: rnd_on,
                 sp: sp.as_ref(),
                 ctx: song.as_ref(),
                 scale: &scale,
@@ -8525,7 +6464,12 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
             // n01: the regions with their own seeds (one region = v0.8).
             let lat_salt = salt_of("n01");
             let region_of = |index: u64, start: u64, end: u64| -> Region {
-                let step = new.lattice.map_or(1, |l| l.2);
+                // v1.4: n01's seed step per region; where a graph switches
+                // n01 off, the region keeps the selection's own seed.
+                if !g.b_at("n01", n01_on, start) {
+                    return Region { start, end, seed, seed_b: morph.map_or(0, |m| m.0) };
+                }
+                let step = new.lattice.map_or(1, |l| g.i_at("n01.step", l.2 as i64, start).max(1) as u64);
                 let k = index.wrapping_mul(step);
                 Region {
                     start,
@@ -8535,22 +6479,12 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                 }
             };
             let regions: Vec<Region> = match (new.lattice, song.as_ref()) {
-                (None, _) => vec![Region {
-                    start: t0,
-                    end: t1,
-                    seed,
-                    seed_b: morph.map_or(0, |m| m.0),
-                }],
+                (None, _) => vec![Region { start: t0, end: t1, seed, seed_b: morph.map_or(0, |m| m.0) }],
                 (Some((1, _, _)), Some(ctx)) | (Some((2, _, _)), Some(ctx)) => {
-                    let n = if new.lattice.is_some_and(|l| l.0 == 2) {
-                        new.lattice.map_or(1, |l| l.1)
-                    } else {
-                        1
-                    };
-                    let (mut index, mut s) =
-                        super::super::shared::metric_position::bars_region(&ctx.meter, t0, n);
+                    let n = if new.lattice.is_some_and(|l| l.0 == 2) { new.lattice.map_or(1, |l| l.1) } else { 1 };
+                    let (mut index, mut s) = super::super::shared::metric_position::bars_region(&ctx.meter, t0, n);
                     let mut v = Vec::new();
-                    while s < t1 && (v.len() as u64) < RND_MAX_CELLS {
+                    while s < t1 {
                         let mut e = s;
                         for _ in 0..n {
                             let m = metric_position(&ctx.meter, e);
@@ -8589,11 +6523,12 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
             let tuplet_salt = salt_of("n09");
             for region in &regions {
                 let wend = match &new.motif {
+                    Some(_) if motif_swept => region.end,
                     Some((m, ..)) => region.start.saturating_add(*m).min(region.end),
                     None => region.end,
                 };
                 let from = generated.len();
-                if new.other_generator() {
+                if new.other_generator() && !mixed_gen {
                     g.bursts(region, region.start, wend, &mut generated);
                     g.shape_fill(region, region.start, wend, &mut generated);
                 } else {
@@ -8601,21 +6536,25 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     let tuplet_slots: Option<Vec<u64>> = match (&new.tuplets, song.as_ref()) {
                         (Some((subs, w, cell)), Some(ctx)) => {
                             let mut v = Vec::new();
-                            for (cs, cl) in rnd_cells(
-                                &ctx.meter,
-                                ctx.ppq,
-                                region.start,
-                                wend,
-                                *cell,
-                                RND_MAX_CELLS,
-                            )
-                            .unwrap_or_default()
+                            // v1.4: the cell size per region, n09 per cell.
+                            let cell = g.c_at("n09.cell", *cell, region.start);
+                            for (cs, cl) in rnd_cells(&ctx.meter, ctx.ppq, region.start, wend, cell).unwrap_or_default()
                             {
+                                if !g.b_at("n09", n09_on, cs) {
+                                    // The plain slots of the cell.
+                                    let mut t = cs;
+                                    while t < cs.saturating_add(cl) && t < wend {
+                                        if t >= region.start {
+                                            v.push(t);
+                                        }
+                                        t = t.saturating_add(len.max(1));
+                                    }
+                                    continue;
+                                }
                                 let mut r = stream(region.seed, tuplet_salt, &[cs]);
                                 let s = subs[r.weighted(w).unwrap_or(0)];
                                 for i in 0..s {
-                                    let t = cs
-                                        + (u128::from(cl) * u128::from(i) / u128::from(s)) as u64;
+                                    let t = cs + (u128::from(cl) * u128::from(i) / u128::from(s)) as u64;
                                     if t >= region.start && t < wend {
                                         v.push(t);
                                     }
@@ -8628,8 +6567,8 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                     };
                     let mut walk_deg = lo_deg + n_deg / 2;
                     let mut last_pitch = i64::from(first.pitch);
-                    let mut markov_on = vec![false; stack];
-                    let mut chord: Option<(u64, ChordPitches)> = None;
+                    let mut markov_on = vec![false; stack_max];
+                    let mut chord: Option<((u64, usize), ChordPitches)> = None;
                     let mut t = region.start;
                     let mut k: u64 = 0;
                     loop {
@@ -8642,46 +6581,75 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                             break;
                         }
                         let pos_t = (t.saturating_sub(t0)) as f64 / (t1 - t0) as f64;
-                        let mut pop = population;
-                        if let Some(c) = &dens {
-                            pop *= c.eval(pos_t) * 2.0;
+                        // v1.4: the slot's own settings where graphs drive them.
+                        let mut pop = g.pct_at("population", population, t);
+                        if g.b_at("a5", a5_on, t) {
+                            pop *= dens_curve.eval(pos_t) * 2.0;
                         }
+                        let stack_t = g.i_at("stack", stack as i64, t).clamp(1, stack_max as i64) as usize;
+                        let len_t = if g.sp.is_some_and(|s| s.drives("length")) {
+                            lens[g.c_at("length", len_choice, t).min(lens.len() - 1)]
+                        } else {
+                            len
+                        };
+                        let variation_t = g.f_at("variation", variation, t);
+                        let learned_t = g.b_at("a10", learned, t);
+                        let pitch_swept =
+                            ["key", "scale", "octave", "range"].iter().any(|k| g.sp.is_some_and(|s| s.drives(k)));
+                        let scale_own;
+                        let (scale, lo_deg, n_deg, range) = if pitch_swept {
+                            scale_own = Scale::new(g.c_at("key", key0, t), g.c_at("scale", scale0, t));
+                            let rg = g.i_at("range", range, t).max(1);
+                            (
+                                &scale_own,
+                                scale_own.degree_of(g.i_at("octave", octave, t) * 12).0,
+                                scale_own.steps.len() as i64 * rg,
+                                rg,
+                            )
+                        } else {
+                            (&scale, lo_deg, n_deg, range)
+                        };
+                        let dist = dist_t(t);
                         let prof = g.profile_at(t);
                         if let Some((w, _)) = prof {
                             pop *= w;
                         }
                         let slot_seed = match morph {
                             Some((_, mix)) => {
-                                let pick =
-                                    Rng::for_index(region.seed ^ 0x5EED, salt::ORDER, k).unit();
-                                if pick < mix {
-                                    region.seed_b
-                                } else {
-                                    region.seed
-                                }
+                                let pick = Rng::for_index(region.seed ^ 0x5EED, salt::ORDER, k).unit();
+                                if pick < mix { region.seed_b } else { region.seed }
                             }
                             None => region.seed,
                         };
                         let mut r = Rng::for_index(slot_seed, salt::KEEP, k);
-                        if new.chords.is_some() {
+                        // v1.4: n03 on / off and its chord type per slot.
+                        let chords_t = new.chords.is_some() && g.b_at("n03", rnd_on[1], t);
+                        if chords_t {
                             let ci = g.chord_index(t, region.start);
-                            if chord.as_ref().is_none_or(|c| c.0 != ci) {
-                                chord = Some((ci, g.chord_pitches(ci)));
+                            let kind = g.c_at("n03.type", new.chords.as_ref().map_or(0, |c| c.4), t);
+                            if chord.as_ref().is_none_or(|c| c.0 != (ci, kind)) {
+                                chord = Some(((ci, kind), g.chord_pitches(ci, kind)));
                             }
                         }
                         // n02's probabilities at this slot (its own under a
                         // sweep).
-                        let markov = new.markov.map(|(nn, rn, gr)| {
+                        let markov = new.markov.filter(|_| g.b_at("n02", rnd_on[0], t)).map(|(nn, rn, gr)| {
+                            let gr = match g.sp {
+                                Some(sp) if sp.drives("n02.grid") => {
+                                    let c = sp.choice("n02.grid", &rnd_unit(t), Place::unit(0, 1));
+                                    grids[c.min(grids.len() - 1)]
+                                }
+                                _ => gr,
+                            };
                             (g.pct_at("n02.nn", nn, t), g.pct_at("n02.rn", rn, t), gr)
                         });
-                        for (voice, was_on) in markov_on.iter_mut().enumerate() {
+                        for (voice, was_on) in markov_on.iter_mut().enumerate().take(stack_t) {
                             let sounds = match markov {
                                 // n02: a two-state chain per voice.
                                 Some((nn, rn, _)) => {
                                     let p0 = if *was_on { nn } else { rn };
                                     let mut mr = stream(slot_seed, markov_salt, &[k, voice as u64]);
-                                    let on =
-                                        mr.chance((p0 * prof.map_or(1.0, |x| x.0)).clamp(0.0, 1.0));
+                                    let on = mr.chance((p0 * prof.map_or(1.0, |x| x.0)).clamp(0.0, 1.0));
                                     *was_on = on;
                                     on
                                 }
@@ -8690,19 +6658,18 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                             if !sounds {
                                 continue;
                             }
-                            let pitch = if let Some((_, pitches)) = &chord {
+                            let pitch = if let Some((_, pitches)) = chord.as_ref().filter(|_| chords_t) {
                                 g.chord_pitch(&mut r, pitches, t)
-                            } else if learned && !intervals.is_empty() {
-                                let iv =
-                                    intervals[r.range_i64(0, intervals.len() as i64 - 1) as usize];
-                                last_pitch = (last_pitch + iv)
-                                    .clamp(scale.pitch_of(lo_deg), scale.pitch_of(lo_deg + n_deg));
+                            } else if learned_t && !intervals.is_empty() {
+                                let iv = intervals[r.range_i64(0, intervals.len() as i64 - 1) as usize];
+                                last_pitch =
+                                    (last_pitch + iv).clamp(scale.pitch_of(lo_deg), scale.pitch_of(lo_deg + n_deg));
                                 last_pitch
-                            } else if let Some(step) = walk {
-                                walk_deg = (walk_deg + r.range_i64(-step, step))
-                                    .clamp(lo_deg, lo_deg + n_deg);
+                            } else if g.b_at("a1", a1_on, t) {
+                                let step = g.i_at("a1.step", walk_step, t);
+                                walk_deg = (walk_deg + r.range_i64(-step, step)).clamp(lo_deg, lo_deg + n_deg);
                                 scale.pitch_of(walk_deg)
-                            } else if !weights.is_empty() {
+                            } else if g.b_at("a2", a2_on, t) && !weights.is_empty() {
                                 let total: i64 = weights.iter().sum::<i64>().max(1);
                                 let mut x = r.range_i64(0, total - 1);
                                 let mut d = 0usize;
@@ -8720,37 +6687,34 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                                 scale.pitch_of(lo_deg + (u * n_deg as f64).floor() as i64)
                             };
                             if !pc_prob.is_empty() {
-                                let pr = pc_prob
-                                    .get(pitch.rem_euclid(12) as usize)
-                                    .copied()
-                                    .unwrap_or(100) as f64
-                                    / 100.0;
+                                let pr =
+                                    pc_prob.get(pitch.rem_euclid(12) as usize).copied().unwrap_or(100) as f64 / 100.0;
                                 if !r.chance(pr) {
                                     continue;
                                 }
                             }
-                            let mut d = len as f64;
-                            if variation != 0.0 {
-                                d *= 1.0
-                                    + variation
-                                        * r.unit()
-                                        * if variation > 0.0 { 3.0 } else { 0.9 };
+                            let mut d = len_t as f64;
+                            if variation_t != 0.0 {
+                                d *= 1.0 + variation_t * r.unit() * if variation_t > 0.0 { 3.0 } else { 0.9 };
                             }
                             let d = (d.round() as u64).max(1);
-                            generated.push((t, d, pitch, prof.map_or(100, |x| x.1)));
+                            generate(&mut generated, (t, d, pitch, prof.map_or(100, |x| x.1)));
                         }
                         let step = if tuplet_slots.is_some() {
                             0
-                        } else if let Some((_, _, grid)) = new.markov {
+                        } else if let Some((_, _, grid)) = markov {
                             grid
-                        } else if learned && !iois.is_empty() {
+                        } else if learned_t && !iois.is_empty() {
                             iois[r.range_i64(0, iois.len() as i64 - 1) as usize].max(1)
                         } else {
-                            len
+                            len_t
                         };
                         t = t.saturating_add(step);
                         k += 1;
-                        if generated.len() as u64 > est.saturating_mul(2).max(1 << 20) {
+                        if k & 0xFFF == 0 {
+                            out.poll()?;
+                        }
+                        if crate::memory::is_short() {
                             break;
                         }
                         if tuplet_slots.is_none() && step == 0 {
@@ -8758,18 +6722,89 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                         }
                     }
                 }
-                if new.motif.is_some() {
+                if mixed_gen {
+                    // v1.4: slots give way where n04 / n05 are on (their bar
+                    // or column is filled by bursts / the shape instead).
+                    let slots: Vec<Gen> = generated
+                        .drain(from..)
+                        .filter(|x| !(g.b_at("n04", rnd_on[3], x.0) || g.b_at("n05", rnd_on[4], x.0)))
+                        .collect();
+                    generated.extend(slots);
+                    g.bursts(region, region.start, wend, &mut generated);
+                    g.shape_fill(region, region.start, wend, &mut generated);
+                }
+                if new.motif.is_some() && motif_swept {
+                    // v1.4: the motif's length at the region's start; each
+                    // repeat window where n06 is on takes a copy (its own
+                    // mutation kind), the others keep their slots.
+                    let m = (g.i_at("n06.beats", n06_beats, region.start).max(1) as u64).saturating_mul(ppq_b);
+                    let src_end = region.start.saturating_add(m);
+                    let motif: Vec<Gen> = generated[from..].iter().copied().filter(|x| x.0 < src_end).collect();
+                    let on_at = |k: u64| g.b_at("n06", n06_on, region.start.saturating_add(m.saturating_mul(k)));
+                    let window = |t: u64| t.saturating_sub(region.start) / m.max(1);
+                    let kept: Vec<Gen> = generated
+                        .drain(from..)
+                        .filter(|x| {
+                            let k = window(x.0);
+                            k == 0 || !on_at(k)
+                        })
+                        .collect();
+                    generated.extend(kept);
+                    g.repeat_motif_in(region, &motif, m, &on_at, &mut generated);
+                } else if new.motif.is_some() {
                     let motif: Vec<Gen> = generated[from..].to_vec();
                     g.repeat_motif(region, &motif, &mut generated);
                 }
-                if generated.len() as u64 > est.saturating_mul(2).max(1 << 20) {
+                out.poll()?;
+                if crate::memory::is_short() {
                     break;
                 }
+            }
+            // The steps below keep up to two more copies.
+            if !crate::memory::room_for::<[Gen; 2]>(generated.len() as u64) {
+                crate::memory::note_shortage(generated.len() as u64);
+            }
+            if let Some(short) = crate::memory::take_shortage() {
+                return Err(TransformError::TooLarge(short));
             }
             if new.may_leave_range() {
                 generated.retain(|x| x.0 >= t0 && x.0 < t1);
             }
-            if let Some(axis) = sym {
+            if mode_driven {
+                // Levels mode generates nothing where it holds.
+                generated.retain(|x| mode_t(x.0) != 0);
+            }
+            if swp.is_some_and(|s| s.drives("a7") || s.drives("a7.axis")) {
+                // v1.4: symmetry per note — a palindrome for second-half
+                // notes where a7 is on with axis 0 there, the pitch mirror
+                // for every other note where it is on with axis 1.
+                let axis_t = |t: u64| match swp {
+                    Some(s) if s.drives("a7.axis") => {
+                        let (n, pl) = unit_t(t);
+                        s.choice("a7.axis", &n, pl)
+                    }
+                    _ => a7_axis,
+                };
+                let on_t = |t: u64, axis: usize| flag_t("a7", a7_on, t) && axis_t(t) == axis;
+                let mid = t0 + (t1 - t0) / 2;
+                let mirrored: Vec<Gen> = generated
+                    .iter()
+                    .filter(|g| g.0 < mid)
+                    .map(|&(s, d, p, v)| {
+                        let m = (u128::from(t1) + u128::from(t0)).saturating_sub(u128::from(s) + u128::from(d));
+                        (u64::try_from(m).unwrap_or(u64::MAX), d, p, v)
+                    })
+                    .filter(|m| m.0 >= mid && on_t(m.0, 0))
+                    .collect();
+                generated.retain(|g| !(g.0 >= mid && on_t(g.0, 0)));
+                generated.extend(mirrored);
+                let centre = scale.pitch_of(lo_deg) + scale.pitch_of(lo_deg + n_deg);
+                for g in generated.iter_mut().skip(1).step_by(2) {
+                    if on_t(g.0, 1) {
+                        g.2 = centre - g.2;
+                    }
+                }
+            } else if let Some(axis) = sym {
                 match axis {
                     0 => {
                         // Palindrome: the second half mirrors the first.
@@ -8779,8 +6814,7 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                             .iter()
                             .map(|&(s, d, p, v)| {
                                 // In u128: t0 + t1 and s + d may exceed u64.
-                                let m = (u128::from(t1) + u128::from(t0))
-                                    .saturating_sub(u128::from(s) + u128::from(d));
+                                let m = (u128::from(t1) + u128::from(t0)).saturating_sub(u128::from(s) + u128::from(d));
                                 (u64::try_from(m).unwrap_or(u64::MAX), d, p, v)
                             })
                             .collect();
@@ -8806,14 +6840,14 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                         .filter(|n| n.track == slot)
                         .map(|n| (n.start, n.end()))
                         .collect(),
-                    _ => src
-                        .aux
-                        .first()
-                        .map(|v| v.iter().map(|n| (n.start, n.end())).collect())
-                        .unwrap_or_default(),
+                    _ => src.aux.first().map(|v| v.iter().map(|n| (n.start, n.end())).collect()).unwrap_or_default(),
                 };
                 let free = rnd_rests(&mut busy, t0, t1, shortest, margin);
                 generated.retain_mut(|x| {
+                    // v1.4: only where n11 is on at the note.
+                    if !flag_t("n11", n11_on, x.0) {
+                        return true;
+                    }
                     let k = free.partition_point(|f| f.1 <= x.0);
                     match free.get(k) {
                         Some(&(a, b)) if x.0 >= a => {
@@ -8825,11 +6859,14 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                 });
             }
             generated.sort_unstable();
-            if merge {
+            if merge || swp.is_some_and(|s| s.drives("merge")) {
                 let mut merged: Vec<Gen> = Vec::new();
                 for g in generated {
+                    // v1.4: a note merges into the earlier one where Merge
+                    // is on at its start.
+                    let on = flag_t("merge", merge, g.0);
                     match merged.iter_mut().rev().find(|m| m.2 == g.2) {
-                        Some(m) if m.0.saturating_add(m.1) >= g.0 => {
+                        Some(m) if on && m.0.saturating_add(m.1) >= g.0 => {
                             m.1 = g.0.saturating_add(g.1).max(m.0.saturating_add(m.1)) - m.0
                         }
                         _ => merged.push(g),
@@ -8841,13 +6878,8 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                 // Greedy: no same-pitch overlap, at most `max` sounding notes.
                 let mut kept: Vec<Gen> = Vec::new();
                 for g in generated {
-                    let sounding = kept
-                        .iter()
-                        .filter(|k| k.0.saturating_add(k.1) > g.0)
-                        .count();
-                    let clash = kept
-                        .iter()
-                        .any(|k| k.2 == g.2 && k.0.saturating_add(k.1) > g.0);
+                    let sounding = kept.iter().filter(|k| k.0.saturating_add(k.1) > g.0).count();
+                    let clash = kept.iter().any(|k| k.2 == g.2 && k.0.saturating_add(k.1) > g.0);
                     if sounding < max && !clash {
                         kept.push(g);
                     }
@@ -8891,7 +6923,7 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
                 } else {
                     Rng::for_index(seed, salt::VELOCITY, i as u64)
                 };
-                let v = level(bv, vel_amt, &mut r);
+                let v = level(bv, pct_t("vel", vel_amt, s), s, &mut r);
                 out.emit(i128::from(s), i128::from(d), p, v, &n);
                 out.check()?;
             }
@@ -8905,11 +6937,7 @@ fn rnd_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError
 
 // ================================================================ Strum
 
-pub const STRUM: ToolDef = ToolDef {
-    id: "strum",
-    spec: strum_spec,
-    build: strum_build,
-};
+pub const STRUM: ToolDef = ToolDef { id: "strum", spec: strum_spec, build: strum_build };
 
 const STRUM_TIME_IS: &[&str] = &["Whole chord", "Per note step"];
 const STRUM_DIRECTIONS: &[&str] = &["Low → high", "High → low", "Keep"];
@@ -8932,286 +6960,138 @@ const STRUM_HELP: &[(&str, &str)] = &[
         "time",
         "How many ticks the strum spreads from the first note struck to the last (+ strums low to high, − high to low).",
     ),
-    (
-        "tension",
-        "Speeds the strum up (+) or slows it down (−) as it goes: 0 spaces the notes evenly.",
-    ),
-    (
-        "vel",
-        "How much quieter the last note struck is than the first (+), or louder (−), in percent.",
-    ),
-    (
-        "vel.tension",
-        "How the velocity change is spread across the strum: 0 evenly, + late, − early.",
-    ),
+    ("tension", "Speeds the strum up (+) or slows it down (−) as it goes: 0 spaces the notes evenly."),
+    ("vel", "How much quieter the last note struck is than the first (+), or louder (−), in percent."),
+    ("vel.tension", "How the velocity change is spread across the strum: 0 evenly, + late, − early."),
     (
         "preserve_end",
         "Keeps every note's end where it was (later notes become shorter); off moves each end with its start.",
     ),
-    (
-        "ahead",
-        "Starts the strum half its spread early, so it straddles the chord's original time.",
-    ),
-    (
-        "end.on",
-        "Also spreads the note ends, by the end time below.",
-    ),
-    (
-        "end.time",
-        "How many ticks the last note's end moves relative to the first's (+ later, − earlier).",
-    ),
-    (
-        "end.tension",
-        "How the end shift is spread across the notes: 0 evenly, + late, − early.",
-    ),
-    (
-        "chop",
-        "Cuts each note where the track's next chord starts.",
-    ),
-    (
-        "alternate",
-        "Strums every other chord in the opposite direction.",
-    ),
-    (
-        "tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "a1",
-        "Places the strum's notes by a drawn curve instead of evenly.",
-    ),
+    ("ahead", "Starts the strum half its spread early, so it straddles the chord's original time."),
+    ("end.on", "Also spreads the note ends, by the end time below."),
+    ("end.time", "How many ticks the last note's end moves relative to the first's (+ later, − earlier)."),
+    ("end.tension", "How the end shift is spread across the notes: 0 evenly, + late, − early."),
+    ("chop", "Cuts each note where the track's next chord starts."),
+    ("alternate", "Strums every other chord in the opposite direction."),
+    ("tol", "Notes that start within this many ticks of each other count as one chord."),
+    ("a1", "Places the strum's notes by a drawn curve instead of evenly."),
     (
         "a1.curve",
         "Each note's share of the strum time by its place in the chord (left = the first note struck, right = the last).",
     ),
-    (
-        "a2",
-        "Shapes the start spread, the end shift and the velocity change with their own curvatures.",
-    ),
-    (
-        "a2.start",
-        "The curvature of the start spread (1 = even, above 1 = slow then fast, below 1 = fast then slow).",
-    ),
+    ("a2", "Shapes the start spread, the end shift and the velocity change with their own curvatures."),
+    ("a2.start", "The curvature of the start spread (1 = even, above 1 = slow then fast, below 1 = fast then slow)."),
     ("a2.end", "The curvature of the end shift."),
-    (
-        "a2.endshift",
-        "How many ticks the last note's end moves relative to the first's.",
-    ),
+    ("a2.endshift", "How many ticks the last note's end moves relative to the first's."),
     ("a2.vel", "The curvature of the velocity change."),
-    (
-        "a3",
-        "Gives each chord in turn its own strum direction from a list.",
-    ),
-    (
-        "a3.seq",
-        "The direction of each chord in turn: 0 up, 1 down; the list repeats.",
-    ),
-    (
-        "a4",
-        "Strums high chords faster and low chords slower (or the reverse) around a pivot key.",
-    ),
+    ("a3", "Gives each chord in turn its own strum direction from a list."),
+    ("a3.seq", "The direction of each chord in turn: 0 up, 1 down; the list repeats."),
+    ("a4", "Strums high chords faster and low chords slower (or the reverse) around a pivot key."),
     ("a4.pivot", "The key at which the strum time is unchanged."),
-    (
-        "a4.amount",
-        "How much the strum speeds up per octave above the pivot (and slows below); negative reverses it.",
-    ),
-    (
-        "a5",
-        "Strikes each chord's notes in a seeded random order instead of by pitch.",
-    ),
-    (
-        "a6",
-        "Delays each subchannel's notes by its own extra time.",
-    ),
-    (
-        "a6.delays",
-        "The extra ticks for each subchannel in turn (the list repeats).",
-    ),
-    (
-        "a7",
-        "Strums each chord several times, back and forth, within its length.",
-    ),
+    ("a4.amount", "How much the strum speeds up per octave above the pivot (and slows below); negative reverses it."),
+    ("a5", "Strikes each chord's notes in a seeded random order instead of by pitch."),
+    ("a6", "Delays each subchannel's notes by its own extra time."),
+    ("a6.delays", "The extra ticks for each subchannel in turn (the list repeats)."),
+    ("a7", "Strums each chord several times, back and forth, within its length."),
     ("a7.passes", "How many strokes each chord gets."),
-    (
-        "a8",
-        "Makes the strum time grow with the chord's size: a fixed number of ticks per note.",
-    ),
-    (
-        "a8.per",
-        "How many ticks the strum adds for each note of the chord.",
-    ),
-    (
-        "a9",
-        "Keeps one voice of the chord on the beat; the others are strummed around it.",
-    ),
-    (
-        "a9.voice",
-        "The voice that stays on the beat: the lowest, the highest, or the middle one.",
-    ),
-    (
-        "a10",
-        "Orders the strum by pitch and subchannel together, spiraling through the layers.",
-    ),
-    (
-        "a10.step",
-        "How many semitones one subchannel step counts for in the order.",
-    ),
-    (
-        "n01",
-        "Sets the strum time in milliseconds, so it sounds the same at any tempo.",
-    ),
-    (
-        "n01.ms",
-        "The strum time in milliseconds (+ low to high, − high to low).",
-    ),
+    ("a8", "Makes the strum time grow with the chord's size: a fixed number of ticks per note."),
+    ("a8.per", "How many ticks the strum adds for each note of the chord."),
+    ("a9", "Keeps one voice of the chord on the beat; the others are strummed around it."),
+    ("a9.voice", "The voice that stays on the beat: the lowest, the highest, or the middle one."),
+    ("a10", "Orders the strum by pitch and subchannel together, spiraling through the layers."),
+    ("a10.step", "How many semitones one subchannel step counts for in the order."),
+    ("n01", "Sets the strum time in milliseconds, so it sounds the same at any tempo."),
+    ("n01.ms", "The strum time in milliseconds (+ low to high, − high to low)."),
     (
         "n01.is",
         "Whole Chord: the time from the first note to the last; Per Note Step: the time between neighboring notes.",
     ),
-    (
-        "n02",
-        "Chooses each chord's strum direction by its place in the bar, like down- and up-strokes.",
-    ),
+    ("n02", "Chooses each chord's strum direction by its place in the bar, like down- and up-strokes."),
     ("n02.grid", "The grid the bar is divided into."),
-    (
-        "n02.dirs",
-        "The direction at each grid position in turn: 0 down, 1 up, 2 no strum; the list repeats.",
-    ),
-    (
-        "n02.up",
-        "How long an up-stroke takes compared with a down-stroke.",
-    ),
+    ("n02.dirs", "The direction at each grid position in turn: 0 down, 1 up, 2 no strum; the list repeats."),
+    ("n02.up", "How long an up-stroke takes compared with a down-stroke."),
     ("n03", "Scales each strum to a share of the chord's length."),
-    (
-        "n03.share",
-        "The strum time as a share of the chord's length (or of the time to the next chord).",
-    ),
-    (
-        "n03.to",
-        "Measure the chord to its own end, or to the start of the next chord.",
-    ),
-    (
-        "n03.most",
-        "The strum never spreads further than this many ticks.",
-    ),
-    (
-        "n04",
-        "Leads into each chord with a quick run, like a glissando.",
-    ),
-    (
-        "n04.octaves",
-        "How many octaves the run spans before the chord.",
-    ),
-    (
-        "n04.fill",
-        "The notes the run steps through: the chord's own tones, the scale, or every semitone.",
-    ),
+    ("n03.share", "The strum time as a share of the chord's length (or of the time to the next chord)."),
+    ("n03.to", "Measure the chord to its own end, or to the start of the next chord."),
+    ("n03.most", "The strum never spreads further than this many ticks."),
+    ("n04", "Leads into each chord with a quick run, like a glissando."),
+    ("n04.octaves", "How many octaves the run spans before the chord."),
+    ("n04.fill", "The notes the run steps through: the chord's own tones, the scale, or every semitone."),
     ("n04.key", "For Scale: the key of the scale."),
     ("n04.scale", "For Scale: the scale the run steps through."),
-    (
-        "n04.vel",
-        "The run's velocity as a share of the chord's first note.",
-    ),
-    (
-        "n05",
-        "Picks each chord's direction from the melody's motion: after a leap the strum goes the set way.",
-    ),
-    (
-        "n05.leap",
-        "How far, in semitones, a chord must move from the previous one to count as a leap.",
-    ),
-    (
-        "n05.after",
-        "The direction after a leap: low to high, high to low, or keep the previous direction.",
-    ),
-    (
-        "n06",
-        "Splits each chord into small groups that strum one after another.",
-    ),
+    ("n04.vel", "The run's velocity as a share of the chord's first note."),
+    ("n05", "Picks each chord's direction from the melody's motion: after a leap the strum goes the set way."),
+    ("n05.leap", "How far, in semitones, a chord must move from the previous one to count as a leap."),
+    ("n05.after", "The direction after a leap: low to high, high to low, or keep the previous direction."),
+    ("n06", "Splits each chord into small groups that strum one after another."),
     ("n06.voices", "How many voices each group holds."),
-    (
-        "n06.gap",
-        "The pause, in ticks, between one group and the next.",
-    ),
-    (
-        "n06.from",
-        "Groups are counted from the bottom or the top of the chord.",
-    ),
-    (
-        "n06.order",
-        "The order inside a group: up, down, or all together.",
-    ),
-    (
-        "n07",
-        "Orders the strum by a note property instead of by pitch.",
-    ),
-    (
-        "n07.by",
-        "The property that orders the strum: velocity, subchannel, track, channel or length.",
-    ),
+    ("n06.gap", "The pause, in ticks, between one group and the next."),
+    ("n06.from", "Groups are counted from the bottom or the top of the chord."),
+    ("n06.order", "The order inside a group: up, down, or all together."),
+    ("n07", "Orders the strum by a note property instead of by pitch."),
+    ("n07.by", "The property that orders the strum: velocity, subchannel, track, channel or length."),
     ("n07.dir", "Ascending or descending order of that property."),
-    (
-        "n08",
-        "Gives successive chords their own strum times from a list.",
-    ),
-    (
-        "n08.times",
-        "The strum times in turn, in ticks (− = high to low); the list repeats.",
-    ),
-    (
-        "n08.by",
-        "What picks the entry: the chord's number, its size, or its place in the bar.",
-    ),
-    (
-        "n08.grid",
-        "For Bar Position: the grid the bar is divided into.",
-    ),
+    ("n08", "Gives successive chords their own strum times from a list."),
+    ("n08.times", "The strum times in turn, in ticks (− = high to low); the list repeats."),
+    ("n08.by", "What picks the entry: the chord's number, its size, or its place in the bar."),
+    ("n08.grid", "For Bar Position: the grid the bar is divided into."),
     ("n08.scale", "Scales every time in the list."),
-    (
-        "n09",
-        "Wraps very large chords into repeated strum windows, so walls of notes ripple instead of one long smear.",
-    ),
+    ("n09", "Wraps very large chords into repeated strum windows, so walls of notes ripple instead of one long smear."),
     ("n09.voices", "How many voices one window holds."),
     ("n09.window", "How long one window lasts, in ticks."),
     (
         "n09.shape",
         "How each window runs: a saw (up, then jump back), a triangle (up and down), or a fan (outward from the middle).",
     ),
-    (
-        "n10",
-        "Spaces the strum by the intervals between the notes: wider gaps take longer.",
-    ),
-    (
-        "n10.per",
-        "How many ticks each semitone between neighboring notes adds.",
-    ),
-    (
-        "n10.base",
-        "A fixed number of ticks added per voice, whatever the interval.",
-    ),
+    ("n10", "Spaces the strum by the intervals between the notes: wider gaps take longer."),
+    ("n10.per", "How many ticks each semitone between neighboring notes adds."),
+    ("n10.base", "A fixed number of ticks added per voice, whatever the interval."),
     ("n11", "Places the strummed notes on a grid of steps."),
     ("n11.grid", "The step grid."),
+    ("n11.steps", "How many grid steps separate one voice from the next."),
+    ("n11.offset", "Moves the whole strum this many grid steps later."),
     (
-        "n11.steps",
-        "How many grid steps separate one voice from the next.",
+        "n12",
+        "Strums each track's chords (notes starting on one tick) by Spiderweb's rules: one note stays, the k-th from it moves by g + g·r + … (g the strength, r from the tension). Overrides the settings above.",
+    ),
+    ("n12.time", "Beats per note step (+ the lowest note first, − the highest first); no note moves past 4,000 beats."),
+    ("n12.tension", "Each step grows (+, 100 = twice the last) or shrinks (−, −100 = half) from the one before."),
+    (
+        "n12.vel",
+        "Velocity taken off per step (+ quieter after the first note struck, − quieter before the last one; never under 1).",
+    ),
+    ("n12.vel_tension", "The velocity steps' tension (as Tension)."),
+    ("n12.end_time", "Beats the ends come earlier per step (+ the last note struck keeps its end, − the first)."),
+    ("n12.end_tension", "The end steps' tension (as Tension)."),
+    ("n12.preserve", "The ends stay where they are; only the starts move."),
+    (
+        "n12.ahead",
+        "The tension works the other way round and the strum moves earlier, so its last note sits on the chord's start.",
+    ),
+    ("n12.chop", "Every note is first cut wherever another note starts while it is held, so the pieces strum too."),
+    ("n12.alternate", "Every other chord strums the other way (single notes don't count)."),
+    (
+        "n12.keys",
+        "How many notes of a chord share each step, from the note struck first (1 = every note its own step).",
     ),
     (
-        "n11.offset",
-        "Moves the whole strum this many grid steps later.",
+        "n12.keys_to",
+        "The group size at the last note: the sizes change evenly along the chord from Notes per step to this.",
+    ),
+    (
+        "n12.edges",
+        "Off: as above. Cut: what moves past the notes' own time span is dropped. Wrap: it comes back in at the other end.",
     ),
 ];
+
+/// v1.4 n12 (parity S19): Spiderweb 1.8.3's strum edges.
+const SPW_STRUM_EDGES: &[&str] = &["Off", "Cut", "Wrap"];
 
 #[allow(clippy::too_many_lines)]
 fn strum_spec() -> ToolSpec {
     let mut p = vec![
         flag("start.on", "Start: enabled", true),
-        int(
-            "time",
-            "Time (ticks; + low → high, − high → low)",
-            -100_000,
-            100_000,
-            120,
-        ),
+        int("time", "Time (ticks; + low → high, − high → low)", -100_000, 100_000, 120),
         float("tension", "Tension (+ accelerates)", -100.0, 100.0, 0.0, ""),
         float("vel", "Velocity (+ decreasing)", -100.0, 100.0, 0.0, "%"),
         float("vel.tension", "Velocity tension", -100.0, 100.0, 0.0, ""),
@@ -9225,41 +7105,20 @@ fn strum_spec() -> ToolSpec {
         ticks("tol", "Chord tolerance", 0, 1 << 30, 0),
         seed("seed"),
         adv_switch(1, "User-drawn strum-time curve"),
-        curve(
-            "a1.curve",
-            "Offset by position in the chord",
-            Curve::line(0.0, 1.0),
-        )
-        .adv(1),
+        curve("a1.curve", "Offset by position in the chord", Curve::line(0.0, 1.0)).adv(1),
         adv_switch(2, "Independent start / end / velocity curvature"),
         float("a2.start", "Start exponent", 0.2, 5.0, 2.0, "").adv(2),
         float("a2.end", "End exponent", 0.2, 5.0, 0.5, "").adv(2),
         int("a2.endshift", "End shift (ticks)", -100_000, 100_000, 60).adv(2),
         float("a2.vel", "Velocity exponent", 0.2, 5.0, 1.0, "").adv(2),
         adv_switch(3, "Ping-pong direction pattern"),
-        list(
-            "a3.seq",
-            "Directions per chord (0 up, 1 down)",
-            0,
-            1,
-            64,
-            &[0, 0, 1],
-        )
-        .adv(3),
+        list("a3.seq", "Directions per chord (0 up, 1 down)", 0, 1, 64, &[0, 0, 1]).adv(3),
         adv_switch(4, "Register-dependent strum speed"),
         pitch("a4.pivot", "Pivot", 60).adv(4),
         float("a4.amount", "Octaves → speed", -2.0, 2.0, 0.5, "").adv(4),
         adv_switch(5, "Seeded ordering"),
         adv_switch(6, "Subchannel lane delays"),
-        list(
-            "a6.delays",
-            "Extra ticks by subchannel",
-            -100_000,
-            100_000,
-            4096,
-            &[0, 30],
-        )
-        .adv(6),
+        list("a6.delays", "Extra ticks by subchannel", -100_000, 100_000, 4096, &[0, 30]).adv(6),
         adv_switch(7, "Multi-pass strum"),
         int("a7.passes", "Passes", 2, 8, 2).adv(7),
         adv_switch(8, "Chord-size-adaptive spread"),
@@ -9270,25 +7129,11 @@ fn strum_spec() -> ToolSpec {
         int("a10.step", "Semitones per subchannel", 1, 24, 7).adv(10),
         // V09-S34: functions declared by stable id (TOOL_CATALOG n01 … n11).
         flag("n01", "Real-time strum", false),
-        float(
-            "n01.ms",
-            "Real time (+ low → high, − high → low)",
-            -2000.0,
-            2000.0,
-            60.0,
-            "ms",
-        ),
+        float("n01.ms", "Real time (+ low → high, − high → low)", -2000.0, 2000.0, 60.0, "ms"),
         choice("n01.is", "Time is", STRUM_TIME_IS, 0),
         flag("n02", "Metric strum direction", false),
         choice("n02.grid", "Direction grid", art_grid_values(), 3),
-        list(
-            "n02.dirs",
-            "Direction per position (0 down, 1 up, 2 none)",
-            0,
-            2,
-            64,
-            &[0, 1],
-        ),
+        list("n02.dirs", "Direction per position (0 down, 1 up, 2 none)", 0, 2, 64, &[0, 1]),
         float("n02.up", "Up-stroke time", 10.0, 200.0, 70.0, "%"),
         flag("n03", "Fit to the chord", false),
         float("n03.share", "Share of the chord", 0.0, 100.0, 25.0, "%"),
@@ -9312,14 +7157,7 @@ fn strum_spec() -> ToolSpec {
         choice("n07.by", "Order by", STRUM_ORDER_BY, 0),
         choice("n07.dir", "Order direction", STRUM_ASC, 0),
         flag("n08", "Strum time sequence", false),
-        list(
-            "n08.times",
-            "Times (ticks; − high → low)",
-            -100_000,
-            100_000,
-            64,
-            &[120, 60, -90],
-        ),
+        list("n08.times", "Times (ticks; − high → low)", -100_000, 100_000, 64, &[120, 60, -90]),
         choice("n08.by", "Index by", STRUM_INDEX_BY, 0),
         choice("n08.grid", "Sequence grid", art_grid_values(), 3),
         float("n08.scale", "Time scale", 0.0, 400.0, 100.0, "%"),
@@ -9334,6 +7172,21 @@ fn strum_spec() -> ToolSpec {
         choice("n11.grid", "Step grid", art_grid_values(), 6),
         int("n11.steps", "Steps per voice", 1, 64, 1),
         int("n11.offset", "Offset (grid steps)", 0, 63, 0),
+        // v1.4 (parity S19): Spiderweb 1.8.3's strum rules.
+        flag("n12", "Spiderweb strum rules", false),
+        float("n12.time", "Strength (beats per step)", -4.0, 4.0, 0.125, ""),
+        float("n12.tension", "Tension", -100.0, 100.0, 0.0, ""),
+        float("n12.vel", "Velocity per step", -127.0, 127.0, 0.0, ""),
+        float("n12.vel_tension", "Velocity tension", -100.0, 100.0, 0.0, ""),
+        float("n12.end_time", "End (beats per step)", -4.0, 4.0, 0.0, ""),
+        float("n12.end_tension", "End tension", -100.0, 100.0, 0.0, ""),
+        flag("n12.preserve", "Keep the ends", false),
+        flag("n12.ahead", "Strum ahead", false),
+        flag("n12.chop", "Chop held notes", false),
+        flag("n12.alternate", "Alternate", false),
+        int("n12.keys", "Notes per step", 1, 100_000, 1),
+        int("n12.keys_to", "Notes per step at the last", 1, 100_000, 1),
+        choice("n12.edges", "Edges", SPW_STRUM_EDGES, 0),
     ];
     p.extend(boundary::specs(PitchPolicy::Discard));
     with_help(&mut p, STRUM_HELP);
@@ -9367,6 +7220,7 @@ fn strum_spec() -> ToolSpec {
             ("n09", "Wall wrap", 190),
             ("n10", "Interval-proportional spacing", 200),
             ("n11", "Grid-step strum", 210),
+            ("n12", "Spiderweb strum rules", 220),
         ]
         .into_iter()
         .map(|(id, name, order)| FunctionSpec { id, name, order })
@@ -9382,25 +7236,19 @@ fn strum_spec() -> ToolSpec {
 struct StrumNew {
     /// n01: real time in µs (signed), per note step.
     real: Option<(f64, bool)>,
-    /// n02: grid, direction per position (0 down, 1 up, 2 none), up-stroke
-    /// factor.
+    /// n02: grid, direction per position (0 down, 1 up, 2 none), up-stroke factor.
     metric: Option<(u64, Vec<i64>, f64)>,
     /// n03: share, measure to the next chord, largest spread.
     fit: Option<(f64, bool, u64)>,
-    /// n04: run octaves, fill (0 chord tones, 1 scale, 2 chromatic), the
-    /// scale, run velocity factor.
+    /// n04: run octaves, fill (0 chord tones, 1 scale, 2 chromatic), the scale, run velocity factor.
     run: Option<(i64, usize, Scale, f64)>,
-    /// n05: leap threshold, after a leap (0 low → high, 1 high → low, 2
-    /// keep).
+    /// n05: leap threshold, after a leap (0 low → high, 1 high → low, 2 keep).
     continuity: Option<(i64, usize)>,
-    /// n06: voices per group, gap, groups from the top, order in a group
-    /// (0 up, 1 down, 2 together).
+    /// n06: voices per group, gap, groups from the top, order in a group (0 up, 1 down, 2 together).
     groups: Option<(usize, u64, bool, usize)>,
-    /// n07: property (0 velocity, 1 subchannel, 2 track, 3 channel, 4
-    /// length), descending.
+    /// n07: property (0 velocity, 1 subchannel, 2 track, 3 channel, 4 length), descending.
     order: Option<(usize, bool)>,
-    /// n08: times, index by (0 chord count, 1 chord size, 2 bar position),
-    /// grid, scale factor.
+    /// n08: times, index by (0 chord count, 1 chord size, 2 bar position), grid, scale factor.
     sequence: Option<(Vec<i64>, usize, u64, f64)>,
     /// n09: voices per window, window, shape (0 saw, 1 triangle, 2 fan).
     wrap: Option<(usize, u64, usize)>,
@@ -9415,9 +7263,7 @@ impl StrumNew {
         let pct = |k: &str| p.float(k) / 100.0;
         let musical = |k: &str| note_value(p.choice(k).min(art_grid_values().len() - 1), 1, ctx);
         StrumNew {
-            real: p
-                .flag("n01")
-                .then(|| (p.float("n01.ms") * 1000.0, p.choice("n01.is") == 1)),
+            real: p.flag("n01").then(|| (p.float("n01.ms") * 1000.0, p.choice("n01.is") == 1)),
             metric: p.flag("n02").then(|| {
                 let mut d = p.list("n02.dirs");
                 if d.is_empty() {
@@ -9425,13 +7271,7 @@ impl StrumNew {
                 }
                 (musical("n02.grid").max(1), d, pct("n02.up"))
             }),
-            fit: p.flag("n03").then(|| {
-                (
-                    pct("n03.share"),
-                    p.choice("n03.to") == 1,
-                    p.ticks("n03.most"),
-                )
-            }),
+            fit: p.flag("n03").then(|| (pct("n03.share"), p.choice("n03.to") == 1, p.ticks("n03.most"))),
             run: p.flag("n04").then(|| {
                 (
                     p.int("n04.octaves").max(0),
@@ -9440,9 +7280,7 @@ impl StrumNew {
                     pct("n04.vel"),
                 )
             }),
-            continuity: p
-                .flag("n05")
-                .then(|| (p.int("n05.leap").max(1), p.choice("n05.after"))),
+            continuity: p.flag("n05").then(|| (p.int("n05.leap").max(1), p.choice("n05.after"))),
             groups: p.flag("n06").then(|| {
                 (
                     p.int("n06.voices").max(1) as usize,
@@ -9451,44 +7289,26 @@ impl StrumNew {
                     p.choice("n06.order"),
                 )
             }),
-            order: p
-                .flag("n07")
-                .then(|| (p.choice("n07.by"), p.choice("n07.dir") == 1)),
+            order: p.flag("n07").then(|| (p.choice("n07.by"), p.choice("n07.dir") == 1)),
             sequence: p.flag("n08").then(|| {
                 let mut t = p.list("n08.times");
                 if t.is_empty() {
                     t.push(0);
                 }
-                (
-                    t,
-                    p.choice("n08.by"),
-                    musical("n08.grid").max(1),
-                    pct("n08.scale"),
-                )
+                (t, p.choice("n08.by"), musical("n08.grid").max(1), pct("n08.scale"))
             }),
-            wrap: p.flag("n09").then(|| {
-                (
-                    p.int("n09.voices").max(2) as usize,
-                    p.ticks("n09.window"),
-                    p.choice("n09.shape"),
-                )
-            }),
-            intervals: p
-                .flag("n10")
-                .then(|| (p.float("n10.per").max(0.0), p.ticks("n10.base"))),
+            wrap: p
+                .flag("n09")
+                .then(|| (p.int("n09.voices").max(2) as usize, p.ticks("n09.window"), p.choice("n09.shape"))),
+            intervals: p.flag("n10").then(|| (p.float("n10.per").max(0.0), p.ticks("n10.base"))),
             steps: p.flag("n11").then(|| {
-                (
-                    musical("n11.grid").max(1),
-                    p.int("n11.steps").max(1) as u64,
-                    p.int("n11.offset").max(0) as u64,
-                )
+                (musical("n11.grid").max(1), p.int("n11.steps").max(1) as u64, p.int("n11.offset").max(0) as u64)
             }),
         }
     }
 }
 
-/// The strum curve of a place `u` in the chord (v0.8: the drawn curve, the
-/// start exponent or the tension warp).
+/// The strum curve of a place `u` in the chord (v0.8: the drawn curve, the start exponent or the tension warp).
 struct StrumShape<'a> {
     a1: Option<&'a Curve>,
     a2: Option<(f64, f64, i64, f64)>,
@@ -9512,15 +7332,10 @@ fn strum_position(ctx: &super::super::Ctx, t: u64, grid: u64) -> usize {
     ((t - m.bar_start + grid / 2) / grid.max(1)) as usize
 }
 
-/// n04: the run pitches beyond the strum's first voice `first` (ascending
-/// toward it from `octaves` below, or descending from above when `down`),
-/// nearest the chord last.
+/// n04: the run pitches beyond the strum's first voice `first` (ascending toward it from `octaves` below, or descending
+/// from above when `down`), nearest the chord last.
 fn strum_run(first: i64, octaves: i64, down: bool, lattice: Lattice) -> Vec<i64> {
-    let far = if down {
-        first + 12 * octaves
-    } else {
-        first - 12 * octaves
-    };
+    let far = if down { first + 12 * octaves } else { first - 12 * octaves };
     let mut v: Vec<i64> = if down {
         (first + 1..=far).filter(|&p| lattice.contains(p)).collect()
     } else {
@@ -9564,14 +7379,10 @@ struct StrumEnv {
     song: Option<super::super::Ctx>,
 }
 
-/// One Strum run. `NEW` = some v0.9 function is on (false: the v0.8 rule,
-/// compiled without them).
+/// One Strum run. `NEW` = some v0.9 function is on (false: the v0.8 rule, compiled without them).
 #[allow(clippy::too_many_lines)]
 fn strum_chords<const NEW: bool>(
-    e: &StrumEnv,
-    src: &Source,
-    out: &mut Output,
-    lv: Option<&PerLevel<StrumNew>>,
+    e: &StrumEnv, src: &Source, out: &mut Output, lv: Option<&PerLevel<StrumNew>>,
 ) -> Result<(), TransformError> {
     let &StrumEnv {
         start_on,
@@ -9601,23 +7412,11 @@ fn strum_chords<const NEW: bool>(
         ref new,
         ref song,
     } = e;
-    let mut tt = if NEW {
-        new.real.and(song.as_ref()).map(TempoTime::new)
-    } else {
-        None
-    };
-    let sh = StrumShape {
-        a1: a1.as_ref(),
-        a2,
-        tension,
-    };
+    let mut tt = if NEW { new.real.and(song.as_ref()).map(TempoTime::new) } else { None };
+    let sh = StrumShape { a1: a1.as_ref(), a2, tension };
     let shape = |u: f64| sh.at(u);
     // A function with its own offset law (else the strum curve).
-    let own_law = NEW
-        && (new.groups.is_some()
-            || new.wrap.is_some()
-            || new.intervals.is_some()
-            || new.steps.is_some());
+    let own_law = NEW && (new.groups.is_some() || new.wrap.is_some() || new.intervals.is_some() || new.steps.is_some());
     for (slot, idx) in per_track(src).iter().enumerate() {
         let chord_list = chords(src, idx, tol);
         // n05: the pitch where the previous strum ended.
@@ -9643,30 +7442,23 @@ fn strum_chords<const NEW: bool>(
                     };
                     notes.sort_by(|a, b| {
                         let o = key(a).cmp(&key(b));
-                        (if desc { o.reverse() } else { o })
-                            .then((a.pitch, a.sub).cmp(&(b.pitch, b.sub)))
+                        (if desc { o.reverse() } else { o }).then((a.pitch, a.sub).cmp(&(b.pitch, b.sub)))
                     });
                 }
-                (None, Some(step)) => {
-                    notes.sort_by_key(|n| (i64::from(n.pitch) + step * sub_ix(n), n.sub))
-                }
+                (None, Some(step)) => notes.sort_by_key(|n| (i64::from(n.pitch) + step * sub_ix(n), n.sub)),
                 (None, None) => notes.sort_by_key(|n| (n.pitch, n.sub)),
             }
             let chord_start = notes.iter().map(|n| n.start).min().unwrap_or(0);
             // The signed time source: n08 > n01 > Time.
-            let seq_time = new
-                .sequence
-                .as_ref()
-                .filter(|_| NEW)
-                .map(|(times, by, grid, scale)| {
-                    let i = match (by, song.as_ref()) {
-                        (0, _) => ci,
-                        (1, _) => notes.len().saturating_sub(1),
-                        (_, Some(ctx)) => strum_position(ctx, chord_start, *grid),
-                        _ => 0,
-                    };
-                    times[i % times.len()] as f64 * scale
-                });
+            let seq_time = new.sequence.as_ref().filter(|_| NEW).map(|(times, by, grid, scale)| {
+                let i = match (by, song.as_ref()) {
+                    (0, _) => ci,
+                    (1, _) => notes.len().saturating_sub(1),
+                    (_, Some(ctx)) => strum_position(ctx, chord_start, *grid),
+                    _ => 0,
+                };
+                times[i % times.len()] as f64 * scale
+            });
             let mut down = match (seq_time, if NEW { new.real } else { None }) {
                 (Some(t), _) => t < 0.0,
                 (None, Some((us, _))) => us < 0.0,
@@ -9689,10 +7481,7 @@ fn strum_chords<const NEW: bool>(
             }
             // n05: start at the voice nearest the previous strum's end.
             if NEW && let (Some((leap, after)), Some(prev)) = (new.continuity, last_end) {
-                let (a, z) = (
-                    i64::from(notes[0].pitch),
-                    i64::from(notes[notes.len() - 1].pitch),
-                );
+                let (a, z) = (i64::from(notes[0].pitch), i64::from(notes[notes.len() - 1].pitch));
                 let (da, dz) = ((a - prev).abs(), (z - prev).abs());
                 if da.min(dz) > leap {
                     match after {
@@ -9708,8 +7497,7 @@ fn strum_chords<const NEW: bool>(
                 notes.reverse();
             }
             if a5 {
-                let mut r =
-                    Rng::for_index(seed, salt::ORDER, notes[0].start ^ ((slot as u64) << 50));
+                let mut r = Rng::for_index(seed, salt::ORDER, notes[0].start ^ ((slot as u64) << 50));
                 for i in (1..notes.len()).rev() {
                     let j = r.range_i64(0, i as i64) as usize;
                     notes.swap(i, j);
@@ -9731,12 +7519,7 @@ fn strum_chords<const NEW: bool>(
             // n01: the strum in real time from the chord's start.
             let mut real_us: Option<f64> = None;
             if NEW && let (Some((us, per_step)), Some(tt)) = (new.real, tt.as_mut()) {
-                let mut t_us = us.abs()
-                    * if per_step {
-                        k.saturating_sub(1) as f64
-                    } else {
-                        1.0
-                    };
+                let mut t_us = us.abs() * if per_step { k.saturating_sub(1) as f64 } else { 1.0 };
                 t_us *= register;
                 real_us = Some(t_us);
                 total = tt.ticks_after(chord_start, t_us.round() as u64) as f64;
@@ -9746,9 +7529,7 @@ fn strum_chords<const NEW: bool>(
             if NEW && let Some((share, to_next, most)) = new.fit {
                 let measure = if to_next {
                     if ci + 1 < chord_list.len() {
-                        src.notes[chord_list.get(ci + 1)[0]]
-                            .start
-                            .saturating_sub(chord_start)
+                        src.notes[chord_list.get(ci + 1)[0]].start.saturating_sub(chord_start)
                     } else {
                         chord_end - chord_start
                     }
@@ -9829,42 +7610,23 @@ fn strum_chords<const NEW: bool>(
                         1 => size - 1 - asc,
                         _ => 0,
                     };
-                    let x = if size > 1 {
-                        pos as f64 / (size - 1) as f64
-                    } else {
-                        0.0
-                    };
+                    let x = if size > 1 { pos as f64 / (size - 1) as f64 } else { 0.0 };
                     let spread = if inside == 2 { 0.0 } else { total };
-                    return gi as f64 * (spread + gap as f64)
-                        + if inside == 2 { 0.0 } else { total * shape(x) };
+                    return gi as f64 * (spread + gap as f64) + if inside == 2 { 0.0 } else { total * shape(x) };
                 }
                 match (real_us, tt.as_mut()) {
-                    (Some(us), Some(tt)) => {
-                        tt.ticks_after(chord_start, (us * shape(u)).round() as u64) as f64
-                    }
+                    (Some(us), Some(tt)) => tt.ticks_after(chord_start, (us * shape(u)).round() as u64) as f64,
                     _ => total * shape(u),
                 }
             };
             let plain = !NEW || (!own_law && !still && real_us.is_none());
             let anchor = a9.map(|v| match v {
-                0 => notes
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|x| x.1.pitch)
-                    .map_or(0, |x| x.0),
-                1 => notes
-                    .iter()
-                    .enumerate()
-                    .max_by_key(|x| x.1.pitch)
-                    .map_or(0, |x| x.0),
+                0 => notes.iter().enumerate().min_by_key(|x| x.1.pitch).map_or(0, |x| x.0),
+                1 => notes.iter().enumerate().max_by_key(|x| x.1.pitch).map_or(0, |x| x.0),
                 _ => k / 2,
             });
             let anchor_off = anchor.map(|a| {
-                let ua = if k > 1 {
-                    a as f64 / (k - 1) as f64
-                } else {
-                    0.0
-                };
+                let ua = if k > 1 { a as f64 / (k - 1) as f64 } else { 0.0 };
                 law(a, ua)
             });
             let pass_len = (chord_end - chord_start) / passes.max(1);
@@ -9903,16 +7665,8 @@ fn strum_chords<const NEW: bool>(
                     // V09-0143: the driver dimension is the place in the
                     // strum order (0 = the first note struck).
                     out.set_dim(j as u32);
-                    let u = if k > 1 {
-                        j as f64 / (k - 1) as f64
-                    } else {
-                        0.0
-                    };
-                    let u = if passes > 1 && pass % 2 == 1 {
-                        1.0 - u
-                    } else {
-                        u
-                    };
+                    let u = if k > 1 { j as f64 / (k - 1) as f64 } else { 0.0 };
+                    let u = if passes > 1 && pass % 2 == 1 { 1.0 - u } else { u };
                     // The v0.8 curve inline unless a function sets the law.
                     let mut off = if !start_on {
                         0.0
@@ -9920,11 +7674,7 @@ fn strum_chords<const NEW: bool>(
                         total * sh.at(u)
                     } else {
                         // A pass going back walks the voices backwards.
-                        let jl = if passes > 1 && pass % 2 == 1 {
-                            k - 1 - j
-                        } else {
-                            j
-                        };
+                        let jl = if passes > 1 && pass % 2 == 1 { k - 1 - j } else { j };
                         law(jl, u)
                     };
                     if let Some(a) = anchor_off {
@@ -9938,11 +7688,7 @@ fn strum_chords<const NEW: bool>(
                     }
                     let base = i128::from(n.start) + i128::from(pass * pass_len);
                     let s = base + off.round() as i128;
-                    let mut e = if passes > 1 {
-                        base + i128::from(pass_len.max(1))
-                    } else {
-                        i128::from(n.end())
-                    };
+                    let mut e = if passes > 1 { base + i128::from(pass_len.max(1)) } else { i128::from(n.end()) };
                     if !preserve_end && passes == 1 {
                         e += off.round() as i128;
                     }
@@ -9951,12 +7697,7 @@ fn strum_chords<const NEW: bool>(
                     } else if end_on {
                         e += (end_time as f64 * warp(u, -end_t / 25.0)).round() as i128;
                     }
-                    if chop
-                        && let Some(&nx) = idx
-                            .iter()
-                            .map(|&i| &src.notes[i].start)
-                            .find(|&&st| st > n.start)
-                    {
+                    if chop && let Some(&nx) = idx.iter().map(|&i| &src.notes[i].start).find(|&&st| st > n.start) {
                         e = e.min(i128::from(nx));
                     }
                     let uv = match a2 {
@@ -9990,54 +7731,33 @@ fn strum_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
     let tol = p.ticks("tol");
     let seed = p.seed("seed");
     let a1 = p.adv(1).then(|| p.curve("a1.curve"));
-    let a2 = p.adv(2).then(|| {
-        (
-            p.float("a2.start"),
-            p.float("a2.end"),
-            p.int("a2.endshift"),
-            p.float("a2.vel"),
-        )
-    });
-    let a3 = if p.adv(3) {
-        p.list("a3.seq")
-    } else {
-        Vec::new()
-    };
-    let a4 = p
-        .adv(4)
-        .then(|| (p.int("a4.pivot") as f64, p.float("a4.amount")));
+    let a2 = p.adv(2).then(|| (p.float("a2.start"), p.float("a2.end"), p.int("a2.endshift"), p.float("a2.vel")));
+    let a3 = if p.adv(3) { p.list("a3.seq") } else { Vec::new() };
+    let a4 = p.adv(4).then(|| (p.int("a4.pivot") as f64, p.float("a4.amount")));
     let a5 = p.adv(5);
-    let a6 = if p.adv(6) {
-        p.list("a6.delays")
-    } else {
-        Vec::new()
-    };
+    let a6 = if p.adv(6) { p.list("a6.delays") } else { Vec::new() };
     let a7 = p.adv(7).then(|| p.int("a7.passes") as usize);
     let a8 = p.adv(8).then(|| p.int("a8.per"));
     let a9 = p.adv(9).then(|| p.choice("a9.voice"));
     let a10 = p.adv(10).then(|| p.int("a10.step"));
     let passes = a7.unwrap_or(1) as u64;
+    // v1.4 n12 (parity S19): Spiderweb's rules replace everything else.
+    if p.flag("n12") {
+        return strum_spiderweb_build(p, b);
+    }
     let new = StrumNew::from(p, b.ctx);
     // With Control Sweeps (E0422) each chord takes its level's functions;
     // n04's notes per octave bound by the swept range's largest.
     let swept = Rebuild::of(p, b);
     let sctx = b.ctx.clone();
     let run_octaves = match (&swept, b.ctx.sweeps.as_deref()) {
-        (Some(_), Some(sw)) => new
-            .run
-            .as_ref()
-            .map(|r| sw.int_bounds("n04.octaves", r.0).1.max(0) as u64),
+        (Some(_), Some(sw)) => new.run.as_ref().map(|r| sw.int_bounds("n04.octaves", r.0).1.max(0) as u64),
         _ => None,
     };
-    let song = (new.real.is_some()
-        || new.metric.is_some()
-        || new.sequence.as_ref().is_some_and(|s| s.1 == 2))
-    .then(|| b.ctx.clone());
+    let song = (new.real.is_some() || new.metric.is_some() || new.sequence.as_ref().is_some_and(|s| s.1 == 2))
+        .then(|| b.ctx.clone());
     // n04 adds at most 12 notes per octave per chord (each chord has a note).
-    let run_most = run_octaves.map_or_else(
-        || new.run.as_ref().map_or(0, |r| 12 * r.0 as u64),
-        |o| 12 * o,
-    );
+    let run_most = run_octaves.map_or_else(|| new.run.as_ref().map_or(0, |r| 12 * r.0 as u64), |o| 12 * o);
     let any_new = new.real.is_some()
         || new.metric.is_some()
         || new.fit.is_some()
@@ -10079,9 +7799,8 @@ fn strum_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
     };
     boxed(Contextual {
         f: move |src: &Source, out: &mut Output| {
-            let lv: Option<PerLevel<StrumNew>> = swept
-                .as_ref()
-                .map(|r| r.levels(&sctx, src, |p, b| StrumNew::from(p, b.ctx)));
+            let lv: Option<PerLevel<StrumNew>> =
+                swept.as_ref().map(|r| r.levels(&sctx, src, |p, b| StrumNew::from(p, b.ctx)));
             if any_new {
                 strum_chords::<true>(&env, src, out, lv.as_ref())
             } else {
@@ -10097,21 +7816,84 @@ fn strum_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
     })
 }
 
+/// v1.4 n12 (parity S19): the settings as Spiderweb's strum object.
+fn spiderweb_strum_value(p: &Params) -> Option<crate::json::Value> {
+    use crate::json::Value;
+    let mut v = Value::obj();
+    for (k, key) in [
+        ("time", "n12.time"),
+        ("tension", "n12.tension"),
+        ("vel", "n12.vel"),
+        ("vel_tension", "n12.vel_tension"),
+        ("end_time", "n12.end_time"),
+        ("end_tension", "n12.end_tension"),
+    ] {
+        v.set(k, Value::Num(p.float(key)));
+    }
+    v.set("start", Value::Bool(true));
+    v.set("end", Value::Bool(true));
+    for (k, key) in
+        [("preserve", "n12.preserve"), ("ahead", "n12.ahead"), ("chop", "n12.chop"), ("alternate", "n12.alternate")]
+    {
+        v.set(k, Value::Bool(p.flag(key)));
+    }
+    v.set("keys", Value::Num(p.int("n12.keys") as f64));
+    v.set("keys_to", Value::Num(p.int("n12.keys_to") as f64));
+    let edges = crate::spiderweb::after::EDGES[p.choice("n12.edges").min(2)];
+    v.set("edges", Value::Str(edges.to_string()));
+    crate::spiderweb::after::clean_strum(Some(&v))
+}
+
+/// v1.4 n12 (parity S19): Spiderweb 1.8.3's strum (`spiderweb::after:: apply_strum`), each track's notes as one shape.
+fn strum_spiderweb_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
+    use crate::spiderweb::after::{Row, apply_strum};
+    let st = spiderweb_strum_value(p);
+    let ppq = b.ctx.ppq.clamp(1, u64::from(u32::MAX)) as u32;
+    let chop = p.flag("n12.chop");
+    let wrap = p.choice("n12.edges") == 2;
+    let growth = match (chop, wrap) {
+        (false, false) => Growth::Map,
+        (false, true) => Growth::Expand(2),
+        (true, false) => Growth::Add(5_000_000),
+        (true, true) => Growth::Add(10_000_000),
+    };
+    boxed(Contextual {
+        f: move |src: &Source, out: &mut Output| {
+            let mut tracks: std::collections::BTreeMap<u16, Vec<Row>> = Default::default();
+            for (i, n) in src.notes.iter().enumerate() {
+                let s = n.start.min(i64::MAX as u64 / 4) as i64;
+                tracks.entry(n.track).or_default().push([
+                    s,
+                    s.saturating_add(n.dur.min(i64::MAX as u64 / 4) as i64),
+                    i64::from(n.pitch),
+                    i64::from(n.vel),
+                    i as i64,
+                ]);
+            }
+            for (_, rows) in tracks {
+                let rows = match &st {
+                    Some(st) => apply_strum(rows, st, ppq),
+                    None => rows,
+                };
+                for r in rows {
+                    let n = &src.notes[r[4] as usize];
+                    out.set_dim(0);
+                    out.emit(i128::from(r[0]), i128::from(r[1] - r[0]), r[2], r[3], n);
+                }
+                out.check()?;
+            }
+            Ok(())
+        },
+        growth,
+        estimate: None,
+    })
+}
+
 // ================================================================ Flam
 
-pub const FLAM: ToolDef = ToolDef {
-    id: "flam",
-    spec: flam_spec,
-    build: flam_build,
-};
+pub const FLAM: ToolDef = ToolDef { id: "flam", spec: flam_spec, build: flam_build };
 
-const FLAM_PRESETS: &[&str] = &[
-    "Custom",
-    "Tight",
-    "Loose",
-    "Drag (2 strokes)",
-    "Ruff (3 strokes)",
-];
+const FLAM_PRESETS: &[&str] = &["Custom", "Tight", "Loose", "Drag (2 strokes)", "Ruff (3 strokes)"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const FLAM_HELP: &[(&str, &str)] = &[
@@ -10123,266 +7905,101 @@ const FLAM_HELP: &[(&str, &str)] = &[
         "time",
         "For Custom: the distance between the grace stroke and the note — in milliseconds with Absolute on, in ticks with it off.",
     ),
-    (
-        "absolute",
-        "Measures Time in milliseconds (the same at any tempo); off, in ticks.",
-    ),
-    (
-        "before",
-        "Places the grace strokes before the note; off places them after it.",
-    ),
-    (
-        "vel",
-        "The grace strokes' velocity as a percentage of the note's.",
-    ),
-    (
-        "group",
-        "Puts each note and its grace strokes into a note group of their own.",
-    ),
+    ("absolute", "Measures Time in milliseconds (the same at any tempo); off, in ticks."),
+    ("before", "Places the grace strokes before the note; off places them after it."),
+    ("vel", "The grace strokes' velocity as a percentage of the note's."),
+    ("group", "Puts each note and its grace strokes into a note group of their own."),
     ("a1", "Sets how many grace strokes each note gets."),
     ("a1.count", "The number of grace strokes per note."),
-    (
-        "a2",
-        "Spaces the strokes unevenly, speeding up or slowing down toward the note.",
-    ),
+    ("a2", "Spaces the strokes unevenly, speeding up or slowing down toward the note."),
     (
         "a2.dist",
         "+ bunches the strokes furthest from the note and widens the gaps toward it; − bunches them next to the note; 0 = even.",
     ),
-    (
-        "a3",
-        "Ramps the strokes' velocity from the stroke nearest the note to the furthest one.",
-    ),
+    ("a3", "Ramps the strokes' velocity from the stroke nearest the note to the furthest one."),
     (
         "a3.from",
         "The velocity next to the note, as a percentage of the note's (the ramp starts here at the nearest stroke's place).",
     ),
-    (
-        "a3.to",
-        "The velocity of the stroke furthest from the note, as a percentage of the note's.",
-    ),
-    (
-        "a4",
-        "Ramps the strokes' lengths from the stroke nearest the note to the furthest one.",
-    ),
+    ("a3.to", "The velocity of the stroke furthest from the note, as a percentage of the note's."),
+    ("a4", "Ramps the strokes' lengths from the stroke nearest the note to the furthest one."),
     (
         "a4.from",
         "The length next to the note, as a share of each stroke's spacing (the ramp starts here at the nearest stroke's place).",
     ),
-    (
-        "a4.to",
-        "The length of the stroke furthest from the note, as a share of its spacing.",
-    ),
-    (
-        "a5",
-        "Moves each stroke in pitch, so the graces slide into the note.",
-    ),
-    (
-        "a5.step",
-        "How many semitones each stroke lies from the next one toward the note (−1 = from a half step below).",
-    ),
-    (
-        "a6",
-        "Puts the strokes on other subchannels of the track, in turn.",
-    ),
+    ("a4.to", "The length of the stroke furthest from the note, as a share of its spacing."),
+    ("a5", "Moves each stroke in pitch, so the graces slide into the note."),
+    ("a5.step", "How many semitones each stroke lies from the next one toward the note (−1 = from a half step below)."),
+    ("a6", "Puts the strokes on other subchannels of the track, in turn."),
     (
         "a6.seq",
         "How many subchannels each stroke moves from the note's own, stroke by stroke in turn; the list repeats.",
     ),
-    (
-        "a7",
-        "Shifts each stroke a little earlier or later at random (seeded).",
-    ),
-    (
-        "a7.amount",
-        "The largest shift, as a share of the spacing between strokes.",
-    ),
-    (
-        "a8",
-        "Places the strokes on both sides of the note, mirrored.",
-    ),
-    (
-        "a9",
-        "Flams chords as a whole: the strokes come from one voice of each chord, or every voice shares one timing.",
-    ),
+    ("a7", "Shifts each stroke a little earlier or later at random (seeded)."),
+    ("a7.amount", "The largest shift, as a share of the spacing between strokes."),
+    ("a8", "Places the strokes on both sides of the note, mirrored."),
+    ("a9", "Flams chords as a whole: the strokes come from one voice of each chord, or every voice shares one timing."),
     (
         "a9.from",
         "The voice the strokes come from: each chord's top note, its bottom note, or every note with shared timing.",
     ),
-    (
-        "a9.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "a10",
-        "Gives every grace stroke its own smaller flam, level after level.",
-    ),
+    ("a9.tol", "Notes that start within this many ticks of each other count as one chord."),
+    ("a10", "Gives every grace stroke its own smaller flam, level after level."),
     ("a10.depth", "How many levels of flams within flams."),
-    (
-        "n01",
-        "Makes the grace strokes walk toward the note from the previous note or from a fixed interval away.",
-    ),
-    (
-        "n01.from",
-        "Where the approach starts: the track's previous note, or a fixed interval from the note.",
-    ),
-    (
-        "n01.interval",
-        "For Fixed Interval: how many semitones from the note the approach starts (− = below).",
-    ),
-    (
-        "n01.path",
-        "The pitches the strokes step through: every semitone, the scale, or repeats of the start note.",
-    ),
+    ("n01", "Makes the grace strokes walk toward the note from the previous note or from a fixed interval away."),
+    ("n01.from", "Where the approach starts: the track's previous note, or a fixed interval from the note."),
+    ("n01.interval", "For Fixed Interval: how many semitones from the note the approach starts (− = below)."),
+    ("n01.path", "The pitches the strokes step through: every semitone, the scale, or repeats of the start note."),
     ("n01.key", "For Scale: the key of the scale."),
-    (
-        "n01.scale",
-        "For Scale: the scale the approach steps through.",
-    ),
+    ("n01.scale", "For Scale: the scale the approach steps through."),
     ("n02", "Flams only the notes at chosen places in the bar."),
     ("n02.grid", "The grid the bar is divided into."),
-    (
-        "n02.mask",
-        "Whether notes at each grid position get a flam: 1 = flam, 0 = none; the list repeats.",
-    ),
-    (
-        "n02.strokes",
-        "The number of strokes at each position in turn (empty = the stroke count).",
-    ),
-    (
-        "n03",
-        "Flams only accented notes, with more strokes the louder the note.",
-    ),
+    ("n02.mask", "Whether notes at each grid position get a flam: 1 = flam, 0 = none; the list repeats."),
+    ("n02.strokes", "The number of strokes at each position in turn (empty = the stroke count)."),
+    ("n03", "Flams only accented notes, with more strokes the louder the note."),
     ("n03.threshold", "Notes at least this loud get a flam."),
-    (
-        "n03.strokes",
-        "The number of strokes a note at velocity 127 gets (quieter accents get fewer).",
-    ),
-    (
-        "n03.spacing",
-        "The stroke spacing at velocity 127, as a share of the normal spacing.",
-    ),
-    (
-        "n04",
-        "Plays the strokes on other MIDI channels, in turn (channel 10 for drums, say).",
-    ),
-    (
-        "n04.channels",
-        "The channels used for the strokes, in turn.",
-    ),
-    (
-        "n04.per",
-        "Change the channel at every stroke, or at every note.",
-    ),
-    (
-        "n05",
-        "Makes every stroke a small cluster of notes instead of one.",
-    ),
+    ("n03.strokes", "The number of strokes a note at velocity 127 gets (quieter accents get fewer)."),
+    ("n03.spacing", "The stroke spacing at velocity 127, as a share of the normal spacing."),
+    ("n04", "Plays the strokes on other MIDI channels, in turn (channel 10 for drums, say)."),
+    ("n04.channels", "The channels used for the strokes, in turn."),
+    ("n04.per", "Change the channel at every stroke, or at every note."),
+    ("n05", "Makes every stroke a small cluster of notes instead of one."),
     ("n05.size", "How many notes each cluster holds."),
-    (
-        "n05.kind",
-        "The cluster's notes: neighboring semitones, neighboring scale notes, or octaves.",
-    ),
-    (
-        "n05.place",
-        "Where the cluster lies: above the stroke's pitch, below it, or centered on it.",
-    ),
+    ("n05.kind", "The cluster's notes: neighboring semitones, neighboring scale notes, or octaves."),
+    ("n05.place", "Where the cluster lies: above the stroke's pitch, below it, or centered on it."),
     ("n05.key", "For Scale: the key of the scale."),
-    (
-        "n05.scale",
-        "For Scale: the scale the cluster is built from.",
-    ),
-    (
-        "n05.curve",
-        "The cluster size from the first stroke (left) to the last (right), as a share of Cluster Size.",
-    ),
-    (
-        "n06",
-        "Places the strokes at distances from a list instead of evenly.",
-    ),
-    (
-        "n06.offsets",
-        "The distance of each stroke from the note, nearest first.",
-    ),
-    (
-        "n06.unit",
-        "Whether the offsets are ticks, milliseconds, or percent of Time.",
-    ),
-    (
-        "n07",
-        "Adds a mirrored twin to every stroke, the same distance on the other side of the note's pitch.",
-    ),
-    (
-        "n07.spread",
-        "How far apart, in steps, each stroke and its twin move per stroke.",
-    ),
-    (
-        "n07.in",
-        "Mirror by semitones, or by steps of the scale below.",
-    ),
+    ("n05.scale", "For Scale: the scale the cluster is built from."),
+    ("n05.curve", "The cluster size from the first stroke (left) to the last (right), as a share of Cluster Size."),
+    ("n06", "Places the strokes at distances from a list instead of evenly."),
+    ("n06.offsets", "The distance of each stroke from the note, nearest first."),
+    ("n06.unit", "Whether the offsets are ticks, milliseconds, or percent of Time."),
+    ("n07", "Adds a mirrored twin to every stroke, the same distance on the other side of the note's pitch."),
+    ("n07.spread", "How far apart, in steps, each stroke and its twin move per stroke."),
+    ("n07.in", "Mirror by semitones, or by steps of the scale below."),
     ("n07.key", "For Scale: the key of the scale."),
     ("n07.scale", "For Scale: the scale the mirror follows."),
-    (
-        "n07.vel",
-        "The twins' velocity as a share of their stroke's.",
-    ),
-    (
-        "n08",
-        "Leads into each note with a roll whose rate speeds up (or slows down) in real time.",
-    ),
-    (
-        "n08.lead",
-        "How long the roll lasts before the note, in milliseconds.",
-    ),
-    (
-        "n08.from",
-        "The roll's rate at its start, in strokes per second.",
-    ),
-    (
-        "n08.to",
-        "The roll's rate as it reaches the note, in strokes per second.",
-    ),
+    ("n07.vel", "The twins' velocity as a share of their stroke's."),
+    ("n08", "Leads into each note with a roll whose rate speeds up (or slows down) in real time."),
+    ("n08.lead", "How long the roll lasts before the note, in milliseconds."),
+    ("n08.from", "The roll's rate at its start, in strokes per second."),
+    ("n08.to", "The roll's rate as it reaches the note, in strokes per second."),
     ("n08.most", "The most strokes a roll may have."),
     ("n09", "Pulls the strokes toward a grid."),
     ("n09.grid", "The grid the strokes are pulled toward."),
-    (
-        "n09.strength",
-        "How far each stroke moves toward the grid (100 % = onto it).",
-    ),
+    ("n09.strength", "How far each stroke moves toward the grid (100 % = onto it)."),
     (
         "n10",
         "Makes the grace strokes chord tones: of the note's own chord, the previous chord, or the note's triad in the key.",
     ),
-    (
-        "n10.source",
-        "Where the tones come from: this chord, the previous chord, or the triad of the note in the key.",
-    ),
-    (
-        "n10.order",
-        "The order of the tones toward the note: up, down, or the nearest tone last.",
-    ),
-    (
-        "n10.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
+    ("n10.source", "Where the tones come from: this chord, the previous chord, or the triad of the note in the key."),
+    ("n10.order", "The order of the tones toward the note: up, down, or the nearest tone last."),
+    ("n10.tol", "Notes that start within this many ticks of each other count as one chord."),
     ("n10.key", "For Triad: the key."),
     ("n10.scale", "For Triad: the scale the triad is built in."),
-    (
-        "n11",
-        "Keeps the strokes under a notes-per-second limit, measured in a sliding window.",
-    ),
-    (
-        "n11.nps",
-        "The most notes per second a track may play, strokes included.",
-    ),
-    (
-        "n11.window",
-        "The length of the sliding window, in milliseconds.",
-    ),
-    (
-        "n11.drop",
-        "Which strokes are dropped first: those on the busiest notes, the quietest, or the earliest.",
-    ),
+    ("n11", "Keeps the strokes under a notes-per-second limit, measured in a sliding window."),
+    ("n11.nps", "The most notes per second a track may play, strokes included."),
+    ("n11.window", "The length of the sliding window, in milliseconds."),
+    ("n11.drop", "Which strokes are dropped first: those on the busiest notes, the quietest, or the earliest."),
 ];
 
 fn flam_spec() -> ToolSpec {
@@ -10407,38 +8024,13 @@ fn flam_spec() -> ToolSpec {
         adv_switch(5, "Pitch-spread flam"),
         int("a5.step", "Semitones per stroke", -24, 24, -1).adv(5),
         adv_switch(6, "Subchannel cycling"),
-        list(
-            "a6.seq",
-            "Subchannel steps per stroke",
-            -4096,
-            4096,
-            64,
-            &[1, 2],
-        )
-        .adv(6),
+        list("a6.seq", "Subchannel steps per stroke", -4096, 4096, 64, &[1, 2]).adv(6),
         adv_switch(7, "Seeded timing variance"),
-        float(
-            "a7.amount",
-            "Variance (of the spacing)",
-            0.0,
-            100.0,
-            30.0,
-            "%",
-        )
-        .adv(7),
+        float("a7.amount", "Variance (of the spacing)", 0.0, 100.0, 30.0, "%").adv(7),
         adv_switch(8, "Symmetric before / after"),
         adv_switch(9, "Chord-aware flam"),
-        choice(
-            "a9.from",
-            "Strokes from",
-            &[
-                "Top note of each chord",
-                "Bottom note",
-                "Every note (shared timing)",
-            ],
-            0,
-        )
-        .adv(9),
+        choice("a9.from", "Strokes from", &["Top note of each chord", "Bottom note", "Every note (shared timing)"], 0)
+            .adv(9),
         ticks("a9.tol", "Chord tolerance", 0, 1 << 30, 0).adv(9),
         adv_switch(10, "Recursive flam layers"),
         int("a10.depth", "Depth", 1, 3, 1).adv(10),
@@ -10452,14 +8044,7 @@ fn flam_spec() -> ToolSpec {
         flag("n02", "Metric flam mask", false),
         choice("n02.grid", "Mask grid", art_grid_values(), 2),
         list("n02.mask", "Flam at position (1 = flam)", 0, 1, 64, &[0, 1]),
-        list(
-            "n02.strokes",
-            "Strokes per position (empty = the stroke count)",
-            0,
-            16,
-            64,
-            &[],
-        ),
+        list("n02.strokes", "Strokes per position (empty = the stroke count)", 0, 16, 64, &[]),
         flag("n03", "Accent-gated flam", false),
         int("n03.threshold", "Threshold", 1, 127, 90),
         int("n03.strokes", "Strokes at 127", 1, 16, 3),
@@ -10511,16 +8096,9 @@ fn flam_spec() -> ToolSpec {
         summary: "Adds quick grace strokes before (or after) each note, at a time and velocity you choose.",
         params: p,
         advanced: vec![
-            "Variable retrigger count",
-            "Accelerating / decelerating spacing",
-            "Velocity crescendo / decrescendo",
-            "Gate taper",
-            "Pitch-spread flam",
-            "Subchannel cycling",
-            "Seeded timing variance",
-            "Symmetric before / after",
-            "Chord-aware flam",
-            "Recursive flam layers",
+            "Variable retrigger count", "Accelerating / decelerating spacing", "Velocity crescendo / decrescendo",
+            "Gate taper", "Pitch-spread flam", "Subchannel cycling", "Seeded timing variance",
+            "Symmetric before / after", "Chord-aware flam", "Recursive flam layers",
         ],
         functions: [
             ("n01", "Approach path", 110),
@@ -10550,35 +8128,24 @@ const FLAM_CLUSTER_KINDS: &[&str] = &["Chromatic", "Scale", "Octaves"];
 const FLAM_PLACES: &[&str] = &["Above", "Below", "Centered"];
 const FLAM_OFFSET_UNITS: &[&str] = &["Ticks", "Milliseconds", "% of the time"];
 const FLAM_MIRROR_IN: &[&str] = &["Chromatic", "Scale"];
-const FLAM_TONES_FROM: &[&str] = &[
-    "This chord",
-    "Previous chord",
-    "Triad of the note in the key",
-];
+const FLAM_TONES_FROM: &[&str] = &["This chord", "Previous chord", "Triad of the note in the key"];
 const FLAM_TONE_ORDER: &[&str] = &["Up", "Down", "Nearest last"];
-const FLAM_DROP: &[&str] = &[
-    "On the busiest notes",
-    "The quietest strokes",
-    "The earliest strokes",
-];
+const FLAM_DROP: &[&str] = &["On the busiest notes", "The quietest strokes", "The earliest strokes"];
 
-/// The Flam's v0.9 functions declared by id (TOOL_CATALOG `flam` n01 …
-/// n11). `None` = switched off; with every one off the kernel runs exactly
-/// as in v0.8.
+/// The Flam's v0.9 functions declared by id (TOOL_CATALOG `flam` n01 … n11). `None` = switched off; with every one off
+/// the kernel runs exactly as in v0.8.
 #[derive(Clone, Default)]
 struct FlamNew {
     /// n01: from the previous note of the track (else the fixed interval),
     /// interval, path (0 chromatic, 1 scale, 2 repeat the start), lattice.
     approach: Option<(bool, i64, usize, Lattice)>,
-    /// n02: grid ticks, flam per position (cycled), strokes per position
-    /// (cycled; empty = the stroke count).
+    /// n02: grid ticks, flam per position (cycled), strokes per position (cycled; empty = the stroke count).
     metric: Option<(u64, Vec<i64>, Vec<i64>)>,
     /// n03: threshold, strokes at 127, spacing factor at 127.
     accent: Option<(u8, u64, f64)>,
     /// n04: channels (0-based), cycled per note (else per stroke).
     channels: Option<(Vec<u8>, bool)>,
-    /// n05: size, lattice (`None` = octaves), place (0 above, 1 below, 2
-    /// centred), size along the strokes.
+    /// n05: size, lattice (`None` = octaves), place (0 above, 1 below, 2 centred), size along the strokes.
     cluster: Option<(i64, Option<Lattice>, usize, Curve)>,
     /// n06: offsets, unit (0 ticks, 1 ms, 2 % of the time).
     offsets: Option<(Vec<i64>, usize)>,
@@ -10640,15 +8207,19 @@ struct FlamPlan<'a> {
     tones: &'a [i64],
 }
 
-/// Where Flam's notes go: straight to the output, or — for the n11 budget —
-/// also recorded with their stroke index.
+/// Where Flam's notes go: straight to the output, or — for the n11 budget — also recorded with their stroke index.
 trait FlamSink {
+    fn swap_tick_policy(&mut self, policy: TickPolicy) -> TickPolicy;
     fn stroke(&mut self, s: i128, d: i128, p: i64, v: i64, tpl: &TNote, j: u64);
     fn note(&mut self, n: TNote);
     fn check(&self) -> Result<(), TransformError>;
 }
 
 impl FlamSink for Output {
+    fn swap_tick_policy(&mut self, policy: TickPolicy) -> TickPolicy {
+        std::mem::replace(&mut self.boundary.tick, policy)
+    }
+
     #[inline]
     fn stroke(&mut self, s: i128, d: i128, p: i64, v: i64, tpl: &TNote, j: u64) {
         // V09-0143: the driver dimension is the stroke's distance index.
@@ -10667,9 +8238,8 @@ impl FlamSink for Output {
     }
 }
 
-/// n11: the output plus, for every note it holds from `base` on, the
-/// stroke's distance index (0 = a source note). Strokes held back for the
-/// Shift policy (negative starts) are not in `out.notes` and not recorded.
+/// n11: the output plus, for every note it holds from `base` on, the stroke's distance index (0 = a source note).
+/// Strokes held back for the Shift policy (negative starts) are not in `out.notes` and not recorded.
 struct FlamTracked<'o, const SRC: bool> {
     out: &'o mut Output,
     base: usize,
@@ -10694,6 +8264,10 @@ impl<const SRC: bool> FlamTracked<'_, SRC> {
 }
 
 impl<const SRC: bool> FlamSink for FlamTracked<'_, SRC> {
+    fn swap_tick_policy(&mut self, policy: TickPolicy) -> TickPolicy {
+        self.out.swap_tick_policy(policy)
+    }
+
     fn stroke(&mut self, s: i128, d: i128, p: i64, v: i64, tpl: &TNote, j: u64) {
         self.out.set_dim(u32::try_from(j).unwrap_or(u32::MAX));
         self.out.emit(s, d, p, v, tpl);
@@ -10715,6 +8289,7 @@ impl<const SRC: bool> FlamSink for FlamTracked<'_, SRC> {
 struct Flam {
     spacing_ms: Option<f64>,
     spacing_ticks: f64,
+    swept_tick_policy: Option<TickPolicy>,
     before: bool,
     vel: f64,
     group: bool,
@@ -10745,19 +8320,11 @@ impl Flam {
         }
     }
 
-    /// n06: the distance of stroke `j` (1 = nearest) from a note at `start`:
-    /// the list cycled (each cycle further out by the last offset), in
-    /// ticks, real milliseconds or % of the spacing `sp`.
+    /// n06: the distance of stroke `j` (1 = nearest) from a note at `start`: the list cycled (each cycle further out by
+    /// the last offset), in ticks, real milliseconds or % of the spacing `sp`.
     #[allow(clippy::too_many_arguments)]
     fn list_offset<'c>(
-        &'c self,
-        list: &[i64],
-        unit: usize,
-        j: u64,
-        sp: f64,
-        scale: f64,
-        start: u64,
-        side: i128,
+        &'c self, list: &[i64], unit: usize, j: u64, sp: f64, scale: f64, start: u64, side: i128,
         tt: &mut Option<TempoTime<'c>>,
     ) -> f64 {
         let l = list.len() as u64;
@@ -10778,8 +8345,7 @@ impl Flam {
         }
     }
 
-    /// n09: `s` moved toward the nearest point of a `g`-tick grid that
-    /// restarts at every bar line, by `strength`.
+    /// n09: `s` moved toward the nearest point of a `g`-tick grid that restarts at every bar line, by `strength`.
     fn grid_snap(&self, s: i128, g: u64, strength: f64) -> i128 {
         let g = i128::from(g.max(1));
         let target = match u64::try_from(s) {
@@ -10792,17 +8358,11 @@ impl Flam {
         s + ((target - s) as f64 * strength).round() as i128
     }
 
-    /// n08: the roll's stroke distances from the note (nearest first) on
-    /// one side: strokes where the phase of a rate gliding linearly in real
-    /// time from the start rate (the far end) to the end rate (at the note)
-    /// crosses a whole number, the last `most` of them, never at the note
-    /// itself or before the song's start; equal ticks merged.
+    /// n08: the roll's stroke distances from the note (nearest first) on one side: strokes where the phase of a rate
+    /// gliding linearly in real time from the start rate (the far end) to the end rate (at the note) crosses a whole
+    /// number, the last `most` of them, never at the note itself or before the song's start; equal ticks merged.
     fn roll_into(
-        &self,
-        n: &TNote,
-        (lead_us, r0, r1, most): (u64, f64, f64, u64),
-        after: bool,
-        tt: &mut TempoTime<'_>,
+        &self, n: &TNote, (lead_us, r0, r1, most): (u64, f64, f64, u64), after: bool, tt: &mut TempoTime<'_>,
         buf: &mut Vec<u64>,
     ) {
         buf.clear();
@@ -10816,11 +8376,8 @@ impl Flam {
         for k in (first..strokes).rev() {
             let k = k as f64;
             // τ (seconds from the roll's start) where the phase reaches k.
-            let tau = if a.abs() < 1e-12 {
-                k / r0
-            } else {
-                (-r0 + (r0 * r0 + 4.0 * a * k).max(0.0).sqrt()) / (2.0 * a)
-            };
+            let tau =
+                if a.abs() < 1e-12 { k / r0 } else { (-r0 + (r0 * r0 + 4.0 * a * k).max(0.0).sqrt()) / (2.0 * a) };
             let before_note_us = ((l - tau) * 1e6).round();
             if before_note_us < 1.0 {
                 continue;
@@ -10834,11 +8391,7 @@ impl Flam {
                 }
                 tt.tick_at_micros(note_us - d)
             };
-            let dist = if after {
-                tick.saturating_sub(n.start)
-            } else {
-                n.start.saturating_sub(tick)
-            };
+            let dist = if after { tick.saturating_sub(n.start) } else { n.start.saturating_sub(tick) };
             if dist > 0 && buf.last().is_none_or(|&b| dist > b) {
                 buf.push(dist);
             }
@@ -10847,20 +8400,10 @@ impl Flam {
 
     #[allow(clippy::too_many_arguments)]
     fn strokes<'c, const NEW: bool, S: FlamSink>(
-        &'c self,
-        n: &TNote,
-        key: u64,
-        out: &mut S,
-        depth: u32,
-        scale: f64,
-        plan: &FlamPlan<'_>,
+        &'c self, n: &TNote, key: u64, out: &mut S, depth: u32, scale: f64, plan: &FlamPlan<'_>,
         tt: &mut Option<TempoTime<'c>>,
     ) {
-        let sp = if NEW {
-            self.spacing(n.start) * scale * plan.spacing
-        } else {
-            self.spacing(n.start) * scale
-        };
+        let sp = if NEW { self.spacing(n.start) * scale * plan.spacing } else { self.spacing(n.start) * scale };
         let sides: &[i128] = if self.both {
             &[-1, 1]
         } else if self.before {
@@ -10868,18 +8411,10 @@ impl Flam {
         } else {
             &[1]
         };
-        let group = if self.group {
-            (note_key(n) as u32) | 1
-        } else {
-            n.group
-        };
+        let group = if self.group { (note_key(n) as u32) | 1 } else { n.group };
         let count = if NEW { plan.count } else { self.count };
         for &side in sides {
-            let roll = if NEW {
-                plan.roll.map(|(b, a)| if side < 0 { b } else { a })
-            } else {
-                None
-            };
+            let roll = if NEW { plan.roll.map(|(b, a)| if side < 0 { b } else { a }) } else { None };
             let c = roll.map_or(count, |r| r.len() as u64);
             for j in 1..=c {
                 let u = j as f64 / c as f64;
@@ -10948,11 +8483,7 @@ impl Flam {
                             _ => {
                                 let k = lat.steps_between(plan.from, i64::from(n.pitch));
                                 let at = (k as f64 * i as f64 / c as f64).round() as i64;
-                                if at == 0 {
-                                    plan.from
-                                } else {
-                                    lat.step(plan.from, at)
-                                }
+                                if at == 0 { plan.from } else { lat.step(plan.from, at) }
                             }
                         };
                     }
@@ -10973,29 +8504,10 @@ impl Flam {
                     g.pitch = pitch.clamp(0, i64::from(self.ctx.keys.max_pitch())) as u8;
                     g.vel = v.clamp(1, 127) as u8;
                     if NEW {
-                        let inner = FlamPlan {
-                            roll: None,
-                            ..*plan
-                        };
-                        self.strokes::<NEW, S>(
-                            &g,
-                            hash(&[key, j]),
-                            out,
-                            depth - 1,
-                            scale * 0.5,
-                            &inner,
-                            tt,
-                        );
+                        let inner = FlamPlan { roll: None, ..*plan };
+                        self.strokes::<NEW, S>(&g, hash(&[key, j]), out, depth - 1, scale * 0.5, &inner, tt);
                     } else {
-                        self.strokes::<NEW, S>(
-                            &g,
-                            hash(&[key, j]),
-                            out,
-                            depth - 1,
-                            scale * 0.5,
-                            plan,
-                            tt,
-                        );
+                        self.strokes::<NEW, S>(&g, hash(&[key, j]), out, depth - 1, scale * 0.5, plan, tt);
                     }
                 }
                 if NEW && (self.new.cluster.is_some() || self.new.mirror.is_some()) {
@@ -11007,20 +8519,11 @@ impl Flam {
         }
     }
 
-    /// n05 / n07: stroke `j` (time place `i` of `c`) at `pitch` as a cluster
-    /// of lattice neighbours, moved `j × spread` steps up with a twin for
-    /// every note mirrored around the source note's pitch `centre`.
+    /// n05 / n07: stroke `j` (time place `i` of `c`) at `pitch` as a cluster of lattice neighbours, moved `j × spread`
+    /// steps up with a twin for every note mirrored around the source note's pitch `centre`.
     #[allow(clippy::too_many_arguments)]
     fn expand<S: FlamSink>(
-        &self,
-        pitch: i64,
-        centre: u8,
-        j: u64,
-        i: u64,
-        c: u64,
-        (s, dur, v): (i128, i128, i64),
-        tpl: &TNote,
-        out: &mut S,
+        &self, pitch: i64, centre: u8, j: u64, i: u64, c: u64, (s, dur, v): (i128, i128, i64), tpl: &TNote, out: &mut S,
     ) {
         let centre = i64::from(centre);
         let p0 = match &self.new.mirror {
@@ -11030,13 +8533,8 @@ impl Flam {
         };
         let (lo, hi, lat) = match &self.new.cluster {
             Some((size, lat, place, curve)) => {
-                let t = if c > 1 {
-                    i as f64 / (c - 1) as f64
-                } else {
-                    0.0
-                };
-                let k =
-                    ((*size as f64 * curve.eval(t).clamp(0.0, 1.0)).round() as i64).clamp(1, *size);
+                let t = if c > 1 { i as f64 / (c - 1) as f64 } else { 0.0 };
+                let k = ((*size as f64 * curve.eval(t).clamp(0.0, 1.0)).round() as i64).clamp(1, *size);
                 let lat = lat.unwrap_or_else(|| Lattice::octaves_of(p0));
                 match place {
                     0 => (0, k - 1, lat),
@@ -11062,21 +8560,16 @@ impl Flam {
         }
     }
 
-    /// The strokes of source note `n` (`with_strokes`: it gets strokes)
-    /// and the note itself; `from` / `index` / `tones` the n01 / n04 / n10
-    /// context (contextual runs), `bufs` the n08 roll's buffers.
+    /// The strokes of source note `n` (`with_strokes`: it gets strokes) and the note itself; `from` / `index` / `tones`
+    /// the n01 / n04 / n10 context (contextual runs), `bufs` the n08 roll's buffers.
     #[allow(clippy::too_many_arguments)]
     fn map<'c, const NEW: bool, S: FlamSink>(
-        &'c self,
-        n: &TNote,
-        out: &mut S,
-        with_strokes: bool,
-        key: u64,
-        (from, index, tones): (Option<i64>, u64, &[i64]),
-        tt: &mut Option<TempoTime<'c>>,
+        &'c self, n: &TNote, out: &mut S, with_strokes: bool, key: u64,
+        (from, index, tones): (Option<i64>, u64, &[i64]), tt: &mut Option<TempoTime<'c>>,
         bufs: &mut (Vec<u64>, Vec<u64>),
     ) {
         if with_strokes {
+            let previous = self.swept_tick_policy.map(|policy| out.swap_tick_policy(policy));
             if NEW {
                 let mut count = self.count;
                 let mut spacing = 1.0;
@@ -11096,14 +8589,8 @@ impl Flam {
                     if n.vel < thr {
                         count = 0;
                     } else if count > 0 {
-                        let t = if thr >= 127 {
-                            1.0
-                        } else {
-                            f64::from(n.vel - thr) / f64::from(127 - thr)
-                        };
-                        count = (count as f64 + (most as f64 - count as f64) * t)
-                            .round()
-                            .max(1.0) as u64;
+                        let t = if thr >= 127 { 1.0 } else { f64::from(n.vel - thr) / f64::from(127 - thr) };
+                        count = (count as f64 + (most as f64 - count as f64) * t).round().max(1.0) as u64;
                         spacing = 1.0 + (at127 - 1.0) * t;
                     }
                 }
@@ -11112,11 +8599,7 @@ impl Flam {
                     Some((2, order, _, scale)) => {
                         let p = i64::from(n.pitch);
                         let (d, _) = scale.degree_of(p);
-                        triad = [
-                            scale.pitch_of(d),
-                            scale.pitch_of(d + 2),
-                            scale.pitch_of(d + 4),
-                        ];
+                        triad = [scale.pitch_of(d), scale.pitch_of(d + 2), scale.pitch_of(d + 4)];
                         flam_order_tones(&mut triad, *order, p);
                         &triad
                     }
@@ -11148,25 +8631,14 @@ impl Flam {
                     }
                     _ => None,
                 };
-                let plan = FlamPlan {
-                    count,
-                    spacing,
-                    roll,
-                    from,
-                    index,
-                    tones,
-                };
+                let plan = FlamPlan { count, spacing, roll, from, index, tones };
                 self.strokes::<true, S>(n, key, out, self.depth, 1.0, &plan, tt);
             } else {
-                let plan = FlamPlan {
-                    count: self.count,
-                    spacing: 1.0,
-                    roll: None,
-                    from: 0,
-                    index: 0,
-                    tones: &[],
-                };
+                let plan = FlamPlan { count: self.count, spacing: 1.0, roll: None, from: 0, index: 0, tones: &[] };
                 self.strokes::<false, S>(n, key, out, self.depth, 1.0, &plan, tt);
+            }
+            if let Some(previous) = previous {
+                out.swap_tick_policy(previous);
             }
         }
         out.note(*n);
@@ -11175,17 +8647,11 @@ impl Flam {
     /// A contextual run with the v0.9 functions: the n01 / n04 / n10 context
     /// per note, the v0.8 iteration (per chord with [a9]), then n11.
     fn run_new(
-        &self,
-        src: &Source,
-        out: &mut Output,
-        chord_aware: Option<(usize, u64)>,
-        lv: Option<&PerLevel<Flam>>,
+        &self, src: &Source, out: &mut Output, chord_aware: Option<(usize, u64)>, lv: Option<&PerLevel<Flam>>,
     ) -> Result<(), TransformError> {
         match lv {
             // Each note's settings under Control Sweeps (E0422).
-            Some(l) if self.new.budget.is_some() => {
-                self.run_new_at::<true>(src, out, chord_aware, |i| l.at(i))
-            }
+            Some(l) if self.new.budget.is_some() => self.run_new_at::<true>(src, out, chord_aware, |i| l.at(i)),
             Some(l) => self.run_new_at::<false>(src, out, chord_aware, |i| l.at(i)),
             None => self.run_new_at::<false>(src, out, chord_aware, |_| self),
         }
@@ -11195,11 +8661,7 @@ impl Flam {
     /// `SRC`: each stroke's source note is kept (n11's budget per note
     /// under a sweep).
     fn run_new_at<'a, const SRC: bool>(
-        &'a self,
-        src: &Source,
-        out: &mut Output,
-        chord_aware: Option<(usize, u64)>,
-        me: impl Fn(usize) -> &'a Flam,
+        &'a self, src: &Source, out: &mut Output, chord_aware: Option<(usize, u64)>, me: impl Fn(usize) -> &'a Flam,
     ) -> Result<(), TransformError> {
         let tracks = per_track(src);
         let tables = FlamTables::of(self, src, &tracks);
@@ -11208,22 +8670,12 @@ impl Flam {
         let mut tone_buf: Vec<i64> = Vec::new();
         let mark = out.mark();
         let base = out.notes.len();
-        let mut sink = FlamTracked::<SRC> {
-            out,
-            base,
-            rank: Vec::new(),
-            src: Vec::new(),
-            cur: 0,
-        };
+        let mut sink = FlamTracked::<SRC> { out, base, rank: Vec::new(), src: Vec::new(), cur: 0 };
         // The closure borrows the context and the buffers until the walk ends.
         {
             let mut visit = |i: usize, with: bool, key: u64, sink: &mut FlamTracked<'_, SRC>| {
                 let tones = tables.tones(i, src, &mut tone_buf);
-                let cx = (
-                    tables.from.get(i).copied().flatten(),
-                    tables.index.get(i).copied().unwrap_or(0),
-                    tones,
-                );
+                let cx = (tables.from.get(i).copied().flatten(), tables.index.get(i).copied().unwrap_or(0), tones);
                 if SRC {
                     sink.cur = i as u32;
                 }
@@ -11239,8 +8691,7 @@ impl Flam {
                 Some((pick_from, tol)) => {
                     for idx in &tracks {
                         for g in chords(src, idx, tol).iter() {
-                            let chord_key =
-                                hash(&[src.notes[g[0]].start, u64::from(src.notes[g[0]].track)]);
+                            let chord_key = hash(&[src.notes[g[0]].start, u64::from(src.notes[g[0]].track)]);
                             let pick = match pick_from {
                                 0 => g.iter().copied().max_by_key(|&i| src.notes[i].pitch),
                                 1 => g.iter().copied().min_by_key(|&i| src.notes[i].pitch),
@@ -11261,16 +8712,9 @@ impl Flam {
             let tt = tt.get_or_insert_with(|| TempoTime::new(&self.ctx));
             // Each stroke's budget: its note's (its level's n11 under
             // Control Sweeps).
-            let cap = |(nps, w, _): (u64, u64, usize)| {
-                ((nps as f64 * w as f64 / 1e6).floor() as usize).max(1)
-            };
+            let cap = |(nps, w, _): (u64, u64, usize)| ((nps as f64 * w as f64 / 1e6).floor() as usize).max(1);
             if SRC {
-                let cap_of = |k: usize| {
-                    cap(srcs
-                        .get(k)
-                        .and_then(|&i| me(i as usize).new.budget)
-                        .unwrap_or(b))
-                };
+                let cap_of = |k: usize| cap(srcs.get(k).and_then(|&i| me(i as usize).new.budget).unwrap_or(b));
                 flam_budget(sink.out, mark, base, &rank, tt, b, Some(&cap_of));
             } else {
                 flam_budget(sink.out, mark, base, &rank, tt, b, None);
@@ -11280,8 +8724,7 @@ impl Flam {
     }
 }
 
-/// The per-note context of a contextual Flam run (only the tables the
-/// switched-on functions read; empty otherwise).
+/// The per-note context of a contextual Flam run (only the tables the switched-on functions read; empty otherwise).
 struct FlamTables {
     /// n01: the nearest pitch of the track's previous onset.
     from: Vec<Option<i64>>,
@@ -11314,10 +8757,8 @@ impl FlamTables {
                     let prev = g.get(k - 1);
                     for &i in g.get(k) {
                         let p = i64::from(src.notes[i].pitch);
-                        t.from[i] = prev
-                            .iter()
-                            .map(|&q| i64::from(src.notes[q].pitch))
-                            .min_by_key(|&q| ((q - p).abs(), q));
+                        t.from[i] =
+                            prev.iter().map(|&q| i64::from(src.notes[q].pitch)).min_by_key(|&q| ((q - p).abs(), q));
                     }
                 }
             }
@@ -11339,8 +8780,7 @@ impl FlamTables {
                 let g = chords(src, idx, *tol);
                 for k in 0..g.len() {
                     let start = t.table.len();
-                    t.table
-                        .extend(g.get(k).iter().map(|&i| i64::from(src.notes[i].pitch)));
+                    t.table.extend(g.get(k).iter().map(|&i| i64::from(src.notes[i].pitch)));
                     t.table[start..].sort_unstable();
                     let mut w = start;
                     for r in start..t.table.len() {
@@ -11375,8 +8815,7 @@ impl FlamTables {
     }
 }
 
-/// n10: orders `tones` (ascending) up, down or with the tone nearest
-/// `pitch` last (farthest first; ties low first).
+/// n10: orders `tones` (ascending) up, down or with the tone nearest `pitch` last (farthest first; ties low first).
 fn flam_order_tones(tones: &mut [i64], order: usize, pitch: i64) {
     match order {
         0 => tones.sort_unstable(),
@@ -11385,21 +8824,14 @@ fn flam_order_tones(tones: &mut [i64], order: usize, pitch: i64) {
     }
 }
 
-/// n11: removes strokes emitted since `mark` (`base` in `out.notes`; `rank`
-/// = each note's stroke index, 0 = a source note) until every trailing
-/// window of `window_us` (real time, the canonical NPS window) holds at most
-/// `nps` notes per second — the source notes always stay — dropping first
-/// the strokes in the busiest windows (farther strokes first), the quietest
-/// or the earliest, each only while a window holding it is over the budget
+/// n11: removes strokes emitted since `mark` (`base` in `out.notes`; `rank` = each note's stroke index, 0 = a source
+/// note) until every trailing window of `window_us` (real time, the canonical NPS window) holds at most `nps` notes per
+/// second — the source notes always stay — dropping first the strokes in the busiest windows (farther strokes first),
+/// the quietest or the earliest, each only while a window holding it is over the budget
 /// (`density_window::budget_keep`).
 fn flam_budget(
-    out: &mut Output,
-    mark: super::super::output::Mark,
-    base: usize,
-    rank: &[u32],
-    tt: &mut TempoTime<'_>,
-    (nps, window_us, how): (u64, u64, usize),
-    cap_of: Option<&dyn Fn(usize) -> usize>,
+    out: &mut Output, mark: super::super::output::Mark, base: usize, rank: &[u32], tt: &mut TempoTime<'_>,
+    (nps, window_us, how): (u64, u64, usize), cap_of: Option<&dyn Fn(usize) -> usize>,
 ) {
     let n = rank.len().min(out.notes.len() - base);
     if n == 0 {
@@ -11407,18 +8839,11 @@ fn flam_budget(
     }
     let notes = &out.notes[base..base + n];
     // Time order (packed keys, no indirection while sorting).
-    let mut by_start: Vec<(u64, u32)> = notes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.start, i as u32))
-        .collect();
+    let mut by_start: Vec<(u64, u32)> = notes.iter().enumerate().map(|(i, n)| (n.start, i as u32)).collect();
     by_start.sort_unstable();
     let order: Vec<usize> = by_start.iter().map(|x| x.1 as usize).collect();
     drop(by_start);
-    let times: Vec<u64> = order
-        .iter()
-        .map(|&i| tt.micros_at(notes[i].start))
-        .collect();
+    let times: Vec<u64> = order.iter().map(|&i| tt.micros_at(notes[i].start)).collect();
     // Priority keys packed high to low: (busiest window | velocity), the
     // stroke farther out first, then time order (alone for the earliest).
     let mut keyed: Vec<(u64, u32)> = Vec::new();
@@ -11434,11 +8859,7 @@ fn flam_budget(
             None => 0,
         };
         // The earliest first: time order alone.
-        let key = if how >= 2 {
-            0
-        } else {
-            (first << 32) | u64::from(u32::MAX - r)
-        };
+        let key = if how >= 2 { 0 } else { (first << 32) | u64::from(u32::MAX - r) };
         keyed.push((key, q as u32));
     }
     keyed.sort_unstable();
@@ -11446,13 +8867,7 @@ fn flam_budget(
     drop(keyed);
     let keep_sorted = match cap_of {
         // Each stroke's own budget (E0422).
-        Some(cap_of) => budget_keep_if_by(
-            &times,
-            window_us,
-            |q| cap_of(order[q]),
-            &removable,
-            |_| true,
-        ),
+        Some(cap_of) => budget_keep_if_by(&times, window_us, |q| cap_of(order[q]), &removable, |_| true),
         None => {
             let cap = ((nps as f64 * window_us as f64 / 1e6).floor() as usize).max(1);
             budget_keep(&times, window_us, cap, &removable)
@@ -11479,9 +8894,8 @@ fn flam_of(p: &Params, b: &BuildCtx) -> Flam {
     if p.adv(1) {
         count = p.int("a1.count") as u64;
     }
-    let lattice = |on: bool, key: &str, scale: &str| {
-        on.then(|| Lattice::of_scale(&Scale::new(p.choice(key), p.choice(scale))))
-    };
+    let lattice =
+        |on: bool, key: &str, scale: &str| on.then(|| Lattice::of_scale(&Scale::new(p.choice(key), p.choice(scale))));
     let new = FlamNew {
         approach: p.flag("n01").then(|| {
             let path = p.choice("n01.path");
@@ -11494,11 +8908,7 @@ fn flam_of(p: &Params, b: &BuildCtx) -> Flam {
         }),
         metric: p.flag("n02").then(|| {
             let grid = p.choice("n02.grid").min(art_grid_values().len() - 1);
-            (
-                note_value(grid, 1, b.ctx),
-                p.list("n02.mask"),
-                p.list("n02.strokes"),
-            )
+            (note_value(grid, 1, b.ctx), p.list("n02.mask"), p.list("n02.strokes"))
         }),
         accent: p.flag("n03").then(|| {
             (
@@ -11510,11 +8920,7 @@ fn flam_of(p: &Params, b: &BuildCtx) -> Flam {
         channels: p
             .flag("n04")
             .then(|| {
-                let ch: Vec<u8> = p
-                    .list("n04.channels")
-                    .iter()
-                    .map(|&c| (c.clamp(1, 16) - 1) as u8)
-                    .collect();
+                let ch: Vec<u8> = p.list("n04.channels").iter().map(|&c| (c.clamp(1, 16) - 1) as u8).collect();
                 (ch, p.choice("n04.per") == 1)
             })
             .filter(|c| !c.0.is_empty()),
@@ -11531,10 +8937,7 @@ fn flam_of(p: &Params, b: &BuildCtx) -> Flam {
                 p.curve("n05.curve"),
             )
         }),
-        offsets: p
-            .flag("n06")
-            .then(|| (p.list("n06.offsets"), p.choice("n06.unit")))
-            .filter(|o| !o.0.is_empty()),
+        offsets: p.flag("n06").then(|| (p.list("n06.offsets"), p.choice("n06.unit"))).filter(|o| !o.0.is_empty()),
         mirror: p.flag("n07").then(|| {
             (
                 p.int("n07.spread").max(1),
@@ -11563,16 +8966,18 @@ fn flam_of(p: &Params, b: &BuildCtx) -> Flam {
             )
         }),
         budget: p.flag("n11").then(|| {
-            (
-                p.int("n11.nps").max(1) as u64,
-                (p.float("n11.window") * 1000.0).round() as u64,
-                p.choice("n11.drop"),
-            )
+            (p.int("n11.nps").max(1) as u64, (p.float("n11.window") * 1000.0).round() as u64, p.choice("n11.drop"))
         }),
     };
     Flam {
         spacing_ms: absolute.then_some(time),
         spacing_ticks: time,
+        swept_tick_policy: b
+            .ctx
+            .sweeps
+            .as_ref()
+            .filter(|sweeps| sweeps.drives("b.tick"))
+            .map(|_| boundary::Boundary::from_params(p).tick),
         before: p.flag("before"),
         vel: p.float("vel"),
         group: p.flag("group"),
@@ -11580,52 +8985,35 @@ fn flam_of(p: &Params, b: &BuildCtx) -> Flam {
         count,
         accel: p.adv(2).then(|| p.float("a2.dist")),
         vramp: p.adv(3).then(|| (p.float("a3.from"), p.float("a3.to"))),
-        gramp: p
-            .adv(4)
-            .then(|| (p.float("a4.from") / 100.0, p.float("a4.to") / 100.0)),
+        gramp: p.adv(4).then(|| (p.float("a4.from") / 100.0, p.float("a4.to") / 100.0)),
         step: p.adv(5).then(|| p.int("a5.step")),
-        sub_seq: if p.adv(6) {
-            p.list("a6.seq")
-        } else {
-            Vec::new()
-        },
+        sub_seq: if p.adv(6) { p.list("a6.seq") } else { Vec::new() },
         jitter: p.adv(7).then(|| p.float("a7.amount") / 100.0),
         both: p.adv(8),
-        depth: if p.adv(10) {
-            p.int("a10.depth") as u32
-        } else {
-            0
-        },
+        depth: if p.adv(10) { p.int("a10.depth") as u32 } else { 0 },
         ctx: b.ctx.clone(),
         subs: b.tracks.iter().map(|t| t.subs.clone()).collect(),
         new,
     }
 }
 
-/// Flam's output per note and its stroke reach in ticks (the preflight
-/// and the lazy preview's window).
+/// Flam's output per note and its stroke reach in ticks (the preflight and the lazy preview's window).
 fn flam_bounds(f: &Flam, b: &BuildCtx) -> (u64, u64) {
     let (time, count, any_new) = (f.spacing_ticks, f.count, f.new.any());
     let side = if f.both { 2 } else { 1 };
     let per = if any_new {
         // Strokes per side at the top level (n02 / n03 counts, the n08
         // roll) and in recursive layers; n05 / n07 notes per stroke.
-        let n02_most = f
-            .new
-            .metric
-            .as_ref()
-            .map_or(0, |m| m.2.iter().copied().max().unwrap_or(0).max(0) as u64);
+        let n02_most = f.new.metric.as_ref().map_or(0, |m| m.2.iter().copied().max().unwrap_or(0).max(0) as u64);
         let n03_most = f.new.accent.map_or(0, |a| a.1);
         let inner = count.max(n02_most).max(n03_most);
-        // n08: a roll has ⌊(start + end rate) / 2 × lead-in⌋ strokes (its
-        // phase at the note), at most `most`.
+        // n08: a roll has ⌊(start + end rate) / 2 × lead-in⌋ strokes (its phase at the note), at most `most`.
         let roll = f.new.roll.map_or(0, |(lead, r0, r1, most)| {
             let phase = (r0 + r1) / 2.0 * lead as f64 / 1e6;
             most.min(phase.floor().max(0.0) as u64 + 1)
         });
         let top = inner.max(roll);
-        let mult = f.new.cluster.as_ref().map_or(1, |c| c.0 as u64)
-            * if f.new.mirror.is_some() { 2 } else { 1 };
+        let mult = f.new.cluster.as_ref().map_or(1, |c| c.0 as u64) * if f.new.mirror.is_some() { 2 } else { 1 };
         let mut x = 0u64;
         let mut level = side * top;
         for _ in 0..=f.depth {
@@ -11645,11 +9033,7 @@ fn flam_bounds(f: &Flam, b: &BuildCtx) -> (u64, u64) {
     // Reach of a stroke in ticks (tick-based time only; millisecond time
     // depends on the tempo at each note, so it is evaluated over the source).
     let reach = if any_new {
-        let n02_most = f
-            .new
-            .metric
-            .as_ref()
-            .map_or(0, |m| m.2.iter().copied().max().unwrap_or(0).max(0) as u64);
+        let n02_most = f.new.metric.as_ref().map_or(0, |m| m.2.iter().copied().max().unwrap_or(0).max(0) as u64);
         let most = count.max(n02_most).max(f.new.accent.map_or(0, |a| a.1)) as f64;
         let sp = time * f.new.accent.map_or(1.0, |a| a.2.max(1.0));
         let spaced = sp * (most * 4.0 + 4.0);
@@ -11677,9 +9061,8 @@ fn flam_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
     let any_new = f.new.any();
     let contextual_new = f.new.contextual();
     let (mut per, mut reach) = flam_bounds(&f, b);
-    // With Control Sweeps (E0422; every Flam target is a function's
-    // control) the whole-source run, each note with its level's settings;
-    // the bounds the largest over the swept ranges' corners.
+    // With Control Sweeps (E0422; every Flam target is a function's control) the whole-source run, each note with its
+    // level's settings; the bounds the largest over the swept ranges' corners.
     let swept = Rebuild::of(p, b);
     if let Some(rb) = &swept {
         for c in rb.corners(b.ctx, flam_of) {
@@ -11695,8 +9078,7 @@ fn flam_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
         let tol = p.ticks("a9.tol");
         return boxed(Contextual {
             f: move |src: &Source, out: &mut Output| {
-                let lv: Option<PerLevel<Flam>> =
-                    swept.as_ref().map(|r| r.levels(&sctx, src, flam_of));
+                let lv: Option<PerLevel<Flam>> = swept.as_ref().map(|r| r.levels(&sctx, src, flam_of));
                 if any_new {
                     return f.run_new(src, out, chord_aware.then_some((from, tol)), lv.as_ref());
                 }
@@ -11726,16 +9108,10 @@ fn flam_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
     })
 }
 
-/// Flam's contextual v0.8 run (every v0.9 function off: [a9]'s chords or
-/// absolute spacing) with note `i`'s settings `me(i)` (its level's under
-/// Control Sweeps, E0422).
+/// Flam's contextual v0.8 run (every v0.9 function off: [a9]'s chords or absolute spacing) with note `i`'s settings
+/// `me(i)` (its level's under Control Sweeps, E0422).
 fn flam_v08_run<'a>(
-    src: &Source,
-    out: &mut Output,
-    chord_aware: bool,
-    from: usize,
-    tol: u64,
-    me: impl Fn(usize) -> &'a Flam,
+    src: &Source, out: &mut Output, chord_aware: bool, from: usize, tol: u64, me: impl Fn(usize) -> &'a Flam,
 ) -> Result<(), TransformError> {
     let mut tt: Option<TempoTime<'_>> = None;
     let mut bufs = (Vec::new(), Vec::new());
@@ -11757,15 +9133,7 @@ fn flam_v08_run<'a>(
             };
             for &i in g {
                 let with = pick.is_none_or(|p| p == i);
-                me(i).map::<false, _>(
-                    &src.notes[i],
-                    out,
-                    with,
-                    chord_key,
-                    none,
-                    &mut tt,
-                    &mut bufs,
-                );
+                me(i).map::<false, _>(&src.notes[i], out, with, chord_key, none, &mut tt, &mut bufs);
             }
             out.check()?;
         }
@@ -11775,41 +9143,25 @@ fn flam_v08_run<'a>(
 
 // ================================================================ Limit
 
-pub const LIMIT: ToolDef = ToolDef {
-    id: "limit",
-    spec: limit_spec,
-    build: limit_build,
-};
+pub const LIMIT: ToolDef = ToolDef { id: "limit", spec: limit_spec, build: limit_build };
 
 const SNAP_MODES: &[&str] = &["Above", "Under", "Alternate", "Nearest"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const LIMIT_HELP: &[(&str, &str)] = &[
     ("key", "The root of the scale the notes are kept in."),
-    (
-        "scale",
-        "The scale the notes are kept in; notes outside it are snapped.",
-    ),
+    ("scale", "The scale the notes are kept in; notes outside it are snapped."),
     (
         "snap",
         "Where an out-of-scale note goes: the scale note above, the one under, alternately above and under, or the nearest.",
     ),
-    (
-        "lo",
-        "The lowest key a note may keep; lower notes move up by octaves.",
-    ),
-    (
-        "hi",
-        "The highest key a note may keep; higher notes move down by octaves.",
-    ),
+    ("lo", "The lowest key a note may keep; lower notes move up by octaves."),
+    ("hi", "The highest key a note may keep; higher notes move down by octaves."),
     (
         "wrap",
         "Notes above the range wrap to its lowest octave and notes below to its highest, instead of moving the fewest octaves.",
     ),
-    (
-        "a1",
-        "Keeps the notes in your own set of pitch classes instead of the scale.",
-    ),
+    ("a1", "Keeps the notes in your own set of pitch classes instead of the scale."),
     ("a1.set", "The allowed pitch classes, 0 = C … 11 = B."),
     ("a2", "Allows only some degrees of the scale."),
     ("a2.from", "The lowest scale degree allowed (1 = the root)."),
@@ -11819,49 +9171,22 @@ const LIMIT_HELP: &[(&str, &str)] = &[
         "a3.ranges",
         "Low and high keys in pairs, one pair per subchannel in turn (the first pair = the track's first subchannel); the list repeats.",
     ),
-    (
-        "a4",
-        "Moves out-of-range notes toward the middle of the range, by octaves.",
-    ),
-    (
-        "a5",
-        "Reflects out-of-range notes back from the range's edge, like a mirror.",
-    ),
-    (
-        "a6",
-        "Moves out-of-range notes to the octave nearest the previous note of their line, for smooth voice leading.",
-    ),
+    ("a4", "Moves out-of-range notes toward the middle of the range, by octaves."),
+    ("a5", "Reflects out-of-range notes back from the range's edge, like a mirror."),
+    ("a6", "Moves out-of-range notes to the octave nearest the previous note of their line, for smooth voice leading."),
     (
         "a7",
         "Spreads crowded octaves out: octaves holding too many notes give some to the least crowded octave in range.",
     ),
-    (
-        "a7.limit",
-        "The most notes an octave may hold, as a multiple of the average per octave.",
-    ),
-    (
-        "a8",
-        "Moves the range across the selection: from Range Low / High at the start to the values below at the end.",
-    ),
+    ("a7.limit", "The most notes an octave may hold, as a multiple of the average per octave."),
+    ("a8", "Moves the range across the selection: from Range Low / High at the start to the values below at the end."),
     ("a8.lo", "The range's lowest key at the selection's end."),
     ("a8.hi", "The range's highest key at the selection's end."),
-    (
-        "a9",
-        "Removes some pitch classes from the allowed set; notes on them are snapped.",
-    ),
+    ("a9", "Removes some pitch classes from the allowed set; notes on them are snapped."),
     ("a9.exclude", "The excluded pitch classes, 0 = C … 11 = B."),
-    (
-        "a10",
-        "Follows the sounding harmony: only the pitch classes most heard around each note are allowed.",
-    ),
-    (
-        "a10.window",
-        "The time, in ticks, around each note whose notes decide the harmony.",
-    ),
-    (
-        "a10.top",
-        "How many of the most heard pitch classes are allowed.",
-    ),
+    ("a10", "Follows the sounding harmony: only the pitch classes most heard around each note are allowed."),
+    ("a10.window", "The time, in ticks, around each note whose notes decide the harmony."),
+    ("a10.top", "How many of the most heard pitch classes are allowed."),
     ("n01", "Keeps velocities within a range."),
     ("n01.lo", "The lowest velocity allowed."),
     ("n01.hi", "The highest velocity allowed."),
@@ -11876,155 +9201,56 @@ const LIMIT_HELP: &[(&str, &str)] = &[
     ("n02", "Keeps note lengths within limits."),
     ("n02.shortest", "The shortest length allowed, in ticks."),
     ("n02.longest", "The longest length allowed, in ticks."),
-    (
-        "n02.short",
-        "Notes that are too short are lengthened to the shortest length, or removed.",
-    ),
-    (
-        "n02.long",
-        "Notes that are too long are cut to the longest length, or split into repeats of it.",
-    ),
-    (
-        "n03",
-        "Removes notes so no more than a set number sound at once.",
-    ),
-    (
-        "n03.most",
-        "The most notes that may sound at the same moment.",
-    ),
-    (
-        "n03.first",
-        "Which notes are removed first: the quietest, inner voices, the shortest, or the newest.",
-    ),
-    (
-        "n03.scope",
-        "Count the sounding notes per track, or over all selected notes together.",
-    ),
-    (
-        "n04",
-        "Removes notes so no more than a set number start at once or within a time window.",
-    ),
-    (
-        "n04.most",
-        "The most notes that may start per tick or per window.",
-    ),
-    (
-        "n04.per",
-        "Count starts at each tick, or within the sliding window below.",
-    ),
-    (
-        "n04.window",
-        "For Window: the window's length, in milliseconds.",
-    ),
-    (
-        "n04.first",
-        "Which notes are removed first: the quietest, the shortest, the highest, or the lowest.",
-    ),
-    (
-        "n05",
-        "Limits how far a line may jump from one note to the next.",
-    ),
+    ("n02.short", "Notes that are too short are lengthened to the shortest length, or removed."),
+    ("n02.long", "Notes that are too long are cut to the longest length, or split into repeats of it."),
+    ("n03", "Removes notes so no more than a set number sound at once."),
+    ("n03.most", "The most notes that may sound at the same moment."),
+    ("n03.first", "Which notes are removed first: the quietest, inner voices, the shortest, or the newest."),
+    ("n03.scope", "Count the sounding notes per track, or over all selected notes together."),
+    ("n04", "Removes notes so no more than a set number start at once or within a time window."),
+    ("n04.most", "The most notes that may start per tick or per window."),
+    ("n04.per", "Count starts at each tick, or within the sliding window below."),
+    ("n04.window", "For Window: the window's length, in milliseconds."),
+    ("n04.first", "Which notes are removed first: the quietest, the shortest, the highest, or the lowest."),
+    ("n05", "Limits how far a line may jump from one note to the next."),
     ("n05.leap", "The largest jump allowed, in semitones."),
-    (
-        "n05.fix",
-        "What a larger jump becomes: moved by octaves toward the previous note, folded back, or removed.",
-    ),
-    (
-        "n05.line",
-        "What one line is: a track, a subchannel, or a MIDI channel.",
-    ),
-    (
-        "n06",
-        "Limits how wide a chord may spread from its lowest note to its highest.",
-    ),
-    (
-        "n06.span",
-        "The widest chord allowed, in semitones; outer notes beyond it move inward by octaves.",
-    ),
-    (
-        "n06.keep",
-        "Which part of the chord stays in place: the bass, the top, or the center.",
-    ),
-    (
-        "n06.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "n07",
-        "Keeps repeated notes of the same key at least a minimum distance apart.",
-    ),
-    (
-        "n07.dist",
-        "The shortest distance allowed between two starts of the same key, in ticks.",
-    ),
-    (
-        "n07.action",
-        "Notes closer than that are removed, or merged into the earlier note.",
-    ),
+    ("n05.fix", "What a larger jump becomes: moved by octaves toward the previous note, folded back, or removed."),
+    ("n05.line", "What one line is: a track, a subchannel, or a MIDI channel."),
+    ("n06", "Limits how wide a chord may spread from its lowest note to its highest."),
+    ("n06.span", "The widest chord allowed, in semitones; outer notes beyond it move inward by octaves."),
+    ("n06.keep", "Which part of the chord stays in place: the bass, the top, or the center."),
+    ("n06.tol", "Notes that start within this many ticks of each other count as one chord."),
+    ("n07", "Keeps repeated notes of the same key at least a minimum distance apart."),
+    ("n07.dist", "The shortest distance allowed between two starts of the same key, in ticks."),
+    ("n07.action", "Notes closer than that are removed, or merged into the earlier note."),
     (
         "n07.same",
         "What counts as the same key: the key, the key on the same MIDI channel, or the key on the same subchannel.",
     ),
-    (
-        "n08",
-        "Keeps notes inside a time window, wrapping or folding the ones outside it back in.",
-    ),
+    ("n08", "Keeps notes inside a time window, wrapping or folding the ones outside it back in."),
     ("n08.start", "The tick where the window starts."),
     ("n08.len", "How long the window is, in ticks."),
     (
         "n08.outside",
         "What happens to notes outside the window: wrapped around, folded back, clamped to its edge, or removed.",
     ),
-    (
-        "n09",
-        "Allows only some MIDI channels or subchannels; notes on others move to an allowed one.",
-    ),
-    (
-        "n09.target",
-        "Whether the lists below limit MIDI channels or subchannels.",
-    ),
+    ("n09", "Allows only some MIDI channels or subchannels; notes on others move to an allowed one."),
+    ("n09.target", "Whether the lists below limit MIDI channels or subchannels."),
     ("n09.channels", "The MIDI channels allowed (1 – 16)."),
-    (
-        "n09.subs",
-        "The subchannels allowed, by number (1 = the first).",
-    ),
+    ("n09.subs", "The subchannels allowed, by number (1 = the first)."),
     (
         "n09.remap",
         "Where a note on a forbidden one goes: the nearest allowed, the next allowed in turn, or the first allowed.",
     ),
-    (
-        "n10",
-        "Compresses the pitch range toward a center key, like a dynamics compressor for pitch.",
-    ),
+    ("n10", "Compresses the pitch range toward a center key, like a dynamics compressor for pitch."),
     ("n10.centre", "The key the range is compressed toward."),
-    (
-        "n10.knee",
-        "Notes within this many semitones of the center are left alone.",
-    ),
-    (
-        "n10.ratio",
-        "How strongly the distance beyond the knee is squeezed (2 : 1 halves it).",
-    ),
-    (
-        "n10.snap",
-        "Where the compressed pitches land: on any semitone, or on the key and scale.",
-    ),
-    (
-        "n11",
-        "Limits how many octave copies of a pitch class a chord may hold.",
-    ),
-    (
-        "n11.most",
-        "The most notes of one pitch class a chord may keep.",
-    ),
-    (
-        "n11.keep",
-        "Which copies stay: the lowest, the highest, or the outer ones.",
-    ),
-    (
-        "n11.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
+    ("n10.knee", "Notes within this many semitones of the center are left alone."),
+    ("n10.ratio", "How strongly the distance beyond the knee is squeezed (2 : 1 halves it)."),
+    ("n10.snap", "Where the compressed pitches land: on any semitone, or on the key and scale."),
+    ("n11", "Limits how many octave copies of a pitch class a chord may hold."),
+    ("n11.most", "The most notes of one pitch class a chord may keep."),
+    ("n11.keep", "Which copies stay: the lowest, the highest, or the outer ones."),
+    ("n11.tol", "Notes that start within this many ticks of each other count as one chord."),
 ];
 
 fn limit_spec() -> ToolSpec {
@@ -12036,42 +9262,17 @@ fn limit_spec() -> ToolSpec {
         pitch("hi", "Range high", 72),
         flag("wrap", "Wrap to top / bottom", false),
         adv_switch(1, "Arbitrary allowed-pitch set"),
-        list(
-            "a1.set",
-            "Allowed pitch classes (0 = C … 11 = B)",
-            0,
-            11,
-            12,
-            &[0, 3, 5, 7, 10],
-        )
-        .adv(1),
+        list("a1.set", "Allowed pitch classes (0 = C … 11 = B)", 0, 11, 12, &[0, 3, 5, 7, 10]).adv(1),
         adv_switch(2, "Scale-degree range"),
         int("a2.from", "Lowest degree (1-based)", 1, 12, 1).adv(2),
         int("a2.to", "Highest degree", 1, 12, 5).adv(2),
         adv_switch(3, "Per-subchannel ranges"),
-        list(
-            "a3.ranges",
-            "(low, high) pairs by subchannel",
-            0,
-            127,
-            8192,
-            &[48, 72, 60, 84],
-        )
-        .keyed()
-        .adv(3),
+        list("a3.ranges", "(low, high) pairs by subchannel", 0, 127, 8192, &[48, 72, 60, 84]).keyed().adv(3),
         adv_switch(4, "Fold toward the center"),
         adv_switch(5, "Mirror at the boundaries"),
         adv_switch(6, "Nearest voice-leading correction"),
         adv_switch(7, "Register-density balancing"),
-        float(
-            "a7.limit",
-            "Most notes per octave (× average)",
-            1.0,
-            4.0,
-            1.5,
-            "",
-        )
-        .adv(7),
+        float("a7.limit", "Most notes per octave (× average)", 1.0, 4.0, 1.5, "").adv(7),
         adv_switch(8, "Dynamic range envelope"),
         pitch("a8.lo", "Low at the end", 60).adv(8),
         pitch("a8.hi", "High at the end", 96).adv(8),
@@ -12216,11 +9417,7 @@ impl Limit {
             hi = (hi as f64 + (h1 - hi) as f64 * t).round() as i64;
         }
         if !self.sub_ranges.is_empty() {
-            let si = self
-                .subs
-                .get(usize::from(n.track))
-                .and_then(|t| t.iter().position(|s| s.0 == n.sub))
-                .unwrap_or(0);
+            let si = self.subs.get(usize::from(n.track)).and_then(|t| t.iter().position(|s| s.0 == n.sub)).unwrap_or(0);
             let r = self.sub_ranges[si % self.sub_ranges.len()];
             lo = r.0;
             hi = r.1;
@@ -12261,19 +9458,13 @@ impl Limit {
             };
         }
         if let Some((a, b)) = self.degrees {
-            // Degrees outside [a, b] (within the octave) move to the nearest
-            // allowed degree.
-            let steps: Vec<i64> = (0..12)
-                .filter(|i| mask & (1 << ((i + i64::from(self.root)) % 12)) != 0)
-                .collect();
+            // Degrees outside [a, b] (within the octave) move to the nearest allowed degree.
+            let steps: Vec<i64> = (0..12).filter(|i| mask & (1 << ((i + i64::from(self.root)) % 12)) != 0).collect();
             if !steps.is_empty() {
                 let rel = (p - i64::from(self.root)).rem_euclid(12);
                 let oct_base = p - rel;
                 let d = steps.iter().position(|&s| s == rel).unwrap_or(0);
-                let (a, b) = (
-                    a.min(steps.len() - 1),
-                    b.min(steps.len() - 1).max(a.min(steps.len() - 1)),
-                );
+                let (a, b) = (a.min(steps.len() - 1), b.min(steps.len() - 1).max(a.min(steps.len() - 1)));
                 if d < a {
                     p = oct_base + steps[a];
                 } else if d > b {
@@ -12330,23 +9521,16 @@ impl Limit {
     }
 }
 
-/// The v0.8 functions that read the other notes: a6 voice leading, a7
-/// register balancing (most per octave × average), a10 harmonic window
-/// (window, pitch classes kept).
+/// The v0.8 functions that read the other notes: a6 voice leading, a7 register balancing (most per octave × average),
+/// a10 harmonic window (window, pitch classes kept).
 type LimitFrozen = (bool, Option<f64>, Option<(u64, usize)>);
 
-/// The Limit's pitch rule over the whole source (the v0.8 contextual path).
-/// `input`: the pitches that enter the rule (v0.9 n05 / n10; else each
-/// note's own); `keep`: the notes still in the result (empty = all) — the
-/// others neither lead voices nor count for the balance. `NEW` false is the
-/// v0.8 computation, compiled without the v0.9 checks (`input` and `keep`
-/// are ignored).
+/// The Limit's pitch rule over the whole source (the v0.8 contextual path). `input`: the pitches that enter the rule
+/// (v0.9 n05 / n10; else each note's own); `keep`: the notes still in the result (empty = all) — the others neither
+/// lead voices nor count for the balance. `NEW` false is the v0.8 computation, compiled without the v0.9 checks
+/// (`input` and `keep` are ignored).
 fn limit_pitches<const NEW: bool>(
-    l: &Limit,
-    src: &Source,
-    (voice, balance, window): LimitFrozen,
-    input: Option<&[i64]>,
-    keep: &[bool],
+    l: &Limit, src: &Source, (voice, balance, window): LimitFrozen, input: Option<&[i64]>, keep: &[bool],
 ) -> Vec<i64> {
     let kept = |i: usize| !NEW || keep.is_empty() || keep[i];
     // Harmonic window: allowed set = most frequent pitch classes of
@@ -12380,16 +9564,13 @@ fn limit_pitches<const NEW: bool>(
         None => vec![l.mask; src.notes.len()],
     };
     // Previous output pitch per (track, subchannel) for voice leading.
-    let mut prev: std::collections::HashMap<(u16, u32), i64> = Default::default();
+    let mut prev: FastMap<(u16, u32), i64> = Default::default();
     let mut pitches: Vec<i64> = Vec::with_capacity(src.notes.len());
     for (i, n) in src.notes.iter().enumerate() {
         let moved;
         let n = match input.filter(|_| NEW) {
             Some(inp) => {
-                moved = TNote {
-                    pitch: inp[i].clamp(0, 255) as u8,
-                    ..*n
-                };
+                moved = TNote { pitch: inp[i].clamp(0, 255) as u8, ..*n };
                 &moved
             }
             None => n,
@@ -12398,11 +9579,7 @@ fn limit_pitches<const NEW: bool>(
             pitches.push(i64::from(n.pitch));
             continue;
         }
-        let pv = if voice {
-            prev.get(&(n.track, n.sub)).copied()
-        } else {
-            None
-        };
+        let pv = if voice { prev.get(&(n.track, n.sub)).copied() } else { None };
         let p = l.pitch(n, masks[i], pv);
         prev.insert((n.track, n.sub), p);
         pitches.push(p);
@@ -12460,17 +9637,11 @@ struct LimitAllowed {
 }
 
 impl LimitAllowed {
-    /// The allowed value a value outside the set moves to, among those `ok`
-    /// accepts: the nearest (the lower on a tie), the next above in turn
-    /// (round to the lowest) or the list's first.
+    /// The allowed value a value outside the set moves to, among those `ok` accepts: the nearest (the lower on a tie),
+    /// the next above in turn (round to the lowest) or the list's first.
     fn pick(&self, from: i64, ok: impl Fn(i64) -> bool) -> Option<i64> {
         match self.remap {
-            0 => self
-                .set
-                .iter()
-                .copied()
-                .filter(|&a| ok(a))
-                .min_by_key(|&a| ((a - from).abs(), a)),
+            0 => self.set.iter().copied().filter(|&a| ok(a)).min_by_key(|&a| ((a - from).abs(), a)),
             1 => self
                 .set
                 .iter()
@@ -12482,9 +9653,8 @@ impl LimitAllowed {
         }
     }
 
-    /// Moves the note to an allowed MIDI channel (its subchannel stays) or
-    /// an allowed subchannel of its track (its MIDI channel stays); a track
-    /// without any allowed subchannel leaves the note where it is.
+    /// Moves the note to an allowed MIDI channel (its subchannel stays) or an allowed subchannel of its track (its MIDI
+    /// channel stays); a track without any allowed subchannel leaves the note where it is.
     fn remap(&self, t: &mut TNote, subs: &[Vec<(u32, u8)>]) {
         if !self.subs {
             let c = i64::from(t.ch) + 1;
@@ -12509,39 +9679,32 @@ impl LimitAllowed {
     }
 }
 
-/// The Limit's v0.9 functions declared by id (TOOL_CATALOG `limit` n01 …
-/// n11). `None` = switched off; with every one off the kernel is the v0.8
-/// one.
+/// The Limit's v0.9 functions declared by id (TOOL_CATALOG `limit` n01 … n11). `None` = switched off; with every one
+/// off the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct LimitNew {
     /// n01: low, high, mode (0 clamp, 1 compress, 2 fold), ratio.
     vel: Option<(i64, i64, usize, f64)>,
-    /// n02: shortest, longest, remove the too short (else lengthen), split
-    /// the too long into repeats (else cut).
+    /// n02: shortest, longest, remove the too short (else lengthen), split the too long into repeats (else cut).
     lengths: Option<(u64, u64, bool, bool)>,
     /// n03: most sounding, remove first (0 quietest, 1 inner voices, 2
     /// shortest, 3 newest), over all selected (else per track).
     poly: Option<(usize, usize, bool)>,
-    /// n04: most onsets, window µs (`None` = per tick), remove first (0
-    /// quietest, 1 shortest, 2 highest, 3 lowest).
+    /// n04: most onsets, window µs (`None` = per tick), remove first (0 quietest, 1 shortest, 2 highest, 3 lowest).
     onsets: Option<(usize, Option<u64>, usize)>,
-    /// n05: largest leap, fix (0 octaves toward, 1 fold, 2 remove), line
-    /// per (0 track, 1 subchannel, 2 MIDI channel).
+    /// n05: largest leap, fix (0 octaves toward, 1 fold, 2 remove), line per (0 track, 1 subchannel, 2 MIDI channel).
     leap: Option<(i64, usize, usize)>,
     /// n06: largest span, keep (0 bass, 1 top, 2 centre), chord tolerance.
     span: Option<(i64, usize, u64)>,
-    /// n07: shortest distance, merge (else remove), same key (0 key, 1 +
-    /// channel, 2 + subchannel).
+    /// n07: shortest distance, merge (else remove), same key (0 key, 1 + channel, 2 + subchannel).
     retrigger: Option<(u64, bool, usize)>,
-    /// n08: window start, length, outside (0 wrap, 1 fold, 2 clamp, 3
-    /// remove).
+    /// n08: window start, length, outside (0 wrap, 1 fold, 2 clamp, 3 remove).
     window: Option<(u64, u64, usize)>,
     /// n09.
     allowed: Option<LimitAllowed>,
     /// n10: centre, knee, ratio, lattice (`None` = chromatic).
     compress: Option<(i64, i64, f64, Option<Lattice>)>,
-    /// n11: most copies, keep (0 lowest, 1 highest, 2 outer), chord
-    /// tolerance.
+    /// n11: most copies, keep (0 lowest, 1 highest, 2 outer), chord tolerance.
     doubling: Option<(usize, usize, u64)>,
 }
 
@@ -12581,9 +9744,8 @@ impl LimitNew {
         self.lengths.filter(|l| l.3).map(|l| l.1)
     }
 
-    /// n10: beyond the knee the distance to the centre is divided by the
-    /// ratio, then snapped to the nearest semitone or key-and-scale pitch
-    /// (a tie toward the centre).
+    /// n10: beyond the knee the distance to the centre is divided by the ratio, then snapped to the nearest semitone or
+    /// key-and-scale pitch (a tie toward the centre).
     fn compressed(&self, p: i64) -> i64 {
         let Some((centre, knee, ratio, lattice)) = self.compress else {
             return p;
@@ -12598,10 +9760,7 @@ impl LimitNew {
             Some(l) => {
                 let f = x.floor() as i64;
                 let c = x.ceil() as i64;
-                (
-                    if l.contains(f) { f } else { l.below(f) },
-                    if l.contains(c) { c } else { l.above(c) },
-                )
+                (if l.contains(f) { f } else { l.below(f) }, if l.contains(c) { c } else { l.above(c) })
             }
         };
         let (db, da) = (x - below as f64, above as f64 - x);
@@ -12615,9 +9774,8 @@ impl LimitNew {
         }
     }
 
-    /// n05: the pitch of a note leaping more than the limit from `r` (the
-    /// previous onset's nearest original pitch on its line), or `None` to
-    /// remove it.
+    /// n05: the pitch of a note leaping more than the limit from `r` (the previous onset's nearest original pitch on
+    /// its line), or `None` to remove it.
     fn leap_fix(&self, p: i64, r: i64) -> Option<i64> {
         let (leap, fix, _) = self.leap?;
         if (p - r).abs() <= leap {
@@ -12731,11 +9889,7 @@ impl LimitNew {
         };
         // A piece shorter than the shortest is lengthened or removed.
         let fit = |d: u64| {
-            if d < lo {
-                (!remove).then_some(lo)
-            } else {
-                Some(d)
-            }
+            if d < lo { (!remove).then_some(lo) } else { Some(d) }
         };
         if n.dur <= hi || !split {
             if let Some(d) = fit(n.dur.min(hi)) {
@@ -12756,51 +9910,31 @@ impl LimitNew {
     }
 }
 
-/// n03: which notes stay so that at most `cap` sound at any tick, per track
-/// or over all, removing the quietest, the inner voices (the middle of the
-/// sounding pitches), the shortest or the newest first
-/// (`density_window::poly_cap_keep`; ties: the later start, then the later
-/// note). Muted and zero-length notes never sound and always stay.
-fn limit_poly_keep(
-    notes: &[TNote],
-    cap: &dyn Fn(usize) -> usize,
-    first: usize,
-    all: bool,
-) -> Vec<bool> {
+/// n03: which notes stay so that at most `cap` sound at any tick, per track or over all, removing the quietest, the
+/// inner voices (the middle of the sounding pitches), the shortest or the newest first
+/// (`density_window::poly_cap_keep`; ties: the later start, then the later note). Muted and zero-length notes never
+/// sound and always stay.
+fn limit_poly_keep(notes: &[TNote], cap: &dyn Fn(usize) -> usize, first: usize, all: bool) -> Vec<bool> {
     let keys: Vec<u64> = match first {
         0 => notes.iter().map(|x| 255 - u64::from(x.vel)).collect(),
         2 => notes.iter().map(|x| u64::MAX - x.dur).collect(),
         3 => notes.iter().map(|x| x.start).collect(),
         _ => Vec::new(),
     };
-    let order = if first == 1 {
-        PolyOrder::MiddlePitch
-    } else {
-        PolyOrder::Static(&keys)
-    };
+    let order = if first == 1 { PolyOrder::MiddlePitch } else { PolyOrder::Static(&keys) };
     poly_cap_keep_by(notes, cap, !all, order)
 }
 
-/// n04: which notes stay so that at most `cap` notes start per tick
-/// (`window` `None`) or in every trailing window of real time `(t − W, t]`
-/// (the canonical NPS window, through the tempo map) — the notes go in the
-/// chosen order (the quietest, the shortest, the highest, the lowest; ties
-/// spread evenly over time), each only while a window holding it is over
-/// (`density_window::budget_keep`). Muted notes neither count nor go.
+/// n04: which notes stay so that at most `cap` notes start per tick (`window` `None`) or in every trailing window of
+/// real time `(t − W, t]` (the canonical NPS window, through the tempo map) — the notes go in the chosen order (the
+/// quietest, the shortest, the highest, the lowest; ties spread evenly over time), each only while a window holding it
+/// is over (`density_window::budget_keep`). Muted notes neither count nor go.
 fn limit_onset_keep(
-    notes: &[TNote],
-    cap: &dyn Fn(usize) -> usize,
-    window: Option<u64>,
-    first: usize,
-    tt: &mut TempoTime<'_>,
+    notes: &[TNote], cap: &dyn Fn(usize) -> usize, window: Option<u64>, first: usize, tt: &mut TempoTime<'_>,
 ) -> Vec<bool> {
     let mut keep = vec![true; notes.len()];
-    let mut by: Vec<(u64, u32)> = notes
-        .iter()
-        .enumerate()
-        .filter(|(_, x)| x.flags & FLAG_MUTED == 0)
-        .map(|(i, x)| (x.start, i as u32))
-        .collect();
+    let mut by: Vec<(u64, u32)> =
+        notes.iter().enumerate().filter(|(_, x)| x.flags & FLAG_MUTED == 0).map(|(i, x)| (x.start, i as u32)).collect();
     by.sort_unstable();
     let times: Vec<u64> = match window {
         Some(_) => by.iter().map(|&(s, _)| tt.micros_at(s)).collect(),
@@ -12811,11 +9945,7 @@ fn limit_onset_keep(
     // everywhere) are removed evenly over time rather than from one end.
     let bits = usize::BITS - by.len().leading_zeros();
     let spread = |q: usize| {
-        if bits == 0 {
-            0
-        } else {
-            (q as u32).reverse_bits() >> (32 - bits)
-        }
+        if bits == 0 { 0 } else { (q as u32).reverse_bits() >> (32 - bits) }
     };
     let mut keyed: Vec<(u64, u32, u32)> = by
         .iter()
@@ -12834,29 +9964,17 @@ fn limit_onset_keep(
     keyed.sort_unstable();
     let removable: Vec<usize> = keyed.iter().map(|x| x.2 as usize).collect();
     drop(keyed);
-    let kept = budget_keep_if_by(
-        &times,
-        window.unwrap_or(1),
-        |q| cap(by[q].1 as usize),
-        &removable,
-        |_| true,
-    );
+    let kept = budget_keep_if_by(&times, window.unwrap_or(1), |q| cap(by[q].1 as usize), &removable, |_| true);
     for (q, &(_, i)) in by.iter().enumerate() {
         keep[i as usize] = kept[q];
     }
     keep
 }
 
-/// n07: which notes stay — a note starting less than `dist` after the
-/// previous kept note of its key (the pitch over all selected notes, the
-/// pitch and MIDI channel, or the pitch and subchannel of a track) goes,
-/// or is merged into that note (which then lasts to the later end). Muted
-/// notes are left alone. Returns the keep flags and the merged lengths.
-fn limit_retrigger(
-    notes: &[TNote],
-    dist: &dyn Fn(usize) -> u64,
-    same: usize,
-) -> (Vec<bool>, Vec<Option<u64>>) {
+/// n07: which notes stay — a note starting less than `dist` after the previous kept note of its key (the pitch over all
+/// selected notes, the pitch and MIDI channel, or the pitch and subchannel of a track) goes, or is merged into that
+/// note (which then lasts to the later end). Muted notes are left alone. Returns the keep flags and the merged lengths.
+fn limit_retrigger(notes: &[TNote], dist: &dyn Fn(usize) -> u64, same: usize) -> (Vec<bool>, Vec<Option<u64>>) {
     let n = notes.len();
     let mut keep = vec![true; n];
     let mut merged: Vec<Option<u64>> = vec![None; n];
@@ -12892,17 +10010,13 @@ fn limit_retrigger(
     (keep, merged)
 }
 
-/// n06: moves the notes of a chord (`pitches` of its members) outside the
-/// largest span by octaves to the octave nearest the window kept in place
-/// (the bass, the top, or around the centre); a tie moves fewer octaves.
+/// n06: moves the notes of a chord (`pitches` of its members) outside the largest span by octaves to the octave nearest
+/// the window kept in place (the bass, the top, or around the centre); a tie moves fewer octaves.
 fn limit_span(pitches: &mut [i64], span: i64, keep: usize) {
     if pitches.len() < 2 {
         return;
     }
-    let (lo0, hi0) = (
-        *pitches.iter().min().unwrap(),
-        *pitches.iter().max().unwrap(),
-    );
+    let (lo0, hi0) = (*pitches.iter().min().unwrap(), *pitches.iter().max().unwrap());
     if hi0 - lo0 <= span {
         return;
     }
@@ -12925,10 +10039,8 @@ fn limit_span(pitches: &mut [i64], span: i64, keep: usize) {
     }
 }
 
-/// n11: in a chord (`members`: (pitch, note index)), at most `most` notes
-/// per pitch class stay — the lowest, the highest or the outer ones
-/// (lowest, highest, second lowest, …; unisons by note order); the others'
-/// `keep` is cleared.
+/// n11: in a chord (`members`: (pitch, note index)), at most `most` notes per pitch class stay — the lowest, the
+/// highest or the outer ones (lowest, highest, second lowest, …; unisons by note order); the others' `keep` is cleared.
 fn limit_doubling(members: &mut [(i64, usize)], most: usize, how: usize, keep: &mut [bool]) {
     members.sort_unstable_by_key(|&(p, i)| (p.rem_euclid(12), p, i));
     let mut a = 0;
@@ -12947,11 +10059,7 @@ fn limit_doubling(members: &mut [(i64, usize)], most: usize, how: usize, keep: &
                     // Outer: rank from either end, the low one first.
                     _ => {
                         let from_end = m - 1 - r;
-                        let pick = if r <= from_end {
-                            2 * r
-                        } else {
-                            2 * from_end + 1
-                        };
+                        let pick = if r <= from_end { 2 * r } else { 2 * from_end + 1 };
                         pick < most
                     }
                 };
@@ -12964,13 +10072,11 @@ fn limit_doubling(members: &mut [(i64, usize)], most: usize, how: usize, keep: &
     }
 }
 
-/// The Limit's kernel with a v0.9 function on (the v0.8 kernels are built
-/// unchanged otherwise).
+/// The Limit's kernel with a v0.9 function on (the v0.8 kernels are built unchanged otherwise).
 struct LimitKernel {
     l: Limit,
     new: LimitNew,
-    /// B2-F01: the output-shaping stages n07, n03, n04 in run order
-    /// (`order::LIMIT_OUTPUT`).
+    /// B2-F01: the output-shaping stages n07, n03, n04 in run order (`order::LIMIT_OUTPUT`).
     order: Vec<&'static str>,
     frozen: LimitFrozen,
     ctx: super::super::Ctx,
@@ -12991,21 +10097,15 @@ impl LimitKernel {
 
     /// The pitch entering the v0.8 rule after n10, as a note.
     fn input(&self, n: &TNote, p: i64) -> TNote {
-        TNote {
-            pitch: self.new.compressed(p).clamp(0, 255) as u8,
-            ..*n
-        }
+        TNote { pitch: self.new.compressed(p).clamp(0, 255) as u8, ..*n }
     }
 
     fn run_whole(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         let new = &self.new;
         // Each note's functions under Control Sweeps (E0422).
-        let lv: Option<PerLevel<Option<LimitNew>>> = self
-            .swept
-            .as_ref()
-            .map(|r| r.levels(&self.ctx, src, |p, _| limit_new(p).ok()));
-        let nw =
-            |i: usize| -> &LimitNew { lv.as_ref().and_then(|l| l.at(i).as_ref()).unwrap_or(new) };
+        let lv: Option<PerLevel<Option<LimitNew>>> =
+            self.swept.as_ref().map(|r| r.levels(&self.ctx, src, |p, _| limit_new(p).ok()));
+        let nw = |i: usize| -> &LimitNew { lv.as_ref().and_then(|l| l.at(i).as_ref()).unwrap_or(new) };
         let n = src.notes.len();
         let base = out.notes.len();
         let mark = out.mark();
@@ -13019,7 +10119,7 @@ impl LimitKernel {
                 prev: Vec<i64>,
                 cur: Vec<i64>,
             }
-            let mut lines: std::collections::HashMap<(u16, u32), Line> = Default::default();
+            let mut lines: FastMap<(u16, u32), Line> = Default::default();
             for (i, x) in src.notes.iter().enumerate() {
                 let k = (
                     x.track,
@@ -13029,11 +10129,7 @@ impl LimitKernel {
                         _ => u32::from(x.ch),
                     },
                 );
-                let ln = lines.entry(k).or_insert_with(|| Line {
-                    start: x.start,
-                    prev: Vec::new(),
-                    cur: Vec::new(),
-                });
+                let ln = lines.entry(k).or_insert_with(|| Line { start: x.start, prev: Vec::new(), cur: Vec::new() });
                 if x.start > ln.start {
                     ln.prev = std::mem::take(&mut ln.cur);
                     ln.start = x.start;
@@ -13061,10 +10157,7 @@ impl LimitKernel {
                 .iter()
                 .zip(&input)
                 .map(|(x, &p)| {
-                    let t = TNote {
-                        pitch: p.clamp(0, 255) as u8,
-                        ..*x
-                    };
+                    let t = TNote { pitch: p.clamp(0, 255) as u8, ..*x };
                     self.l.pitch(&t, self.l.mask, None)
                 })
                 .collect()
@@ -13153,8 +10246,7 @@ impl LimitKernel {
                     };
                     let mut tt = TempoTime::new(&self.ctx);
                     let cap_of = |k: usize| of(k).onsets.map_or(1, |x| x.0);
-                    let kept =
-                        limit_onset_keep(&out.notes[base..], &cap_of, window, first, &mut tt);
+                    let kept = limit_onset_keep(&out.notes[base..], &cap_of, window, first, &mut tt);
                     let m = kept.len();
                     out.adjust_since(mark, |i, _, _, _| i >= m || kept[i]);
                     kept
@@ -13183,10 +10275,7 @@ impl Kernel for LimitKernel {
             return self.estimate(&src.stats);
         }
         // n02 splits only the notes longer than the longest: count exactly.
-        let total = src
-            .notes
-            .iter()
-            .fold(0u64, |a, x| a.saturating_add(self.new.pieces(x.dur)));
+        let total = src.notes.iter().fold(0u64, |a, x| a.saturating_add(self.new.pieces(x.dur)));
         super::super::Estimate::for_notes(src.notes.len() as u64, total)
     }
 
@@ -13230,10 +10319,7 @@ fn limit_new(p: &Params) -> Result<LimitNew, TransformError> {
         let order: Vec<i64> = if subs {
             p.list("n09.subs").into_iter().filter(|&a| a >= 0).collect()
         } else {
-            p.list("n09.channels")
-                .into_iter()
-                .filter(|a| (1..=16).contains(a))
-                .collect()
+            p.list("n09.channels").into_iter().filter(|a| (1..=16).contains(a)).collect()
         };
         if order.is_empty() {
             return Err(TransformError::Invalid(if subs {
@@ -13245,94 +10331,45 @@ fn limit_new(p: &Params) -> Result<LimitNew, TransformError> {
         let mut set = order.clone();
         set.sort_unstable();
         set.dedup();
-        Some(LimitAllowed {
-            subs,
-            set,
-            order,
-            remap: p.choice("n09.remap"),
-        })
+        Some(LimitAllowed { subs, set, order, remap: p.choice("n09.remap") })
     } else {
         None
     };
     Ok(LimitNew {
         vel: p.flag("n01").then(|| {
             let (a, b) = (p.int("n01.lo"), p.int("n01.hi"));
-            (
-                a.min(b),
-                a.max(b),
-                p.choice("n01.mode"),
-                p.float("n01.ratio").max(1.0),
-            )
+            (a.min(b), a.max(b), p.choice("n01.mode"), p.float("n01.ratio").max(1.0))
         }),
         lengths: p.flag("n02").then(|| {
             let (a, b) = (p.ticks("n02.shortest"), p.ticks("n02.longest"));
-            (
-                a.min(b).max(1),
-                a.max(b).max(1),
-                p.choice("n02.short") == 1,
-                p.choice("n02.long") == 1,
-            )
+            (a.min(b).max(1), a.max(b).max(1), p.choice("n02.short") == 1, p.choice("n02.long") == 1)
         }),
-        poly: p.flag("n03").then(|| {
-            (
-                p.int("n03.most").max(1) as usize,
-                p.choice("n03.first"),
-                p.choice("n03.scope") == 1,
-            )
-        }),
+        poly: p
+            .flag("n03")
+            .then(|| (p.int("n03.most").max(1) as usize, p.choice("n03.first"), p.choice("n03.scope") == 1)),
         onsets: p.flag("n04").then(|| {
             (
                 p.int("n04.most").max(1) as usize,
-                (p.choice("n04.per") == 1)
-                    .then(|| ((p.float("n04.window") * 1000.0).round() as u64).max(1)),
+                (p.choice("n04.per") == 1).then(|| ((p.float("n04.window") * 1000.0).round() as u64).max(1)),
                 p.choice("n04.first"),
             )
         }),
-        leap: p.flag("n05").then(|| {
-            (
-                p.int("n05.leap").max(1),
-                p.choice("n05.fix"),
-                p.choice("n05.line"),
-            )
-        }),
-        span: p.flag("n06").then(|| {
-            (
-                p.int("n06.span").max(1),
-                p.choice("n06.keep"),
-                p.ticks("n06.tol"),
-            )
-        }),
-        retrigger: p.flag("n07").then(|| {
-            (
-                p.ticks("n07.dist").max(1),
-                p.choice("n07.action") == 1,
-                p.choice("n07.same"),
-            )
-        }),
-        window: p.flag("n08").then(|| {
-            (
-                p.ticks("n08.start"),
-                p.ticks("n08.len").max(1),
-                p.choice("n08.outside"),
-            )
-        }),
+        leap: p.flag("n05").then(|| (p.int("n05.leap").max(1), p.choice("n05.fix"), p.choice("n05.line"))),
+        span: p.flag("n06").then(|| (p.int("n06.span").max(1), p.choice("n06.keep"), p.ticks("n06.tol"))),
+        retrigger: p
+            .flag("n07")
+            .then(|| (p.ticks("n07.dist").max(1), p.choice("n07.action") == 1, p.choice("n07.same"))),
+        window: p.flag("n08").then(|| (p.ticks("n08.start"), p.ticks("n08.len").max(1), p.choice("n08.outside"))),
         allowed,
         compress: p.flag("n10").then(|| {
             (
                 p.int("n10.centre"),
                 p.int("n10.knee").max(0),
                 p.float("n10.ratio").max(1.0),
-                (p.choice("n10.snap") == 1)
-                    .then(|| Lattice::of_scale(&Scale::new(p.choice("key"), p.choice("scale")))),
+                (p.choice("n10.snap") == 1).then(|| Lattice::of_scale(&Scale::new(p.choice("key"), p.choice("scale")))),
             )
         }),
-        doubling: p.flag("n11").then(|| {
-            (
-                p.int("n11.most").max(1) as usize,
-                p.choice("n11.keep"),
-                p.ticks("n11.tol"),
-            )
-        }),
+        doubling: p.flag("n11").then(|| (p.int("n11.most").max(1) as usize, p.choice("n11.keep"), p.ticks("n11.tol"))),
     })
 }
 
@@ -13340,19 +10377,14 @@ fn limit_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
     let scale = Scale::new(p.choice("key"), p.choice("scale"));
     let mut mask = scale.mask();
     if p.adv(1) {
-        mask = p
-            .list("a1.set")
-            .iter()
-            .fold(0u16, |m, &c| m | 1 << c.rem_euclid(12));
+        mask = p.list("a1.set").iter().fold(0u16, |m, &c| m | 1 << c.rem_euclid(12));
     }
     if p.adv(9) {
         for c in p.list("a9.exclude") {
             mask &= !(1 << c.rem_euclid(12));
         }
         if mask == 0 {
-            return Err(TransformError::Invalid(
-                "Every pitch class is excluded; allow at least one.".into(),
-            ));
+            return Err(TransformError::Invalid("Every pitch class is excluded; allow at least one.".into()));
         }
     }
     let ranges = p.list("a3.ranges");
@@ -13368,11 +10400,7 @@ fn limit_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
             let b2 = (p.int("a2.to") - 1).max(0) as usize;
             (a.min(b2), a.max(b2))
         }),
-        sub_ranges: if p.adv(3) {
-            ranges.chunks_exact(2).map(|c| (c[0], c[1])).collect()
-        } else {
-            Vec::new()
-        },
+        sub_ranges: if p.adv(3) { ranges.chunks_exact(2).map(|c| (c[0], c[1])).collect() } else { Vec::new() },
         fold_centre: p.adv(4),
         mirror: p.adv(5),
         envelope: p.adv(8).then(|| (p.int("a8.lo"), p.int("a8.hi"))),
@@ -13381,15 +10409,12 @@ fn limit_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
     };
     let voice = p.adv(6);
     let balance = p.adv(7).then(|| p.float("a7.limit"));
-    let window = p
-        .adv(10)
-        .then(|| (p.ticks("a10.window"), p.int("a10.top") as usize));
+    let window = p.adv(10).then(|| (p.ticks("a10.window"), p.int("a10.top") as usize));
     let new = limit_new(p)?;
     let swept = Rebuild::of(p, b);
     if new.any() || swept.is_some() {
-        // With Control Sweeps (E0422) the whole-source run, each note with
-        // its level's functions; n02's pieces bounded by the swept range's
-        // shortest longest-length.
+        // With Control Sweeps (E0422) the whole-source run, each note with its level's functions; n02's pieces bounded
+        // by the swept range's shortest longest-length.
         let mut split = new.split();
         if let (Some(hi), Some(sw)) = (split, b.ctx.sweeps.as_deref())
             && swept.is_some()
@@ -13416,13 +10441,7 @@ fn limit_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
             f: move |src: &Source, out: &mut Output| {
                 let pitches = limit_pitches::<false>(&l, src, (voice, balance, window), None, &[]);
                 for (n, p) in src.notes.iter().zip(pitches) {
-                    out.emit(
-                        i128::from(n.start),
-                        i128::from(n.dur),
-                        p,
-                        i64::from(n.vel),
-                        n,
-                    );
+                    out.emit(i128::from(n.start), i128::from(n.dur), p, i64::from(n.vel), n);
                     out.check()?;
                 }
                 Ok(())
@@ -13434,13 +10453,7 @@ fn limit_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
     boxed(Pointwise {
         f: move |n: &TNote, out: &mut Output| {
             let p = l.pitch(n, l.mask, None);
-            out.emit(
-                i128::from(n.start),
-                i128::from(n.dur),
-                p,
-                i64::from(n.vel),
-                n,
-            );
+            out.emit(i128::from(n.start), i128::from(n.dur), p, i64::from(n.vel), n);
         },
         ahead: 0,
         behind: 0,

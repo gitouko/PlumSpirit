@@ -1,7 +1,6 @@
-//! `strict_compare A.mid B.mid [--256]` — do two MIDI files hold the same
-//! events in the same order, track by track? (v1.0-beta1 B1-0125,
-//! `midi::compare`; streaming, for the owner's 6M / 40M-note pairs.)
-//! Exit code 0: the same events; 1: they differ; 2: a file cannot be read.
+//! `strict_compare A.mid B.mid [--256]` — do two MIDI files hold the same events in the same order, track by track?
+//! (v1.0-beta1 B1-0125, `midi::compare`; streaming, for the owner's 6M / 40M-note pairs.) Exit code 0: the same events;
+//! 1: they differ; 2: a file cannot be read.
 
 use plumspirit_engine::midi::compare::compare_files;
 use plumspirit_engine::model::project::KeyRange;
@@ -15,11 +14,7 @@ fn main() -> ExitCode {
         eprintln!("usage: strict_compare A.mid B.mid [--256]");
         return ExitCode::from(2);
     }
-    let keys = if args.iter().any(|a| a == "--256") {
-        KeyRange::Extended256
-    } else {
-        KeyRange::Standard
-    };
+    let keys = if args.iter().any(|a| a == "--256") { KeyRange::Extended256 } else { KeyRange::Standard };
     let started = std::time::Instant::now();
     match compare_files(Path::new(files[0]), Path::new(files[1]), keys) {
         Ok(r) => {
@@ -27,11 +22,7 @@ fn main() -> ExitCode {
                 println!("{l}");
             }
             println!("({:.2} s)", started.elapsed().as_secs_f64());
-            if r.same_events {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(1)
-            }
+            if r.same_events { ExitCode::SUCCESS } else { ExitCode::from(1) }
         }
         Err(e) => {
             eprintln!("{}", e.user_message());

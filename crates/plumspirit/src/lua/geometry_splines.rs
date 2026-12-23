@@ -27,9 +27,7 @@ impl Kind {
             Self::BSpline => arcs::bspline(p, t),
         };
         if !x.is_finite() || !y.is_finite() || x.abs() > 1e12 || y.abs() > 1e12 {
-            return Err(bad(
-                "Spline output exceeds finite +/-1e12; use local offsets or smaller control coordinates.",
-            ));
+            return Err(bad("Spline output exceeds finite +/-1e12; use local offsets or smaller control coordinates."));
         }
         Ok((x, y))
     }
@@ -43,26 +41,17 @@ fn read(lua: &Lua, t: &Table, output: usize) -> mlua::Result<Input> {
     let (p, source) = points(lua, t, output)?;
     let workspace = reserve(lua, p.len() * std::mem::size_of::<Point>() + 1024)?;
     let mut xy = Vec::new();
-    xy.try_reserve_exact(p.len())
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded spline controls."))?;
+    xy.try_reserve_exact(p.len()).map_err(|_| stop(Category::Memory, "Cannot allocate bounded spline controls."))?;
     for (i, p) in p.iter().enumerate() {
         if i.is_multiple_of(64) {
             crate::lua::notes::check_budget(lua)?;
         }
         xy.push((p.x, p.y));
     }
-    Ok(Input {
-        xy,
-        _source: source,
-        _workspace: workspace,
-    })
+    Ok(Input { xy, _source: source, _workspace: workspace })
 }
 fn evaluate_controlled(
-    lua: &Lua,
-    t: &Table,
-    kind: Kind,
-    n: usize,
-    mut parameter_at: impl FnMut(usize) -> mlua::Result<f64>,
+    lua: &Lua, t: &Table, kind: Kind, n: usize, mut parameter_at: impl FnMut(usize) -> mlua::Result<f64>,
     mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
@@ -93,10 +82,7 @@ pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
             let kind = Kind::read(kind)?;
             let n = parameters.raw_len();
             if n == 0 || n > MAX_POINTS {
-                return Err(stop(
-                    Category::Budget,
-                    "Spline evaluation needs1–4096 parameters.",
-                ));
+                return Err(stop(Category::Budget, "Spline evaluation needs1–4096 parameters."));
             }
             array(lua, &parameters, n)?;
             evaluate_controlled(

@@ -42,14 +42,9 @@ impl Permit {
     fn take(budget: &NativeBudget, slots: &Arc<AtomicUsize>) -> Result<Self, Error> {
         let reservation = budget.reserve(TASK_BYTES)?;
         slots
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                n.checked_add(1).filter(|n| *n <= MAX_TASKS)
-            })
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1).filter(|n| *n <= MAX_TASKS))
             .map_err(|_| Error::Busy)?;
-        Ok(Self {
-            slots: Arc::clone(slots),
-            _reservation: reservation,
-        })
+        Ok(Self { slots: Arc::clone(slots), _reservation: reservation })
     }
 }
 impl Drop for Permit {
@@ -58,16 +53,17 @@ impl Drop for Permit {
     }
 }
 fn launch<T: Send + 'static>(
-    permit: Permit,
-    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+    permit: Permit, work: impl FnOnce() -> Result<T, Error> + Send + 'static,
 ) -> Result<Receiver<Result<T, Error>>, Error> {
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("plumspirit-midi-input-io".into())
         .stack_size(STACK_BYTES)
         .spawn(move || {
-            let _permit = permit;
-            let _ = tx.try_send(work());
+            let result = work();
+            // Given back before the answer: whoever gets it finds the budget as it was.
+            drop(permit);
+            let _ = tx.try_send(result);
         })
         .map_err(|_| Error::Spawn)?;
     Ok(rx)
@@ -92,18 +88,10 @@ pub struct Enumerated {
 }
 #[cfg(test)]
 impl Enumerated {
-    pub(crate) fn fixture(
-        devices: Vec<backend::Device>,
-        budget: &NativeBudget,
-    ) -> Result<Self, Error> {
+    pub(crate) fn fixture(devices: Vec<backend::Device>, budget: &NativeBudget) -> Result<Self, Error> {
         let reported = devices.len() as u32;
         Ok(Self {
-            inventory: backend::Inventory {
-                devices,
-                reported,
-                unavailable: 0,
-                truncated: false,
-            },
+            inventory: backend::Inventory { devices, reported, unavailable: 0, truncated: false },
             _reservation: budget.reserve(INVENTORY_BYTES)?,
         })
     }
@@ -113,10 +101,7 @@ pub fn enumerate(lease: &Arc<JobLease>, budget: &NativeBudget) -> Result<Enumera
     let permit = Permit::take(budget, task_pool())?;
     let reservation = budget.reserve(INVENTORY_BYTES)?;
     let rx = launch(permit, move || {
-        Ok(Enumerated {
-            inventory: backend::inventory().map_err(Error::Native)?,
-            _reservation: reservation,
-        })
+        Ok(Enumerated { inventory: backend::inventory().map_err(Error::Native)?, _reservation: reservation })
     })?;
     wait(lease, rx)
 }
@@ -128,11 +113,7 @@ pub struct Input {
 }
 impl Input {
     #[cfg(test)]
-    pub(crate) fn fixture(
-        lease: Arc<JobLease>,
-        budget: &NativeBudget,
-        capacity: usize,
-    ) -> Result<Self, Error> {
+    pub(crate) fn fixture(lease: Arc<JobLease>, budget: &NativeBudget, capacity: usize) -> Result<Self, Error> {
         Ok(Self {
             context: backend::Context::fixture(capacity, budget).map_err(Error::Native)?,
             lease,
@@ -152,8 +133,7 @@ impl Input {
         let until = Instant::now() + Duration::from_millis(wait_ms);
         loop {
             let stats = self.statistics()?;
-            if stats.queued != 0 || stats.status != native::Status::Open || Instant::now() >= until
-            {
+            if stats.queued != 0 || stats.status != native::Status::Open || Instant::now() >= until {
                 let b = self.context.capture.drain(maximum).map_err(Error::Queue)?;
                 self.lease.check()?;
                 return Ok(b);
@@ -174,19 +154,13 @@ impl Drop for Input {
 }
 
 pub fn open(
-    approved: backend::Approved,
-    capacity: usize,
-    lease: Arc<JobLease>,
-    budget: &NativeBudget,
+    approved: backend::Approved, capacity: usize, lease: Arc<JobLease>, budget: &NativeBudget,
 ) -> Result<Input, Error> {
     let native_budget = budget.clone();
-    open_with(lease, budget, move || {
-        backend::Owner::open(approved, capacity, &native_budget)
-    })
+    open_with(lease, budget, move || backend::Owner::open(approved, capacity, &native_budget))
 }
 fn open_with<D: backend::Driver + 'static>(
-    lease: Arc<JobLease>,
-    budget: &NativeBudget,
+    lease: Arc<JobLease>, budget: &NativeBudget,
     factory: impl FnOnce() -> Result<backend::Owner<D>, backend::OpenFailure> + Send + 'static,
 ) -> Result<Input, Error> {
     lease.check()?;
@@ -223,11 +197,7 @@ fn open_with<D: backend::Driver + 'static>(
         }).map_err(|_| Error::Spawn)?;
     let context = wait(&lease, rx)?;
     lease.check()?;
-    Ok(Input {
-        context,
-        lease,
-        stop,
-    })
+    Ok(Input { context, lease, stop })
 }
 
 #[cfg(test)]

@@ -1,42 +1,32 @@
-//! Harmonic / Spirograph (§160, `gen.spirograph`; `docs/GENERATORS.md`
-//! "Harmonic / Spirograph"): the fourth Advanced generator — curves traced
-//! by a pen on a circle rolling along a line or around a fixed circle,
-//! Lissajous figures and sums of harmonics, drawn by the shared path pen
-//! (`generator/path.rs`, as Lines, Arcs, Parametric and the L-system).
-//! The base: the **fixed circle unrolled along time** — a circle of radius
-//! r = 3 rolling along the time axis with its pen at d = 5 from its centre
-//! (a prolate cycloid: loops), for as many passes of the unrolled fixed
-//! circle (R = 5) as close the curve (3: five turns), stretched over the
-//! box.
+//! Harmonic / Spirograph (§160, `gen.spirograph`; `docs/GENERATORS.md` "Harmonic / Spirograph"): the fourth Advanced
+//! generator — curves traced by a pen on a circle rolling along a line or around a fixed circle, Lissajous figures and
+//! sums of harmonics, drawn by the shared path pen (`generator/path.rs`, as Lines, Arcs, Parametric and the L-system).
+//! The base: the **fixed circle unrolled along time** — a circle of radius r = 3 rolling along the time axis with its
+//! pen at d = 5 from its centre (a prolate cycloid: loops), for as many passes of the unrolled fixed circle (R = 5) as
+//! close the curve (3: five turns), stretched over the box.
 //!
-//! A curve is the rolling centre plus the **pen's offset** (in Lissajous /
-//! Fourier mode the curve is the offset alone). The offset is a sum of
-//! harmonics of the pen's angle: Σ aₖ · (k · f · θ + phase + ψₖ) per axis,
-//! with frequency multipliers f (c10 / c11), phases (c07, c12, c13) and the
-//! harmonics' amplitudes and phases (c15, c16) — without them one harmonic
-//! of amplitude 1. In pipeline order:
+//! A curve is the rolling centre plus the **pen's offset** (in Lissajous / Fourier mode the curve is the offset alone).
+//! The offset is a sum of harmonics of the pen's angle: Σ aₖ · (k · f · θ + phase + ψₖ) per axis, with frequency
+//! multipliers f (c10 / c11), phases (c07, c12, c13) and the harmonics' amplitudes and phases (c15, c16) — without them
+//! one harmonic of amplitude 1. In pipeline order:
 //!
-//! 1. **Mode** — the base (line), c01 epitrochoid (rolling outside the fixed
-//!    circle), c02 hypotrochoid (inside), c09 Lissajous, c14 a Fourier sum
-//!    of circles (epicycles); precedence c14 > c09 > c01 > c02 > base.
+//! 1. **Mode** — the base (line), c01 epitrochoid (rolling outside the fixed circle), c02 hypotrochoid (inside), c09
+//!    Lissajous, c14 a Fourier sum of circles (epicycles); precedence c14 > c09 > c01 > c02 > base.
 //! 2. **Sizes** — c03 R, c04 r, c05 d, c06 passes (else as many as close
 //!    the curve, at most 64), c07 the pen's phase, c08 rotation.
-//! 3. **Shaping** — c17 radial / c18 angular modulation of the offset along
-//!    the curve, c23 several orbits (pen distance and phase stepped), c25 a
-//!    morph towards a named preset, c24 sector copies; then the whole
-//!    stretched over the box.
-//! 4. **Drawing** — strokes along each piece (c22: one piece per layer — the
-//!    pen circle's turn, or the orbit — each its own subchannel); c19 notes
-//!    kept by curvature, c20 velocity by the distance from the box's
-//!    centre, c21 gate by the pen's phase.
+//! 3. **Shaping** — c17 radial / c18 angular modulation of the offset along the curve, c23 several orbits (pen distance
+//!    and phase stepped), c25 a morph towards a named preset, c24 sector copies; then the whole stretched over the box.
+//! 4. **Drawing** — strokes along each piece (c22: one piece per layer — the pen circle's turn, or the orbit — each its
+//!    own subchannel); c19 notes kept by curvature, c20 velocity by the distance from the box's centre, c21 gate by the
+//!    pen's phase.
 
 use super::super::param::*;
 use super::super::registry::{BuildCtx, ToolDef, ToolSpec};
 use super::super::{Curve, Kernel, TransformError};
 use super::draw::{Aff, BoxG, Gb, Pt, flatten_t, positions};
 use super::path::{
-    PIECE_CAP, PathStyle, Scratch, VISIT_CAP, by_curvature, curvature, curve_along, measure,
-    too_many_pieces, too_many_visits,
+    PIECE_CAP, PathStyle, Paths, VISIT_CAP, by_curvature, curvature, curve_along, measure, too_many_pieces,
+    too_many_visits,
 };
 use super::pen::{Brush, Draw};
 use super::{Frame, Shapes};
@@ -44,11 +34,7 @@ use crate::midi::group_digits;
 use std::f64::consts::TAU;
 use std::sync::OnceLock;
 
-pub const SPIROGRAPH: ToolDef = ToolDef {
-    id: "gen.spirograph",
-    spec: spirograph_spec,
-    build: spirograph_build,
-};
+pub const SPIROGRAPH: ToolDef = ToolDef { id: "gen.spirograph", spec: spirograph_spec, build: spirograph_build };
 
 /// The contract's 25 functions (catalog id, name, order).
 pub const FUNCTIONS: &[(&str, &str, u16)] = &[
@@ -73,21 +59,9 @@ pub const FUNCTIONS: &[(&str, &str, u16)] = &[
     ("c19_density_by_curvature", "Density by Curvature", 190),
     ("c20_velocity_by_radius", "Velocity by Radius", 200),
     ("c21_gate_by_harmonic_phase", "Gate by Harmonic Phase", 210),
-    (
-        "c22_subchannel_by_harmonic_layer",
-        "Subchannel by Harmonic Layer",
-        220,
-    ),
-    (
-        "c23_multi_orbit_superposition",
-        "Multi-Orbit Superposition",
-        230,
-    ),
-    (
-        "c24_symmetry_sector_replication",
-        "Symmetry / Sector Replication",
-        240,
-    ),
+    ("c22_subchannel_by_harmonic_layer", "Subchannel by Harmonic Layer", 220),
+    ("c23_multi_orbit_superposition", "Multi-Orbit Superposition", 230),
+    ("c24_symmetry_sector_replication", "Symmetry / Sector Replication", 240),
     ("c25_harmonic_preset_morph", "Harmonic Preset Morph", 250),
 ];
 
@@ -106,7 +80,8 @@ pub const POINT_CAP: usize = 1 << 21;
 /// Raw samples per quarter turn for the drawing's extent.
 const PROBE: usize = 64;
 /// The presets c25 starts with: `Name: mode R r d`.
-pub const LIBRARY: &str = "Star: hypo 5 3 5; Rose: epi 4 1 2; Loops: line 5 2 3; Knot: lissajous 3 4 0; Flower: hypo 8 5 3";
+pub const LIBRARY: &str =
+    "Star: hypo 5 3 5; Rose: epi 4 1 2; Loops: line 5 2 3; Knot: lissajous 3 4 0; Flower: hypo 8 5 3";
 
 const MIRRORS: &[&str] = &["Turned copies only", "Every other copy mirrored"];
 
@@ -126,139 +101,52 @@ const SPIROGRAPH_HELP: &[(&str, &str)] = &[
         "c04_spirograph_r.r",
         "The radius of the circle that rolls; its ratio to the fixed circle decides how many loops the curve has.",
     ),
-    (
-        "c05_pen_distance_d",
-        "Sets how far the pen is from the rolling circle's center.",
-    ),
-    (
-        "c06_revolutions",
-        "Sets how many times the circle rolls around instead of until the curve closes.",
-    ),
-    (
-        "c07_phase",
-        "Starts the pen at another angle on the rolling circle.",
-    ),
-    (
-        "c07_phase.angle",
-        "The pen's starting angle on the rolling circle, in degrees.",
-    ),
+    ("c05_pen_distance_d", "Sets how far the pen is from the rolling circle's center."),
+    ("c06_revolutions", "Sets how many times the circle rolls around instead of until the curve closes."),
+    ("c07_phase", "Starts the pen at another angle on the rolling circle."),
+    ("c07_phase.angle", "The pen's starting angle on the rolling circle, in degrees."),
     ("c08_rotation", "Turns the whole figure."),
-    (
-        "c09_lissajous_mode",
-        "Draws a Lissajous figure: time and pitch swing back and forth at different frequencies.",
-    ),
+    ("c09_lissajous_mode", "Draws a Lissajous figure: time and pitch swing back and forth at different frequencies."),
     ("c10_x_frequency", "Sets how fast the pen swings in time."),
     ("c11_y_frequency", "Sets how fast the pen swings in pitch."),
-    (
-        "c11_y_frequency.f",
-        "The pen's frequency in pitch (Lissajous: b; elsewhere a multiple of the pen's angle).",
-    ),
+    ("c11_y_frequency.f", "The pen's frequency in pitch (Lissajous: b; elsewhere a multiple of the pen's angle)."),
     ("c12_x_phase", "Shifts the pen's swing in time."),
-    (
-        "c12_x_phase.angle",
-        "How far the swing in time is shifted, in degrees.",
-    ),
+    ("c12_x_phase.angle", "How far the swing in time is shifted, in degrees."),
     ("c13_y_phase", "Shifts the pen's swing in pitch."),
-    (
-        "c13_y_phase.angle",
-        "How far the swing in pitch is shifted, in degrees.",
-    ),
+    ("c13_y_phase.angle", "How far the swing in pitch is shifted, in degrees."),
     (
         "c14_fourier_harmonic_sum",
         "Draws the curve as circles turning on circles (epicycles), one per listed frequency.",
     ),
-    (
-        "c15_harmonic_amplitudes",
-        "Sets the size of each harmonic (or epicycle) yourself.",
-    ),
-    (
-        "c16_harmonic_phases",
-        "Sets the starting angle of each harmonic (or epicycle) yourself.",
-    ),
-    (
-        "c16_harmonic_phases.phases",
-        "The starting angle of each harmonic in turn, in degrees.",
-    ),
-    (
-        "c17_radial_modulation",
-        "Makes the pen's distance swell and shrink along the curve.",
-    ),
-    (
-        "c17_radial_modulation.depth",
-        "How much the pen's distance swells and shrinks.",
-    ),
-    (
-        "c18_angular_modulation",
-        "Makes the pen swing back and forth around its path along the curve.",
-    ),
-    (
-        "c18_angular_modulation.depth",
-        "How far the pen swings around, in degrees.",
-    ),
-    (
-        "c19_density_by_curvature",
-        "Places separate notes along the curve, closer together where it bends.",
-    ),
-    (
-        "c19_density_by_curvature.strength",
-        "How strongly the bends decide where the notes go (0 % = evenly).",
-    ),
-    (
-        "c20_velocity_by_radius",
-        "Changes the velocity by the distance from the box's center.",
-    ),
-    (
-        "c20_velocity_by_radius.inner",
-        "The velocity of the points nearest the center.",
-    ),
-    (
-        "c21_gate_by_harmonic_phase",
-        "Changes the note lengths with the pen's angle as it turns.",
-    ),
+    ("c15_harmonic_amplitudes", "Sets the size of each harmonic (or epicycle) yourself."),
+    ("c16_harmonic_phases", "Sets the starting angle of each harmonic (or epicycle) yourself."),
+    ("c16_harmonic_phases.phases", "The starting angle of each harmonic in turn, in degrees."),
+    ("c17_radial_modulation", "Makes the pen's distance swell and shrink along the curve."),
+    ("c17_radial_modulation.depth", "How much the pen's distance swells and shrinks."),
+    ("c18_angular_modulation", "Makes the pen swing back and forth around its path along the curve."),
+    ("c18_angular_modulation.depth", "How far the pen swings around, in degrees."),
+    ("c19_density_by_curvature", "Places separate notes along the curve, closer together where it bends."),
+    ("c19_density_by_curvature.strength", "How strongly the bends decide where the notes go (0 % = evenly)."),
+    ("c20_velocity_by_radius", "Changes the velocity by the distance from the box's center."),
+    ("c20_velocity_by_radius.inner", "The velocity of the points nearest the center."),
+    ("c21_gate_by_harmonic_phase", "Changes the note lengths with the pen's angle as it turns."),
     (
         "c22_subchannel_by_harmonic_layer",
         "Gives each layer of the curve (each turn of the pen circle, or each orbit) its own subchannel.",
     ),
-    (
-        "c22_subchannel_by_harmonic_layer.layers",
-        "How many subchannels the layers cycle through.",
-    ),
+    ("c22_subchannel_by_harmonic_layer.layers", "How many subchannels the layers cycle through."),
     (
         "c23_multi_orbit_superposition",
         "Draws several orbits on top of each other, each with the pen closer in and turned.",
     ),
-    (
-        "c23_multi_orbit_superposition.count",
-        "How many orbits are drawn.",
-    ),
-    (
-        "c23_multi_orbit_superposition.factor",
-        "Each orbit's pen distance as a share of the previous orbit's.",
-    ),
-    (
-        "c23_multi_orbit_superposition.phase",
-        "How much each orbit is turned from the previous one, in degrees.",
-    ),
-    (
-        "c24_symmetry_sector_replication",
-        "Adds copies of the figure turned evenly around its center.",
-    ),
-    (
-        "c24_symmetry_sector_replication.sectors",
-        "How many copies go around the center, the figure included.",
-    ),
-    (
-        "c25_harmonic_preset_morph",
-        "Changes the curve gradually toward a named preset curve.",
-    ),
-    (
-        "c25_harmonic_preset_morph.name",
-        "The preset curve the figure changes toward.",
-    ),
-    (
-        "c25_harmonic_preset_morph.amount",
-        "How far the figure changes toward the preset curve.",
-    ),
+    ("c23_multi_orbit_superposition.count", "How many orbits are drawn."),
+    ("c23_multi_orbit_superposition.factor", "Each orbit's pen distance as a share of the previous orbit's."),
+    ("c23_multi_orbit_superposition.phase", "How much each orbit is turned from the previous one, in degrees."),
+    ("c24_symmetry_sector_replication", "Adds copies of the figure turned evenly around its center."),
+    ("c24_symmetry_sector_replication.sectors", "How many copies go around the center, the figure included."),
+    ("c25_harmonic_preset_morph", "Changes the curve gradually toward a named preset curve."),
+    ("c25_harmonic_preset_morph.name", "The preset curve the figure changes toward."),
+    ("c25_harmonic_preset_morph.amount", "How far the figure changes toward the preset curve."),
 ];
 
 fn spirograph_spec() -> ToolSpec {
@@ -397,10 +285,7 @@ impl Spec {
     fn closing(&self) -> f64 {
         let p = match &self.mode {
             Mode::Line | Mode::Epi | Mode::Hypo => {
-                let (a, b) = (
-                    (self.big * 100.0).round() as u64,
-                    (self.small * 100.0).round() as u64,
-                );
+                let (a, b) = ((self.big * 100.0).round() as u64, (self.small * 100.0).round() as u64);
                 if a == 0 || b == 0 { 1 } else { b / gcd(a, b) }
             }
             Mode::Lissajous => {
@@ -432,10 +317,7 @@ impl Spec {
             _ => self.ratio().abs().max(1.0) * f * h,
         };
         // Modulations along the curve need their own resolution.
-        let m = self
-            .radial
-            .map_or(0.0, |r| r.1)
-            .max(self.angular.map_or(0.0, |a| a.1));
+        let m = self.radial.map_or(0.0, |r| r.1).max(self.angular.map_or(0.0, |a| a.1));
         (self.passes * k).max(m)
     }
 
@@ -543,10 +425,7 @@ pub fn parse_library(text: &str) -> Result<Library, String> {
             continue;
         }
         let Some((name, body)) = entry.split_once(':') else {
-            return Err(format!(
-                "Preset {} of the library has no name — write it as Name: mode R r d.",
-                k + 1
-            ));
+            return Err(format!("Preset {} of the library has no name — write it as Name: mode R r d.", k + 1));
         };
         let name = name.trim().to_string();
         let w: Vec<&str> = body.split_whitespace().collect();
@@ -556,15 +435,11 @@ pub fn parse_library(text: &str) -> Result<Library, String> {
             Some("hypo") => Mode::Hypo,
             Some("lissajous") => Mode::Lissajous,
             _ => {
-                return Err(format!(
-                    "The library's preset “{name}” needs a mode first: line, epi, hypo or lissajous."
-                ));
+                return Err(format!("The library's preset “{name}” needs a mode first: line, epi, hypo or lissajous."));
             }
         };
         if w.len() != 4 {
-            return Err(format!(
-                "The library's preset “{name}” needs three numbers after its mode (R r d)."
-            ));
+            return Err(format!("The library's preset “{name}” needs three numbers after its mode (R r d)."));
         }
         let mut v = [0.0; 3];
         for (i, s) in w[1..].iter().enumerate() {
@@ -578,9 +453,7 @@ pub fn parse_library(text: &str) -> Result<Library, String> {
             };
         }
         if mode != Mode::Lissajous && (v[0] < 0.1 || v[1] < 0.1) {
-            return Err(format!(
-                "The library's preset “{name}” needs circles of radius 0.1 or more."
-            ));
+            return Err(format!("The library's preset “{name}” needs circles of radius 0.1 or more."));
         }
         out.push((name, mode, v[0], v[1], v[2]));
     }
@@ -629,22 +502,13 @@ impl Cfg {
             angular: None,
         };
         if on("c14_fourier_harmonic_sum") {
-            let freqs: Vec<i64> = p
-                .list("c14_fourier_harmonic_sum.freqs")
-                .into_iter()
-                .filter(|&f| f != 0)
-                .collect();
+            let freqs: Vec<i64> = p.list("c14_fourier_harmonic_sum.freqs").into_iter().filter(|&f| f != 0).collect();
             if freqs.is_empty() {
                 return Err(TransformError::Invalid(
                     "Fourier Harmonic Sum needs at least one frequency other than 0.".into(),
                 ));
             }
-            a.mode = Mode::Fourier(
-                freqs
-                    .iter()
-                    .map(|&f| (f as f64, 1.0 / (f as f64).abs(), 0.0))
-                    .collect(),
-            );
+            a.mode = Mode::Fourier(freqs.iter().map(|&f| (f as f64, 1.0 / (f as f64).abs(), 0.0)).collect());
         } else if on("c09_lissajous_mode") {
             a.mode = Mode::Lissajous;
             a.fx = 3.0;
@@ -680,16 +544,10 @@ impl Cfg {
             a.phy = deg("c13_y_phase.angle");
         }
         let amps: Option<Vec<f64>> = on("c15_harmonic_amplitudes").then(|| {
-            p.list("c15_harmonic_amplitudes.amps")
-                .iter()
-                .map(|&v| v.clamp(-400, 400) as f64 / 100.0)
-                .collect()
+            p.list("c15_harmonic_amplitudes.amps").iter().map(|&v| v.clamp(-400, 400) as f64 / 100.0).collect()
         });
         let phases: Option<Vec<f64>> = on("c16_harmonic_phases").then(|| {
-            p.list("c16_harmonic_phases.phases")
-                .iter()
-                .map(|&v| (v.clamp(-360, 360) as f64).to_radians())
-                .collect()
+            p.list("c16_harmonic_phases.phases").iter().map(|&v| (v.clamp(-360, 360) as f64).to_radians()).collect()
         });
         match &mut a.mode {
             Mode::Fourier(circles) => {
@@ -703,20 +561,12 @@ impl Cfg {
                 }
             }
             _ => {
-                let n = amps
-                    .as_ref()
-                    .map_or(1, |v| v.len())
-                    .max(phases.as_ref().map_or(1, |v| v.len()))
-                    .clamp(1, 16);
+                let n = amps.as_ref().map_or(1, |v| v.len()).max(phases.as_ref().map_or(1, |v| v.len())).clamp(1, 16);
                 a.harm = (0..n)
                     .map(|k| {
                         (
-                            amps.as_ref().map_or(if k == 0 { 1.0 } else { 0.0 }, |v| {
-                                v.get(k).copied().unwrap_or(0.0)
-                            }),
-                            phases
-                                .as_ref()
-                                .map_or(0.0, |v| v.get(k).copied().unwrap_or(0.0)),
+                            amps.as_ref().map_or(if k == 0 { 1.0 } else { 0.0 }, |v| v.get(k).copied().unwrap_or(0.0)),
+                            phases.as_ref().map_or(0.0, |v| v.get(k).copied().unwrap_or(0.0)),
                         )
                     })
                     .collect();
@@ -729,14 +579,11 @@ impl Cfg {
             ));
         }
         if on("c18_angular_modulation") {
-            a.angular = Some((
-                deg("c18_angular_modulation.depth"),
-                p.int("c18_angular_modulation.count").clamp(1, 256) as f64,
-            ));
+            a.angular =
+                Some((deg("c18_angular_modulation.depth"), p.int("c18_angular_modulation.count").clamp(1, 256) as f64));
         }
         a.passes = if on("c06_revolutions") {
-            p.float("c06_revolutions.n")
-                .clamp(0.05, f64::from(MAX_PASSES))
+            p.float("c06_revolutions.n").clamp(0.05, f64::from(MAX_PASSES))
         } else {
             a.closing()
         };
@@ -771,8 +618,7 @@ impl Cfg {
         }
         if on("c22_subchannel_by_harmonic_layer") {
             c.layers = Some((
-                p.int("c22_subchannel_by_harmonic_layer.layers")
-                    .clamp(1, 16) as u64,
+                p.int("c22_subchannel_by_harmonic_layer.layers").clamp(1, 16) as u64,
                 p.int("c22_subchannel_by_harmonic_layer.step").clamp(0, 64) as u32,
             ));
         }
@@ -786,27 +632,20 @@ impl Cfg {
         }
         if on("c24_symmetry_sector_replication") {
             let k = "c24_symmetry_sector_replication";
-            c.sectors = Some((
-                p.int(&format!("{k}.sectors")).clamp(2, 12) as u32,
-                p.choice(&format!("{k}.mirror")) == 1,
-            ));
+            c.sectors =
+                Some((p.int(&format!("{k}.sectors")).clamp(2, 12) as u32, p.choice(&format!("{k}.mirror")) == 1));
         }
         if on("c25_harmonic_preset_morph") {
             let k = "c25_harmonic_preset_morph";
-            let lib =
-                parse_library(&p.text(&format!("{k}.library"))).map_err(TransformError::Invalid)?;
+            let lib = parse_library(&p.text(&format!("{k}.library"))).map_err(TransformError::Invalid)?;
             let want = p.text(&format!("{k}.name"));
             let want = want.trim();
-            let Some((_, mode, r1, r2, d)) = lib.iter().find(|e| e.0.eq_ignore_ascii_case(want))
-            else {
+            let Some((_, mode, r1, r2, d)) = lib.iter().find(|e| e.0.eq_ignore_ascii_case(want)) else {
                 let names: Vec<&str> = lib.iter().map(|e| e.0.as_str()).collect();
                 return Err(TransformError::Invalid(if names.is_empty() {
                     "The preset library is empty — add one as Name: mode R r d.".into()
                 } else {
-                    format!(
-                        "The preset library has no preset named “{want}” — it has {}.",
-                        names.join(", ")
-                    )
+                    format!("The preset library has no preset named “{want}” — it has {}.", names.join(", "))
                 }));
             };
             let mut b = Spec {
@@ -843,9 +682,7 @@ impl Cfg {
         let shares: Vec<Option<f64>> = match &self.morph {
             None => vec![None],
             Some((_, amt, steps)) if *steps <= 1 => vec![Some(*amt)],
-            Some((_, amt, steps)) => (0..*steps)
-                .map(|k| Some(amt * f64::from(k) / f64::from(steps - 1)))
-                .collect(),
+            Some((_, amt, steps)) => (0..*steps).map(|k| Some(amt * f64::from(k) / f64::from(steps - 1))).collect(),
         };
         let sectors = self.sectors.map_or(1, |s| s.0);
         let mut out = Vec::new();
@@ -902,10 +739,7 @@ impl Norm {
     }
 
     fn at(&self, p: (f64, f64)) -> (f64, f64) {
-        (
-            (p.0 - self.lo.0) / self.size.0,
-            (p.1 - self.lo.1) / self.size.1,
-        )
+        ((p.0 - self.lo.0) / self.size.0, (p.1 - self.lo.1) / self.size.1)
     }
 }
 
@@ -936,10 +770,7 @@ impl Drawn {
 }
 
 /// What is drawn: the pieces (grid units) with their styles and brushes.
-#[derive(Debug, Default)]
-struct Built {
-    paths: Vec<(Vec<Pt>, PathStyle, Brush)>,
-}
+type Built = Paths<Brush>;
 
 struct Spirograph {
     cfg: Cfg,
@@ -948,10 +779,7 @@ struct Spirograph {
 
 impl Spirograph {
     fn new(cfg: Cfg) -> Spirograph {
-        Spirograph {
-            cfg,
-            built: OnceLock::new(),
-        }
+        Spirograph { cfg, built: OnceLock::new() }
     }
 
     /// The curves with their quarter-turn pieces, or a cap's sentence.
@@ -1017,16 +845,8 @@ impl Spirograph {
         let gb = Gb::of(&BoxG::of(f), 0.0);
         let share = |p: (f64, f64)| {
             (
-                if w > 0.0 {
-                    ((p.0 - lo.0) / w).clamp(0.0, 1.0)
-                } else {
-                    0.5
-                },
-                if h > 0.0 {
-                    ((p.1 - lo.1) / h).clamp(0.0, 1.0)
-                } else {
-                    0.5
-                },
+                if w > 0.0 { ((p.0 - lo.0) / w).clamp(0.0, 1.0) } else { 0.5 },
+                if h > 0.0 { ((p.1 - lo.1) / h).clamp(0.0, 1.0) } else { 0.5 },
             )
         };
         // Pieces: (grid points, the u of each, orbit, layer, curve).
@@ -1077,11 +897,7 @@ impl Spirograph {
         let rad = |q: &Pt| {
             let (fx, fy) = (
                 (q.x - gb.u0) / (gb.u1 - gb.u0).max(1e-12),
-                if gb.v1 > gb.v0 {
-                    (q.y - gb.v0) / (gb.v1 - gb.v0)
-                } else {
-                    0.5
-                },
+                if gb.v1 > gb.v0 { (q.y - gb.v0) / (gb.v1 - gb.v0) } else { 0.5 },
             );
             (fx - 0.5).hypot(fy - 0.5)
         };
@@ -1093,10 +909,7 @@ impl Spirograph {
                 rmax = rmax.max(r);
             }
         }
-        let m = Aff {
-            a: BoxG::of(f).step,
-            ..Aff::ID
-        };
+        let m = Aff { a: BoxG::of(f).step, ..Aff::ID };
         let (mut visits, mut cut) = (0.0, 0.0);
         let mut b = Built::default();
         for (mut pts, us, _, layer, di) in pieces {
@@ -1126,11 +939,7 @@ impl Spirograph {
                 };
                 let vel = |i: usize| match c.vel {
                     Some((v0, v1)) => {
-                        let s = if rmax > rmin {
-                            (rad(&pts[i]) - rmin) / (rmax - rmin)
-                        } else {
-                            0.0
-                        };
+                        let s = if rmax > rmin { (rad(&pts[i]) - rmin) / (rmax - rmin) } else { 0.0 };
                         (v0 + (v1 - v0) * s) / 127.0
                     }
                     None => 1.0,
@@ -1160,7 +969,7 @@ impl Spirograph {
             if let Some((_, step)) = c.layers {
                 br.sub = (u64::from(br.sub) + u64::from(step) * layer).min(4095) as u32;
             }
-            b.paths.push((pts, st, br));
+            b.0.push((pts, st, br));
         }
         Ok(b)
     }
@@ -1172,72 +981,16 @@ impl Spirograph {
 
 impl Shapes for Spirograph {
     fn draw(&self, f: &Frame, pen: &mut dyn Draw) -> bool {
-        let Some(b) = self.built(f) else {
-            return true;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut sc = Scratch::default();
-        for (p, st, br) in &b.paths {
-            let mut fl = f.clone();
-            fl.brush = *br;
-            let mut pts: Vec<Pt> = p.iter().map(|&q| m.ap(q)).collect();
-            if !st.draw(&mut pts, false, &g, &fl, &rows, pen, &mut sc) {
-                return false;
-            }
-        }
-        true
+        self.built(f).is_none_or(|b| b.draw(f, pen, |b| *b))
     }
 
     fn bound(&self, f: &Frame) -> u64 {
-        let Some(b) = self.built(f) else {
-            return 0;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut total = 0.0;
-        for (p, st, _) in &b.paths {
-            let q: Vec<Pt> = p.iter().map(|&x| m.ap(x)).collect();
-            total += st.bound(&measure(&q, &g), false, f, &rows) + 1.0;
-        }
-        if total.is_finite() && total < u64::MAX as f64 {
-            total.ceil() as u64
-        } else {
-            u64::MAX
-        }
+        self.built(f).map_or(0, |b| b.bound(f))
     }
 
     fn floor(&self, f: &Frame) -> u64 {
-        let Some(b) = self.built(f) else {
-            return 0;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        // Loops, orbits and sectors overlap (their notes merge): the most
-        // any one piece is sure to draw.
-        let mut most = 0.0f64;
-        for (p, st, br) in &b.paths {
-            let mut fl = f.clone();
-            fl.brush = *br;
-            most = most.max(st.lower(std::slice::from_ref(p), &m, false, &g, &rows, &fl));
-        }
-        if most.is_finite() && most < u64::MAX as f64 {
-            most as u64
-        } else {
-            0
-        }
+        // Loops, orbits and sectors overlap (their notes merge): the most any one piece is sure to draw.
+        self.built(f).map_or(0, |b| b.floor(f, |b| *b, f64::max))
     }
 }
 
@@ -1330,10 +1083,7 @@ mod tests {
             ] {
                 p.set(k, ParamValue::Float(rng.range_f64(lo, hi)));
             }
-            p.set(
-                "c24_symmetry_sector_replication.sectors",
-                ParamValue::Int(rng.range_i64(2, 6)),
-            );
+            p.set("c24_symmetry_sector_replication.sectors", ParamValue::Int(rng.range_i64(2, 6)));
             let params = Params::new(&spec.params, &p);
             let mut c = Ctx::simple(960);
             c.cursor = rng.below(10_000);

@@ -1,7 +1,6 @@
-//! Boundary policies (contract §27): what happens to a result outside the
-//! representable space — before tick 0, outside the pitch range, with a length
-//! of zero or less, or beyond the largest tick. Every tool states its policy;
-//! the [`super::Output`] sink applies it uniformly and counts what it did.
+//! Boundary policies (contract §27): what happens to a result outside the representable space — before tick 0, outside
+//! the pitch range, with a length of zero or less, or beyond the largest tick. Every tool states its policy; the
+//! [`super::Output`] sink applies it uniformly and counts what it did.
 
 use super::param::{ParamSpec, Params, choice};
 use crate::model::note::MAX_PITCH;
@@ -18,8 +17,7 @@ pub enum PitchPolicy {
     WrapAround,
     /// Mirror at the range ends.
     Reflect,
-    /// Refuse the whole operation (nothing changes) and say how many notes
-    /// would leave the range.
+    /// Refuse the whole operation (nothing changes) and say how many notes would leave the range.
     Refuse,
 }
 
@@ -44,32 +42,19 @@ pub struct Boundary {
     pub pitch: PitchPolicy,
     pub tick: TickPolicy,
     pub len: LenPolicy,
-    /// Allowed pitch range (inclusive). Standard MIDI: 0–127; 0–255 in a
-    /// 256-Key Mode project ([`Boundary::within`]).
+    /// Allowed pitch range (inclusive). Standard MIDI: 0–127; 0–255 in a 256-Key Mode project ([`Boundary::within`]).
     pub lo: u8,
     pub hi: u8,
 }
 
 impl Default for Boundary {
     fn default() -> Self {
-        Boundary {
-            pitch: PitchPolicy::Discard,
-            tick: TickPolicy::Clamp,
-            len: LenPolicy::MinOne,
-            lo: 0,
-            hi: MAX_PITCH,
-        }
+        Boundary { pitch: PitchPolicy::Discard, tick: TickPolicy::Clamp, len: LenPolicy::MinOne, lo: 0, hi: MAX_PITCH }
     }
 }
 
-pub const PITCH_POLICIES: &[&str] = &[
-    "Discard",
-    "Clamp",
-    "Wrap by octave",
-    "Wrap around",
-    "Reflect",
-    "Refuse the operation",
-];
+pub const PITCH_POLICIES: &[&str] =
+    &["Discard", "Clamp", "Wrap by octave", "Wrap around", "Reflect", "Refuse the operation"];
 pub const TICK_POLICIES: &[&str] = &["Clamp to 0", "Discard", "Shift all (expand)"];
 pub const LEN_POLICIES: &[&str] = &["At least 1 tick", "Discard"];
 
@@ -93,15 +78,10 @@ pub fn specs(pitch_default: PitchPolicy) -> Vec<ParamSpec> {
 }
 
 impl Boundary {
-    /// The policy for a project of key range `keys`: the standard upper
-    /// limit (127) becomes the range's highest key; a narrower custom range
-    /// stays.
+    /// The policy for a project of key range `keys`: the standard upper limit (127) becomes the range's highest key; a
+    /// narrower custom range stays.
     pub fn within(self, keys: crate::model::project::KeyRange) -> Boundary {
-        let hi = if self.hi == MAX_PITCH {
-            keys.max_pitch()
-        } else {
-            self.hi.min(keys.max_pitch())
-        };
+        let hi = if self.hi == MAX_PITCH { keys.max_pitch() } else { self.hi.min(keys.max_pitch()) };
         Boundary { hi, ..self }
     }
 
@@ -129,8 +109,7 @@ impl Boundary {
         }
     }
 
-    /// The pitch after the policy, or `None` (discard). `changed` reports
-    /// whether the policy had to act.
+    /// The pitch after the policy, or `None` (discard). `changed` reports whether the policy had to act.
     pub fn pitch(&self, p: i64) -> (Option<u8>, bool) {
         let lo = i64::from(self.lo);
         let hi = i64::from(self.hi.max(self.lo));
@@ -181,10 +160,7 @@ mod tests {
             PitchPolicy::Reflect,
             PitchPolicy::Refuse,
         ] {
-            let b = Boundary {
-                pitch: pol,
-                ..Boundary::default()
-            };
+            let b = Boundary { pitch: pol, ..Boundary::default() };
             for p in -1000..1000 {
                 let (v, changed) = b.pitch(p);
                 assert_eq!(changed, !(0..=127).contains(&p));
@@ -195,10 +171,7 @@ mod tests {
                 }
             }
         }
-        let b = |pitch| Boundary {
-            pitch,
-            ..Boundary::default()
-        };
+        let b = |pitch| Boundary { pitch, ..Boundary::default() };
         assert_eq!(b(PitchPolicy::WrapOctave).pitch(130).0, Some(118));
         assert_eq!(b(PitchPolicy::WrapOctave).pitch(-1).0, Some(11));
         assert_eq!(b(PitchPolicy::WrapAround).pitch(128).0, Some(0));

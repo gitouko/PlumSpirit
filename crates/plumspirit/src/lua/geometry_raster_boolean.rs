@@ -15,9 +15,7 @@ impl Op {
                 "intersection" => Ok(Self::Intersection),
                 "difference" => Ok(Self::Difference),
                 "xor" => Ok(Self::Xor),
-                _ => Err(bad(
-                    "Raster operation must be union, intersection, difference or xor.",
-                )),
+                _ => Err(bad("Raster operation must be union, intersection, difference or xor.")),
             },
             _ => Err(bad("Raster operation must be bounded text.")),
         }
@@ -46,10 +44,7 @@ impl Input {
         let last: Table = t.raw_get("last")?;
         let count = row.raw_len();
         if count > MAX_SPANS || first.raw_len() != count || last.raw_len() != count {
-            return Err(stop(
-                Category::Budget,
-                "Raster input columns must have equal lengths of at most65536.",
-            ));
+            return Err(stop(Category::Budget, "Raster input columns must have equal lengths of at most65536."));
         }
         for column in [&row, &first, &last] {
             array(lua, column, count)?;
@@ -64,19 +59,9 @@ impl Input {
             Value::Integer(n) if n >= 0 => Some(n as u64),
             _ => return Err(bad("Raster cell_count must be a nonnegative integer.")),
         };
-        Ok(Self {
-            row,
-            first,
-            last,
-            count,
-            cells,
-        })
+        Ok(Self { row, first, last, count, cells })
     }
-    fn spans(
-        &self,
-        grid: &Grid,
-        check: &mut impl FnMut() -> mlua::Result<()>,
-    ) -> mlua::Result<Vec<Span>> {
+    fn spans(&self, grid: &Grid, check: &mut impl FnMut() -> mlua::Result<()>) -> mlua::Result<Vec<Span>> {
         let mut spans = Vec::new();
         spans
             .try_reserve_exact(self.count)
@@ -87,17 +72,13 @@ impl Input {
             }
             let index = |value: Value, max: usize| match value {
                 Value::Integer(n) if n >= 0 && n as u64 <= max as u64 => Ok(n as u32),
-                _ => Err(bad(
-                    "Raster span coordinates must be integers inside the supplied grid.",
-                )),
+                _ => Err(bad("Raster span coordinates must be integers inside the supplied grid.")),
             };
             let row = index(self.row.raw_get(i)?, grid.rows - 1)?;
             let first = index(self.first.raw_get(i)?, grid.columns - 1)?;
             let last = index(self.last.raw_get(i)?, grid.columns)?;
             if first >= last {
-                return Err(bad(
-                    "Raster spans must have positive length (first < last).",
-                ));
+                return Err(bad("Raster spans must have positive length (first < last)."));
             }
             spans.push(Span { row, first, last });
         }
@@ -118,11 +99,7 @@ impl Input {
 /// Reuse the Boolean raster's strict input and canonical union, retaining the
 /// native scratch reservation for as long as the caller uses the span buffer.
 pub(in crate::lua::geometry) fn mask_spans(
-    lua: &Lua,
-    input: &Table,
-    width: u32,
-    height: u32,
-    check: &mut impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, input: &Table, width: u32, height: u32, check: &mut impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<(Vec<Span>, Reservation)> {
     check()?;
     let input = Input::read(lua, input)?;
@@ -131,13 +108,8 @@ pub(in crate::lua::geometry) fn mask_spans(
         .ok_or_else(|| bad("Geometry accounting unavailable."))?
         .reserve(input.count * std::mem::size_of::<Span>() + 1024)
         .map_err(|e| e.lua())?;
-    let grid = Grid {
-        origin: (0., 0.),
-        cell: (1., 1.),
-        columns: width as usize,
-        rows: height as usize,
-        cap: MAX_SPANS,
-    };
+    let grid =
+        Grid { origin: (0., 0.), cell: (1., 1.), columns: width as usize, rows: height as usize, cap: MAX_SPANS };
     Ok((input.spans(&grid, check)?, scratch))
 }
 fn emit(out: &mut Vec<Span>, span: Span, cap: usize) -> mlua::Result<()> {
@@ -161,48 +133,26 @@ fn emit(out: &mut Vec<Span>, span: Span, cap: usize) -> mlua::Result<()> {
     Ok(())
 }
 fn sweep(
-    a: &[Span],
-    b: &[Span],
-    op: Op,
-    out: &mut Vec<Span>,
-    cap: usize,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    a: &[Span], b: &[Span], op: Op, out: &mut Vec<Span>, cap: usize, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<()> {
     let (mut ia, mut ib, mut events) = (0usize, 0usize, 0usize);
     check()?;
     while ia < a.len() || ib < b.len() {
-        let row = a
-            .get(ia)
-            .map_or(u32::MAX, |s| s.row)
-            .min(b.get(ib).map_or(u32::MAX, |s| s.row));
+        let row = a.get(ia).map_or(u32::MAX, |s| s.row).min(b.get(ib).map_or(u32::MAX, |s| s.row));
         let (mut inside_a, mut inside_b, mut previous) = (false, false, 0u32);
         loop {
             if events.is_multiple_of(64) {
                 check()?;
             }
             events += 1;
-            let ax = a
-                .get(ia)
-                .filter(|s| s.row == row)
-                .map_or(u32::MAX, |s| if inside_a { s.last } else { s.first });
-            let bx = b
-                .get(ib)
-                .filter(|s| s.row == row)
-                .map_or(u32::MAX, |s| if inside_b { s.last } else { s.first });
+            let ax = a.get(ia).filter(|s| s.row == row).map_or(u32::MAX, |s| if inside_a { s.last } else { s.first });
+            let bx = b.get(ib).filter(|s| s.row == row).map_or(u32::MAX, |s| if inside_b { s.last } else { s.first });
             let x = ax.min(bx);
             if x == u32::MAX {
                 break;
             }
             if previous < x && op.inside(inside_a, inside_b) {
-                emit(
-                    out,
-                    Span {
-                        row,
-                        first: previous,
-                        last: x,
-                    },
-                    cap,
-                )?;
+                emit(out, Span { row, first: previous, last: x }, cap)?;
             }
             if x == ax {
                 if inside_a {
@@ -222,12 +172,7 @@ fn sweep(
     check()
 }
 fn controlled(
-    lua: &Lua,
-    a: Table,
-    b: Table,
-    grid: Table,
-    operation: Value,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, a: Table, b: Table, grid: Table, operation: Value, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let grid = Grid::read(&grid)?;
@@ -244,8 +189,7 @@ fn controlled(
     let a = a.spans(&grid, &mut check)?;
     let b = b.spans(&grid, &mut check)?;
     let mut out = Vec::new();
-    out.try_reserve_exact(cap)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate raster Boolean result."))?;
+    out.try_reserve_exact(cap).map_err(|_| stop(Category::Memory, "Cannot allocate raster Boolean result."))?;
     sweep(&a, &b, op, &mut out, cap, &mut check)?;
     output(lua, &out, check)
 }

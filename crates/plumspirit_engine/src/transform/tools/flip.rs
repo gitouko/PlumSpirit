@@ -1,7 +1,4 @@
-//! Flip's v0.9 kernel (V09-S39 step 6, `docs/TRANSFORM_ENGINE.md` "Flip"):
-//! the functions declared by id beside the v0.8 kernel (`edit.rs`
-//! `flip_build`, untouched — a module of its own so the v0.8 closure
-//! compiles as before), with Control Sweeps per note.
+//! Flip (`docs/TRANSFORM_ENGINE.md` "Flip"), with Control Sweeps per note.
 
 use super::super::param::*;
 use super::super::registry::BuildCtx;
@@ -20,8 +17,7 @@ pub(super) const FLIP_ANCHOR: &[&str] = &["Start", "End", "Center (v0.8)"];
 pub(super) const FLIP_REGION: &[&str] = &["Ellipse", "Rectangle"];
 pub(super) const FLIP_RECURSE: &[&str] = &["Time", "Pitch", "Alternate (time first)"];
 
-/// Flip's v0.8 settings (the v0.8 kernel's closure reads the same values;
-/// [`Flip9`] re-reads them here, unchanged).
+/// Flip's v0.8 settings.
 #[derive(Clone, Debug)]
 struct Flip8 {
     axis: usize,
@@ -41,10 +37,7 @@ struct Flip8 {
 /// a1's pivot list as (fraction of the span, pitch).
 fn pivot_of(p: &Params) -> (f64, i64) {
     let l = p.list("a1.pivot");
-    (
-        l.first().copied().unwrap_or(500) as f64 / 1000.0,
-        l.get(1).copied().unwrap_or(60),
-    )
+    (l.first().copied().unwrap_or(500) as f64 / 1000.0, l.get(1).copied().unwrap_or(60))
 }
 
 impl Flip8 {
@@ -56,9 +49,7 @@ impl Flip8 {
             per_chord: p.adv(3),
             per_bar: p.adv(4),
             per_sub: p.adv(5),
-            diatonic: p
-                .adv(6)
-                .then(|| Scale::new(p.choice("a6.key"), p.choice("a6.scale"))),
+            diatonic: p.adv(6).then(|| Scale::new(p.choice("a6.key"), p.choice("a6.scale"))),
             gates: p.adv(7),
             vels: p.adv(8),
             alternate: p.adv(9),
@@ -68,14 +59,12 @@ impl Flip8 {
     }
 }
 
-/// Flip's settings of the functions declared by id (V09-S39 step 6), per
-/// Control Sweep level ([`PerLevel`]).
+/// Flip's settings of the functions declared by id (V09-S39 step 6), per Control Sweep level ([`PerLevel`]).
 #[derive(Clone, Debug, Default)]
 pub(super) struct FlipNew {
     /// n01: placement (0 after, 1 before, 2 overlay), copy velocity %.
     append: Option<(usize, f64)>,
-    /// n02: keep (0 upper, 1 lower, 2 left, 3 right), the pivot (a1's
-    /// values) instead of the centre.
+    /// n02: keep (0 upper, 1 lower, 2 left, 3 right), the pivot (a1's values) instead of the centre.
     half: Option<(usize, Option<(f64, i64)>)>,
     /// n03: anchor (0 start, 1 end, 2 centre), the grid when snapping.
     anchor: Option<(usize, Option<u64>)>,
@@ -100,72 +89,30 @@ pub(super) struct FlipNew {
 impl FlipNew {
     pub(super) fn from(p: &Params, ctx: &Ctx) -> FlipNew {
         FlipNew {
-            append: p
-                .flag("n01")
-                .then(|| (p.choice("n01.place"), p.float("n01.vel"))),
-            half: p.flag("n02").then(|| {
-                (
-                    p.choice("n02.keep"),
-                    (p.choice("n02.axis") == 1).then(|| pivot_of(p)),
-                )
-            }),
+            append: p.flag("n01").then(|| (p.choice("n01.place"), p.float("n01.vel"))),
+            half: p.flag("n02").then(|| (p.choice("n02.keep"), (p.choice("n02.axis") == 1).then(|| pivot_of(p)))),
             anchor: p.flag("n03").then(|| {
-                (
-                    p.choice("n03.anchor"),
-                    (p.choice("n03.snap") == 1).then(|| note_value(p.choice("n03.grid"), 0, ctx)),
-                )
+                (p.choice("n03.anchor"), (p.choice("n03.snap") == 1).then(|| note_value(p.choice("n03.grid"), 0, ctx)))
             }),
-            glide: p.flag("n04").then(|| {
-                (
-                    p.ticks("n04.period").max(1),
-                    p.int("n04.offset"),
-                    p.int("n04.copies").clamp(1, 64) as u64,
-                )
-            }),
-            angled: p
-                .flag("n05")
-                .then(|| (p.float("n05.angle"), p.float("n05.offset"))),
+            glide: p
+                .flag("n04")
+                .then(|| (p.ticks("n04.period").max(1), p.int("n04.offset"), p.int("n04.copies").clamp(1, 64) as u64)),
+            angled: p.flag("n05").then(|| (p.float("n05.angle"), p.float("n05.offset"))),
             real: p.flag("n06").then(|| p.choice("n06.in") == 0),
             pairs: p.flag("n07").then(|| p.list("n07.pairs")),
-            region: p.flag("n08").then(|| {
-                (
-                    p.choice("n08.region"),
-                    p.float("n08.cx"),
-                    p.float("n08.cy"),
-                    p.float("n08.size"),
-                )
-            }),
-            recurse: p
-                .flag("n09")
-                .then(|| (p.int("n09.depth").clamp(1, 6) as u32, p.choice("n09.axis"))),
-            swing: p
-                .flag("n10")
-                .then(|| note_value(p.choice("n10.grid"), 0, ctx).max(1)),
-            moving: p
-                .flag("n11")
-                .then(|| (p.curve("n11.path"), p.int("n11.range").max(1))),
+            region: p
+                .flag("n08")
+                .then(|| (p.choice("n08.region"), p.float("n08.cx"), p.float("n08.cy"), p.float("n08.size"))),
+            recurse: p.flag("n09").then(|| (p.int("n09.depth").clamp(1, 6) as u32, p.choice("n09.axis"))),
+            swing: p.flag("n10").then(|| note_value(p.choice("n10.grid"), 0, ctx).max(1)),
+            moving: p.flag("n11").then(|| (p.curve("n11.path"), p.int("n11.range").max(1))),
         }
-    }
-
-    pub(super) fn any(&self) -> bool {
-        self.append.is_some()
-            || self.half.is_some()
-            || self.anchor.is_some()
-            || self.glide.is_some()
-            || self.angled.is_some()
-            || self.real.is_some()
-            || self.pairs.is_some()
-            || self.region.is_some()
-            || self.recurse.is_some()
-            || self.swing.is_some()
-            || self.moving.is_some()
     }
 }
 
-/// One output note in the making (48 bytes): its start, length, the
-/// source note it comes from (its other fields), its subchannel, pitch and
-/// velocity, whether it is a mirror image (n07 colours those; n01 copies
-/// them) and whether it is dropped (n02's other half).
+/// One output note in the making (48 bytes): its start, length, the source note it comes from (its other fields), its
+/// subchannel, pitch and velocity, whether it is a mirror image (n07 colours those; n01 copies them) and whether it is
+/// dropped (n02's other half).
 #[derive(Clone, Copy, Debug)]
 struct Img {
     start: i128,
@@ -178,8 +125,7 @@ struct Img {
     gone: bool,
 }
 
-/// A pitch or velocity in [`Img`]'s range (keys far outside 0 – 255 stay
-/// outside, for the boundary policy).
+/// A pitch or velocity in [`Img`]'s range (keys far outside 0 – 255 stay outside, for the boundary policy).
 fn narrow(v: i64) -> i16 {
     v.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
@@ -206,13 +152,7 @@ impl Img {
     fn emit(&self, notes: &[TNote], out: &mut Output) -> bool {
         let mut t = notes[self.at()];
         t.sub = self.sub;
-        out.emit(
-            self.start,
-            self.dur,
-            i64::from(self.pitch),
-            i64::from(self.vel),
-            &t,
-        )
+        out.emit(self.start, self.dur, i64::from(self.pitch), i64::from(self.vel), &t)
     }
 }
 
@@ -229,10 +169,9 @@ struct Box2 {
     fx: f64,
 }
 
-/// The v0.9 Flip kernel (V09-S39 step 6): the v0.8 rule re-read from the
-/// same parameters, with the functions declared by id at their stages and
-/// the Control Sweeps evaluated per note inside the kernel (n02's halves,
-/// n08's region boxes and n10's pairs read across notes).
+/// The v0.9 Flip kernel (V09-S39 step 6): the v0.8 rule re-read from the same parameters, with the functions declared
+/// by id at their stages and the Control Sweeps evaluated per note inside the kernel (n02's halves, n08's region boxes
+/// and n10's pairs read across notes).
 pub(super) struct Flip9 {
     v8: Flip8,
     new: FlipNew,
@@ -243,13 +182,8 @@ pub(super) struct Flip9 {
 }
 
 impl Flip9 {
-    pub(super) fn build(
-        p: &Params,
-        b: &BuildCtx,
-        new: FlipNew,
-    ) -> Result<Box<dyn Kernel>, TransformError> {
-        // Per note at most: itself, n02's mirror, n01's copy of both, n04's
-        // copies.
+    pub(super) fn build(p: &Params, b: &BuildCtx, new: FlipNew) -> Result<Box<dyn Kernel>, TransformError> {
+        // Per note at most: itself, n02's mirror, n01's copy of both, n04's copies.
         let per = if new.append.is_some() || new.glide.is_some() {
             1 + if new.append.is_some() { 2 } else { 0 } + new.glide.map_or(0, |g| g.2)
         } else if new.half.is_some() {
@@ -263,16 +197,11 @@ impl Flip9 {
             rebuild: Rebuild::of(p, b),
             ctx: b.ctx.clone(),
             stats: b.stats.clone(),
-            growth: if per > 1 {
-                Growth::Expand(per)
-            } else {
-                Growth::Map
-            },
+            growth: if per > 1 { Growth::Expand(per) } else { Growth::Map },
         }))
     }
 
-    /// Whether note `x` lies in n08's region (`cfg`, % of the selection's
-    /// box: its start and its key).
+    /// Whether note `x` lies in n08's region (`cfg`, % of the selection's box: its start and its key).
     fn inside(&self, x: &TNote, cfg: &FlipNew) -> bool {
         let Some((kind, cx, cy, size)) = cfg.region else {
             return true;
@@ -284,16 +213,11 @@ impl Flip9 {
         let v = (f64::from(x.pitch) - f64::from(st.min_pitch)) / h * 100.0;
         let half = (size / 2.0).max(1e-9);
         let (du, dv) = ((u - cx) / half, (v - cy) / half);
-        if kind == 1 {
-            du.abs() <= 1.0 && dv.abs() <= 1.0
-        } else {
-            du * du + dv * dv <= 1.0
-        }
+        if kind == 1 { du.abs() <= 1.0 && dv.abs() <= 1.0 } else { du * du + dv * dv <= 1.0 }
     }
 
-    /// The v0.8 mirror of note `x` in box `b` (diagonal, time, pitch) with
-    /// n03's anchor, n06's seconds, n05's angled line and n11's moving
-    /// axis (a10's blend follows in the caller).
+    /// The v0.8 mirror of note `x` in box `b` (diagonal, time, pitch) with n03's anchor, n06's seconds, n05's angled
+    /// line and n11's moving axis (a10's blend follows in the caller).
     fn mirror(&self, x: &TNote, b: &Box2, cfg: &FlipNew, tt: &mut TempoTime) -> (i128, i128, i64) {
         let v = &self.v8;
         let (s, e, lo, hi) = (b.s, b.e, b.lo, b.hi);
@@ -302,31 +226,19 @@ impl Flip9 {
         let mut np = i64::from(x.pitch);
         if v.diagonal {
             // v0.8: swap normalized time and pitch inside the box.
-            let u = if e > s {
-                (x.start as f64 - s as f64) / (e - s) as f64
-            } else {
-                0.0
-            };
-            let w = if hi > lo {
-                (np - lo) as f64 / (hi - lo) as f64
-            } else {
-                0.0
-            };
+            let u = if e > s { (x.start as f64 - s as f64) / (e - s) as f64 } else { 0.0 };
+            let w = if hi > lo { (np - lo) as f64 / (hi - lo) as f64 } else { 0.0 };
             ns = s + (w * (e - s) as f64).round() as i128;
             np = lo + (u * (hi - lo) as f64).round() as i64;
         } else if let Some((angle, offset)) = cfg.angled {
-            // n05: reflect the onset point across the line in the box's
-            // normalized space (both sides move).
+            // n05: reflect the onset point across the line in the box's normalized space (both sides move).
             let w = (e - s).max(1) as f64;
             let h = (hi - lo).max(1) as f64;
             let u = (x.start as f64 - s as f64) / w;
             let q = (np - lo) as f64 / h;
             let (sn, cs) = angle.to_radians().sin_cos();
             let (nx, ny) = (-sn, cs);
-            let (cx, cy) = (
-                0.5 + 0.5 * offset / 100.0 * nx,
-                0.5 + 0.5 * offset / 100.0 * ny,
-            );
+            let (cx, cy) = (0.5 + 0.5 * offset / 100.0 * nx, 0.5 + 0.5 * offset / 100.0 * ny);
             let d = (u - cx) * nx + (q - cy) * ny;
             ns = (s as f64 + (u - 2.0 * d * nx) * w).round() as i128;
             np = (lo as f64 + (q - 2.0 * d * ny) * h).round() as i64;
@@ -338,11 +250,8 @@ impl Flip9 {
                 np = match (&cfg.moving, &v.diatonic) {
                     (Some((path, range)), _) => {
                         // n11: the axis at the note's place in the span.
-                        let u = if e > s {
-                            ((x.start as f64 - s as f64) / (e - s) as f64).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
+                        let u =
+                            if e > s { ((x.start as f64 - s as f64) / (e - s) as f64).clamp(0.0, 1.0) } else { 0.0 };
                         let axis = b.pp + (path.eval(u) - 0.5) * *range as f64;
                         (2.0 * axis - np as f64).round() as i64
                     }
@@ -365,10 +274,9 @@ impl Flip9 {
         }
     }
 
-    /// The time mirror of `x` around the box's pivot: v0.8's (the note's
-    /// span reversed: its end becomes its start), or n03's anchor point
-    /// (start, end or centre mirrored, optionally snapped to the grid), in
-    /// ticks or (n06) in seconds through the tempo map.
+    /// The time mirror of `x` around the box's pivot: v0.8's (the note's span reversed: its end becomes its start), or
+    /// n03's anchor point (start, end or centre mirrored, optionally snapped to the grid), in ticks or (n06) in seconds
+    /// through the tempo map.
     fn time_mirror(&self, x: &TNote, b: &Box2, cfg: &FlipNew, tt: &mut TempoTime) -> (i128, i128) {
         let (anchor, grid) = cfg.anchor.unwrap_or((2, None));
         let d = i128::from(x.dur);
@@ -380,10 +288,7 @@ impl Flip9 {
         };
         if cfg.real == Some(true) {
             // In µs: the pivot at its place in the box's real-time span.
-            let (s_us, e_us) = (
-                tt.micros_f(b.s.max(0) as u64),
-                tt.micros_f(b.e.max(0) as u64),
-            );
+            let (s_us, e_us) = (tt.micros_f(b.s.max(0) as u64), tt.micros_f(b.e.max(0) as u64));
             let px = s_us + (e_us - s_us) * b.fx;
             let (a, z) = (tt.micros_f(x.start), tt.micros_f(x.end()));
             let (ns_us, ne_us) = match anchor {
@@ -392,11 +297,7 @@ impl Flip9 {
                 _ => (2.0 * px - z, 2.0 * px - a),
             };
             let mut tick = |us: f64| -> i128 {
-                if us < 0.0 {
-                    -i128::from(tt.tick_at_micros_f(-us))
-                } else {
-                    i128::from(tt.tick_at_micros_f(us))
-                }
+                if us < 0.0 { -i128::from(tt.tick_at_micros_f(-us)) } else { i128::from(tt.tick_at_micros_f(us)) }
             };
             let (mut ns, mut ne) = (tick(ns_us), tick(ne_us));
             if grid.is_some() {
@@ -435,10 +336,8 @@ impl Flip9 {
         (ns, d)
     }
 
-    /// n09: the note through `depth` levels of mirrors — the box, then the
-    /// half (along the level's axis) the note lands in, and so on — time
-    /// levels reverse the note's span within the box, pitch levels mirror
-    /// its key.
+    /// n09: the note through `depth` levels of mirrors — the box, then the half (along the level's axis) the note lands
+    /// in, and so on — time levels reverse the note's span within the box, pitch levels mirror its key.
     fn recurse(x: &TNote, b: &Box2, depth: u32, axis: usize) -> (i128, i64) {
         let (mut bs, mut be) = (b.s as f64, b.e as f64);
         let (mut bl, mut bh) = (b.lo as f64, b.hi as f64);
@@ -487,32 +386,20 @@ impl Flip9 {
         let mut tt = TempoTime::new(&self.ctx);
         // ---- Groups (v0.8: per bar / per subchannel / alternate bars).
         let key = |x: &TNote| -> (u64, u32) {
-            let b0 = if v.per_bar || v.alternate {
-                x.start / v.bar.max(1)
-            } else {
-                0
-            };
+            let b0 = if v.per_bar || v.alternate { x.start / v.bar.max(1) } else { 0 };
             (b0, if v.per_sub { x.sub } else { u32::MAX })
         };
         let mut groups: std::collections::BTreeMap<(u64, u32), Vec<usize>> = Default::default();
         for (i, x) in notes.iter().enumerate() {
             groups.entry(key(x)).or_default().push(i);
         }
-        let mut imgs: Vec<Img> = notes
-            .iter()
-            .enumerate()
-            .map(|(i, x)| Img::of(i, x))
-            .collect();
+        let mut imgs: Vec<Img> = notes.iter().enumerate().map(|(i, x)| Img::of(i, x)).collect();
         // n02's mirrors.
         let mut extra: Vec<Img> = Vec::new();
         // Each note's flipping set (`u32::MAX`: none) and the sets' boxes
         // (n01 shifts by their spans, n04 mirrors around their pivots).
         let copies = any(|c| c.append.is_some()) || any(|c| c.glide.is_some());
-        let mut set_of: Vec<u32> = if copies {
-            vec![u32::MAX; n]
-        } else {
-            Vec::new()
-        };
+        let mut set_of: Vec<u32> = if copies { vec![u32::MAX; n] } else { Vec::new() };
         let mut boxes: Vec<Box2> = Vec::new();
         let region = any(|c| c.region.is_some());
         let mut outside = 0usize;
@@ -522,12 +409,7 @@ impl Flip9 {
             }
             // ---- n08: which notes flip (the region), in their own box.
             let set: std::borrow::Cow<[usize]> = if region {
-                std::borrow::Cow::Owned(
-                    idx.iter()
-                        .copied()
-                        .filter(|&i| self.inside(&notes[i], lv.at(i)))
-                        .collect(),
-                )
+                std::borrow::Cow::Owned(idx.iter().copied().filter(|&i| self.inside(&notes[i], lv.at(i))).collect())
             } else {
                 std::borrow::Cow::Borrowed(idx)
             };
@@ -543,15 +425,7 @@ impl Flip9 {
                 Some((fx, pitch)) => (fx, s as f64 + (e - s) as f64 * fx, pitch as f64),
                 None => (0.5, (s + e) as f64 / 2.0, (lo + hi) as f64 / 2.0),
             };
-            let bx = Box2 {
-                s,
-                e,
-                lo,
-                hi,
-                px,
-                pp,
-                fx,
-            };
+            let bx = Box2 { s, e, lo, hi, px, pp, fx };
             if copies {
                 for &i in set.iter() {
                     set_of[i] = boxes.len() as u32;
@@ -636,14 +510,12 @@ impl Flip9 {
             }
             out.check()?;
         }
-        // v0.8's a3: the pitch order reversed inside each onset group (one
-        // image per note: not with n02).
+        // v0.8's a3: the pitch order reversed inside each onset group (one image per note: not with n02).
         if v.per_chord && !any(|c| c.half.is_some()) {
             let mut i = 0;
             while i < n {
                 let mut j = i;
-                while j < n && notes[j].start == notes[i].start && notes[j].track == notes[i].track
-                {
+                while j < n && notes[j].start == notes[i].start && notes[j].track == notes[i].track {
                     j += 1;
                 }
                 let mut ps: Vec<i16> = (i..j).map(|k| imgs[k].pitch).collect();
@@ -672,8 +544,7 @@ impl Flip9 {
         // ---- Output: the images (every kept note's, then n02's mirrors),
         // or (n01 / n04) the selection kept with the mirror images as copies.
         let images = || imgs.iter().chain(extra.iter()).filter(|m| !m.gone);
-        // V09-0143: the copy (0 = the note or its flipped image, 1 = n01's
-        // appended mirror, k = n04's glide copy k).
+        // V09-0143: the copy (0 = the note or its flipped image, 1 = n01's appended mirror, k = n04's glide copy k).
         out.set_dim(0);
         if copies {
             for x in notes {
@@ -736,18 +607,14 @@ impl Flip9 {
         if region && boxes.is_empty() {
             out.message = Some("Region flip: no note lies inside the region.".into());
         } else if region && outside > 0 {
-            out.message = Some(format!(
-                "Region flip: {} note(s) inside the region flipped.",
-                n - outside
-            ));
+            out.message = Some(format!("Region flip: {} note(s) inside the region flipped.", n - outside));
         }
         out.check()
     }
 
-    /// n10 on the images: per track, each grid pair `[P, P + 2g)` from its
-    /// bar's start; its split m (the first image start inside the pair after
-    /// P) maps to `2g − m` piecewise linearly, P and P + 2g fixed; starts in
-    /// the pair and ends inside it move.
+    /// n10 on the images: per track, each grid pair `[P, P + 2g)` from its bar's start; its split m (the first image
+    /// start inside the pair after P) maps to `2g − m` piecewise linearly, P and P + 2g fixed; starts in the pair and
+    /// ends inside it move.
     fn swing(&self, notes: &[TNote], imgs: &mut [Img], extra: &mut [Img], lv: &PerLevel<FlipNew>) {
         // (track, grid, pair start) → the first inner onset (offset).
         let pair_of = |t: i128, g: u64| -> Option<(u64, u64)> {
@@ -788,11 +655,7 @@ impl Flip9 {
             };
             let mid = mid as f64;
             let f = |o: f64| -> f64 {
-                if o <= mid {
-                    o * (l - mid) / mid
-                } else {
-                    (l - mid) + (o - mid) * mid / (l - mid)
-                }
+                if o <= mid { o * (l - mid) / mid } else { (l - mid) + (o - mid) * mid / (l - mid) }
             };
             let end = m.start + m.dur;
             let ns = i128::from(p) + f(o as f64).round() as i128;

@@ -21,10 +21,9 @@
 //! whose track was split into several MIDI tracks (subchannel layers); that is
 //! reported separately and does not count as a difference.
 //!
-//! The PlumSpirit structure (track tree, each track's subchannels and every
-//! note's subchannel) is compared too and reported on its own line.
-//! Exit code 0 = identical music (and structure), 1 = different music,
-//! 3 = identical music with a different structure.
+//! The PlumSpirit structure (track tree, each track's subchannels and every note's subchannel) is compared too and
+//! reported on its own line. Exit code 0 = identical music (and structure), 1 = different music, 3 = identical music
+//! with a different structure.
 
 use plumspirit_engine::midi::{self, ImportControl};
 use plumspirit_engine::model::conductor::{ConductorScope, Interp, format_tempo};
@@ -107,9 +106,7 @@ impl ChannelEvent {
 
 fn load(path: &Path) -> Result<PlumDocument, String> {
     if native::has_lup_signature(path) {
-        native::load_project(path, LupControl::default())
-            .map(|(d, _)| d)
-            .map_err(|e| e.user_message())
+        native::load_project(path, LupControl::default()).map(|(d, _)| d).map_err(|e| e.user_message())
     } else {
         midi::import_file(path, ImportControl::default())
             .map(|(d, s)| {
@@ -123,10 +120,7 @@ fn load(path: &Path) -> Result<PlumDocument, String> {
 }
 
 fn music(doc: &PlumDocument) -> Result<Music, String> {
-    let ppqn = doc
-        .division()
-        .musical_ppqn()
-        .ok_or("SMPTE timing: no musical comparison")?;
+    let ppqn = doc.division().musical_ppqn().ok_or("SMPTE timing: no musical comparison")?;
     let mut tempos = Vec::new();
     let mut tracks = Vec::new();
     let mut seconds: Vec<Vec<f64>> = Vec::new();
@@ -154,11 +148,7 @@ fn music(doc: &PlumDocument) -> Result<Music, String> {
     for (i, t) in doc.tracks().iter().enumerate() {
         structure.push((
             rows[i].0,
-            t.subchannels()
-                .entries()
-                .iter()
-                .map(|e| (e.id.0, e.midi_channel, e.name.clone()))
-                .collect(),
+            t.subchannels().entries().iter().map(|e| (e.id.0, e.midi_channel, e.name.clone())).collect(),
         ));
         for (tick, us) in t.events.tempos() {
             tempos.push((beats(tick, ppqn), us));
@@ -171,20 +161,11 @@ fn music(doc: &PlumDocument) -> Result<Music, String> {
                 .map(|e| {
                     let mut bytes = Vec::new();
                     t.events.encode_event(&e.kind, &mut bytes);
-                    ChannelEvent {
-                        at: beats(e.tick, ppqn),
-                        tick: e.tick,
-                        bytes,
-                    }
+                    ChannelEvent { at: beats(e.tick, ppqn), tick: e.tick, bytes }
                 })
                 .collect(),
         );
-        seconds.push(
-            t.notes
-                .iter()
-                .map(|n| map.seconds_at_tick(n.start_tick))
-                .collect(),
-        );
+        seconds.push(t.notes.iter().map(|n| map.seconds_at_tick(n.start_tick)).collect());
         if let Some(v) = seconds.last_mut() {
             v.sort_by(f64::total_cmp);
         }
@@ -205,15 +186,7 @@ fn music(doc: &PlumDocument) -> Result<Music, String> {
         tracks.push(notes);
     }
     tempos.sort();
-    Ok(Music {
-        ppqn,
-        tempos,
-        ramps,
-        seconds,
-        tracks,
-        channel_events,
-        structure,
-    })
+    Ok(Music { ppqn, tempos, ramps, seconds, tracks, channel_events, structure })
 }
 
 fn describe(path: &Path, doc: &PlumDocument, m: &Music) {
@@ -232,21 +205,12 @@ fn describe(path: &Path, doc: &PlumDocument, m: &Music) {
             "  tempo       tick {:>12}  {}{us}{}{}",
             t.tick,
             format_tempo(t.value),
-            if t.interp == Interp::Linear {
-                "  (linear ramp to the next point)"
-            } else {
-                ""
-            },
+            if t.interp == Interp::Linear { "  (linear ramp to the next point)" } else { "" },
             if t.implicit { "  (default)" } else { "" }
         );
     }
     for s in c.time_signatures() {
-        println!(
-            "  signature   tick {:>12}  {}{}",
-            s.tick,
-            s.label(),
-            if s.implicit { "  (default)" } else { "" }
-        );
+        println!("  signature   tick {:>12}  {}{}", s.tick, s.label(), if s.implicit { "  (default)" } else { "" });
     }
     for mk in c.markers() {
         match mk.end {
@@ -260,18 +224,9 @@ fn describe(path: &Path, doc: &PlumDocument, m: &Music) {
         p.onion.opacity,
         p.onion.specific.iter().map(|t| t.0).collect::<Vec<_>>()
     );
-    println!(
-        "  soundfont   {}",
-        p.soundfont.as_ref().map_or("(none)", |s| s.path.as_str())
-    );
+    println!("  soundfont   {}", p.soundfont.as_ref().map_or("(none)", |s| s.path.as_str()));
     let mut duplicates = 0;
-    for (i, ((t, notes), events)) in doc
-        .tracks()
-        .iter()
-        .zip(&m.tracks)
-        .zip(&m.channel_events)
-        .enumerate()
-    {
+    for (i, ((t, notes), events)) in doc.tracks().iter().zip(&m.tracks).zip(&m.channel_events).enumerate() {
         println!(
             "  track {} (id {}) {:?}: {} notes, {} other events ({} channel events)",
             i + 1,
@@ -282,11 +237,7 @@ fn describe(path: &Path, doc: &PlumDocument, m: &Music) {
             events.len()
         );
         for (k, e) in events.iter().enumerate() {
-            let dup = events[..k]
-                .iter()
-                .rev()
-                .take_while(|p| p.tick == e.tick)
-                .any(|p| p.slot() == e.slot());
+            let dup = events[..k].iter().rev().take_while(|p| p.tick == e.tick).any(|p| p.slot() == e.slot());
             if dup {
                 duplicates += 1;
             }
@@ -363,53 +314,29 @@ fn main() -> ExitCode {
                 .zip(b.seconds.iter().flatten())
                 .map(|(x, y)| (x - y).abs())
                 .fold(0.0f64, f64::max);
-            println!(
-                "tempo ramps: note starts differ by at most {:.3} ms",
-                worst * 1000.0
-            );
+            println!("tempo ramps: note starts differ by at most {:.3} ms", worst * 1000.0);
             if worst > 0.001 {
                 println!("DIFFERENT timing (more than 1 ms)");
                 same = false;
             }
         }
         if a.tracks.len() != b.tracks.len() {
-            println!(
-                "DIFFERENT track count: {} vs {}",
-                a.tracks.len(),
-                b.tracks.len()
-            );
+            println!("DIFFERENT track count: {} vs {}", a.tracks.len(), b.tracks.len());
             same = false;
         }
         let mut reordered = 0usize;
         let mut subs_differ = Vec::new();
         let music_key = |v: &[Note]| {
-            let mut k: Vec<Note> = v
-                .iter()
-                .map(|n| Note {
-                    sub: 0,
-                    ..n.clone()
-                })
-                .collect();
+            let mut k: Vec<Note> = v.iter().map(|n| Note { sub: 0, ..n.clone() }).collect();
             k.sort();
             k
         };
         for (i, (x, y)) in a.tracks.iter().zip(&b.tracks).enumerate() {
-            let strip = |v: &[Note]| {
-                v.iter()
-                    .map(|n| Note {
-                        sub: 0,
-                        ..n.clone()
-                    })
-                    .collect::<Vec<_>>()
-            };
+            let strip = |v: &[Note]| v.iter().map(|n| Note { sub: 0, ..n.clone() }).collect::<Vec<_>>();
             if strip(x) != strip(y) {
                 if music_key(x) == music_key(y) {
                     // Same notes; only notes starting together changed places.
-                    reordered += strip(x)
-                        .iter()
-                        .zip(strip(y))
-                        .filter(|(p, q)| *p != q)
-                        .count();
+                    reordered += strip(x).iter().zip(strip(y)).filter(|(p, q)| *p != q).count();
                 } else {
                     same = false;
                     let at = x.iter().zip(y).position(|(p, q)| p != q);
@@ -436,19 +363,10 @@ fn main() -> ExitCode {
             );
         }
         for (i, (x, y)) in a.channel_events.iter().zip(&b.channel_events).enumerate() {
-            let strip = |v: &[ChannelEvent]| {
-                v.iter()
-                    .map(|e| (e.at, e.bytes.clone()))
-                    .collect::<Vec<_>>()
-            };
+            let strip = |v: &[ChannelEvent]| v.iter().map(|e| (e.at, e.bytes.clone())).collect::<Vec<_>>();
             if strip(x) != strip(y) {
                 same = false;
-                println!(
-                    "DIFFERENT track {} channel events: {} vs {}",
-                    i + 1,
-                    x.len(),
-                    y.len()
-                );
+                println!("DIFFERENT track {} channel events: {} vs {}", i + 1, x.len(), y.len());
             }
         }
         let n: usize = a.tracks.iter().map(Vec::len).sum();
@@ -461,21 +379,12 @@ fn main() -> ExitCode {
                 "SAME STRUCTURE: {nested} subtrack(s), {subs} subchannel(s) (ids, MIDI channels, names), every note in the same subchannel"
             );
         } else {
-            if a.structure
-                .iter()
-                .map(|s| s.0)
-                .ne(b.structure.iter().map(|s| s.0))
-            {
+            if a.structure.iter().map(|s| s.0).ne(b.structure.iter().map(|s| s.0)) {
                 println!("STRUCTURE: the track trees differ");
             }
             for (i, (x, y)) in a.structure.iter().zip(&b.structure).enumerate() {
                 if x.1 != y.1 {
-                    println!(
-                        "STRUCTURE: track {} subchannels differ: {} vs {}",
-                        i + 1,
-                        x.1.len(),
-                        y.1.len()
-                    );
+                    println!("STRUCTURE: track {} subchannels differ: {} vs {}", i + 1, x.1.len(), y.1.len());
                 }
             }
             if !subs_differ.is_empty() {

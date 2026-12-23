@@ -1,39 +1,29 @@
-//! Clip merge (v0.9 V09-S12, contract §047 – §049, §218; design
-//! `docs/CLIP_MERGE.md`).
+//! Clip merge (v0.9 V09-S12, contract §047 – §049, §218; design `docs/CLIP_MERGE.md`).
 //!
-//! Two commands, never one ambiguous "Merge": [`MergeKind::Sequence`]
-//! (horizontal: clips on one row) and [`MergeKind::Stack`] (vertical: clips
-//! on several rows overlapping in time). [`plan_merge`] answers everything the
-//! Preview shows — order, destination, span, counts, the subchannel mapping,
-//! dropped duplicate events, the memory estimate — from counts and one pass
-//! over the subchannel columns, without building anything. [`merge_clips`]
-//! builds the merged content (in blocks of song time, so the temporary memory
-//! is one block) and returns one undoable operation: the source placements
-//! go (owned contents left without a placement into the history's stash, a
-//! track's primary becomes a removed primary), one new owned content and its
-//! placement come, and the destination gets the subchannels the mapping adds
-//! — all in one step that Undo reverses exactly.
+//! Two commands, never one ambiguous "Merge": [`MergeKind::Sequence`] (horizontal: clips on one row) and
+//! [`MergeKind::Stack`] (vertical: clips on several rows overlapping in time). [`plan_merge`] answers everything the
+//! Preview shows — order, destination, span, counts, the subchannel mapping, dropped duplicate events, the memory
+//! estimate — from counts and one pass over the subchannel columns, without building anything. [`merge_clips`] builds
+//! the merged content (in blocks of song time, so the temporary memory is one block) and returns one undoable
+//! operation: the source placements go (owned contents left without a placement into the history's stash, a track's
+//! primary becomes a removed primary), one new owned content and its placement come, and the destination gets the
+//! subchannels the mapping adds — all in one step that Undo reverses exactly.
 
-use super::clips::{
-    ClipEditError, clip_span, new_clip_id, new_content_id, placement, put, take, track_id,
-};
+use super::clips::{ClipEditError, clip_span, new_clip_id, new_content_id, placement, put, take, track_id};
 use crate::history::Operation;
 use crate::model::events::{EventStore, RawEvent, RawKind};
 use crate::model::track::{MAX_SUBCHANNEL_NAME_CHARS, Subchannel};
 use crate::model::{
-    ClipId, ClipPlacement, ContentRef, NoteRecord, NoteStore, OwnedContent, PlumDocument,
-    SubchannelId,
+    ClipId, ClipPlacement, ContentRef, NoteRecord, NoteStore, OwnedContent, PlumDocument, SubchannelId,
 };
 use std::collections::{BTreeSet, HashMap};
 
 /// Which merge (§047): two distinct commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MergeKind {
-    /// Horizontal: clips on one row become one clip, timing kept relative to
-    /// the earliest.
+    /// Horizontal: clips on one row become one clip, timing kept relative to the earliest.
     Sequence,
-    /// Vertical: clips on several rows that overlap in time become one clip on
-    /// a destination row.
+    /// Vertical: clips on several rows that overlap in time become one clip on a destination row.
     Stack,
 }
 
@@ -85,13 +75,11 @@ pub struct SubMap {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergePlan {
     pub kind: MergeKind,
-    /// Sources in merge order (later wins duplicate events; equal ticks keep
-    /// this order).
+    /// Sources in merge order (later wins duplicate events; equal ticks keep this order).
     pub sources: Vec<MergeSource>,
     /// Destination row (track index).
     pub dest: usize,
-    /// Rows the destination may be (Stack: every source row, in track order;
-    /// Sequence: the one row).
+    /// Rows the destination may be (Stack: every source row, in track order; Sequence: the one row).
     pub rows: Vec<usize>,
     /// Song ticks `[start, end)` of the merged clip.
     pub start: u64,
@@ -110,14 +98,12 @@ pub struct MergePlan {
     /// Estimated memory of the merged clip (its notes and events), bytes; it
     /// is also what the undo history keeps while the step is in it.
     pub bytes: u64,
-    /// The document state the plan was made for ([`merge_clips`] refuses a
-    /// stale plan).
+    /// The document state the plan was made for ([`merge_clips`] refuses a stale plan).
     key: u64,
 }
 
-/// Measured bytes per stored note of a merged content (start, duration,
-/// attributes, subchannel and group columns, chunk overhead): ~22 B in the
-/// 1M-note test, rounded up.
+/// Measured bytes per stored note of a merged content (start, duration, attributes, subchannel and group columns, chunk
+/// overhead): ~22 B in the 1M-note test, rounded up.
 pub const STORED_BYTES_PER_NOTE: u64 = 24;
 /// Bytes per stored channel event.
 pub const BYTES_PER_EVENT: u64 = 16;
@@ -137,8 +123,7 @@ fn stores(doc: &PlumDocument, c: ContentRef) -> Option<(&NoteStore, &EventStore)
 }
 
 impl MergeSource {
-    /// Content ticks `[a, b)` of song ticks `[s0, s1)` inside the window
-    /// (`None`: empty).
+    /// Content ticks `[a, b)` of song ticks `[s0, s1)` inside the window (`None`: empty).
     fn content_range(&self, s0: u64, s1: u64) -> Option<(u64, u64)> {
         let a = (i128::from(s0) - self.shift).max(i128::from(self.window.0));
         let b = (i128::from(s1) - self.shift).min(i128::from(self.window.1));
@@ -147,8 +132,7 @@ impl MergeSource {
 
     /// Notes starting in song ticks `[s0, s1)` (no note visited).
     fn count_in(&self, notes: &NoteStore, s0: u64, s1: u64) -> usize {
-        self.content_range(s0, s1)
-            .map_or(0, |(a, b)| notes.count_starting_in(a, b - 1))
+        self.content_range(s0, s1).map_or(0, |(a, b)| notes.count_starting_in(a, b - 1))
     }
 
     /// Song tick of content tick `c`.
@@ -157,10 +141,9 @@ impl MergeSource {
     }
 }
 
-/// The identity of a channel event's slot for duplicate removal: two events
-/// of one kind on one channel at one tick (Control Change and Poly Pressure
-/// per controller / key; Program, Channel Pressure and Pitch Bend per
-/// channel). Other events are never treated as duplicates.
+/// The identity of a channel event's slot for duplicate removal: two events of one kind on one channel at one tick
+/// (Control Change and Poly Pressure per controller / key; Program, Channel Pressure and Pitch Bend per channel). Other
+/// events are never treated as duplicates.
 fn slot(kind: &RawKind) -> Option<(u8, u8)> {
     match kind {
         RawKind::Channel { status, data } => match status & 0xF0 {
@@ -172,24 +155,17 @@ fn slot(kind: &RawKind) -> Option<(u8, u8)> {
     }
 }
 
-/// The merged channel events: each source's events in its window, moved to
-/// ticks relative to `start`, in (tick, merge order, stored order); at one
-/// tick a slot used by a later source drops the earlier sources' events of
-/// that slot. Returns the events and the number dropped.
+/// The merged channel events: each source's events in its window, moved to ticks relative to `start`, in (tick, merge
+/// order, stored order); at one tick a slot used by a later source drops the earlier sources' events of that slot.
+/// Returns the events and the number dropped.
 fn merged_events(
-    doc: &PlumDocument,
-    sources: &[MergeSource],
-    start: u64,
+    doc: &PlumDocument, sources: &[MergeSource], start: u64,
 ) -> Result<(Vec<RawEvent>, usize), ClipEditError> {
     let mut all: Vec<(u64, usize, usize, RawEvent)> = Vec::new();
     for (si, s) in sources.iter().enumerate() {
-        let (_, events) = stores(doc, s.content)
-            .ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
+        let (_, events) = stores(doc, s.content).ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
         for (k, e) in events.events().iter().enumerate() {
-            if !matches!(e.kind, RawKind::Channel { .. })
-                || e.tick < s.window.0
-                || e.tick >= s.window.1
-            {
+            if !matches!(e.kind, RawKind::Channel { .. }) || e.tick < s.window.0 || e.tick >= s.window.1 {
                 continue;
             }
             let t = s.song(e.tick).saturating_sub(start);
@@ -232,11 +208,7 @@ fn lookup(doc: &PlumDocument, ids: &[ClipId]) -> Result<Vec<ClipPlacement>, Clip
         return ids.iter().map(|&id| placement(doc, id)).collect();
     }
     let clips = doc.clips();
-    let mut map: HashMap<ClipId, &ClipPlacement> = clips
-        .explicit_placements()
-        .iter()
-        .map(|p| (p.id, p))
-        .collect();
+    let mut map: HashMap<ClipId, &ClipPlacement> = clips.explicit_placements().iter().map(|p| (p.id, p)).collect();
     let removed: BTreeSet<_> = clips.removed_primaries().iter().copied().collect();
     ids.iter()
         .map(|&id| match (map.remove(&id), id) {
@@ -251,38 +223,45 @@ fn lookup(doc: &PlumDocument, ids: &[ClipId]) -> Result<Vec<ClipPlacement>, Clip
 
 /// Whether clips `ids` can be merged this way (§047): `Err` holds the
 /// sentence saying why not. Cheap — no note is visited (menus ask it).
-pub fn check_merge(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    kind: MergeKind,
-) -> Result<(), ClipEditError> {
+pub fn check_merge(doc: &PlumDocument, ids: &[ClipId], kind: MergeKind) -> Result<(), ClipEditError> {
     eligible(doc, ids, kind).map(|_| ())
 }
 
 /// The eligible sources in merge order, their counts not yet filled.
-fn eligible(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    kind: MergeKind,
-) -> Result<Vec<MergeSource>, ClipEditError> {
+fn eligible(doc: &PlumDocument, ids: &[ClipId], kind: MergeKind) -> Result<Vec<MergeSource>, ClipEditError> {
     let mut sources: Vec<MergeSource> = Vec::new();
     for p in lookup(doc, ids)? {
         if p.muted {
-            return err(
-                "Muted clips are not merged: unmute them or leave them out of the selection.",
-            );
+            return err("Muted clips are not merged: unmute them or leave them out of the selection.");
         }
-        let row = doc
-            .index_of(p.track)
-            .ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
+        let row = doc.index_of(p.track).ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
         let table = match p.content {
-            ContentRef::Track(t) => doc
-                .index_of(t)
-                .ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?,
+            ContentRef::Track(t) => {
+                doc.index_of(t).ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?
+            }
             ContentRef::Owned(_) => row,
         };
-        stores(doc, p.content)
-            .ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
+        stores(doc, p.content).ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
+        if p.loops() {
+            // V11-CLIP-02: every repeat of a looping clip is merged (as a
+            // plain clip each), so the result plays exactly what it did.
+            for r in p.iterations() {
+                let (start, end) = (r.start, r.start.saturating_add(r.length.unwrap_or(1)));
+                sources.push(MergeSource {
+                    id: p.id,
+                    row,
+                    table,
+                    content: p.content,
+                    start,
+                    end,
+                    window: r.content_window(),
+                    shift: i128::from(r.start) - i128::from(r.offset),
+                    notes: 0,
+                    events: 0,
+                });
+            }
+            continue;
+        }
         let (start, end) = clip_span(doc, &p);
         sources.push(MergeSource {
             id: p.id,
@@ -318,13 +297,10 @@ fn eligible(
                     "Merge Clips Stacked joins clips on several tracks that play at the same time: select clips on two or more rows (clips on one row: Merge Clips in Sequence).",
                 );
             }
-            // Every clip overlaps a clip of another row: sweep the clips by
-            // start, keeping the latest end of each row seen so far (no
-            // quadratic scan for box selections).
+            // Every clip overlaps a clip of another row: sweep the clips by start, keeping the latest end of each row
+            // seen so far (no quadratic scan for box selections).
             if !every_overlaps_another_row(&sources) {
-                return err(
-                    "Merge Clips Stacked needs every clip to overlap in time with a clip on another row.",
-                );
+                return err("Merge Clips Stacked needs every clip to overlap in time with a clip on another row.");
             }
             sources.sort_by_key(|s| (s.row, s.start, !matches!(s.id, ClipId::Primary(_)), s.id));
         }
@@ -339,11 +315,10 @@ fn rows_of(sources: &[MergeSource]) -> Vec<usize> {
     rows
 }
 
-/// Whether each clip overlaps (in song time) a clip on another row: two
-/// sweeps (O(n log n) for box selections). Forward by start: the clips
-/// started no later that end after my start — the latest-ending one of
-/// another row is enough. Backward: the clips starting no earlier that start
-/// before my end — the earliest-starting one of another row is enough.
+/// Whether each clip overlaps (in song time) a clip on another row: two sweeps (O(n log n) for box selections). Forward
+/// by start: the clips started no later that end after my start — the latest-ending one of another row is enough.
+/// Backward: the clips starting no earlier that start before my end — the earliest-starting one of another row is
+/// enough.
 fn every_overlaps_another_row(sources: &[MergeSource]) -> bool {
     let n = sources.len();
     let mut ok = vec![false; n];
@@ -369,11 +344,7 @@ fn every_overlaps_another_row(sources: &[MergeSource]) -> bool {
         }
     };
     let other = |best: Option<usize>, second: Option<usize>, i: usize| {
-        if best.is_some_and(|b| row(b) != row(i)) {
-            best
-        } else {
-            second
-        }
+        if best.is_some_and(|b| row(b) != row(i)) { best } else { second }
     };
     idx.sort_by_key(|&i| (sources[i].start, sources[i].end));
     let (mut best, mut second) = (None, None);
@@ -395,26 +366,18 @@ fn every_overlaps_another_row(sources: &[MergeSource]) -> bool {
     ok.into_iter().all(|v| v)
 }
 
-/// Plans a merge of clips `ids` (§047 – §049): eligibility (an error
-/// sentence when the command cannot run), merge order, destination (`dest`:
-/// a row index, else the first eligible), span, counts and the subchannel
-/// mapping. Builds nothing.
+/// Plans a merge of clips `ids` (§047 – §049): eligibility (an error sentence when the command cannot run), merge
+/// order, destination (`dest`: a row index, else the first eligible), span, counts and the subchannel mapping. Builds
+/// nothing.
 pub fn plan_merge(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    kind: MergeKind,
-    dest: Option<usize>,
+    doc: &PlumDocument, ids: &[ClipId], kind: MergeKind, dest: Option<usize>,
 ) -> Result<MergePlan, ClipEditError> {
     let mut sources = eligible(doc, ids, kind)?;
     for s in &mut sources {
-        let (notes, events) = stores(doc, s.content)
-            .ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
+        let (notes, events) =
+            stores(doc, s.content).ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
         let w = s.window;
-        s.notes = if w.1 > w.0 {
-            notes.count_starting_in(w.0, w.1 - 1)
-        } else {
-            0
-        };
+        s.notes = if w.1 > w.0 { notes.count_starting_in(w.0, w.1 - 1) } else { 0 };
         s.events = events
             .events()
             .iter()
@@ -429,24 +392,14 @@ pub fn plan_merge(
     };
     track_id(doc, dest)?;
     let start = sources.iter().map(|s| s.start).min().unwrap_or(0);
-    let end = sources
-        .iter()
-        .map(|s| s.end)
-        .max()
-        .unwrap_or(start)
-        .max(start + 1);
-    // The subchannel mapping (§049): the destination's own table maps to
-    // itself; every other (table, subchannel) used keeps its id when the
-    // destination neither has nor received it, else takes the next id above
-    // all of them, in (track, id) order.
-    let dest_table = doc
-        .track(dest)
-        .ok_or_else(|| ClipEditError("That track does not exist.".into()))?
-        .subchannels();
+    let end = sources.iter().map(|s| s.end).max().unwrap_or(start).max(start + 1);
+    // The subchannel mapping (§049): the destination's own table maps to itself; every other (table, subchannel) used
+    // keeps its id when the destination neither has nor received it, else takes the next id above all of them, in
+    // (track, id) order.
+    let dest_table = doc.track(dest).ok_or_else(|| ClipEditError("That track does not exist.".into()))?.subchannels();
     let mut used: BTreeSet<(usize, SubchannelId)> = BTreeSet::new();
     for s in &sources {
-        let (notes, _) = stores(doc, s.content)
-            .ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
+        let (notes, _) = stores(doc, s.content).ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
         if s.window.1 <= s.window.0 || s.notes == 0 {
             continue;
         }
@@ -458,59 +411,35 @@ pub fn plan_merge(
         });
     }
     let mut taken: BTreeSet<SubchannelId> = dest_table.entries().iter().map(|e| e.id).collect();
-    let mut next = taken
-        .iter()
-        .next_back()
-        .map_or(0, |id| id.0.saturating_add(1));
+    let mut next = taken.iter().next_back().map_or(0, |id| id.0.saturating_add(1));
     let mut mapping = Vec::with_capacity(used.len());
     let mut new_subs = Vec::new();
     for &(table, sub) in &used {
         if table == dest {
-            mapping.push(SubMap {
-                table,
-                from: sub,
-                to: sub,
-                added: false,
-            });
+            mapping.push(SubMap { table, from: sub, to: sub, added: false });
             continue;
         }
         let to = if taken.contains(&sub) {
             let id = SubchannelId(next);
-            next = next
-                .checked_add(1)
-                .ok_or_else(|| ClipEditError("No more subchannels can be added.".into()))?;
+            next = next.checked_add(1).ok_or_else(|| ClipEditError("No more subchannels can be added.".into()))?;
             id
         } else {
             sub
         };
         taken.insert(to);
         next = next.max(to.0.saturating_add(1));
-        let t = doc
-            .track(table)
-            .ok_or_else(|| ClipEditError("That track does not exist.".into()))?;
+        let t = doc.track(table).ok_or_else(|| ClipEditError("That track does not exist.".into()))?;
         let src = t.subchannels().get(sub);
         let name = format!(
             "{} · {}",
             t.display_name(table),
-            src.map_or_else(
-                || format!("Subchannel {}", sub.number()),
-                |s| s.display_name()
-            )
+            src.map_or_else(|| format!("Subchannel {}", sub.number()), |s| s.display_name())
         )
         .chars()
         .take(MAX_SUBCHANNEL_NAME_CHARS)
         .collect::<String>();
-        new_subs.push(Subchannel {
-            id: to,
-            midi_channel: src.map_or(0, |s| s.midi_channel),
-            name: Some(name),
-        });
-        mapping.push(SubMap {
-            table,
-            from: sub,
-            to,
-            added: true,
-        });
+        new_subs.push(Subchannel { id: to, midi_channel: src.map_or(0, |s| s.midi_channel), name: Some(name) });
+        mapping.push(SubMap { table, from: sub, to, added: true });
     }
     new_subs.sort_by_key(|s| s.id);
     let (events, dropped) = merged_events(doc, &sources, start)?;
@@ -536,8 +465,7 @@ pub fn plan_merge(
     })
 }
 
-/// What a plan depends on: the clip layout, the track list, the sources'
-/// contents and the subchannel tables involved.
+/// What a plan depends on: the clip layout, the track list, the sources' contents and the subchannel tables involved.
 fn state_key(doc: &PlumDocument, sources: &[MergeSource], dest: usize) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |v: u64| {
@@ -548,24 +476,17 @@ fn state_key(doc: &PlumDocument, sources: &[MergeSource], dest: usize) -> u64 {
     mix(doc.structure_revision());
     mix(dest as u64);
     for s in sources {
-        let (n, e) = doc
-            .content_revision(s.content)
-            .unwrap_or((u64::MAX, u64::MAX));
+        let (n, e) = doc.content_revision(s.content).unwrap_or((u64::MAX, u64::MAX));
         mix(n);
         mix(e);
-        mix(doc
-            .track(s.table)
-            .map_or(u64::MAX, |t| t.subchannels_revision()));
+        mix(doc.track(s.table).map_or(u64::MAX, |t| t.subchannels_revision()));
     }
-    mix(doc
-        .track(dest)
-        .map_or(u64::MAX, |t| t.subchannels_revision()));
+    mix(doc.track(dest).map_or(u64::MAX, |t| t.subchannels_revision()));
     h
 }
 
-/// Builds the merge `plan` describes (its notes, events and subchannels) as
-/// one undoable operation — the plan must be current (`plan_merge` on this
-/// document state; a stale one is refused with a sentence).
+/// Builds the merge `plan` describes (its notes, events and subchannels) as one undoable operation — the plan must be
+/// current (`plan_merge` on this document state; a stale one is refused with a sentence).
 pub fn merge_clips(doc: &PlumDocument, plan: &MergePlan) -> Result<Operation, ClipEditError> {
     let ids: Vec<ClipId> = plan.sources.iter().map(|s| s.id).collect();
     let fresh = plan_merge(doc, &ids, plan.kind, Some(plan.dest))?;
@@ -576,21 +497,15 @@ pub fn merge_clips(doc: &PlumDocument, plan: &MergePlan) -> Result<Operation, Cl
         .sources
         .iter()
         .map(|s| {
-            (s.table != plan.dest).then(|| {
-                plan.mapping
-                    .iter()
-                    .filter(|m| m.table == s.table)
-                    .map(|m| (m.from, m.to))
-                    .collect()
-            })
+            (s.table != plan.dest)
+                .then(|| plan.mapping.iter().filter(|m| m.table == s.table).map(|m| (m.from, m.to)).collect())
         })
         .collect();
     let notes = merged_notes(doc, plan, &maps)?;
     let (events, _) = merged_events(doc, &plan.sources, plan.start)?;
     let mut ev = EventStore::new();
     for e in events {
-        ev.push(e)
-            .map_err(|_| ClipEditError("The clips' events could not be merged.".into()))?;
+        ev.push(e).map_err(|_| ClipEditError("The clips' events could not be merged.".into()))?;
     }
     ev.shrink_to_fit();
     let mut layout = doc.clips().layout();
@@ -602,6 +517,7 @@ pub fn merge_clips(doc: &PlumDocument, plan: &MergePlan) -> Result<Operation, Cl
     put(
         &mut layout,
         ClipPlacement {
+            layer: None,
             id,
             track: track_id(doc, plan.dest)?,
             content: ContentRef::Owned(cid),
@@ -611,6 +527,7 @@ pub fn merge_clips(doc: &PlumDocument, plan: &MergePlan) -> Result<Operation, Cl
             muted: false,
             name: None,
             color: None,
+            looping: None,
             revision: 0,
         },
     );
@@ -618,35 +535,22 @@ pub fn merge_clips(doc: &PlumDocument, plan: &MergePlan) -> Result<Operation, Cl
     content.notes = notes;
     content.events = ev;
     let label = plan.kind.label();
-    let set = Operation::SetClips {
-        layout: Box::new(layout),
-        contents: vec![content],
-        label,
-    };
+    let set = Operation::SetClips { layout: Box::new(layout), contents: vec![content], label };
     Ok(if plan.new_subs.is_empty() {
         set
     } else {
         Operation::Group {
-            ops: vec![
-                Operation::AddSubchannels {
-                    track: plan.dest,
-                    subs: plan.new_subs.clone(),
-                },
-                set,
-            ],
+            ops: vec![Operation::AddSubchannels { track: plan.dest, subs: plan.new_subs.clone() }, set],
             label,
         }
     })
 }
 
-/// The merged notes: song time cut into blocks of at most ~`BLOCK_NOTES`
-/// starts (split by counting, no note visited); each block's notes gathered
-/// in merge order, stably sorted by start and appended — the result store is
-/// the only full copy.
+/// The merged notes: song time cut into blocks of at most ~`BLOCK_NOTES` starts (split by counting, no note visited);
+/// each block's notes gathered in merge order, stably sorted by start and appended — the result store is the only full
+/// copy.
 fn merged_notes(
-    doc: &PlumDocument,
-    plan: &MergePlan,
-    maps: &[Option<HashMap<SubchannelId, SubchannelId>>],
+    doc: &PlumDocument, plan: &MergePlan, maps: &[Option<HashMap<SubchannelId, SubchannelId>>],
 ) -> Result<NoteStore, ClipEditError> {
     let gone = || ClipEditError("That clip no longer exists.".into());
     let srcs: Vec<&NoteStore> = plan
@@ -654,13 +558,7 @@ fn merged_notes(
         .iter()
         .map(|s| stores(doc, s.content).map(|(n, _)| n).ok_or_else(gone))
         .collect::<Result<_, _>>()?;
-    let count = |a: u64, b: u64| -> usize {
-        plan.sources
-            .iter()
-            .zip(&srcs)
-            .map(|(s, n)| s.count_in(n, a, b))
-            .sum()
-    };
+    let count = |a: u64, b: u64| -> usize { plan.sources.iter().zip(&srcs).map(|(s, n)| s.count_in(n, a, b)).sum() };
     let mut out = NoteStore::new();
     let mut remaining = plan.notes;
     let mut buf: Vec<NoteRecord> = Vec::new();
@@ -678,8 +576,7 @@ fn merged_notes(
             continue;
         }
         buf.clear();
-        buf.try_reserve(n)
-            .map_err(|_| ClipEditError("Not enough memory to merge these clips.".into()))?;
+        buf.try_reserve(n).map_err(|_| ClipEditError("Not enough memory to merge these clips.".into()))?;
         for (si, (s, notes)) in plan.sources.iter().zip(&srcs).enumerate() {
             let Some((ca, cb)) = s.content_range(a, b) else {
                 continue;

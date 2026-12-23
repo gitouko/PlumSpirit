@@ -57,16 +57,10 @@ impl Intent {
             && self.0.run_epoch.load(Ordering::Acquire) == self.0.run_version
             && self.0.cancel_epoch.load(Ordering::Acquire) == self.0.version
             && !self.0.lease.cancellation_requested()
-            && std::time::Instant::now() < self.0.lease.deadline()
+            && self.0.lease.deadline().is_none_or(|deadline| std::time::Instant::now() < deadline)
     }
     pub fn take_voice(&self) -> Option<Box<PreparedVoice>> {
-        if !self.valid()
-            || self
-                .0
-                .used
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-        {
+        if !self.valid() || self.0.used.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return None;
         }
         self.0.voice.lock().ok()?.take()
@@ -114,10 +108,7 @@ pub(crate) fn end_run(lua: &Lua, ok: bool) -> Option<Intent> {
     })))
 }
 pub(crate) fn check_transaction(lua: &Lua) -> mlua::Result<()> {
-    if lua
-        .app_data_ref::<Slot>()
-        .is_some_and(|s| s.staged.is_some())
-    {
+    if lua.app_data_ref::<Slot>().is_some_and(|s| s.staged.is_some()) {
         return Err(stop(
             Category::Runtime,
             "A staged MIDI plan requires a standalone command without musical transactions or transport actions.",
@@ -131,37 +122,22 @@ pub(super) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, seconds: f64| {
             crate::lua::reactive::check_read(lua)?;
             notes::check_budget(lua)?;
-            let grants = lua
-                .app_data_ref::<crate::lua::handles::Granted>()
-                .map(|g| Arc::clone(&g.0))
-                .unwrap_or_default();
+            let grants =
+                lua.app_data_ref::<crate::lua::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
             Host::require(&grants, Capability::ReadPlayback)?;
             if !seconds.is_finite() || !(0.0..=60.0).contains(&seconds) {
-                return Err(stop(
-                    Category::Runtime,
-                    "Playback offset must be finite seconds from 0 through 60.",
-                ));
+                return Err(stop(Category::Runtime, "Playback offset must be finite seconds from 0 through 60."));
             }
             let (initial, resources) = lua
                 .app_data_ref::<crate::lua::handles::WorldSlot>()
-                .and_then(|w| {
-                    w.0.as_ref()
-                        .and_then(|w| w.info.playback.zip(w.info.playback_resources.clone()))
+                .and_then(|w| w.0.as_ref().and_then(|w| w.info.playback.zip(w.info.playback_resources.clone())))
+                .ok_or_else(|| stop(Category::Runtime, "No captured running native playback time map is available."))?;
+            let observed = lua.app_data_ref::<crate::lua::reactive::Scope>().and_then(|s| {
+                s.delivery.as_ref().and_then(|d| match &d.event.data {
+                    crate::lua::reactive::Data::Transport(snapshot) => Some(*snapshot),
+                    _ => None,
                 })
-                .ok_or_else(|| {
-                    stop(
-                        Category::Runtime,
-                        "No captured running native playback time map is available.",
-                    )
-                })?;
-            let observed = lua
-                .app_data_ref::<crate::lua::reactive::Scope>()
-                .and_then(|s| {
-                    s.delivery.as_ref().and_then(|d| match &d.event.data {
-                        crate::lua::reactive::Data::Transport(snapshot) => Some(*snapshot),
-                        _ => None,
-                    })
-                });
+            });
             let snapshot = observed.unwrap_or(initial);
             if snapshot.stamp != initial.stamp
                 || snapshot.action_revision != initial.action_revision
@@ -177,25 +153,17 @@ pub(super) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
             }
             let base = resources.tempo.frame_at_tick(snapshot.tick);
             let delta = (seconds * f64::from(resources.sample_rate)).ceil() as u64;
-            let frame = base
-                .checked_add(delta)
-                .ok_or_else(|| stop(Category::Runtime, "Playback time offset overflowed."))?;
-            crate::lua::ticks::to_lua(
-                resources
-                    .tempo
-                    .first_tick_at_or_after_frame(frame)
-                    .max(snapshot.tick),
-            )
+            let frame =
+                base.checked_add(delta).ok_or_else(|| stop(Category::Runtime, "Playback time offset overflowed."))?;
+            crate::lua::ticks::to_lua(resources.tempo.first_tick_at_or_after_frame(frame).max(snapshot.tick))
         })?,
     )?;
     playback.set(
         "cancel_midi",
         lua.create_function(|lua, ()| {
             crate::lua::reactive::check_write(lua)?;
-            let grants = lua
-                .app_data_ref::<crate::lua::handles::Granted>()
-                .map(|g| Arc::clone(&g.0))
-                .unwrap_or_default();
+            let grants =
+                lua.app_data_ref::<crate::lua::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
             Host::require(&grants, Capability::ReadPlayback)?;
             Host::require(&grants, Capability::EmitMidi)?;
             let lease = lua
@@ -213,10 +181,7 @@ pub(super) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
                 .app_data_mut::<control::Slot>()
                 .ok_or_else(|| stop(Category::Runtime, "MIDI controls are unavailable."))?;
             if controls.count >= control::MAX_REQUESTS {
-                return Err(stop(
-                    Category::Budget,
-                    "Too many playback requests in this job.",
-                ));
+                return Err(stop(Category::Budget, "Too many playback requests in this job."));
             }
             controls.count += 1;
             lua.app_data_ref::<Slot>()
@@ -231,10 +196,7 @@ pub(super) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
 }
 pub(super) fn stage(lua: &Lua, events: &[Event], options: Table) -> mlua::Result<Table> {
     crate::lua::reactive::check_write(lua)?;
-    let grants = lua
-        .app_data_ref::<crate::lua::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let grants = lua.app_data_ref::<crate::lua::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&grants, Capability::ReadPlayback)?;
     Host::require(&grants, Capability::EmitMidi)?;
     let lease = lua
@@ -243,58 +205,46 @@ pub(super) fn stage(lua: &Lua, events: &[Event], options: Table) -> mlua::Result
         .ok_or_else(|| stop(Category::Expired, "No MIDI output job is active."))?;
     lease.check().map_err(|e| e.lua())?;
     if !lease.user_invoked() {
-        return Err(stop(
-            Category::Capability,
-            "MIDI output requires an explicitly invoked native plugin command.",
-        ));
+        return Err(stop(Category::Capability, "MIDI output requires an explicitly invoked native plugin command."));
     }
     check_transaction(lua)?;
     super::loop_intent::check_transaction(lua)?;
     if crate::lua::tx::has_pending_work(lua) {
-        return Err(stop(
-            Category::Runtime,
-            "Stage MIDI in a standalone command without musical transactions.",
-        ));
+        return Err(stop(Category::Runtime, "Stage MIDI in a standalone command without musical transactions."));
     }
     if options.metatable().is_some() {
-        return Err(stop(
-            Category::Runtime,
-            "MIDI output options must be plain.",
-        ));
+        return Err(stop(Category::Runtime, "MIDI output options must be plain."));
     }
     for pair in options.pairs::<Value, Value>() {
         let (key, _) = pair?;
         if !matches!(key,Value::String(s) if s.as_bytes().as_ref()==b"output") {
-            return Err(stop(
-                Category::Runtime,
-                "Only output='internal' is supported for MIDI plans.",
-            ));
+            return Err(stop(Category::Runtime, "Only output='internal' is supported for MIDI plans."));
         }
     }
-    if !matches!(options.raw_get::<Value>("output")?,Value::String(s) if s.as_bytes().as_ref()==b"internal")
-    {
+    if !matches!(options.raw_get::<Value>("output")?,Value::String(s) if s.as_bytes().as_ref()==b"internal") {
         return Err(stop(
             Category::Runtime,
             "Choose output='internal' explicitly; shared external routes are unsupported.",
         ));
     }
-    let (initial,resources)=lua.app_data_ref::<crate::lua::handles::WorldSlot>()
-        .and_then(|w|w.0.as_ref().and_then(|w|w.info.playback.zip(w.info.playback_resources.clone())))
-        .ok_or_else(||stop(Category::Runtime,"Start native playback with a loaded SoundFont and without Pre-Render before staging MIDI."))?;
+    let (initial, resources) = lua
+        .app_data_ref::<crate::lua::handles::WorldSlot>()
+        .and_then(|w| w.0.as_ref().and_then(|w| w.info.playback.zip(w.info.playback_resources.clone())))
+        .ok_or_else(|| {
+            stop(
+                Category::Runtime,
+                "Start native playback with a loaded SoundFont and without Pre-Render before staging MIDI.",
+            )
+        })?;
     let guard = {
         let mut control = lua
             .app_data_mut::<control::Slot>()
             .ok_or_else(|| stop(Category::Runtime, "MIDI output is unavailable."))?;
         if control.count >= control::MAX_REQUESTS {
-            return Err(stop(
-                Category::Budget,
-                "Too many playback requests in this job.",
-            ));
+            return Err(stop(Category::Budget, "Too many playback requests in this job."));
         }
         control.count += 1;
-        control
-            .expected
-            .ok_or_else(|| stop(Category::Expired, "No captured playback authority."))?
+        control.expected.ok_or_else(|| stop(Category::Expired, "No captured playback authority."))?
     };
     if guard != initial || !guard.state.is_running() || lease.project != Some(guard.stamp) {
         return Err(stop(
@@ -302,19 +252,13 @@ pub(super) fn stage(lua: &Lua, events: &[Event], options: Table) -> mlua::Result
             "Playback changed during this command; use a new standalone MIDI command.",
         ));
     }
-    let bytes = compiled_bytes(events.len()).ok_or_else(|| {
-        stop(
-            Category::Runtime,
-            "A scheduled plan requires 1 through 262144 events.",
-        )
-    })?;
+    let bytes = compiled_bytes(events.len())
+        .ok_or_else(|| stop(Category::Runtime, "A scheduled plan requires 1 through 262144 events."))?;
     let budget = lua
         .app_data_ref::<NativeBudget>()
         .map(|b| b.clone())
         .ok_or_else(|| stop(Category::Runtime, "Native MIDI accounting is unavailable."))?;
-    let charge = budget
-        .reserve(SYNTH_BYTES + bytes + 4096)
-        .map_err(|e| e.lua())?;
+    let charge = budget.reserve(SYNTH_BYTES + bytes + 4096).map_err(|e| e.lua())?;
     let check = || {
         notes::check_budget(lua)?;
         lease.check().map_err(|e| e.lua())
@@ -324,26 +268,16 @@ pub(super) fn stage(lua: &Lua, events: &[Event], options: Table) -> mlua::Result
         CompileError::Invalid(s) => stop(Category::Runtime, s),
         CompileError::Allocation => stop(Category::Budget, "MIDI plan allocation failed."),
     })?;
-    let voice =
-        PreparedVoice::new(prepared, resources, charge).map_err(|s| stop(Category::Runtime, s))?;
+    let voice = PreparedVoice::new(prepared, resources, charge).map_err(|s| stop(Category::Runtime, s))?;
     check()?;
     let run_epoch = lua
         .app_data_ref::<super::loop_intent::Slot>()
         .map(|s| Arc::clone(&s.epoch))
         .ok_or_else(|| stop(Category::Runtime, "MIDI lifecycle scope is unavailable."))?;
     let run_version = run_epoch.load(Ordering::Acquire);
-    let mut slot = lua
-        .app_data_mut::<Slot>()
-        .ok_or_else(|| stop(Category::Runtime, "MIDI staging is unavailable."))?;
+    let mut slot = lua.app_data_mut::<Slot>().ok_or_else(|| stop(Category::Runtime, "MIDI staging is unavailable."))?;
     let version = slot.cancel_epoch.load(Ordering::Acquire);
-    slot.staged = Some(Staged {
-        voice: Box::new(voice),
-        guard,
-        lease,
-        run_epoch,
-        run_version,
-        version,
-    });
+    slot.staged = Some(Staged { voice: Box::new(voice), guard, lease, run_epoch, run_version, version });
     let out = lua.create_table()?;
     out.set("staged", true)?;
     out.set("output", "internal")?;

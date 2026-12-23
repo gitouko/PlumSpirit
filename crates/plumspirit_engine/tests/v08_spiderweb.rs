@@ -1,19 +1,14 @@
-//! Spiderweb port against the original (T8-E-*): every case of
-//! `fixtures/spiderweb_cases.json` run through the ORIGINAL Python engine
-//! (`tools/dev/spiderweb_oracle/oracle.py`) gives `fixtures/spiderweb_golden.json`;
-//! the Rust port must give exactly the same notes, tracks and render.
+//! Spiderweb port against the original (T8-E-*): every case of `fixtures/spiderweb_cases.json` run through the ORIGINAL
+//! Python engine (`tools/dev/spiderweb_oracle/oracle.py`) gives `fixtures/spiderweb_golden.json`; the Rust port must
+//! give exactly the same notes, tracks and render.
 //!
-//! Oracle platform policy (B2-S27 gate, E0069): the goldens were made by
-//! CPython on Linux x86-64 with glibc, and both CPython and Rust's std hand
-//! `sin`, `cos`, `pow`, `exp`, `log`, `log2`, `atan2`, `acos` and the C
-//! `hypot` to the platform's C math library. On that reference platform the
-//! port must match the goldens bit for bit (the cloud gates run there). On
-//! any other platform the original Python Spiderweb itself does not reproduce
-//! those bits, so only what never reaches the C math library stays exact
-//! there (shape cleaning, which formulas are read or refused, their names,
-//! CPython's own `math.hypot`); differences in the values computed through
-//! it are counted and printed, not failed. Checked with a shim that moves
-//! every such result by one ulp (`docs/BUILTIN_PLUGINS.md`).
+//! Oracle platform policy (B2-S27 gate, E0069): the goldens were made by CPython on Linux x86-64 with glibc, and both
+//! CPython and Rust's std hand `sin`, `cos`, `pow`, `exp`, `log`, `log2`, `atan2`, `acos` and the C `hypot` to the
+//! platform's C math library. On that reference platform the port must match the goldens bit for bit (the cloud gates
+//! run there). On any other platform the original Python Spiderweb itself does not reproduce those bits, so only what
+//! never reaches the C math library stays exact there (shape cleaning, which formulas are read or refused, their names,
+//! CPython's own `math.hypot`); differences in the values computed through it are counted and printed, not failed.
+//! Checked with a shim that moves every such result by one ulp (`docs/BUILTIN_PLUGINS.md`).
 
 use plumspirit_engine::json::{self, Value};
 use plumspirit_engine::spiderweb::{self, engine};
@@ -28,16 +23,18 @@ fn fnv(path: &[[f64; 2]]) -> String {
     format!("{h:016x}")
 }
 
-/// The platform the goldens were made on (see the module comment).
-const REFERENCE_LIBM: bool = cfg!(all(
-    target_os = "linux",
-    target_env = "gnu",
-    target_arch = "x86_64"
-));
+/// v1.4: the cases whose strum pushes notes before tick 0 (see where the notes are compared).
+const V183_STRUM_KEEPS_LENGTH: [&str; 2] = ["rand_after_64", "rand_after_101"];
+/// v1.4 (parity S21): cases whose claw has a period the older engine did not take (3 beats: it fell back to 1);
+/// Spiderweb 1.8.3 takes any period (`clean_period`) and also keeps only the longest of notes stacked on one key and
+/// tick (`unstacked`). No golden for them: their claw is checked in tests/v14_claw_spiderweb.rs.
+const V183_CLAW_TYPED_PERIOD: [&str; 2] = ["rand_after_20", "rand_after_55"];
 
-/// Fails on any `exact` difference everywhere and on any `libm` difference
-/// on the reference platform; elsewhere prints how many values computed
-/// through the platform's C math library differ from the reference.
+/// The platform the goldens were made on (see the module comment).
+const REFERENCE_LIBM: bool = cfg!(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"));
+
+/// Fails on any `exact` difference everywhere and on any `libm` difference on the reference platform; elsewhere prints
+/// how many values computed through the platform's C math library differ from the reference.
 fn settle(what: &str, exact: &[String], libm: &[String]) {
     let show = |v: &[String]| v[..v.len().min(60)].join("\n");
     assert!(
@@ -47,18 +44,11 @@ fn settle(what: &str, exact: &[String], libm: &[String]) {
         show(exact)
     );
     if REFERENCE_LIBM {
-        assert!(
-            libm.is_empty(),
-            "{what}: {} differences:\n{}",
-            libm.len(),
-            show(libm)
-        );
+        assert!(libm.is_empty(), "{what}: {} differences:\n{}", libm.len(), show(libm));
     } else if !libm.is_empty() {
         // The whole list for review (CARGO_TARGET_TMPDIR, one file per test).
-        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "spiderweb_platform_differences_{}.txt",
-            what.replace(' ', "_")
-        ));
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("spiderweb_platform_differences_{}.txt", what.replace(' ', "_")));
         let _ = std::fs::write(&path, libm.join("\n"));
         eprintln!(
             "{what}: {} values computed through this platform's C math library differ from the \
@@ -75,13 +65,7 @@ fn rows(v: &Value) -> Vec<Vec<i64>> {
     v.as_arr()
         .unwrap_or(&[])
         .iter()
-        .map(|r| {
-            r.as_arr()
-                .unwrap()
-                .iter()
-                .map(|x| x.as_f64().unwrap() as i64)
-                .collect()
-        })
+        .map(|r| r.as_arr().unwrap().iter().map(|x| x.as_f64().unwrap() as i64).collect())
         .collect()
 }
 
@@ -99,39 +83,39 @@ fn every_case_equals_the_original_spiderweb() {
         let name = c.get("name").and_then(Value::as_str).unwrap();
         let ppq = c.get("ppq").and_then(Value::as_f64).unwrap_or(960.0) as u32;
         let keys = c.get("keys").and_then(Value::as_f64).unwrap_or(128.0) as i64;
-        let cleaned: Vec<Option<Value>> = c
-            .get("shapes")
-            .unwrap()
-            .as_arr()
-            .unwrap()
-            .iter()
-            .map(spiderweb::clean_shape)
-            .collect();
-        let want_clean: Vec<bool> = g
-            .get("clean")
-            .unwrap()
-            .as_arr()
-            .unwrap()
-            .iter()
-            .map(|b| b.as_bool().unwrap())
-            .collect();
+        let cleaned: Vec<Option<Value>> =
+            c.get("shapes").unwrap().as_arr().unwrap().iter().map(spiderweb::clean_shape).collect();
+        let want_clean: Vec<bool> =
+            g.get("clean").unwrap().as_arr().unwrap().iter().map(|b| b.as_bool().unwrap()).collect();
         let got_clean: Vec<bool> = cleaned.iter().map(Option::is_some).collect();
         if got_clean != want_clean {
             exact.push(format!("{name}: clean {got_clean:?} != {want_clean:?}"));
+            continue;
+        }
+        if V183_CLAW_TYPED_PERIOD.contains(&name) {
             continue;
         }
         let shapes: Vec<Value> = cleaned.into_iter().flatten().collect();
         let mut lists = Vec::new();
         let mut tracks = Vec::new();
         let mut ok = true;
-        for (k, (sh, gs)) in shapes
-            .iter()
-            .zip(g.get("shapes").unwrap().as_arr().unwrap())
-            .enumerate()
-        {
+        for (k, (sh, gs)) in shapes.iter().zip(g.get("shapes").unwrap().as_arr().unwrap()).enumerate() {
             let (n, t) = spiderweb::notes_tracks(sh, ppq, keys);
-            let want = rows(gs.get("notes").unwrap());
+            let mut want = rows(gs.get("notes").unwrap());
             let got: Vec<Vec<i64>> = n.iter().map(|r| r.to_vec()).collect();
+            // v1.4 (parity S19): the port follows Spiderweb 1.8.3's strum,
+            // where a note the strum pushes before tick 0 starts at 0 with
+            // its length kept (`notes/strum.py`); the goldens come from the
+            // older engine, which cut it to one tick there. Only that may
+            // differ: a golden note at 0 one tick long against the same
+            // note at 0, longer.
+            if V183_STRUM_KEEPS_LENGTH.contains(&name) && got.len() == want.len() {
+                for (w, g) in want.iter_mut().zip(&got) {
+                    if w[0] == 0 && w[1] == 1 && g[0] == 0 && g[1] > 1 && w[2..] == g[2..] {
+                        w[1] = g[1];
+                    }
+                }
+            }
             if got != want {
                 let i = got.iter().zip(&want).position(|(a, b)| a != b);
                 libm.push(format!(
@@ -144,9 +128,8 @@ fn every_case_equals_the_original_spiderweb() {
                 ok = false;
             }
             let want_t = gs.get("tracks").unwrap();
-            let want_t: Option<Vec<i64>> = want_t
-                .as_arr()
-                .map(|a| a.iter().map(|x| x.as_f64().unwrap() as i64).collect());
+            let want_t: Option<Vec<i64>> =
+                want_t.as_arr().map(|a| a.iter().map(|x| x.as_f64().unwrap() as i64).collect());
             if t != want_t {
                 libm.push(format!("{name} shape {k}: tracks differ"));
                 ok = false;
@@ -163,21 +146,15 @@ fn every_case_equals_the_original_spiderweb() {
                     format!("{}:{}", p[0].as_f64().unwrap(), p[1].as_str().unwrap())
                 })
                 .collect();
-            let got_s: Vec<String> = spiderweb::shape_strokes(sh)
-                .iter()
-                .map(|p| format!("{}:{}", p.len(), fnv(p)))
-                .collect();
+            let got_s: Vec<String> =
+                spiderweb::shape_strokes(sh).iter().map(|p| format!("{}:{}", p.len(), fnv(p))).collect();
             if got_s != want_s {
                 libm.push(format!("{name} shape {k}: strokes {got_s:?} vs {want_s:?}"));
             }
             strokes += got_s.len();
             lists.push(n);
             // (pasted notes keep every track; other shapes keep 15 colours)
-            tracks.push(if sh.has("notes") {
-                t
-            } else {
-                t.map(|t| spiderweb::capped_colours(&t))
-            });
+            tracks.push(if sh.has("notes") { t } else { t.map(|t| spiderweb::capped_colours(&t)) });
         }
         if !ok {
             continue;
@@ -195,12 +172,12 @@ fn every_case_equals_the_original_spiderweb() {
         let (r, count) = engine::render(&lists, mode, split, &tracks, &apart);
         let want = rows(g.get("rendered").unwrap());
         let got: Vec<Vec<i64>> = r.iter().map(|x| x.to_vec()).collect();
+        // (the 1.8.3 strum cases render the longer notes: no golden to match)
+        if V183_STRUM_KEEPS_LENGTH.contains(&name) {
+            continue;
+        }
         if got != want || count != g.get("count").unwrap().as_f64().unwrap() as usize {
-            libm.push(format!(
-                "{name}: render differs ({} vs {} notes)",
-                got.len(),
-                want.len()
-            ));
+            libm.push(format!("{name}: render differs ({} vs {} notes)", got.len(), want.len()));
             continue;
         }
         checked += 1;
@@ -219,11 +196,10 @@ fn same(a: f64, b: f64) -> bool {
     a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
 }
 
-/// The formula language (T8-E-formula): ~2,800 hand-made and seeded random
-/// formulas read and worked out by the ORIGINAL `files/mathexpr.formula`
-/// (`tools/dev/spiderweb_oracle/formula_oracle.py`); the port must accept
-/// exactly the same texts, find the same names and give the same float (or
-/// fail) at every position. Also CPython's `math.hypot` bit for bit.
+/// The formula language (T8-E-formula): ~2,800 hand-made and seeded random formulas read and worked out by the ORIGINAL
+/// `files/mathexpr.formula` (`tools/dev/spiderweb_oracle/formula_oracle.py`); the port must accept exactly the same
+/// texts, find the same names and give the same float (or fail) at every position. Also CPython's `math.hypot` bit for
+/// bit.
 #[test]
 fn every_formula_reads_and_works_out_like_spiderweb() {
     use plumspirit_engine::spiderweb::formula::Formula;
@@ -249,14 +225,7 @@ fn every_formula_reads_and_works_out_like_spiderweb() {
             (Ok(_), false) => {}
         }
         let f = got.unwrap();
-        let names: Vec<&str> = c
-            .get("names")
-            .unwrap()
-            .as_arr()
-            .unwrap()
-            .iter()
-            .map(|n| n.as_str().unwrap())
-            .collect();
+        let names: Vec<&str> = c.get("names").unwrap().as_arr().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
         if f.names != names {
             exact.push(format!("{text:?}: names {:?} vs {names:?}", f.names));
             continue;
@@ -291,11 +260,7 @@ fn every_formula_reads_and_works_out_like_spiderweb() {
     let mut hyp = 0;
     for h in g.get("hypot").unwrap().as_arr().unwrap() {
         let h = h.as_arr().unwrap();
-        let (x, y, want) = (
-            h[0].as_f64().unwrap(),
-            h[1].as_f64().unwrap(),
-            h[2].as_f64().unwrap(),
-        );
+        let (x, y, want) = (h[0].as_f64().unwrap(), h[1].as_f64().unwrap(), h[2].as_f64().unwrap());
         let have = spiderweb::np::hypot(x, y);
         if !same(have, want) {
             exact.push(format!("hypot({x:e}, {y:e}) = {have:e} vs {want:e}"));

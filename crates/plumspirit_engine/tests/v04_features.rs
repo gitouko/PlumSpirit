@@ -1,7 +1,6 @@
-//! v0.4 features at the engine level: controller events (CC / Pitch Bend) and
-//! Master Volume, Track Properties with non-destructive corrections, Mute /
-//! Solo, End of Track, loop and graph settings, persistence, MIDI round trips
-//! and v0.3 migration. Contract parts 2, 5–8, 15, 17.
+//! v0.4 features at the engine level: controller events (CC / Pitch Bend) and Master Volume, Track Properties with
+//! non-destructive corrections, Mute / Solo, End of Track, loop and graph settings, persistence, MIDI round trips and
+//! v0.3 migration. Contract parts 2, 5–8, 15, 17.
 
 mod common;
 
@@ -11,12 +10,9 @@ use plumspirit_engine::editor::controllers::{
 };
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::midi::{
-    ExportOptions, export_to_bytes_with, import_bytes, plan_export, plan_export_with,
-    validate_exported_bytes,
+    ExportOptions, export_to_bytes_with, import_bytes, plan_export, plan_export_with, validate_exported_bytes,
 };
-use plumspirit_engine::model::{
-    Bpm, GatePercent, GraphTarget, OutputRoute, PlumDocument, TrackKind, TrackProps,
-};
+use plumspirit_engine::model::{Bpm, GatePercent, GraphTarget, OutputRoute, PlumDocument, TrackKind, TrackProps};
 use plumspirit_engine::native::{project_from_bytes, project_to_bytes};
 
 fn project(ppqn: u32) -> PlumDocument {
@@ -25,11 +21,7 @@ fn project(ppqn: u32) -> PlumDocument {
 
 fn with_notes(ppqn: u32, recs: &[plumspirit_engine::model::NoteRecord]) -> PlumDocument {
     let mut d = project(ppqn);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(recs, false).unwrap();
     d
 }
 
@@ -44,13 +36,7 @@ fn roundtrip_lup(d: &PlumDocument) -> PlumDocument {
 }
 
 fn export_with(d: &PlumDocument, apply_corrections: bool) -> Result<Vec<u8>, String> {
-    let plan = plan_export_with(
-        d,
-        ExportOptions {
-            apply_corrections,
-            ..ExportOptions::default()
-        },
-    );
+    let plan = plan_export_with(d, ExportOptions { apply_corrections, ..ExportOptions::default() });
     let bytes = export_to_bytes_with(d, &plan).map_err(|e| e.to_string())?;
     validate_exported_bytes(d, &plan, &bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
@@ -100,32 +86,17 @@ fn rich_props() -> TrackProps {
 
 #[test]
 fn track_properties_mute_solo_ends_master_volume_loop_and_graphs_survive_save_and_reopen() {
-    let mut d = with_notes(
-        480,
-        &[rec(0, 480, 60), rec(1920, 480, 64), rec(3840, 240, 67)],
-    );
+    let mut d = with_notes(480, &[rec(0, 480, 60), rec(1920, 480, 64), rec(3840, 240, 67)]);
     d.add_track().unwrap();
     let mut h = History::default();
     let id = d.track(0).unwrap().id();
     apply(
         &mut h,
         &mut d,
-        Operation::TrackProps {
-            track: id,
-            props: rich_props(),
-            end: Some(99_999),
-            label: "Track Properties",
-        },
+        Operation::TrackProps { track: id, props: rich_props(), end: Some(99_999), label: "Track Properties" },
     );
     let edit = controllers::prepare_rename(d.track(0).unwrap(), "Drums — Ω 夜").unwrap();
-    apply(
-        &mut h,
-        &mut d,
-        Operation::Events {
-            edit,
-            label: "Rename",
-        },
-    );
+    apply(&mut h, &mut d, Operation::Events { edit, label: "Rename" });
     let edit = controllers::prepare_points(
         d.track(0).unwrap(),
         ControllerKind::VOLUME,
@@ -135,26 +106,9 @@ fn track_properties_mute_solo_ends_master_volume_loop_and_graphs_survive_save_an
         1000,
     )
     .unwrap();
-    apply(
-        &mut h,
-        &mut d,
-        Operation::Events {
-            edit,
-            label: "Curve",
-        },
-    );
-    let edit = d
-        .conductor()
-        .prepare_master_points(&[(0, 16_383), (1920, 8_192), (3840, 0)], true)
-        .unwrap();
-    apply(
-        &mut h,
-        &mut d,
-        Operation::Conductor {
-            edit,
-            label: "Master Volume",
-        },
-    );
+    apply(&mut h, &mut d, Operation::Events { edit, label: "Curve" });
+    let edit = d.conductor().prepare_master_points(&[(0, 16_383), (1920, 8_192), (3840, 0)], true).unwrap();
+    apply(&mut h, &mut d, Operation::Conductor { edit, label: "Master Volume" });
     d.track_mut(0).unwrap().solo = true;
     d.track_mut(1).unwrap().mute = true;
     {
@@ -174,18 +128,11 @@ fn track_properties_mute_solo_ends_master_volume_loop_and_graphs_survive_save_an
     assert!(t.solo && !t.mute);
     assert!(back.track(1).unwrap().mute);
     assert_eq!(
-        collect_points(&t.events, ControllerKind::VOLUME, 9)
-            .iter()
-            .map(|p| (p.tick, p.value))
-            .collect::<Vec<_>>(),
+        collect_points(&t.events, ControllerKind::VOLUME, 9).iter().map(|p| (p.tick, p.value)).collect::<Vec<_>>(),
         vec![(0, 100), (480, 90), (960, 30)]
     );
     assert_eq!(
-        back.conductor()
-            .master_volume()
-            .iter()
-            .map(|p| (p.tick, p.value))
-            .collect::<Vec<_>>(),
+        back.conductor().master_volume().iter().map(|p| (p.tick, p.value)).collect::<Vec<_>>(),
         vec![(0, 16_383), (1920, 8_192), (3840, 0)]
     );
     assert_eq!(back.project().looping, d.project().looping);
@@ -231,10 +178,7 @@ fn v03_projects_open_with_default_v04_settings_and_resave_as_v04() {
 
 #[test]
 fn corrections_apply_once_on_export_and_the_original_notes_can_be_exported() {
-    let mut d = with_notes(
-        480,
-        &[rec(0, 480, 60), rec(1920, 480, 64), rec(3840, 240, 67)],
-    );
+    let mut d = with_notes(480, &[rec(0, 480, 60), rec(1920, 480, 64), rec(3840, 240, 67)]);
     let id = d.track(0).unwrap().id();
     let props = TrackProps {
         tick_correction: 120,
@@ -243,44 +187,21 @@ fn corrections_apply_once_on_export_and_the_original_notes_can_be_exported() {
         ..TrackProps::default()
     };
     let mut h = History::default();
-    apply(
-        &mut h,
-        &mut d,
-        Operation::TrackProps {
-            track: id,
-            props,
-            end: None,
-            label: "Track Properties",
-        },
-    );
+    apply(&mut h, &mut d, Operation::TrackProps { track: id, props, end: None, label: "Track Properties" });
     // The project keeps the original notes.
     assert_eq!(notes_of(&d, 0)[0], (0, 480, 60, 100, 0));
     // Default export: corrected once.
     let corrected = reimport(&export_with(&d, true).unwrap());
-    let ti = corrected
-        .tracks()
-        .iter()
-        .position(|t| !t.notes.is_empty())
-        .unwrap();
+    let ti = corrected.tracks().iter().position(|t| !t.notes.is_empty()).unwrap();
     assert_eq!(
-        notes_of(&corrected, ti)
-            .iter()
-            .map(|n| (n.0, n.1, n.2))
-            .collect::<Vec<_>>(),
+        notes_of(&corrected, ti).iter().map(|n| (n.0, n.1, n.2)).collect::<Vec<_>>(),
         vec![(120, 240, 72), (2040, 240, 76), (3960, 120, 79)]
     );
     // Original export: unchanged notes.
     let original = reimport(&export_with(&d, false).unwrap());
-    let ti = original
-        .tracks()
-        .iter()
-        .position(|t| !t.notes.is_empty())
-        .unwrap();
+    let ti = original.tracks().iter().position(|t| !t.notes.is_empty()).unwrap();
     assert_eq!(
-        notes_of(&original, ti)
-            .iter()
-            .map(|n| (n.0, n.1, n.2))
-            .collect::<Vec<_>>(),
+        notes_of(&original, ti).iter().map(|n| (n.0, n.1, n.2)).collect::<Vec<_>>(),
         vec![(0, 480, 60), (1920, 480, 64), (3840, 240, 67)]
     );
     // Save / reopen keeps original notes + settings (never applied twice).
@@ -295,10 +216,7 @@ fn a_correction_after_a_measure_uses_the_time_signatures() {
     // 3/4 then 7/8 from measure 3: measure 3 starts at 2 × 1440 = 2880.
     let mut d = with_notes(480, &[rec(0, 10, 60), rec(2879, 10, 60), rec(2880, 10, 60)]);
     let first = d.conductor().time_signatures()[0].id;
-    let edit = d
-        .conductor()
-        .prepare_set_signature(Some(first), 0, 3, 2)
-        .unwrap();
+    let edit = d.conductor().prepare_set_signature(Some(first), 0, 3, 2).unwrap();
     let mut h = History::default();
     apply(&mut h, &mut d, Operation::Conductor { edit, label: "3/4" });
     let id = d.track(0).unwrap().id();
@@ -307,21 +225,13 @@ fn a_correction_after_a_measure_uses_the_time_signatures() {
         &mut d,
         Operation::TrackProps {
             track: id,
-            props: TrackProps {
-                key_correction: 5,
-                correction_from_measure: 3,
-                ..TrackProps::default()
-            },
+            props: TrackProps { key_correction: 5, correction_from_measure: 3, ..TrackProps::default() },
             end: None,
             label: "Track Properties",
         },
     );
     let out = reimport(&export_with(&d, true).unwrap());
-    let ti = out
-        .tracks()
-        .iter()
-        .position(|t| !t.notes.is_empty())
-        .unwrap();
+    let ti = out.tracks().iter().position(|t| !t.notes.is_empty()).unwrap();
     let pitches: Vec<(u64, u8)> = notes_of(&out, ti).iter().map(|n| (n.0, n.2)).collect();
     assert_eq!(pitches, vec![(0, 60), (2879, 60), (2880, 65)]);
 }
@@ -336,10 +246,7 @@ fn key_overflow_blocks_the_corrected_export_but_not_the_original() {
         &mut d,
         Operation::TrackProps {
             track: id,
-            props: TrackProps {
-                key_correction: 12,
-                ..TrackProps::default()
-            },
+            props: TrackProps { key_correction: 12, ..TrackProps::default() },
             end: None,
             label: "Track Properties",
         },
@@ -382,8 +289,7 @@ fn controller_events_survive_midi_lup_midi_without_duplicates() {
     let ti_c = c.tracks().iter().position(|t| !t.notes.is_empty()).unwrap();
     let after = all_controller_events(&c.track(ti_c).unwrap().events);
     let key = |v: &[(usize, ControllerKind, u8, u64, u16)]| {
-        let mut k: Vec<(u64, ControllerKind, u8, u16)> =
-            v.iter().map(|e| (e.3, e.1, e.2, e.4)).collect();
+        let mut k: Vec<(u64, ControllerKind, u8, u16)> = v.iter().map(|e| (e.3, e.1, e.2, e.4)).collect();
         k.sort_by_key(|e| (e.0, format!("{:?}", e.1), e.2, e.3));
         k
     };
@@ -396,25 +302,12 @@ fn a_replacing_curve_touches_only_its_kind_channel_and_range() {
     let mut h = History::default();
     let pts = |v: &[(u64, u16)]| v.to_vec();
     for (kind, ch, p) in [
-        (
-            ControllerKind::VOLUME,
-            0,
-            pts(&[(0, 100), (480, 90), (960, 80), (1440, 70)]),
-        ),
+        (ControllerKind::VOLUME, 0, pts(&[(0, 100), (480, 90), (960, 80), (1440, 70)])),
         (ControllerKind::VOLUME, 1, pts(&[(480, 5)])),
         (ControllerKind::PAN, 0, pts(&[(480, 1)])),
     ] {
-        let edit =
-            controllers::prepare_points(d.track(0).unwrap(), kind, ch, &p, WritePolicy::Merge, 100)
-                .unwrap();
-        apply(
-            &mut h,
-            &mut d,
-            Operation::Events {
-                edit,
-                label: "Seed",
-            },
-        );
+        let edit = controllers::prepare_points(d.track(0).unwrap(), kind, ch, &p, WritePolicy::Merge, 100).unwrap();
+        apply(&mut h, &mut d, Operation::Events { edit, label: "Seed" });
     }
     let fp = d.fingerprint();
     // Replace CC 7 ch 1 over [400, 1000] with three new points.
@@ -427,23 +320,11 @@ fn a_replacing_curve_touches_only_its_kind_channel_and_range() {
         100,
     )
     .unwrap();
-    apply(
-        &mut h,
-        &mut d,
-        Operation::Events {
-            edit,
-            label: "Line Curve",
-        },
-    );
+    apply(&mut h, &mut d, Operation::Events { edit, label: "Line Curve" });
     let ev = &d.track(0).unwrap().events;
-    let vol0: Vec<(u64, u16)> = collect_points(ev, ControllerKind::VOLUME, 0)
-        .iter()
-        .map(|p| (p.tick, p.value))
-        .collect();
-    assert_eq!(
-        vol0,
-        vec![(0, 100), (400, 10), (700, 20), (1000, 30), (1440, 70)]
-    );
+    let vol0: Vec<(u64, u16)> =
+        collect_points(ev, ControllerKind::VOLUME, 0).iter().map(|p| (p.tick, p.value)).collect();
+    assert_eq!(vol0, vec![(0, 100), (400, 10), (700, 20), (1000, 30), (1440, 70)]);
     assert_eq!(collect_points(ev, ControllerKind::VOLUME, 1).len(), 1);
     assert_eq!(collect_points(ev, ControllerKind::PAN, 0).len(), 1);
     // One undo step restores everything.
@@ -459,14 +340,7 @@ fn a_replacing_curve_touches_only_its_kind_channel_and_range() {
         100,
     )
     .unwrap();
-    apply(
-        &mut h,
-        &mut d,
-        Operation::Events {
-            edit,
-            label: "Merge",
-        },
-    );
+    apply(&mut h, &mut d, Operation::Events { edit, label: "Merge" });
     let n480 = d
         .track(0)
         .unwrap()
@@ -496,35 +370,15 @@ fn a_replacing_curve_touches_only_its_kind_channel_and_range() {
 fn master_volume_round_trips_as_universal_sysex() {
     let mut d = with_notes(480, &[rec(0, 1920, 60)]);
     let mut h = History::default();
-    let edit = d
-        .conductor()
-        .prepare_master_points(&[(0, 16_383), (960, 8_192), (1920, 1)], true)
-        .unwrap();
-    apply(
-        &mut h,
-        &mut d,
-        Operation::Conductor {
-            edit,
-            label: "Master",
-        },
-    );
+    let edit = d.conductor().prepare_master_points(&[(0, 16_383), (960, 8_192), (1920, 1)], true).unwrap();
+    apply(&mut h, &mut d, Operation::Conductor { edit, label: "Master" });
     let bytes = export_with(&d, true).unwrap();
     // F0 len 7F 7F 04 01 lsb msb F7: 8192 = lsb 0, msb 64.
-    assert_eq!(
-        count(
-            &bytes,
-            &[0xF0, 0x07, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0x40, 0xF7]
-        ),
-        1
-    );
+    assert_eq!(count(&bytes, &[0xF0, 0x07, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0x40, 0xF7]), 1);
     assert_eq!(count(&bytes, &[0x7F, 0x7F, 0x04, 0x01]), 3);
     let back = reimport(&bytes);
     assert_eq!(
-        back.conductor()
-            .master_volume()
-            .iter()
-            .map(|p| (p.tick, p.value))
-            .collect::<Vec<_>>(),
+        back.conductor().master_volume().iter().map(|p| (p.tick, p.value)).collect::<Vec<_>>(),
         vec![(0, 16_383), (960, 8_192), (1920, 1)]
     );
     // A project without Master Volume writes no such SysEx.
@@ -541,11 +395,7 @@ fn eot_ticks(bytes: &[u8]) -> Vec<u64> {
     track_chunks(bytes)
         .iter()
         .map(|chunk| {
-            assert_eq!(
-                count(chunk, &[0xFF, 0x2F, 0x00]),
-                1,
-                "exactly one End of Track"
-            );
+            assert_eq!(count(chunk, &[0xFF, 0x2F, 0x00]), 1, "exactly one End of Track");
             assert!(chunk.ends_with(&[0xFF, 0x2F, 0x00]), "End of Track is last");
             // Sum the deltas: walk the events.
             walk_ticks(chunk)
@@ -592,11 +442,7 @@ fn walk_ticks(b: &[u8]) -> u64 {
                 } else {
                     running
                 };
-                i += if matches!(status & 0xF0, 0xC0 | 0xD0) {
-                    1
-                } else {
-                    2
-                };
+                i += if matches!(status & 0xF0, 0xC0 | 0xD0) { 1 } else { 2 };
             }
         }
     }
@@ -612,11 +458,7 @@ fn end_of_track_keeps_trailing_silence_and_fits_to_content() {
         t.eot(7680)
     };
     let d0 = reimport(&smf(1, 480, &[track]));
-    let ti = d0
-        .tracks()
-        .iter()
-        .position(|t| !t.notes.is_empty())
-        .unwrap();
+    let ti = d0.tracks().iter().position(|t| !t.notes.is_empty()).unwrap();
     assert_eq!(d0.track(ti).unwrap().end_of_track_tick, Some(7680));
     assert_eq!(d0.duration_ticks(), 7680, "the song length includes it");
     let ends = eot_ticks(&export_with(&d0, true).unwrap());
@@ -631,16 +473,7 @@ fn end_of_track_keeps_trailing_silence_and_fits_to_content() {
         let t = d.track(ti).unwrap();
         (t.id(), t.props().clone())
     };
-    apply(
-        &mut h,
-        &mut d,
-        Operation::TrackProps {
-            track: id,
-            props,
-            end: None,
-            label: "Fit End to Content",
-        },
-    );
+    apply(&mut h, &mut d, Operation::TrackProps { track: id, props, end: None, label: "Fit End to Content" });
     assert_eq!(d.track(ti).unwrap().content_end_tick(), 960);
     let ends = eot_ticks(&export_with(&d, true).unwrap());
     assert!(ends.contains(&960) && !ends.contains(&7680), "{ends:?}");
@@ -659,11 +492,7 @@ fn end_of_track_keeps_trailing_silence_and_fits_to_content() {
     .unwrap();
     let mut h2 = History::default();
     apply(&mut h2, &mut e, Operation::Events { edit, label: "CC" });
-    e.track_mut(0)
-        .unwrap()
-        .notes
-        .insert(rec(0, 100, 60), false)
-        .unwrap();
+    e.track_mut(0).unwrap().notes.insert(rec(0, 100, 60), false).unwrap();
     assert_eq!(e.track(0).unwrap().content_end_tick(), 5000);
     let ends = eot_ticks(&export_with(&e, true).unwrap());
     assert!(ends.contains(&5000), "{ends:?}");
@@ -673,10 +502,7 @@ fn end_of_track_keeps_trailing_silence_and_fits_to_content() {
     let ends = eot_ticks(&export_with(&f, true).unwrap());
     assert!(ends.contains(&1_000_010), "{ends:?}");
     // Repeated export is identical.
-    assert_eq!(
-        export_with(&f, true).unwrap(),
-        export_with(&f, true).unwrap()
-    );
+    assert_eq!(export_with(&f, true).unwrap(), export_with(&f, true).unwrap());
 }
 
 // ------------------------------------------------------------ mute / solo
@@ -687,11 +513,7 @@ fn mute_and_solo_decide_eligibility_but_never_change_export() {
     d.add_track().unwrap();
     d.add_track().unwrap();
     for i in 1..3 {
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert(rec(0, 10, 60 + i as u8), false)
-            .unwrap();
+        d.track_mut(i).unwrap().notes.insert(rec(0, 10, 60 + i as u8), false).unwrap();
     }
     use plumspirit_engine::playback::eligibility;
     assert_eq!(eligibility(&d), vec![true, true, true]);

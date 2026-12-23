@@ -1,6 +1,5 @@
-//! Built-in plugins in the app (v0.8): Help → About with every plugin's
-//! credit (contract §069, §276). The plugins themselves live in the tool
-//! windows (HZ-Chop, SAFOR) or their own windows.
+//! Built-in plugins in the app (v0.8): Help → About with every plugin's credit (contract §069, §276). The plugins
+//! themselves live in the tool windows (HZ-Chop, SAFOR) or their own windows.
 
 use egui::RichText;
 
@@ -44,7 +43,14 @@ impl super::PlumSpiritApp {
                             ))
                             .strong(),
                         );
-                        ui.label("A MIDI sequencer for Black MIDI.");
+                        ui.label("A community-based Black MIDI editor.");
+                        ui.label(
+                            RichText::new(
+                                "From v1.4 PlumSpirit also gathers what the Black MIDI community uses in other programs, credited below and labeled where it differs from PlumSpirit's own features.",
+                            )
+                            .small()
+                            .weak(),
+                        );
                     });
                 });
                 ui.add_space(6.0);

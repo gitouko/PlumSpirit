@@ -1,7 +1,6 @@
-//! v0.7 stress (contract §159–161, adversarial review Q3 / Q5 / Q6): million-note
-//! transforms through the Note Transformation Platform with exact undo / redo,
-//! bounded multiplicative generation, and selection analytics on millions of
-//! selected notes.
+//! v0.7 stress (contract §159–161, adversarial review Q3 / Q5 / Q6): million-note transforms through the Note
+//! Transformation Platform with exact undo / redo, bounded multiplicative generation, and selection analytics on
+//! millions of selected notes.
 //!
 //! The quick fixture runs with `cargo test`. The heavyweight ones are `#[ignore]`d:
 //!
@@ -17,9 +16,7 @@ use plumspirit_engine::model::PlumDocument;
 use plumspirit_engine::transform::param::ParamValue;
 use plumspirit_engine::transform::registry::BuildCtx;
 use plumspirit_engine::transform::run::{collect_with, commit};
-use plumspirit_engine::transform::{
-    Ctx, Limits, ParamSet, TrackScope, TransformError, run_kernel, tool,
-};
+use plumspirit_engine::transform::{Ctx, Limits, ParamSet, TrackScope, TransformError, run_kernel, tool};
 use std::time::{Duration, Instant};
 
 /// The Dense fixture keeps its notes in track 1.
@@ -39,22 +36,12 @@ fn fixture(notes: usize) -> PlumDocument {
             plumspirit_engine::model::NoteRecord::new(
                 0,
                 end,
-                plumspirit_engine::model::NoteAttrs::new(
-                    p,
-                    100,
-                    0,
-                    0,
-                    plumspirit_engine::model::NoteOffKind::NoteOff,
-                )
-                .unwrap(),
+                plumspirit_engine::model::NoteAttrs::new(p, 100, 0, 0, plumspirit_engine::model::NoteOffKind::NoteOff)
+                    .unwrap(),
             )
         })
         .collect();
-    d.track_mut(t)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&band, false)
-        .unwrap();
+    d.track_mut(t).unwrap().notes.insert_sorted_batch(&band, false).unwrap();
     d.track_mut(ART).unwrap().notes.select_all();
     d
 }
@@ -62,50 +49,30 @@ fn fixture(notes: usize) -> PlumDocument {
 /// Runs tool `id` with `set` on the selection, commits it (one undo step),
 /// then undoes and redoes; returns (output notes, run, apply, undo, redo).
 fn round_trip(
-    d: &mut PlumDocument,
-    h: &mut History,
-    id: &str,
-    set: &[(&str, ParamValue)],
+    d: &mut PlumDocument, h: &mut History, id: &str, set: &[(&str, ParamValue)],
 ) -> Result<(usize, Duration, Duration, Duration, Duration), TransformError> {
-    let def = tool(id)
-        .or_else(|| plumspirit_engine::transform::command_tool(id))
-        .unwrap();
+    let def = tool(id).or_else(|| plumspirit_engine::transform::command_tool(id)).unwrap();
     let mut ps = ParamSet::defaults(&(def.spec)().params);
     for (k, v) in set {
         ps.set(k, v.clone());
     }
-    let sc = [TrackScope {
-        index: ART,
-        all: false,
-        content: None,
-    }];
+    let sc = [TrackScope { index: ART, all: false, content: None }];
     let before = d.state_fingerprint();
     let t0 = Instant::now();
     let src = collect_with(def, d, &sc, &ps, 1 << 27)?;
     let mut ctx = Ctx::simple(960);
     ctx.groups = std::sync::Arc::new(d.project().groups.clone());
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = def.kernel(&ps, &b)?;
     let est = k.estimate_source(&src).notes;
-    let limits = Limits::for_system_memory(None);
+    let limits = Limits::default();
     let run = run_kernel(k.as_ref(), &src, def.boundary(&ps), &limits, None)?;
     let t_run = t0.elapsed();
     drop(src);
     let out = run.notes.len();
-    assert!(
-        out as u64 <= est,
-        "{id}: {out} notes out, estimated at most {est}"
-    );
+    assert!(out as u64 <= est, "{id}: {out} notes out, estimated at most {est}");
     // Previewing (the run) changed nothing.
-    assert_eq!(
-        d.state_fingerprint(),
-        before,
-        "{id}: the preview changed the document"
-    );
+    assert_eq!(d.state_fingerprint(), before, "{id}: the preview changed the document");
     let t1 = Instant::now();
     commit(h, d, &run, "stress")?;
     let t_apply = t1.elapsed();
@@ -127,7 +94,7 @@ fn round_trip(
 
 fn tools_round_trip(notes: usize) {
     let mut d = fixture(notes);
-    let mut h = History::new(HistoryLimits::for_system_memory(None));
+    let mut h = History::new(HistoryLimits::default());
     let cases: &[(&str, &[(&str, ParamValue)])] = &[
         ("transpose", &[("semis", ParamValue::Int(5))]),
         // Humanize's defaults are all zero (an identity, not applied).
@@ -155,20 +122,8 @@ fn tools_round_trip(notes: usize) {
         // v0.9 §082: Duplicate Up One Octave (a copy of every note).
         ("duplicate_octave", &[("semis", ParamValue::Int(12))]),
         // v0.9 §118: the one-click Slice Notes with its most cuts.
-        (
-            "slice_notes",
-            &[(
-                "at",
-                ParamValue::List((1..=16).map(|k| k * 100_003).collect()),
-            )],
-        ),
-        (
-            "note_props",
-            &[
-                ("vel.on", ParamValue::Bool(true)),
-                ("vel", ParamValue::Int(77)),
-            ],
-        ),
+        ("slice_notes", &[("at", ParamValue::List((1..=16).map(|k| k * 100_003).collect()))]),
+        ("note_props", &[("vel.on", ParamValue::Bool(true)), ("vel", ParamValue::Int(77))]),
     ];
     for (id, set) in cases {
         match round_trip(&mut d, &mut h, id, set) {
@@ -198,13 +153,12 @@ fn a_million_notes_round_trip_exactly_through_every_family() {
     tools_round_trip(1_000_000);
 }
 
-/// Q5 / Q6: impossible expansions are refused before anything is allocated,
-/// on a million selected notes.
+/// Q5 / Q6: impossible expansions are refused before anything is allocated, on a million selected notes.
 #[test]
 #[ignore = "heavyweight: run in release with --ignored"]
 fn explosive_settings_on_a_million_notes_are_refused_before_allocating() {
     let mut d = fixture(1_000_000);
-    let mut h = History::new(HistoryLimits::for_system_memory(None));
+    let mut h = History::new(HistoryLimits::default());
     let cases: &[(&str, &[(&str, ParamValue)])] = &[
         (
             "repeat",
@@ -217,33 +171,19 @@ fn explosive_settings_on_a_million_notes_are_refused_before_allocating() {
             ],
         ),
         // Retained Experimental tools still exercise explosive preflight.
-        (
-            "orbit",
-            &[
-                ("copies", ParamValue::Int(64)),
-                ("a3", ParamValue::Bool(true)),
-                ("a3.rings", ParamValue::Int(8)),
-            ],
-        ),
+        ("orbit", &[("copies", ParamValue::Int(64)), ("a3", ParamValue::Bool(true)), ("a3.rings", ParamValue::Int(8))]),
         (
             "kaleidoscope",
-            &[
-                ("a1", ParamValue::Bool(true)),
-                ("a1.n", ParamValue::Int(64)),
-                ("g.fill", ParamValue::Bool(true)),
-            ],
+            &[("a1", ParamValue::Bool(true)), ("a1.n", ParamValue::Int(64)), ("g.fill", ParamValue::Bool(true))],
         ),
     ];
     for (id, set) in cases {
         let before = d.state_fingerprint();
         let t = Instant::now();
         match round_trip(&mut d, &mut h, id, set) {
-            Err(TransformError::TooLarge(m)) => {
+            Err(TransformError::TooLarge(m) | TransformError::Held(m)) => {
                 println!("{id}: refused in {} — {m}", ms(t.elapsed()));
-                assert!(
-                    t.elapsed() < Duration::from_secs(5),
-                    "{id}: refusal is slow"
-                );
+                assert!(t.elapsed() < Duration::from_secs(5), "{id}: refusal is slow");
             }
             Ok((out, ..)) => println!("{id}: within the limits ({out} notes)"),
             Err(TransformError::Unchanged) => {
@@ -262,12 +202,7 @@ fn selection_analytics_of_four_million_selected_notes() {
     d.track_mut(ART).unwrap().notes.select_all();
     let timing = Timing::for_document(&d);
     let t = d.track(ART).unwrap();
-    let inp = [SelectionInput {
-        id: t.id(),
-        notes: t.notes.clone(),
-        correction: None,
-        shift: 0,
-    }];
+    let inp = [SelectionInput { id: t.id(), notes: t.notes.clone(), correction: None, shift: 0 }];
     let t0 = Instant::now();
     let a = SelectionAnalysis::build(&inp, &timing, None).unwrap();
     let el = t0.elapsed();

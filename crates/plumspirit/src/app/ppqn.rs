@@ -1,11 +1,9 @@
 //! Project Properties → Change PPQN (Experimental) — v1.0-beta1 B1-0103.
 //!
-//! The dialog's Preview runs [`prepare_change_ppqn`] on a worker (one pass
-//! over every note, about 30 ms per million notes); Apply swaps the prepared
-//! timebase in as one undo step ([`Operation::SetTimebase`]), reusing the
-//! Preview when the inputs and the project are unchanged. In Preserve beats
-//! mode the views, playheads and the time selection follow the rescaled
-//! ticks — after Apply and after Undo / Redo of the step.
+//! The dialog's Preview runs [`prepare_change_ppqn`] on a worker (one pass over every note, about 30 ms per million
+//! notes); Apply swaps the prepared timebase in as one undo step ([`Operation::SetTimebase`]), reusing the Preview when
+//! the inputs and the project are unchanged. In Preserve beats mode the views, playheads and the time selection follow
+//! the rescaled ticks — after Apply and after Undo / Redo of the step.
 
 use super::PlumSpiritApp;
 use super::dialogs::{ChangePpqnDialog, Dialog};
@@ -25,9 +23,8 @@ pub(super) struct PreparedPpqn {
     pub report: PpqnReport,
 }
 
-/// Everything a prepared change read, cheaply: content, events, clips,
-/// tracks, track properties, the Conductor, the division and the project's
-/// tick settings.
+/// Everything a prepared change read, cheaply: content, events, clips, tracks, track properties, the Conductor, the
+/// division and the project's tick settings.
 pub(super) fn state_key(doc: &PlumDocument) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -114,12 +111,7 @@ impl PlumSpiritApp {
 
     /// The worker's result: the Preview, or Apply when it was asked for.
     pub(super) fn finish_ppqn_job(
-        &mut self,
-        to: u32,
-        mode: PpqnMode,
-        apply: bool,
-        key: u64,
-        r: Result<(Box<Timebase>, PpqnReport), String>,
+        &mut self, to: u32, mode: PpqnMode, apply: bool, key: u64, r: Result<(Box<Timebase>, PpqnReport), String>,
     ) {
         let open = matches!(self.dialog, Some(Dialog::ChangePpqn(_)));
         if let Some(Dialog::ChangePpqn(d)) = self.dialog.as_mut() {
@@ -135,13 +127,7 @@ impl PlumSpiritApp {
                 return;
             }
         };
-        let p = PreparedPpqn {
-            to,
-            mode,
-            key,
-            timebase,
-            report,
-        };
+        let p = PreparedPpqn { to, mode, key, timebase, report };
         if apply {
             self.apply_ppqn(p);
         } else if open {
@@ -156,8 +142,7 @@ impl PlumSpiritApp {
         if self.doc().is_none_or(|d| state_key(d) != p.key) {
             if let Some(Dialog::ChangePpqn(d)) = self.dialog.as_mut() {
                 d.preview = None;
-                d.error =
-                    Some("The project changed since the Preview; press Preview again.".into());
+                d.error = Some("The project changed since the Preview; press Preview again.".into());
             }
             return;
         }
@@ -166,10 +151,7 @@ impl PlumSpiritApp {
         self.roll.cancel_gesture();
         self.graphs.cancel();
         let label = "Change PPQN";
-        let op = Operation::SetTimebase {
-            timebase: p.timebase,
-            label,
-        };
+        let op = Operation::SetTimebase { timebase: p.timebase, label };
         if self.apply_op(op).is_some() {
             if p.mode == PpqnMode::Beats {
                 self.retime_views(from, p.to);
@@ -191,6 +173,7 @@ impl PlumSpiritApp {
                     match p.mode {
                         PpqnMode::Beats => "beats kept",
                         PpqnMode::Seconds => "seconds kept",
+                        PpqnMode::Reinterpret => "ticks and tempos kept",
                     },
                     group_digits(u64::from(from))
                 ),
@@ -204,8 +187,7 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Playback stops before the ticks change under it (without revealing
-    /// the playhead: the view keeps its place).
+    /// Playback stops before the ticks change under it (without revealing the playhead: the view keeps its place).
     pub(super) fn halt_for_retime(&mut self) {
         if self.transport.state().is_running() {
             self.transport.stop();
@@ -213,13 +195,15 @@ impl PlumSpiritApp {
         self.preroll_watch = None;
     }
 
-    /// The app's own tick state follows a rescale from `from` to `to` PPQN:
-    /// the Piano Roll and Track List views (same place, same zoom on screen),
-    /// the edit cursor, the playheads and the time selection.
+    /// The app's own tick state follows a rescale from `from` to `to` PPQN: the Piano Roll and Track List views (same
+    /// place, same zoom on screen), the edit cursor, the playheads and the time selection.
     pub(super) fn retime_views(&mut self, from: u32, to: u32) {
-        let r = |t: u64| rescale(t, from, to);
-        let zoom =
-            |ppt: f64| plumspirit_engine::view::clamp_zoom(ppt * f64::from(from) / f64::from(to));
+        self.retime_views_by(from, to, |t| rescale(t, from, to));
+    }
+
+    /// [`Self::retime_views`] with every tick moved by `r`.
+    pub(super) fn retime_views_by(&mut self, from: u32, to: u32, r: impl Fn(u64) -> u64 + Copy) {
+        let zoom = |ppt: f64| plumspirit_engine::view::clamp_zoom(ppt * f64::from(from) / f64::from(to));
         for view in [&mut self.roll.view, &mut self.track_list.view] {
             view.time.origin_tick = r(view.time.origin_tick);
             view.time.pixels_per_tick = zoom(view.time.pixels_per_tick);
@@ -251,11 +235,7 @@ mod tests {
                 )
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         d
     }
 
@@ -302,10 +282,7 @@ mod tests {
         assert_eq!(h.app.roll.view.time.origin_tick, 4_800);
         assert!((h.app.roll.view.time.pixels_per_tick - 0.1).abs() < 1e-12);
         assert_eq!(h.app.time_selection, Some((481, 961)));
-        assert_eq!(
-            h.doc().tracks()[0].notes.iter().nth(1).unwrap().start_tick,
-            121
-        );
+        assert_eq!(h.doc().tracks()[0].notes.iter().nth(1).unwrap().start_tick, 121);
         h.app.undo();
         assert_eq!(h.doc().division().musical_ppqn(), Some(960));
         assert_eq!(h.app.roll.view.time.origin_tick, 9_600);
@@ -322,18 +299,12 @@ mod tests {
         let mut h = Harness::new(song());
         let size = egui::vec2(1600.0, 1000.0);
         let shown = |h: &mut Harness| -> Vec<String> {
-            crate::ui::testkit::texts(&h.app_frame(size, 1.0))
-                .into_iter()
-                .map(|t| t.0)
-                .collect()
+            crate::ui::testkit::texts(&h.app_frame(size, 1.0)).into_iter().map(|t| t.0).collect()
         };
         h.app.open_properties();
         h.app_frame(size, 1.0);
         let t = shown(&mut h);
-        assert!(
-            t.iter().any(|x| x == "Change PPQN (Experimental)…"),
-            "{t:?}"
-        );
+        assert!(t.iter().any(|x| x == "Change PPQN (Experimental)…"), "{t:?}");
         h.app.open_change_ppqn();
         if let Some(Dialog::ChangePpqn(d)) = h.app.dialog.as_mut() {
             d.to = "480".into();
@@ -347,6 +318,7 @@ mod tests {
             "New PPQN",
             PpqnMode::Beats.label(),
             PpqnMode::Seconds.label(),
+            PpqnMode::Reinterpret.label(),
             "Preview",
             "Apply",
         ] {
@@ -357,11 +329,7 @@ mod tests {
         wait_job(&mut h);
         h.app_frame(size, 1.0);
         let t = shown(&mut h);
-        assert!(
-            t.iter()
-                .any(|x| x.starts_with("64 notes and 0 events are rescaled")),
-            "{t:?}"
-        );
+        assert!(t.iter().any(|x| x.starts_with("64 notes and 0 events are rescaled")), "{t:?}");
     }
 
     #[test]
@@ -387,10 +355,7 @@ mod tests {
         assert!(h.app.dialog.is_none());
         assert_eq!(h.doc().division().musical_ppqn(), Some(240));
         assert_eq!(h.app.roll.view.time.origin_tick, 9_600, "ticks kept");
-        assert_eq!(
-            h.doc().tracks()[0].notes.iter().nth(1).unwrap().start_tick,
-            241
-        );
+        assert_eq!(h.doc().tracks()[0].notes.iter().nth(1).unwrap().start_tick, 241);
         h.app.undo();
         assert_eq!(h.doc().division().musical_ppqn(), Some(960));
         assert_eq!(h.app.roll.view.time.origin_tick, 9_600);

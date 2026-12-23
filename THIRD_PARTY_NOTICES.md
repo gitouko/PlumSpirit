@@ -1,19 +1,15 @@
 # Third-party notices
 
-PlumSpirit v1.0-Launch is built from its own source code plus the open-source
-components listed below, and ships with one third-party data file (the GeneralUser
-GS SoundFont). This file is an **inventory** of the Windows build's dependency
-graph, generated from `Cargo.lock` by `tools/license_bundle.py` (which runs
-`cargo tree -p plumspirit --target x86_64-pc-windows-gnullvm`); the license column is
-each crate's own declaration. It is not legal advice and has not been reviewed by a
-lawyer. Regenerate it whenever dependencies change.
+PlumSpirit is built from its own source code and the components listed below. The
+Windows program links its C runtime statically: see MICROSOFT_RUNTIME_NOTICE.txt for
+builds with the Microsoft toolchain and THIRD_PARTY_NOTICES_WINDOWS_GNU.txt for builds
+with mingw-w64 (docs/BUILD_INFO.txt in the package names the toolchain). Windows 10 and
+11 supply the remaining system DLLs.
 
-The owner chose no license for PlumSpirit itself (see README). The v1.0-Launch
-EXE is cross-built for x86_64-pc-windows-gnullvm with Rust 1.97 and llvm-mingw
-20261020 (UCRT): no Microsoft Visual C++ runtime DLL is needed or bundled (the
-Universal C Runtime is part of Windows 10 and 11). A native MSVC build
-(`x86_64-pc-windows-msvc`, see README) is equivalent; its runtime notice is
-MICROSOFT_RUNTIME_NOTICE.txt in the source tree.
+The inventory below comes from the locked dependencies (tools/license_bundle.py). Each
+crate's declared license and shipped license texts are retained. The owner has chosen no
+license for PlumSpirit itself. GeneralUser GS v2.0.3 and its author's license accompany
+the Windows package.
 
 ## Things to know before distributing
 
@@ -33,7 +29,10 @@ MICROSOFT_RUNTIME_NOTICE.txt in the source tree.
     (`crates/plumspirit_engine/src/spiderweb/`) and expanded for PlumSpirit by
     ouko; the MIT notice (© 2026 Kanade Tachibana) is reproduced in
     `THIRD_PARTY_LICENSES.txt`. Spiderweb's bundled BASS / BASSMIDI libraries
-    are not used.
+    are not used. v1.4 ports further behaviour from Spiderweb 1.8.3 (tag v1.8.3,
+    commit 0d79037, same MIT notice) into PlumSpirit's own tools: the Gate
+    Shaper's gate edits, the Custom Shape Drawer, and the Spiderweb Notes
+    (`SPWNOTES`) clipboard format.
   * **SAFOR — Simple And Fast Overlaps Remover** by DixelU —
     <https://github.com/DixelU/SAFOR> (commit e73cf76), Apache-2.0. Its
     algorithm is reimplemented natively (no source file copied); the Apache-2.0
@@ -131,7 +130,7 @@ MICROSOFT_RUNTIME_NOTICE.txt in the source tree.
   `alsa` 0.11 (Apache-2.0/MIT) and `alsa-sys` 0.4 (MIT). They are not part of the
   Windows executable and are not listed below.
 
-## Compiled into PlumSpirit.exe (181 crates)
+## Compiled into PlumSpirit.exe (185 crates)
 
 | Crate | Version | License (as declared) | Source |
 |---|---|---|---|
@@ -218,6 +217,7 @@ MICROSOFT_RUNTIME_NOTICE.txt in the source tree.
 | lzma-rust2 | 0.24.0 | Apache-2.0 | https://github.com/hasenbanck/lzma-rust2/ |
 | memchr | 2.8.3 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
 | mimalloc | 0.1.52 | MIT | https://github.com/purpleprotocol/mimalloc_rust |
+| minisign-verify | 0.3.0 | MIT | https://github.com/jedisct1/rust-minisign-verify |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | mlua | 0.12.2 | MIT | https://github.com/mlua-rs/mlua |
@@ -311,8 +311,8 @@ MICROSOFT_RUNTIME_NOTICE.txt in the source tree.
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-targets | 0.53.5 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
-| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
-| windows_x86_64_gnullvm | 0.53.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows_x86_64_msvc | 0.53.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | winit | 0.30.13 | Apache-2.0 | https://github.com/rust-windowing/winit |
 | zerocopy | 0.8.59 | BSD-2-Clause OR Apache-2.0 OR MIT | https://github.com/google/zerocopy |
 | zerocopy-derive | 0.8.59 | BSD-2-Clause OR Apache-2.0 OR MIT | https://github.com/google/zerocopy |
@@ -320,7 +320,8 @@ MICROSOFT_RUNTIME_NOTICE.txt in the source tree.
 | zune-core | 0.5.3 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |
 
-## Build tools only (22 crates, not shipped)
+
+## Build tools only (26 crates, not shipped)
 
 | Crate | Version | License (as declared) | Source |
 |---|---|---|---|
@@ -343,12 +344,10 @@ MICROSOFT_RUNTIME_NOTICE.txt in the source tree.
 | toml_parser | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | toml_writer | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | version_check | 0.9.5 | MIT/Apache-2.0 | https://github.com/SergioBenitez/version_check |
+| vswhom | 0.1.0 | MIT | https://github.com/nabijaczleweli/vswhom.rs |
+| vswhom-sys | 0.1.3 | MIT | https://github.com/nabijaczleweli/vswhom-sys.rs |
 | which | 8.0.6 | MIT | https://github.com/harryfei/which-rs.git |
+| windows-sys | 0.59.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | winnow | 1.0.4 | MIT | https://github.com/winnow-rs/winnow |
+| winreg | 0.55.0 | MIT | https://github.com/gentoo90/winreg-rs |
 | xml-rs | 0.8.29 | MIT | https://github.com/kornelski/xml-rs |
-
-Harfrust0.12.0 uses the exact previously locked MIT source in
-`third_party/harfrust-0.12.0`, with one additive `GlyphBuffer::successful()` accessor
-to reject native operation/buffer exhaustion. Its shaping algorithms are unchanged.
-See `PLUMSPIRIT_PATCH.md`, `PLUMSPIRIT_PROVENANCE.json` and the upstream LICENSE there.
-External-font cache/runtime isolation is implemented by PlumSpirit, not by a library upgrade.

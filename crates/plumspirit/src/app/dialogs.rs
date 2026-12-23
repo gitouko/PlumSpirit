@@ -27,13 +27,9 @@ pub fn parse_tick(input: &str, what: &str) -> Result<u64, String> {
         return Err(format!("The {what} cannot be negative."));
     }
     if !s.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(format!(
-            "\"{}\" is not a whole number of ticks.",
-            t.chars().take(40).collect::<String>()
-        ));
+        return Err(format!("\"{}\" is not a whole number of ticks.", t.chars().take(40).collect::<String>()));
     }
-    s.parse::<u64>()
-        .map_err(|_| format!("The {what} is beyond the largest possible tick."))
+    s.parse::<u64>().map_err(|_| format!("The {what} is beyond the largest possible tick."))
 }
 
 fn whole_percent(text: &str) -> Result<u8, String> {
@@ -109,9 +105,14 @@ pub enum OverwriteFor {
 pub enum Dialog {
     /// v0.9 V09-S12 (§048): the clip merge Preview (`app/clip_merge_ui.rs`).
     MergeClips(Box<super::clip_merge_ui::MergeDialog>),
-    /// v0.9 V09-S13 (§089): Paste Repeat on the selected clips
-    /// (`app/clip_repeat_ui.rs`).
+    /// v0.9 V09-S13 (§089): Paste Repeat on the selected clips (`app/clip_repeat_ui.rs`).
     RepeatClips(Box<super::clip_repeat_ui::RepeatDialog>),
+    /// v1.1 V11-CLIP-01: Clip Properties (`app/clip_props.rs`).
+    ClipProperties(Box<super::clip_props::ClipPropsDialog>),
+    /// v1.1 V11-CON-01: Conductor Properties (`app/conductor_props.rs`).
+    ConductorProperties(Box<super::conductor_props::ConductorPropsDialog>),
+    /// v1.1 V11-INST-01: Instrument… (`app/instrument.rs`).
+    Instrument(Box<super::instrument::InstrumentDialog>),
     /// Unsaved changes: Save / Don't Save / Cancel.
     Dirty {
         name: String,
@@ -141,9 +142,8 @@ pub enum Dialog {
         preview: bool,
         /// What Apply would do (filled by the app's Preview).
         summary: String,
-        /// Scale Y: Duplicate Notes (v0.7 §139, B1-0115) and its options —
-        /// off = Transform existing notes; `fill.mode` = Fill added rows or
-        /// Copy by pitch step.
+        /// Scale Y: Duplicate Notes (v0.7 §139, B1-0115) and its options — off = Transform existing notes; `fill.mode`
+        /// = Fill added rows or Copy by pitch step.
         fill_on: bool,
         fill: plumspirit_engine::transform::geom::Fill,
         /// B1-0116: Scale Y overlap prevention.
@@ -186,9 +186,8 @@ pub enum Dialog {
     /// B1-0103: Project Properties → Change PPQN (Experimental). `preview`
     /// holds the report of the inputs it was computed for.
     ChangePpqn(ChangePpqnDialog),
-    /// The MIDI file cannot represent the project exactly, or tracks have
-    /// corrections: `corrections` is whether they are applied (`None` when no
-    /// track has any); `blocked` when the file cannot be written this way.
+    /// The MIDI file cannot represent the project exactly, or tracks have corrections: `corrections` is whether they
+    /// are applied (`None` when no track has any); `blocked` when the file cannot be written this way.
     ExportApproval {
         lines: Vec<String>,
         corrections: Option<bool>,
@@ -196,14 +195,12 @@ pub enum Dialog {
         /// How subtracks and subchannels are written (v0.5): the summary and the
         /// two options, when the project has any structure MIDI cannot hold.
         structure: Option<ExportStructure>,
-        /// v0.9 §061 / §062: keys above 127 and the chosen policy, when the
-        /// export meets any.
+        /// v0.9 §061 / §062: keys above 127 and the chosen policy, when the export meets any.
         wide: Option<ExportWideKeys>,
     },
     /// L-D02: File → Open found several MIDI files in an archive.
     ArchiveChooser(Box<super::archive_open::ArchiveChooser>),
-    /// v0.9 §062: File → Open met a non-standard 256-key MIDI file; it can be
-    /// opened again as a 256-Key Mode project.
+    /// v0.9 §062: File → Open met a non-standard 256-key MIDI file; it can be opened again as a 256-Key Mode project.
     OpenWideKeys {
         path: PathBuf,
         /// The import's explanation (which key, where).
@@ -244,6 +241,18 @@ pub enum Dialog {
         error: Option<String>,
         focused: bool,
     },
+    /// v1.4 (parity S40): add / change / remove a key signature.
+    KeySignature {
+        tick: String,
+        /// −7 (seven flats) … 7 (seven sharps).
+        sharps: i8,
+        minor: bool,
+        /// The song's key signatures (tick, name).
+        listed: Vec<(u64, String)>,
+        hint: String,
+        error: Option<String>,
+        focused: bool,
+    },
     Tempo {
         id: Option<u32>,
         tick: String,
@@ -270,6 +279,11 @@ pub enum Dialog {
     TooLargeForUndo {
         label: String,
         message: String,
+    },
+    /// A script's result removes a million notes or more (it waits in the app).
+    ConfirmRemoval {
+        name: String,
+        notes: u64,
     },
     /// Add / edit a Master Volume point.
     MasterVolume {
@@ -339,8 +353,7 @@ pub enum Dialog {
     ImportIntoTrack(Box<MergeDraft>),
 }
 
-/// Export MIDI: the notes above key 127 the export meets and what happens to
-/// them (v0.9 §061 / §062).
+/// Export MIDI: the notes above key 127 the export meets and what happens to them (v0.9 §061 / §062).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExportWideKeys {
     pub notes: u64,
@@ -356,11 +369,9 @@ impl ExportWideKeys {
         let what = match (self.notes, self.raw_events) {
             (n, 0) => format!("{} note(s) are", group_digits(n)),
             (0, r) => format!("{} unmatched Note On / Off event(s) are", group_digits(r)),
-            (n, r) => format!(
-                "{} note(s) and {} unmatched Note On / Off event(s) are",
-                group_digits(n),
-                group_digits(r)
-            ),
+            (n, r) => {
+                format!("{} note(s) and {} unmatched Note On / Off event(s) are", group_digits(n), group_digits(r))
+            }
         };
         format!(
             "{what} above key 127 (the highest is {}). A Standard MIDI file holds keys 0–127 only. What happens to them?",
@@ -385,11 +396,7 @@ impl ExportWideKeys {
 
     /// The export button's text for the chosen policy.
     pub fn button(&self) -> &'static str {
-        if self.policy.writes_wide() {
-            "Export Experimental File…"
-        } else {
-            "Export…"
-        }
+        if self.policy.writes_wide() { "Export Experimental File…" } else { "Export…" }
     }
 }
 
@@ -399,8 +406,7 @@ pub struct ExportStructure {
     pub lines: Vec<String>,
     pub split: bool,
     pub metadata: bool,
-    /// Some tracks have subchannels sharing a MIDI channel (the split option
-    /// matters).
+    /// Some tracks have subchannels sharing a MIDI channel (the split option matters).
     pub has_shared_channels: bool,
 }
 
@@ -424,20 +430,11 @@ pub struct AddTracksDraft {
 /// From this many tracks on, Add Tracks… asks once more before it adds them.
 pub const ADD_TRACKS_CONFIRM: usize = 1_000;
 
-/// Add Tracks…' preflight for the typed `text`: the count and the line
-/// saying what it does (resulting track count, memory, rows), or the
-/// sentence refusing it — all before anything changes.
-pub fn add_tracks_preflight(
-    text: &str,
-    existing: usize,
-    available: Option<u64>,
-) -> Result<(usize, String), String> {
+/// Add Tracks…' preflight for the typed `text`: the count and the line saying what it does (resulting track count,
+/// memory, rows), or the sentence refusing it — all before anything changes.
+pub fn add_tracks_preflight(text: &str, existing: usize, available: Option<u64>) -> Result<(usize, String), String> {
     use plumspirit_engine::editor::folders::{MAX_TRACKS, new_track_bytes};
-    let n = match text
-        .trim()
-        .replace([',', '_', ' ', '\u{a0}'], "")
-        .parse::<u64>()
-    {
+    let n = match text.trim().replace([',', '_', ' ', '\u{a0}'], "").parse::<u64>() {
         Ok(n) if n >= 1 => n,
         _ => return Err("Enter a whole number of 1 or more.".into()),
     };
@@ -466,21 +463,15 @@ pub fn add_tracks_preflight(
         crate::diagnostics::format_bytes(bytes)
     );
     if n >= ADD_TRACKS_CONFIRM {
-        line.push_str(&format!(
-            " The track list gets {} more rows (drawn as you scroll).",
-            group_digits(n as u64)
-        ));
+        line.push_str(&format!(" The track list gets {} more rows (drawn as you scroll).", group_digits(n as u64)));
     }
     Ok((n, line))
 }
 
 impl AddTracksDraft {
-    /// The count Add was pressed for once and waits for a second press (it
-    /// lapses when the typed count changes).
+    /// The count Add was pressed for once and waits for a second press (it lapses when the typed count changes).
     pub fn pending(&self) -> Option<usize> {
-        let n = add_tracks_preflight(&self.count, self.existing, self.available)
-            .ok()?
-            .0;
+        let n = add_tracks_preflight(&self.count, self.existing, self.available).ok()?.0;
         self.confirm.filter(|&c| c == n)
     }
 
@@ -541,6 +532,14 @@ pub enum DialogOutcome {
     ClipMergeApply,
     /// v0.9 V09-S13: OK in the clip Paste Repeat dialog.
     ClipRepeatApply,
+    /// v1.1 V11-CLIP-01: Apply in Clip Properties.
+    ClipPropsApply,
+    /// v1.2: Preview in Clip Properties' Mass Change.
+    ClipPropsPreview,
+    /// v1.1 V11-CON-01: Apply in Conductor Properties.
+    ConductorPropsApply,
+    /// v1.1 V11-INST-01: Apply in Instrument.
+    InstrumentApply,
     /// Close without action.
     Closed,
     DirtySave(Then),
@@ -579,6 +578,7 @@ pub enum DialogOutcome {
     PpqnApply,
     ExportApproved,
     ApplyWithoutUndo,
+    ConfirmRemoval,
     /// OK / Apply in one of the editing dialogs (the app reads its fields).
     Apply,
     /// Delete in one of the editing dialogs.
@@ -638,10 +638,7 @@ pub struct ChangePpqnDialog {
     pub to: String,
     pub mode: plumspirit_engine::editor::ppqn::PpqnMode,
     /// The inputs the Preview below was computed for, and its lines.
-    pub preview: Option<(
-        (u32, plumspirit_engine::editor::ppqn::PpqnMode),
-        Vec<String>,
-    )>,
+    pub preview: Option<((u32, plumspirit_engine::editor::ppqn::PpqnMode), Vec<String>)>,
     /// A Preview / Apply is being computed.
     pub busy: bool,
     pub error: Option<String>,
@@ -672,29 +669,17 @@ impl ChangePpqnDialog {
     }
 }
 
-fn change_ppqn_dialog(
-    ui: &mut egui::Ui,
-    d: &mut ChangePpqnDialog,
-    accept_enter: bool,
-    outcome: &mut DialogOutcome,
-) {
+fn change_ppqn_dialog(ui: &mut egui::Ui, d: &mut ChangePpqnDialog, accept_enter: bool, outcome: &mut DialogOutcome) {
     use plumspirit_engine::editor::ppqn::PpqnMode;
-    ui.label(
-        RichText::new("Change PPQN (Experimental)")
-            .size(theme::size::EMPHASIS)
-            .strong(),
-    );
+    ui.label(RichText::new("Change PPQN (Experimental)").size(theme::size::EMPHASIS).strong());
     ui.add_space(space::NORMAL);
     let mut enter = false;
-    egui::Grid::new("change-ppqn")
-        .num_columns(2)
-        .spacing([12.0, 8.0])
-        .show(ui, |ui| {
-            ui.label("Current PPQN");
-            ui.label(plumspirit_engine::midi::group_digits(u64::from(d.from)));
-            ui.end_row();
-            enter |= field(ui, "New PPQN", &mut d.to, "e.g. 480", !d.focused, !d.busy);
-        });
+    egui::Grid::new("change-ppqn").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+        ui.label("Current PPQN");
+        ui.label(plumspirit_engine::midi::group_digits(u64::from(d.from)));
+        ui.end_row();
+        enter |= field(ui, "New PPQN", &mut d.to, "e.g. 480", !d.focused, !d.busy);
+    });
     d.focused = true;
     ui.add_space(space::MICRO);
     ui.add_enabled_ui(!d.busy, |ui| {
@@ -702,6 +687,8 @@ fn change_ppqn_dialog(
             .on_hover_text("Every note, event, tempo change, time signature, marker, clip, loop and view moves to the same bar and beat at the new resolution. Tempos stay, so the song plays the same; positions that fall between new ticks are rounded to the nearest one.");
         ui.radio_value(&mut d.mode, PpqnMode::Seconds, PpqnMode::Seconds.label())
             .on_hover_text("Every tick number stays the same and every tempo is scaled, so every note still plays at the same time in seconds. The bar and beat grid moves: a quarter note is now the new PPQN ticks long.");
+        ui.radio_value(&mut d.mode, PpqnMode::Reinterpret, PpqnMode::Reinterpret.label())
+            .on_hover_text("Every tick number and every tempo stays; only the PPQN changes, so the song plays faster (a larger PPQN) or slower. Use it when a file stated the wrong time base, such as a modified FL Studio project header.");
     });
     ui.add_space(space::MICRO);
     let current = d.preview_is_current();
@@ -726,9 +713,11 @@ fn change_ppqn_dialog(
             }
         });
     ui.label(
-        RichText::new("Experimental: one undo step; Undo restores the project exactly. Saved projects keep the new PPQN.")
-            .size(theme::size::SMALL)
-            .weak(),
+        RichText::new(
+            "Experimental: one undo step; Undo restores the project exactly. Saved projects keep the new PPQN.",
+        )
+        .size(theme::size::SMALL)
+        .weak(),
     );
     if let Some(e) = &d.error {
         ui.add_space(space::MICRO);
@@ -745,14 +734,10 @@ fn change_ppqn_dialog(
         if ui.button("Cancel").clicked() {
             *outcome = DialogOutcome::Closed;
         }
-        if ui.add_enabled(ok, egui::Button::new("Apply")).clicked()
-            || (ok && current && accept_enter && enter)
-        {
+        if ui.add_enabled(ok, egui::Button::new("Apply")).clicked() || (ok && current && accept_enter && enter) {
             *outcome = DialogOutcome::PpqnApply;
         }
-        if ui.add_enabled(ok, egui::Button::new("Preview")).clicked()
-            || (ok && !current && accept_enter && enter)
-        {
+        if ui.add_enabled(ok, egui::Button::new("Preview")).clicked() || (ok && !current && accept_enter && enter) {
             *outcome = DialogOutcome::PpqnPreview;
         }
     });
@@ -778,21 +763,11 @@ fn preview_row(ui: &mut egui::Ui, on: &mut bool, summary: &str, outcome: &mut Di
 /// L-D02: the MIDI files of an archive; one is chosen exactly (click,
 /// arrows, double-click / Enter / Open) or none (Cancel / Esc).
 fn archive_chooser(
-    ui: &mut egui::Ui,
-    d: &mut super::archive_open::ArchiveChooser,
-    accept_enter: bool,
-    outcome: &mut DialogOutcome,
+    ui: &mut egui::Ui, d: &mut super::archive_open::ArchiveChooser, accept_enter: bool, outcome: &mut DialogOutcome,
 ) {
-    ui.label(
-        RichText::new(format!("Open a MIDI file from “{}”", d.archive))
-            .size(theme::size::EMPHASIS)
-            .strong(),
-    );
+    ui.label(RichText::new(format!("Open a MIDI file from “{}”", d.archive)).size(theme::size::EMPHASIS).strong());
     ui.add_space(space::NORMAL);
-    ui.label(format!(
-        "The archive holds {} MIDI files. Choose the one to open:",
-        group_digits(d.rows.len() as u64)
-    ));
+    ui.label(format!("The archive holds {} MIDI files. Choose the one to open:", group_digits(d.rows.len() as u64)));
     ui.add_space(space::MICRO);
     let last = d.rows.len().saturating_sub(1);
     let (down, up) = ui.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp)));
@@ -803,73 +778,53 @@ fn archive_chooser(
     if up {
         d.selected = d.selected.saturating_sub(1);
     }
-    egui::ScrollArea::vertical()
-        .max_height(320.0)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            for (i, row) in d.rows.iter().enumerate() {
-                let r = ui.selectable_label(i == d.selected, row.logical.as_str());
-                if r.clicked() {
-                    d.selected = i;
-                }
-                if r.double_clicked() {
-                    *outcome = DialogOutcome::ArchiveOpen(i);
-                }
-                if moved && i == d.selected {
-                    r.scroll_to_me(None);
-                }
-                ui.label(RichText::new(row.details()).size(theme::size::SMALL).weak());
-                ui.add_space(space::MICRO);
+    egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+        for (i, row) in d.rows.iter().enumerate() {
+            let r = ui.selectable_label(i == d.selected, row.logical.as_str());
+            if r.clicked() {
+                d.selected = i;
             }
-        });
+            if r.double_clicked() {
+                *outcome = DialogOutcome::ArchiveOpen(i);
+            }
+            if moved && i == d.selected {
+                r.scroll_to_me(None);
+            }
+            ui.label(RichText::new(row.details()).size(theme::size::SMALL).weak());
+            ui.add_space(space::MICRO);
+        }
+    });
     if !d.notes.is_empty() {
         ui.add_space(space::MICRO);
         ui.collapsing(format!("Skipped entries ({})", d.notes.len()), |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("archive-notes")
-                .max_height(120.0)
-                .show(ui, |ui| {
-                    for n in &d.notes {
-                        ui.label(RichText::new(n.as_str()).size(theme::size::SMALL));
-                    }
-                });
+            egui::ScrollArea::vertical().id_salt("archive-notes").max_height(120.0).show(ui, |ui| {
+                for n in &d.notes {
+                    ui.label(RichText::new(n.as_str()).size(theme::size::SMALL));
+                }
+            });
         });
     }
     buttons_right(ui, |ui| {
         if ui.button("Cancel").clicked() {
             *outcome = DialogOutcome::Closed;
         }
-        if ui.button("Open").clicked() || (accept_enter && ui.input(|i| i.key_pressed(Key::Enter)))
-        {
+        if ui.button("Open").clicked() || (accept_enter && ui.input(|i| i.key_pressed(Key::Enter))) {
             *outcome = DialogOutcome::ArchiveOpen(d.selected);
         }
     });
 }
 
-fn buttons_right(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn buttons_right(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(space::SECTION);
     // Top-aligned so the row is only as tall as its buttons (a centered cross axis
     // makes the row take the modal's whole remaining height).
     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), add);
 }
 
-/// A labelled single-line field in a two-column grid row. Returns true when Enter
-/// was pressed in it.
-fn field(
-    ui: &mut egui::Ui,
-    label: &str,
-    text: &mut String,
-    hint: &str,
-    focus: bool,
-    enabled: bool,
-) -> bool {
+/// A labelled single-line field in a two-column grid row. Returns true when Enter was pressed in it.
+fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str, focus: bool, enabled: bool) -> bool {
     ui.label(label);
-    let resp = ui.add_enabled(
-        enabled,
-        egui::TextEdit::singleline(text)
-            .desired_width(220.0)
-            .hint_text(hint),
-    );
+    let resp = ui.add_enabled(enabled, egui::TextEdit::singleline(text).desired_width(220.0).hint_text(hint));
     if focus {
         resp.request_focus();
     }
@@ -877,14 +832,10 @@ fn field(
     resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
 }
 
-/// The clip merge Preview (§048): what Merge will do — timing, destination
-/// (a choice for Stacked), subchannel mapping, counts, controller duplicates
-/// dropped, memory — then Merge (one undo step) or Cancel (no change).
+/// The clip merge Preview (§048): what Merge will do — timing, destination (a choice for Stacked), subchannel mapping,
+/// counts, controller duplicates dropped, memory — then Merge (one undo step) or Cancel (no change).
 fn merge_preview(
-    ui: &mut egui::Ui,
-    d: &mut super::clip_merge_ui::MergeDialog,
-    accept_enter: bool,
-    outcome: &mut DialogOutcome,
+    ui: &mut egui::Ui, d: &mut super::clip_merge_ui::MergeDialog, accept_enter: bool, outcome: &mut DialogOutcome,
 ) {
     use plumspirit_engine::editor::clip_merge::MergeKind;
     let p = &d.plan;
@@ -902,55 +853,43 @@ fn merge_preview(
     };
     ui.label(what);
     ui.add_space(space::NORMAL);
-    egui::Grid::new("merge_preview")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("Timing");
-            ui.label(&d.span);
-            ui.end_row();
-            ui.label("Destination");
-            if p.kind == MergeKind::Stack && d.dests.len() > 1 {
-                let current = d
-                    .dests
-                    .iter()
-                    .find(|x| x.0 == d.want_dest)
-                    .map_or_else(String::new, |x| x.1.clone());
-                egui::ComboBox::from_id_salt("merge_dest")
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for (row, name) in &d.dests {
-                            ui.selectable_value(&mut d.want_dest, *row, name);
-                        }
-                    });
-            } else {
-                ui.label(&d.dest_name);
-            }
-            ui.end_row();
-            ui.label("Notes");
-            ui.label(group_digits(p.notes as u64));
-            ui.end_row();
-            ui.label("Events");
-            ui.label(if p.dropped_events == 0 {
-                format!(
-                    "{} controller / channel event(s), moved with their clips",
-                    group_digits(p.events as u64)
-                )
-            } else {
-                format!(
-                    "{} kept; {} dropped where a later clip has the same controller on the same channel at the same tick",
-                    group_digits(p.events as u64),
-                    group_digits(p.dropped_events as u64)
-                )
+    egui::Grid::new("merge_preview").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        ui.label("Timing");
+        ui.label(&d.span);
+        ui.end_row();
+        ui.label("Destination");
+        if p.kind == MergeKind::Stack && d.dests.len() > 1 {
+            let current = d.dests.iter().find(|x| x.0 == d.want_dest).map_or_else(String::new, |x| x.1.clone());
+            egui::ComboBox::from_id_salt("merge_dest").selected_text(current).show_ui(ui, |ui| {
+                for (row, name) in &d.dests {
+                    ui.selectable_value(&mut d.want_dest, *row, name);
+                }
             });
-            ui.end_row();
-            ui.label("Memory");
-            ui.label(format!(
-                "about {} (the undo history keeps it while the step is in it)",
-                crate::diagnostics::format_bytes(p.bytes)
-            ));
-            ui.end_row();
+        } else {
+            ui.label(&d.dest_name);
+        }
+        ui.end_row();
+        ui.label("Notes");
+        ui.label(group_digits(p.notes as u64));
+        ui.end_row();
+        ui.label("Events");
+        ui.label(if p.dropped_events == 0 {
+            format!("{} controller / channel event(s), moved with their clips", group_digits(p.events as u64))
+        } else {
+            format!(
+                "{} kept; {} dropped where a later clip has the same controller on the same channel at the same tick",
+                group_digits(p.events as u64),
+                group_digits(p.dropped_events as u64)
+            )
         });
+        ui.end_row();
+        ui.label("Memory");
+        ui.label(format!(
+            "about {} (the undo history keeps it while the step is in it)",
+            crate::diagnostics::format_bytes(p.bytes)
+        ));
+        ui.end_row();
+    });
     ui.add_space(space::NORMAL);
     if d.mapping.is_empty() {
         ui.label("Subchannels: unchanged (every note keeps its subchannel).");
@@ -960,14 +899,11 @@ fn merge_preview(
             group_digits(d.mapping.len() as u64),
             d.dest_name
         ));
-        egui::ScrollArea::vertical()
-            .max_height(140.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for line in &d.mapping {
-                    ui.label(RichText::new(line).size(theme::size::SMALL));
-                }
-            });
+        egui::ScrollArea::vertical().max_height(140.0).auto_shrink([false, true]).show(ui, |ui| {
+            for line in &d.mapping {
+                ui.label(RichText::new(line).size(theme::size::SMALL));
+            }
+        });
     }
     buttons_right(ui, |ui| {
         if ui.button("Cancel").clicked() {
@@ -980,96 +916,76 @@ fn merge_preview(
     });
 }
 
-/// The Track List Paste Repeat dialog (§089, the owner's reference: Number
-/// of times to paste, Paste spacing End to end / Even spacing, Paste every
-/// value + unit — greyed under End to end) plus Linked / Independent copies
-/// and the plan in words (or why the fields make none). OK = one undo step.
+/// The Track List Paste Repeat dialog (§089, the owner's reference: Number of times to paste, Paste spacing End to end
+/// / Even spacing, Paste every value + unit — greyed under End to end) plus Linked / Independent copies and the plan in
+/// words (or why the fields make none). OK = one undo step.
 fn repeat_dialog(
-    ui: &mut egui::Ui,
-    d: &mut super::clip_repeat_ui::RepeatDialog,
-    accept_enter: bool,
-    outcome: &mut DialogOutcome,
+    ui: &mut egui::Ui, d: &mut super::clip_repeat_ui::RepeatDialog, accept_enter: bool, outcome: &mut DialogOutcome,
 ) {
     use plumspirit_engine::transform::repeat::{MAX_COPIES, RepeatUnit};
-    // Enter while a number or text field is being typed in commits that
-    // field only; a second Enter (nothing being typed) is OK (GUI journey
-    // M2, V09-S15: typing −2 and Enter in a function's field applied).
+    // Enter while a number or text field is being typed in commits that field only; a second Enter (nothing being
+    // typed) is OK (GUI journey M2, V09-S15: typing −2 and Enter in a function's field applied).
     let typing = ui.ctx().egui_wants_keyboard_input();
-    egui::Grid::new("paste_repeat")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("Number of times to paste:");
-            ui.add(crate::ui::stepper::Stepper::new(&mut d.inputs.count).range(1..=MAX_COPIES));
-            ui.end_row();
-            ui.label("Paste spacing:");
-            ui.vertical(|ui| {
-                ui.radio_value(&mut d.inputs.even, false, "End to end");
-                ui.radio_value(&mut d.inputs.even, true, "Even spacing");
-            });
-            ui.end_row();
-            ui.label("Paste every:");
-            ui.add_enabled_ui(d.inputs.even, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut d.inputs.every).desired_width(80.0));
-                    egui::ComboBox::from_id_salt("paste_repeat_unit")
-                        .selected_text(RepeatUnit::ALL.get(d.inputs.unit).map_or("", |u| u.label()))
-                        .show_ui(ui, |ui| {
-                            for (i, u) in RepeatUnit::ALL.iter().enumerate() {
-                                ui.selectable_value(&mut d.inputs.unit, i, u.label());
-                            }
-                        });
-                });
-            });
-            ui.end_row();
-            ui.label("Copies:");
-            // Function 4 (on) chooses per generation instead.
-            let per_generation =
-                d.fx.get_raw("a4") == Some(&plumspirit_engine::transform::ParamValue::Bool(true));
-            ui.add_enabled_ui(!per_generation, |ui| {
-                ui.vertical(|ui| {
-                    ui.radio_value(&mut d.linked, true, "Linked (∞: the same notes)");
-                    ui.radio_value(&mut d.linked, false, "Independent copies");
-                });
-            })
-            .response
-            .on_disabled_hover_text(
-                "Linked-vs-Independent Repeat Mode (Advanced) chooses per generation.",
-            );
-            ui.end_row();
+    egui::Grid::new("paste_repeat").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        ui.label("Number of times to paste:");
+        ui.add(crate::ui::stepper::Stepper::new(&mut d.inputs.count).range(1..=MAX_COPIES));
+        ui.end_row();
+        ui.label("Paste spacing:");
+        ui.vertical(|ui| {
+            ui.radio_value(&mut d.inputs.even, false, "End to end");
+            ui.radio_value(&mut d.inputs.even, true, "Even spacing");
         });
+        ui.end_row();
+        ui.label("Paste every:");
+        ui.add_enabled_ui(d.inputs.even, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut d.inputs.every).desired_width(80.0));
+                egui::ComboBox::from_id_salt("paste_repeat_unit")
+                    .selected_text(RepeatUnit::ALL.get(d.inputs.unit).map_or("", |u| u.label()))
+                    .show_ui(ui, |ui| {
+                        for (i, u) in RepeatUnit::ALL.iter().enumerate() {
+                            ui.selectable_value(&mut d.inputs.unit, i, u.label());
+                        }
+                    });
+            });
+        });
+        ui.end_row();
+        ui.label("Copies:");
+        // Function 4 (on) chooses per generation instead.
+        let per_generation = d.fx.get_raw("a4") == Some(&plumspirit_engine::transform::ParamValue::Bool(true));
+        ui.add_enabled_ui(!per_generation, |ui| {
+            ui.vertical(|ui| {
+                ui.radio_value(&mut d.linked, true, "Linked (∞: the same notes)");
+                ui.radio_value(&mut d.linked, false, "Independent copies");
+            });
+        })
+        .response
+        .on_disabled_hover_text("Linked-vs-Independent Repeat Mode (Advanced) chooses per generation.");
+        ui.end_row();
+    });
     ui.add_space(space::NORMAL);
     // S15 (§094): the ten clip functions, drawn with the tool windows' rows.
-    egui::CollapsingHeader::new("Advanced")
-        .id_salt("paste_repeat_advanced")
-        .show(ui, |ui| {
-            let palette = theme::note_palette(ui.ctx());
-            let dark = ui.visuals().dark_mode;
-            let colors: Vec<egui::Color32> = d
-                .sub_ids
-                .iter()
-                .map(|&id| theme::subchannel_color(&palette, id, dark))
-                .collect();
-            let ectx = crate::ui::param_editors::EditorCtx {
-                sub_colors: &colors,
-                tracks: &[],
-                keys: d.keys,
-            };
-            egui::ScrollArea::vertical()
-                .id_salt("paste_repeat_functions")
-                .max_height(320.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    super::tools::function_sections(
-                        ui,
-                        plumspirit_engine::editor::clip_repeat::TOOL_ID,
-                        &plumspirit_engine::editor::clip_repeat::FUNCTIONS,
-                        super::clip_repeat_ui::param_defs(),
-                        &mut d.fx,
-                        &ectx,
-                    );
-                });
-        });
+    egui::CollapsingHeader::new("Advanced").id_salt("paste_repeat_advanced").show(ui, |ui| {
+        let palette = theme::note_palette(ui.ctx());
+        let dark = ui.visuals().dark_mode;
+        let colors: Vec<egui::Color32> =
+            d.sub_ids.iter().map(|&id| theme::subchannel_color(&palette, id, dark)).collect();
+        let ectx = crate::ui::param_editors::EditorCtx { sub_colors: &colors, tracks: &[], keys: d.keys };
+        egui::ScrollArea::vertical()
+            .id_salt("paste_repeat_functions")
+            .max_height(320.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                super::tools::function_sections(
+                    ui,
+                    plumspirit_engine::editor::clip_repeat::TOOL_ID,
+                    &plumspirit_engine::editor::clip_repeat::FUNCTIONS,
+                    super::clip_repeat_ui::param_defs(),
+                    &mut d.fx,
+                    &ectx,
+                );
+            });
+    });
     ui.add_space(space::NORMAL);
     match &d.plan {
         Ok(_) => {
@@ -1124,6 +1040,9 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
         Dialog::TrackProperties(..) => "Track Properties",
         Dialog::MergeClips(d) => d.plan.kind.label(),
         Dialog::RepeatClips(_) => "Paste Repeat",
+        Dialog::ClipProperties(_) => "Clip Properties",
+        Dialog::ConductorProperties(_) => "Conductor Properties",
+        Dialog::Instrument(_) => "Instrument",
         _ => "PlumSpirit",
     };
     let mut body = |ui: &mut egui::Ui| {
@@ -1139,12 +1058,19 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                 repeat_dialog(ui, d, accept_enter, &mut outcome);
                 error_line(ui, &d.error);
             }
-            Dialog::Dirty {
-                name,
-                then,
-                asks_path,
-                note,
-            } => {
+            Dialog::ClipProperties(d) => {
+                super::clip_props::ui(ui, d, accept_enter, &mut outcome);
+                error_line(ui, &d.error);
+            }
+            Dialog::Instrument(d) => {
+                super::instrument::ui(ui, d, accept_enter, &mut outcome);
+                error_line(ui, &d.error);
+            }
+            Dialog::ConductorProperties(d) => {
+                super::conductor_props::ui(ui, d, accept_enter, &mut outcome);
+                error_line(ui, &d.error);
+            }
+            Dialog::Dirty { name, then, asks_path, note } => {
                 heading(ui, &format!("Save changes to “{name}”?"));
                 ui.label(*note);
                 buttons_right(ui, |ui| {
@@ -1154,29 +1080,16 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     if ui.button("Don't Save").clicked() {
                         outcome = DialogOutcome::DirtyDiscard(then.clone());
                     }
-                    if ui
-                        .button(if *asks_path { "Save…" } else { "Save" })
-                        .clicked()
-                    {
+                    if ui.button(if *asks_path { "Save…" } else { "Save" }).clicked() {
                         outcome = DialogOutcome::DirtySave(then.clone());
                     }
                 });
             }
-            Dialog::DeleteTrack {
-                roots,
-                name,
-                notes,
-                events,
-                subtracks,
-                folder,
-            } => {
+            Dialog::DeleteTrack { roots, name, notes, events, subtracks, folder } => {
                 // v0.8: wording for a folder and for several tracks (it
                 // said "Delete “2 tracks”? This removes the track …").
                 let with_subs = if *subtracks > 0 {
-                    format!(
-                        " with their {} subtrack(s)",
-                        group_digits(*subtracks as u64)
-                    )
+                    format!(" with their {} subtrack(s)", group_digits(*subtracks as u64))
                 } else {
                     String::new()
                 };
@@ -1190,10 +1103,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         undo = super::keybinds::key_or_menu(super::commands::Command::Undo, "Edit → Undo")
                     ));
                 } else if roots.len() > 1 {
-                    heading(
-                        ui,
-                        &format!("Delete {} tracks?", group_digits(roots.len() as u64)),
-                    );
+                    heading(ui, &format!("Delete {} tracks?", group_digits(roots.len() as u64)));
                     ui.label(format!(
                         "This removes the {} selected tracks{with_subs} and everything in them: {} note(s) and {} other MIDI event(s). You can undo this with {undo}.",
                         group_digits(roots.len() as u64),
@@ -1202,13 +1112,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         undo = super::keybinds::key_or_menu(super::commands::Command::Undo, "Edit → Undo")
                     ));
                 } else if *subtracks > 0 {
-                    heading(
-                        ui,
-                        &format!(
-                            "Delete “{name}” and its {} subtrack(s)?",
-                            group_digits(*subtracks as u64)
-                        ),
-                    );
+                    heading(ui, &format!("Delete “{name}” and its {} subtrack(s)?", group_digits(*subtracks as u64)));
                     ui.label(format!(
                         "This removes the track, all of its subtracks and everything in them: {} note(s) and {} other MIDI event(s). You can undo this with {undo}.",
                         group_digits(*notes as u64),
@@ -1240,18 +1144,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::Scale {
-                axis,
-                text,
-                error,
-                focused,
-                preview,
-                summary,
-                fill_on,
-                fill,
-                prevent,
-                cleanup,
-            } => {
+            Dialog::Scale { axis, text, error, focused, preview, summary, fill_on, fill, prevent, cleanup } => {
                 let opts = plumspirit_engine::editor::ScaleY {
                     fill: (*axis == ScaleAxis::Y && *fill_on).then_some(*fill),
                     prevent_overlap: *axis == ScaleAxis::Y && *prevent,
@@ -1259,31 +1152,20 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                 };
                 heading(ui, axis.title());
                 ui.label(match axis {
-                    ScaleAxis::X => {
-                        "Scales the selected notes in time around the earliest selected note."
-                    }
-                    ScaleAxis::Y => {
-                        "Scales the selected pitches around the center of the selected pitch range."
-                    }
+                    ScaleAxis::X => "Scales the selected notes in time around the earliest selected note.",
+                    ScaleAxis::Y => "Scales the selected pitches around the center of the selected pitch range.",
                 });
                 ui.add_space(space::NORMAL);
                 ui.horizontal(|ui| {
                     ui.label("Factor");
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(text)
-                            .desired_width(160.0)
-                            .hint_text("e.g. 2, 0.5, -1, 1e3"),
-                    );
+                    let resp =
+                        ui.add(egui::TextEdit::singleline(text).desired_width(160.0).hint_text("e.g. 2, 0.5, -1, 1e3"));
                     if !*focused {
                         resp.request_focus();
                         *focused = true;
                     }
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        outcome = DialogOutcome::ScaleApply {
-                            axis: *axis,
-                            text: text.clone(),
-                            opts,
-                        };
+                        outcome = DialogOutcome::ScaleApply { axis: *axis, text: text.clone(), opts };
                     }
                 });
                 if *axis == ScaleAxis::Y {
@@ -1307,19 +1189,11 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         outcome = DialogOutcome::Closed;
                     }
                     if ui.button("Apply").clicked() {
-                        outcome = DialogOutcome::ScaleApply {
-                            axis: *axis,
-                            text: text.clone(),
-                            opts,
-                        };
+                        outcome = DialogOutcome::ScaleApply { axis: *axis, text: text.clone(), opts };
                     }
                 });
             }
-            Dialog::Message {
-                title,
-                body,
-                is_error,
-            } => {
+            Dialog::Message { title, body, is_error } => {
                 heading(ui, title);
                 if *is_error {
                     ui.colored_label(ui.visuals().error_fg_color, body.as_str());
@@ -1327,19 +1201,13 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     ui.label(body.as_str());
                 }
                 buttons_right(ui, |ui| {
-                    if ui.button("OK").clicked()
-                        || (accept_enter && ui.input(|i| i.key_pressed(Key::Enter)))
-                    {
+                    if ui.button("OK").clicked() || (accept_enter && ui.input(|i| i.key_pressed(Key::Enter))) {
                         outcome = DialogOutcome::Closed;
                     }
                 });
             }
             Dialog::ArchiveChooser(d) => archive_chooser(ui, d, accept_enter, &mut outcome),
-            Dialog::OpenCompatible {
-                path,
-                message,
-                keys,
-            } => {
+            Dialog::OpenCompatible { path, message, keys } => {
                 heading(ui, "MIDI file outside the MIDI specification");
                 ui.label(message.as_str());
                 ui.add_space(space::MICRO);
@@ -1359,11 +1227,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::OpenWideKeys {
-                path,
-                message,
-                compat,
-            } => {
+            Dialog::OpenWideKeys { path, message, compat } => {
                 heading(ui, "Non-standard 256-key MIDI file");
                 ui.label(message.as_str());
                 ui.add_space(space::MICRO);
@@ -1382,10 +1246,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                 });
             }
             Dialog::ConfirmOverwrite { path, purpose } => {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 heading(ui, &format!("Replace “{name}”?"));
                 ui.label(match purpose {
                     OverwriteFor::Export => "A file with this name already exists. It is replaced only after the new MIDI has been written and validated.",
@@ -1396,18 +1257,11 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         outcome = DialogOutcome::Closed;
                     }
                     if ui.button("Replace").clicked() {
-                        outcome = DialogOutcome::OverwriteConfirmed {
-                            path: path.clone(),
-                            purpose: purpose.clone(),
-                        };
+                        outcome = DialogOutcome::OverwriteConfirmed { path: path.clone(), purpose: purpose.clone() };
                     }
                 });
             }
-            Dialog::PathPrompt {
-                purpose,
-                text,
-                focused,
-            } => {
+            Dialog::PathPrompt { purpose, text, focused } => {
                 heading(ui, purpose.title());
                 ui.label("Path of the file:");
                 let resp = ui.add(egui::TextEdit::singleline(text).desired_width(440.0));
@@ -1421,21 +1275,12 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         outcome = DialogOutcome::Closed;
                     }
                     if (ui.button("OK").clicked() || enter) && !text.trim().is_empty() {
-                        outcome = DialogOutcome::PathEntered {
-                            purpose: purpose.clone(),
-                            path: PathBuf::from(text.trim()),
-                        };
+                        outcome =
+                            DialogOutcome::PathEntered { purpose: purpose.clone(), path: PathBuf::from(text.trim()) };
                     }
                 });
             }
-            Dialog::NewProject {
-                name,
-                bpm,
-                ppqn,
-                keys256,
-                error,
-                focused,
-            } => {
+            Dialog::NewProject { name, bpm, ppqn, keys256, error, focused } => {
                 heading(ui, "New Project");
                 let mut enter = false;
                 egui::Grid::new("new-project")
@@ -1471,14 +1316,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::ProjectProperties {
-                name,
-                bpm,
-                ppqn,
-                keys256,
-                error,
-                focused,
-            } => {
+            Dialog::ProjectProperties { name, bpm, ppqn, keys256, error, focused } => {
                 heading(ui, "Project Properties");
                 let mut enter = false;
                 egui::Grid::new("project-props")
@@ -1519,28 +1357,15 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         outcome = DialogOutcome::Closed;
                     }
                     if ui.button("OK").clicked() || enter {
-                        outcome = DialogOutcome::PropertiesApply {
-                            name: name.clone(),
-                            bpm: bpm.clone(),
-                            keys256: *keys256,
-                        };
+                        outcome =
+                            DialogOutcome::PropertiesApply { name: name.clone(), bpm: bpm.clone(), keys256: *keys256 };
                     }
                 });
             }
-            Dialog::ExportApproval {
-                lines,
-                corrections,
-                blocked,
-                structure,
-                wide,
-            } => {
+            Dialog::ExportApproval { lines, corrections, blocked, structure, wide } => {
                 heading(
                     ui,
-                    if corrections.is_some() || wide.is_some() {
-                        "Export MIDI"
-                    } else {
-                        "Export with conversion?"
-                    },
+                    if corrections.is_some() || wide.is_some() { "Export MIDI" } else { "Export with conversion?" },
                 );
                 if let Some(w) = wide.as_ref() {
                     ui.label(w.summary());
@@ -1551,8 +1376,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         } else {
                             RichText::new(p.label())
                         };
-                        ui.radio_value(&mut policy, p, text)
-                            .on_hover_text(ExportWideKeys::tip(p));
+                        ui.radio_value(&mut policy, p, text).on_hover_text(ExportWideKeys::tip(p));
                     }
                     if policy != w.policy {
                         outcome = DialogOutcome::ExportWideKeys(policy);
@@ -1619,85 +1443,47 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                     if ui
                         .add_enabled(!blocked, egui::Button::new(export))
-                        .on_disabled_hover_text("This cannot be written as described above; change the option or the project first.")
+                        .on_disabled_hover_text(
+                            "This cannot be written as described above; change the option or the project first.",
+                        )
                         .clicked()
                     {
                         outcome = DialogOutcome::ExportApproved;
                     }
                 });
             }
-            Dialog::Marker {
-                id,
-                title,
-                chapter,
-                start,
-                end,
-                by_duration,
-                hint,
-                error,
-                focused,
-            } => {
-                heading(
-                    ui,
-                    if id.is_some() {
-                        "Edit Marker"
-                    } else {
-                        "Add Marker"
-                    },
-                );
+            Dialog::Marker { id, title, chapter, start, end, by_duration, hint, error, focused } => {
+                heading(ui, if id.is_some() { "Edit Marker" } else { "Add Marker" });
                 let mut enter = false;
-                egui::Grid::new("marker")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        enter |= field(
-                            ui,
-                            "Title",
-                            title,
-                            "e.g. Intro, Verse, Drop",
-                            !*focused,
-                            true,
-                        );
-                        ui.label("Type");
+                egui::Grid::new("marker").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    enter |= field(ui, "Title", title, "e.g. Intro, Verse, Drop", !*focused, true);
+                    ui.label("Type");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(chapter, false, "Point").on_hover_text("One position with a label.");
+                        ui.radio_value(chapter, true, "Chapter").on_hover_text("A labeled span from Start to End.");
+                    });
+                    ui.end_row();
+                    enter |= field(ui, "Start (ticks)", start, "0", false, true);
+                    if *chapter {
+                        ui.label(if *by_duration { "Duration (ticks)" } else { "End (ticks)" });
                         ui.horizontal(|ui| {
-                            ui.radio_value(chapter, false, "Point")
-                                .on_hover_text("One position with a label.");
-                            ui.radio_value(chapter, true, "Chapter")
-                                .on_hover_text("A labeled span from Start to End.");
+                            let resp = ui.add(egui::TextEdit::singleline(end).desired_width(120.0));
+                            enter |= resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                            let before = *by_duration;
+                            ui.checkbox(by_duration, "as duration");
+                            // Switching keeps the same span.
+                            if before != *by_duration
+                                && let (Ok(s), Ok(v)) = (parse_tick(start, "start"), parse_tick(end, "end"))
+                            {
+                                let other = if *by_duration { v.checked_sub(s) } else { s.checked_add(v) };
+                                if let Some(o) = other {
+                                    *end = o.to_string();
+                                }
+                            }
                         });
                         ui.end_row();
-                        enter |= field(ui, "Start (ticks)", start, "0", false, true);
-                        if *chapter {
-                            ui.label(if *by_duration {
-                                "Duration (ticks)"
-                            } else {
-                                "End (ticks)"
-                            });
-                            ui.horizontal(|ui| {
-                                let resp =
-                                    ui.add(egui::TextEdit::singleline(end).desired_width(120.0));
-                                enter |=
-                                    resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                                let before = *by_duration;
-                                ui.checkbox(by_duration, "as duration");
-                                // Switching keeps the same span.
-                                if before != *by_duration
-                                    && let (Ok(s), Ok(v)) =
-                                        (parse_tick(start, "start"), parse_tick(end, "end"))
-                                {
-                                    let other = if *by_duration {
-                                        v.checked_sub(s)
-                                    } else {
-                                        s.checked_add(v)
-                                    };
-                                    if let Some(o) = other {
-                                        *end = o.to_string();
-                                    }
-                                }
-                            });
-                            ui.end_row();
-                        }
-                    });
+                    }
+                });
                 *focused = true;
                 if !hint.is_empty() {
                     ui.label(RichText::new(hint.as_str()).size(theme::size::SMALL).weak());
@@ -1716,58 +1502,29 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::TimeSignature {
-                id,
-                tick,
-                numerator,
-                denominator,
-                first,
-                hint,
-                error,
-                focused,
-            } => {
-                heading(
-                    ui,
-                    if id.is_some() {
-                        "Edit Time Signature"
-                    } else {
-                        "Add Time Signature"
-                    },
-                );
+            Dialog::TimeSignature { id, tick, numerator, denominator, first, hint, error, focused } => {
+                heading(ui, if id.is_some() { "Edit Time Signature" } else { "Add Time Signature" });
                 let mut enter = false;
-                egui::Grid::new("signature")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        enter |= field(ui, "Beats per bar", numerator, "4", !*focused, true);
-                        ui.label("Beat note");
-                        ui.horizontal(|ui| {
-                            let current = denominator.trim().to_owned();
-                            egui::ComboBox::from_id_salt("sig-denominator")
-                                .width(64.0)
-                                .selected_text(if current.is_empty() {
-                                    "4".to_owned()
-                                } else {
-                                    current.clone()
-                                })
-                                .show_ui(ui, |ui| {
-                                    for d in [1u32, 2, 4, 8, 16, 32, 64, 128] {
-                                        if ui
-                                            .selectable_label(
-                                                current == d.to_string(),
-                                                d.to_string(),
-                                            )
-                                            .clicked()
-                                        {
-                                            *denominator = d.to_string();
-                                        }
+                egui::Grid::new("signature").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    enter |= field(ui, "Beats per bar", numerator, "4", !*focused, true);
+                    ui.label("Beat note");
+                    ui.horizontal(|ui| {
+                        let current = denominator.trim().to_owned();
+                        egui::ComboBox::from_id_salt("sig-denominator")
+                            .width(64.0)
+                            .selected_text(if current.is_empty() { "4".to_owned() } else { current.clone() })
+                            .show_ui(ui, |ui| {
+                                for d in [1u32, 2, 4, 8, 16, 32, 64, 128] {
+                                    if ui.selectable_label(current == d.to_string(), d.to_string()).clicked() {
+                                        *denominator = d.to_string();
                                     }
-                                });
-                            ui.label(RichText::new("(1, 2, 4 … 128)").weak());
-                        });
-                        ui.end_row();
-                        enter |= field(ui, "At (ticks)", tick, "0", false, !*first);
+                                }
+                            });
+                        ui.label(RichText::new("(1, 2, 4 … 128)").weak());
                     });
+                    ui.end_row();
+                    enter |= field(ui, "At (ticks)", tick, "0", false, !*first);
+                });
                 *focused = true;
                 ui.label(
                     RichText::new("A change always starts a new bar; a bar it interrupts ends early. Bars keep counting from the start of the song.")
@@ -1791,38 +1548,73 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::Tempo {
-                id,
-                tick,
-                bpm,
-                linear,
-                first,
-                hint,
-                error,
-                focused,
-            } => {
-                heading(
-                    ui,
-                    if id.is_some() {
-                        "Edit Tempo"
-                    } else {
-                        "Add Tempo Change"
-                    },
-                );
+            Dialog::KeySignature { tick, sharps, minor, listed, hint, error, focused } => {
+                heading(ui, "Key Signature");
                 let mut enter = false;
-                egui::Grid::new("tempo")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        enter |= field(ui, "BPM", bpm, "e.g. 120, 174.5, 1e6", !*focused, true);
-                        enter |= field(ui, "At (ticks)", tick, "0", false, !*first);
-                        ui.label("Until the next point");
-                        ui.vertical(|ui| {
-                            ui.radio_value(linear, false, "Step: hold this tempo");
-                            ui.radio_value(linear, true, "Linear: ramp to the next point's tempo");
+                egui::Grid::new("key-signature").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label("Key");
+                    egui::ComboBox::from_id_salt("key-signature-key")
+                        .width(140.0)
+                        .selected_text(plumspirit_engine::editor::controllers::key_name(*sharps, *minor))
+                        .show_ui(ui, |ui| {
+                            for s in -7i8..=7 {
+                                let name = plumspirit_engine::editor::controllers::key_name(s, *minor);
+                                let count = match s {
+                                    0 => "no sharps or flats".to_owned(),
+                                    s if s > 0 => {
+                                        format!("{s} sharp{}", if s == 1 { "" } else { "s" })
+                                    }
+                                    s => {
+                                        format!("{} flat{}", -s, if s == -1 { "" } else { "s" })
+                                    }
+                                };
+                                ui.selectable_value(sharps, s, format!("{name} ({count})"));
+                            }
                         });
-                        ui.end_row();
+                    ui.end_row();
+                    ui.label("Mode");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(minor, false, "Major");
+                        ui.radio_value(minor, true, "Minor");
                     });
+                    ui.end_row();
+                    enter |= field(ui, "At (ticks)", tick, "0", !*focused, true);
+                });
+                *focused = true;
+                if !hint.is_empty() {
+                    ui.label(RichText::new(hint.as_str()).size(theme::size::SMALL).weak());
+                }
+                if !listed.is_empty() {
+                    let text = listed.iter().map(|(t, n)| format!("{n} at {t}")).collect::<Vec<_>>().join(", ");
+                    ui.label(RichText::new(format!("In the song: {text}.")).size(theme::size::SMALL).weak());
+                }
+                error_line(ui, error);
+                let here = tick.trim().parse::<u64>().ok().is_some_and(|t| listed.iter().any(|(k, _)| *k == t));
+                buttons_right(ui, |ui| {
+                    if ui.button("Cancel").clicked() {
+                        outcome = DialogOutcome::Closed;
+                    }
+                    if ui.button("OK").clicked() || enter {
+                        outcome = DialogOutcome::Apply;
+                    }
+                    if here && ui.button("Remove").clicked() {
+                        outcome = DialogOutcome::Delete;
+                    }
+                });
+            }
+            Dialog::Tempo { id, tick, bpm, linear, first, hint, error, focused } => {
+                heading(ui, if id.is_some() { "Edit Tempo" } else { "Add Tempo Change" });
+                let mut enter = false;
+                egui::Grid::new("tempo").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    enter |= field(ui, "BPM", bpm, "e.g. 120, 174.5, 1e6", !*focused, true);
+                    enter |= field(ui, "At (ticks)", tick, "0", false, !*first);
+                    ui.label("Until the next point");
+                    ui.vertical(|ui| {
+                        ui.radio_value(linear, false, "Step: hold this tempo");
+                        ui.radio_value(linear, true, "Linear: ramp to the next point's tempo");
+                    });
+                    ui.end_row();
+                });
                 *focused = true;
                 if !hint.is_empty() {
                     ui.label(RichText::new(hint.as_str()).size(theme::size::SMALL).weak());
@@ -1841,32 +1633,24 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::Controller {
-                kind,
-                channel,
-                index,
-                tick,
-                value,
-                error,
-                focused,
-            } => {
+            Dialog::Controller { kind, channel, index, tick, value, error, focused } => {
                 let verb = if index.is_some() { "Edit" } else { "Add" };
                 heading(ui, &format!("{verb} {} Event", kind.label()));
                 let hint = kind.range_text();
                 let mut enter = false;
-                egui::Grid::new("controller")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        enter |= field(ui, "Value", value, hint, !*focused, true);
-                        enter |= field(ui, "At (ticks)", tick, "0", false, true);
-                        ui.label("Channel");
-                        ui.label(format!("{}", *channel + 1));
-                        ui.end_row();
-                    });
+                egui::Grid::new("controller").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    enter |= field(ui, "Value", value, hint, !*focused, true);
+                    enter |= field(ui, "At (ticks)", tick, "0", false, true);
+                    ui.label("Channel");
+                    ui.label(format!("{}", *channel + 1));
+                    ui.end_row();
+                });
                 *focused = true;
                 let about = match *kind {
-                    ControllerKind::PitchBend => "Pitch Bend is a 14-bit MIDI message; how far it bends depends on the instrument's bend range.".to_owned(),
+                    ControllerKind::PitchBend => {
+                        "Pitch Bend is a 14-bit MIDI message; how far it bends depends on the instrument's bend range."
+                            .to_owned()
+                    }
                     ControllerKind::Cc(n) => {
                         let mut t = format!("{} is MIDI Control Change {n}.", kind.label());
                         if !controllers::internal_synth_responds(*kind) {
@@ -1877,11 +1661,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                 };
                 ui.label(RichText::new(about).size(theme::size::SMALL).weak());
                 if let Some(c) = kind.caution() {
-                    ui.label(
-                        RichText::new(c)
-                            .size(theme::size::SMALL)
-                            .color(ui.visuals().warn_fg_color),
-                    );
+                    ui.label(RichText::new(c).size(theme::size::SMALL).color(ui.visuals().warn_fg_color));
                 }
                 error_line(ui, error);
                 let editing = index.is_some();
@@ -1897,30 +1677,14 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::MasterVolume {
-                id,
-                tick,
-                value,
-                error,
-                focused,
-            } => {
+            Dialog::MasterVolume { id, tick, value, error, focused } => {
                 let verb = if id.is_some() { "Edit" } else { "Add" };
                 heading(ui, &format!("{verb} Master Volume"));
                 let mut enter = false;
-                egui::Grid::new("master")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        enter |= field(
-                            ui,
-                            "Level",
-                            value,
-                            "0% … 100% (or #0 … #16383)",
-                            !*focused,
-                            true,
-                        );
-                        enter |= field(ui, "At (ticks)", tick, "0", false, true);
-                    });
+                egui::Grid::new("master").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    enter |= field(ui, "Level", value, "0% … 100% (or #0 … #16383)", !*focused, true);
+                    enter |= field(ui, "At (ticks)", tick, "0", false, true);
+                });
                 *focused = true;
                 ui.label(
                     RichText::new("Master Volume is global (Conductor): it scales the whole output from this point on. It is exported as a Universal Master Volume SysEx message (F0 7F 7F 04 01 … F7).")
@@ -1982,19 +1746,12 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::PlayingTime {
-                draft,
-                lines,
-                converted,
-                speed,
-            } => {
+            Dialog::PlayingTime { draft, lines, converted, speed } => {
                 ui.set_min_width(520.0);
                 ui.set_max_width(640.0);
                 heading(ui, "Playing Time");
                 let conv = converted.clone();
-                if let Some(t) =
-                    super::timing::playing_time_ui(ui, draft, lines, *speed, &|_| conv.clone())
-                {
+                if let Some(t) = super::timing::playing_time_ui(ui, draft, lines, *speed, &|_| conv.clone()) {
                     outcome = DialogOutcome::GoTo(t);
                 }
                 buttons_right(ui, |ui| {
@@ -2014,22 +1771,14 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                     if ui
                         .button("Apply")
-                        .on_hover_text(
-                            "Save the list and use the selected function with the f(t) tool",
-                        )
+                        .on_hover_text("Save the list and use the selected function with the f(t) tool")
                         .clicked()
                     {
                         outcome = DialogOutcome::Apply;
                     }
                 });
             }
-            Dialog::AddMany {
-                what,
-                target,
-                count,
-                error,
-                focused,
-            } => {
+            Dialog::AddMany { what, target, count, error, focused } => {
                 let (title, text, unit) = match what {
                     AddManyKind::Subtracks(_) => (
                         "Add Subtracks",
@@ -2050,11 +1799,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                 let mut enter = false;
                 ui.horizontal(|ui| {
                     ui.label("Count");
-                    let r = ui.add(
-                        egui::TextEdit::singleline(count)
-                            .desired_width(100.0)
-                            .hint_text("e.g. 10, 1000"),
-                    );
+                    let r = ui.add(egui::TextEdit::singleline(count).desired_width(100.0).hint_text("e.g. 10, 1000"));
                     if !*focused {
                         r.request_focus();
                         *focused = true;
@@ -2087,11 +1832,8 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                 let mut enter = false;
                 ui.horizontal(|ui| {
                     ui.label("Count");
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut d.count)
-                            .desired_width(100.0)
-                            .hint_text("e.g. 16, 100"),
-                    );
+                    let r =
+                        ui.add(egui::TextEdit::singleline(&mut d.count).desired_width(100.0).hint_text("e.g. 16, 100"));
                     if !d.focused {
                         r.request_focus();
                         d.focused = true;
@@ -2142,12 +1884,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     outcome = DialogOutcome::AddTracks(at, n);
                 }
             }
-            Dialog::Percent {
-                what,
-                text,
-                error,
-                focused,
-            } => {
+            Dialog::Percent { what, text, error, focused } => {
                 let (title, body) = match what {
                     PercentKind::OnionOpacity => (
                         "Ghost Opacity",
@@ -2168,10 +1905,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                 let mut value = whole_percent(text).unwrap_or(50);
                 let mut enter = false;
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Slider::new(&mut value, 0..=100).show_value(false))
-                        .changed()
-                    {
+                    if ui.add(egui::Slider::new(&mut value, 0..=100).show_value(false)).changed() {
                         *text = value.to_string();
                     }
                     let r = ui.add(egui::TextEdit::singleline(text).desired_width(48.0));
@@ -2208,52 +1942,31 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     if ui.button("Cancel").clicked() {
                         outcome = DialogOutcome::Closed;
                     }
-                    if ui.button("Create").clicked()
-                        || (accept_enter && ui.input(|i| i.key_pressed(Key::Enter)))
-                    {
-                        outcome = DialogOutcome::CreateSubchannel {
-                            track: *track,
-                            id: *id,
-                            channel: *channel,
-                        };
+                    if ui.button("Create").clicked() || (accept_enter && ui.input(|i| i.key_pressed(Key::Enter))) {
+                        outcome = DialogOutcome::CreateSubchannel { track: *track, id: *id, channel: *channel };
                     }
                 });
             }
-            Dialog::EditSubchannel {
-                track,
-                id,
-                name,
-                channel,
-                move_notes,
-                error,
-            } => {
+            Dialog::EditSubchannel { track, id, name, channel, move_notes, error } => {
                 heading(ui, &format!("Subchannel {}", id.number()));
                 ui.label("The subchannel number and color are PlumSpirit's own. The MIDI channel is the real channel (1–16) its notes play and export on.");
                 ui.add_space(space::NORMAL);
                 let mut ch = u16::from(*channel) + 1;
-                egui::Grid::new("sub-edit")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label("Name");
-                        ui.add(
-                            egui::TextEdit::singleline(name)
-                                .desired_width(200.0)
-                                .hint_text(format!("Subchannel {}", id.number())),
-                        );
-                        ui.end_row();
-                        ui.label("MIDI channel");
-                        ui.add(crate::ui::stepper::Stepper::new(&mut ch).range(1..=16));
-                        ui.end_row();
-                    });
+                egui::Grid::new("sub-edit").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label("Name");
+                    ui.add(
+                        egui::TextEdit::singleline(name)
+                            .desired_width(200.0)
+                            .hint_text(format!("Subchannel {}", id.number())),
+                    );
+                    ui.end_row();
+                    ui.label("MIDI channel");
+                    ui.add(crate::ui::stepper::Stepper::new(&mut ch).range(1..=16));
+                    ui.end_row();
+                });
                 *channel = (ch.clamp(1, 16) - 1) as u8;
-                ui.checkbox(
-                    move_notes,
-                    "Also move this subchannel's existing notes to that MIDI channel",
-                )
-                .on_hover_text(
-                    "Off: only new notes use the new channel; existing notes keep theirs.",
-                );
+                ui.checkbox(move_notes, "Also move this subchannel's existing notes to that MIDI channel")
+                    .on_hover_text("Off: only new notes use the new channel; existing notes keep theirs.");
                 error_line(ui, error);
                 buttons_right(ui, |ui| {
                     if ui.button("Cancel").clicked() {
@@ -2270,12 +1983,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
-            Dialog::DeleteSubchannel {
-                track,
-                id,
-                name,
-                notes,
-            } => {
+            Dialog::DeleteSubchannel { track, id, name, notes } => {
                 heading(ui, &format!("Delete “{name}”?"));
                 ui.label(format!(
                     "Subchannel {} contains {} note(s); they are deleted with it. Controller events stay (they belong to the track's MIDI channels). You can undo this with {undo}.",
@@ -2288,38 +1996,23 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                         outcome = DialogOutcome::Closed;
                     }
                     if ui.button("Delete Subchannel").clicked() {
-                        outcome = DialogOutcome::DeleteSubchannel {
-                            track: *track,
-                            id: *id,
-                        };
+                        outcome = DialogOutcome::DeleteSubchannel { track: *track, id: *id };
                     }
                 });
             }
-            Dialog::MoveToSubchannel {
-                number,
-                set_channel,
-                error,
-                focused,
-            } => {
+            Dialog::MoveToSubchannel { number, set_channel, error, focused } => {
                 heading(ui, "Move Selected Notes to Subchannel");
                 let mut enter = false;
                 ui.horizontal(|ui| {
                     ui.label("Subchannel");
-                    let r = ui.add(
-                        egui::TextEdit::singleline(number)
-                            .desired_width(90.0)
-                            .hint_text("number"),
-                    );
+                    let r = ui.add(egui::TextEdit::singleline(number).desired_width(90.0).hint_text("number"));
                     if !*focused {
                         r.request_focus();
                         *focused = true;
                     }
                     enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 });
-                ui.checkbox(
-                    set_channel,
-                    "Also give the notes that subchannel's MIDI channel",
-                );
+                ui.checkbox(set_channel, "Also give the notes that subchannel's MIDI channel");
                 error_line(ui, error);
                 let mut apply = enter;
                 buttons_right(ui, |ui| {
@@ -2329,10 +2022,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     apply |= ui.button("Move").clicked();
                 });
                 if apply {
-                    outcome = DialogOutcome::MoveToSubchannel {
-                        number: number.clone(),
-                        set_channel: *set_channel,
-                    };
+                    outcome = DialogOutcome::MoveToSubchannel { number: number.clone(), set_channel: *set_channel };
                 }
             }
             Dialog::ImportIntoTrack(d) => {
@@ -2368,19 +2058,17 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     outcome = DialogOutcome::PreviewToggled(d.preview);
                 }
                 ui.add_space(space::MICRO);
-                egui::ScrollArea::vertical()
-                    .max_height(180.0)
-                    .show(ui, |ui| {
-                        for l in &d.lines {
-                            ui.label(RichText::new(l.as_str()).size(theme::size::SMALL));
-                        }
-                        if d.busy {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(RichText::new("Preparing…").size(theme::size::SMALL));
-                            });
-                        }
-                    });
+                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                    for l in &d.lines {
+                        ui.label(RichText::new(l.as_str()).size(theme::size::SMALL));
+                    }
+                    if d.busy {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new("Preparing…").size(theme::size::SMALL));
+                        });
+                    }
+                });
                 error_line(ui, &d.error);
                 let can = !d.busy && d.error.is_none();
                 buttons_right(ui, |ui| {
@@ -2392,13 +2080,24 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
                     }
                 });
             }
+            Dialog::ConfirmRemoval { name, notes } => {
+                let notes = plumspirit_engine::midi::group_digits(*notes);
+                heading(ui, &format!("Remove {notes} notes?"));
+                ui.label(format!("{name} removes {notes} notes. Undo brings them back."));
+                buttons_right(ui, |ui| {
+                    if ui.button("Cancel").clicked() {
+                        outcome = DialogOutcome::Closed;
+                    }
+                    if ui.button("Remove").clicked() {
+                        outcome = DialogOutcome::ConfirmRemoval;
+                    }
+                });
+            }
             Dialog::TooLargeForUndo { label, message } => {
                 heading(ui, &format!("Apply “{label}” without undo?"));
                 ui.label(message.as_str());
                 ui.add_space(space::MICRO);
-                ui.label(
-                    "If you continue, this edit cannot be undone and the undo history is cleared.",
-                );
+                ui.label("If you continue, this edit cannot be undone and the undo history is cleared.");
                 buttons_right(ui, |ui| {
                     if ui.button("Cancel").clicked() {
                         outcome = DialogOutcome::Closed;
@@ -2422,9 +2121,7 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
             .show(ctx, |ui| body(ui));
         !open || ctx.input(|i| i.key_pressed(Key::Escape))
     } else {
-        Modal::new(Id::new("plumspirit-dialog"))
-            .show(ctx, |ui| body(ui))
-            .should_close()
+        Modal::new(Id::new("plumspirit-dialog")).show(ctx, |ui| body(ui)).should_close()
     };
     if should_close && outcome == DialogOutcome::Open {
         outcome = DialogOutcome::Closed;
@@ -2432,14 +2129,10 @@ pub fn show(dialog: &mut Dialog, ctx: &egui::Context, accept_enter: bool) -> Dia
     outcome
 }
 
-/// B1-0115 / B1-0116: Scale Y's three modes (Transform existing notes, Fill
-/// added rows, Copy by pitch step), their Duplicate Notes options and the
-/// Scale Y overlap prevention. `fill_on` = Duplicate Notes (off: Transform).
+/// B1-0115 / B1-0116: Scale Y's three modes (Transform existing notes, Fill added rows, Copy by pitch step), their
+/// Duplicate Notes options and the Scale Y overlap prevention. `fill_on` = Duplicate Notes (off: Transform).
 pub(crate) fn scale_y_options(
-    ui: &mut egui::Ui,
-    fill_on: &mut bool,
-    fill: &mut plumspirit_engine::transform::geom::Fill,
-    prevent: &mut bool,
+    ui: &mut egui::Ui, fill_on: &mut bool, fill: &mut plumspirit_engine::transform::geom::Fill, prevent: &mut bool,
     cleanup: &mut plumspirit_engine::transform::geom::ScaleYCleanup,
 ) {
     use plumspirit_engine::transform::geom::{FillMode, MAX_FILL_COPIES, MAX_FILL_STEP};

@@ -1,21 +1,16 @@
-//! Note Properties → Ranges (v1.0-beta1 B1-0078, contract §010): any number
-//! of range rows (bounded by [`MAX_ROWS`]), each with its own switch, target
-//! (ticks, gates, transpose, keys, velocities, channels, subchannels or a
-//! controller value), the part of the selection it covers (`span`, along
-//! time, key, note order or velocity), the values it runs through (`from` →
-//! `to`, through its own graph — per-point smoothness and Overshoot, §017)
-//! and how it combines with what is already there (`blend`).
+//! Note Properties → Ranges (v1.0-beta1 B1-0078, contract §010): any number of range rows (bounded by [`MAX_ROWS`]),
+//! each with its own switch, target (ticks, gates, transpose, keys, velocities, channels, subchannels or a controller
+//! value), the part of the selection it covers (`span`, along time, key, note order or velocity), the values it runs
+//! through (`from` → `to`, through its own graph — per-point smoothness and Overshoot, §017) and how it combines with
+//! what is already there (`blend`).
 //!
-//! Rows apply **in order, top to bottom**: a later row works on the value the
-//! rows above it left, so overlapping rows are deterministic — with Set the
-//! last one wins, Add / Multiply accumulate, Min / Max cap.
-//! [`overlaps`] lists where two rows of the same target meet, for the
-//! window's explanation.
+//! Rows apply **in order, top to bottom**: a later row works on the value the rows above it left, so overlapping rows
+//! are deterministic — with Set the last one wins, Add / Multiply accumulate, Min / Max cap. [`overlaps`] lists where
+//! two rows of the same target meet, for the window's explanation.
 //!
-//! The rows travel as one text parameter (presets, Undo, Preview are the
-//! platform's): rows separated by `|`, fields by `~`:
-//! `on~target[:cc]~across~lo~hi~from~to~blend~graph`, the graph in
-//! [`Curve::to_text`] form (it never contains `|` or `~`).
+//! The rows travel as one text parameter (presets, Undo, Preview are the platform's): rows separated by `|`, fields by
+//! `~`: `on~target[:cc]~across~lo~hi~from~to~blend~graph`, the graph in [`Curve::to_text`] form (it never contains `|`
+//! or `~`).
 
 use crate::transform::param::Curve;
 
@@ -43,14 +38,12 @@ pub enum Target {
     Channels,
     /// Subchannel: its place in the track's list (0 = the first).
     Subchannels,
-    /// A controller value 0 – 127 at the note's start, on its channel
-    /// (controllers 0 – [`MAX_CONTROLLER`]).
+    /// A controller value 0 – 127 at the note's start, on its channel (controllers 0 – [`MAX_CONTROLLER`]).
     Controller(u8),
 }
 
-/// The highest controller a range (or a Note Properties formula) writes:
-/// CC 120 – 127 are channel-mode messages (All Notes Off, Reset All
-/// Controllers …) that the controller editor only adds one at a time.
+/// The highest controller a range (or a Note Properties formula) writes: CC 120 – 127 are channel-mode messages (All
+/// Notes Off, Reset All Controllers …) that the controller editor only adds one at a time.
 pub const MAX_CONTROLLER: u8 = 119;
 
 impl Target {
@@ -111,8 +104,7 @@ impl Target {
         })
     }
 
-    /// Whether two targets change the same thing (offsets and absolute
-    /// values of the same property count as the same).
+    /// Whether two targets change the same thing (offsets and absolute values of the same property count as the same).
     pub fn same_property(self, o: Target) -> bool {
         let p = |t: Target| match t {
             Target::Transpose | Target::Keys => 0u16,
@@ -209,13 +201,7 @@ pub enum Blend {
 }
 
 impl Blend {
-    pub const ALL: [Blend; 5] = [
-        Blend::Set,
-        Blend::Add,
-        Blend::Multiply,
-        Blend::Min,
-        Blend::Max,
-    ];
+    pub const ALL: [Blend; 5] = [Blend::Set, Blend::Add, Blend::Multiply, Blend::Min, Blend::Max];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -261,15 +247,13 @@ pub struct RangeRow {
     pub on: bool,
     pub target: Target,
     pub across: Across,
-    /// The part of the selection the row covers, 0 – 1 along `across`
-    /// (inclusive; `lo ≤ hi`).
+    /// The part of the selection the row covers, 0 – 1 along `across` (inclusive; `lo ≤ hi`).
     pub span: (f64, f64),
     /// The values at the span's start and end (through the graph).
     pub from: i64,
     pub to: i64,
     pub blend: Blend,
-    /// The graph from `from` (0) to `to` (1) across the span; it may
-    /// overshoot (§017).
+    /// The graph from `from` (0) to `to` (1) across the span; it may overshoot (§017).
     pub graph: Curve,
 }
 
@@ -289,8 +273,7 @@ impl RangeRow {
         }
     }
 
-    /// The row's value at position `u` (0 – 1 along `across`), or `None`
-    /// outside its span or when it is off.
+    /// The row's value at position `u` (0 – 1 along `across`), or `None` outside its span or when it is off.
     #[inline]
     pub fn value_at(&self, u: f64) -> Option<f64> {
         let (lo, hi) = self.span;
@@ -333,8 +316,7 @@ impl RangeRow {
                 "CC {n} is a channel-mode message (CC 120 – 127: All Notes Off and the like); a range writes CC 0 – {MAX_CONTROLLER}"
             ));
         }
-        let target =
-            Target::from_key(f[1]).ok_or_else(|| format!("unknown target \"{}\"", f[1]))?;
+        let target = Target::from_key(f[1]).ok_or_else(|| format!("unknown target \"{}\"", f[1]))?;
         let across = Across::from_key(f[2]).ok_or_else(|| format!("unknown axis \"{}\"", f[2]))?;
         let num = |s: &str| -> Result<f64, String> {
             s.parse::<f64>()
@@ -352,34 +334,19 @@ impl RangeRow {
         let (from, to) = (int(f[5])?, int(f[6])?);
         let blend = Blend::from_key(f[7]).ok_or_else(|| format!("unknown blend \"{}\"", f[7]))?;
         let graph = Curve::from_text(f[8]).ok_or_else(|| "the graph is not valid".to_owned())?;
-        Ok(RangeRow {
-            on,
-            target,
-            across,
-            span: (lo.min(hi), lo.max(hi)),
-            from,
-            to,
-            blend,
-            graph,
-        })
+        Ok(RangeRow { on, target, across, span: (lo.min(hi), lo.max(hi)), from, to, blend, graph })
     }
 }
 
 /// The rows as their parameter text.
 pub fn to_text(rows: &[RangeRow]) -> String {
-    rows.iter()
-        .map(RangeRow::to_text)
-        .collect::<Vec<_>>()
-        .join("|")
+    rows.iter().map(RangeRow::to_text).collect::<Vec<_>>().join("|")
 }
 
 /// Parses the rows parameter (empty text = no rows). Errors name the row.
 pub fn parse(text: &str) -> Result<Vec<RangeRow>, String> {
     if text.len() > MAX_TEXT {
-        return Err(format!(
-            "The ranges are longer than {} KB.",
-            MAX_TEXT / 1000
-        ));
+        return Err(format!("The ranges are longer than {} KB.", MAX_TEXT / 1000));
     }
     let t = text.trim();
     if t.is_empty() {
@@ -396,8 +363,7 @@ pub fn parse(text: &str) -> Result<Vec<RangeRow>, String> {
         .collect()
 }
 
-/// Two switched-on rows of the same property whose spans meet on the same
-/// axis: where, and which applies last.
+/// Two switched-on rows of the same property whose spans meet on the same axis: where, and which applies last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overlap {
     /// The earlier and the later row (0-based; the later one applies last).
@@ -407,10 +373,8 @@ pub struct Overlap {
     pub span: (f64, f64),
 }
 
-/// Every overlap between switched-on rows of the same property along the
-/// same axis (rows on different axes may also meet note by note; they are
-/// listed with the full span when both cover all of it). O(rows²) — rows
-/// are few.
+/// Every overlap between switched-on rows of the same property along the same axis (rows on different axes may also
+/// meet note by note; they are listed with the full span when both cover all of it). O(rows²) — rows are few.
 pub fn overlaps(rows: &[RangeRow]) -> Vec<Overlap> {
     let mut out = Vec::new();
     for (a, ra) in rows.iter().enumerate() {
@@ -426,11 +390,7 @@ pub fn overlaps(rows: &[RangeRow]) -> Vec<Overlap> {
                 continue;
             };
             if span.0 <= span.1 {
-                out.push(Overlap {
-                    first: a,
-                    last: b,
-                    span,
-                });
+                out.push(Overlap { first: a, last: b, span });
             }
         }
     }
@@ -500,8 +460,7 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
-        let e = parse("1~vel~time~0~1~40~120~set~0;0,0;1,1|1~x~time~0~1~0~1~set~0;0,0;1,1")
-            .unwrap_err();
+        let e = parse("1~vel~time~0~1~40~120~set~0;0,0;1,1|1~x~time~0~1~0~1~set~0;0,0;1,1").unwrap_err();
         assert!(e.starts_with("Range 2: unknown target"), "{e}");
         let e = parse("1~cc:123~time~0~1~40~120~set~0;0,0;1,1").unwrap_err();
         assert!(e.contains("CC 123 is a channel-mode message"), "{e}");
@@ -523,11 +482,7 @@ mod tests {
         assert_eq!(r.value_at(0.75), Some(80.0));
         assert_eq!(r.value_at(1.0), Some(120.0));
         r.graph = Curve::new(vec![(0.0, 0.0), (1.0, 1.5)]).with_overshoot(0.5);
-        assert_eq!(
-            r.value_at(1.0),
-            Some(160.0),
-            "overshoot passes the To value"
-        );
+        assert_eq!(r.value_at(1.0), Some(160.0), "overshoot passes the To value");
         r.on = false;
         assert_eq!(r.value_at(0.75), None);
         // A zero-width span covers its point.
@@ -540,11 +495,7 @@ mod tests {
     #[test]
     fn blends_combine_in_order_and_overlaps_are_listed() {
         assert_eq!(Blend::Set.apply(50.0, 80.0, 50.0, false), 80.0);
-        assert_eq!(
-            Blend::Set.apply(70.0, 5.0, 60.0, true),
-            65.0,
-            "an offset from the note's own"
-        );
+        assert_eq!(Blend::Set.apply(70.0, 5.0, 60.0, true), 65.0, "an offset from the note's own");
         assert_eq!(Blend::Add.apply(70.0, 5.0, 60.0, false), 75.0);
         assert_eq!(Blend::Multiply.apply(80.0, 50.0, 0.0, false), 40.0);
         assert_eq!(Blend::Min.apply(80.0, 60.0, 0.0, false), 60.0);
@@ -562,24 +513,10 @@ mod tests {
         let o = overlaps(&rows);
         assert_eq!(
             o,
-            vec![
-                Overlap {
-                    first: 0,
-                    last: 1,
-                    span: (0.4, 0.6)
-                },
-                Overlap {
-                    first: 3,
-                    last: 4,
-                    span: (0.0, 1.0)
-                },
-            ]
+            vec![Overlap { first: 0, last: 1, span: (0.4, 0.6) }, Overlap { first: 3, last: 4, span: (0.0, 1.0) },]
         );
         let s = explain(&rows, &o[0]);
-        assert_eq!(
-            s,
-            "Ranges 1 and 2 meet (time 40 % – 60 %): range 2 applies last and adds to what range 1 set."
-        );
+        assert_eq!(s, "Ranges 1 and 2 meet (time 40 % – 60 %): range 2 applies last and adds to what range 1 set.");
         let mut off = rows.clone();
         off[1].on = false;
         assert_eq!(overlaps(&off).len(), 1);

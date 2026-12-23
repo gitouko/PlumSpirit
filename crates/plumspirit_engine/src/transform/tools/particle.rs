@@ -1,7 +1,4 @@
-//! Particle Burst's v0.9 kernel (V09-S41, `docs/TRANSFORM_ENGINE.md`
-//! "Particle Burst"): the functions declared by id beside the v0.8 kernel
-//! (`xfield.rs` `particle_build`, untouched — it hands over when a new switch
-//! or a Control Sweep is on), with Control Sweeps per note.
+//! Particle Burst (`docs/TRANSFORM_ENGINE.md` "Particle Burst"), with Control Sweeps per note.
 //!
 //! v0.8's rule: every note emits k fragments (a03: k from its velocity) at
 //! angles across a cone (a01 all around, a02 a direction and width; a08 a
@@ -35,17 +32,10 @@ use super::xgeom::{noise2, sub_stepped, vel_scaled};
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-/// The switches of the v0.9 functions.
-pub(super) const NEW: [&str; 11] = [
-    "n01", "n02", "n03", "n04", "n05", "n06", "n07", "n08", "n09", "n10", "n11",
-];
 pub(super) const TARGETS: &[&str] = &["A track", "A subchannel"];
 pub(super) const COLOUR_BY: &[&str] = &["Age", "Speed", "Direction"];
 pub(super) const ARRIVAL: &[&str] = &["At the note start", "Before it"];
 pub(super) const SHAPES: &[&str] = &["Ring", "Star", "Heart", "Spiral"];
-
-/// The most emissions of n02 a note may make (beyond, the bound refuses).
-const MAX_EMISSIONS: u64 = 1 << 20;
 
 #[derive(Clone, Debug)]
 struct QCfg {
@@ -96,10 +86,7 @@ impl QCfg {
         let (dir, width) = if p.adv(1) {
             (0.0, 2.0 * PI)
         } else if p.adv(2) {
-            (
-                p.float("a2.dir") * PI / 180.0,
-                p.float("a2.width") * PI / 180.0,
-            )
+            (p.float("a2.dir") * PI / 180.0, p.float("a2.width") * PI / 180.0)
         } else {
             (0.0, PI / 3.0)
         };
@@ -112,11 +99,7 @@ impl QCfg {
             dir,
             width,
             full: p.adv(1),
-            count_max: if p.adv(3) {
-                p.int("a3.max").clamp(1, 256) as usize
-            } else {
-                6
-            },
+            count_max: if p.adv(3) { p.int("a3.max").clamp(1, 256) as usize } else { 6 },
             by_vel: p.adv(3),
             vdec: p.adv(4).then(|| p.float("a4.decay") / 100.0),
             gdec: p.adv(5).then(|| p.float("a5.decay") / 100.0),
@@ -126,15 +109,12 @@ impl QCfg {
             cycle: p.adv(9),
             second: p.adv(10).then(|| p.int("a10.count").clamp(1, 16) as usize),
             metric: p.flag("n01").then(|| {
-                (
-                    note_value(p.choice("n01.grid"), p.ticks("n01.ticks"), b.ctx).max(1),
-                    Arc::new(p.list("n01.pattern")),
-                )
+                (note_value(p.choice("n01.grid"), p.ticks("n01.ticks"), b.ctx).max(1), Arc::new(p.list("n01.pattern")))
             }),
             emission: p.flag("n02").then(|| {
                 let dur = p.ticks("n02.duration") as f64;
                 let every = b.ctx.ppq.max(1) as f64 / p.float("n02.rate").clamp(0.25, 256.0);
-                let count = (dur / every).floor().min(MAX_EMISSIONS as f64) as u64 + 1;
+                let count = ((dur / every).floor() as u64).saturating_add(1);
                 (count, every)
             }),
             bounce: p.flag("n03").then(|| {
@@ -146,43 +126,15 @@ impl QCfg {
             }),
             trail: p
                 .flag("n04")
-                .then(|| {
-                    (
-                        p.ticks("n04.length") as f64,
-                        p.int("n04.density").clamp(1, 64) as u32,
-                    )
-                })
+                .then(|| (p.ticks("n04.length") as f64, p.int("n04.density").clamp(1, 64) as u32))
                 .filter(|t| t.0 > 0.0),
             attract: p.flag("n05").then(|| pc("n05.strength").clamp(0.0, 1.0)),
-            wind: if p.flag("n06") {
-                (pc("n06.time"), pc("n06.pitch"))
-            } else {
-                (0.0, 0.0)
-            },
-            colours: p
-                .flag("n07")
-                .then(|| (Arc::new(p.list("n07.palette")), p.choice("n07.by").min(2))),
-            lattice: p.flag("n08").then(|| {
-                Lattice::of_scale(&Scale::new(p.choice("n08.key"), p.choice("n08.scale")))
-            }),
-            implode: p.flag("n09").then(|| {
-                (
-                    pc("n09.radius").clamp(0.01, 1.0),
-                    p.choice("n09.arrival") == 1,
-                )
-            }),
-            shape: p.flag("n10").then(|| {
-                (
-                    p.choice("n10.shape").min(3),
-                    pc("n10.size").clamp(0.01, 1.0),
-                )
-            }),
-            turb: p.flag("n11").then(|| {
-                (
-                    pc("n11.amount").clamp(0.0, 1.0),
-                    pc("n11.scale").clamp(0.01, 1.0),
-                )
-            }),
+            wind: if p.flag("n06") { (pc("n06.time"), pc("n06.pitch")) } else { (0.0, 0.0) },
+            colours: p.flag("n07").then(|| (Arc::new(p.list("n07.palette")), p.choice("n07.by").min(2))),
+            lattice: p.flag("n08").then(|| Lattice::of_scale(&Scale::new(p.choice("n08.key"), p.choice("n08.scale")))),
+            implode: p.flag("n09").then(|| (pc("n09.radius").clamp(0.01, 1.0), p.choice("n09.arrival") == 1)),
+            shape: p.flag("n10").then(|| (p.choice("n10.shape").min(3), pc("n10.size").clamp(0.01, 1.0))),
+            turb: p.flag("n11").then(|| (pc("n11.amount").clamp(0.0, 1.0), pc("n11.scale").clamp(0.01, 1.0))),
         }
     }
 
@@ -190,9 +142,7 @@ impl QCfg {
     /// emission's particles, their secondaries, bounces and trails).
     fn per_note(&self) -> u64 {
         let emissions = self.emission.map_or(1, |e| e.0);
-        let each = 1
-            + self.bounce.map_or(0, |b| u64::from(b.2))
-            + self.trail.map_or(0, |t| u64::from(t.1));
+        let each = 1 + self.bounce.map_or(0, |b| u64::from(b.2)) + self.trail.map_or(0, |t| u64::from(t.1));
         1u64.saturating_add(
             (self.count_max as u64)
                 .saturating_mul(1 + self.second.unwrap_or(0) as u64)
@@ -214,8 +164,7 @@ fn shape_point(shape: usize, frac: f64) -> (f64, f64) {
         // The classic heart curve, normalised to about one.
         2 => {
             let x = 16.0 * t.sin().powi(3);
-            let y =
-                13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+            let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
             (x / 17.0, y / 17.0)
         }
         // Two turns of an Archimedean spiral.
@@ -227,8 +176,7 @@ fn shape_point(shape: usize, frac: f64) -> (f64, f64) {
     }
 }
 
-/// One particle in flight: its landing point, the flight (1 = Distance),
-/// the angle and speed.
+/// One particle in flight: its landing point, the flight (1 = Distance), the angle and speed.
 #[derive(Clone, Copy, Debug)]
 struct Fly {
     x: f64,
@@ -265,13 +213,9 @@ pub(super) fn part9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, T
     }))
 }
 
-/// n05: reads the target notes (layer 0 of `Source::aux`) over the whole
-/// track or subchannel.
+/// n05: reads the target notes (layer 0 of `Source::aux`) over the whole track or subchannel.
 pub fn prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize,
 ) -> Result<(), TransformError> {
     if !p.flag("n05") || src.stats.is_empty() {
         return Ok(());
@@ -298,21 +242,10 @@ impl Part9 {
         }
     }
 
-    /// v0.8's flight of particle j of k from (u, v) at scale s (`salt2`
-    /// tells secondaries apart), then n10 / n09 / n06 / n11 (n05 and n03
-    /// act on the landing in [`Part9::land`]).
+    /// v0.8's flight of particle j of k from (u, v) at scale s (`salt2` tells secondaries apart), then n10 / n09 / n06
+    /// / n11 (n05 and n03 act on the landing in [`Part9::land`]).
     #[allow(clippy::too_many_arguments)]
-    fn fly(
-        &self,
-        c: &QCfg,
-        n: &TNote,
-        u: f64,
-        v: f64,
-        j: usize,
-        k: usize,
-        s: f64,
-        salt2: u64,
-    ) -> Fly {
+    fn fly(&self, c: &QCfg, n: &TNote, u: f64, v: f64, j: usize, k: usize, s: f64, salt2: u64) -> Fly {
         let mut r = Rng::for_note(c.seed, salt::SHAPE ^ salt2 ^ (j as u64) << 8, n);
         let frac = if c.full {
             j as f64 / k as f64
@@ -322,8 +255,7 @@ impl Part9 {
             j as f64 / (k - 1) as f64
         };
         let mut a = c.dir - c.width / 2.0 + c.width * frac;
-        // n10's shape point (its angle and its radius), n09's ring radius in
-        // place of the distance.
+        // n10's shape point (its angle and its radius), n09's ring radius in place of the distance.
         let (mut reach, mut mag) = (c.dist, 1.0);
         if let Some((shape, size)) = c.shape {
             let (px, py) = shape_point(shape, j as f64 / k as f64);
@@ -344,13 +276,8 @@ impl Part9 {
         if let Some(kd) = c.drag {
             d *= (1.0 - (-kd).exp()) / kd;
         }
-        // n09: the particles start on the ring and converge on the note —
-        // placed before it in time, mirrored.
-        let dx = if c.implode.is_some() {
-            -a.cos().abs() * d
-        } else {
-            a.cos() * d
-        };
+        // n09: the particles start on the ring and converge on the note — placed before it in time, mirrored.
+        let dx = if c.implode.is_some() { -a.cos().abs() * d } else { a.cos() * d };
         let (mut x, mut y) = (u + dx, v + a.sin() * d);
         if let Some((_, true)) = c.implode {
             // Arriving before the note: the fragments end where it starts.
@@ -381,27 +308,14 @@ impl Part9 {
         Fly { x, y, t, a, speed }
     }
 
-    /// v0.8's fragment at (x, y) after a flight `t`, with n07 / n08 and the
-    /// velocity factor `vf` (n03's bounces, n04's trail): `len` = None for
-    /// the fragment length.
+    /// v0.8's fragment at (x, y) after a flight `t`, with n07 / n08 and the velocity factor `vf` (n03's bounces, n04's
+    /// trail): `len` = None for the fragment length.
     #[allow(clippy::too_many_arguments)]
     fn emit(
-        &self,
-        c: &QCfg,
-        out: &mut Output,
-        n: &TNote,
-        f: &Fly,
-        (x, y): (f64, f64),
-        j: usize,
-        vf: f64,
-        len: Option<f64>,
+        &self, c: &QCfg, out: &mut Output, n: &TNote, f: &Fly, (x, y): (f64, f64), j: usize, vf: f64, len: Option<f64>,
     ) -> bool {
         let (ax, ay) = self.bx.from_unit(x, y);
-        let mut tpl = if c.cycle {
-            sub_stepped(&self.tracks, n, j as i64 + 1)
-        } else {
-            *n
-        };
+        let mut tpl = if c.cycle { sub_stepped(&self.tracks, n, j as i64 + 1) } else { *n };
         tpl.vel = vel_scaled(n, c.vdec.map_or(1.0, |e| 1.0 - (1.0 - e) * f.t.min(1.0)));
         if vf != 1.0 {
             tpl.vel = vel_scaled(&tpl, vf);
@@ -419,34 +333,20 @@ impl Part9 {
             };
             (tpl.sub, tpl.ch) = sub_at(&self.tracks, n, pos);
         }
-        let length =
-            len.unwrap_or_else(|| c.frag * c.gdec.map_or(1.0, |e| 1.0 - (1.0 - e) * f.t.min(1.0)));
+        let length = len.unwrap_or_else(|| c.frag * c.gdec.map_or(1.0, |e| 1.0 - (1.0 - e) * f.t.min(1.0)));
         let mut row = ay.floor();
         if let Some(lat) = c.lattice
             && row.abs() < 1e9
         {
             row = lat.nearest(row as i64) as f64;
         }
-        out.emit(
-            ax.round() as i128,
-            length.round().max(1.0) as i128,
-            row as i64,
-            i64::from(tpl.vel),
-            &tpl,
-        )
+        out.emit(ax.round() as i128, length.round().max(1.0) as i128, row as i64, i64::from(tpl.vel), &tpl)
     }
 
-    /// A landing: n05's pull, n03's floor (the hit and the bounces), n04's
-    /// trail, then the fragment.
+    /// A landing: n05's pull, n03's floor (the hit and the bounces), n04's trail, then the fragment.
     #[allow(clippy::too_many_arguments)]
     fn land(
-        &self,
-        c: &QCfg,
-        out: &mut Output,
-        n: &TNote,
-        (u, v): (f64, f64),
-        mut f: Fly,
-        j: usize,
+        &self, c: &QCfg, out: &mut Output, n: &TNote, (u, v): (f64, f64), mut f: Fly, j: usize,
         target: Option<(f64, f64)>,
     ) -> bool {
         if let (Some(s), Some((tx, ty))) = (c.attract, target) {
@@ -478,11 +378,7 @@ impl Part9 {
             // trail length (or the whole flight), each a share of it, fading.
             let w = self.bx.width();
             let span_ticks = ((f.x - u) * w).abs();
-            let reach = if span_ticks > 0.0 {
-                (length / span_ticks).min(1.0)
-            } else {
-                0.0
-            };
+            let reach = if span_ticks > 0.0 { (length / span_ticks).min(1.0) } else { 0.0 };
             let each = (length / f64::from(density)).max(1.0);
             for i in 1..=density {
                 let q = reach * f64::from(i) / f64::from(density);
@@ -517,12 +413,12 @@ impl Part9 {
             Vec::new()
         };
         let w = self.bx.width();
-        let mut order = 0usize;
-        for (i, n) in src.notes.iter().enumerate() {
+        // `order` counts every particle of the run; only targets ask for it.
+        let burst = |i: usize, n: &TNote, order: &mut usize, out: &mut Output| {
             let c = lv.at(i);
             out.set_dim(0);
             if c.keep && !out.push(*n) {
-                return out.check();
+                return out.check().map(|()| false);
             }
             if let Some((grid, pattern)) = &c.metric
                 && !pattern.is_empty()
@@ -530,7 +426,7 @@ impl Part9 {
                 let m = metric_position(&self.ctx.meter, n.start);
                 let (slot, _) = m.slot(n.start, *grid);
                 if pattern[slot as usize % pattern.len()] == 0 {
-                    continue;
+                    return Ok(true);
                 }
             }
             let (u0, v) = self.bx.to_unit(n.start as f64, f64::from(n.pitch) + 0.5);
@@ -549,28 +445,34 @@ impl Part9 {
                     // V09-0143: the particle's number in its note's burst (0
                     // = the first; a fountain's later emissions count on;
                     // second-generation fragments take their parent's).
-                    out.set_dim(
-                        u32::try_from(e.saturating_mul(k as u64).saturating_add(j as u64))
-                            .unwrap_or(u32::MAX),
-                    );
-                    let target = (!targets.is_empty()).then(|| targets[order % targets.len()]);
-                    order += 1;
+                    out.set_dim(u32::try_from(e.saturating_mul(k as u64).saturating_add(j as u64)).unwrap_or(u32::MAX));
+                    let target = (!targets.is_empty()).then(|| targets[*order % targets.len()]);
+                    *order += 1;
                     let f = self.fly(c, n, u, v, j, k, 1.0, es);
                     if !self.land(c, out, n, (u, v), f, j, target) {
-                        return out.check();
+                        return out.check().map(|()| false);
                     }
                     if let Some(m) = c.second {
                         for q in 0..m {
-                            let mut f2 =
-                                self.fly(c, n, f.x, f.y, q, m, 0.5, (0x5EC0 + j as u64) ^ es);
+                            let mut f2 = self.fly(c, n, f.x, f.y, q, m, 0.5, (0x5EC0 + j as u64) ^ es);
                             f2.t += f.t;
                             if !self.land(c, out, n, (f.x, f.y), f2, j + q + 1, None) {
-                                return out.check();
+                                return out.check().map(|()| false);
                             }
                         }
                     }
                 }
                 out.check()?;
+            }
+            Ok(true)
+        };
+        if targets.is_empty() {
+            return out.each_note(&src.notes, |i, n, out| burst(i, n, &mut 0, out));
+        }
+        let mut order = 0;
+        for (i, n) in src.notes.iter().enumerate() {
+            if !burst(i, n, &mut order, out)? {
+                break;
             }
         }
         Ok(())

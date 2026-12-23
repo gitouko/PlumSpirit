@@ -30,22 +30,12 @@ impl PartialEq for Payload {
 }
 impl Payload {
     pub fn read(lua: &Lua, value: Value) -> mlua::Result<Self> {
-        let budget = lua
-            .app_data_ref::<NativeBudget>()
-            .ok_or_else(|| invalid("Native data quota is unavailable."))?
-            .clone();
+        let budget =
+            lua.app_data_ref::<NativeBudget>().ok_or_else(|| invalid("Native data quota is unavailable."))?.clone();
         let native = budget.reserve(NATIVE_BYTES).map_err(|e| e.lua())?;
-        let mut reader = Reader {
-            lua,
-            nodes: 0,
-            bytes: 0,
-            path: [0; MAX_DEPTH + 1],
-        };
+        let mut reader = Reader { lua, nodes: 0, bytes: 0, path: [0; MAX_DEPTH + 1] };
         let value = reader.value(value, 0)?;
-        Ok(Self(Arc::new(Inner {
-            value,
-            _native: native,
-        })))
+        Ok(Self(Arc::new(Inner { value, _native: native })))
     }
     pub fn to_lua(&self, lua: &Lua) -> mlua::Result<Value> {
         super::notes::check_budget(lua)?;
@@ -74,25 +64,15 @@ impl Reader<'_> {
             .bytes
             .checked_add(bytes)
             .filter(|n| *n <= MAX_BYTES)
-            .ok_or_else(|| {
-                stop(
-                    Category::Budget,
-                    "Structured data exceeds 64 KiB encoded size.",
-                )
-            })?;
+            .ok_or_else(|| stop(Category::Budget, "Structured data exceeds 64 KiB encoded size."))?;
         Ok(())
     }
     fn text(&mut self, value: mlua::LuaString, key: bool) -> mlua::Result<String> {
         let bytes = value.as_bytes();
         if bytes.len() > if key { MAX_KEY } else { MAX_STRING } {
-            return Err(stop(
-                Category::Budget,
-                "Structured text or key exceeds its byte limit.",
-            ));
+            return Err(stop(Category::Budget, "Structured text or key exceeds its byte limit."));
         }
-        let value = value
-            .to_str()
-            .map_err(|_| invalid("Structured text must be UTF-8."))?;
+        let value = value.to_str().map_err(|_| invalid("Structured text must be UTF-8."))?;
         let escaped = value
             .as_bytes()
             .iter()
@@ -107,17 +87,11 @@ impl Reader<'_> {
     }
     fn value(&mut self, value: Value, depth: usize) -> mlua::Result<Json> {
         if depth > MAX_DEPTH {
-            return Err(stop(
-                Category::Budget,
-                "Structured data nests deeper than 8 levels.",
-            ));
+            return Err(stop(Category::Budget, "Structured data nests deeper than 8 levels."));
         }
         self.nodes += 1;
         if self.nodes > MAX_NODES {
-            return Err(stop(
-                Category::Budget,
-                "Structured data exceeds 2,048 values.",
-            ));
+            return Err(stop(Category::Budget, "Structured data exceeds 2,048 values."));
         }
         if self.nodes.is_multiple_of(64) {
             super::notes::check_budget(self.lua)?;
@@ -136,8 +110,8 @@ impl Reader<'_> {
                 Json::from(i)
             }
             Value::Number(n) => {
-                let number = serde_json::Number::from_f64(n)
-                    .ok_or_else(|| invalid("Structured numbers must be finite."))?;
+                let number =
+                    serde_json::Number::from_f64(n).ok_or_else(|| invalid("Structured numbers must be finite."))?;
                 self.charge(32)?;
                 Json::Number(number)
             }
@@ -153,10 +127,7 @@ impl Reader<'_> {
                 self.path[depth] = pointer;
                 let len = t.raw_len();
                 if len > MAX_NODES.saturating_sub(self.nodes) {
-                    return Err(stop(
-                        Category::Budget,
-                        "Structured array exceeds its value budget.",
-                    ));
+                    return Err(stop(Category::Budget, "Structured array exceeds its value budget."));
                 }
                 self.charge(2)?;
                 if len > 0 {
@@ -166,9 +137,7 @@ impl Reader<'_> {
                     for pair in t.clone().pairs::<Value, Value>() {
                         let (key, _) = pair?;
                         count += 1;
-                        if !matches!(key,Value::Integer(i) if i>0 && (i as u64)<=len as u64)
-                            || count > len
-                        {
+                        if !matches!(key,Value::Integer(i) if i>0 && (i as u64)<=len as u64) || count > len {
                             return Err(invalid(
                                 "Structured arrays must be dense and contain only their numbered keys.",
                             ));
@@ -187,10 +156,7 @@ impl Reader<'_> {
                     for pair in t.pairs::<Value, Value>() {
                         let (key, value) = pair?;
                         if self.nodes >= MAX_NODES {
-                            return Err(stop(
-                                Category::Budget,
-                                "Structured object exceeds its value budget.",
-                            ));
+                            return Err(stop(Category::Budget, "Structured object exceeds its value budget."));
                         }
                         let Value::String(key) = key else {
                             return Err(invalid("Structured object keys must be text."));
@@ -226,18 +192,12 @@ mod tests {
             .eval::<Value>()
             .unwrap();
         let payload = Payload::read(&host.lua, value).unwrap();
-        assert_eq!(
-            payload.value()["tick"].as_i64(),
-            Some(9_007_199_254_740_993)
-        );
+        assert_eq!(payload.value()["tick"].as_i64(), Some(9_007_199_254_740_993));
         assert_eq!(payload.value()["text"].as_str(), Some("a\0b"));
         let shared = payload.clone();
         drop(payload);
         assert_eq!(budget.used(), NATIVE_BYTES);
-        host.lua
-            .globals()
-            .set("roundtrip", shared.to_lua(&host.lua).unwrap())
-            .unwrap();
+        host.lua.globals().set("roundtrip", shared.to_lua(&host.lua).unwrap()).unwrap();
         host.lua.load("assert(math.type(roundtrip.tick)=='integer' and roundtrip.tick==9007199254740993);assert(roundtrip.values[2]==2.5)").exec().unwrap();
         drop(shared);
         assert_eq!(budget.used(), 0);
@@ -265,10 +225,7 @@ mod tests {
         ];
         for source in cases {
             let value = host.lua.load(source).eval::<Value>().unwrap();
-            assert!(
-                Payload::read(&host.lua, value).is_err(),
-                "accepted {source}"
-            );
+            assert!(Payload::read(&host.lua, value).is_err(), "accepted {source}");
             assert_eq!(budget.used(), 0);
         }
         host.lua.set_app_data(NativeBudget::isolated(0));

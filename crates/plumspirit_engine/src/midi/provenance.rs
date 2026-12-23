@@ -1,18 +1,13 @@
-//! Where an imported project came from (v1.0-beta1 B1-0121 / B1-0124, strict
-//! no-edit export).
+//! Where an imported project came from (v1.0-beta1 B1-0121 / B1-0124, strict no-edit export).
 //!
-//! Importing a `.mid` file records [`SourceProvenance`]: the file's path,
-//! size and a 64-bit content hash read while it was imported, and the
-//! document's [`PlumDocument::export_fingerprint`] right after the import.
-//! While the fingerprint is unchanged (no MIDI edit, or every edit undone)
-//! and the file on disk still has that size and hash, the project still *is*
-//! that file, and strict export can rewrite the file's own tracks instead of
-//! re-deriving them from the editable model (B1-S10). Nothing of the file is
-//! kept in memory: the check re-reads it.
+//! Importing a `.mid` file records [`SourceProvenance`]: the file's path, size and a 64-bit content hash read while it
+//! was imported, and the document's [`PlumDocument::export_fingerprint`] right after the import. While the fingerprint
+//! is unchanged (no MIDI edit, or every edit undone) and the file on disk still has that size and hash, the project
+//! still *is* that file, and strict export can rewrite the file's own tracks instead of re-deriving them from the
+//! editable model (B1-S10). Nothing of the file is kept in memory: the check re-reads it.
 //!
-//! The hash is for detecting change, not for security: a word-wise
-//! multiply–rotate chain with a SplitMix64 finish (64 bits; an accidental
-//! edit goes unnoticed with probability about 2^-64).
+//! The hash is for detecting change, not for security: a word-wise multiply–rotate chain with a SplitMix64 finish (64
+//! bits; an accidental edit goes unnoticed with probability about 2^-64).
 //!
 //! [`PlumDocument::export_fingerprint`]: crate::model::PlumDocument::export_fingerprint
 
@@ -31,14 +26,10 @@ pub struct HashingReader<R> {
 
 impl<R: Read> HashingReader<R> {
     pub fn new(inner: R) -> Self {
-        HashingReader {
-            inner,
-            hash: WordHash::new(),
-        }
+        HashingReader { inner, hash: WordHash::new() }
     }
 
-    /// Reads (and hashes) whatever is left, then returns `(bytes, hash)` of
-    /// everything read through this reader.
+    /// Reads (and hashes) whatever is left, then returns `(bytes, hash)` of everything read through this reader.
     pub fn finish(mut self) -> io::Result<(u64, u64)> {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -72,11 +63,9 @@ pub fn file_digest(path: &Path) -> io::Result<(u64, u64)> {
 pub enum SourceStatus {
     /// Unchanged project and file: strict export can rewrite the file.
     Unchanged,
-    /// The project was not imported from a MIDI file (or the source is not
-    /// known).
+    /// The project was not imported from a MIDI file (or the source is not known).
     NotImported,
-    /// The project has MIDI edits since the import (undo them to get strict
-    /// export back).
+    /// The project has MIDI edits since the import (undo them to get strict export back).
     Edited,
     /// The source file can no longer be read.
     SourceMissing(String),
@@ -126,10 +115,8 @@ pub fn source_status(doc: &PlumDocument) -> SourceStatus {
     }
 }
 
-/// [`source_status`] without reading the file — the quick check before an
-/// export (B1-S10): [`SourceStatus::Unchanged`] here means "strict export
-/// can be tried"; the strict writer then checks the file's size and hash
-/// while it streams it.
+/// [`source_status`] without reading the file — the quick check before an export (B1-S10): [`SourceStatus::Unchanged`]
+/// here means "strict export can be tried"; the strict writer then checks the file's size and hash while it streams it.
 pub fn strict_candidate(doc: &PlumDocument) -> SourceStatus {
     let Some(p) = doc.project().source.as_ref() else {
         return SourceStatus::NotImported;
@@ -147,15 +134,9 @@ pub fn strict_candidate(doc: &PlumDocument) -> SourceStatus {
     }
 }
 
-/// The provenance of a document just imported from `bytes` bytes hashing to
-/// `hash` (path filled in by file imports).
+/// The provenance of a document just imported from `bytes` bytes hashing to `hash` (path filled in by file imports).
 pub fn record(doc: &PlumDocument, path: &str, size: u64, hash: u64) -> SourceProvenance {
-    SourceProvenance {
-        path: path.to_owned(),
-        size,
-        hash,
-        fingerprint: doc.export_fingerprint(),
-    }
+    SourceProvenance { path: path.to_owned(), size, hash, fingerprint: doc.export_fingerprint() }
 }
 
 #[cfg(test)]
@@ -204,9 +185,7 @@ mod tests {
 
     #[test]
     fn words_and_pairs_hash_like_single_words_at_any_offset() {
-        let ws: Vec<u64> = (0..41u64)
-            .map(|i| i.wrapping_mul(0x9E37_79B9) ^ 7)
-            .collect();
+        let ws: Vec<u64> = (0..41u64).map(|i| i.wrapping_mul(0x9E37_79B9) ^ 7).collect();
         for skip in 0..3 {
             let mut one = WordHash::new();
             let mut run = WordHash::new();

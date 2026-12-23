@@ -1,14 +1,13 @@
-//! Hz bass (hzbass.py): spam so fast that the repeats sound like a tone. A
-//! custom shape with `sh["hz"]` gets its spam gates from a tone; placed tones
-//! (with slides) make the repeats every key is chopped by; effects give
-//! every key its own repeats (`KeyGrid`) and change velocities.
+//! Hz bass (hzbass.py): spam so fast that the repeats sound like a tone. A custom shape with `sh["hz"]` gets its spam
+//! gates from a tone; placed tones (with slides) make the repeats every key is chopped by; effects give every key its
+//! own repeats (`KeyGrid`) and change velocities.
 
 use super::np::interp;
 use super::rng::NpRng;
 use super::{fnum, inum};
 use crate::json::Value;
+use crate::transform::shared::fast_hash::FastMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::f64::consts::PI;
 
 pub const MIN_LEN: f64 = 1.0 / 1024.0;
@@ -18,8 +17,8 @@ pub const AUTO_MOST: f64 = 50.0;
 pub const VEL_FX: [&str; 5] = ["volume", "sweep", "wah", "tremolo", "octave"];
 pub const WAVES: [&str; 4] = ["sine", "square", "saw", "triangle"];
 pub const FX: [&str; 15] = [
-    "slant", "groups", "offpitch", "noisy", "vibrato", "pitch", "volume", "sweep", "wah",
-    "tremolo", "octave", "sine", "square", "saw", "triangle",
+    "slant", "groups", "offpitch", "noisy", "vibrato", "pitch", "volume", "sweep", "wah", "tremolo", "octave", "sine",
+    "square", "saw", "triangle",
 ];
 pub const SUB: usize = 16;
 pub const SOFT: f64 = 0.003;
@@ -98,8 +97,7 @@ fn get<'a, T>(v: &'a [(String, T)], name: &str) -> Option<&'a T> {
     v.iter().find(|(n, _)| n == name).map(|(_, t)| t)
 }
 
-/// `clean_point`: Err = the effect is dropped (Python raised), Ok(None) =
-/// the point is.
+/// `clean_point`: Err = the effect is dropped (Python raised), Ok(None) = the point is.
 fn clean_point(p: &Value) -> Result<Option<Pt>, ()> {
     let a = p.as_arr().ok_or(())?;
     if a.len() < 2 {
@@ -109,11 +107,7 @@ fn clean_point(p: &Value) -> Result<Option<Pt>, ()> {
     if !(u.is_finite() && v.is_finite()) {
         return Ok(None);
     }
-    let mut out = Pt {
-        x: pmax(0.0, u),
-        v: pmin(1.0, pmax(0.0, v)),
-        bend: 0.0,
-    };
+    let mut out = Pt { x: pmax(0.0, u), v: pmin(1.0, pmax(0.0, v)), bend: 0.0 };
     if a.len() > 2 {
         if a[2].as_str() == Some("hold") {
             out.bend = f64::NAN;
@@ -167,10 +161,7 @@ fn clean_tones(tones: Option<&Value>) -> Vec<Tone> {
             let len = pmax(MIN_LEN, f("len", None)?);
             let key = inum(n.get("key")?)?;
             let cents = pmax(-TUNE, pmin(TUNE, f("cents", Some(0.0))?));
-            let leads = (
-                pmax(0.0, f("in", Some(0.0))?),
-                pmax(0.0, f("out", Some(0.0))?),
-            );
+            let leads = (pmax(0.0, f("in", Some(0.0))?), pmax(0.0, f("out", Some(0.0))?));
             let id = match n.get("id") {
                 None => 0,
                 Some(v) => inum(v)?,
@@ -189,33 +180,15 @@ fn clean_tones(tones: Option<&Value>) -> Vec<Tone> {
                     });
                 }
             }
-            Some((
-                Tone {
-                    t,
-                    len,
-                    key,
-                    cents,
-                    id,
-                    auto,
-                    to,
-                },
-                leads,
-            ))
+            Some((Tone { t, len, key, cents, id, auto, to }, leads))
         };
         let Some((tone, leads)) = read() else {
             continue;
         };
-        let ok = [
-            tone.t,
-            tone.len,
-            tone.cents,
-            tone.auto.unwrap_or(0.0),
-            leads.0,
-            leads.1,
-        ]
-        .iter()
-        .chain(tone.to.iter().flat_map(|s| [&s.out, &s.inn]))
-        .all(|v| v.is_finite());
+        let ok = [tone.t, tone.len, tone.cents, tone.auto.unwrap_or(0.0), leads.0, leads.1]
+            .iter()
+            .chain(tone.to.iter().flat_map(|s| [&s.out, &s.inn]))
+            .all(|v| v.is_finite());
         // Keys 0–255 (v0.9 256-Key Mode); the board's keyboard clips the
         // notes (`raw_notes_tracks`), so a standard project plays 0–127.
         if (0..=255).contains(&tone.key) && ok {
@@ -225,11 +198,7 @@ fn clean_tones(tones: Option<&Value>) -> Vec<Tone> {
     }
     let mut order: Vec<usize> = (0..out.len()).collect();
     order.sort_by(|&a, &b| {
-        out[a]
-            .t
-            .partial_cmp(&out[b].t)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(out[a].key.cmp(&out[b].key))
+        out[a].t.partial_cmp(&out[b].t).unwrap_or(std::cmp::Ordering::Equal).then(out[a].key.cmp(&out[b].key))
     });
     let mut out: Vec<Tone> = order.iter().map(|&i| out[i].clone()).collect();
     let old: Vec<Option<(f64, f64)>> = order.iter().map(|&i| old[i]).collect();
@@ -250,11 +219,7 @@ fn clean_tones(tones: Option<&Value>) -> Vec<Tone> {
             if out[a].t + out[a].len <= out[i].t + 1e-9 {
                 if a_leads.1 > 0.0 || leads.0 > 0.0 {
                     let id = out[i].id;
-                    out[a].to.push(Slide {
-                        id,
-                        out: a_leads.1,
-                        inn: leads.0,
-                    });
+                    out[a].to.push(Slide { id, out: a_leads.1, inn: leads.0 });
                 }
                 line.push((i, leads));
                 placed = true;
@@ -279,10 +244,7 @@ fn clean_tones(tones: Option<&Value>) -> Vec<Tone> {
 
 fn old_fx(tones: Option<&Value>) -> Vec<(String, Vec<Pt>)> {
     let list = tones.and_then(Value::as_arr).unwrap_or(&[]);
-    let mut with: Vec<&Value> = list
-        .iter()
-        .filter(|n| matches!(n.get("fx"), Some(Value::Obj(_))))
-        .collect();
+    let mut with: Vec<&Value> = list.iter().filter(|n| matches!(n.get("fx"), Some(Value::Obj(_)))).collect();
     with.sort_by(|a, b| {
         let ta = a.get("t").and_then(fnum).unwrap_or(0.0);
         let tb = b.get("t").and_then(fnum).unwrap_or(0.0);
@@ -302,10 +264,7 @@ fn old_fx(tones: Option<&Value>) -> Vec<(String, Vec<Pt>)> {
                 }
             };
             for p in pts {
-                out[e].1.push(pt_value(&Pt {
-                    x: t + pmin(1.0, p.x) * span,
-                    ..p
-                }));
+                out[e].1.push(pt_value(&Pt { x: t + pmin(1.0, p.x) * span, ..p }));
             }
         }
     }
@@ -346,12 +305,7 @@ impl Hz {
         if !((0..=255).contains(&key) && cents.abs() <= 1200.0 && bpm > 0.0) {
             return None;
         }
-        let mut out = Hz {
-            key,
-            cents,
-            bpm,
-            ..Hz::default()
-        };
+        let mut out = Hz { key, cents, bpm, ..Hz::default() };
         if hz.get("fixed") == Some(&Value::Bool(true)) {
             out.fixed = true;
         } else {
@@ -393,17 +347,12 @@ impl Hz {
             if let Some(off) = hz.get("off").and_then(Value::as_arr) {
                 out.off = FX
                     .iter()
-                    .filter(|n| {
-                        get(&out.fx, n).is_some() && off.iter().any(|o| o.as_str() == Some(n))
-                    })
+                    .filter(|n| get(&out.fx, n).is_some() && off.iter().any(|o| o.as_str() == Some(n)))
                     .map(|n| (*n).to_owned())
                     .collect();
             }
             if let Some(a @ Value::Obj(_)) = hz.get("amount") {
-                out.amount = clean_fx(a)
-                    .into_iter()
-                    .filter(|(n, _)| get(&out.loops, n).is_some())
-                    .collect();
+                out.amount = clean_fx(a).into_iter().filter(|(n, _)| get(&out.loops, n).is_some()).collect();
             }
         }
         if !tones.is_empty() {
@@ -442,10 +391,7 @@ impl Hz {
                 o.set("loop", l);
             }
             if !self.off.is_empty() {
-                o.set(
-                    "off",
-                    Value::Arr(self.off.iter().map(|s| Value::Str(s.clone())).collect()),
-                );
+                o.set("off", Value::Arr(self.off.iter().map(|s| Value::Str(s.clone())).collect()));
             }
             if !self.amount.is_empty() {
                 o.set("amount", lines(&self.amount));
@@ -567,11 +513,7 @@ fn pitch(n: &Tone) -> f64 {
 
 fn np_mod(a: f64, b: f64) -> f64 {
     let m = a % b;
-    if m != 0.0 {
-        if (b < 0.0) != (m < 0.0) { m + b } else { m }
-    } else {
-        0.0f64.copysign(b)
-    }
+    if m != 0.0 { if (b < 0.0) != (m < 0.0) { m + b } else { m } } else { 0.0f64.copysign(b) }
 }
 
 /// How far along (0..1) a bent line has come at u.
@@ -611,11 +553,7 @@ pub fn line_at(pts: &[Pt], beat: &[f64], every: Option<f64>) -> Vec<f64> {
             let j = p.partition_point(|q| q.x <= b) as i64 - 1;
             let j = j.clamp(0, last as i64) as usize;
             let w = p[j + 1].x - p[j].x;
-            let u = if w > 0.0 {
-                ((b - p[j].x) / w).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
+            let u = if w > 0.0 { ((b - p[j].x) / w).clamp(0.0, 1.0) } else { 1.0 };
             p[j].v + (p[j + 1].v - p[j].v) * bent_part(u, p[j].bend)
         })
         .collect()
@@ -649,7 +587,7 @@ fn tone_runs(hz: &Hz, left: f64, ppq: f64) -> Vec<Run> {
     let tones = &hz.tones;
     let ls = links(tones);
     let mut out = Vec::new();
-    let mut held: HashMap<i64, (f64, f64)> = HashMap::new();
+    let mut held: FastMap<i64, (f64, f64)> = FastMap::default();
     for (ni, n) in tones.iter().enumerate() {
         let lead_in = ls
             .iter()
@@ -671,11 +609,7 @@ fn tone_runs(hz: &Hz, left: f64, ppq: f64) -> Vec<Run> {
             let count = ((e - s) / gate).ceil() as i64;
             let starts: Vec<f64> = (0..count.max(0)).map(|i| s + gate * i as f64).collect();
             let nexts = starts.iter().map(|x| x + gate).collect();
-            out.push(Run {
-                starts,
-                nexts,
-                held: Some(ni),
-            });
+            out.push(Run { starts, nexts, held: Some(ni) });
             held.insert(n.id, (s, gate));
         }
     }
@@ -705,17 +639,18 @@ fn tone_runs(hz: &Hz, left: f64, ppq: f64) -> Vec<Run> {
                 after.push(t);
             }
             if !part.is_empty() {
-                out.push(Run {
-                    starts: part,
-                    nexts: after,
-                    held: None,
-                });
+                out.push(Run { starts: part, nexts: after, held: None });
             }
             t = pmax(t, s1);
         }
     }
     if get(&hz.fx, "pitch").is_some() {
         for r in &mut out {
+            // v1.4: a run without repeats (a box far out where the waves
+            // round to nothing) has nothing to bend.
+            if r.starts.is_empty() || r.nexts.is_empty() {
+                continue;
+            }
             let (a, b) = bent(hz, left, ppq, &r.starts, &r.nexts);
             r.starts = a;
             r.nexts = b;
@@ -728,11 +663,7 @@ fn bent(hz: &Hz, left: f64, ppq: f64, starts: &[f64], nexts: &[f64]) -> (Vec<f64
     let mut t: Vec<f64> = starts.to_vec();
     t.push(nexts[nexts.len() - 1]);
     let beats: Vec<f64> = t.iter().map(|x| x / ppq - left).collect();
-    let f: Vec<f64> = hz
-        .fx_at("pitch", &beats)
-        .iter()
-        .map(|v| 2.0f64.powf((v - 0.5) * 2.0 * PITCH / 12.0))
-        .collect();
+    let f: Vec<f64> = hz.fx_at("pitch", &beats).iter().map(|v| 2.0f64.powf((v - 0.5) * 2.0 * PITCH / 12.0)).collect();
     let mut phase = vec![0.0];
     let mut acc = 0.0;
     for w in f.windows(2) {
@@ -746,11 +677,7 @@ fn bent(hz: &Hz, left: f64, ppq: f64, starts: &[f64], nexts: &[f64]) -> (Vec<f64
     let at: Vec<f64> = (0..=n)
         .map(|i| {
             let x = i as f64;
-            if x > ph_last {
-                t_last + (x - ph_last) * wave / f_last
-            } else {
-                interp(x, &phase, &t)
-            }
+            if x > ph_last { t_last + (x - ph_last) * wave / f_last } else { interp(x, &phase, &t) }
         })
         .collect();
     (at[..at.len() - 1].to_vec(), at[1..].to_vec())
@@ -771,10 +698,7 @@ fn limits(tones: &[Tone], left: f64, ppq: f64, starts: &[f64]) -> Vec<i64> {
         spans.push([n.t, n.t + n.len]);
     }
     let at: Vec<f64> = spans.iter().map(|s| (left + s[0]) * ppq - 1e-6).collect();
-    let ends: Vec<i64> = spans
-        .iter()
-        .map(|s| ((left + s[1]) * ppq + 0.5).floor() as i64)
-        .collect();
+    let ends: Vec<i64> = spans.iter().map(|s| ((left + s[1]) * ppq + 0.5).floor() as i64).collect();
     starts
         .iter()
         .map(|&s| {
@@ -813,11 +737,7 @@ fn grid(starts: &[f64], lims: &[i64]) -> (Vec<[i64; 2]>, Vec<usize>) {
     let mut out = Vec::new();
     let mut which = Vec::new();
     for i in 0..st.len() {
-        let next = if i + 1 < st.len() {
-            st[i + 1]
-        } else {
-            li[li.len() - 1]
-        };
+        let next = if i + 1 < st.len() { st[i + 1] } else { li[li.len() - 1] };
         let e = next.min(li[i]);
         if e > st[i] {
             out.push([st[i], e]);
@@ -847,17 +767,16 @@ struct GridRun {
     beat: Vec<f64>,
     limits: Vec<i64>,
     until: f64,
-    fx: HashMap<&'static str, Vec<f64>>,
+    fx: FastMap<&'static str, Vec<f64>>,
     groups: Vec<i64>,
     turns: Vec<f64>,
-    has: HashMap<&'static str, bool>,
+    has: FastMap<&'static str, bool>,
 }
 
 /// A key's repeats and each one's part of the velocity.
 type Made = (Vec<[i64; 2]>, Vec<f64>);
 
-/// The repeats of a Hz bass with effects: every key has its own, and how
-/// much of the shape's velocity each gets.
+/// The repeats of a Hz bass with effects: every key has its own, and how much of the shape's velocity each gets.
 #[derive(Clone)]
 pub struct KeyGrid {
     lo: i64,
@@ -865,7 +784,7 @@ pub struct KeyGrid {
     runs: Vec<GridRun>,
     shaped: bool,
     pub loud: bool,
-    got: RefCell<HashMap<i64, Made>>,
+    got: RefCell<FastMap<i64, Made>>,
 }
 
 impl std::fmt::Debug for KeyGrid {
@@ -884,20 +803,17 @@ impl KeyGrid {
                 Some(i) => (left + hz.tones[i].t + hz.tones[i].len) * ppq,
                 None => f64::INFINITY,
             };
-            let mut fx = HashMap::new();
+            let mut fx = FastMap::default();
             for name in FX {
                 fx.insert(name, hz.fx_at(name, &beat));
             }
-            let mut has = HashMap::new();
+            let mut has = FastMap::default();
             has.insert("sweep", get(&hz.fx, "sweep").is_some());
             has.insert("volume", get(&hz.fx, "volume").is_some());
             for name in WAVES {
                 has.insert(name, get(&hz.fx, name).is_some());
             }
-            let groups = fx["groups"]
-                .iter()
-                .map(|v| 1 + (v * (GROUPS - 1) as f64 + 0.5).floor() as i64)
-                .collect();
+            let groups = fx["groups"].iter().map(|v| 1 + (v * (GROUPS - 1) as f64 + 0.5).floor() as i64).collect();
             let mut turns = vec![0.0];
             let mut acc = 0.0;
             for (tr, w) in fx["tremolo"].iter().zip(&waves) {
@@ -918,18 +834,9 @@ impl KeyGrid {
                 has,
             });
         }
-        let shaped = runs
-            .iter()
-            .any(|r| WAVES.iter().any(|w| r.has[w] && !r.starts.is_empty()));
+        let shaped = runs.iter().any(|r| WAVES.iter().any(|w| r.has[w] && !r.starts.is_empty()));
         let loud = shaped || VEL_FX.iter().any(|n| get(&hz.fx, n).is_some());
-        KeyGrid {
-            lo,
-            n: n.max(1),
-            runs,
-            shaped,
-            loud,
-            got: RefCell::new(HashMap::new()),
-        }
+        KeyGrid { lo, n: n.max(1), runs, shaped, loud, got: RefCell::new(FastMap::default()) }
     }
 
     fn respaced(run: &GridRun, x: f64) -> Option<GridRun> {
@@ -941,8 +848,7 @@ impl KeyGrid {
         let stretch: Vec<f64> = (0..off.len())
             .map(|i| {
                 (1.0 + OFF_PITCH * off[i] * (x - 0.5))
-                    * (1.0
-                        + VIBRATO * vib[i] * (2.0 * PI * VIBRATO_RATE * (run.beat[i] - b0)).sin())
+                    * (1.0 + VIBRATO * vib[i] * (2.0 * PI * VIBRATO_RATE * (run.beat[i] - b0)).sin())
             })
             .collect();
         let n = off.len();
@@ -973,13 +879,9 @@ impl KeyGrid {
             return g.clone();
         }
         let x = pmin(1.0, pmax(0.0, (key - self.lo) as f64 / self.n as f64));
-        let xv = pmin(
-            1.0,
-            pmax(0.0, (key - self.lo) as f64 / (self.n - 1).max(1) as f64),
-        );
+        let xv = pmin(1.0, pmax(0.0, (key - self.lo) as f64 / (self.n - 1).max(1) as f64));
         let mut noise = NpRng::new((1000 + key) as u64);
-        let (mut all_s, mut all_l, mut all_f, mut all_q) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut all_s, mut all_l, mut all_f, mut all_q) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for run0 in &self.runs {
             let sp = Self::respaced(run0, x);
             let run = sp.as_ref().unwrap_or(run0);
@@ -996,9 +898,7 @@ impl KeyGrid {
                     *l += nz * noise.random();
                 }
             }
-            let mut starts: Vec<f64> = (0..m)
-                .map(|i| run.starts[i] + late[i] * run.waves[i])
-                .collect();
+            let mut starts: Vec<f64> = (0..m).map(|i| run.starts[i] + late[i] * run.waves[i]).collect();
             let mut lims = run.limits.clone();
             let mut factor = vec![1.0; m];
             let mut quiet = vec![false; m];
@@ -1014,22 +914,13 @@ impl KeyGrid {
                     };
                     l = l * (1.0 + (2.0 * PI * WAH * fx("wah")[i] * (xv - 0.5)).cos()) / 2.0;
                     l *= 0.1 + 0.9 * (1.0 + (2.0 * PI * run.turns[i]).cos()) / 2.0;
-                    vol[i] = if run.has["volume"] {
-                        fx("volume")[i]
-                    } else {
-                        1.0
-                    };
+                    vol[i] = if run.has["volume"] { fx("volume")[i] } else { 1.0 };
                     loud[i] = l * vol[i];
-                    soft[i] = if run.number[i].rem_euclid(2) == 1 {
-                        1.0 - fx("octave")[i]
-                    } else {
-                        1.0
-                    };
+                    soft[i] = if run.number[i].rem_euclid(2) == 1 { 1.0 - fx("octave")[i] } else { 1.0 };
                 }
                 if self.shaped {
                     let part: Vec<f64> = (0..SUB).map(|j| j as f64 / SUB as f64).collect();
-                    let (mut ns, mut nl, mut nf, mut nq) =
-                        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                    let (mut ns, mut nl, mut nf, mut nq) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                     for i in 0..m {
                         let plain = !WAVES.iter().any(|w| run.has[w]);
                         for (j, &p) in part.iter().enumerate() {
@@ -1052,8 +943,7 @@ impl KeyGrid {
                                             "saw" => 1.0 - p,
                                             _ => 1.0 - (2.0 * p - 1.0).abs(),
                                         };
-                                        mix *=
-                                            (1.0 - v) * if j == 0 { 1.0 } else { 0.0 } + v * shape;
+                                        mix *= (1.0 - v) * if j == 0 { 1.0 } else { 0.0 } + v * shape;
                                     }
                                 }
                             }
@@ -1155,13 +1045,7 @@ pub fn squares(hz: &Hz, pts: &[[f64; 2]], ppq: u32) -> Squares {
 }
 
 /// What the effects make of the velocities (None: no effect changes them).
-pub fn velocity_factor(
-    hz: &Hz,
-    pts: &[[f64; 2]],
-    ppq: u32,
-    starts: &[i64],
-    keys: &[i64],
-) -> Option<Vec<f64>> {
+pub fn velocity_factor(hz: &Hz, pts: &[[f64; 2]], ppq: u32, starts: &[i64], keys: &[i64]) -> Option<Vec<f64>> {
     if !hz.live().has_fx() || starts.is_empty() {
         return None;
     }

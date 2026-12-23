@@ -39,19 +39,9 @@ pub struct GraphBarOutput {
     pub cancel_anchors: bool,
 }
 
-fn toggle(
-    ui: &mut egui::Ui,
-    pal: &Palette,
-    on: bool,
-    enabled: bool,
-    text: &str,
-    tip: &str,
-) -> bool {
+fn toggle(ui: &mut egui::Ui, pal: &Palette, on: bool, enabled: bool, text: &str, tip: &str) -> bool {
     let t = if on {
-        RichText::new(text)
-            .size(size::SMALL)
-            .color(pal.text)
-            .strong()
+        RichText::new(text).size(size::SMALL).color(pal.text).strong()
     } else {
         RichText::new(text).size(size::SMALL)
     };
@@ -72,10 +62,7 @@ fn toggle(
 }
 
 pub fn graph_bar(
-    ui: &mut egui::Ui,
-    input: &GraphBarInput<'_>,
-    cs: &mut CurveSettings,
-    pal: &Palette,
+    ui: &mut egui::Ui, input: &GraphBarInput<'_>, cs: &mut CurveSettings, pal: &Palette,
 ) -> GraphBarOutput {
     let mut out = GraphBarOutput::default();
     ui.horizontal_centered(|ui| {

@@ -1,9 +1,7 @@
-//! Stroke tools (contract §57–58): Draw and Paint. While their window is open,
-//! dragging in the Piano Roll records a pointer stroke (`Ctx::stroke`,
-//! absolute ticks and pitch rows with timestamps); the kernel turns it into
-//! notes on the active track. Preview shows the result of the stroke, Apply
-//! adds it as one undo step. Deterministic: the same stroke and parameters
-//! always give the same notes (randomness comes from the seed).
+//! Stroke tools (contract §57–58): Draw and Paint. While their window is open, dragging in the Piano Roll records a
+//! pointer stroke (`Ctx::stroke`, absolute ticks and pitch rows with timestamps); the kernel turns it into notes on the
+//! active track. Preview shows the result of the stroke, Apply adds it as one undo step. Deterministic: the same stroke
+//! and parameters always give the same notes (randomness comes from the seed).
 //!
 //! * **Draw** draws a melodic line: one note per step following the pointer.
 //! * **Paint** paints the grid cells the pointer passes over (a raster brush).
@@ -13,107 +11,33 @@ use super::super::drivers::{Frame, Place};
 use super::super::param::*;
 use super::super::registry::{BuildCtx, Family, FunctionSpec, ToolDef, ToolSpec};
 use super::super::rng::{Rng, hash, salt};
-use super::super::shared::fast_hash::{FastMap, FastSet};
 use super::super::shared::metric_position::bar_place;
 use super::super::shared::scale_lattice::Lattice;
 use super::super::sweep::SweptParams;
 use super::super::theory::{KEY_NAMES, Scale, SnapMode, parse_chord, scale_names};
-use super::super::{
-    Ctx, Growth, Kernel, Output, Source, Stroke, StrokePoint, TNote, TransformError,
-};
-use super::{Contextual, NOTE_VALUES, boxed, note_value};
+use super::super::{Ctx, Growth, Kernel, Output, Source, Stroke, StrokePoint, TNote, TransformError};
+use super::{NOTE_VALUES, note_value};
+use crate::transform::shared::fast_hash::{FastMap, FastSet};
 use std::sync::Arc;
-
-/// The stroke's pitch at `tick` (linear between samples; the last-drawn sample
-/// pair covering the tick wins), or None where the stroke never passed.
-fn pitch_at(pts: &[StrokePoint], tick: u64) -> Option<f64> {
-    if let [only] = pts {
-        return (only.tick == tick).then_some(only.pitch);
-    }
-    let mut found = None;
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if tick < a.tick.min(b.tick) || tick > a.tick.max(b.tick) {
-            continue;
-        }
-        let p = if b.tick == a.tick {
-            b.pitch
-        } else {
-            let t = (tick as f64 - a.tick as f64) / (b.tick as f64 - a.tick as f64);
-            a.pitch + (b.pitch - a.pitch) * t
-        };
-        found = Some(p);
-    }
-    found
-}
-
-/// Pointer speed around `tick` (rows per second plus beats per second), from
-/// the samples' timestamps; 0 when unknown.
-fn speed_at(pts: &[StrokePoint], tick: u64, ppq: u64) -> f64 {
-    let mut best = 0.0;
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if tick < a.tick.min(b.tick) || tick > a.tick.max(b.tick) {
-            continue;
-        }
-        let dt = (b.t - a.t).max(1e-3);
-        let beats = (b.tick as f64 - a.tick as f64).abs() / ppq.max(1) as f64;
-        let rows = (b.pitch - a.pitch).abs();
-        best = (beats + rows) / dt;
-    }
-    best
-}
 
 /// Template of a generated note: the destination track's subchannel at
 /// position `sub` (its MIDI channel), velocity `vel`.
 fn template(src: &Source, sub: usize, vel: u8) -> TNote {
-    let (id, ch) = src
-        .tracks
-        .first()
-        .and_then(|t| t.subs.get(sub.min(t.subs.len().saturating_sub(1))).copied())
-        .unwrap_or((0, 0));
-    TNote {
-        start: 0,
-        dur: 1,
-        sub: id,
-        group: 0,
-        track: 0,
-        pitch: 60,
-        vel,
-        rel: 64,
-        ch,
-        flags: 0,
-    }
-}
-
-fn steps_of(ctx: &Ctx, step: u64) -> Option<(u64, u64, u64)> {
-    let st = ctx.stroke.as_ref()?;
-    let lo = st.points.iter().map(|p| p.tick).min()?;
-    let hi = st.points.iter().map(|p| p.tick).max()?;
-    let step = step.max(1);
-    let a = lo / step * step;
-    Some((a, hi, (hi - a) / step + 1))
+    let (id, ch) =
+        src.tracks.first().and_then(|t| t.subs.get(sub.min(t.subs.len().saturating_sub(1))).copied()).unwrap_or((0, 0));
+    TNote { start: 0, dur: 1, sub: id, group: 0, track: 0, pitch: 60, vel, rel: 64, ch, flags: 0 }
 }
 
 fn no_stroke(out: &mut Output) -> Result<(), TransformError> {
-    out.message =
-        Some("Drag in the Piano Roll to draw with this tool (the window stays open).".into());
+    out.message = Some("Drag in the Piano Roll to draw with this tool (the window stays open).".into());
     Ok(())
 }
 
 // ======================================================================= Draw
 
-pub const DRAW: ToolDef = ToolDef {
-    id: "draw",
-    spec: draw_spec,
-    build: draw_build,
-};
+pub const DRAW: ToolDef = ToolDef { id: "draw", spec: draw_spec, build: draw_build };
 
-const SYMMETRY: &[&str] = &[
-    "Mirror around a pitch",
-    "Mirror in time (around the start)",
-    "Both",
-];
+const SYMMETRY: &[&str] = &["Mirror around a pitch", "Mirror in time (around the start)", "Both"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const DRAW_HELP: &[(&str, &str)] = &[
@@ -121,59 +45,26 @@ const DRAW_HELP: &[(&str, &str)] = &[
         "step",
         "The length of one drawing step: the line gets one note per step along the stroke (Snap uses the Piano Roll's snap).",
     ),
-    (
-        "step.ticks",
-        "The step length in ticks, used when Note Every is set to Custom Ticks.",
-    ),
-    (
-        "gate",
-        "Each note's length as a share of its step (100 % fills the step; above 100 % overlaps the next note).",
-    ),
+    ("step.ticks", "The step length in ticks, used when Note Every is set to Custom Ticks."),
+    ("gate", "Each note's length as a share of its step (100 % fills the step; above 100 % overlaps the next note)."),
     ("vel", "The velocity of every drawn note."),
     (
         "sub",
         "The subchannel of the active track the drawn notes go to, by its position in the track's list (0 = the first).",
     ),
-    (
-        "a1",
-        "Ignores the path in between and draws a straight line from the stroke's first point to its last.",
-    ),
-    (
-        "a2",
-        "Joins consecutive drawn notes on the same pitch and subchannel into one longer note.",
-    ),
-    (
-        "a3",
-        "Snaps every drawn pitch to the nearest note of a scale.",
-    ),
+    ("a1", "Ignores the path in between and draws a straight line from the stroke's first point to its last."),
+    ("a2", "Joins consecutive drawn notes on the same pitch and subchannel into one longer note."),
+    ("a3", "Snaps every drawn pitch to the nearest note of a scale."),
     ("a3.key", "The root note of the scale the pitches snap to."),
     ("a3.scale", "The scale the drawn pitches snap to."),
-    (
-        "a4",
-        "Sets each note's velocity by how fast the pointer moved there: slow is soft, fast is loud.",
-    ),
+    ("a4", "Sets each note's velocity by how fast the pointer moved there: slow is soft, fast is loud."),
     ("a4.lo", "The velocity where the pointer moved slowest."),
     ("a4.hi", "The velocity where the pointer moved fastest."),
-    (
-        "a5",
-        "Sets each note's gate by how fast the pointer moved there: slow gives long notes, fast gives short ones.",
-    ),
-    (
-        "a5.slow",
-        "The gate (% of the step) where the pointer moved slowest.",
-    ),
-    (
-        "a5.fast",
-        "The gate (% of the step) where the pointer moved fastest.",
-    ),
-    (
-        "a6",
-        "Gives the drawn notes the listed subchannels in turn, one per note.",
-    ),
-    (
-        "a6.subs",
-        "The subchannel positions to cycle through, one per drawn note (0 = the track's first subchannel).",
-    ),
+    ("a5", "Sets each note's gate by how fast the pointer moved there: slow gives long notes, fast gives short ones."),
+    ("a5.slow", "The gate (% of the step) where the pointer moved slowest."),
+    ("a5.fast", "The gate (% of the step) where the pointer moved fastest."),
+    ("a6", "Gives the drawn notes the listed subchannels in turn, one per note."),
+    ("a6.subs", "The subchannel positions to cycle through, one per drawn note (0 = the track's first subchannel)."),
     ("a7", "Also draws mirrored copies of the line."),
     (
         "a7.mode",
@@ -184,34 +75,16 @@ const DRAW_HELP: &[(&str, &str)] = &[
         "a8",
         "Stamps a copy of the selected notes at the line's steps instead of single notes, moved to the line's pitch.",
     ),
-    (
-        "a8.every",
-        "Stamps the motif on every Nth step of the line (1 = every step).",
-    ),
-    (
-        "a9",
-        "Moves each drawn note by a random pitch and time offset (seeded, so the same seed gives the same result).",
-    ),
-    (
-        "a9.pitch",
-        "The largest random pitch move up or down, in semitones.",
-    ),
-    (
-        "a9.ticks",
-        "The largest random time move earlier or later, in ticks.",
-    ),
+    ("a8.every", "Stamps the motif on every Nth step of the line (1 = every step)."),
+    ("a9", "Moves each drawn note by a random pitch and time offset (seeded, so the same seed gives the same result)."),
+    ("a9.pitch", "The largest random pitch move up or down, in semitones."),
+    ("a9.ticks", "The largest random time move earlier or later, in ticks."),
     (
         "a10",
         "Continues the line past the stroke's end with the step and pitch change of its last two notes, at 60 % of their velocity.",
     ),
-    (
-        "a10.count",
-        "How many notes the continuation adds after the stroke.",
-    ),
-    (
-        "n01",
-        "Moves drawn notes that are not in the current chord to the nearest chord tone.",
-    ),
+    ("a10.count", "How many notes the continuation adds after the stroke."),
+    ("n01", "Moves drawn notes that are not in the current chord to the nearest chord tone."),
     (
         "n01.follow",
         "Where the chords come from: the notes sounding in the active track under each drawn note, a reference track, or a typed chord list (one chord per bar).",
@@ -228,43 +101,22 @@ const DRAW_HELP: &[(&str, &str)] = &[
         "n01.tension",
         "The chance that a drawn note outside the chord keeps its pitch (0 % = every note moves to a chord tone).",
     ),
-    (
-        "n02",
-        "Smooths the wobble of the stroke so the line follows the pointer more steadily.",
-    ),
+    ("n02", "Smooths the wobble of the stroke so the line follows the pointer more steadily."),
     (
         "n02.smooth",
         "How much each note leans on the previous one instead of the pointer (0 % = follows the pointer exactly).",
     ),
-    (
-        "n02.lag",
-        "Reads the stroke this many ticks before each note, so the line trails behind the pointer.",
-    ),
-    (
-        "n03",
-        "Turns the line into an even staircase: pitches move in fixed steps of rows from the first note.",
-    ),
+    ("n02.lag", "Reads the stroke this many ticks before each note, so the line trails behind the pointer."),
+    ("n03", "Turns the line into an even staircase: pitches move in fixed steps of rows from the first note."),
     ("n03.rows", "How many rows (semitones) each stair is."),
     (
         "n03.mode",
         "Bresenham puts each note on the nearest stair; Hold Until Change also joins neighboring notes on the same stair into one.",
     ),
-    (
-        "n04",
-        "Plays each drawn note as an arpeggio of a chord, splitting the note's length between the chord's notes.",
-    ),
-    (
-        "n04.chord",
-        "The chord's intervals in semitones above the drawn pitch (0 = the drawn pitch itself).",
-    ),
-    (
-        "n04.pattern",
-        "The arpeggio's direction: up, down, or alternating up and down from note to note.",
-    ),
-    (
-        "n05",
-        "Adds lines parallel to the drawn one, a set number of scale steps away in a key.",
-    ),
+    ("n04", "Plays each drawn note as an arpeggio of a chord, splitting the note's length between the chord's notes."),
+    ("n04.chord", "The chord's intervals in semitones above the drawn pitch (0 = the drawn pitch itself)."),
+    ("n04.pattern", "The arpeggio's direction: up, down, or alternating up and down from note to note."),
+    ("n05", "Adds lines parallel to the drawn one, a set number of scale steps away in a key."),
     (
         "n05.lines",
         "How many scale steps each extra line sits from the drawn line (negative = below; -2 in a major scale is a third below).",
@@ -275,70 +127,34 @@ const DRAW_HELP: &[(&str, &str)] = &[
         "n06",
         "Places notes on the note starts of a reference instead of on every step; each note lasts until the next start.",
     ),
-    (
-        "n06.ref",
-        "Takes the rhythm from a track or from a subchannel of the active track.",
-    ),
+    ("n06.ref", "Takes the rhythm from a track or from a subchannel of the active track."),
     (
         "n06.num",
         "The track number (0 = the active track) or the subchannel position whose note starts give the rhythm.",
     ),
-    (
-        "n07",
-        "Recognizes a roughly drawn circle, line or zigzag and draws the perfect shape instead.",
-    ),
-    (
-        "n07.shapes",
-        "Which shape to look for; All takes whichever fits best, Off recognizes nothing.",
-    ),
+    ("n07", "Recognizes a roughly drawn circle, line or zigzag and draws the perfect shape instead."),
+    ("n07.shapes", "Which shape to look for; All takes whichever fits best, Off recognizes nothing."),
     (
         "n07.tol",
         "How far the stroke may stray from the perfect shape (average error, % of the stroke's height) and still be replaced by it.",
     ),
-    (
-        "n08",
-        "Decides what happens to the notes already under the stroke.",
-    ),
+    ("n08", "Decides what happens to the notes already under the stroke."),
     (
         "n08.existing",
         "Keep leaves them; Replace Under the Stroke deletes the notes the drawing overlaps; Skip Occupied Steps leaves out drawn notes that would overlap them.",
     ),
-    (
-        "n08.scope",
-        "Which notes count as already there: the active track's, or those of every visible track.",
-    ),
-    (
-        "n09",
-        "Gives the line a rhythm: each note spans a number of steps taken from a list in turn.",
-    ),
-    (
-        "n09.rhythm",
-        "How many steps each note spans, in turn and repeated (for example 2, 1, 1).",
-    ),
-    (
-        "n09.accents",
-        "The velocities of the notes in turn, repeated; leave it empty to keep the normal velocity.",
-    ),
-    (
-        "n10",
-        "Alternates the line with a second pitch for a trill or tremolo.",
-    ),
-    (
-        "n10.interval",
-        "The semitones every second note moves when the pattern is empty (2 = a whole-tone trill).",
-    ),
+    ("n08.scope", "Which notes count as already there: the active track's, or those of every visible track."),
+    ("n09", "Gives the line a rhythm: each note spans a number of steps taken from a list in turn."),
+    ("n09.rhythm", "How many steps each note spans, in turn and repeated (for example 2, 1, 1)."),
+    ("n09.accents", "The velocities of the notes in turn, repeated; leave it empty to keep the normal velocity."),
+    ("n10", "Alternates the line with a second pitch for a trill or tremolo."),
+    ("n10.interval", "The semitones every second note moves when the pattern is empty (2 = a whole-tone trill)."),
     (
         "n10.pattern",
         "Semitone offsets added to the notes in turn, repeated; leave it empty to alternate between 0 and the interval.",
     ),
-    (
-        "n11",
-        "Colors the line with a palette of subchannels from its start to its end.",
-    ),
-    (
-        "n11.palette",
-        "The subchannel positions used, from the first to the last (0 = the track's first subchannel).",
-    ),
+    ("n11", "Colors the line with a palette of subchannels from its start to its end."),
+    ("n11.palette", "The subchannel positions used, from the first to the last (0 = the track's first subchannel)."),
     (
         "n11.repeat",
         "Once spreads the palette over the whole stroke; Cycle gives each note the next subchannel in turn.",
@@ -351,13 +167,7 @@ fn draw_spec() -> ToolSpec {
         ticks("step.ticks", "Custom step (ticks)", 1, 1 << 24, 240),
         float("gate", "Gate (of the step)", 5.0, 400.0, 100.0, "%"),
         int("vel", "Velocity", 1, 127, 100),
-        int(
-            "sub",
-            "Subchannel (position in the track's list)",
-            0,
-            4095,
-            0,
-        ),
+        int("sub", "Subchannel (position in the track's list)", 0, 4095, 0),
         seed("seed"),
         adv_switch(1, "Constraint line (straight from start to end)"),
         adv_switch(2, "Freehand melodic contour (repeated pitches join)"),
@@ -382,42 +192,18 @@ fn draw_spec() -> ToolSpec {
         ticks("a9.ticks", "Time jitter (ticks)", 0, 1 << 20, 60).adv(9),
         adv_switch(10, "Predictive continuation"),
         int("a10.count", "Continue with notes", 1, 64, 4).adv(10),
-        // V09-S39 step 3: the functions declared by id
-        // (docs/TRANSFORM_ENGINE.md "Draw").
+        // V09-S39 step 3: the functions declared by id (docs/TRANSFORM_ENGINE.md "Draw").
         flag("n01", "Chord follow", false),
         choice("n01.follow", "Follow", DRAW_FOLLOW, 0),
-        int(
-            "n01.ref",
-            "Reference track (number; 0 = the active track)",
-            0,
-            65535,
-            0,
-        ),
-        text(
-            "n01.chords",
-            "Chords (one per bar, cycled)",
-            512,
-            "C Am F G",
-        ),
-        float(
-            "n01.tension",
-            "Tension (non-chord tones kept)",
-            0.0,
-            100.0,
-            0.0,
-            "%",
-        ),
+        int("n01.ref", "Reference track (number; 0 = the active track)", 0, 65535, 0),
+        text("n01.chords", "Chords (one per bar, cycled)", 512, "C Am F G"),
+        float("n01.tension", "Tension (non-chord tones kept)", 0.0, 100.0, 0.0, "%"),
         flag("n02", "Stroke smoothing", false),
         float("n02.smooth", "Smoothing", 0.0, 100.0, 50.0, "%"),
         ticks("n02.lag", "Lag (ticks)", 0, 1 << 24, 0),
         flag("n03", "Staircase line", false),
         int("n03.rows", "Rows per step", 1, 24, 2),
-        choice(
-            "n03.mode",
-            "Mode",
-            &["Bresenham (even steps)", "Hold until change"],
-            0,
-        ),
+        choice("n03.mode", "Mode", &["Bresenham (even steps)", "Hold until change"], 0),
         flag("n04", "Arpeggiated stroke", false),
         list("n04.chord", "Chord intervals", -48, 48, 16, &[0, 4, 7]),
         choice("n04.pattern", "Pattern", &["Up", "Down", "Up-down"], 0),
@@ -427,66 +213,22 @@ fn draw_spec() -> ToolSpec {
         choice("n05.scale", "Scale", scale_names(), 0),
         flag("n06", "Reference rhythm", false),
         choice("n06.ref", "Reference", &["A track", "A subchannel"], 0),
-        int(
-            "n06.num",
-            "Reference number (track number, 0 = the active track; or subchannel position)",
-            0,
-            65535,
-            0,
-        ),
+        int("n06.num", "Reference number (track number, 0 = the active track; or subchannel position)", 0, 65535, 0),
         flag("n07", "Shape recognition", false),
         choice("n07.shapes", "Shapes", DRAW_SHAPES, 4),
         float("n07.tol", "Tolerance", 1.0, 100.0, 15.0, "%"),
         flag("n08", "Overdraw policy", false),
         choice("n08.existing", "Existing notes", DRAW_OVERDRAW, 1),
-        choice(
-            "n08.scope",
-            "Scope",
-            &["The active track", "All visible tracks"],
-            0,
-        ),
+        choice("n08.scope", "Scope", &["The active track", "All visible tracks"], 0),
         flag("n09", "Rhythm pattern", false),
-        list(
-            "n09.rhythm",
-            "Rhythm (steps per note)",
-            1,
-            64,
-            64,
-            &[2, 1, 1],
-        ),
-        list(
-            "n09.accents",
-            "Accents (velocities, cycled; empty = keep)",
-            1,
-            127,
-            64,
-            &[120, 80, 100, 80],
-        ),
+        list("n09.rhythm", "Rhythm (steps per note)", 1, 64, 64, &[2, 1, 1]),
+        list("n09.accents", "Accents (velocities, cycled; empty = keep)", 1, 127, 64, &[120, 80, 100, 80]),
         flag("n10", "Tremolo stroke", false),
         int("n10.interval", "Interval", -24, 24, 2),
-        list(
-            "n10.pattern",
-            "Pattern (intervals, cycled; empty = alternate with the interval)",
-            -24,
-            24,
-            64,
-            &[],
-        ),
+        list("n10.pattern", "Pattern (intervals, cycled; empty = alternate with the interval)", -24, 24, 64, &[]),
         flag("n11", "Color gradient stroke", false),
-        list(
-            "n11.palette",
-            "Palette (subchannel positions)",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        ),
-        choice(
-            "n11.repeat",
-            "Repeat",
-            &["Once (start to end)", "Cycle (one per note)"],
-            0,
-        ),
+        list("n11.palette", "Palette (subchannel positions)", 0, 4095, 64, &[0, 1, 2, 3]),
+        choice("n11.repeat", "Repeat", &["Once (start to end)", "Cycle (one per note)"], 0),
     ];
     p.extend(boundary::specs(PitchPolicy::Discard));
     with_help(&mut p, DRAW_HELP);
@@ -497,21 +239,12 @@ fn draw_spec() -> ToolSpec {
         summary: "Drag in the Piano Roll to draw a melodic line: one note per step at the pitch under the pointer, on the active track. Preview shows the line; Apply adds it (one undo step).",
         params: p,
         advanced: vec![
-            "Constraint line mode",
-            "Freehand melodic contour",
-            "Pitch-scale magnet",
-            "Velocity-pressure brush",
-            "Gate-pressure brush",
-            "Subchannel cycling brush",
-            "Symmetry drawing",
-            "Repeating motif brush",
-            "Pitch / time noise brush",
-            "Predictive continuation guide",
+            "Constraint line mode", "Freehand melodic contour", "Pitch-scale magnet", "Velocity-pressure brush",
+            "Gate-pressure brush", "Subchannel cycling brush", "Symmetry drawing", "Repeating motif brush",
+            "Pitch / time noise brush", "Predictive continuation guide",
         ],
-        // Orders = the catalog's (§235) = where each runs in `Draw9`: the
-        // clock (n06, n09), the path (n07, n02, n03), the pitch (n01, n10),
-        // the subchannel (n11), the expansion (n04, n05), then n08 on the
-        // finished drawing.
+        // Orders = the catalog's (§235) = where each runs in `Draw9`: the clock (n06, n09), the path (n07, n02, n03),
+        // the pitch (n01, n10), the subchannel (n11), the expansion (n04, n05), then n08 on the finished drawing.
         functions: [
             ("n01", "Chord follow", 160),
             ("n02", "Stroke smoothing", 140),
@@ -534,231 +267,18 @@ fn draw_spec() -> ToolSpec {
 }
 
 fn draw_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
-    // V09-S39: any new function, or Control Sweeps (evaluated per drawn
-    // position inside the kernel) — the v0.9 kernel; else the v0.8 one.
     let new = DrawNew::from(p)?;
-    if new.any() || b.ctx.sweeps.as_ref().is_some_and(|s| !s.is_empty()) {
-        return Draw9::build(p, b, new);
-    }
-    let step = note_value(p.choice("step"), p.ticks("step.ticks"), b.ctx).max(1);
-    let gate = p.float("gate") / 100.0;
-    let vel = p.int("vel").clamp(1, 127) as u8;
-    let sub = p.int("sub").max(0) as usize;
-    let seed = p.seed("seed");
-    let line = p.adv(1);
-    let contour = p.adv(2);
-    let scale = p
-        .adv(3)
-        .then(|| Scale::new(p.choice("a3.key"), p.choice("a3.scale")));
-    let top = i64::from(b.ctx.keys.max_pitch());
-    let vpress = p
-        .adv(4)
-        .then(|| (p.int("a4.lo") as f64, p.int("a4.hi") as f64));
-    let gpress = p
-        .adv(5)
-        .then(|| (p.float("a5.slow") / 100.0, p.float("a5.fast") / 100.0));
-    let cycle = p.adv(6).then(|| p.list("a6.subs"));
-    let sym = p.adv(7).then(|| (p.choice("a7.mode"), p.int("a7.axis")));
-    let motif = p.adv(8).then(|| p.int("a8.every").max(1) as u64);
-    let noise = p.adv(9).then(|| (p.int("a9.pitch"), p.ticks("a9.ticks")));
-    let cont = p.adv(10).then(|| p.int("a10.count").max(1) as u64);
-    let stroke = b.ctx.stroke.clone();
-    let ppq = b.ctx.ppq;
-    let steps = steps_of(b.ctx, step).map_or(0, |s| s.2);
-    let per = 4 * (1 + cont.unwrap_or(0)) * motif.map_or(1, |_| b.stats.count.max(1) as u64);
-    boxed(Contextual {
-        f: move |src: &Source, out: &mut Output| {
-            for n in &src.notes {
-                if !out.push(*n) {
-                    return out.check();
-                }
-            }
-            let Some(st) = stroke.as_ref().filter(|s| !s.points.is_empty()) else {
-                return no_stroke(out);
-            };
-            let pts = &st.points;
-            let (a, hi) = (
-                pts.iter().map(|q| q.tick).min().unwrap_or(0) / step * step,
-                pts.iter().map(|q| q.tick).max().unwrap_or(0),
-            );
-            // Time order of the endpoints (line mode).
-            let first = pts
-                .iter()
-                .min_by_key(|q| q.tick)
-                .copied()
-                .expect("non-empty");
-            let last = pts
-                .iter()
-                .max_by_key(|q| q.tick)
-                .copied()
-                .expect("non-empty");
-            let max_speed = pts
-                .windows(2)
-                .map(|w| {
-                    let dt = (w[1].t - w[0].t).max(1e-3);
-                    ((w[1].tick as f64 - w[0].tick as f64).abs() / ppq.max(1) as f64
-                        + (w[1].pitch - w[0].pitch).abs())
-                        / dt
-                })
-                .fold(1e-9, f64::max);
-            // (start, pitch, gate factor, velocity, sub steps)
-            let mut line_notes: Vec<(u64, i64, f64, u8, i64)> = Vec::new();
-            let mut t = a;
-            let mut k = 0usize;
-            while t <= hi {
-                let pitch = if line {
-                    let f = if last.tick == first.tick {
-                        0.0
-                    } else {
-                        (t as f64 - first.tick as f64) / (last.tick as f64 - first.tick as f64)
-                    };
-                    Some(first.pitch + (last.pitch - first.pitch) * f.clamp(0.0, 1.0))
-                } else {
-                    pitch_at(pts, t.max(first.tick))
-                };
-                if let Some(pf) = pitch {
-                    let mut pi = pf.floor() as i64;
-                    if let Some(s) = &scale {
-                        // Up to two octaves beyond the keyboard (its top key:
-                        // 127, or 255 in 256-Key Mode) before the boundary.
-                        pi = s.snap(pi.clamp(-24, top + 24), SnapMode::Nearest);
-                    }
-                    let sp = speed_at(pts, t, ppq) / max_speed;
-                    let v = match vpress {
-                        Some((lo, hi2)) => (lo + (hi2 - lo) * sp).round().clamp(1.0, 127.0) as u8,
-                        None => vel,
-                    };
-                    let g = match gpress {
-                        Some((slow, fast)) => slow + (fast - slow) * sp,
-                        None => gate,
-                    };
-                    let sub_steps = cycle
-                        .as_ref()
-                        .filter(|c| !c.is_empty())
-                        .map_or(0, |c| c[k % c.len()] - sub as i64);
-                    line_notes.push((t, pi, g, v, sub_steps));
-                    k += 1;
-                }
-                t += step;
-            }
-            // Predictive continuation from the last two notes.
-            if let Some(c) = cont
-                && line_notes.len() >= 2
-            {
-                let (t1, p1, g1, v1, s1) = line_notes[line_notes.len() - 1];
-                let (t0, p0, ..) = line_notes[line_notes.len() - 2];
-                let (dt, dp) = (t1 - t0, p1 - p0);
-                for j in 1..=c {
-                    line_notes.push((
-                        t1 + dt * j,
-                        p1 + dp * j as i64,
-                        g1,
-                        ((f64::from(v1) * 0.6).round() as u8).max(1),
-                        s1,
-                    ));
-                }
-            }
-            // Contour: consecutive equal pitches join into one note.
-            let mut notes: Vec<(u64, u64, i64, u8, i64)> = Vec::new();
-            for &(t0, pi, g, v, s) in &line_notes {
-                let dur = ((step as f64 * g).round() as u64).max(1);
-                if contour
-                    && let Some(l) = notes.last_mut()
-                    && l.2 == pi
-                    && l.4 == s
-                    && t0 <= l.0 + l.1.max(step)
-                {
-                    l.1 = (t0 + dur).saturating_sub(l.0);
-                    continue;
-                }
-                notes.push((t0, dur, pi, v, s));
-            }
-            let tpl = template(src, sub, vel);
-            let base_motif: Vec<TNote> = src.notes.clone();
-            let emit = |out: &mut Output,
-                        s: u64,
-                        d: u64,
-                        pi: i64,
-                        v: u8,
-                        sub_steps: i64,
-                        k: u64|
-             -> bool {
-                let (mut s2, mut p2) = (i128::from(s), pi);
-                if let Some((pj, tj)) = noise {
-                    let mut r = Rng::for_index(seed, salt::SHAPE, k);
-                    p2 += r.range_i64(-pj, pj);
-                    s2 += i128::from(r.range_i64(-(tj as i64), tj as i64));
-                }
-                let mut t = tpl;
-                if sub_steps != 0
-                    && let Some(tr) = src.tracks.first()
-                {
-                    let (id, ch) = tr.sub_offset(tpl.sub, sub_steps);
-                    t.sub = id;
-                    t.ch = ch;
-                }
-                let mut ok = out.emit(s2, i128::from(d), p2, i64::from(v), &t);
-                if let Some((mode, axis)) = sym {
-                    if mode != 1 {
-                        ok &= out.emit(s2, i128::from(d), 2 * axis - p2, i64::from(v), &t);
-                    }
-                    if mode != 0 {
-                        let mirror = 2 * i128::from(a) - s2 - i128::from(d);
-                        ok &= out.emit(mirror, i128::from(d), p2, i64::from(v), &t);
-                        if mode == 2 {
-                            ok &= out.emit(mirror, i128::from(d), 2 * axis - p2, i64::from(v), &t);
-                        }
-                    }
-                }
-                ok
-            };
-            for (k, &(s, d, pi, v, sub_steps)) in notes.iter().enumerate() {
-                // V09-0143: the driver dimension is the line's step (0 =
-                // the stroke's first).
-                out.set_dim(k as u32);
-                match motif {
-                    Some(every) if !base_motif.is_empty() => {
-                        if !(k as u64).is_multiple_of(every) {
-                            continue;
-                        }
-                        let m0 = base_motif[0];
-                        for (j, m) in base_motif.iter().enumerate() {
-                            let rs = s.saturating_add(m.start - m0.start);
-                            let rp = pi + i64::from(m.pitch) - i64::from(m0.pitch);
-                            if !emit(out, rs, m.dur, rp, m.vel, sub_steps, (k * 4096 + j) as u64) {
-                                return out.check();
-                            }
-                        }
-                    }
-                    _ => {
-                        if !emit(out, s, d, pi, v, sub_steps, k as u64) {
-                            return out.check();
-                        }
-                    }
-                }
-                out.check()?;
-            }
-            out.message = Some(format!("{} drawn note(s).", notes.len()));
-            Ok(())
-        },
-        growth: Growth::Add(steps.saturating_mul(per)),
-        estimate: None,
-    })
+    Draw9::build(p, b, new)
 }
 
 // ============================================================ Draw (v0.9)
 
-const DRAW_FOLLOW: &[&str] = &[
-    "The chord of the track",
-    "A reference track",
-    "A chord list",
-];
+const DRAW_FOLLOW: &[&str] = &["The chord of the track", "A reference track", "A chord list"];
 const DRAW_SHAPES: &[&str] = &["Off", "Circle", "Line", "Zigzag", "All"];
 const DRAW_OVERDRAW: &[&str] = &["Keep", "Replace under the stroke", "Skip occupied steps"];
 
-/// Draw's prepared layers in [`Source::aux`] ([`draw_prepare`]): the notes
-/// n01 reads chords from, the notes n06 takes onsets from, then one layer
-/// per other visible track (n08).
+/// Draw's prepared layers in [`Source::aux`] ([`draw_prepare`]): the notes n01 reads chords from, the notes n06 takes
+/// onsets from, then one layer per other visible track (n08).
 const AUX_CHORDS: usize = 0;
 const AUX_ONSETS: usize = 1;
 const AUX_VISIBLE: usize = 2;
@@ -766,8 +286,7 @@ const AUX_VISIBLE: usize = 2;
 /// Salt of n01's tension dice (beside the v0.8 salts).
 const SALT_FOLLOW: u64 = 0xD4A3_0001;
 
-/// Draw's v0.8 settings (the v0.8 kernel's closure reads the same values;
-/// [`Draw9`] re-reads them here, unchanged).
+/// Draw's v0.8 settings.
 #[derive(Clone, Debug)]
 struct Draw8 {
     step: u64,
@@ -799,16 +318,10 @@ impl Draw8 {
             seed: p.seed("seed"),
             line: p.adv(1),
             contour: p.adv(2),
-            scale: p
-                .adv(3)
-                .then(|| Scale::new(p.choice("a3.key"), p.choice("a3.scale"))),
+            scale: p.adv(3).then(|| Scale::new(p.choice("a3.key"), p.choice("a3.scale"))),
             top: i64::from(b.ctx.keys.max_pitch()),
-            vpress: p
-                .adv(4)
-                .then(|| (p.int("a4.lo") as f64, p.int("a4.hi") as f64)),
-            gpress: p
-                .adv(5)
-                .then(|| (p.float("a5.slow") / 100.0, p.float("a5.fast") / 100.0)),
+            vpress: p.adv(4).then(|| (p.int("a4.lo") as f64, p.int("a4.hi") as f64)),
+            gpress: p.adv(5).then(|| (p.float("a5.slow") / 100.0, p.float("a5.fast") / 100.0)),
             cycle: p.adv(6).then(|| p.list("a6.subs")),
             sym: p.adv(7).then(|| (p.choice("a7.mode"), p.int("a7.axis"))),
             motif: p.adv(8).then(|| p.int("a8.every").max(1) as u64),
@@ -825,8 +338,7 @@ enum Follow {
     /// The notes sounding at each drawn note (0: the active track, 1: a
     /// reference track — [`AUX_CHORDS`] when prepared).
     Notes(usize, i64),
-    /// One chord (pitch-class mask) per bar, cycled from the stroke's first
-    /// bar.
+    /// One chord (pitch-class mask) per bar, cycled from the stroke's first bar.
     List(Vec<u16>),
 }
 
@@ -847,11 +359,9 @@ struct DrawNew {
     onsets: Option<(usize, i64)>,
     /// n07: shapes (0 off, 1 circle, 2 line, 3 zigzag, 4 all), tolerance %.
     shapes: Option<(usize, f64)>,
-    /// n08: existing notes (0 keep, 1 replace, 2 skip), scope (0 active
-    /// track, 1 all visible tracks).
+    /// n08: existing notes (0 keep, 1 replace, 2 skip), scope (0 active track, 1 all visible tracks).
     overdraw: Option<(usize, usize)>,
-    /// n09: steps per note (cycled), accent velocities (cycled; empty =
-    /// keep).
+    /// n09: steps per note (cycled), accent velocities (cycled; empty = keep).
     rhythm: Option<(Vec<u64>, Vec<i64>)>,
     /// n10: interval, pattern (cycled; empty = alternate with the interval).
     tremolo: Option<(i64, Vec<i64>)>,
@@ -866,10 +376,7 @@ impl DrawNew {
                 2 => {
                     let text = p.text("n01.chords");
                     let mut masks = Vec::new();
-                    for tok in text
-                        .split([' ', ',', ';', '|'])
-                        .filter(|t| !t.trim().is_empty())
-                    {
+                    for tok in text.split([' ', ',', ';', '|']).filter(|t| !t.trim().is_empty()) {
                         let c = parse_chord(tok.trim()).ok_or_else(|| {
                             TransformError::Invalid(format!(
                                 "Chord follow: “{}” is not a chord name (for example C, Am, F#m7, Bbmaj7).",
@@ -892,23 +399,15 @@ impl DrawNew {
             None
         };
         let lines = p.flag("n05").then(|| {
-            let mut d: Vec<i64> = p
-                .list("n05.lines")
-                .into_iter()
-                .filter(|&x| x != 0)
-                .collect();
+            let mut d: Vec<i64> = p.list("n05.lines").into_iter().filter(|&x| x != 0).collect();
             d.dedup();
             let scale = Scale::new(p.choice("n05.key"), p.choice("n05.scale"));
             (d, Lattice::of_scale(&scale))
         });
         Ok(DrawNew {
             follow,
-            smooth: p
-                .flag("n02")
-                .then(|| (p.float("n02.smooth"), p.ticks("n02.lag"))),
-            stairs: p
-                .flag("n03")
-                .then(|| (p.int("n03.rows").max(1), p.choice("n03.mode") == 1)),
+            smooth: p.flag("n02").then(|| (p.float("n02.smooth"), p.ticks("n02.lag"))),
+            stairs: p.flag("n03").then(|| (p.int("n03.rows").max(1), p.choice("n03.mode") == 1)),
             arp: p.flag("n04").then(|| {
                 let mut v = p.list("n04.chord");
                 if v.is_empty() {
@@ -917,29 +416,17 @@ impl DrawNew {
                 (v, p.choice("n04.pattern"))
             }),
             lines,
-            onsets: p
-                .flag("n06")
-                .then(|| (p.choice("n06.ref"), p.int("n06.num"))),
-            shapes: p
-                .flag("n07")
-                .then(|| (p.choice("n07.shapes"), p.float("n07.tol"))),
-            overdraw: p
-                .flag("n08")
-                .then(|| (p.choice("n08.existing"), p.choice("n08.scope"))),
+            onsets: p.flag("n06").then(|| (p.choice("n06.ref"), p.int("n06.num"))),
+            shapes: p.flag("n07").then(|| (p.choice("n07.shapes"), p.float("n07.tol"))),
+            overdraw: p.flag("n08").then(|| (p.choice("n08.existing"), p.choice("n08.scope"))),
             rhythm: p.flag("n09").then(|| {
-                let mut r: Vec<u64> = p
-                    .list("n09.rhythm")
-                    .into_iter()
-                    .map(|x| x.max(1) as u64)
-                    .collect();
+                let mut r: Vec<u64> = p.list("n09.rhythm").into_iter().map(|x| x.max(1) as u64).collect();
                 if r.is_empty() {
                     r.push(1);
                 }
                 (r, p.list("n09.accents"))
             }),
-            tremolo: p
-                .flag("n10")
-                .then(|| (p.int("n10.interval"), p.list("n10.pattern"))),
+            tremolo: p.flag("n10").then(|| (p.int("n10.interval"), p.list("n10.pattern"))),
             gradient: p.flag("n11").then(|| {
                 let mut v = p.list("n11.palette");
                 if v.is_empty() {
@@ -948,20 +435,6 @@ impl DrawNew {
                 (v, p.choice("n11.repeat") == 1)
             }),
         })
-    }
-
-    fn any(&self) -> bool {
-        self.follow.is_some()
-            || self.smooth.is_some()
-            || self.stairs.is_some()
-            || self.arp.is_some()
-            || self.lines.is_some()
-            || self.onsets.is_some()
-            || self.shapes.is_some()
-            || self.overdraw.is_some()
-            || self.rhythm.is_some()
-            || self.tremolo.is_some()
-            || self.gradient.is_some()
     }
 
     /// Most notes one drawn note becomes (n04 × n05).
@@ -985,11 +458,9 @@ impl DrawNew {
 enum ShapeKind {
     /// pitch = a + b · tick (least squares).
     Line(f64, f64),
-    /// An axis-aligned ellipse in the stroke's box: centre (ticks, pitch),
-    /// radii.
+    /// An axis-aligned ellipse in the stroke's box: centre (ticks, pitch), radii.
     Circle(f64, f64, f64, f64),
-    /// A regular zigzag: vertices (tick, pitch) at even times, alternating
-    /// between the mean peak and the mean trough.
+    /// A regular zigzag: vertices (tick, pitch) at even times, alternating between the mean peak and the mean trough.
     Zigzag(Vec<(f64, f64)>),
 }
 
@@ -1039,18 +510,13 @@ fn polyline_at(v: &[(f64, f64)], x: f64) -> f64 {
                 return v[v.len() - 1].1;
             }
             let (a, b) = (v[k - 1], v[k]);
-            if b.0 == a.0 {
-                b.1
-            } else {
-                a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0)
-            }
+            if b.0 == a.0 { b.1 } else { a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0) }
         }
     }
 }
 
-/// n07: the stroke's straight line (least squares), or `None` when it has
-/// no extent in time. Error: the RMS residual in rows, % of the stroke's
-/// height (at least an octave).
+/// n07: the stroke's straight line (least squares), or `None` when it has no extent in time. Error: the RMS residual in
+/// rows, % of the stroke's height (at least an octave).
 fn fit_line(pts: &[StrokePoint]) -> Option<Shape> {
     let n = pts.len() as f64;
     if pts.len() < 2 {
@@ -1062,36 +528,20 @@ fn fit_line(pts: &[StrokePoint]) -> Option<Shape> {
     if sxx <= 0.0 {
         return None;
     }
-    let sxy: f64 = pts
-        .iter()
-        .map(|q| (q.tick as f64 - mx) * (q.pitch - my))
-        .sum();
+    let sxy: f64 = pts.iter().map(|q| (q.tick as f64 - mx) * (q.pitch - my)).sum();
     let b = sxy / sxx;
     let a = my - b * mx;
-    let rms = (pts
-        .iter()
-        .map(|q| (q.pitch - (a + b * q.tick as f64)).powi(2))
-        .sum::<f64>()
-        / n)
-        .sqrt();
+    let rms = (pts.iter().map(|q| (q.pitch - (a + b * q.tick as f64)).powi(2)).sum::<f64>() / n).sqrt();
     let (lo, hi) = pitch_span(pts);
-    Some(Shape {
-        kind: ShapeKind::Line(a, b),
-        err: 100.0 * rms / (hi - lo).max(12.0),
-    })
+    Some(Shape { kind: ShapeKind::Line(a, b), err: 100.0 * rms / (hi - lo).max(12.0) })
 }
 
 fn pitch_span(pts: &[StrokePoint]) -> (f64, f64) {
-    pts.iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
-            (lo.min(q.pitch), hi.max(q.pitch))
-        })
+    pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.pitch), hi.max(q.pitch)))
 }
 
-/// n07: the ellipse of the stroke's box, when the stroke is closed (its
-/// ends within a quarter of the box) and goes round (seven of the eight
-/// octants around the centre). Error: the RMS of each sample's normalized
-/// radius − 1, %.
+/// n07: the ellipse of the stroke's box, when the stroke is closed (its ends within a quarter of the box) and goes
+/// round (seven of the eight octants around the centre). Error: the RMS of each sample's normalized radius − 1, %.
 fn fit_circle(pts: &[StrokePoint]) -> Option<Shape> {
     if pts.len() < 8 {
         return None;
@@ -1123,17 +573,12 @@ fn fit_circle(pts: &[StrokePoint]) -> Option<Shape> {
     if octants.count_ones() < 7 {
         return None;
     }
-    Some(Shape {
-        kind: ShapeKind::Circle(cx, cy, rx, ry),
-        err: 100.0 * (sum / pts.len() as f64).sqrt(),
-    })
+    Some(Shape { kind: ShapeKind::Circle(cx, cy, rx, ry), err: 100.0 * (sum / pts.len() as f64).sqrt() })
 }
 
-/// n07: a regular zigzag — the stroke's turning points (reversals of at
-/// least a row and a fifth of its height), at least two, in time order;
-/// the perfect zigzag puts them at even times between the stroke's ends,
-/// at the mean peak / mean trough. Error: the RMS deviation in rows, % of
-/// the peak-to-trough height.
+/// n07: a regular zigzag — the stroke's turning points (reversals of at least a row and a fifth of its height), at
+/// least two, in time order; the perfect zigzag puts them at even times between the stroke's ends, at the mean peak /
+/// mean trough. Error: the RMS deviation in rows, % of the peak-to-trough height.
 fn fit_zigzag(pts: &[StrokePoint]) -> Option<Shape> {
     if pts.len() < 3 {
         return None;
@@ -1196,34 +641,19 @@ fn fit_zigzag(pts: &[StrokePoint]) -> Option<Shape> {
         v.push((t0 as f64 + dt * (i + 1) as f64, level(e.2)));
     }
     v.push((t1 as f64, level(!ext[m - 1].2)));
-    let rms = (pts
-        .iter()
-        .map(|q| (q.pitch - polyline_at(&v, q.tick as f64)).powi(2))
-        .sum::<f64>()
-        / pts.len() as f64)
-        .sqrt();
-    Some(Shape {
-        kind: ShapeKind::Zigzag(v),
-        err: 100.0 * rms / (h - l),
-    })
+    let rms =
+        (pts.iter().map(|q| (q.pitch - polyline_at(&v, q.tick as f64)).powi(2)).sum::<f64>() / pts.len() as f64).sqrt();
+    Some(Shape { kind: ShapeKind::Zigzag(v), err: 100.0 * rms / (h - l) })
 }
 
-/// n07: the shape `which` asks for (4: the best of the three), if the
-/// stroke has one.
+/// n07: the shape `which` asks for (4: the best of the three), if the stroke has one.
 fn recognize(pts: &[StrokePoint], which: usize) -> Option<Shape> {
     let all = [
-        (which == 1 || which == 4)
-            .then(|| fit_circle(pts))
-            .flatten(),
+        (which == 1 || which == 4).then(|| fit_circle(pts)).flatten(),
         (which == 2 || which == 4).then(|| fit_line(pts)).flatten(),
-        (which == 3 || which == 4)
-            .then(|| fit_zigzag(pts))
-            .flatten(),
+        (which == 3 || which == 4).then(|| fit_zigzag(pts)).flatten(),
     ];
-    all.into_iter()
-        .flatten()
-        .filter(|s| s.err.is_finite())
-        .min_by(|a, b| a.err.total_cmp(&b.err))
+    all.into_iter().flatten().filter(|s| s.err.is_finite()).min_by(|a, b| a.err.total_cmp(&b.err))
 }
 
 /// One key's spans `[start, end)` by start, and the running largest end.
@@ -1233,12 +663,12 @@ type Spans = (Vec<(i128, i128)>, Vec<i128>);
 /// largest end: "does any span on this key overlap `[s, e)`" in O(log n).
 #[derive(Default)]
 struct KeySpans {
-    by: std::collections::HashMap<i64, Spans>,
+    by: FastMap<i64, Spans>,
 }
 
 impl KeySpans {
     fn of(spans: impl Iterator<Item = (i64, i128, i128)>) -> KeySpans {
-        let mut by: std::collections::HashMap<i64, Spans> = Default::default();
+        let mut by: FastMap<i64, Spans> = Default::default();
         for (p, s, e) in spans {
             by.entry(p).or_default().0.push((s, e));
         }
@@ -1276,16 +706,13 @@ struct Drawn {
     dim: u32,
 }
 
-/// One drawn note of a voice: (start, slot length, pitch, gate factor,
-/// velocity, subchannel steps, unit index).
+/// One drawn note of a voice: (start, slot length, pitch, gate factor, velocity, subchannel steps, unit index).
 type LineNote = (u64, u64, i64, f64, u8, i64, usize);
 
-/// A note after the contour join: (start, length, pitch, velocity,
-/// subchannel steps, unit index).
+/// A note after the contour join: (start, length, pitch, velocity, subchannel steps, unit index).
 type JoinedNote = (u64, u64, i64, u8, i64, usize);
 
-/// Swept values of one unit (a drawn position): each its parameter's own
-/// value when no Control Sweep drives it.
+/// Swept values of one unit (a drawn position): each its parameter's own value when no Control Sweep drives it.
 #[derive(Clone, Copy, Debug)]
 struct UnitVals {
     gate: f64,
@@ -1299,10 +726,9 @@ struct UnitVals {
     axis: i64,
 }
 
-/// The v0.9 Draw kernel (V09-S39 step 3): the v0.8 pipeline re-read from
-/// the same parameters, with the functions declared by id at their stages
-/// and the Control Sweeps evaluated per drawn position (V09-0143: the
-/// output does not come from the selected notes).
+/// The v0.9 Draw kernel (V09-S39 step 3): the v0.8 pipeline re-read from the same parameters, with the functions
+/// declared by id at their stages and the Control Sweeps evaluated per drawn position (V09-0143: the output does not
+/// come from the selected notes).
 struct Draw9 {
     v8: Draw8,
     new: DrawNew,
@@ -1322,23 +748,17 @@ impl Draw9 {
     fn build(p: &Params, b: &BuildCtx, new: DrawNew) -> Result<Box<dyn Kernel>, TransformError> {
         let v8 = Draw8::from(p, b);
         let stroke = b.ctx.stroke.clone();
-        // Positions: the v0.8 steps, or (n06) at most one per tick of the
-        // stroke's span (the source's onsets count them exactly:
-        // `estimate_source`).
+        // Positions: the v0.8 steps, or (n06) at most one per tick of the stroke's span (the source's onsets count them
+        // exactly: `estimate_source`).
         let span = stroke.as_ref().map(|st| {
             let lo = st.points.iter().map(|q| q.tick).min().unwrap_or(0);
             let hi = st.points.iter().map(|q| q.tick).max().unwrap_or(0);
             (lo, hi)
         });
         let positions = span.map_or(0, |(lo, hi)| {
-            if new.onsets.is_some() {
-                hi - lo + 1
-            } else {
-                (hi - lo / v8.step * v8.step) / v8.step + 1
-            }
+            if new.onsets.is_some() { hi - lo + 1 } else { (hi - lo / v8.step * v8.step) / v8.step + 1 }
         });
-        // Each drawn note at most: its symmetry copies × the motif × n04's
-        // intervals × (1 + n05's lines).
+        // Each drawn note at most: its symmetry copies × the motif × n04's intervals × (1 + n05's lines).
         let sym = match v8.sym {
             None => 1,
             Some((2, _)) => 4,
@@ -1346,10 +766,7 @@ impl Draw9 {
         };
         let per = sym * v8.motif.map_or(1, |_| b.stats.count.max(1) as u64) * new.per_note();
         let bound = |positions: u64| {
-            positions
-                .saturating_mul(new.voices())
-                .saturating_add(v8.cont.unwrap_or(0))
-                .saturating_mul(per)
+            positions.saturating_mul(new.voices()).saturating_add(v8.cont.unwrap_or(0)).saturating_mul(per)
         };
         let growth = bound(positions);
         let per_position = (new.voices(), v8.cont.unwrap_or(0), per);
@@ -1377,9 +794,8 @@ impl Draw9 {
         }))
     }
 
-    /// Each unit's swept values ([`SweptParams`]: measured at the unit —
-    /// its start, its pitch on the raw stroke, its index — in the units'
-    /// own frame).
+    /// Each unit's swept values ([`SweptParams`]: measured at the unit — its start, its pitch on the raw stroke, its
+    /// index — in the units' own frame).
     fn unit_vals(&self, units: &[TNote]) -> Vec<UnitVals> {
         let Some(sp) = &self.sp else {
             return vec![self.base; units.len()];
@@ -1395,29 +811,21 @@ impl Draw9 {
                 let f = |k: &str, v: f64| if sp.drives(k) { sp.float(k, u, pl) } else { v };
                 let g = |k: &str, v: i64| if sp.drives(k) { sp.int(k, u, pl) } else { v };
                 UnitVals {
-                    gate: if sp.drives("gate") {
-                        sp.float("gate", u, pl) / 100.0
-                    } else {
-                        b.gate
-                    },
+                    gate: if sp.drives("gate") { sp.float("gate", u, pl) / 100.0 } else { b.gate },
                     vel: g("vel", i64::from(b.vel)).clamp(1, 127) as u8,
                     tension: f("n01.tension", b.tension),
                     smooth: f("n02.smooth", b.smooth),
                     rows: g("n03.rows", b.rows).max(1),
                     tol: f("n07.tol", b.tol),
                     interval: g("n10.interval", b.interval),
-                    jitter: (
-                        g("a9.pitch", b.jitter.0),
-                        g("a9.ticks", b.jitter.1 as i64).max(0) as u64,
-                    ),
+                    jitter: (g("a9.pitch", b.jitter.0), g("a9.ticks", b.jitter.1 as i64).max(0) as u64),
                     axis: g("a7.axis", b.axis),
                 }
             })
             .collect()
     }
 
-    /// n06: the reference onsets in `[lo, hi]`, each with its slot (to the
-    /// next onset; the last one step).
+    /// n06: the reference onsets in `[lo, hi]`, each with its slot (to the next onset; the last one step).
     fn onsets(&self, src: &Source, lo: u64, hi: u64) -> Vec<(u64, u64)> {
         let Some((kind, num)) = self.new.onsets else {
             return Vec::new();
@@ -1452,8 +860,7 @@ impl Draw9 {
             .collect()
     }
 
-    /// n01: the pitch classes sounding at each of `times` (ascending), or the
-    /// chord list's chord of each time's bar.
+    /// n01: the pitch classes sounding at each of `times` (ascending), or the chord list's chord of each time's bar.
     fn chords(&self, src: &Source, times: &[u64]) -> Vec<u16> {
         let Some((follow, _)) = &self.new.follow else {
             return Vec::new();
@@ -1482,12 +889,7 @@ impl Draw9 {
         }
     }
 
-    fn run_stroke(
-        &self,
-        src: &Source,
-        st: &Stroke,
-        out: &mut Output,
-    ) -> Result<(), TransformError> {
+    fn run_stroke(&self, src: &Source, st: &Stroke, out: &mut Output) -> Result<(), TransformError> {
         let v = &self.v8;
         let nw = &self.new;
         let pts = &st.points;
@@ -1502,9 +904,7 @@ impl Draw9 {
             .windows(2)
             .map(|w| {
                 let dt = (w[1].t - w[0].t).max(1e-3);
-                ((w[1].tick as f64 - w[0].tick as f64).abs() / ppq.max(1) as f64
-                    + (w[1].pitch - w[0].pitch).abs())
-                    / dt
+                ((w[1].tick as f64 - w[0].tick as f64).abs() / ppq.max(1) as f64 + (w[1].pitch - w[0].pitch).abs()) / dt
             })
             .fold(1e-9, f64::max);
         // ---- 1. The clock: v0.8's steps from the step before the stroke,
@@ -1522,8 +922,7 @@ impl Draw9 {
                     let rk = r[k % r.len()] as usize;
                     let end = j.saturating_add(rk).min(cands.len());
                     let missing = (j.saturating_add(rk) - end) as u64;
-                    let len: u64 = cands[j..end].iter().map(|c| c.1).sum::<u64>()
-                        + missing * cands[cands.len() - 1].1;
+                    let len: u64 = cands[j..end].iter().map(|c| c.1).sum::<u64>() + missing * cands[cands.len() - 1].1;
                     v.push((cands[j].0, len));
                     j = end;
                     k += 1;
@@ -1533,9 +932,8 @@ impl Draw9 {
             None => cands,
         };
         // ---- 2. The path: the stroke (v0.8), or the constraint line (a1).
-        // The stroke's pitch at ascending ticks: v0.8's `pitch_at` (the
-        // last-drawn segment covering the tick) found for all of them at
-        // once ([`last_covering`]: O(ticks + samples), not their product).
+        // The stroke's pitch at ascending ticks: v0.8's `pitch_at` (the last-drawn segment covering the tick) found for
+        // all of them at once ([`last_covering`]: O(ticks + samples), not their product).
         let raw_at = |ticks: &[u64]| -> Vec<Option<f64>> {
             if v.line {
                 return ticks
@@ -1552,16 +950,9 @@ impl Draw9 {
             }
             let q: Vec<u64> = ticks.iter().map(|&t| t.max(first.tick)).collect();
             if let [only] = pts.as_slice() {
-                return q
-                    .iter()
-                    .map(|&t| (only.tick == t).then_some(only.pitch))
-                    .collect();
+                return q.iter().map(|&t| (only.tick == t).then_some(only.pitch)).collect();
             }
-            last_covering(pts, &q)
-                .into_iter()
-                .zip(&q)
-                .map(|(w, &t)| w.map(|w| segment_pitch(pts, w, t)))
-                .collect()
+            last_covering(pts, &q).into_iter().zip(&q).map(|(w, &t)| w.map(|w| segment_pitch(pts, w, t))).collect()
         };
         // Units: the slots the path covers.
         let slot_ticks: Vec<u64> = slots.iter().map(|s| s.0).collect();
@@ -1575,10 +966,7 @@ impl Draw9 {
         // at the tick itself).
         let unit_ticks: Vec<u64> = units.iter().map(|u| u.0).collect();
         let speeds: Vec<f64> = if v.vpress.is_some() || v.gpress.is_some() {
-            last_covering(pts, &unit_ticks)
-                .into_iter()
-                .map(|w| w.map_or(0.0, |w| segment_speed(pts, w, ppq)))
-                .collect()
+            last_covering(pts, &unit_ticks).into_iter().map(|w| w.map_or(0.0, |w| segment_speed(pts, w, ppq))).collect()
         } else {
             vec![0.0; units.len()]
         };
@@ -1594,21 +982,13 @@ impl Draw9 {
             .collect();
         let vals = self.unit_vals(&reps);
         // n07 (not with a1: the constraint line is already a perfect line).
-        let shape = nw
-            .shapes
-            .filter(|_| !v.line)
-            .and_then(|(which, _)| recognize(pts, which));
+        let shape = nw.shapes.filter(|_| !v.line).and_then(|(which, _)| recognize(pts, which));
         let use_shape = |k: usize| shape.as_ref().is_some_and(|s| s.err <= vals[k].tol);
-        // Per voice (voice 1: a circle's lower arc) the path value of each
-        // unit, read `lag` ticks back with n02.
+        // Per voice (voice 1: a circle's lower arc) the path value of each unit, read `lag` ticks back with n02.
         let lag = nw.smooth.map_or(0, |s| s.1);
         let path = |t: u64| -> (f64, Option<f64>) { shape.as_ref().expect("checked").at(t) };
-        // The lagged ticks (never before the stroke; where the stroke does
-        // not reach one, the unit's own value).
-        let lagged: Vec<u64> = units
-            .iter()
-            .map(|u| u.0.saturating_sub(lag).max(lo))
-            .collect();
+        // The lagged ticks (never before the stroke; where the stroke does not reach one, the unit's own value).
+        let lagged: Vec<u64> = units.iter().map(|u| u.0.saturating_sub(lag).max(lo)).collect();
         let raw_lagged = if lag > 0 { raw_at(&lagged) } else { Vec::new() };
         let mut voices: [Vec<(usize, f64)>; 2] = [Vec::new(), Vec::new()];
         for (k, &(t, _, pf)) in units.iter().enumerate() {
@@ -1625,8 +1005,7 @@ impl Draw9 {
                 voices[1].push((k, l));
             }
         }
-        // n02: each note moves (1 − 0.95 s) of the way from the previous
-        // smoothed pitch toward the path.
+        // n02: each note moves (1 − 0.95 s) of the way from the previous smoothed pitch toward the path.
         if nw.smooth.is_some() {
             for voice in &mut voices {
                 let mut prev: Option<f64> = None;
@@ -1644,10 +1023,7 @@ impl Draw9 {
         // ---- 3. Pitches: n03's staircase (rows from the voice's first
         // row) or v0.8's floor; n03 hold merges equal rows.
         let mut lines: [Vec<LineNote>; 2] = [Vec::new(), Vec::new()];
-        let (ut0, ut1) = (
-            units.first().map_or(0, |u| u.0),
-            units.last().map_or(0, |u| u.0),
-        );
+        let (ut0, ut1) = (units.first().map_or(0, |u| u.0), units.last().map_or(0, |u| u.0));
         for (vi, voice) in voices.iter().enumerate() {
             let r0 = voice.first().map_or(0, |x| x.1.floor() as i64);
             // (unit, row, start, slot)
@@ -1685,8 +1061,7 @@ impl Draw9 {
                     let lat = Lattice::from_mask(mask);
                     if !lat.contains(pi) {
                         let keep = vals[k].tension / 100.0;
-                        let roll =
-                            Rng::for_index(v.seed, SALT_FOLLOW, (k as u64) << 1 | vi as u64).unit();
+                        let roll = Rng::for_index(v.seed, SALT_FOLLOW, (k as u64) << 1 | vi as u64).unit();
                         if roll >= keep {
                             pi = lat.nearest(pi);
                         }
@@ -1694,11 +1069,8 @@ impl Draw9 {
                 }
                 // n10: alternate with the interval, or the pattern in turn.
                 if let Some((_, pat)) = &nw.tremolo {
-                    pi += if pat.is_empty() {
-                        if m % 2 == 1 { vals[k].interval } else { 0 }
-                    } else {
-                        pat[m % pat.len()]
-                    };
+                    pi +=
+                        if pat.is_empty() { if m % 2 == 1 { vals[k].interval } else { 0 } } else { pat[m % pat.len()] };
                 }
                 let sp = speeds[k] / max_speed;
                 let mut vel = match v.vpress {
@@ -1714,11 +1086,8 @@ impl Draw9 {
                     Some((slow, fast)) => slow + (fast - slow) * sp,
                     None => vals[k].gate,
                 };
-                let mut sub_steps = v
-                    .cycle
-                    .as_ref()
-                    .filter(|c| !c.is_empty())
-                    .map_or(0, |c| c[m % c.len()] - v.sub as i64);
+                let mut sub_steps =
+                    v.cycle.as_ref().filter(|c| !c.is_empty()).map_or(0, |c| c[m % c.len()] - v.sub as i64);
                 // n11: the palette from the stroke's start to its end.
                 if let Some((pal, cyc)) = &nw.gradient {
                     let i = if *cyc {
@@ -1804,14 +1173,8 @@ impl Draw9 {
                 t.sub = id;
                 t.ch = ch;
             }
-            let one = |start: i128, pitch: i64| Drawn {
-                start,
-                dur: i128::from(d),
-                pitch,
-                vel: i64::from(vel),
-                tpl: t,
-                dim,
-            };
+            let one =
+                |start: i128, pitch: i64| Drawn { start, dur: i128::from(d), pitch, vel: i64::from(vel), tpl: t, dim };
             drawn.push(one(s2, p2));
             if let Some((mode, _)) = v.sym {
                 let axis = uv.axis;
@@ -1880,15 +1243,9 @@ impl Draw9 {
                                 for (jm, mn) in base_motif.iter().enumerate() {
                                     let rs = s3.saturating_add(mn.start - m0.start);
                                     let rp = p4 + i64::from(mn.pitch) - i64::from(m0.pitch);
-                                    let mkey = if key == k as u64 {
-                                        (k * 4096 + jm) as u64
-                                    } else {
-                                        hash(&[key, jm as u64])
-                                    };
-                                    push(
-                                        &mut drawn, rs, mn.dur, rp, mn.vel, sub_steps, mkey, uv,
-                                        k as u32,
-                                    );
+                                    let mkey =
+                                        if key == k as u64 { (k * 4096 + jm) as u64 } else { hash(&[key, jm as u64]) };
+                                    push(&mut drawn, rs, mn.dur, rp, mn.vel, sub_steps, mkey, uv, k as u32);
                                 }
                             }
                             _ => push(&mut drawn, s3, d3, p4, vel, sub_steps, key, uv, k as u32),
@@ -1902,11 +1259,8 @@ impl Draw9 {
         let mut keep_src = vec![true; src.notes.len()];
         let mut note = String::new();
         if let Some((mode @ 1..=2, scope)) = nw.overdraw {
-            let others: &[Vec<TNote>] = if scope == 1 && src.aux.len() > AUX_VISIBLE {
-                &src.aux[AUX_VISIBLE..]
-            } else {
-                &[]
-            };
+            let others: &[Vec<TNote>] =
+                if scope == 1 && src.aux.len() > AUX_VISIBLE { &src.aux[AUX_VISIBLE..] } else { &[] };
             // The active track's notes: the selection on its slot and its
             // unselected notes; with scope 1 every visible track's.
             let mine = |n: &TNote| scope == 1 || n.track == 0;
@@ -1927,9 +1281,7 @@ impl Draw9 {
                 }
             } else {
                 let spans = KeySpans::of(drawn.iter().map(|d| (d.pitch, d.start, d.start + d.dur)));
-                let hit = |n: &TNote| {
-                    spans.hits(i64::from(n.pitch), i128::from(n.start), i128::from(n.end()))
-                };
+                let hit = |n: &TNote| spans.hits(i64::from(n.pitch), i128::from(n.start), i128::from(n.end()));
                 let mut replaced = 0usize;
                 for (i, n) in src.notes.iter().enumerate() {
                     if mine(n) && hit(n) {
@@ -1937,12 +1289,7 @@ impl Draw9 {
                         replaced += 1;
                     }
                 }
-                for n in src
-                    .context
-                    .iter()
-                    .filter(|n| mine(n))
-                    .chain(others.iter().flatten())
-                {
+                for n in src.context.iter().filter(|n| mine(n)).chain(others.iter().flatten()) {
                     if hit(n) {
                         out.erase.push(*n);
                         replaced += 1;
@@ -1975,11 +1322,9 @@ impl Draw9 {
     }
 }
 
-/// For ascending query ticks, the index of the last stroke segment
-/// (`pts.windows(2)`) covering each — what `pitch_at` / `speed_at` find by
-/// scanning every segment — in O((queries + segments) α): the segments in
-/// reverse drawing order take the queries no later one took (a "next free
-/// query" union-find).
+/// For ascending query ticks, the index of the last stroke segment (`pts.windows(2)`) covering each — what `pitch_at` /
+/// `speed_at` find by scanning every segment — in O((queries + segments) α): the segments in reverse drawing order take
+/// the queries no later one took (a "next free query" union-find).
 fn last_covering(pts: &[StrokePoint], q: &[u64]) -> Vec<Option<usize>> {
     fn find(next: &mut [usize], mut i: usize) -> usize {
         let mut r = i;
@@ -2053,11 +1398,7 @@ fn sounding_masks<'a>(notes: impl Iterator<Item = &'a TNote>, times: &[u64]) -> 
                 count[ends[j].1] -= 1;
                 j += 1;
             }
-            count
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| **c > 0)
-                .fold(0u16, |m, (pc, _)| m | 1 << pc)
+            count.iter().enumerate().filter(|(_, c)| **c > 0).fold(0u16, |m, (pc, _)| m | 1 << pc)
         })
         .collect()
 }
@@ -2067,9 +1408,8 @@ impl Kernel for Draw9 {
         Growth::Add(self.growth)
     }
 
-    /// With n06 the positions are the reference onsets under the stroke,
-    /// counted in one pass (the prepared layer is in time order; without
-    /// it, the source's notes bound them).
+    /// With n06 the positions are the reference onsets under the stroke, counted in one pass (the prepared layer is in
+    /// time order; without it, the source's notes bound them).
     fn estimate_source(&self, src: &Source) -> super::super::Estimate {
         let (Some((kind, num)), Some((lo, hi))) = (self.new.onsets, self.span) else {
             return super::super::Estimate::from_growth(self.growth(), &src.stats);
@@ -2077,10 +1417,7 @@ impl Kernel for Draw9 {
         let positions = if src.aux.len() > AUX_ONSETS {
             let mut last = None;
             let mut n = 0u64;
-            for x in src.aux[AUX_ONSETS]
-                .iter()
-                .filter(|x| x.start >= lo && x.start <= hi)
-            {
+            for x in src.aux[AUX_ONSETS].iter().filter(|x| x.start >= lo && x.start <= hi) {
                 if last != Some(x.start) {
                     n += 1;
                     last = Some(x.start);
@@ -2088,11 +1425,8 @@ impl Kernel for Draw9 {
             }
             n
         } else {
-            let id = src
-                .tracks
-                .first()
-                .and_then(|t| t.subs.get(usize::try_from(num).unwrap_or(usize::MAX)))
-                .map(|s| s.0);
+            let id =
+                src.tracks.first().and_then(|t| t.subs.get(usize::try_from(num).unwrap_or(usize::MAX))).map(|s| s.0);
             src.notes
                 .iter()
                 .chain(src.context.iter())
@@ -2103,10 +1437,7 @@ impl Kernel for Draw9 {
                 .count() as u64
         };
         let (voices, cont, per) = self.per_position;
-        let bound = positions
-            .saturating_mul(voices)
-            .saturating_add(cont)
-            .saturating_mul(per);
+        let bound = positions.saturating_mul(voices).saturating_add(cont).saturating_mul(per);
         super::super::Estimate::from_growth(Growth::Add(bound), &src.stats)
     }
 
@@ -2123,64 +1454,34 @@ impl Kernel for Draw9 {
     }
 }
 
-/// The tick window Draw's notes can reach for this stroke and these
-/// settings (conservative): from the step before the stroke, its span ×
-/// the longest rhythm × the longest gate (400 %) × (1 + continuation),
-/// plus the motif's span and the time jitter; mirrored in time (a7) to
-/// before the stroke.
+/// The tick window Draw's notes can reach for this stroke and these settings (conservative): from the step before the
+/// stroke, its span × the longest rhythm × the longest gate (400 %) × (1 + continuation), plus the motif's span and the
+/// time jitter; mirrored in time (a7) to before the stroke.
 fn draw_window(p: &Params, ctx: &Ctx, st: &Stroke, src: &Source) -> (u64, u64) {
     let step = note_value(p.choice("step"), p.ticks("step.ticks"), ctx).max(1);
     let lo = st.points.iter().map(|q| q.tick).min().unwrap_or(0);
     let hi = st.points.iter().map(|q| q.tick).max().unwrap_or(0);
     let a = lo / step * step;
-    let r = if p.flag("n09") {
-        p.list("n09.rhythm").into_iter().max().unwrap_or(1).max(1) as u64
-    } else {
-        1
-    };
-    let cont = if p.adv(10) {
-        p.int("a10.count").max(1) as u64
-    } else {
-        0
-    };
+    let r = if p.flag("n09") { p.list("n09.rhythm").into_iter().max().unwrap_or(1).max(1) as u64 } else { 1 };
+    let cont = if p.adv(10) { p.int("a10.count").max(1) as u64 } else { 0 };
     let span = (hi - a).saturating_add(step);
-    let motif = if p.adv(8) {
-        src.stats.max_end.saturating_sub(src.stats.min_start)
-    } else {
-        0
-    };
-    let jitter = if p.adv(9) {
-        super::super::sweep::swept_ticks_max(p, "draw", "a9.ticks")
-    } else {
-        0
-    };
-    let reach = span
-        .saturating_mul(r)
-        .saturating_mul(4)
-        .saturating_mul(1 + cont)
-        .saturating_add(motif)
-        .saturating_add(jitter);
+    let motif = if p.adv(8) { src.stats.max_end.saturating_sub(src.stats.min_start) } else { 0 };
+    let jitter = if p.adv(9) { super::super::sweep::swept_ticks_max(p, "draw", "a9.ticks") } else { 0 };
+    let reach =
+        span.saturating_mul(r).saturating_mul(4).saturating_mul(1 + cont).saturating_add(motif).saturating_add(jitter);
     let b = a.saturating_add(reach);
     let mirror = p.adv(7) && p.choice("a7.mode") != 0;
     let w0 = if mirror { a.saturating_sub(b - a) } else { a }.saturating_sub(jitter);
     (w0, b)
 }
 
-/// Draw's source preparation (V09-S39 step 3): the notes its functions
-/// read around the pointer stroke — n01's chord notes (the active track's
-/// or a reference track's, all of them, sounding in the window), n06's
-/// reference notes (a track's, or the active track's on one subchannel,
-/// starting under the stroke), n08's existing notes (the active track's
-/// unselected notes in the window as context; with "all visible tracks"
-/// each Onion Skin track's notes, its track a destination so the commit can
-/// remove the replaced ones). Without a context (no stroke) nothing is
-/// read.
+/// Draw's source preparation (V09-S39 step 3): the notes its functions read around the pointer stroke — n01's chord
+/// notes (the active track's or a reference track's, all of them, sounding in the window), n06's reference notes (a
+/// track's, or the active track's on one subchannel, starting under the stroke), n08's existing notes (the active
+/// track's unselected notes in the window as context; with "all visible tracks" each Onion Skin track's notes, its
+/// track a destination so the commit can remove the replaced ones). Without a context (no stroke) nothing is read.
 pub fn draw_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&Ctx>,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize, ctx: Option<&Ctx>,
 ) -> Result<(), TransformError> {
     let follow = p.flag("n01") && p.choice("n01.follow") < 2;
     let refs = p.flag("n06");
@@ -2213,56 +1514,41 @@ pub fn draw_prepare(
                 ))
             })
     };
-    // The notes of track `index` (the active one: its edited notes, an
-    // opened clip's content; B2-F16: another track as the song shows it, on
-    // the edited notes' ticks) passing `keep`, as `slot`.
-    let read = |index: usize,
-                slot: u16,
-                t0: u64,
-                t1: u64,
-                keep: &dyn Fn(&crate::model::NoteRecord) -> bool|
-     -> Vec<TNote> {
-        let mut v = Vec::new();
-        let mut take = |r: crate::model::NoteRecord| {
-            if keep(&r) && v.len() < limit {
-                v.push(TNote::from_record(&r, slot));
+    // The notes of track `index` (the active one: its edited notes, an opened clip's content; B2-F16: another track as
+    // the song shows it, on the edited notes' ticks) passing `keep`, as `slot`.
+    let read =
+        |index: usize, slot: u16, t0: u64, t1: u64, keep: &dyn Fn(&crate::model::NoteRecord) -> bool| -> Vec<TNote> {
+            let mut v = Vec::new();
+            let mut take = |r: crate::model::NoteRecord| {
+                if keep(&r) && v.len() < limit {
+                    v.push(TNote::from_record(&r, slot));
+                }
+            };
+            if index == active.index {
+                if let Ok(t) = crate::editor::note_view(doc, active.target()) {
+                    t.notes.query(t0, t1, |_, n| take(n.record()));
+                }
+            } else {
+                super::super::source::placed_query(doc, index, ctx.shift, t0, t1, &mut take);
             }
+            super::super::source::sort_time_major(&mut v);
+            v
         };
-        if index == active.index {
-            if let Ok(t) = crate::editor::note_view(doc, active.target()) {
-                t.notes.query(t0, t1, |_, n| take(n.record()));
-            }
-        } else {
-            super::super::source::placed_query(doc, index, ctx.shift, t0, t1, &mut take);
-        }
-        super::super::source::sort_time_major(&mut v);
-        v
-    };
     let mut aux: Vec<Vec<TNote>> = vec![Vec::new(), Vec::new()];
     if follow {
-        let num = if p.choice("n01.follow") == 1 {
-            p.int("n01.ref")
-        } else {
-            0
-        };
+        let num = if p.choice("n01.follow") == 1 { p.int("n01.ref") } else { 0 };
         let i = track_index(num, "Chord follow")?;
         aux[AUX_CHORDS] = read(i, u16::MAX, w0, w1, &|_| true);
     }
     if refs {
         let num = p.int("n06.num");
         aux[AUX_ONSETS] = if p.choice("n06.ref") == 1 {
-            let id = usize::try_from(num)
-                .ok()
-                .and_then(|i| active.subs.get(i))
-                .map(|s| s.0)
-                .ok_or_else(|| {
-                    TransformError::Invalid(format!(
-                        "Reference rhythm: the active track has no subchannel at position {num} (0 = its first)."
-                    ))
-                })?;
-            read(active.index, u16::MAX, lo, hi, &|n| {
-                n.start_tick >= lo && n.sub.0 == id
-            })
+            let id = usize::try_from(num).ok().and_then(|i| active.subs.get(i)).map(|s| s.0).ok_or_else(|| {
+                TransformError::Invalid(format!(
+                    "Reference rhythm: the active track has no subchannel at position {num} (0 = its first)."
+                ))
+            })?;
+            read(active.index, u16::MAX, lo, hi, &|n| n.start_tick >= lo && n.sub.0 == id)
         } else {
             let i = track_index(num, "Reference rhythm")?;
             read(i, u16::MAX, lo, hi, &|n| n.start_tick >= lo)
@@ -2291,11 +1577,7 @@ pub fn draw_prepare(
 
 // ====================================================================== Paint
 
-pub const PAINT: ToolDef = ToolDef {
-    id: "paint",
-    spec: paint_spec,
-    build: paint_build,
-};
+pub const PAINT: ToolDef = ToolDef { id: "paint", spec: paint_spec, build: paint_build };
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const PAINT_HELP: &[(&str, &str)] = &[
@@ -2303,213 +1585,78 @@ const PAINT_HELP: &[(&str, &str)] = &[
         "step",
         "The width of one brush cell; every cell the pointer passes over (this wide, one key high) gets a note (Snap uses the Piano Roll's snap).",
     ),
-    (
-        "step.ticks",
-        "The cell width in ticks, used when Cell Width is set to Custom Ticks.",
-    ),
-    (
-        "gate",
-        "Each painted note's length as a share of its cell (100 % fills the cell).",
-    ),
+    ("step.ticks", "The cell width in ticks, used when Cell Width is set to Custom Ticks."),
+    ("gate", "Each painted note's length as a share of its cell (100 % fills the cell)."),
     ("vel", "The velocity of every painted note."),
     (
         "sub",
         "The subchannel of the active track the painted notes go to, by its position in the track's list (0 = the first).",
     ),
-    (
-        "a1",
-        "Paints several short notes into each cell instead of one.",
-    ),
-    (
-        "a1.count",
-        "How many notes share each cell, one after another.",
-    ),
-    (
-        "a2",
-        "Scatters each painted note randomly around the pointer (seeded).",
-    ),
+    ("a1", "Paints several short notes into each cell instead of one."),
+    ("a1.count", "How many notes share each cell, one after another."),
+    ("a2", "Scatters each painted note randomly around the pointer (seeded)."),
     ("a2.rows", "The largest random move up or down, in keys."),
-    (
-        "a2.cells",
-        "The largest random move earlier or later, in cells.",
-    ),
-    (
-        "a3",
-        "Paints a chord in each cell instead of a single note.",
-    ),
-    (
-        "a3.chord",
-        "The chord's intervals in semitones above the painted key (0 = the key itself).",
-    ),
-    (
-        "a4",
-        "Paints a band several keys tall, centered on the pointer.",
-    ),
+    ("a2.cells", "The largest random move earlier or later, in cells."),
+    ("a3", "Paints a chord in each cell instead of a single note."),
+    ("a3.chord", "The chord's intervals in semitones above the painted key (0 = the key itself)."),
+    ("a4", "Paints a band several keys tall, centered on the pointer."),
     ("a4.width", "How many keys tall the band is."),
-    (
-        "a5",
-        "Gives each painted cell a random subchannel from a list (seeded).",
-    ),
-    (
-        "a5.subs",
-        "The subchannel positions to choose from (0 = the track's first subchannel).",
-    ),
-    (
-        "a6",
-        "Stamps a copy of the selected notes into the cells instead of single notes.",
-    ),
-    (
-        "a6.every",
-        "Stamps on every Nth painted cell (1 = every cell).",
-    ),
-    (
-        "a7",
-        "Fades the velocity from one value to another along the stroke.",
-    ),
+    ("a5", "Gives each painted cell a random subchannel from a list (seeded)."),
+    ("a5.subs", "The subchannel positions to choose from (0 = the track's first subchannel)."),
+    ("a6", "Stamps a copy of the selected notes into the cells instead of single notes."),
+    ("a6.every", "Stamps on every Nth painted cell (1 = every cell)."),
+    ("a7", "Fades the velocity from one value to another along the stroke."),
     ("a7.from", "The velocity of the first painted cell."),
     ("a7.to", "The velocity of the last painted cell."),
-    (
-        "a8",
-        "Changes the gate from one value to another along the stroke.",
-    ),
-    (
-        "a8.from",
-        "The gate (% of the cell) at the start of the stroke.",
-    ),
-    (
-        "a8.to",
-        "The gate (% of the cell) at the end of the stroke.",
-    ),
-    (
-        "a9",
-        "Skips cells along the stroke following a repeating on / off pattern.",
-    ),
-    (
-        "a9.pattern",
-        "One digit per painted cell in turn, repeated: 1 paints the cell, 0 skips it.",
-    ),
-    (
-        "a10",
-        "Adds a trail of softer, shorter particle notes behind each painted cell (seeded).",
-    ),
+    ("a8", "Changes the gate from one value to another along the stroke."),
+    ("a8.from", "The gate (% of the cell) at the start of the stroke."),
+    ("a8.to", "The gate (% of the cell) at the end of the stroke."),
+    ("a9", "Skips cells along the stroke following a repeating on / off pattern."),
+    ("a9.pattern", "One digit per painted cell in turn, repeated: 1 paints the cell, 0 skips it."),
+    ("a10", "Adds a trail of softer, shorter particle notes behind each painted cell (seeded)."),
     ("a10.count", "How many particle notes trail each cell."),
-    (
-        "n01",
-        "Turns the brush into an eraser: it deletes the notes it passes over instead of painting.",
-    ),
+    ("n01", "Turns the brush into an eraser: it deletes the notes it passes over instead of painting."),
     (
         "n01.erase",
         "Whose notes are erased: every visible track's, the active track's, or only the active track's notes on the brush's subchannel.",
     ),
-    (
-        "n01.rows",
-        "How many keys tall the eraser is, centered on the pointer.",
-    ),
-    (
-        "n02",
-        "Fills the empty area enclosed by the active track's notes that the stroke touches, like a paint bucket.",
-    ),
+    ("n01.rows", "How many keys tall the eraser is, centered on the pointer."),
+    ("n02", "Fills the empty area enclosed by the active track's notes that the stroke touches, like a paint bucket."),
     (
         "n02.gap",
         "Notes on a row this close together (in ticks) count as a closed wall; gaps wider than this let the fill leak out.",
     ),
-    (
-        "n02.most",
-        "The largest area that is filled, in cells; a bigger or open area is not filled.",
-    ),
-    (
-        "n02.fill",
-        "Cells fills cell by cell; Whole Rows joins each row of the area into one long note.",
-    ),
-    (
-        "n03",
-        "Paints with a soft round brush: full in the middle and thinning out toward the edge (seeded).",
-    ),
-    (
-        "n03.radius",
-        "The brush's radius, in keys (and as many cells across).",
-    ),
-    (
-        "n03.hard",
-        "How much of the radius is painted solid before the brush starts to thin out.",
-    ),
-    (
-        "n04",
-        "Paints a repeating tile pattern into the cells the brush covers.",
-    ),
-    (
-        "n04.pattern",
-        "The tile's cells, row by row from the bottom: 1 paints the cell, 0 leaves it empty.",
-    ),
+    ("n02.most", "The largest area that is filled, in cells; a bigger or open area is not filled."),
+    ("n02.fill", "Cells fills cell by cell; Whole Rows joins each row of the area into one long note."),
+    ("n03", "Paints with a soft round brush: full in the middle and thinning out toward the edge (seeded)."),
+    ("n03.radius", "The brush's radius, in keys (and as many cells across)."),
+    ("n03.hard", "How much of the radius is painted solid before the brush starts to thin out."),
+    ("n04", "Paints a repeating tile pattern into the cells the brush covers."),
+    ("n04.pattern", "The tile's cells, row by row from the bottom: 1 paints the cell, 0 leaves it empty."),
     ("n04.width", "How many cells wide one row of the tile is."),
-    (
-        "n05",
-        "Pushes the active track's notes near the stroke in the direction the pointer moved, like a smudge tool.",
-    ),
+    ("n05", "Pushes the active track's notes near the stroke in the direction the pointer moved, like a smudge tool."),
     (
         "n05.strength",
         "How far the notes are pushed: at 100 % a note right on the stroke moves a whole radius; farther notes move less.",
     ),
-    (
-        "n05.radius",
-        "How close to the stroke a note must be to be dragged, in keys.",
-    ),
-    (
-        "n06",
-        "Changes the subchannel (color) of the notes the brush passes over instead of painting.",
-    ),
-    (
-        "n06.colour",
-        "The subchannel the notes get, by its position in each track's list (0 = the first).",
-    ),
-    (
-        "n06.only",
-        "Which notes are recolored: those of every visible track, or only the active track's.",
-    ),
-    (
-        "n07",
-        "Turns and resizes each new stamp a little more than the previous one (with Shape Stamp).",
-    ),
-    (
-        "n07.rot",
-        "How many degrees each stamp turns more than the previous one (counterclockwise).",
-    ),
-    (
-        "n07.scale",
-        "How much bigger (or, negative, smaller) each stamp is than the previous one.",
-    ),
-    (
-        "n08",
-        "Paints only part of the cells in an even ordered-dither pattern, for a lighter fill.",
-    ),
+    ("n05.radius", "How close to the stroke a note must be to be dragged, in keys."),
+    ("n06", "Changes the subchannel (color) of the notes the brush passes over instead of painting."),
+    ("n06.colour", "The subchannel the notes get, by its position in each track's list (0 = the first)."),
+    ("n06.only", "Which notes are recolored: those of every visible track, or only the active track's."),
+    ("n07", "Turns and resizes each new stamp a little more than the previous one (with Shape Stamp)."),
+    ("n07.rot", "How many degrees each stamp turns more than the previous one (counterclockwise)."),
+    ("n07.scale", "How much bigger (or, negative, smaller) each stamp is than the previous one."),
+    ("n08", "Paints only part of the cells in an even ordered-dither pattern, for a lighter fill."),
     ("n08.level", "The share of cells that are painted."),
-    (
-        "n08.matrix",
-        "The size of the dither pattern: smaller is coarser, larger gives finer steps of the level.",
-    ),
+    ("n08.matrix", "The size of the dither pattern: smaller is coarser, larger gives finer steps of the level."),
     ("n09", "Paints (or edits) only on the keys of a scale."),
     ("n09.key", "The key of the scale."),
     ("n09.scale", "The scale whose keys are used."),
-    (
-        "n10",
-        "Changes the length of the notes the brush passes over so they end where the stroke ends.",
-    ),
-    (
-        "n10.mode",
-        "Extend lengthens notes that end before the stroke's end; Trim shortens notes that end after it.",
-    ),
-    (
-        "n10.scope",
-        "Which notes are changed: those of every visible track, or only the active track's.",
-    ),
-    (
-        "n11",
-        "Changes the velocity of the active track's notes the brush passes over instead of painting.",
-    ),
-    (
-        "n11.vel",
-        "The velocity to set, the amount to add, or the percentage to scale by, depending on the mode.",
-    ),
+    ("n10", "Changes the length of the notes the brush passes over so they end where the stroke ends."),
+    ("n10.mode", "Extend lengthens notes that end before the stroke's end; Trim shortens notes that end after it."),
+    ("n10.scope", "Which notes are changed: those of every visible track, or only the active track's."),
+    ("n11", "Changes the velocity of the active track's notes the brush passes over instead of painting."),
+    ("n11.vel", "The velocity to set, the amount to add, or the percentage to scale by, depending on the mode."),
     (
         "n11.mode",
         "Set gives every note this velocity; Add adds it (negative lowers); Scale changes it by this percentage.",
@@ -2522,13 +1669,7 @@ fn paint_spec() -> ToolSpec {
         ticks("step.ticks", "Custom cell (ticks)", 1, 1 << 24, 240),
         float("gate", "Gate (of the cell)", 5.0, 400.0, 100.0, "%"),
         int("vel", "Velocity", 1, 127, 100),
-        int(
-            "sub",
-            "Subchannel (position in the track's list)",
-            0,
-            4095,
-            0,
-        ),
+        int("sub", "Subchannel (position in the track's list)", 0, 4095, 0),
         seed("seed"),
         adv_switch(1, "Density brush"),
         int("a1.count", "Notes per cell", 2, 64, 4).adv(1),
@@ -2540,15 +1681,7 @@ fn paint_spec() -> ToolSpec {
         adv_switch(4, "Ribbon brush"),
         int("a4.width", "Width (rows)", 2, 64, 5).adv(4),
         adv_switch(5, "Multi-subchannel spray"),
-        list(
-            "a5.subs",
-            "Subchannel positions",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        )
-        .adv(5),
+        list("a5.subs", "Subchannel positions", 0, 4095, 64, &[0, 1, 2, 3]).adv(5),
         adv_switch(6, "Shape stamp (the selected notes)"),
         int("a6.every", "Stamp every (cells)", 1, 1024, 4).adv(6),
         adv_switch(7, "Velocity gradient along the stroke"),
@@ -2558,19 +1691,10 @@ fn paint_spec() -> ToolSpec {
         float("a8.from", "Gate at the start", 5.0, 400.0, 100.0, "%").adv(8),
         float("a8.to", "Gate at the end", 5.0, 400.0, 20.0, "%").adv(8),
         adv_switch(9, "Patterned spacing"),
-        list(
-            "a9.pattern",
-            "Cells on (1) / off (0)",
-            0,
-            1,
-            64,
-            &[1, 0, 1, 1, 0],
-        )
-        .adv(9),
+        list("a9.pattern", "Cells on (1) / off (0)", 0, 1, 64, &[1, 0, 1, 1, 0]).adv(9),
         adv_switch(10, "Seeded particle trail"),
         int("a10.count", "Particles per cell", 1, 16, 3).adv(10),
-        // V09-S39 step 4: the functions declared by id
-        // (docs/TRANSFORM_ENGINE.md "Note Brush").
+        // V09-S39 step 4: the functions declared by id (docs/TRANSFORM_ENGINE.md "Note Brush").
         flag("n01", "Eraser brush", false),
         choice("n01.erase", "Erase", PAINT_ERASE, 1),
         int("n01.rows", "Cell rows", 1, 24, 1),
@@ -2582,26 +1706,13 @@ fn paint_spec() -> ToolSpec {
         int("n03.radius", "Radius (rows)", 1, 48, 4),
         float("n03.hard", "Hardness", 0.0, 100.0, 50.0, "%"),
         flag("n04", "Pattern brush", false),
-        list(
-            "n04.pattern",
-            "Pattern (1 = paint, row by row from the bottom)",
-            0,
-            1,
-            1024,
-            &[1, 0, 0, 1],
-        ),
+        list("n04.pattern", "Pattern (1 = paint, row by row from the bottom)", 0, 1, 1024, &[1, 0, 0, 1]),
         int("n04.width", "Pattern width", 1, 32, 2),
         flag("n05", "Smudge", false),
         float("n05.strength", "Strength", 0.0, 100.0, 50.0, "%"),
         int("n05.radius", "Radius (rows)", 1, 48, 4),
         flag("n06", "Recolor brush", false),
-        int(
-            "n06.colour",
-            "Color (subchannel position in the track's list)",
-            0,
-            4095,
-            1,
-        ),
+        int("n06.colour", "Color (subchannel position in the track's list)", 0, 4095, 1),
         choice("n06.only", "Recolor", PAINT_SCOPE, 1),
         flag("n07", "Stamp transform", false),
         float("n07.rot", "Rotation step", -180.0, 180.0, 15.0, "°"),
@@ -2630,21 +1741,13 @@ fn paint_spec() -> ToolSpec {
         summary: "Drag in the Piano Roll to paint notes into every grid cell the pointer passes over (cells = width × semitone), on the active track. Preview shows the strokes; Apply adds them (one undo step).",
         params: p,
         advanced: vec![
-            "Density brush",
-            "Scatter brush",
-            "Chord brush",
-            "Ribbon brush",
-            "Multi-subchannel spray",
-            "Shape stamp brush",
-            "Velocity gradient paint",
-            "Gate gradient paint",
-            "Patterned spacing brush",
+            "Density brush", "Scatter brush", "Chord brush", "Ribbon brush", "Multi-subchannel spray",
+            "Shape stamp brush", "Velocity gradient paint", "Gate gradient paint", "Patterned spacing brush",
             "Seeded particle trail brush",
         ],
-        // Orders = the catalog's (§235) = where each runs in `Brush9`: the
-        // footprint (n02 fill, n03 soft disc, n04 pattern tiles, n08
-        // dither), n09's keys, then either the edits (n01, n05, n06, n10,
-        // n11 — they paint nothing) or the painting with n07's stamps.
+        // Orders = the catalog's (§235) = where each runs in `Brush9`: the footprint (n02 fill, n03 soft disc, n04
+        // pattern tiles, n08 dither), n09's keys, then either the edits (n01, n05, n06, n10, n11 — they paint nothing)
+        // or the painting with n07's stamps.
         functions: [
             ("n01", "Eraser brush", 160),
             ("n02", "Fill bucket", 110),
@@ -2666,209 +1769,14 @@ fn paint_spec() -> ToolSpec {
     }
 }
 
-/// Cells (column, row) the stroke passes over, in drawing order, each once.
-fn painted_cells(pts: &[StrokePoint], step: u64) -> Vec<(u64, i64)> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    let mut add = |c: u64, r: i64, out: &mut Vec<(u64, i64)>| {
-        if seen.insert((c, r)) {
-            out.push((c, r));
-        }
-    };
-    let cell = |q: &StrokePoint| (q.tick / step, q.pitch.floor() as i64);
-    if let Some(q) = pts.first() {
-        let (c, r) = cell(q);
-        add(c, r, &mut out);
-    }
-    for w in pts.windows(2) {
-        let (c0, r0) = cell(&w[0]);
-        let (c1, r1) = cell(&w[1]);
-        // Walk the cells between the samples (enough sub-steps to visit each).
-        let n = (c0.abs_diff(c1) + r0.abs_diff(r1)).clamp(1, 100_000);
-        for k in 1..=n {
-            let f = k as f64 / n as f64;
-            let c = (c0 as f64 + (c1 as f64 - c0 as f64) * f).round() as u64;
-            let r = (r0 as f64 + (r1 as f64 - r0 as f64) * f).round() as i64;
-            add(c, r, &mut out);
-        }
-    }
-    out
-}
-
 fn paint_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
-    // V09-S39 step 4: any new function, or Control Sweeps (evaluated per
-    // painted cell inside the kernel) — the v0.9 kernel; else the v0.8 one.
     let new = BrushNew::from(p);
-    if new.any() || b.ctx.sweeps.as_ref().is_some_and(|s| !s.is_empty()) {
-        return Brush9::build(p, b, new);
-    }
-    let step = note_value(p.choice("step"), p.ticks("step.ticks"), b.ctx).max(1);
-    let gate = p.float("gate") / 100.0;
-    let vel = p.int("vel").clamp(1, 127) as u8;
-    let sub = p.int("sub").max(0) as usize;
-    let seed = p.seed("seed");
-    let density = p.adv(1).then(|| p.int("a1.count").max(2) as u64);
-    let scatter = p
-        .adv(2)
-        .then(|| (p.int("a2.rows").max(1), p.int("a2.cells").max(0)));
-    let chord: Vec<i64> = if p.adv(3) {
-        p.list("a3.chord")
-    } else {
-        vec![0]
-    };
-    let ribbon = p.adv(4).then(|| p.int("a4.width").max(2));
-    let spray = p.adv(5).then(|| p.list("a5.subs"));
-    let stamp = p.adv(6).then(|| p.int("a6.every").max(1) as usize);
-    let vgrad = p
-        .adv(7)
-        .then(|| (p.int("a7.from") as f64, p.int("a7.to") as f64));
-    let ggrad = p
-        .adv(8)
-        .then(|| (p.float("a8.from") / 100.0, p.float("a8.to") / 100.0));
-    let pattern = p.adv(9).then(|| p.list("a9.pattern"));
-    let trail = p.adv(10).then(|| p.int("a10.count").max(1) as u64);
-    let stroke = b.ctx.stroke.clone();
-    let cells_bound = stroke.as_ref().map_or(0, |s| {
-        let pts = &s.points;
-        pts.windows(2)
-            .map(|w| {
-                (w[0].tick / step).abs_diff(w[1].tick / step)
-                    + (w[0].pitch as i64).abs_diff(w[1].pitch as i64)
-                    + 1
-            })
-            .sum::<u64>()
-            + 1
-    });
-    let per = density.unwrap_or(1)
-        * chord.len().max(1) as u64
-        * ribbon.map_or(1, |w| w as u64)
-        * (1 + trail.unwrap_or(0))
-        * stamp.map_or(1, |_| b.stats.count.max(1) as u64);
-    boxed(Contextual {
-        f: move |src: &Source, out: &mut Output| {
-            for n in &src.notes {
-                if !out.push(*n) {
-                    return out.check();
-                }
-            }
-            let Some(st) = stroke.as_ref().filter(|s| !s.points.is_empty()) else {
-                return no_stroke(out);
-            };
-            let cells = painted_cells(&st.points, step);
-            let total = cells.len().max(1);
-            let tpl0 = template(src, sub, vel);
-            let motif: Vec<TNote> = src.notes.clone();
-            let mut made = 0u64;
-            for (k, &(c, r)) in cells.iter().enumerate() {
-                // V09-0143: the driver dimension is the cell's place along
-                // the stroke (0 = the first painted).
-                out.set_dim(u32::try_from(k).unwrap_or(u32::MAX));
-                if let Some(pat) = &pattern
-                    && !pat.is_empty()
-                    && pat[k % pat.len()] == 0
-                {
-                    continue;
-                }
-                if let Some(every) = stamp
-                    && k % every != 0
-                {
-                    continue;
-                }
-                let f = k as f64 / total as f64;
-                let v = vgrad.map_or(f64::from(vel), |(a, z)| a + (z - a) * f);
-                let g = ggrad.map_or(gate, |(a, z)| a + (z - a) * f);
-                let mut rng = Rng::for_index(seed, salt::SHAPE, k as u64);
-                let mut tpl = tpl0;
-                if let Some(list) = spray.as_ref().filter(|l| !l.is_empty())
-                    && let Some(tr) = src.tracks.first()
-                {
-                    let pos = list[rng.range_i64(0, list.len() as i64 - 1) as usize].max(0);
-                    let (id, ch) = tr.sub_offset(tpl0.sub, pos - sub as i64);
-                    tpl.sub = id;
-                    tpl.ch = ch;
-                }
-                let (mut cc, mut rr) = (c as i64, r);
-                if let Some((rows, cols)) = scatter {
-                    rr += rng.range_i64(-rows, rows);
-                    cc = (cc + rng.range_i64(-cols, cols)).max(0);
-                }
-                let start = cc as u64 * step;
-                let dur = ((step as f64 * g).round() as u64).max(1);
-                let rows: Vec<i64> = match ribbon {
-                    Some(w) => (-(w / 2)..=(w - 1 - w / 2)).map(|d| rr + d).collect(),
-                    None => vec![rr],
-                };
-                // Each cell: stamp or (density × chord) notes per row.
-                for row in rows {
-                    if stamp.is_some() && !motif.is_empty() {
-                        let m0 = motif[0];
-                        for m in &motif {
-                            if !out.emit(
-                                i128::from(start) + i128::from(m.start - m0.start),
-                                i128::from(m.dur),
-                                row + i64::from(m.pitch) - i64::from(m0.pitch),
-                                i64::from(m.vel),
-                                &tpl,
-                            ) {
-                                return out.check();
-                            }
-                            made += 1;
-                        }
-                        continue;
-                    }
-                    let parts = density.unwrap_or(1);
-                    for j in 0..parts {
-                        let s = start + step * j / parts;
-                        let d = (dur / parts).max(1);
-                        for iv in &chord {
-                            if !out.emit(
-                                i128::from(s),
-                                i128::from(d),
-                                row + iv,
-                                v.round() as i64,
-                                &tpl,
-                            ) {
-                                return out.check();
-                            }
-                            made += 1;
-                        }
-                    }
-                }
-                // Particles trailing behind the stroke.
-                if let Some(np) = trail {
-                    for q in 0..np {
-                        let back = rng.range_i64(1, 4) as u64 * step / 2;
-                        let pr = rr + rng.range_i64(-2, 2);
-                        let pv = (v * (0.6 - 0.15 * q as f64)).max(1.0);
-                        if !out.emit(
-                            i128::from(start) - i128::from(back),
-                            i128::from((dur / 2).max(1)),
-                            pr,
-                            pv.round() as i64,
-                            &tpl,
-                        ) {
-                            return out.check();
-                        }
-                        made += 1;
-                    }
-                }
-                out.check()?;
-            }
-            out.message = Some(format!("{made} painted note(s)."));
-            Ok(())
-        },
-        growth: Growth::Add(cells_bound.saturating_mul(per)),
-        estimate: None,
-    })
+    Brush9::build(p, b, new)
 }
 
 // ====================================================== Note Brush (v0.9)
 
-const PAINT_ERASE: &[&str] = &[
-    "Every visible track's notes",
-    "The active track's notes",
-    "The brush color's notes",
-];
+const PAINT_ERASE: &[&str] = &["Every visible track's notes", "The active track's notes", "The brush color's notes"];
 const PAINT_SCOPE: &[&str] = &["All visible tracks", "The active track"];
 
 /// The Note Brush's prepared layers in [`Source::aux`] ([`paint_prepare`]):
@@ -2878,8 +1786,7 @@ const PAINT_AUX_VISIBLE: usize = 0;
 /// Salt of n03's per-cell dice (beside the v0.8 salts).
 const SALT_SOFT: u64 = 0xBA17_0003;
 
-/// The Note Brush's v0.8 settings (the v0.8 kernel's closure reads the same
-/// values; [`Brush9`] re-reads them here, unchanged).
+/// The Note Brush's v0.8 settings.
 #[derive(Clone, Debug)]
 struct Brush8 {
     step: u64,
@@ -2908,23 +1815,13 @@ impl Brush8 {
             sub: p.int("sub").max(0) as usize,
             seed: p.seed("seed"),
             density: p.adv(1).then(|| p.int("a1.count").max(2) as u64),
-            scatter: p
-                .adv(2)
-                .then(|| (p.int("a2.rows").max(1), p.int("a2.cells").max(0))),
-            chord: if p.adv(3) {
-                p.list("a3.chord")
-            } else {
-                vec![0]
-            },
+            scatter: p.adv(2).then(|| (p.int("a2.rows").max(1), p.int("a2.cells").max(0))),
+            chord: if p.adv(3) { p.list("a3.chord") } else { vec![0] },
             ribbon: p.adv(4).then(|| p.int("a4.width").max(2)),
             spray: p.adv(5).then(|| p.list("a5.subs")),
             stamp: p.adv(6).then(|| p.int("a6.every").max(1) as usize),
-            vgrad: p
-                .adv(7)
-                .then(|| (p.int("a7.from") as f64, p.int("a7.to") as f64)),
-            ggrad: p
-                .adv(8)
-                .then(|| (p.float("a8.from") / 100.0, p.float("a8.to") / 100.0)),
+            vgrad: p.adv(7).then(|| (p.int("a7.from") as f64, p.int("a7.to") as f64)),
+            ggrad: p.adv(8).then(|| (p.float("a8.from") / 100.0, p.float("a8.to") / 100.0)),
             pattern: p.adv(9).then(|| p.list("a9.pattern")),
             trail: p.adv(10).then(|| p.int("a10.count").max(1) as u64),
         }
@@ -2937,9 +1834,7 @@ impl Brush8 {
             let pts = &s.points;
             pts.windows(2)
                 .map(|w| {
-                    (w[0].tick / step).abs_diff(w[1].tick / step)
-                        + (w[0].pitch as i64).abs_diff(w[1].pitch as i64)
-                        + 1
+                    (w[0].tick / step).abs_diff(w[1].tick / step) + (w[0].pitch as i64).abs_diff(w[1].pitch as i64) + 1
                 })
                 .sum::<u64>()
                 + 1
@@ -2956,12 +1851,10 @@ impl Brush8 {
     }
 }
 
-/// The Note Brush's settings of the functions declared by id (V09-S39
-/// step 4).
+/// The Note Brush's settings of the functions declared by id (V09-S39 step 4).
 #[derive(Clone, Debug, Default)]
 struct BrushNew {
-    /// n01: whose notes (0 every visible track's, 1 the active track's, 2
-    /// the brush colour's), cell rows.
+    /// n01: whose notes (0 every visible track's, 1 the active track's, 2 the brush colour's), cell rows.
     erase: Option<(usize, i64)>,
     /// n02: boundary gap (ticks), most cells, whole rows.
     fill: Option<(u64, u64, bool)>,
@@ -2988,65 +1881,25 @@ struct BrushNew {
 impl BrushNew {
     fn from(p: &Params) -> BrushNew {
         BrushNew {
-            erase: p
-                .flag("n01")
-                .then(|| (p.choice("n01.erase"), p.int("n01.rows").max(1))),
-            fill: p.flag("n02").then(|| {
-                (
-                    p.ticks("n02.gap"),
-                    p.int("n02.most").max(1) as u64,
-                    p.choice("n02.fill") == 1,
-                )
-            }),
-            soft: p
-                .flag("n03")
-                .then(|| (p.int("n03.radius").max(1), p.float("n03.hard"))),
+            erase: p.flag("n01").then(|| (p.choice("n01.erase"), p.int("n01.rows").max(1))),
+            fill: p
+                .flag("n02")
+                .then(|| (p.ticks("n02.gap"), p.int("n02.most").max(1) as u64, p.choice("n02.fill") == 1)),
+            soft: p.flag("n03").then(|| (p.int("n03.radius").max(1), p.float("n03.hard"))),
             pattern: p.flag("n04").then(|| {
-                (
-                    p.list("n04.pattern").into_iter().map(|x| x != 0).collect(),
-                    p.int("n04.width").clamp(1, 32) as usize,
-                )
+                (p.list("n04.pattern").into_iter().map(|x| x != 0).collect(), p.int("n04.width").clamp(1, 32) as usize)
             }),
-            smudge: p
-                .flag("n05")
-                .then(|| (p.float("n05.strength"), p.int("n05.radius").max(1))),
-            recolour: p
-                .flag("n06")
-                .then(|| (p.int("n06.colour"), p.choice("n06.only") == 0)),
-            turn: p
-                .flag("n07")
-                .then(|| (p.float("n07.rot"), p.float("n07.scale"))),
-            dither: p
-                .flag("n08")
-                .then(|| (p.float("n08.level"), 2u64 << p.choice("n08.matrix").min(2))),
-            rows: p.flag("n09").then(|| {
-                Lattice::of_scale(&Scale::new(p.choice("n09.key"), p.choice("n09.scale")))
-            }),
-            length: p
-                .flag("n10")
-                .then(|| (p.choice("n10.mode") == 1, p.choice("n10.scope") == 0)),
-            velocity: p
-                .flag("n11")
-                .then(|| (p.int("n11.vel"), p.choice("n11.mode"))),
+            smudge: p.flag("n05").then(|| (p.float("n05.strength"), p.int("n05.radius").max(1))),
+            recolour: p.flag("n06").then(|| (p.int("n06.colour"), p.choice("n06.only") == 0)),
+            turn: p.flag("n07").then(|| (p.float("n07.rot"), p.float("n07.scale"))),
+            dither: p.flag("n08").then(|| (p.float("n08.level"), 2u64 << p.choice("n08.matrix").min(2))),
+            rows: p.flag("n09").then(|| Lattice::of_scale(&Scale::new(p.choice("n09.key"), p.choice("n09.scale")))),
+            length: p.flag("n10").then(|| (p.choice("n10.mode") == 1, p.choice("n10.scope") == 0)),
+            velocity: p.flag("n11").then(|| (p.int("n11.vel"), p.choice("n11.mode"))),
         }
     }
 
-    fn any(&self) -> bool {
-        self.erase.is_some()
-            || self.fill.is_some()
-            || self.soft.is_some()
-            || self.pattern.is_some()
-            || self.smudge.is_some()
-            || self.recolour.is_some()
-            || self.turn.is_some()
-            || self.dither.is_some()
-            || self.rows.is_some()
-            || self.length.is_some()
-            || self.velocity.is_some()
-    }
-
-    /// An editing brush (n01, n05, n06, n10, n11): it changes the notes
-    /// under the stroke and paints none.
+    /// An editing brush (n01, n05, n06, n10, n11): it changes the notes under the stroke and paints none.
     fn edits(&self) -> bool {
         self.erase.is_some()
             || self.smudge.is_some()
@@ -3056,8 +1909,7 @@ impl BrushNew {
     }
 }
 
-/// Swept values of one unit (a painted cell): each its parameter's own
-/// value when no Control Sweep drives it.
+/// Swept values of one unit (a painted cell): each its parameter's own value when no Control Sweep drives it.
 #[derive(Clone, Copy, Debug)]
 struct BrushVals {
     gate: f64,
@@ -3072,9 +1924,8 @@ struct BrushVals {
     amount: i64,
 }
 
-/// A cell the brush covers: its column (of `step` ticks), its row (key),
-/// the painted cell (unit) it comes from and its width in columns (n02
-/// whole rows).
+/// A cell the brush covers: its column (of `step` ticks), its row (key), the painted cell (unit) it comes from and its
+/// width in columns (n02 whole rows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cell {
     col: u64,
@@ -3083,12 +1934,10 @@ struct Cell {
     width: u64,
 }
 
-/// The v0.9 Note Brush kernel (V09-S39 step 4): the v0.8 brush re-read from
-/// the same parameters; the footprint functions (n02, n03, n04, n08) shape
-/// the cells it covers, n09 keeps the keys of a scale; with an editing
-/// function on (n01, n05, n06, n10, n11) it changes the notes under the
-/// stroke instead of painting; Control Sweeps are evaluated per painted
-/// cell (V09-0143: the output does not come from the selected notes).
+/// The v0.9 Note Brush kernel (V09-S39 step 4): the v0.8 brush re-read from the same parameters; the footprint
+/// functions (n02, n03, n04, n08) shape the cells it covers, n09 keeps the keys of a scale; with an editing function on
+/// (n01, n05, n06, n10, n11) it changes the notes under the stroke instead of painting; Control Sweeps are evaluated
+/// per painted cell (V09-0143: the output does not come from the selected notes).
 struct Brush9 {
     v8: Brush8,
     new: BrushNew,
@@ -3116,9 +1965,8 @@ impl Brush9 {
             level: p.float("n08.level"),
             amount: p.int("n11.vel"),
         };
-        // An editing brush writes at most the selection and an edited copy
-        // of each other note it reads ([`Kernel::estimate_source`]); a
-        // painting one the v0.8 bound over the footprint's cells.
+        // An editing brush writes at most the selection and an edited copy of each other note it reads
+        // ([`Kernel::estimate_source`]); a painting one the v0.8 bound over the footprint's cells.
         let growth = if new.edits() {
             0
         } else {
@@ -3160,14 +2008,7 @@ impl Brush9 {
             }
             cells.saturating_mul(v8.per_cell(b.stats.count as u64))
         };
-        Ok(Box::new(Brush9 {
-            v8,
-            new,
-            stroke,
-            sp,
-            base,
-            growth,
-        }))
+        Ok(Box::new(Brush9 { v8, new, stroke, sp, base, growth }))
     }
 
     /// Each unit's swept values ([`SweptParams`]: measured at the painted
@@ -3187,11 +2028,7 @@ impl Brush9 {
                 let f = |k: &str, v: f64| if sp.drives(k) { sp.float(k, u, pl) } else { v };
                 let g = |k: &str, v: i64| if sp.drives(k) { sp.int(k, u, pl) } else { v };
                 BrushVals {
-                    gate: if sp.drives("gate") {
-                        sp.float("gate", u, pl) / 100.0
-                    } else {
-                        b.gate
-                    },
+                    gate: if sp.drives("gate") { sp.float("gate", u, pl) / 100.0 } else { b.gate },
                     vel: g("vel", i64::from(b.vel)).clamp(1, 127) as u8,
                     radius: g("n03.radius", b.radius).clamp(1, 48),
                     hard: f("n03.hard", b.hard),
@@ -3206,12 +2043,7 @@ impl Brush9 {
             .collect()
     }
 
-    fn run_stroke(
-        &self,
-        src: &Source,
-        st: &Stroke,
-        out: &mut Output,
-    ) -> Result<(), TransformError> {
+    fn run_stroke(&self, src: &Source, st: &Stroke, out: &mut Output) -> Result<(), TransformError> {
         let step = self.v8.step;
         let (cells, seg) = painted_cells_by_segment(&st.points, step);
         let units: Vec<TNote> = cells
@@ -3234,29 +2066,15 @@ impl Brush9 {
         }
     }
 
-    /// The cells the brush covers, in order: the painted cells (v0.8), or
-    /// (n02) the enclosed regions they lie in; (n03) each cell's soft disc;
-    /// (n04) each cell's pattern tile; (n08) the cells the Bayer matrix
-    /// keeps at the level; (n02 whole rows, painting) runs merged per row.
+    /// The cells the brush covers, in order: the painted cells (v0.8), or (n02) the enclosed regions they lie in; (n03)
+    /// each cell's soft disc; (n04) each cell's pattern tile; (n08) the cells the Bayer matrix keeps at the level; (n02
+    /// whole rows, painting) runs merged per row.
     fn footprint(
-        &self,
-        src: &Source,
-        cells: &[(u64, i64)],
-        vals: &[BrushVals],
-        note: &mut String,
-        out: &mut Output,
+        &self, src: &Source, cells: &[(u64, i64)], vals: &[BrushVals], note: &mut String, out: &mut Output,
     ) -> Result<Vec<Cell>, TransformError> {
         let nw = &self.new;
-        let mut foot: Vec<Cell> = cells
-            .iter()
-            .enumerate()
-            .map(|(k, &(col, row))| Cell {
-                col,
-                row,
-                unit: k,
-                width: 1,
-            })
-            .collect();
+        let mut foot: Vec<Cell> =
+            cells.iter().enumerate().map(|(k, &(col, row))| Cell { col, row, unit: k, width: 1 }).collect();
         if let Some((gap, most, _)) = nw.fill {
             foot = self.fill(src, &foot, gap, most, note, out)?;
         }
@@ -3281,38 +2099,24 @@ impl Brush9 {
         Ok(foot)
     }
 
-    /// n02: the regions of empty cells enclosed by the active track's notes
-    /// (on a row, notes at most `gap` ticks apart close the gap) that the
-    /// stroke's cells lie in, flooded four-connected in breadth-first order
-    /// from them. A region reaching past the notes' box (or before tick 0)
-    /// is open and one with more cells than are left of `most` is too
+    /// n02: the regions of empty cells enclosed by the active track's notes (on a row, notes at most `gap` ticks apart
+    /// close the gap) that the stroke's cells lie in, flooded four-connected in breadth-first order from them. A region
+    /// reaching past the notes' box (or before tick 0) is open and one with more cells than are left of `most` is too
     /// large: neither is filled.
     fn fill(
-        &self,
-        src: &Source,
-        seeds: &[Cell],
-        gap: u64,
-        most: u64,
-        note: &mut String,
-        out: &mut Output,
+        &self, src: &Source, seeds: &[Cell], gap: u64, most: u64, note: &mut String, out: &mut Output,
     ) -> Result<Vec<Cell>, TransformError> {
         let step = self.v8.step;
         // Per key (0 – 255) the notes' spans.
         let mut by_row: Vec<Vec<(u64, u64)>> = vec![Vec::new(); 256];
-        for n in src
-            .notes
-            .iter()
-            .chain(src.context.iter())
-            .filter(|n| n.track == 0)
-        {
+        for n in src.notes.iter().chain(src.context.iter()).filter(|n| n.track == 0) {
             by_row[usize::from(n.pitch)].push((n.start, n.end().max(n.start + 1)));
         }
         if by_row.iter().all(Vec::is_empty) {
             note.push_str(" Fill bucket: no notes enclose a region here.");
             return Ok(Vec::new());
         }
-        // Walls: per row the notes' spans merged across the gaps (sorted,
-        // disjoint), and their box in cells.
+        // Walls: per row the notes' spans merged across the gaps (sorted, disjoint), and their box in cells.
         let (mut c_lo, mut c_hi, mut r_lo, mut r_hi) = (u64::MAX, 0u64, i64::MAX, i64::MIN);
         let mut walls: Vec<Vec<(u64, u64)>> = vec![Vec::new(); 256];
         for (row, mut v) in by_row.into_iter().enumerate() {
@@ -3338,18 +2142,14 @@ impl Brush9 {
             walls[row as usize] = m;
         }
         let wall = |c: u64, r: i64| -> bool {
-            usize::try_from(r)
-                .ok()
-                .and_then(|r| walls.get(r))
-                .is_some_and(|m| {
-                    let (a, b) = (c.saturating_mul(step), (c + 1).saturating_mul(step));
-                    let k = m.partition_point(|x| x.0 < b);
-                    k > 0 && m[k - 1].1 > a
-                })
+            usize::try_from(r).ok().and_then(|r| walls.get(r)).is_some_and(|m| {
+                let (a, b) = (c.saturating_mul(step), (c + 1).saturating_mul(step));
+                let k = m.partition_point(|x| x.0 < b);
+                k > 0 && m[k - 1].1 > a
+            })
         };
         let inside = |c: u64, r: i64| c >= c_lo && c <= c_hi && r >= r_lo && r <= r_hi;
-        // Each explored cell's region; each region's state (0 filled, 1
-        // open, 2 too large).
+        // Each explored cell's region; each region's state (0 filled, 1 open, 2 too large).
         let mut region_of: FastMap<(u64, i64), u32> = FastMap::default();
         let mut state: Vec<u8> = Vec::new();
         let mut filled: Vec<Cell> = Vec::new();
@@ -3404,21 +2204,13 @@ impl Brush9 {
             }
             state.push(st);
             if st == 0 {
-                filled.extend(region.into_iter().map(|(col, row)| Cell {
-                    col,
-                    row,
-                    unit: s.unit,
-                    width: 1,
-                }));
+                filled.extend(region.into_iter().map(|(col, row)| Cell { col, row, unit: s.unit, width: 1 }));
             }
         }
         let count = |k: u8| state.iter().filter(|&&x| x == k).count();
         let (done, open, large) = (count(0), count(1), count(2));
         if done > 0 {
-            note.push_str(&format!(
-                " Filled {done} region(s), {} cell(s).",
-                filled.len()
-            ));
+            note.push_str(&format!(" Filled {done} region(s), {} cell(s).", filled.len()));
         }
         if open > 0 {
             note.push_str(&format!(
@@ -3426,9 +2218,7 @@ impl Brush9 {
             ));
         }
         if large > 0 {
-            note.push_str(&format!(
-                " {large} region(s) have more cells than Most cells allows and were not filled."
-            ));
+            note.push_str(&format!(" {large} region(s) have more cells than Most cells allows and were not filled."));
         }
         if state.is_empty() {
             note.push_str(" Fill bucket: the stroke lies on notes, not in an empty region.");
@@ -3436,13 +2226,10 @@ impl Brush9 {
         Ok(filled)
     }
 
-    /// n03: every cell's disc (its radius in rows and in columns) with a
-    /// density of 1 within hardness × radius of the centre, falling
-    /// linearly to 0 at the radius. A cell is painted when its die (seeded
-    /// by the cell, so overlapping discs agree) falls below the largest
-    /// density of the discs covering it — one pass for the densities, one
-    /// die per cell; each cell once, in the order the discs first reach it
-    /// (its unit: that disc's).
+    /// n03: every cell's disc (its radius in rows and in columns) with a density of 1 within hardness × radius of the
+    /// centre, falling linearly to 0 at the radius. A cell is painted when its die (seeded by the cell, so overlapping
+    /// discs agree) falls below the largest density of the discs covering it — one pass for the densities, one die per
+    /// cell; each cell once, in the order the discs first reach it (its unit: that disc's).
     fn soften(&self, foot: &[Cell], vals: &[BrushVals]) -> Vec<Cell> {
         // (col, row, unit, best density) in first-reach order; cell → index.
         let mut order: Vec<(u64, i64, usize, f64)> = Vec::new();
@@ -3469,11 +2256,7 @@ impl Brush9 {
                     let Some(col) = x.checked_add_signed(dx) else {
                         continue;
                     };
-                    let p = if d <= h * rf {
-                        1.0
-                    } else {
-                        (rf - d) / (rf * (1.0 - h))
-                    };
+                    let p = if d <= h * rf { 1.0 } else { (rf - d) / (rf * (1.0 - h)) };
                     let row = c.row + dy;
                     match at.entry((col, row)) {
                         std::collections::hash_map::Entry::Occupied(e) => {
@@ -3493,25 +2276,14 @@ impl Brush9 {
         order
             .into_iter()
             .filter(|&(col, row, _, p)| {
-                p >= 1.0
-                    || Rng::for_index(self.v8.seed, SALT_SOFT, hash(&[col, row as u64])).unit() < p
+                p >= 1.0 || Rng::for_index(self.v8.seed, SALT_SOFT, hash(&[col, row as u64])).unit() < p
             })
-            .map(|(col, row, unit, _)| Cell {
-                col,
-                row,
-                unit,
-                width: 1,
-            })
+            .map(|(col, row, unit, _)| Cell { col, row, unit, width: 1 })
             .collect()
     }
 
     fn paint(
-        &self,
-        src: &Source,
-        foot: &[Cell],
-        vals: &[BrushVals],
-        out: &mut Output,
-        note: String,
+        &self, src: &Source, foot: &[Cell], vals: &[BrushVals], out: &mut Output, note: String,
     ) -> Result<(), TransformError> {
         let v = &self.v8;
         for n in &src.notes {
@@ -3598,14 +2370,7 @@ impl Brush9 {
                                 i128::from(m.dur),
                             )
                         };
-                        if !emit(
-                            out,
-                            i128::from(start) + ds,
-                            dd,
-                            row + dp,
-                            i64::from(m.vel),
-                            &tpl,
-                        ) {
+                        if !emit(out, i128::from(start) + ds, dd, row + dp, i64::from(m.vel), &tpl) {
                             return out.check();
                         }
                     }
@@ -3616,14 +2381,7 @@ impl Brush9 {
                     let s = start + span * j / parts;
                     let d = (dur / parts).max(1);
                     for iv in &v.chord {
-                        if !emit(
-                            out,
-                            i128::from(s),
-                            i128::from(d),
-                            row + iv,
-                            vel.round() as i64,
-                            &tpl,
-                        ) {
+                        if !emit(out, i128::from(s), i128::from(d), row + iv, vel.round() as i64, &tpl) {
                             return out.check();
                         }
                     }
@@ -3653,22 +2411,13 @@ impl Brush9 {
         Ok(())
     }
 
-    /// The editing brush: the notes under the stroke (n09: on the scale's
-    /// keys) — n01 removes them, n05 drags the active track's notes near
-    /// the stroke, n06 recolours, n10 lengthens or trims and n11 sets their
-    /// velocities. The selection is written edited (without the removed
-    /// notes); every other note it changes is removed ([`Output::erase`])
-    /// and written edited, so Apply is one undo step (the edited notes
-    /// selected).
+    /// The editing brush: the notes under the stroke (n09: on the scale's keys) — n01 removes them, n05 drags the
+    /// active track's notes near the stroke, n06 recolours, n10 lengthens or trims and n11 sets their velocities. The
+    /// selection is written edited (without the removed notes); every other note it changes is removed
+    /// ([`Output::erase`]) and written edited, so Apply is one undo step (the edited notes selected).
     #[allow(clippy::too_many_arguments)]
     fn edit(
-        &self,
-        src: &Source,
-        st: &Stroke,
-        foot: &[Cell],
-        seg: &[(usize, usize)],
-        vals: &[BrushVals],
-        out: &mut Output,
+        &self, src: &Source, st: &Stroke, foot: &[Cell], seg: &[(usize, usize)], vals: &[BrushVals], out: &mut Output,
         note: String,
     ) -> Result<(), TransformError> {
         let nw = &self.new;
@@ -3676,8 +2425,7 @@ impl Brush9 {
         let cells = |rows: i64| {
             foot.iter().flat_map(move |c| {
                 (0..c.width).flat_map(move |i| {
-                    (-(rows / 2)..=(rows - 1 - rows / 2))
-                        .map(move |d| (c.col + i, c.row + d, c.unit))
+                    (-(rows / 2)..=(rows - 1 - rows / 2)).map(move |d| (c.col + i, c.row + d, c.unit))
                 })
             })
         };
@@ -3688,12 +2436,8 @@ impl Brush9 {
         };
         let brush_sub = template(src, self.v8.sub, self.v8.vel).sub;
         // n10: the end of the cell where the stroke ends.
-        let end = st.points.last().map_or(0, |q| {
-            (q.tick / step).saturating_add(1).saturating_mul(step)
-        });
-        let smudge = nw
-            .smudge
-            .map(|(_, radius)| Smudge::new(&st.points, step, radius));
+        let end = st.points.last().map_or(0, |q| (q.tick / step).saturating_add(1).saturating_mul(step));
+        let smudge = nw.smudge.map(|(_, radius)| Smudge::new(&st.points, step, radius));
         // Counts: removed, smudged, recoloured, lengths, velocities.
         let mut counts = [0usize; 5];
         let mut edit_one = |n: &TNote| -> Edited {
@@ -3716,13 +2460,7 @@ impl Brush9 {
                     return Edited::Gone;
                 }
             }
-            let mut e = (
-                i128::from(n.start),
-                i128::from(n.dur),
-                i64::from(n.pitch),
-                i64::from(n.vel),
-                *n,
-            );
+            let mut e = (i128::from(n.start), i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), *n);
             let mut changed = false;
             if active
                 && let Some(sm) = &smudge
@@ -3780,11 +2518,7 @@ impl Brush9 {
                     }
                 }
             }
-            if changed {
-                Edited::Changed(e.0, e.1, e.2, e.3, e.4)
-            } else {
-                Edited::Same
-            }
+            if changed { Edited::Changed(e.0, e.1, e.2, e.3, e.4) } else { Edited::Same }
         };
         for n in &src.notes {
             let ok = match edit_one(n) {
@@ -3796,11 +2530,7 @@ impl Brush9 {
                 return out.check();
             }
         }
-        let others: &[Vec<TNote>] = if src.aux.len() > PAINT_AUX_VISIBLE {
-            &src.aux[PAINT_AUX_VISIBLE..]
-        } else {
-            &[]
-        };
+        let others: &[Vec<TNote>] = if src.aux.len() > PAINT_AUX_VISIBLE { &src.aux[PAINT_AUX_VISIBLE..] } else { &[] };
         for n in src.context.iter().chain(others.iter().flatten()) {
             match edit_one(n) {
                 Edited::Same => {}
@@ -3814,19 +2544,9 @@ impl Brush9 {
             }
             out.check()?;
         }
-        let names = [
-            "removed",
-            "smudged",
-            "recoloured",
-            "lengths changed",
-            "velocities changed",
-        ];
-        let parts: Vec<String> = counts
-            .iter()
-            .zip(names)
-            .filter(|(c, _)| **c > 0)
-            .map(|(c, n)| format!("{c} {n}"))
-            .collect();
+        let names = ["removed", "smudged", "recoloured", "lengths changed", "velocities changed"];
+        let parts: Vec<String> =
+            counts.iter().zip(names).filter(|(c, _)| **c > 0).map(|(c, n)| format!("{c} {n}")).collect();
         out.message = Some(if parts.is_empty() {
             format!("No note under the stroke changed.{note}")
         } else {
@@ -3844,9 +2564,8 @@ enum Edited {
     Changed(i128, i128, i64, i64, TNote),
 }
 
-/// The unit of segment `wi`'s point at `t` (0 … 1 along it): the painted
-/// cells the segment added, by `t`; a segment that added none, the latest
-/// cell before it.
+/// The unit of segment `wi`'s point at `t` (0 … 1 along it): the painted cells the segment added, by `t`; a segment
+/// that added none, the latest cell before it.
 fn seg_unit(seg: &[(usize, usize)], wi: usize, t: f64) -> usize {
     match seg.get(wi) {
         Some(&(a, b)) if b > a => a + ((b - a - 1) as f64 * t.clamp(0.0, 1.0)).round() as usize,
@@ -3860,23 +2579,14 @@ impl Kernel for Brush9 {
         Growth::Add(self.growth)
     }
 
-    /// An editing brush writes the selection and at most one edited copy of
-    /// each other note it read (the active track's unselected notes and
-    /// the other visible tracks' notes, [`paint_prepare`]).
+    /// An editing brush writes the selection and at most one edited copy of each other note it read (the active track's
+    /// unselected notes and the other visible tracks' notes, [`paint_prepare`]).
     fn estimate_source(&self, src: &Source) -> super::super::Estimate {
         if !self.new.edits() {
             return super::super::Estimate::from_growth(self.growth(), &src.stats);
         }
-        let others: u64 = src
-            .aux
-            .iter()
-            .skip(PAINT_AUX_VISIBLE)
-            .map(|l| l.len() as u64)
-            .sum();
-        super::super::Estimate::from_growth(
-            Growth::Add((src.context.len() as u64).saturating_add(others)),
-            &src.stats,
-        )
+        let others: u64 = src.aux.iter().skip(PAINT_AUX_VISIBLE).map(|l| l.len() as u64).sum();
+        super::super::Estimate::from_growth(Growth::Add((src.context.len() as u64).saturating_add(others)), &src.stats)
     }
 
     fn run(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
@@ -3892,8 +2602,7 @@ impl Kernel for Brush9 {
     }
 }
 
-/// Painted cells (column, row) and, per stroke segment, the cells it added
-/// (cells before it, cells after it).
+/// Painted cells (column, row) and, per stroke segment, the cells it added (cells before it, cells after it).
 type CellsBySegment = (Vec<(u64, i64)>, Vec<(usize, usize)>);
 
 /// [`painted_cells`] (the same cells in the same order) with, per stroke
@@ -3928,9 +2637,8 @@ fn painted_cells_by_segment(pts: &[StrokePoint], step: u64) -> CellsBySegment {
     (out, seg)
 }
 
-/// n04: every cell's pattern tile (the width × the rows the list fills,
-/// tiled from tick 0 and key 0, row by row from the bottom) — its painted
-/// cells, each once.
+/// n04: every cell's pattern tile (the width × the rows the list fills, tiled from tick 0 and key 0, row by row from
+/// the bottom) — its painted cells, each once.
 fn tiles(foot: &[Cell], pat: &[bool], w: usize) -> Vec<Cell> {
     let h = pat.len().div_ceil(w).max(1) as i64;
     let w64 = w as u64;
@@ -3950,12 +2658,7 @@ fn tiles(foot: &[Cell], pat: &[bool], w: usize) -> Vec<Cell> {
                     }
                     let cell = (ox + tx as u64, oy + ty);
                     if seen.insert(cell) {
-                        out.push(Cell {
-                            col: cell.0,
-                            row: cell.1,
-                            unit: c.unit,
-                            width: 1,
-                        });
+                        out.push(Cell { col: cell.0, row: cell.1, unit: c.unit, width: 1 });
                     }
                 }
             }
@@ -3978,8 +2681,7 @@ fn bayer(m: u64, x: u64, y: u64) -> u64 {
     v
 }
 
-/// n02 whole rows: each region's cells (one unit) merged into runs of
-/// adjacent columns per row, by row then column.
+/// n02 whole rows: each region's cells (one unit) merged into runs of adjacent columns per row, by row then column.
 fn whole_rows(mut foot: Vec<Cell>) -> Vec<Cell> {
     foot.sort_by_key(|c| (c.unit, c.row, c.col));
     let mut out: Vec<Cell> = Vec::with_capacity(foot.len());
@@ -3997,23 +2699,17 @@ fn whole_rows(mut foot: Vec<Cell>) -> Vec<Cell> {
     out
 }
 
-/// n07: a stamp note's offsets from the stamp's first note (ticks, rows)
-/// and its length, turned by `deg` (counter-clockwise, a column as wide as
-/// a row is high) and scaled by `size`.
+/// n07: a stamp note's offsets from the stamp's first note (ticks, rows) and its length, turned by `deg`
+/// (counter-clockwise, a column as wide as a row is high) and scaled by `size`.
 fn turn(m: &TNote, m0: &TNote, step: u64, deg: f64, size: f64) -> (i128, i64, i128) {
     let x = (m.start as f64 - m0.start as f64) / step as f64;
     let y = f64::from(m.pitch) - f64::from(m0.pitch);
     let (s, c) = deg.to_radians().sin_cos();
     let (x2, y2) = (size * (x * c - y * s), size * (x * s + y * c));
-    (
-        (x2 * step as f64).round() as i128,
-        y2.round() as i64,
-        ((m.dur as f64 * size).round() as i128).max(1),
-    )
+    ((x2 * step as f64).round() as i128, y2.round() as i64, ((m.dur as f64 * size).round() as i128).max(1))
 }
 
-/// The covered cells by row: (column, unit) by column, each cell once (the
-/// first unit that covers it).
+/// The covered cells by row: (column, unit) by column, each cell once (the first unit that covers it).
 struct Cover {
     by: FastMap<i64, Vec<(u64, usize)>>,
 }
@@ -4052,15 +2748,11 @@ struct Smudge {
 
 impl Smudge {
     fn new(pts: &[StrokePoint], step: u64, radius: i64) -> Smudge {
-        let xy: Vec<(f64, f64)> = pts
-            .iter()
-            .map(|q| (q.tick as f64 / step as f64, q.pitch))
-            .collect();
+        let xy: Vec<(f64, f64)> = pts.iter().map(|q| (q.tick as f64 / step as f64, q.pitch)).collect();
         let b = radius.max(1) as f64;
         let mut buckets: FastMap<(i64, i64), Vec<usize>> = FastMap::default();
-        // Each segment in the buckets around its samples (half a bucket
-        // apart): a point within the radius of a segment is within 1.25
-        // buckets of a sample, so in one of the 5 × 5 around it.
+        // Each segment in the buckets around its samples (half a bucket apart): a point within the radius of a segment
+        // is within 1.25 buckets of a sample, so in one of the 5 × 5 around it.
         for (wi, w) in xy.windows(2).enumerate() {
             let (a, z) = (w[0], w[1]);
             let len = (z.0 - a.0).hypot(z.1 - a.1);
@@ -4068,10 +2760,7 @@ impl Smudge {
             let mut last = None;
             for i in 0..=n {
                 let t = i as f64 / n as f64;
-                let key = (
-                    ((a.0 + (z.0 - a.0) * t) / b).floor() as i64,
-                    ((a.1 + (z.1 - a.1) * t) / b).floor() as i64,
-                );
+                let key = (((a.0 + (z.0 - a.0) * t) / b).floor() as i64, ((a.1 + (z.1 - a.1) * t) / b).floor() as i64);
                 if last == Some(key) {
                     continue;
                 }
@@ -4090,24 +2779,16 @@ impl Smudge {
             v.sort_unstable();
             v.dedup();
         }
-        Smudge {
-            xy,
-            buckets,
-            radius: b,
-            step,
-        }
+        Smudge { xy, buckets, radius: b, step }
     }
 
-    /// How far note `n` is dragged (ticks, rows): along its closest
-    /// segment's direction (the later segment on a tie), radius × strength
-    /// × (1 − distance / radius) cells, `strength` (%) taken at (segment,
-    /// place along it); None beyond the radius or without a direction.
+    /// How far note `n` is dragged (ticks, rows): along its closest segment's direction (the later segment on a tie),
+    /// radius × strength × (1 − distance / radius) cells, `strength` (%) taken at (segment, place along it); None
+    /// beyond the radius or without a direction.
     fn shift(&self, n: &TNote, strength: impl Fn((usize, f64)) -> f64) -> Option<(i128, i64)> {
         let b = self.radius;
         let p = (n.start as f64 / self.step as f64, f64::from(n.pitch) + 0.5);
-        let cands = self
-            .buckets
-            .get(&((p.0 / b).floor() as i64, (p.1 / b).floor() as i64))?;
+        let cands = self.buckets.get(&((p.0 / b).floor() as i64, (p.1 / b).floor() as i64))?;
         let mut best: Option<(f64, usize, f64)> = None;
         for &wi in cands {
             let (a, z) = (self.xy[wi], self.xy[wi + 1]);
@@ -4130,25 +2811,16 @@ impl Smudge {
         let (dx, dy) = (z.0 - a.0, z.1 - a.1);
         let l = dx.hypot(dy);
         let k = b * (strength((wi, t)) / 100.0).clamp(0.0, 1.0) * (1.0 - d / b);
-        Some((
-            (dx / l * k * self.step as f64).round() as i128,
-            (dy / l * k).round() as i64,
-        ))
+        Some(((dx / l * k * self.step as f64).round() as i128, (dy / l * k).round() as i64))
     }
 }
 
-/// The Note Brush's source preparation (V09-S39 step 4): with a fill (n02)
-/// or an editing function on, the active track's unselected notes around
-/// the stroke as context (as far as the footprint, the smudge and the fill
-/// can reach); with "every visible track" (n01, n06, n10) each Onion Skin
-/// track's notes there, its track a destination so the commit can remove
-/// or rewrite them. Without a context (no stroke) nothing is read.
+/// The Note Brush's source preparation (V09-S39 step 4): with a fill (n02) or an editing function on, the active
+/// track's unselected notes around the stroke as context (as far as the footprint, the smudge and the fill can reach);
+/// with "every visible track" (n01, n06, n10) each Onion Skin track's notes there, its track a destination so the
+/// commit can remove or rewrite them. Without a context (no stroke) nothing is read.
 pub fn paint_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
-    ctx: Option<&Ctx>,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize, ctx: Option<&Ctx>,
 ) -> Result<(), TransformError> {
     let new = BrushNew::from(p);
     if !(new.edits() || new.fill.is_some()) {
@@ -4182,10 +2854,7 @@ pub fn paint_prepare(
     let lo = st.points.iter().map(|q| q.tick).min().unwrap_or(0) / step;
     let hi = st.points.iter().map(|q| q.tick).max().unwrap_or(0) / step;
     let w0 = lo.saturating_sub(reach).saturating_mul(step);
-    let w1 = hi
-        .saturating_add(1)
-        .saturating_add(reach)
-        .saturating_mul(step);
+    let w1 = hi.saturating_add(1).saturating_add(reach).saturating_mul(step);
     if src.context.is_empty() {
         let s = std::mem::replace(src, Source::from_notes(Vec::new(), Vec::new()));
         *src = s.with_context_sounding(doc, w0, w1);
@@ -4214,22 +2883,43 @@ mod paint_tests {
     use super::*;
 
     fn pt(tick: u64, pitch: f64) -> StrokePoint {
-        StrokePoint {
-            tick,
-            pitch,
-            t: 0.0,
+        StrokePoint { tick, pitch, t: 0.0 }
+    }
+
+    /// Cells (column, row) the stroke passes over, in drawing order, each once.
+    fn painted_cells(pts: &[StrokePoint], step: u64) -> Vec<(u64, i64)> {
+        let mut seen = FastSet::default();
+        let mut out = Vec::new();
+        let mut add = |c: u64, r: i64, out: &mut Vec<(u64, i64)>| {
+            if seen.insert((c, r)) {
+                out.push((c, r));
+            }
+        };
+        let cell = |q: &StrokePoint| (q.tick / step, q.pitch.floor() as i64);
+        if let Some(q) = pts.first() {
+            let (c, r) = cell(q);
+            add(c, r, &mut out);
         }
+        for w in pts.windows(2) {
+            let (c0, r0) = cell(&w[0]);
+            let (c1, r1) = cell(&w[1]);
+            // Walk the cells between the samples (enough sub-steps to visit each).
+            let n = (c0.abs_diff(c1) + r0.abs_diff(r1)).clamp(1, 100_000);
+            for k in 1..=n {
+                let f = k as f64 / n as f64;
+                let c = (c0 as f64 + (c1 as f64 - c0 as f64) * f).round() as u64;
+                let r = (r0 as f64 + (r1 as f64 - r0 as f64) * f).round() as i64;
+                add(c, r, &mut out);
+            }
+        }
+        out
     }
 
     #[test]
     fn painted_cells_by_segment_finds_the_v08_cells_and_the_segments_that_added_them() {
         let pts: Vec<StrokePoint> = (0..40u64)
             .map(|k| {
-                let tick = if k < 20 {
-                    k * 130
-                } else {
-                    2600 - (k - 20) * 70
-                };
+                let tick = if k < 20 { k * 130 } else { 2600 - (k - 20) * 70 };
                 pt(tick, 60.0 + 7.0 * (k as f64 / 5.0).sin())
             })
             .collect();
@@ -4249,16 +2939,9 @@ mod paint_tests {
 
     #[test]
     fn bayer_matrices_hold_every_threshold_once() {
-        assert_eq!(
-            (0..2)
-                .flat_map(|y| (0..2).map(move |x| bayer(2, x, y)))
-                .collect::<Vec<_>>(),
-            vec![0, 2, 3, 1]
-        );
+        assert_eq!((0..2).flat_map(|y| (0..2).map(move |x| bayer(2, x, y))).collect::<Vec<_>>(), vec![0, 2, 3, 1]);
         for m in [2u64, 4, 8] {
-            let mut v: Vec<u64> = (0..m)
-                .flat_map(|y| (0..m).map(move |x| bayer(m, x, y)))
-                .collect();
+            let mut v: Vec<u64> = (0..m).flat_map(|y| (0..m).map(move |x| bayer(m, x, y))).collect();
             v.sort_unstable();
             assert_eq!(v, (0..m * m).collect::<Vec<_>>());
         }
@@ -4270,18 +2953,8 @@ mod paint_tests {
 
     #[test]
     fn a_turn_by_zero_at_size_one_changes_nothing_and_a_quarter_turn_swaps_the_axes() {
-        let m0 = TNote {
-            start: 960,
-            pitch: 60,
-            dur: 240,
-            ..TNote::default()
-        };
-        let m = TNote {
-            start: 1440,
-            pitch: 63,
-            dur: 120,
-            ..TNote::default()
-        };
+        let m0 = TNote { start: 960, pitch: 60, dur: 240, ..TNote::default() };
+        let m = TNote { start: 1440, pitch: 63, dur: 120, ..TNote::default() };
         assert_eq!(turn(&m, &m0, 240, 0.0, 1.0), (480, 3, 120));
         // (2 cells, 3 rows) turned 90° → (−3 cells, 2 rows); twice as big.
         assert_eq!(turn(&m, &m0, 240, 90.0, 2.0), (-1440, 4, 240));

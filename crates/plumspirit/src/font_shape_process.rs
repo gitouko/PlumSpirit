@@ -135,8 +135,7 @@ impl Drop for Guard {
     }
 }
 fn command(mode: Mode) -> Result<Command, &'static str> {
-    let mut command =
-        Command::new(std::env::current_exe().map_err(|_| "Cannot locate the native font helper.")?);
+    let mut command = Command::new(std::env::current_exe().map_err(|_| "Cannot locate the native font helper.")?);
     #[cfg(not(test))]
     {
         let _ = mode;
@@ -144,11 +143,7 @@ fn command(mode: Mode) -> Result<Command, &'static str> {
     }
     #[cfg(test)]
     {
-        command.args([
-            "--exact",
-            "font_shape::tests::child_entrypoint",
-            "--nocapture",
-        ]);
+        command.args(["--exact", "font_shape::tests::child_entrypoint", "--nocapture"]);
         let mode = match mode {
             Mode::Shape => "shape",
             Mode::Sleep => "sleep",
@@ -165,45 +160,22 @@ fn command(mode: Mode) -> Result<Command, &'static str> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     Ok(command)
 }
-pub(crate) fn run<E>(
-    request: &Request,
-    font: &[u8],
-    check: impl FnMut() -> Result<(), E>,
-) -> Result<Run, Error<E>> {
-    controlled(
-        request,
-        font,
-        Mode::Shape,
-        Duration::from_millis(MAX_MILLIS),
-        check,
-    )
+pub(crate) fn run<E>(request: &Request, font: &[u8], check: impl FnMut() -> Result<(), E>) -> Result<Run, Error<E>> {
+    controlled(request, font, Mode::Shape, Duration::from_millis(MAX_MILLIS), check)
 }
 #[cfg(not(windows))]
 fn controlled<E>(
-    _: &Request,
-    _: &[u8],
-    _: Mode,
-    _: Duration,
-    mut check: impl FnMut() -> Result<(), E>,
+    _: &Request, _: &[u8], _: Mode, _: Duration, mut check: impl FnMut() -> Result<(), E>,
 ) -> Result<Run, Error<E>> {
     check().map_err(Error::Stopped)?;
-    Err(Error::Refused(
-        "Resource-isolated external font shaping is supported on Windows only.",
-    ))
+    Err(Error::Refused("Resource-isolated external font shaping is supported on Windows only."))
 }
 #[cfg(windows)]
 fn controlled<E>(
-    request: &Request,
-    font: &[u8],
-    mode: Mode,
-    timeout: Duration,
-    mut check: impl FnMut() -> Result<(), E>,
+    request: &Request, font: &[u8], mode: Mode, timeout: Duration, mut check: impl FnMut() -> Result<(), E>,
 ) -> Result<Run, Error<E>> {
     check().map_err(Error::Stopped)?;
     let header = request.header(font.len()).map_err(Error::Native)?;
@@ -226,16 +198,8 @@ fn controlled<E>(
         // Own the guard inside the scope closure, so unwinding kills the process
         // before scoped pipe threads are joined, including unexpected parent panic.
         let mut guard = guard;
-        let mut input = guard
-            .child
-            .stdin
-            .take()
-            .ok_or(Error::Refused("Native font input pipe unavailable."))?;
-        let mut output = guard
-            .child
-            .stdout
-            .take()
-            .ok_or(Error::Refused("Native font output pipe unavailable."))?;
+        let mut input = guard.child.stdin.take().ok_or(Error::Refused("Native font input pipe unavailable."))?;
+        let mut output = guard.child.stdout.take().ok_or(Error::Refused("Native font output pipe unavailable."))?;
         let writer = std::thread::Builder::new()
             .name("font-input".into())
             .spawn_scoped(scope, move || {
@@ -278,9 +242,7 @@ fn controlled<E>(
                 break Err(Error::Stopped(e));
             }
             if overflow.load(Ordering::Acquire) {
-                break Err(Error::Refused(
-                    "Native font reply exceeded its output limit.",
-                ));
+                break Err(Error::Refused("Native font reply exceeded its output limit."));
             }
             if started.elapsed() >= timeout {
                 break Err(Error::Timeout);
@@ -297,12 +259,8 @@ fn controlled<E>(
             let _ = guard.child.kill();
             let _ = guard.child.wait();
         }
-        let written = writer
-            .join()
-            .map_err(|_| Error::Refused("Native font input worker failed."))?;
-        let bytes = reader
-            .join()
-            .map_err(|_| Error::Refused("Native font output worker failed."))?;
+        let written = writer.join().map_err(|_| Error::Refused("Native font input worker failed."))?;
+        let bytes = reader.join().map_err(|_| Error::Refused("Native font output worker failed."))?;
         let status = status?;
         if !status.success() {
             return Err(Error::Refused(
@@ -322,11 +280,7 @@ fn controlled<E>(
 
 #[cfg(test)]
 pub(super) fn test_run<E>(
-    request: &Request,
-    font: &[u8],
-    mode: &str,
-    timeout: Duration,
-    check: impl FnMut() -> Result<(), E>,
+    request: &Request, font: &[u8], mode: &str, timeout: Duration, check: impl FnMut() -> Result<(), E>,
 ) -> Result<Run, Error<E>> {
     let mode = match mode {
         "sleep" => Mode::Sleep,

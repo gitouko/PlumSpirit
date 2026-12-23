@@ -1,21 +1,18 @@
 //! PlumSpirit v0.6: seek-aware analytics (notes passed, poly, NPS, PPS) and the
 //! sounding-note queries behind the live keyboard colours.
 //!
-//! Every fast query is compared with a brute-force reference that walks every
-//! note as it plays (tests only).
+//! Every fast query is compared with a brute-force reference that walks every note as it plays (tests only).
 
 use plumspirit_engine::analysis::profile::{PeakProfile, window_peak_poly};
 use plumspirit_engine::analysis::{
-    AnalysisIndex, DEFAULT_WINDOW_NS, Scope, Timing, TrackInput, document_corrections,
-    for_each_sounding, for_each_starting,
+    AnalysisIndex, DEFAULT_WINDOW_NS, Scope, Timing, TrackInput, document_corrections, for_each_sounding,
+    for_each_starting,
 };
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::model::conductor::Interp;
 use plumspirit_engine::model::correction::Corrected;
 use plumspirit_engine::model::track::{GatePercent, TrackProps};
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId, TempoValue,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId, TempoValue};
 use std::collections::BTreeSet;
 
 fn bpm(s: &str) -> TempoValue {
@@ -30,11 +27,7 @@ fn doc_with(ppqn: u32, tracks: &[Vec<NoteRecord>]) -> PlumDocument {
         }
         let mut v = notes.clone();
         v.sort_by_key(|n| n.start_tick);
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, false)
-            .unwrap();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
     }
     d
 }
@@ -84,19 +77,13 @@ struct Brute {
 
 impl Brute {
     fn scoped(doc: &PlumDocument, scope: &Scope) -> Brute {
-        Brute {
-            notes: played_in(doc, scope),
-            timing: Timing::for_document(doc),
-        }
+        Brute { notes: played_in(doc, scope), timing: Timing::for_document(doc) }
     }
     fn passed(&self, t: u64) -> u64 {
         self.notes.iter().filter(|n| n.start_tick <= t).count() as u64
     }
     fn poly(&self, t: u64) -> u64 {
-        self.notes
-            .iter()
-            .filter(|n| n.start_tick <= t && t < n.start_tick + n.duration_ticks)
-            .count() as u64
+        self.notes.iter().filter(|n| n.start_tick <= t && t < n.start_tick + n.duration_ticks).count() as u64
     }
     fn nps(&self, t: u64, w: u64) -> u64 {
         let now = self.timing.nanos_at(t);
@@ -140,13 +127,7 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 fn check_all(doc: &PlumDocument, ticks: &[u64], w: u64) {
-    check_scope(
-        doc,
-        &AnalysisIndex::for_document(doc),
-        &Scope::Project,
-        ticks,
-        w,
-    );
+    check_scope(doc, &AnalysisIndex::for_document(doc), &Scope::Project, ticks, w);
 }
 
 fn check_scope(doc: &PlumDocument, idx: &AnalysisIndex, scope: &Scope, ticks: &[u64], w: u64) {
@@ -170,20 +151,13 @@ fn check_scope(doc: &PlumDocument, idx: &AnalysisIndex, scope: &Scope, ticks: &[
 fn golden_project_has_hand_computed_values() {
     // 120 BPM, 960 PPQN: 960 ticks = 0.5 s.
     // A 0.00–0.50 s, B 0.25–1.00 s, C 0.75–1.25 s.
-    let d = doc_with(
-        960,
-        &[vec![n(0, 960, 60), n(480, 1440, 62), n(1440, 960, 64)]],
-    );
+    let d = doc_with(960, &[vec![n(0, 960, 60), n(480, 1440, 62), n(1440, 960, 64)]]);
     let idx = AnalysisIndex::for_document(&d);
     let timing = Timing::for_document(&d);
     let m = |t| idx.metrics(&Scope::Project, &timing, t, DEFAULT_WINDOW_NS);
     let expect = |t: u64, notes: u64, poly: u64, nps: u64, pps: f64| {
         let got = m(t);
-        assert_eq!(
-            (got.notes_passed, got.total_notes, got.poly, got.nps),
-            (notes, 3, poly, nps),
-            "at tick {t}"
-        );
+        assert_eq!((got.notes_passed, got.total_notes, got.poly, got.nps), (notes, 3, poly, nps), "at tick {t}");
         assert!(close(got.pps, pps), "pps at {t}: {} vs {pps}", got.pps);
     };
     expect(0, 1, 1, 1, 1.0); // empty window: PPS = poly at the position
@@ -211,12 +185,7 @@ fn pps_is_the_time_weighted_average_and_uses_the_available_window() {
     // 4 notes of poly 4 for the first 0.25 s → 4.0 at 0.25 s.
     let d = doc_with(960, &[(0..4).map(|p| n(0, 960, 60 + p)).collect()]);
     let idx = AnalysisIndex::for_document(&d);
-    let m = idx.metrics(
-        &Scope::Project,
-        &Timing::for_document(&d),
-        480,
-        DEFAULT_WINDOW_NS,
-    );
+    let m = idx.metrics(&Scope::Project, &Timing::for_document(&d), 480, DEFAULT_WINDOW_NS);
     assert!(close(m.pps, 4.0));
 }
 
@@ -242,11 +211,7 @@ fn identical_pitches_count_separately_and_zero_length_notes_are_onsets_only() {
     assert_eq!(idx.poly(&Scope::Project, 100), 100);
     assert_eq!(idx.poly(&Scope::Project, 599), 100);
     assert_eq!(idx.poly(&Scope::Project, 600), 0);
-    check_all(
-        &d,
-        &[0, 99, 100, 199, 200, 201, 599, 600, 601],
-        DEFAULT_WINDOW_NS,
-    );
+    check_all(&d, &[0, 99, 100, 199, 200, 201, 599, 600, 601], DEFAULT_WINDOW_NS);
 }
 
 #[test]
@@ -256,57 +221,26 @@ fn nps_follows_the_tempo_map_not_tick_distance() {
     let notes: Vec<NoteRecord> = (0..400).map(|i| n(i * 96, 48, 60)).collect();
     let mut d = doc_with(960, &[notes]);
     let mut h = History::default();
-    let edit = d
-        .conductor()
-        .prepare_set_tempo(None, 9600, bpm("240"), Interp::Step)
-        .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Conductor {
-            edit,
-            label: "Tempo",
-        },
-    )
-    .unwrap();
+    let edit = d.conductor().prepare_set_tempo(None, 9600, bpm("240"), Interp::Step).unwrap();
+    h.apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
     let idx = AnalysisIndex::for_document(&d);
     let timing = Timing::for_document(&d);
-    let at = |t| {
-        idx.metrics(&Scope::Project, &timing, t, DEFAULT_WINDOW_NS)
-            .nps
-    };
+    let at = |t| idx.metrics(&Scope::Project, &timing, t, DEFAULT_WINDOW_NS).nps;
     assert_eq!(at(96 * 50), 20);
     assert_eq!(at(9600 + 96 * 60), 40);
-    check_all(
-        &d,
-        &[0, 95, 96, 4800, 9599, 9600, 9601, 12_000, 30_000, 38_400],
-        DEFAULT_WINDOW_NS,
-    );
+    check_all(&d, &[0, 95, 96, 4800, 9599, 9600, 9601, 12_000, 30_000, 38_400], DEFAULT_WINDOW_NS);
 }
 
 #[test]
 fn linear_bpm_ramps_match_the_reference_conversion() {
-    let notes: Vec<NoteRecord> = (0..2000)
-        .map(|i| n(i * 37, 100 + (i % 7) * 50, 60))
-        .collect();
+    let notes: Vec<NoteRecord> = (0..2000).map(|i| n(i * 37, 100 + (i % 7) * 50, 60)).collect();
     let mut d = doc_with(480, &[notes]);
     let mut h = History::default();
-    for (tick, v, interp) in [
-        (0u64, bpm("90"), Interp::Linear),
-        (20_000, bpm("300"), Interp::Linear),
-        (50_000, bpm("60"), Interp::Step),
-    ] {
-        let edit = d
-            .conductor()
-            .prepare_set_tempo(None, tick, v, interp)
-            .unwrap();
-        h.apply(
-            &mut d,
-            Operation::Conductor {
-                edit,
-                label: "Tempo",
-            },
-        )
-        .unwrap();
+    for (tick, v, interp) in
+        [(0u64, bpm("90"), Interp::Linear), (20_000, bpm("300"), Interp::Linear), (50_000, bpm("60"), Interp::Step)]
+    {
+        let edit = d.conductor().prepare_set_tempo(None, tick, v, interp).unwrap();
+        h.apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
     }
     let ticks: Vec<u64> = (0..80).map(|i| i * 997).collect();
     check_all(&d, &ticks, DEFAULT_WINDOW_NS);
@@ -340,26 +274,11 @@ fn random_doc(seed: u64, tracks: usize, notes: usize) -> PlumDocument {
     let mut d = doc_with(480, &all);
     let mut h = History::default();
     // A subtrack under track 0 with notes of its own.
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap();
-    let sub = (0..d.track_count())
-        .find(|&i| d.track(i).unwrap().parent().is_some())
-        .unwrap();
-    let mut v: Vec<NoteRecord> = (0..notes)
-        .map(|_| n(rng(&mut s) % 40_000, rng(&mut s) % 300, 50))
-        .collect();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
+    let sub = (0..d.track_count()).find(|&i| d.track(i).unwrap().parent().is_some()).unwrap();
+    let mut v: Vec<NoteRecord> = (0..notes).map(|_| n(rng(&mut s) % 40_000, rng(&mut s) % 300, 50)).collect();
     v.sort_by_key(|x| x.start_tick);
-    d.track_mut(sub)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&v, false)
-        .unwrap();
+    d.track_mut(sub).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
     // Corrections on track 1 (shift back, gate, key range) and 2 (shift on).
     for (ti, props) in [
         (
@@ -373,53 +292,17 @@ fn random_doc(seed: u64, tracks: usize, notes: usize) -> PlumDocument {
                 ..TrackProps::default()
             },
         ),
-        (
-            2,
-            TrackProps {
-                tick_correction: 333,
-                gate: GatePercent::parse("40").unwrap(),
-                ..TrackProps::default()
-            },
-        ),
+        (2, TrackProps { tick_correction: 333, gate: GatePercent::parse("40").unwrap(), ..TrackProps::default() }),
     ] {
         if ti < tracks {
             let id = d.track(ti).unwrap().id();
-            h.apply(
-                &mut d,
-                Operation::TrackProps {
-                    track: id,
-                    props,
-                    end: None,
-                    label: "Track Properties",
-                },
-            )
-            .unwrap();
+            h.apply(&mut d, Operation::TrackProps { track: id, props, end: None, label: "Track Properties" }).unwrap();
         }
     }
-    let edit = d
-        .conductor()
-        .prepare_set_tempo(None, 15_000, bpm("173.25"), Interp::Linear)
-        .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Conductor {
-            edit,
-            label: "Tempo",
-        },
-    )
-    .unwrap();
-    let edit = d
-        .conductor()
-        .prepare_set_tempo(None, 25_000, bpm("61"), Interp::Step)
-        .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Conductor {
-            edit,
-            label: "Tempo",
-        },
-    )
-    .unwrap();
+    let edit = d.conductor().prepare_set_tempo(None, 15_000, bpm("173.25"), Interp::Linear).unwrap();
+    h.apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
+    let edit = d.conductor().prepare_set_tempo(None, 25_000, bpm("61"), Interp::Step).unwrap();
+    h.apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
     d
 }
 
@@ -502,18 +385,10 @@ fn edits_update_the_index_and_undo_restores_exact_values() {
     let mut d = random_doc(3, 3, 3000);
     let timing = Timing::for_document(&d);
     let idx0 = AnalysisIndex::for_document(&d);
-    let probe =
-        |idx: &AnalysisIndex| idx.metrics(&Scope::Project, &timing, 20_000, DEFAULT_WINDOW_NS);
+    let probe = |idx: &AnalysisIndex| idx.metrics(&Scope::Project, &timing, 20_000, DEFAULT_WINDOW_NS);
     let before = probe(&idx0);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::InsertNote {
-            track: 0.into(),
-            record: n(19_990, 100, 60),
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::InsertNote { track: 0.into(), record: n(19_990, 100, 60) }).unwrap();
     let corr = document_corrections(&d);
     assert!(!idx0.describes(&d, &corr));
     assert!(idx0.changed_chunks(&d, &corr) <= 2);
@@ -540,14 +415,7 @@ fn velocity_edits_reuse_every_piece_and_tempo_edits_need_no_rebuild() {
     let idx0 = AnalysisIndex::for_document(&d);
     let mut h = History::default();
     d.track_mut(0).unwrap().notes.select_all();
-    h.apply(
-        &mut d,
-        Operation::SetVelocity {
-            track: 0.into(),
-            velocity: 3,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::SetVelocity { track: 0.into(), velocity: 3 }).unwrap();
     let corr = document_corrections(&d);
     assert!(!idx0.describes(&d, &corr), "chunks were rewritten");
     let idx1 = AnalysisIndex::build(&TrackInput::all(&d), Some(&idx0), None).unwrap();
@@ -556,18 +424,8 @@ fn velocity_edits_reuse_every_piece_and_tempo_edits_need_no_rebuild() {
     // the time mapping (and with it NPS / PPS) changes.
     let t0 = Timing::for_document(&d);
     let m0 = idx1.metrics(&Scope::Project, &t0, 10_000, DEFAULT_WINDOW_NS);
-    let edit = d
-        .conductor()
-        .prepare_set_tempo(None, 0, bpm("60"), Interp::Step)
-        .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Conductor {
-            edit,
-            label: "Tempo",
-        },
-    )
-    .unwrap();
+    let edit = d.conductor().prepare_set_tempo(None, 0, bpm("60"), Interp::Step).unwrap();
+    h.apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
     let corr = document_corrections(&d);
     assert!(idx1.describes(&d, &corr));
     let t1 = Timing::for_document(&d);
@@ -587,9 +445,8 @@ fn analytics_memory_is_small_per_note() {
     eprintln!("distinct ticks: {per_note:.2} bytes per note");
     assert!(per_note < 4.0, "{per_note:.2} bytes per note");
     // Black MIDI chords (16 notes per tick, shared lengths) cost far less.
-    let chords: Vec<NoteRecord> = (0..200_000u64)
-        .map(|i| n((i / 16) * 120, 60 + (i / 16) % 4 * 30, (40 + i % 16) as u8))
-        .collect();
+    let chords: Vec<NoteRecord> =
+        (0..200_000u64).map(|i| n((i / 16) * 120, 60 + (i / 16) % 4 * 30, (40 + i % 16) as u8)).collect();
     let d = doc_with(960, &[chords]);
     let idx = AnalysisIndex::for_document(&d);
     let per_note = idx.heap_bytes() as f64 / 200_000.0;
@@ -634,8 +491,7 @@ fn peaks_match_a_brute_force_sweep() {
         let timing = Timing::for_document(&d);
         let brute = Brute::scoped(&d, scope);
         let prof = PeakProfile::build(&idx, scope, &timing, DEFAULT_WINDOW_NS, None).unwrap();
-        // Brute force, once: poly after every event tick (sweep) and NPS at
-        // every onset tick.
+        // Brute force, once: poly after every event tick (sweep) and NPS at every onset tick.
         let mut events: Vec<(u64, i64)> = Vec::new();
         for n in &brute.notes {
             events.push((n.start_tick, 1));
@@ -669,28 +525,10 @@ fn peaks_match_a_brute_force_sweep() {
         let mut s = seed + 100;
         for _ in 0..80 {
             let t = rng(&mut s) % 62_000;
-            let want_poly = poly_at
-                .iter()
-                .filter(|&&(x, _)| x <= t)
-                .map(|&(_, v)| v)
-                .max()
-                .unwrap_or(0);
-            assert_eq!(
-                prof.peak_poly_so_far(&idx, scope, t),
-                want_poly,
-                "poly at {t}"
-            );
-            let want_nps = nps_at
-                .iter()
-                .filter(|&&(x, _)| x <= t)
-                .map(|&(_, v)| v)
-                .max()
-                .unwrap_or(0);
-            assert_eq!(
-                prof.peak_nps_so_far(&idx, scope, &timing, t),
-                want_nps,
-                "nps at {t}"
-            );
+            let want_poly = poly_at.iter().filter(|&&(x, _)| x <= t).map(|&(_, v)| v).max().unwrap_or(0);
+            assert_eq!(prof.peak_poly_so_far(&idx, scope, t), want_poly, "poly at {t}");
+            let want_nps = nps_at.iter().filter(|&&(x, _)| x <= t).map(|&(_, v)| v).max().unwrap_or(0);
+            assert_eq!(prof.peak_nps_so_far(&idx, scope, &timing, t), want_nps, "nps at {t}");
             let lo = t.checked_sub(rng(&mut s) % 9000);
             let want = poly_at
                 .iter()
@@ -699,16 +537,8 @@ fn peaks_match_a_brute_force_sweep() {
                 .chain(lo.map(poly_of))
                 .max()
                 .unwrap_or(0);
-            assert_eq!(
-                window_peak_poly(&idx, scope, lo, t),
-                want,
-                "window ({lo:?}, {t}]"
-            );
-            assert_eq!(
-                prof.peak_poly_between(&idx, scope, lo, t),
-                want,
-                "profile window ({lo:?}, {t}]"
-            );
+            assert_eq!(window_peak_poly(&idx, scope, lo, t), want, "window ({lo:?}, {t}]");
+            assert_eq!(prof.peak_poly_between(&idx, scope, lo, t), want, "profile window ({lo:?}, {t}]");
         }
     }
 }
@@ -725,10 +555,8 @@ fn random_edits_keep_the_incremental_index_equal_to_a_fresh_one() {
     let same = |a: &AnalysisIndex, b: &AnalysisIndex, step: usize, scopes: &[Scope]| {
         for &t in &probes {
             for scope in scopes {
-                let (x, y) = (
-                    a.metrics(scope, &timing, t, DEFAULT_WINDOW_NS),
-                    b.metrics(scope, &timing, t, DEFAULT_WINDOW_NS),
-                );
+                let (x, y) =
+                    (a.metrics(scope, &timing, t, DEFAULT_WINDOW_NS), b.metrics(scope, &timing, t, DEFAULT_WINDOW_NS));
                 assert_eq!(x.notes_passed, y.notes_passed, "step {step} t {t}");
                 assert_eq!(x.poly, y.poly, "step {step} t {t}");
                 assert_eq!(x.nps, y.nps, "step {step} t {t}");
@@ -744,70 +572,26 @@ fn random_edits_keep_the_incremental_index_equal_to_a_fresh_one() {
         let t0 = rng(&mut s) % 40_000;
         let result = match kind {
             0 | 1 => h
-                .apply(
-                    &mut d,
-                    Operation::InsertNote {
-                        track: ti.into(),
-                        record: n(t0, rng(&mut s) % 900, 60),
-                    },
-                )
+                .apply(&mut d, Operation::InsertNote { track: ti.into(), record: n(t0, rng(&mut s) % 900, 60) })
                 .map(|_| ()),
             2 => {
-                d.track_mut(ti)
-                    .unwrap()
-                    .notes
-                    .select_in_region(t0, t0 + 500, 0, 127);
-                h.apply(&mut d, Operation::DeleteSelected { track: ti.into() })
-                    .map(|_| ())
+                d.track_mut(ti).unwrap().notes.select_in_region(t0, t0 + 500, 0, 127);
+                h.apply(&mut d, Operation::DeleteSelected { track: ti.into() }).map(|_| ())
             }
             3 => {
-                d.track_mut(ti)
-                    .unwrap()
-                    .notes
-                    .select_in_region(t0, t0 + 2000, 0, 127);
-                match editor::prepare_move(
-                    &d,
-                    ti,
-                    (rng(&mut s) % 3000) as i128 - 1500,
-                    1,
-                    EditControl::default(),
-                ) {
-                    Ok(p) => h
-                        .apply(
-                            &mut d,
-                            Operation::Prepared {
-                                edit: p,
-                                label: "Move",
-                            },
-                        )
-                        .map(|_| ()),
+                d.track_mut(ti).unwrap().notes.select_in_region(t0, t0 + 2000, 0, 127);
+                match editor::prepare_move(&d, ti, (rng(&mut s) % 3000) as i128 - 1500, 1, EditControl::default()) {
+                    Ok(p) => h.apply(&mut d, Operation::Prepared { edit: p, label: "Move" }).map(|_| ()),
                     Err(_) => Ok(()),
                 }
             }
             4 => {
-                d.track_mut(ti)
-                    .unwrap()
-                    .notes
-                    .select_in_region(t0, t0 + 3000, 0, 127);
-                h.apply(
-                    &mut d,
-                    Operation::Resize {
-                        track: ti.into(),
-                        delta: 37,
-                    },
-                )
-                .map(|_| ())
+                d.track_mut(ti).unwrap().notes.select_in_region(t0, t0 + 3000, 0, 127);
+                h.apply(&mut d, Operation::Resize { track: ti.into(), delta: 37 }).map(|_| ())
             }
             5 => {
                 d.track_mut(ti).unwrap().notes.select_all();
-                h.apply(
-                    &mut d,
-                    Operation::SetVelocity {
-                        track: ti.into(),
-                        velocity: 9,
-                    },
-                )
-                .map(|_| ())
+                h.apply(&mut d, Operation::SetVelocity { track: ti.into(), velocity: 9 }).map(|_| ())
             }
             6 => {
                 let id = d.track(ti).unwrap().id();
@@ -816,25 +600,12 @@ fn random_edits_keep_the_incremental_index_equal_to_a_fresh_one() {
                     gate: GatePercent::parse("80").unwrap(),
                     ..TrackProps::default()
                 };
-                h.apply(
-                    &mut d,
-                    Operation::TrackProps {
-                        track: id,
-                        props,
-                        end: None,
-                        label: "Props",
-                    },
-                )
-                .map(|_| ())
+                h.apply(&mut d, Operation::TrackProps { track: id, props, end: None, label: "Props" }).map(|_| ())
             }
             7 => h.undo(&mut d).map(|_| ()),
             _ => {
-                if tracks > 3
-                    && d.track(ti).unwrap().parent().is_none()
-                    && d.subtree_end(ti) == ti + 1
-                {
-                    h.apply(&mut d, Operation::DeleteTrack { index: ti })
-                        .map(|_| ())
+                if tracks > 3 && d.track(ti).unwrap().parent().is_none() && d.subtree_end(ti) == ti + 1 {
+                    h.apply(&mut d, Operation::DeleteTrack { index: ti }).map(|_| ())
                 } else {
                     h.apply(&mut d, Operation::AddTrack).map(|_| ())
                 }
@@ -851,11 +622,7 @@ fn random_edits_keep_the_incremental_index_equal_to_a_fresh_one() {
         same(&next, &fresh, step, &plans(&d));
         assert_eq!(next.total_notes(), played(&d).len() as u64);
         if kind == 0 || kind == 5 {
-            assert!(
-                !next.stats.timeline_full,
-                "small edit used a delta: {:?}",
-                next.stats
-            );
+            assert!(!next.stats.timeline_full, "small edit used a delta: {:?}", next.stats);
         }
         idx = next;
     }

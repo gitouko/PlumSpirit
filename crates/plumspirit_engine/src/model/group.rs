@@ -1,11 +1,9 @@
 //! Note groups (v0.7): a per-note group id (the note store's group column,
 //! 0 = no group) plus a small project-wide table describing each group.
 //!
-//! * Ids are project-wide (a group may hold notes of several tracks) and never
-//!   reused while the table lives (`next`).
+//! * Ids are project-wide (a group may hold notes of several tracks) and never reused while the table lives (`next`).
 //! * Groups nest through `parent` (validated acyclic, iteratively).
-//! * Locked groups refuse note edits in the group tools (lock is enforced by the
-//!   platform tools, not by the store).
+//! * Locked groups refuse note edits in the group tools (lock is enforced by the platform tools, not by the store).
 //! * Temporary groups are not saved: `.lup` writes their notes with group 0.
 //! * Linked groups share a `link` id (instance clones); unlinking clears it.
 
@@ -42,19 +40,13 @@ pub struct GroupTable {
 
 impl GroupTable {
     pub fn new() -> Self {
-        GroupTable {
-            entries: Vec::new(),
-            next: 1,
-        }
+        GroupTable { entries: Vec::new(), next: 1 }
     }
 
     /// Builds a table from saved entries (validated).
     pub fn from_entries(mut entries: Vec<GroupInfo>, next: u32) -> Result<Self, String> {
         entries.sort_by_key(|e| e.id);
-        let t = GroupTable {
-            next: next.max(entries.last().map_or(1, |e| e.id.saturating_add(1))),
-            entries,
-        };
+        let t = GroupTable { next: next.max(entries.last().map_or(1, |e| e.id.saturating_add(1))), entries };
         t.validate()?;
         Ok(t)
     }
@@ -78,10 +70,7 @@ impl GroupTable {
             if e.parent != 0 && self.get(e.parent).is_none() {
                 return Err("a group refers to a missing parent".into());
             }
-            if e.name
-                .as_ref()
-                .is_some_and(|n| n.chars().count() > MAX_GROUP_NAME_CHARS)
-            {
+            if e.name.as_ref().is_some_and(|n| n.chars().count() > MAX_GROUP_NAME_CHARS) {
                 return Err("group name too long".into());
             }
             // Iterative cycle / depth check.
@@ -117,10 +106,7 @@ impl GroupTable {
     }
 
     pub fn get(&self, id: u32) -> Option<&GroupInfo> {
-        self.entries
-            .binary_search_by_key(&id, |e| e.id)
-            .ok()
-            .map(|i| &self.entries[i])
+        self.entries.binary_search_by_key(&id, |e| e.id).ok().map(|i| &self.entries[i])
     }
 
     pub fn get_mut(&mut self, id: u32) -> Option<&mut GroupInfo> {
@@ -157,8 +143,7 @@ impl GroupTable {
         }
     }
 
-    /// Removes groups; children of removed groups move to the removed group's
-    /// parent.
+    /// Removes groups; children of removed groups move to the removed group's parent.
     pub fn remove(&mut self, ids: &[u32]) {
         if ids.is_empty() {
             return;
@@ -180,8 +165,7 @@ impl GroupTable {
         for (e, p) in self.entries.iter_mut().zip(new_parents) {
             e.parent = p;
         }
-        self.entries
-            .retain(|e| sorted.binary_search(&e.id).is_err());
+        self.entries.retain(|e| sorted.binary_search(&e.id).is_err());
     }
 
     /// Ids whose notes are written to disk (every non-temporary group).
@@ -220,12 +204,7 @@ impl GroupTable {
         let mut i = 0;
         while i < out.len() {
             let p = out[i];
-            out.extend(
-                self.entries
-                    .iter()
-                    .filter(|e| e.parent == p && e.id != p)
-                    .map(|e| e.id),
-            );
+            out.extend(self.entries.iter().filter(|e| e.parent == p && e.id != p).map(|e| e.id));
             i += 1;
             if out.len() > self.entries.len() + 1 {
                 break;
@@ -238,11 +217,7 @@ impl GroupTable {
 
     pub fn heap_bytes(&self) -> usize {
         self.entries.capacity() * std::mem::size_of::<GroupInfo>()
-            + self
-                .entries
-                .iter()
-                .map(|e| e.name.as_ref().map_or(0, String::capacity))
-                .sum::<usize>()
+            + self.entries.iter().map(|e| e.name.as_ref().map_or(0, String::capacity)).sum::<usize>()
     }
 }
 
@@ -254,15 +229,8 @@ mod tests {
     fn groups_nest_validate_and_remove_reparents_children() {
         let mut t = GroupTable::new();
         let a = t.add(GroupInfo::default());
-        let b = t.add(GroupInfo {
-            parent: a,
-            ..Default::default()
-        });
-        let c = t.add(GroupInfo {
-            parent: b,
-            locked: false,
-            ..Default::default()
-        });
+        let b = t.add(GroupInfo { parent: a, ..Default::default() });
+        let c = t.add(GroupInfo { parent: b, locked: false, ..Default::default() });
         assert!(t.validate().is_ok());
         assert_eq!(t.root_of(c), a);
         assert_eq!(t.subtree(a), vec![a, b, c]);

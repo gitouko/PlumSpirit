@@ -1,11 +1,8 @@
-//! The series of a Paste Repeat (v0.9 V09-S14 / S15, `docs/PASTE_REPEAT.md`):
-//! what both adapters (notes, clips) do to the core's offsets before they
-//! place anything — once per run, never per note or per clip. The plan's
-//! offsets become a **copy list** (`CopySlot`: generation, offset, gap);
-//! the acceleration graph rescales the gaps, a morph adds to them, the
-//! seeded draw omits or rearranges whole generations and the tree adds
-//! child blocks. Moved here from the notes tool in S15 so the clip adapter
-//! uses the same mathematics.
+//! The series of a Paste Repeat (v0.9 V09-S14 / S15, `docs/PASTE_REPEAT.md`): what both adapters (notes, clips) do to
+//! the core's offsets before they place anything — once per run, never per note or per clip. The plan's offsets become
+//! a **copy list** (`CopySlot`: generation, offset, gap); the acceleration graph rescales the gaps, a morph adds to
+//! them, the seeded draw omits or rearranges whole generations and the tree adds child blocks. Moved here from the
+//! notes tool in S15 so the clip adapter uses the same mathematics.
 
 use super::super::param::Curve;
 use super::super::rng::{Rng, hash, salt};
@@ -24,26 +21,16 @@ pub struct CopySlot {
 
 /// A copy's place in the series, 0 – 1 (the x of every per-copy graph).
 pub fn place(k: u32, n: usize) -> f64 {
-    if n <= 1 {
-        0.0
-    } else {
-        f64::from(k.saturating_sub(1)) / (n - 1) as f64
-    }
+    if n <= 1 { 0.0 } else { f64::from(k.saturating_sub(1)) / (n - 1) as f64 }
 }
 
-/// The acceleration graph's factor for a y of 0 – 1: 0 → 0 %, ½ → 100 %,
-/// 1 → `max` (as a factor).
+/// The acceleration graph's factor for a y of 0 – 1: 0 → 0 %, ½ → 100 %, 1 → `max` (as a factor).
 pub fn spacing_factor(y: f64, max: f64) -> f64 {
     let y = y.clamp(0.0, 1.0);
-    if y <= 0.5 {
-        2.0 * y
-    } else {
-        1.0 + (y - 0.5) * 2.0 * (max - 1.0)
-    }
+    if y <= 0.5 { 2.0 * y } else { 1.0 + (y - 0.5) * 2.0 * (max - 1.0) }
 }
 
-/// A value running over the series: from `start` to `end`, straight or by
-/// a graph (y 0 = start, 1 = end).
+/// A value running over the series: from `start` to `end`, straight or by a graph (y 0 = start, 1 = end).
 #[derive(Clone, Debug)]
 pub struct Morph {
     pub start: f64,
@@ -61,9 +48,8 @@ impl Morph {
     }
 }
 
-/// The pitch shift of generation `k`: `k × step`, or with a sequence the
-/// first `k` intervals added up (cycled: `Σ seq[(i − 1) mod len]`, in whole
-/// cycles, saturating).
+/// The pitch shift of generation `k`: `k × step`, or with a sequence the first `k` intervals added up (cycled: `Σ
+/// seq[(i − 1) mod len]`, in whole cycles, saturating).
 pub fn cumulative(step: i64, seq: &[i64], k: u32) -> i64 {
     let kk = i64::from(k);
     if seq.is_empty() {
@@ -71,28 +57,21 @@ pub fn cumulative(step: i64, seq: &[i64], k: u32) -> i64 {
     }
     let len = seq.len() as i64;
     let cycle: i64 = seq.iter().fold(0i64, |a, &b| a.saturating_add(b));
-    let rest: i64 = seq
-        .iter()
-        .take((kk % len) as usize)
-        .fold(0i64, |a, &b| a.saturating_add(b));
+    let rest: i64 = seq.iter().take((kk % len) as usize).fold(0i64, |a, &b| a.saturating_add(b));
     (kk / len).saturating_mul(cycle).saturating_add(rest)
 }
 
-/// The copy list of plan offsets `offsets` (strictly increasing), with the
-/// gaps rescaled by the acceleration graph (the notes' function 3) when
-/// given. A gap that comes to 0 ticks is refused with a sentence (the S13
-/// rule: never a copy on the previous one's tick).
+/// The copy list of plan offsets `offsets` (strictly increasing), with the gaps rescaled by the acceleration graph (the
+/// notes' function 3) when given. A gap that comes to 0 ticks is refused with a sentence (the S13 rule: never a copy on
+/// the previous one's tick).
 pub fn copies(offsets: &[u64], accel: Option<(&Curve, f64)>) -> Result<Vec<CopySlot>, String> {
     copies_with(offsets, accel, None)
 }
 
-/// [`copies`] with a morph added to every gap (the clips' function 3):
-/// gap *k* = gap × acceleration + `span × m(u)` (`m` a fraction: negative
-/// closes the copies up until they overlap).
+/// [`copies`] with a morph added to every gap (the clips' function 3): gap *k* = gap × acceleration + `span × m(u)`
+/// (`m` a fraction: negative closes the copies up until they overlap).
 pub fn copies_with(
-    offsets: &[u64],
-    accel: Option<(&Curve, f64)>,
-    morph: Option<(&Morph, u64)>,
+    offsets: &[u64], accel: Option<(&Curve, f64)>, morph: Option<(&Morph, u64)>,
 ) -> Result<Vec<CopySlot>, String> {
     let n = offsets.len();
     let mut out = Vec::with_capacity(n);
@@ -141,19 +120,16 @@ pub fn picked(seed: u64, salt: u64, k: u32, n: usize, chance: &Curve) -> bool {
     Rng::new(hash(&[seed, salt, u64::from(k)])).unit() < chance.eval(place(k, n)).clamp(0.0, 1.0)
 }
 
-/// The notes' function 7 (the clips' 9 omits with it): which copies stay
-/// and which generation each slot plays. `omit` / `rearrange` per the mode;
-/// a copy is picked when its draw (seed, salt, k) falls under the graph's
-/// chance at its place.
+/// The notes' function 7 (the clips' 9 omits with it): which copies stay and which generation each slot plays. `omit` /
+/// `rearrange` per the mode; a copy is picked when its draw (seed, salt, k) falls under the graph's chance at its
+/// place.
 pub fn fracture(list: &mut Vec<CopySlot>, chance: &Curve, seed: u64, omit: bool, rearrange: bool) {
     let n = list.len();
     if omit {
         list.retain(|c| !picked(seed, salt::KEEP, c.k, n, chance));
     }
     if rearrange {
-        let at: Vec<usize> = (0..list.len())
-            .filter(|&i| picked(seed, salt::ORDER, list[i].k, n, chance))
-            .collect();
+        let at: Vec<usize> = (0..list.len()).filter(|&i| picked(seed, salt::ORDER, list[i].k, n, chance)).collect();
         let mut gens: Vec<u32> = at.iter().map(|&i| list[i].k).collect();
         // Fisher–Yates with one stream for the whole series.
         let mut r = Rng::new(hash(&[seed, salt::ORDER, at.len() as u64]));
@@ -170,22 +146,13 @@ pub fn fracture(list: &mut Vec<CopySlot>, chance: &Curve, seed: u64, omit: bool,
 /// Blocks per first-level copy of a tree `depth` deep with `children` per
 /// block: `Σ_{d=0..depth} children^d` (saturating).
 pub fn tree_blocks(depth: u32, children: u32) -> u64 {
-    (0..=depth)
-        .map(|d| u64::from(children).saturating_pow(d))
-        .fold(0u64, u64::saturating_add)
+    (0..=depth).map(|d| u64::from(children).saturating_pow(d)).fold(0u64, u64::saturating_add)
 }
 
-/// The tree (the notes' function 10, the clips' 10): every block spawns
-/// `children` copies `ratio` of its gap apart, down to `depth` levels; a
-/// child plays its block's generation. The total is counted (and refused
-/// above `limit`) before anything is built.
-pub fn tree(
-    list: &[CopySlot],
-    depth: u32,
-    children: u32,
-    ratio: f64,
-    limit: u64,
-) -> Result<Vec<CopySlot>, String> {
+/// The tree (the notes' function 10, the clips' 10): every block spawns `children` copies `ratio` of its gap apart,
+/// down to `depth` levels; a child plays its block's generation. The total is counted (and refused above `limit`)
+/// before anything is built.
+pub fn tree(list: &[CopySlot], depth: u32, children: u32, ratio: f64, limit: u64) -> Result<Vec<CopySlot>, String> {
     let total = (list.len() as u64).saturating_mul(tree_blocks(depth, children));
     if total > limit {
         return Err(format!(
@@ -212,14 +179,8 @@ pub fn tree(
                 let off = g
                     .checked_mul(j)
                     .and_then(|d| c.off.checked_add(d))
-                    .ok_or_else(|| {
-                        "The repeat tree reaches past the end of the song.".to_string()
-                    })?;
-                next.push(CopySlot {
-                    k: c.k,
-                    off,
-                    gap: g,
-                });
+                    .ok_or_else(|| "The repeat tree reaches past the end of the song.".to_string())?;
+                next.push(CopySlot { k: c.k, off, gap: g });
             }
         }
         out.extend_from_slice(&next);
@@ -239,17 +200,8 @@ mod tests {
         let plan = [100, 200, 300, 400, 500];
         let plain = copies(&plan, None).unwrap();
         assert_eq!(
-            plain
-                .iter()
-                .map(|c| (c.k, c.off, c.gap))
-                .collect::<Vec<_>>(),
-            vec![
-                (1, 100, 100),
-                (2, 200, 100),
-                (3, 300, 100),
-                (4, 400, 100),
-                (5, 500, 100)
-            ]
+            plain.iter().map(|c| (c.k, c.off, c.gap)).collect::<Vec<_>>(),
+            vec![(1, 100, 100), (2, 200, 100), (3, 300, 100), (4, 400, 100), (5, 500, 100)]
         );
         // The flat default line (y ½) changes nothing.
         let flat = Curve::new(vec![(0.0, 0.5), (1.0, 0.5)]);
@@ -269,10 +221,7 @@ mod tests {
         let up = Curve::new(vec![(0.0, 0.5), (1.0, 1.0)]);
         let c = copies(&uneven, Some((&up, 3.0))).unwrap();
         // y = ½, ⅔, ⅚, 1 → factors 1, 5/3, 7/3, 3 (top = 300 %).
-        assert_eq!(
-            c.iter().map(|c| c.gap).collect::<Vec<_>>(),
-            vec![960, 1600, 1120, 1440]
-        );
+        assert_eq!(c.iter().map(|c| c.gap).collect::<Vec<_>>(), vec![960, 1600, 1120, 1440]);
         assert_eq!(place(1, 1), 0.0);
         assert_eq!(place(3, 5), 0.5);
     }
@@ -281,43 +230,22 @@ mod tests {
     fn a_morph_adds_a_share_of_the_span_to_every_gap_and_refuses_a_backward_copy() {
         // End to end: offsets every 1,000 (the span); the morph 0 → −50 %.
         let plan = [1000, 2000, 3000, 4000, 5000];
-        let m = Morph {
-            start: 0.0,
-            end: -0.5,
-            curve: None,
-        };
+        let m = Morph { start: 0.0, end: -0.5, curve: None };
         let c = copies_with(&plan, None, Some((&m, 1000))).unwrap();
         // u = 0, ¼, ½, ¾, 1 → gaps 1000, 875, 750, 625, 500.
-        assert_eq!(
-            c.iter().map(|c| c.gap).collect::<Vec<_>>(),
-            vec![1000, 875, 750, 625, 500]
-        );
+        assert_eq!(c.iter().map(|c| c.gap).collect::<Vec<_>>(), vec![1000, 875, 750, 625, 500]);
         assert_eq!(c.last().unwrap().off, 3750);
         // With the acceleration too: gap × factor + span × m.
         let up = Curve::new(vec![(0.0, 1.0), (1.0, 1.0)]);
         let c = copies_with(&plan, Some((&up, 2.0)), Some((&m, 1000))).unwrap();
-        assert_eq!(
-            c.iter().map(|c| c.gap).collect::<Vec<_>>(),
-            vec![2000, 1875, 1750, 1625, 1500]
-        );
+        assert_eq!(c.iter().map(|c| c.gap).collect::<Vec<_>>(), vec![2000, 1875, 1750, 1625, 1500]);
         // −100 % puts the last copy on the previous one: a sentence.
-        let m = Morph {
-            start: 0.0,
-            end: -1.0,
-            curve: None,
-        };
+        let m = Morph { start: 0.0, end: -1.0, curve: None };
         let e = copies_with(&plan, None, Some((&m, 1000))).unwrap_err();
         assert!(e.contains("copy 5"), "{e}");
         // A flat zero morph is the plain list.
-        let z = Morph {
-            start: 0.0,
-            end: 0.0,
-            curve: None,
-        };
-        assert_eq!(
-            copies_with(&plan, None, Some((&z, 1000))).unwrap(),
-            copies(&plan, None).unwrap()
-        );
+        let z = Morph { start: 0.0, end: 0.0, curve: None };
+        assert_eq!(copies_with(&plan, None, Some((&z, 1000))).unwrap(), copies(&plan, None).unwrap());
     }
 
     #[test]
@@ -330,45 +258,21 @@ mod tests {
         fracture(&mut b, &half, 7, true, false);
         assert_eq!(a, b, "deterministic");
         assert!(a.len() > 5 && a.len() < 35, "{}", a.len());
-        assert!(
-            a.iter().all(|c| base.contains(c)),
-            "kept copies are unchanged"
-        );
+        assert!(a.iter().all(|c| base.contains(c)), "kept copies are unchanged");
         let mut c = base.clone();
         fracture(&mut c, &half, 8, true, false);
         assert_ne!(a, c, "another seed picks other copies");
         // Never / always.
         let mut none = base.clone();
-        fracture(
-            &mut none,
-            &Curve::new(vec![(0.0, 0.0), (1.0, 0.0)]),
-            7,
-            true,
-            true,
-        );
+        fracture(&mut none, &Curve::new(vec![(0.0, 0.0), (1.0, 0.0)]), 7, true, true);
         assert_eq!(none, base);
         let mut all = base.clone();
-        fracture(
-            &mut all,
-            &Curve::new(vec![(0.0, 1.0), (1.0, 1.0)]),
-            7,
-            true,
-            false,
-        );
+        fracture(&mut all, &Curve::new(vec![(0.0, 1.0), (1.0, 1.0)]), 7, true, false);
         assert!(all.is_empty());
         // Rearranging keeps every slot's time and permutes the generations.
         let mut r = base.clone();
-        fracture(
-            &mut r,
-            &Curve::new(vec![(0.0, 1.0), (1.0, 1.0)]),
-            3,
-            false,
-            true,
-        );
-        assert_eq!(
-            r.iter().map(|c| c.off).collect::<Vec<_>>(),
-            base.iter().map(|c| c.off).collect::<Vec<_>>()
-        );
+        fracture(&mut r, &Curve::new(vec![(0.0, 1.0), (1.0, 1.0)]), 3, false, true);
+        assert_eq!(r.iter().map(|c| c.off).collect::<Vec<_>>(), base.iter().map(|c| c.off).collect::<Vec<_>>());
         let mut ks: Vec<u32> = r.iter().map(|c| c.k).collect();
         assert_ne!(ks, (1..=40).collect::<Vec<u32>>());
         ks.sort_unstable();

@@ -1,32 +1,25 @@
 //! Object incarnations (v1.0-beta1 B1-0022, `docs/LUA_API.md` "Handles").
 //!
-//! Several kinds of ids can be handed out again within one open project:
-//! clip and clip content ids (Undo of a creation lowers the next id), folder
-//! ids (Undo restores the folder table with its counter) and subchannel ids
-//! (a new subchannel takes the lowest free id). Track ids only grow, but are
-//! tracked too so that every kind follows one rule.
+//! Several kinds of ids can be handed out again within one open project: clip and clip content ids (Undo of a creation
+//! lowers the next id), folder ids (Undo restores the folder table with its counter) and subchannel ids (a new
+//! subchannel takes the lowest free id). Track ids only grow, but are tracked too so that every kind follows one rule.
 //!
-//! [`Incarnations`] remembers how often each id **vanished** from the
-//! document. A holder of `(id, incarnation)` — a Lua handle — can then tell
-//! "my object" from "a different object that now has the same id": the
-//! object is alive only while the id exists **and** its incarnation is
-//! unchanged. Once an object disappears (deleted, or its creation undone),
-//! everything that held it is expired for good, even if Undo brings the id
-//! back (a conservative rule that never lets a holder silently point at a
-//! different object).
+//! [`Incarnations`] remembers how often each id **vanished** from the document. A holder of `(id, incarnation)` — a Lua
+//! handle — can then tell "my object" from "a different object that now has the same id": the object is alive only
+//! while the id exists **and** its incarnation is unchanged. Once an object disappears (deleted, or its creation
+//! undone), everything that held it is expired for good, even if Undo brings the id back (a conservative rule that
+//! never lets a holder silently point at a different object).
 //!
-//! The [`History`](super::History) observes the document after every step
-//! (apply, apply without undo, undo, redo) and when asked; a new or opened
-//! project starts a new [`ProjectSerial`]. Nothing here is saved: ids and
-//! incarnations are meaningful only within one open project in one run.
+//! The [`History`](super::History) observes the document after every step (apply, apply without undo, undo, redo) and
+//! when asked; a new or opened project starts a new [`ProjectSerial`]. Nothing here is saved: ids and incarnations are
+//! meaningful only within one open project in one run.
 
 use crate::model::PlumDocument;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Identity of one open project in this run (a fresh number for every new or
-/// opened project, never 0).
+/// Identity of one open project in this run (a fresh number for every new or opened project, never 0).
 pub type ProjectSerial = u64;
 
 fn fresh_project_serial() -> ProjectSerial {
@@ -54,21 +47,18 @@ pub enum IdKind {
 /// One followed id: kind, owner (the track of a subchannel, else 0) and id.
 pub type IdKey = (IdKind, u32, u32);
 
-/// The ids that exist, grouped by what changes them, with the stamps that
-/// tell when a group must be listed again. Packed integers, sorted: the
-/// lists come out of the document already (nearly) in order, so listing and
-/// comparing them is linear.
+/// The ids that exist, grouped by what changes them, with the stamps that tell when a group must be listed again.
+/// Packed integers, sorted: the lists come out of the document already (nearly) in order, so listing and comparing them
+/// is linear.
 #[derive(Clone, Debug, Default)]
 struct Seen {
-    /// Tracks and subchannels: (structure revision, track count, sum of the
-    /// tracks' subchannel revisions).
+    /// Tracks and subchannels: (structure revision, track count, sum of the tracks' subchannel revisions).
     tracks_stamp: (u64, usize, u64),
     /// Track ids.
     tracks: Vec<u32>,
     /// `track << 32 | subchannel`.
     subs: Vec<u64>,
-    /// `kind << 32 | id` of clips, contents and folders (listed on every
-    /// observation: a few thousand ids at most).
+    /// `kind << 32 | id` of clips, contents and folders (listed on every observation: a few thousand ids at most).
     other: Vec<u64>,
 }
 
@@ -77,8 +67,7 @@ struct Seen {
 pub struct Incarnations {
     project: ProjectSerial,
     seen: Option<Seen>,
-    /// Ids that vanished at least once → how many times. Shared so that a
-    /// snapshot for a script run is a pointer copy.
+    /// Ids that vanished at least once → how many times. Shared so that a snapshot for a script run is a pointer copy.
     gone: Arc<BTreeMap<IdKey, u32>>,
 }
 
@@ -91,23 +80,13 @@ impl Default for Incarnations {
 impl Incarnations {
     /// A ledger for a new project (nothing observed yet).
     pub fn new() -> Incarnations {
-        Incarnations {
-            project: fresh_project_serial(),
-            seen: None,
-            gone: Arc::new(BTreeMap::new()),
-        }
+        Incarnations { project: fresh_project_serial(), seen: None, gone: Arc::new(BTreeMap::new()) }
     }
 
-    /// A ledger that continues `snapshot` (same project, same incarnations)
-    /// for a working copy `doc` of that project's document — a script
-    /// transaction applies its edits to one and must expire handles exactly
-    /// as the history will.
+    /// A ledger that continues `snapshot` (same project, same incarnations) for a working copy `doc` of that project's
+    /// document — a script transaction applies its edits to one and must expire handles exactly as the history will.
     pub fn resume(snapshot: &IncarnationSnapshot, doc: &PlumDocument) -> Incarnations {
-        let mut l = Incarnations {
-            project: snapshot.project,
-            seen: None,
-            gone: Arc::clone(&snapshot.gone),
-        };
+        let mut l = Incarnations { project: snapshot.project, seen: None, gone: Arc::clone(&snapshot.gone) };
         l.seed(doc);
         l
     }
@@ -132,24 +111,17 @@ impl Incarnations {
         self.gone.len()
     }
 
-    /// Records the ids `doc` has if nothing was observed yet (before the
-    /// first step changes anything). O(1) afterwards.
+    /// Records the ids `doc` has if nothing was observed yet (before the first step changes anything). O(1) afterwards.
     pub fn seed(&mut self, doc: &PlumDocument) {
         if self.seen.is_none() {
             let (tracks, subs) = list_tracks(doc);
-            self.seen = Some(Seen {
-                tracks_stamp: tracks_stamp(doc),
-                tracks,
-                subs,
-                other: list_other(doc),
-            });
+            self.seen = Some(Seen { tracks_stamp: tracks_stamp(doc), tracks, subs, other: list_other(doc) });
         }
     }
 
-    /// Compares `doc` with what was seen last and gives every id that
-    /// disappeared a new incarnation. Tracks and subchannels are listed again
-    /// only when their stamp changed (O(tracks) to check); clips, contents
-    /// and folders every time.
+    /// Compares `doc` with what was seen last and gives every id that disappeared a new incarnation. Tracks and
+    /// subchannels are listed again only when their stamp changed (O(tracks) to check); clips, contents and folders
+    /// every time.
     pub fn observe(&mut self, doc: &PlumDocument) {
         let Some(seen) = self.seen.as_mut() else {
             self.seed(doc);
@@ -185,10 +157,7 @@ impl Incarnations {
 
     /// A read-only copy for a script run (cheap: the map is shared).
     pub fn snapshot(&self) -> IncarnationSnapshot {
-        IncarnationSnapshot {
-            project: self.project,
-            gone: Arc::clone(&self.gone),
-        }
+        IncarnationSnapshot { project: self.project, gone: Arc::clone(&self.gone) }
     }
 }
 
@@ -211,10 +180,7 @@ impl IncarnationSnapshot {
 }
 
 fn tracks_stamp(doc: &PlumDocument) -> (u64, usize, u64) {
-    let subs = doc
-        .tracks()
-        .iter()
-        .fold(0u64, |a, t| a.wrapping_add(t.subchannels_revision()));
+    let subs = doc.tracks().iter().fold(0u64, |a, t| a.wrapping_add(t.subchannels_revision()));
     (doc.structure_revision(), doc.track_count(), subs)
 }
 
@@ -255,8 +221,7 @@ fn unpack_other(k: u64) -> IdKey {
     (kind, 0, k as u32)
 }
 
-/// Every placed clip, owned content and folder id (`kind << 32 | id`),
-/// sorted.
+/// Every placed clip, owned content and folder id (`kind << 32 | id`), sorted.
 fn list_other(doc: &PlumDocument) -> Vec<u64> {
     let clips = doc.clips();
     let pack = |k: IdKind, id: u32| kind_code(k) << 32 | u64::from(id);
@@ -324,13 +289,10 @@ mod tests {
     #[test]
     #[ignore]
     fn ledger_step_cost() {
-        use crate::model::{
-            ClipPlacement, ContentRef, Division, OwnedContent, SmfFormat, Track, TrackId,
-        };
+        use crate::model::{ClipPlacement, ContentRef, Division, OwnedContent, SmfFormat, Track, TrackId};
         use std::time::Instant;
         let tracks: Vec<Track> = (0..65_000u32).map(|i| Track::new(TrackId(i))).collect();
-        let mut doc =
-            PlumDocument::from_parts(SmfFormat::Parallel, Division::ppqn(960), tracks, vec![]);
+        let mut doc = PlumDocument::from_parts(SmfFormat::Parallel, Division::ppqn(960), tracks, vec![]);
         let mut layout = doc.clips().layout();
         let mut contents = Vec::new();
         for k in 0..10_000u32 {
@@ -338,6 +300,7 @@ mod tests {
             layout.contents.push(c);
             contents.push(OwnedContent::new(c));
             layout.placements.push(ClipPlacement {
+                layer: None,
                 id: crate::model::ClipId::Placed(k),
                 track: TrackId(k % 65_000),
                 content: ContentRef::Owned(c),
@@ -347,21 +310,15 @@ mod tests {
                 muted: false,
                 name: None,
                 color: None,
+                looping: None,
                 revision: 0,
             });
         }
         layout.next_clip = 10_000;
         layout.next_content = 10_000;
         let mut h = crate::history::History::default();
-        h.apply(
-            &mut doc,
-            crate::history::Operation::SetClips {
-                layout: Box::new(layout),
-                contents,
-                label: "clips",
-            },
-        )
-        .unwrap();
+        h.apply(&mut doc, crate::history::Operation::SetClips { layout: Box::new(layout), contents, label: "clips" })
+            .unwrap();
         let mut ids = Incarnations::new();
         let t = Instant::now();
         ids.seed(&doc);
@@ -377,12 +334,10 @@ mod tests {
                 .unwrap()
         };
         let unchanged = best(&mut || ids.observe(&doc));
-        // The ledger's own share after a step: `ids` is a second ledger that
-        // diffs what the history's step changed.
+        // The ledger's own share after a step: `ids` is a second ledger that diffs what the history's step changed.
         let mut clip_step = std::time::Duration::MAX;
         for k in 1..=5u32 {
-            let op = crate::editor::clips::delete_clips(&doc, &[crate::model::ClipId::Placed(k)])
-                .unwrap();
+            let op = crate::editor::clips::delete_clips(&doc, &[crate::model::ClipId::Placed(k)]).unwrap();
             h.apply(&mut doc, op).unwrap();
             let t = Instant::now();
             ids.observe(&doc);
@@ -392,17 +347,13 @@ mod tests {
         let mut add_track = std::time::Duration::MAX;
         for _ in 0..5 {
             let t = Instant::now();
-            h.apply(&mut doc, crate::history::Operation::AddTrack)
-                .unwrap();
+            h.apply(&mut doc, crate::history::Operation::AddTrack).unwrap();
             add_track = add_track.min(t.elapsed());
             let t = Instant::now();
             ids.observe(&doc);
             track_step = track_step.min(t.elapsed());
         }
-        println!(
-            "history apply(AddTrack) with its own ledger: {:.3} ms",
-            add_track.as_secs_f64() * 1e3
-        );
+        println!("history apply(AddTrack) with its own ledger: {:.3} ms", add_track.as_secs_f64() * 1e3);
         let clips_changed = clip_step;
         let tracks_changed = track_step;
         println!(

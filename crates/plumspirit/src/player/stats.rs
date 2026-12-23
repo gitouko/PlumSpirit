@@ -1,8 +1,6 @@
-//! The Player's statistics panel (v0.9 V09-S17, `docs/PLAYER.md` P4 / P10):
-//! the Progressor's template engine (`Template<F: Field>`) with the
-//! Player's own fields, in the order §054 lists them. Every number comes
-//! from the project's analysis index (`Scope::Project`), so it is exact at
-//! any position, also right after a seek.
+//! The Player's statistics panel (v0.9 V09-S17, `docs/PLAYER.md` P4 / P10): the Progressor's template engine
+//! (`Template<F: Field>`) with the Player's own fields, in the order §054 lists them. Every number comes from the
+//! project's analysis index (`Scope::Project`), so it is exact at any position, also right after a seek.
 
 use crate::app::progressor::{Field, NumberFormat, Template};
 
@@ -76,8 +74,7 @@ impl Field for PlayerField {
     }
 }
 
-/// The panel's lines (§054's order), as the settings window lists them:
-/// (checkbox label, template line).
+/// The panel's lines (§054's order), as the settings window lists them: (checkbox label, template line).
 pub const FIELDS: [(&str, &str); 10] = [
     ("Time", "Time: {time} / {length}"),
     ("FPS", "FPS: {fps}"),
@@ -91,9 +88,8 @@ pub const FIELDS: [(&str, &str); 10] = [
     ("Progress", "Progress: {progress} %"),
 ];
 
-/// The panel's text when nothing has been changed: §054's nine values, the
-/// time with the file's length (Kiva's "Time: 1:04.7 / 4:32.1"); the
-/// progress line is offered in the settings.
+/// The panel's text when nothing has been changed: §054's nine values, the time with the file's length (Kiva's "Time:
+/// 1:04.7 / 4:32.1"); the progress line is offered in the settings.
 pub const DEFAULT_TEMPLATE: &str = "Time: {time} / {length}\nFPS: {fps}\nNPS: {nps}\nPeak NPS: {peak_nps}\n\
 Polyphony: {poly}\nPeak Polyphony: {peak_poly}\nBPM: {bpm}\nNotes: {total_notes}\nPassed: {passed}";
 
@@ -137,10 +133,7 @@ pub fn render_text(t: &Template<PlayerField>, r: &PlayerReadout, f: NumberFormat
             }
         }
     });
-    text.lines()
-        .take(crate::app::progressor::MAX_LINES)
-        .collect::<Vec<_>>()
-        .join("\n")
+    text.lines().take(crate::app::progressor::MAX_LINES).collect::<Vec<_>>().join("\n")
 }
 
 /// Frames drawn in the last second (the Player's FPS, §054): the times of
@@ -170,11 +163,7 @@ impl FrameRate {
 
     fn trim(&mut self, now: std::time::Instant) {
         let second = std::time::Duration::from_secs(1);
-        while self
-            .frames
-            .front()
-            .is_some_and(|&t| now.saturating_duration_since(t) >= second)
-        {
+        while self.frames.front().is_some_and(|&t| now.saturating_duration_since(t) >= second) {
             self.frames.pop_front();
         }
     }
@@ -197,10 +186,8 @@ mod tests {
             seen.push(f);
             String::new()
         });
-        let all_but_progress: Vec<PlayerField> = PlayerField::ALL
-            .into_iter()
-            .filter(|&f| f != PlayerField::Progress)
-            .collect();
+        let all_but_progress: Vec<PlayerField> =
+            PlayerField::ALL.into_iter().filter(|&f| f != PlayerField::Progress).collect();
         assert_eq!(seen, all_but_progress);
         for f in PlayerField::ALL {
             assert_eq!(PlayerField::parse(f.key()), Some(f));
@@ -239,21 +226,12 @@ mod tests {
         assert!(text.contains("Peak Polyphony: 9\n"), "{text}");
         assert!(text.ends_with("Notes: 40.0M\nPassed: 1.0K"), "{text}");
         let progress = Template::<PlayerField>::parse("Progress: {progress} %");
-        assert_eq!(
-            render_text(&progress, &r, NumberFormat::Plain),
-            "Progress: 0.0 %"
-        );
+        assert_eq!(render_text(&progress, &r, NumberFormat::Plain), "Progress: 0.0 %");
         r.passed = 10_000_000;
-        assert_eq!(
-            render_text(&progress, &r, NumberFormat::Plain),
-            "Progress: 25.0 %"
-        );
+        assert_eq!(render_text(&progress, &r, NumberFormat::Plain), "Progress: 25.0 %");
         // Bounded like the Progressor.
         let long = Template::<PlayerField>::parse(&"{fps}\n".repeat(100));
-        assert_eq!(
-            render_text(&long, &r, NumberFormat::Plain).lines().count(),
-            crate::app::progressor::MAX_LINES
-        );
+        assert_eq!(render_text(&long, &r, NumberFormat::Plain).lines().count(), crate::app::progressor::MAX_LINES);
     }
 
     #[test]

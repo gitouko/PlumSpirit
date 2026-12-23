@@ -1,37 +1,28 @@
-//! Selection analytics in the Piano Roll (contract §132–134; View → Selection
-//! Analytics, F6, default on): a compact readout of the active track's selected
-//! notes — count, NPS / PPS / poly at the transport position (the v0.6
-//! definitions and the Progressor's window), Peak Poly (instances), Unique
-//! Pitch Poly, Poly Area (note·s and note·ticks), averages.
+//! Selection analytics in the Piano Roll (contract §132–134; View → Selection Analytics, F6, default on): a compact
+//! readout of the active track's selected notes — count, NPS / PPS / poly at the transport position (the v0.6
+//! definitions and the Progressor's window), Peak Poly (instances), Unique Pitch Poly, Poly Area (note·s and
+//! note·ticks), averages.
 //!
-//! v0.8 (§147–149, §202): the text is a template on the Progressor's template
-//! system ([`SelField`]s, `ProgressorSettings::selection_template`, View →
-//! Selection Analytics Settings…); the default reproduces the v0.7 readout. A
-//! broken template shows its text as typed, never fails. Formatting is cached
-//! apart from the analysis: a new template, number format or position only
-//! re-renders the text, never re-analyses the selection.
+//! v0.8 (§147–149, §202): the text is a template on the Progressor's template system ([`SelField`]s,
+//! `ProgressorSettings::selection_template`, View → Selection Analytics Settings…); the default reproduces the v0.7
+//! readout. A broken template shows its text as typed, never fails. Formatting is cached apart from the analysis: a new
+//! template, number format or position only re-renders the text, never re-analyses the selection.
 //!
-//! The engine's [`SelectionAnalysis`] is built once per selection (keyed by the
-//! track's revision, which every selection change bumps, its corrections, the
-//! tempo map and the NPS / PPS window): inline for small selections, on a
-//! worker with a cancel flag for large ones (a newer selection cancels the
-//! running build). Position queries are binary searches, so playing, pausing
-//! and seeking cost nothing extra; no playback is needed.
+//! The engine's [`SelectionAnalysis`] is built once per selection (keyed by the track's revision, which every selection
+//! change bumps, its corrections, the tempo map and the NPS / PPS window): inline for small selections, on a worker
+//! with a cancel flag for large ones (a newer selection cancels the running build). Position queries are binary
+//! searches, so playing, pausing and seeking cost nothing extra; no playback is needed.
 //!
-//! v0.9 (V09-S19, `docs/SELECTION_PEAKS.md`): the readout adds the
-//! selection's Peak NPS and Peak PPS over its whole region (`{peak_nps}`,
-//! `{peak_pps}` and the song times reaching them), computed with the
-//! analysis — never by playing. After an edit, a selection change or Undo
-//! the next analysis is an **update** of the last one
-//! ([`SelectionAnalysis::update`]: only the chunks, profile blocks and pitch
-//! blocks the change reaches are analysed again), as long as the note host,
-//! its correction and the tempo map are the same.
+//! v0.9 (V09-S19, `docs/SELECTION_PEAKS.md`): the readout adds the selection's Peak NPS and Peak PPS over its whole
+//! region (`{peak_nps}`, `{peak_pps}` and the song times reaching them), computed with the analysis — never by playing.
+//! After an edit, a selection change or Undo the next analysis is an **update** of the last one
+//! ([`SelectionAnalysis::update`]: only the chunks, profile blocks and pitch blocks the change reaches are analysed
+//! again), as long as the note host, its correction and the tempo map are the same.
 //!
-//! B1-0105 (§015-A): the **gate range** — the shortest ~ longest note length
-//! of the selection ("dense ~ long"), in ticks, exact beats and, at one
-//! constant tempo, time — with short / medium / long counts by PlumSpirit's
-//! note-value classes (`gate_limits`: short < 1/16 note, long ≥ one beat).
-//! A gate is a note's length, not how densely notes are packed.
+//! B1-0105 (§015-A): the **gate range** — the shortest ~ longest note length of the selection ("dense ~ long"), in
+//! ticks, exact beats and, at one constant tempo, time — with short / medium / long counts by PlumSpirit's note-value
+//! classes (`gate_limits`: short < 1/16 note, long ≥ one beat). A gate is a note's length, not how densely notes are
+//! packed.
 
 use super::PlumSpiritApp;
 use super::progressor::{self, Field, ProgressorSettings, Template};
@@ -46,8 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
-/// Selected notes analysed on the UI thread at most (≈ 10 ms in a release
-/// build); more go to a worker.
+/// Selected notes analysed on the UI thread at most (≈ 10 ms in a release build); more go to a worker.
 pub const SYNC_NOTES: usize = 50_000;
 
 /// The analysis inputs, made where the analysis runs (L-S46: marking a clip
@@ -58,8 +48,7 @@ type Prepare = Box<dyn FnOnce() -> Vec<SelectionInput> + Send>;
 pub const GATE_LINE: &str =
     "Gate (length): {gate_range} · {gate_short} short / {gate_medium} medium / {gate_long} long";
 
-/// The readout's default text (the v0.7 readout with the v0.9 peaks line
-/// and the beta1 gate line).
+/// The readout's default text (the v0.7 readout with the v0.9 peaks line and the beta1 gate line).
 pub const DEFAULT_TEMPLATE: &str = "Selection: {selected} notes{not_played_note} · {duration}\n\
 NPS: {nps}   PPS: {pps}   Poly: {poly}\n\
 Peak NPS: {peak_nps}   Peak PPS: {peak_pps}\n\
@@ -68,8 +57,7 @@ Gate (length): {gate_range} · {gate_short} short / {gate_medium} medium / {gate
 Poly Area: {poly_area} note·s ({poly_area_ticks} note·ticks)\n\
 Avg NPS: {avg_nps}   Avg Poly: {avg_poly}";
 
-/// The v0.9 default text: settings that still hold it unchanged get
-/// [`DEFAULT_TEMPLATE`] (B1-0105: the gate line).
+/// The v0.9 default text: settings that still hold it unchanged get [`DEFAULT_TEMPLATE`] (B1-0105: the gate line).
 pub const V09_DEFAULT_TEMPLATE: &str = "Selection: {selected} notes{not_played_note} · {duration}\n\
 NPS: {nps}   PPS: {pps}   Poly: {poly}\n\
 Peak NPS: {peak_nps}   Peak PPS: {peak_pps}\n\
@@ -87,36 +75,20 @@ Avg NPS: {avg_nps}   Avg Poly: {avg_poly}";
 
 /// The standard lines the field checkboxes add / remove.
 pub const FIELDS: [(&str, &str); 11] = [
-    (
-        "Count",
-        "Selection: {selected} notes{not_played_note} · {duration}",
-    ),
+    ("Count", "Selection: {selected} notes{not_played_note} · {duration}"),
     ("NPS / PPS / Poly", "NPS: {nps}   PPS: {pps}   Poly: {poly}"),
-    (
-        "Peak NPS / PPS",
-        "Peak NPS: {peak_nps}   Peak PPS: {peak_pps}",
-    ),
-    (
-        "Peaks",
-        "Peak Poly: {peak_poly}   Unique Pitch Poly: {unique_poly}",
-    ),
-    (
-        "Poly Area",
-        "Poly Area: {poly_area} note·s ({poly_area_ticks} note·ticks)",
-    ),
+    ("Peak NPS / PPS", "Peak NPS: {peak_nps}   Peak PPS: {peak_pps}"),
+    ("Peaks", "Peak Poly: {peak_poly}   Unique Pitch Poly: {unique_poly}"),
+    ("Poly Area", "Poly Area: {poly_area} note·s ({poly_area_ticks} note·ticks)"),
     ("Averages", "Avg NPS: {avg_nps}   Avg Poly: {avg_poly}"),
     ("Gate range", GATE_LINE),
-    (
-        "Gate units",
-        "Gate: {gate_beats} · {gate_time} · average {gate_avg} ticks",
-    ),
+    ("Gate units", "Gate: {gate_beats} · {gate_time} · average {gate_avg} ticks"),
     ("Start / End", "From {start} to {end}"),
     ("Ticks", "Ticks: {start_tick} – {end_tick}"),
     ("Position", "At {time} (tick {tick})"),
 ];
 
-/// A value the Selection Analytics text can show (definitions:
-/// `plumspirit_engine::analysis::canonical`).
+/// A value the Selection Analytics text can show (definitions: `plumspirit_engine::analysis::canonical`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelField {
     Selected,
@@ -264,9 +236,7 @@ impl Field for SelField {
             }
             SelField::GateMin => "shortest gate (note length) in ticks",
             SelField::GateMax => "longest gate (note length) in ticks",
-            SelField::GateBeats => {
-                "shortest ~ longest gate in beats (quarter notes), as exact fractions"
-            }
+            SelField::GateBeats => "shortest ~ longest gate in beats (quarter notes), as exact fractions",
             SelField::GateTime => {
                 "shortest ~ longest gate in time when one tempo covers the selection, else “time varies with tempo”"
             }
@@ -297,15 +267,10 @@ struct Key {
 }
 
 impl Key {
-    /// Same note host, correction inputs and tempo map: the analysis for
-    /// `self` can be updated into one for `other` (only the notes, the
-    /// selection or the window differ).
+    /// Same note host, correction inputs and tempo map: the analysis for `self` can be updated into one for `other`
+    /// (only the notes, the selection or the window differ).
     fn same_source(&self, other: &Key) -> bool {
-        Key {
-            revision: other.revision,
-            window: other.window,
-            ..*self
-        } == *other
+        Key { revision: other.revision, window: other.window, ..*self } == *other
     }
 }
 
@@ -345,8 +310,7 @@ pub struct SelectionStats {
     updates: u64,
     /// The current selection is being analysed (the readout is stale).
     pub pending: bool,
-    /// B1-0105: the document's PPQN (the gate classes and beats; `None`:
-    /// SMPTE timing, which has no beat).
+    /// B1-0105: the document's PPQN (the gate classes and beats; `None`: SMPTE timing, which has no beat).
     ppqn: Option<u64>,
 }
 
@@ -382,11 +346,7 @@ impl SelectionStats {
     /// tick 0 is song tick `shift`; V09-S11). `window_ns`: the Progressor's
     /// NPS / PPS window, which the peaks use.
     pub fn sync(
-        &mut self,
-        doc: &PlumDocument,
-        generation: u64,
-        target: plumspirit_engine::editor::NoteTarget,
-        shift: i128,
+        &mut self, doc: &PlumDocument, generation: u64, target: plumspirit_engine::editor::NoteTarget, shift: i128,
         window_ns: u64,
     ) -> bool {
         let ti = target.host_track();
@@ -419,29 +379,17 @@ impl SelectionStats {
             return self.job.is_some();
         }
         let correction = document_corrections(doc).get(ti).copied().flatten();
-        let inputs = vec![SelectionInput {
-            id: t.id(),
-            notes: v.notes.clone(),
-            correction,
-            shift,
-        }];
+        let inputs = vec![SelectionInput { id: t.id(), notes: v.notes.clone(), correction, shift }];
         let selected = v.notes.selected_count();
         self.request(key, selected, Box::new(move || inputs), timing)
     }
 
-    /// B1-0107: per frame in the Track List — the selected clips' notes as
-    /// they play, at their song positions (the union of the clips: two clips
-    /// over the same ticks count their notes twice, as playback plays them
-    /// twice), limited to the time selection `range` when there is one.
-    /// Muted and empty clips play nothing and are left out. Returns true
-    /// while a build runs.
+    /// B1-0107: per frame in the Track List — the selected clips' notes as they play, at their song positions (the
+    /// union of the clips: two clips over the same ticks count their notes twice, as playback plays them twice),
+    /// limited to the time selection `range` when there is one. Muted and empty clips play nothing and are left out.
+    /// Returns true while a build runs.
     pub fn sync_clips(
-        &mut self,
-        doc: &PlumDocument,
-        generation: u64,
-        clips: &[ClipRect],
-        range: Option<(u64, u64)>,
-        window_ns: u64,
+        &mut self, doc: &PlumDocument, generation: u64, clips: &[ClipRect], range: Option<(u64, u64)>, window_ns: u64,
     ) -> bool {
         self.ppqn = doc.division().musical_ppqn();
         let windows = clip_windows(clips, range);
@@ -454,14 +402,7 @@ impl SelectionStats {
         let (timing, events) = self.timing_for(doc, generation);
         let (mut shape, mut props) = (0xC11F_5E1E_C7ED_0001u64, 0u64);
         for (c, lo, hi) in &windows {
-            for x in [
-                clip_input_id(c.id).0.into(),
-                c.track as u64,
-                *lo,
-                *hi,
-                c.start,
-                c.offset,
-            ] {
+            for x in [clip_input_id(c.id).0.into(), c.track as u64, *lo, *hi, c.start, c.offset] {
                 shape = shape.rotate_left(5) ^ x;
                 shape = shape.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             }
@@ -483,20 +424,15 @@ impl SelectionStats {
             return self.job.is_some();
         }
         let corrections = document_corrections(doc);
-        // L-S46: here only the notes each clip plays are counted (binary
-        // searches per chunk); marking them — one bit per note, 224M notes
-        // held the UI 0.56 s after an Undo on Windows — happens where the
-        // analysis runs (a worker when large).
+        // L-S46: here only the notes each clip plays are counted (binary searches per chunk); marking them — one bit
+        // per note, 224M notes held the UI 0.56 s after an Undo on Windows — happens where the analysis runs (a worker
+        // when large).
         let mut selected = 0usize;
         let pending: Vec<(SelectionInput, u64, u64)> = windows
             .iter()
             .filter_map(|(c, lo, hi)| {
                 let (store, _) = super::track_list::clip_store(doc, c)?;
-                let n = if hi <= lo {
-                    0
-                } else {
-                    store.count_starting_in(*lo, *hi - 1)
-                };
+                let n = if hi <= lo { 0 } else { store.count_starting_in(*lo, *hi - 1) };
                 selected += n;
                 (n > 0).then(|| {
                     (
@@ -531,27 +467,17 @@ impl SelectionStats {
         self.request(key, selected, Box::new(prepare), timing)
     }
 
-    /// The tempo map for `doc` (kept while its inputs are the same) and the
-    /// Format 2 events revision.
+    /// The tempo map for `doc` (kept while its inputs are the same) and the Format 2 events revision.
     fn timing_for(&mut self, doc: &PlumDocument, generation: u64) -> (Arc<Timing>, u64) {
-        let events = doc
-            .tracks()
-            .iter()
-            .fold(0u64, |a, t| a.wrapping_add(t.events_revision()));
-        let tk = (
-            generation,
-            doc.structure_revision(),
-            doc.tempo_revision(),
-            events,
-        );
+        let events = doc.tracks().iter().fold(0u64, |a, t| a.wrapping_add(t.events_revision()));
+        let tk = (generation, doc.structure_revision(), doc.tempo_revision(), events);
         if self.timing.as_ref().is_none_or(|(k, _)| *k != tk) {
             self.timing = Some((tk, Arc::new(Timing::for_document(doc))));
         }
         (Arc::clone(&self.timing.as_ref().expect("set").1), events)
     }
 
-    /// Collects a finished build; false when the result or the running job
-    /// already answers `key`.
+    /// Collects a finished build; false when the result or the running job already answers `key`.
     fn needs_build(&mut self, key: &Key, timing: &Arc<Timing>) -> bool {
         // Collect a finished build.
         if let Some(j) = &self.job {
@@ -577,36 +503,23 @@ impl SelectionStats {
         true
     }
 
-    /// Analyses `inputs` for `key`: an update of the last analysis of the
-    /// same source, else a full build; inline when small, else on a worker
-    /// (a newer request cancels the running one). True while a build runs.
+    /// Analyses `inputs` for `key`: an update of the last analysis of the same source, else a full build; inline when
+    /// small, else on a worker (a newer request cancels the running one). True while a build runs.
     fn request(&mut self, key: Key, selected: usize, inputs: Prepare, timing: Arc<Timing>) -> bool {
         // A newer selection: cancel the running build, start this one.
         self.cancel_job();
         // The last analysis of the same host / correction / tempo map is
         // the base of an update (V09-S19).
-        let base = self
-            .result
-            .as_ref()
-            .filter(|(k, ..)| k.same_source(&key))
-            .map(|(_, a, _)| Arc::clone(a));
+        let base = self.result.as_ref().filter(|(k, ..)| k.same_source(&key)).map(|(_, a, _)| Arc::clone(a));
         self.updates += u64::from(base.is_some());
         let window = key.window;
-        let analyse = move |inputs: &[SelectionInput], tm: &Timing, cancel: Option<&AtomicBool>| {
-            match &base {
-                Some(b) => b.update(inputs, tm, window, cancel),
-                None => SelectionAnalysis::build_for(inputs, tm, window, cancel),
-            }
+        let analyse = move |inputs: &[SelectionInput], tm: &Timing, cancel: Option<&AtomicBool>| match &base {
+            Some(b) => b.update(inputs, tm, window, cancel),
+            None => SelectionAnalysis::build_for(inputs, tm, window, cancel),
         };
         if selected <= SYNC_NOTES {
             let inputs = inputs();
-            debug_assert_eq!(
-                inputs
-                    .iter()
-                    .map(|i| i.notes.selected_count())
-                    .sum::<usize>(),
-                selected
-            );
+            debug_assert_eq!(inputs.iter().map(|i| i.notes.selected_count()).sum::<usize>(), selected);
             if let Some(a) = analyse(&inputs, &timing, None) {
                 self.result = Some((key, Arc::new(a), timing));
             }
@@ -617,12 +530,10 @@ impl SelectionStats {
         let c2 = Arc::clone(&cancel);
         let (tx, rx) = std::sync::mpsc::channel();
         let tm = Arc::clone(&timing);
-        let spawned = std::thread::Builder::new()
-            .name("plumspirit-selection".into())
-            .spawn(move || {
-                let inputs = inputs();
-                let _ = tx.send(analyse(&inputs, &tm, Some(&c2)));
-            });
+        let spawned = std::thread::Builder::new().name("plumspirit-selection".into()).spawn(move || {
+            let inputs = inputs();
+            let _ = tx.send(analyse(&inputs, &tm, Some(&c2)));
+        });
         match spawned {
             Ok(_) => {
                 self.job = Some(Job { key, rx, cancel });
@@ -636,9 +547,8 @@ impl SelectionStats {
         }
     }
 
-    /// The readout text at `tick` (None: nothing selected / analysed yet),
-    /// from `ps.selection_template`. Cached: only a new analysis, position,
-    /// template or number format renders it again.
+    /// The readout text at `tick` (None: nothing selected / analysed yet), from `ps.selection_template`. Cached: only a
+    /// new analysis, position, template or number format renders it again.
     pub fn text(&self, tick: u64, ps: &ProgressorSettings) -> Option<String> {
         let (_, a, timing) = self.result.as_ref()?;
         let key = TextKey {
@@ -656,14 +566,8 @@ impl SelectionStats {
             return Some(t.clone());
         }
         let mut tpl = self.template.borrow_mut();
-        if tpl
-            .as_ref()
-            .is_none_or(|(src, _)| *src != ps.selection_template)
-        {
-            *tpl = Some((
-                ps.selection_template.clone(),
-                Template::parse(&ps.selection_template),
-            ));
+        if tpl.as_ref().is_none_or(|(src, _)| *src != ps.selection_template) {
+            *tpl = Some((ps.selection_template.clone(), Template::parse(&ps.selection_template)));
         }
         let t = &tpl.as_ref().expect("set").1;
         let text = render(t, a, timing, tick, ps, self.ppqn);
@@ -682,8 +586,7 @@ impl SelectionStats {
     }
 }
 
-/// B1-0105: `ticks` in beats as an exact (mixed) fraction: "1/960",
-/// "1 1/2", "4".
+/// B1-0105: `ticks` in beats as an exact (mixed) fraction: "1/960", "1 1/2", "4".
 fn beats(ticks: u64, ppqn: u64) -> String {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
@@ -700,11 +603,7 @@ fn beats(ticks: u64, ppqn: u64) -> String {
 
 /// B1-0105: a gate's time: milliseconds under a second, else seconds.
 fn gate_time(nanos: u64) -> String {
-    if nanos < 1_000_000_000 {
-        format!("{:.2} ms", nanos as f64 / 1e6)
-    } else {
-        format_span(nanos as f64 / 1e9)
-    }
+    if nanos < 1_000_000_000 { format!("{:.2} ms", nanos as f64 / 1e6) } else { format_span(nanos as f64 / 1e9) }
 }
 
 fn format_span(secs: f64) -> String {
@@ -732,9 +631,8 @@ fn clip_windows(clips: &[ClipRect], range: Option<(u64, u64)>) -> Vec<(&ClipRect
         .collect()
 }
 
-/// B1-0107: a distinct analysis id per clip (a track's primary clip keeps
-/// its track id; other placements get ids above every track id), so an
-/// update never reuses one clip's pieces for another.
+/// B1-0107: a distinct analysis id per clip (a track's primary clip keeps its track id; other placements get ids above
+/// every track id), so an update never reuses one clip's pieces for another.
 fn clip_input_id(id: plumspirit_engine::model::ClipId) -> plumspirit_engine::model::TrackId {
     use plumspirit_engine::model::{ClipId, TrackId};
     match id {
@@ -745,23 +643,13 @@ fn clip_input_id(id: plumspirit_engine::model::ClipId) -> plumspirit_engine::mod
 
 /// The text of `t` for analysis `a` at `tick` (bounded like the Progressor's).
 fn render(
-    t: &Template<SelField>,
-    a: &SelectionAnalysis,
-    timing: &Timing,
-    tick: u64,
-    ps: &ProgressorSettings,
+    t: &Template<SelField>, a: &SelectionAnalysis, timing: &Timing, tick: u64, ps: &ProgressorSettings,
     ppqn: Option<u64>,
 ) -> String {
     let f = ps.number_format;
     let gate = a.gate;
-    let counts = if t.uses(|k| {
-        matches!(
-            k,
-            SelField::GateShort | SelField::GateMedium | SelField::GateLong
-        )
-    }) {
-        let (short, long) =
-            plumspirit_engine::analysis::selection::gate_limits(ppqn.unwrap_or(480));
+    let counts = if t.uses(|k| matches!(k, SelField::GateShort | SelField::GateMedium | SelField::GateLong)) {
+        let (short, long) = plumspirit_engine::analysis::selection::gate_limits(ppqn.unwrap_or(480));
         a.gate_counts(short, long)
     } else {
         Default::default()
@@ -836,10 +724,7 @@ fn render(
         SelField::GateMedium => f.count(counts.medium),
         SelField::GateLong => f.count(counts.long),
     });
-    text.lines()
-        .take(progressor::MAX_LINES)
-        .collect::<Vec<_>>()
-        .join("\n")
+    text.lines().take(progressor::MAX_LINES).collect::<Vec<_>>().join("\n")
 }
 
 /// Where the readout goes: the Progressor's side, the other vertical edge.
@@ -860,14 +745,10 @@ fn readout_settings(ps: &ProgressorSettings) -> ProgressorSettings {
     s
 }
 
-/// View → Selection Analytics Settings…: the readout's text on the shared
-/// template editor (live in the piano roll; OK keeps, Cancel restores). The
-/// style follows the Progressor's settings.
+/// View → Selection Analytics Settings…: the readout's text on the shared template editor (live in the piano roll; OK
+/// keeps, Cancel restores). The style follows the Progressor's settings.
 pub fn settings_window(
-    ctx: &egui::Context,
-    template: &mut String,
-    enabled: &mut bool,
-    compact: &mut bool,
+    ctx: &egui::Context, template: &mut String, enabled: &mut bool, compact: &mut bool,
 ) -> progressor::WindowOutcome {
     use crate::ui::theme::{self, space};
     use egui::RichText;
@@ -876,11 +757,12 @@ pub fn settings_window(
     egui::Window::new("Selection Analytics Settings")
         .id(egui::Id::new("selection-analytics-settings"))
         .collapsible(false)
-        .resizable(false)
+        .resizable(true)
         .open(&mut open)
         .default_pos(ctx.content_rect().left_top() + egui::Vec2::new(236.0, 96.0))
         .show(ctx, |ui| {
-            ui.set_width(380.0);
+            // V11-UI-06: resizable, never narrower than its fields.
+            ui.set_min_width(380.0);
             ui.checkbox(
                 enabled,
                 format!(
@@ -940,12 +822,10 @@ impl PlumSpiritApp {
         let doc = o.doc.clone();
         let generation = o.generation;
         let window = self.settings.progressor.window_ns();
-        // B1-0107: in the Track List, the selected clips (and the time
-        // selection, when there is one).
+        // B1-0107: in the Track List, the selected clips (and the time selection, when there is one).
         let running = if self.main_view == super::track_list::MainView::TrackList {
             let clips = self.track_list.selection();
-            self.sel_stats
-                .sync_clips(&doc, generation, &clips, self.time_selection, window)
+            self.sel_stats.sync_clips(&doc, generation, &clips, self.time_selection, window)
         } else {
             let (target, shift) = (self.edit_target(), self.edit_shift());
             self.sel_stats.sync(&doc, generation, target, shift, window)
@@ -958,20 +838,15 @@ impl PlumSpiritApp {
     /// Paints the readout over the note area (B1-0065: fading under the
     /// pointer, with its collapse / move chip); returns where it is.
     pub(super) fn paint_selection_stats(
-        &self,
-        painter: &egui::Painter,
-        area: egui::Rect,
-        pal: &Palette,
-        pointer: Option<egui::Pos2>,
+        &self, painter: &egui::Painter, area: egui::Rect, pal: &Palette, pointer: Option<egui::Pos2>,
     ) -> Option<progressor::OverlayView> {
         if !self.settings.selection_analytics {
             return None;
         }
         let ps = &self.settings.progressor;
         let text = self.sel_stats.text(self.transport.position(), ps)?;
-        // L-F01 Detailed Hover: Alt held over the (compact) readout shows
-        // every line, unfaded, while held — the text of the analysis already
-        // made (hovering never analyzes).
+        // L-F01 Detailed Hover: Alt held over the (compact) readout shows every line, unfaded, while held — the text of
+        // the analysis already made (hovering never analyzes).
         let detail = self.detailed_hover(painter.ctx(), pointer);
         progressor::paint_overlay(
             painter,
@@ -989,15 +864,12 @@ impl PlumSpiritApp {
         )
     }
 
-    /// L-F01: Alt is held while the pointer is over the readout (where it
-    /// was last drawn).
+    /// L-F01: Alt is held while the pointer is over the readout (where it was last drawn).
     pub(super) fn detailed_hover(&self, ctx: &egui::Context, pointer: Option<egui::Pos2>) -> bool {
-        ctx.input(|i| i.modifiers.alt)
-            && pointer.is_some_and(|p| self.sel_readout_last.is_some_and(|r| r.contains(p)))
+        ctx.input(|i| i.modifiers.alt) && pointer.is_some_and(|p| self.sel_readout_last.is_some_and(|r| r.contains(p)))
     }
 
-    /// B1-0065: the Selection Analytics readout's corner (the Progressor's
-    /// opposite one), for dragging its chip.
+    /// B1-0065: the Selection Analytics readout's corner (the Progressor's opposite one), for dragging its chip.
     pub(super) fn selection_corner(&self) -> progressor::Corner {
         readout_settings(&self.settings.progressor).corner
     }
@@ -1022,18 +894,13 @@ mod tests {
                 group: 0,
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         d
     }
 
-    /// B1-0107: the Track List's selected clips — the union of the notes
-    /// they play at their song positions (two clips over the same ticks
-    /// count twice), muted clips left out, a time selection limiting them —
-    /// against a brute force over the clips' windows.
+    /// B1-0107: the Track List's selected clips — the union of the notes they play at their song positions (two clips
+    /// over the same ticks count twice), muted clips left out, a time selection limiting them — against a brute force
+    /// over the clips' windows.
     #[test]
     fn selected_clips_count_the_union_of_their_notes_at_song_positions() {
         use plumspirit_engine::editor::clips::{duplicate_clips, set_muted};
@@ -1045,21 +912,16 @@ mod tests {
         d.add_track().unwrap();
         let mut h = History::new(HistoryLimits::default());
         let t0 = ClipId::Primary(d.track(0).unwrap().id());
-        // A linked instance of track 0 on track 1 at the same ticks, one on
-        // track 2 later, both of the full window.
+        // A linked instance of track 0 on track 1 at the same ticks, one on track 2 later, both of the full window.
         let op = duplicate_clips(&d, &[(t0, 1, 0), (t0, 2, 5_000)], true).unwrap();
         h.apply(&mut d, op).unwrap();
         let all = |d: &PlumDocument| -> Vec<ClipRect> {
             let m = TrackListModel::build(d);
-            (0..d.track_count())
-                .flat_map(|i| m.row(i).to_vec())
-                .filter(|c| !c.empty)
-                .collect()
+            (0..d.track_count()).flat_map(|i| m.row(i).to_vec()).filter(|c| !c.empty).collect()
         };
         let clips = all(&d);
         assert_eq!(clips.len(), 3, "{clips:?}");
-        // Brute force: (start, end) of every note each unmuted clip plays,
-        // limited to song ticks [a, b).
+        // Brute force: (start, end) of every note each unmuted clip plays, limited to song ticks [a, b).
         let brute = |d: &PlumDocument, clips: &[ClipRect], a: u64, b: u64| -> Vec<(u64, u64)> {
             let mut v = Vec::new();
             for c in clips.iter().filter(|c| !c.muted) {
@@ -1089,26 +951,17 @@ mod tests {
             }
             assert_eq!(a.peak_poly, poly, "{what}: Peak Poly");
             let g = a.gate.expect("gates");
-            assert_eq!(
-                (g.min, g.max, g.count),
-                (30, 30, want.len() as u64),
-                "{what}"
-            );
+            assert_eq!((g.min, g.max, g.count), (30, 30, want.len() as u64), "{what}");
         };
         let mut s = SelectionStats::default();
         assert!(!s.sync_clips(&d, 1, &clips, None, W));
         check("three clips", &s, &brute(&d, &clips, 0, u64::MAX));
         assert_eq!(s.result.as_ref().unwrap().1.counted, 300);
-        // Two clips over the same ticks: their notes count twice, and the
-        // poly doubles.
+        // Two clips over the same ticks: their notes count twice, and the poly doubles.
         let same: Vec<ClipRect> = clips.iter().filter(|c| c.start == 0).cloned().collect();
         assert_eq!(same.len(), 2);
         s.sync_clips(&d, 1, &same, None, W);
-        check(
-            "two clips at the same ticks",
-            &s,
-            &brute(&d, &same, 0, u64::MAX),
-        );
+        check("two clips at the same ticks", &s, &brute(&d, &same, 0, u64::MAX));
         assert_eq!(s.result.as_ref().unwrap().1.peak_poly, 6);
         // A time selection limits them (by note start, song ticks).
         s.sync_clips(&d, 1, &clips, Some((500, 5_200)), W);
@@ -1133,10 +986,7 @@ mod tests {
         let mut d = doc(1000);
         let mut s = SelectionStats::default();
         assert!(!s.sync(&d, 1, 0.into(), 0, W));
-        assert!(
-            s.text(0, &ProgressorSettings::default()).is_none(),
-            "nothing selected"
-        );
+        assert!(s.text(0, &ProgressorSettings::default()).is_none(), "nothing selected");
         d.track_mut(0).unwrap().notes.select_range(0, 2000, false);
         assert!(!s.sync(&d, 1, 0.into(), 0, W));
         let t = s.text(1000, &ProgressorSettings::default()).unwrap();
@@ -1166,10 +1016,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let t = s.text(0, &ProgressorSettings::default()).unwrap();
-        let want = format!(
-            "Selection: {} notes",
-            plumspirit_engine::midi::group_digits(SYNC_NOTES as u64 + 5_000)
-        );
+        let want = format!("Selection: {} notes", plumspirit_engine::midi::group_digits(SYNC_NOTES as u64 + 5_000));
         assert!(t.starts_with(&want), "{t}");
     }
 
@@ -1183,44 +1030,27 @@ mod tests {
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(lines.len(), 7, "{t}");
         assert!(lines[0].starts_with("Selection: 200 notes · "), "{t}");
-        assert!(
-            lines[1].starts_with("NPS: ") && lines[1].contains("   PPS: "),
-            "{t}"
-        );
+        assert!(lines[1].starts_with("NPS: ") && lines[1].contains("   PPS: "), "{t}");
         // 200 notes of 30 ticks every 10 ticks; one second at 120 BPM and
         // 960 PPQN is 1,920 ticks: at most 192 starts in one window.
         assert!(lines[2].starts_with("Peak NPS: 192   Peak PPS: "), "{t}");
         assert_eq!(lines[3], "Peak Poly: 3   Unique Pitch Poly: 3");
         // 30-tick notes at 960 PPQN: all shorter than a 1/16 note (240).
-        assert_eq!(
-            lines[4],
-            "Gate (length): 30 ticks (all the same) · 200 short / 0 medium / 0 long"
-        );
+        assert_eq!(lines[4], "Gate (length): 30 ticks (all the same) · 200 short / 0 medium / 0 long");
         assert!(lines[5].ends_with("note·s (6,000 note·ticks)"), "{t}");
         assert!(lines[6].starts_with("Avg NPS: "), "{t}");
     }
 
-    /// B1-0105: the gate fields — "dense ~ long" range, exact beats, time at
-    /// one tempo (else said to vary), average and the note-value classes;
-    /// an untouched v0.9 default template gains the gate line.
+    /// B1-0105: the gate fields — "dense ~ long" range, exact beats, time at one tempo (else said to vary), average and
+    /// the note-value classes; an untouched v0.9 default template gains the gate line.
     #[test]
     fn gate_fields_show_the_range_beats_time_and_classes() {
         let mut d = PlumDocument::new_project("g".into(), Bpm::DEFAULT, 960);
         let recs: Vec<NoteRecord> = [(0u64, 1u64), (10, 7), (20, 240), (40, 960), (100, 1_440)]
             .iter()
-            .map(|&(s, len)| {
-                NoteRecord::new(
-                    s,
-                    len,
-                    NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                )
-            })
+            .map(|&(s, len)| NoteRecord::new(s, len, NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap()))
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         d.track_mut(0).unwrap().notes.select_all();
         let mut s = SelectionStats::default();
         s.sync(&d, 1, 0.into(), 0, W);
@@ -1230,10 +1060,7 @@ mod tests {
         };
         let t = s.text(0, &ps).unwrap();
         // 120 BPM at 960 PPQN: 1 tick = 0.52 ms, 1,440 ticks = 0.75 s.
-        assert_eq!(
-            t,
-            "1 ~ 1,440 ticks|1|1,440|1/960 ~ 1 1/2 beats|0.52 ms ~ 750.00 ms|529.6|2/1/2"
-        );
+        assert_eq!(t, "1 ~ 1,440 ticks|1|1,440|1/960 ~ 1 1/2 beats|0.52 ms ~ 750.00 ms|529.6|2/1/2");
         assert_eq!(beats(3_840, 960), "4");
         assert_eq!(beats(480, 960), "1/2");
         assert_eq!(beats(0, 960), "0");
@@ -1262,8 +1089,7 @@ mod tests {
             correction: document_corrections(d)[0],
             shift: 0,
         }];
-        let a =
-            SelectionAnalysis::build_for(&inputs, &Timing::for_document(d), window, None).unwrap();
+        let a = SelectionAnalysis::build_for(&inputs, &Timing::for_document(d), window, None).unwrap();
         values(&a)
     }
 
@@ -1294,10 +1120,7 @@ mod tests {
     fn peaks_are_shown_without_playback_and_follow_edits_undo_and_redo() {
         use plumspirit_engine::history::{History, Operation};
         let mut d = doc(3000);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .select_range(5_000, 15_000, false);
+        d.track_mut(0).unwrap().notes.select_range(5_000, 15_000, false);
         let mut h = History::default();
         let mut s = SelectionStats::default();
         // No transport anywhere: the peaks come with the analysis.
@@ -1314,14 +1137,7 @@ mod tests {
         assert_eq!(first, fresh(&d, W));
         assert!(s.update_stats().unwrap().full);
         // Resize the selected notes: an update of the last analysis.
-        h.apply(
-            &mut d,
-            Operation::Resize {
-                track: 0.into(),
-                delta: 45,
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::Resize { track: 0.into(), delta: 45 }).unwrap();
         s.sync(&d, 1, 0.into(), 0, W);
         let resized = shown(&s);
         assert_ne!(resized, first);
@@ -1336,19 +1152,8 @@ mod tests {
         s.sync(&d, 1, 0.into(), 0, W);
         assert_eq!(shown(&s), resized);
         // Drawing a note selects it alone.
-        let rec = NoteRecord::new(
-            50_000,
-            100,
-            NoteAttrs::new(70, 90, 0, 64, NoteOffKind::NoteOff).unwrap(),
-        );
-        h.apply(
-            &mut d,
-            Operation::InsertNote {
-                track: 0.into(),
-                record: rec,
-            },
-        )
-        .unwrap();
+        let rec = NoteRecord::new(50_000, 100, NoteAttrs::new(70, 90, 0, 64, NoteOffKind::NoteOff).unwrap());
+        h.apply(&mut d, Operation::InsertNote { track: 0.into(), record: rec }).unwrap();
         s.sync(&d, 1, 0.into(), 0, W);
         let one = &s.result.as_ref().unwrap().1;
         assert_eq!((one.counted, one.peak_nps, one.peak_poly), (1, 1, 1));
@@ -1391,20 +1196,15 @@ mod tests {
         s.sync(&d, 1, 0.into(), 0, W);
         s.sync(&d, 1, 0.into(), 0, 250_000_000);
         let st = s.update_stats().unwrap();
-        assert!(
-            !st.full && st.pieces_built == 0 && st.profile_blocks.is_none(),
-            "{st:?}"
-        );
+        assert!(!st.full && st.pieces_built == 0 && st.profile_blocks.is_none(), "{st:?}");
         assert_eq!(shown(&s), fresh(&d, 250_000_000));
         assert_ne!(shown(&s), fresh(&d, W));
     }
 
-    /// Measurement (release): `cargo test --release -p plumspirit --bin
-    /// PlumSpirit selection_frame_cost -- --ignored --nocapture`. The app path
-    /// (sync per frame, worker, channel) at 1 M / 10 M selected notes:
-    /// full analysis, a Ctrl+click, an unselected note drawn, a selected note
-    /// pasted, a new window — each until the readout is current — the
-    /// per-frame cost when nothing changed, and the readout's text.
+    /// Measurement (release): `cargo test --release -p plumspirit --bin PlumSpirit selection_frame_cost -- --ignored
+    /// --nocapture`. The app path (sync per frame, worker, channel) at 1 M / 10 M selected notes: full analysis, a
+    /// Ctrl+click, an unselected note drawn, a selected note pasted, a new window — each until the readout is current —
+    /// the per-frame cost when nothing changed, and the readout's text.
     #[test]
     #[ignore]
     fn selection_frame_cost() {
@@ -1415,14 +1215,7 @@ mod tests {
             let mut d = generate(FixtureShape::Dense, n, 960, 42);
             set_dense_tempo(&mut d, 2_000, 960, 7);
             d.track_mut(1).unwrap().notes.select_all();
-            let end = d
-                .track(1)
-                .unwrap()
-                .notes
-                .iter()
-                .map(|v| v.start_tick)
-                .max()
-                .unwrap();
+            let end = d.track(1).unwrap().notes.iter().map(|v| v.start_tick).max().unwrap();
             let mut s = SelectionStats::default();
             let until_current = |s: &mut SelectionStats, d: &PlumDocument, w: u64| -> Duration {
                 let t = Instant::now();
@@ -1433,82 +1226,43 @@ mod tests {
             };
             println!("## {n} selected notes (Dense fixture, dense tempo map)");
             let t = until_current(&mut s, &d, W);
-            println!(
-                "selection readout current after selecting all: {:.2} ms",
-                ms(t)
-            );
-            println!(
-                "selection analysis heap: {:.2} MB",
-                s.heap_bytes() as f64 / 1_048_576.0
-            );
+            println!("selection readout current after selecting all: {:.2} ms", ms(t));
+            println!("selection analysis heap: {:.2} MB", s.heap_bytes() as f64 / 1_048_576.0);
             // Per frame with nothing changed: the key check only.
             let t = Instant::now();
             for _ in 0..1000 {
                 s.sync(&d, 1, 1.into(), 0, W);
             }
-            println!(
-                "selection sync per frame, unchanged: {:.4} ms",
-                ms(t.elapsed()) / 1000.0
-            );
+            println!("selection sync per frame, unchanged: {:.4} ms", ms(t.elapsed()) / 1000.0);
             let ps = ProgressorSettings::default();
             let t = Instant::now();
             for k in 0..200u64 {
                 std::hint::black_box(s.text(k * 997, &ps));
             }
-            println!(
-                "selection readout text, new position each frame: {:.4} ms",
-                ms(t.elapsed()) / 200.0
-            );
+            println!("selection readout text, new position each frame: {:.4} ms", ms(t.elapsed()) / 200.0);
             let t = Instant::now();
             for _ in 0..1000 {
                 std::hint::black_box(s.text(5, &ps));
             }
-            println!(
-                "selection readout text, cached: {:.4} ms",
-                ms(t.elapsed()) / 1000.0
-            );
+            println!("selection readout text, cached: {:.4} ms", ms(t.elapsed()) / 1000.0);
             let loc = plumspirit_engine::model::note_store::NoteLoc {
                 chunk: (d.track(1).unwrap().notes.chunk_count() / 2) as u32,
                 index: 5,
             };
             d.track_mut(1).unwrap().notes.set_selected(loc, false);
             let t = until_current(&mut s, &d, W);
-            println!(
-                "selection readout current after a Ctrl+click: {:.2} ms",
-                ms(t)
-            );
+            println!("selection readout current after a Ctrl+click: {:.2} ms", ms(t));
             let rec = |start: u64, pitch: u8| {
-                NoteRecord::new(
-                    start,
-                    240,
-                    NoteAttrs::new(pitch, 90, 0, 64, NoteOffKind::NoteOff).unwrap(),
-                )
+                NoteRecord::new(start, 240, NoteAttrs::new(pitch, 90, 0, 64, NoteOffKind::NoteOff).unwrap())
             };
-            d.track_mut(1)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&[rec(end / 2, 61)], false)
-                .unwrap();
+            d.track_mut(1).unwrap().notes.insert_sorted_batch(&[rec(end / 2, 61)], false).unwrap();
             let t = until_current(&mut s, &d, W);
-            println!(
-                "selection readout current after an unselected note drawn: {:.2} ms",
-                ms(t)
-            );
-            d.track_mut(1)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&[rec(end / 3, 72)], true)
-                .unwrap();
+            println!("selection readout current after an unselected note drawn: {:.2} ms", ms(t));
+            d.track_mut(1).unwrap().notes.insert_sorted_batch(&[rec(end / 3, 72)], true).unwrap();
             let t = until_current(&mut s, &d, W);
-            println!(
-                "selection readout current after a selected note pasted: {:.2} ms",
-                ms(t)
-            );
+            println!("selection readout current after a selected note pasted: {:.2} ms", ms(t));
             let t = until_current(&mut s, &d, 500_000_000);
-            println!(
-                "selection readout current after a new window: {:.2} ms",
-                ms(t)
-            );
+            println!("selection readout current after a new window: {:.2} ms", ms(t));
             let st = s.update_stats().unwrap();
             assert!(!st.full && st.pieces_built == 0, "{st:?}");
         }
@@ -1549,11 +1303,7 @@ mod tests {
         assert_eq!(s.text(500, &ps).unwrap(), "1000 | 3 | 3 | 30000");
         assert_eq!(s.renders.get(), renders + 2);
         s.sync(&d, 1, 0.into(), 0, W);
-        assert_eq!(
-            Arc::as_ptr(&s.result.as_ref().unwrap().1),
-            analysis,
-            "formatting never re-analyzes (§202)"
-        );
+        assert_eq!(Arc::as_ptr(&s.result.as_ref().unwrap().1), analysis, "formatting never re-analyzes (§202)");
         assert!(!s.pending);
     }
 
@@ -1570,46 +1320,29 @@ mod tests {
         assert_eq!(s.text(0, &ps).unwrap(), "{nope} {x} 100 {start_tick");
         let t = Template::<SelField>::parse(&ps.selection_template);
         assert_eq!(t.errors.len(), 2, "{:?}", t.errors);
-        let ps = ProgressorSettings {
-            selection_template: String::new(),
-            ..ProgressorSettings::default()
-        };
+        let ps = ProgressorSettings { selection_template: String::new(), ..ProgressorSettings::default() };
         assert_eq!(s.text(0, &ps).unwrap(), "");
-        let many = ProgressorSettings {
-            selection_template: "{notes}\n".repeat(100),
-            ..ProgressorSettings::default()
-        };
-        assert_eq!(
-            s.text(0, &many).unwrap().lines().count(),
-            progressor::MAX_LINES
-        );
+        let many = ProgressorSettings { selection_template: "{notes}\n".repeat(100), ..ProgressorSettings::default() };
+        assert_eq!(s.text(0, &many).unwrap().lines().count(), progressor::MAX_LINES);
     }
 
     #[test]
     fn notes_that_do_not_play_are_reported() {
-        let mut d =
-            PlumDocument::new_project("t".into(), plumspirit_engine::model::Bpm::DEFAULT, 960);
+        let mut d = PlumDocument::new_project("t".into(), plumspirit_engine::model::Bpm::DEFAULT, 960);
         let v: Vec<NoteRecord> = (0..10u64)
             .map(|i| NoteRecord {
                 start_tick: i * 100,
                 duration_ticks: 50,
-                attrs: NoteAttrs::new(60, 90, 0, 64, NoteOffKind::NoteOff)
-                    .unwrap()
-                    .with_muted(i < 3),
+                attrs: NoteAttrs::new(60, 90, 0, 64, NoteOffKind::NoteOff).unwrap().with_muted(i < 3),
                 sub: SubchannelId(0),
                 group: 0,
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, true)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
         let mut s = SelectionStats::default();
         s.sync(&d, 1, 0.into(), 0, W);
         let ps = ProgressorSettings {
-            selection_template: "{selected}{not_played_note}; {notes} play, {not_played} not"
-                .into(),
+            selection_template: "{selected}{not_played_note}; {notes} play, {not_played} not".into(),
             ..ProgressorSettings::default()
         };
         assert_eq!(s.text(0, &ps).unwrap(), "10 (3 not played); 7 play, 3 not");
@@ -1624,30 +1357,14 @@ mod tests {
         p.key_correction = 100; // from bar 2 on, pitches ≥ 28 overflow (not played)
         p.correction_from_measure = 2;
         let id = d.track(0).unwrap().id();
-        h.apply(
-            &mut d,
-            Operation::TrackProps {
-                track: id,
-                props: p,
-                end: None,
-                label: "Props",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::TrackProps { track: id, props: p, end: None, label: "Props" }).unwrap();
         d.track_mut(0).unwrap().notes.select_all();
         let mut s = SelectionStats::default();
         s.sync(&d, 1, 0.into(), 0, W);
         let before = s.result.as_ref().unwrap().1.counted;
         // 7/4 instead of 4/4: bar 2 starts later, more notes play unfiltered.
         let edit = d.conductor().prepare_set_signature(None, 0, 7, 2).unwrap();
-        h.apply(
-            &mut d,
-            Operation::Conductor {
-                edit,
-                label: "Meter",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::Conductor { edit, label: "Meter" }).unwrap();
         s.sync(&d, 1, 0.into(), 0, W);
         let after = s.result.as_ref().unwrap().1.counted;
         assert!(after > before, "{before} → {after}");
@@ -1659,10 +1376,7 @@ mod tests {
             .iter()
             .filter(|v| {
                 corr.is_none_or(|c| {
-                    matches!(
-                        c.note(v.record()),
-                        plumspirit_engine::model::correction::Corrected::Note { .. }
-                    )
+                    matches!(c.note(v.record()), plumspirit_engine::model::correction::Corrected::Note { .. })
                 })
             })
             .count() as u64;

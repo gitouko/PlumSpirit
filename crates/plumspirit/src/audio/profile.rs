@@ -1,15 +1,11 @@
-//! v0.8 Wave M audio profiling harness (contract §130, §229, §230): renders
-//! dense material through the real worker path (Scheduler + synthesizer, the
-//! same block size and master level as the worker) without a device and
-//! reports event loss and signal level separately.
+//! v0.8 Wave M audio profiling harness (contract §130, §229, §230): renders dense material through the real worker path
+//! (Scheduler + synthesizer, the same block size and master level as the worker) without a device and reports event
+//! loss and signal level separately.
 //!
-//! `cargo test --release -p plumspirit audio_profile -- --ignored --nocapture`
-//! (SoundFont: `PLUMSPIRIT_TEST_SF2`, else GeneralUser GS in
-//! `target/debug/SoundFonts`, else `/usr/share/sounds/sf2/TimGM6mb.sf2`).
+//! `cargo test --release -p plumspirit audio_profile -- --ignored --nocapture` (SoundFont: `PLUMSPIRIT_TEST_SF2`, else
+//! GeneralUser GS in `target/debug/SoundFonts`, else `/usr/share/sounds/sf2/TimGM6mb.sf2`).
 
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId};
 use std::path::PathBuf;
 
 /// The test SoundFont, if one is available.
@@ -21,16 +17,10 @@ pub fn test_soundfont() -> Option<std::sync::Arc<rustysynth::SoundFont>> {
 pub fn test_soundfont_with_path() -> Option<(PathBuf, std::sync::Arc<rustysynth::SoundFont>)> {
     let candidates = [
         std::env::var_os("PLUMSPIRIT_TEST_SF2").map(PathBuf::from),
-        Some(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/debug/SoundFonts/GeneralUser-GS.sf2"),
-        ),
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/SoundFonts/GeneralUser-GS.sf2")),
         Some(PathBuf::from("/usr/share/sounds/sf2/TimGM6mb.sf2")),
     ];
-    candidates
-        .into_iter()
-        .flatten()
-        .find_map(|p| super::soundfont::load(&p).ok().map(|l| (p, l.font)))
+    candidates.into_iter().flatten().find_map(|p| super::soundfont::load(&p).ok().map(|l| (p, l.font)))
 }
 
 /// `count` notes starting together every quarter note for `beats` beats,
@@ -43,25 +33,14 @@ pub fn bursts(count: usize, beats: u64, len_ticks: u64) -> PlumDocument {
             recs.push(NoteRecord {
                 start_tick: b * 480,
                 duration_ticks: len_ticks,
-                attrs: NoteAttrs::new(
-                    (i % 128) as u8,
-                    100,
-                    ((i / 128) % 16) as u8,
-                    0,
-                    NoteOffKind::NoteOff,
-                )
-                .unwrap(),
+                attrs: NoteAttrs::new((i % 128) as u8, 100, ((i / 128) % 16) as u8, 0, NoteOffKind::NoteOff).unwrap(),
                 sub: SubchannelId::MAIN,
                 group: 0,
             });
         }
     }
     recs.sort_by_key(|r| r.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
@@ -74,18 +53,13 @@ pub fn wall(steps: u64) -> PlumDocument {
             recs.push(NoteRecord {
                 start_tick: step * 60,
                 duration_ticks: 240,
-                attrs: NoteAttrs::new(k as u8, 100, (k % 16) as u8, 0, NoteOffKind::NoteOff)
-                    .unwrap(),
+                attrs: NoteAttrs::new(k as u8, 100, (k % 16) as u8, 0, NoteOffKind::NoteOff).unwrap(),
                 sub: SubchannelId::MAIN,
                 group: 0,
             });
         }
     }
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
@@ -106,8 +80,7 @@ mod tests {
             self.0.note_off(c.into(), k.into());
         }
         fn channel_message(&mut self, st: u8, a: u8, b: u8) {
-            self.0
-                .process_midi_message((st & 15).into(), (st & 0xF0).into(), a.into(), b.into());
+            self.0.process_midi_message((st & 15).into(), (st & 0xF0).into(), a.into(), b.into());
         }
         fn silence(&mut self) {
             self.0.note_off_all(true);
@@ -139,21 +112,9 @@ mod tests {
             ),
             ("Wall 128-note chords / 1/32".into(), wall(2_000), 10.0),
             ("Burst 256 every beat".into(), bursts(256, 20, 240), 10.0),
-            (
-                "Burst 1,024 every beat".into(),
-                bursts(1_024, 20, 240),
-                10.0,
-            ),
-            (
-                "Burst 4,096 every beat".into(),
-                bursts(4_096, 20, 240),
-                10.0,
-            ),
-            (
-                "Burst 16,384 every beat".into(),
-                bursts(16_384, 20, 240),
-                10.0,
-            ),
+            ("Burst 1,024 every beat".into(), bursts(1_024, 20, 240), 10.0),
+            ("Burst 4,096 every beat".into(), bursts(4_096, 20, 240), 10.0),
+            ("Burst 16,384 every beat".into(), bursts(16_384, 20, 240), 10.0),
         ];
         println!("SoundFont: {} presets", font.get_presets().len());
         for limits in [SchedulerLimits::V07, SchedulerLimits::default()] {
@@ -231,11 +192,7 @@ mod tests {
         ];
         for voices in [512usize, 1_024, 2_048] {
             for effects in [true, false] {
-                let cfg = SynthConfig {
-                    max_voices: voices,
-                    effects,
-                    ..SynthConfig::default()
-                };
+                let cfg = SynthConfig { max_voices: voices, effects, ..SynthConfig::default() };
                 println!(
                     "\n== v0.8: {voices} voices ({} shards), effects {effects}, gain {} dB, limiter {}",
                     cfg.shards().0,
@@ -270,10 +227,9 @@ mod tests {
         Arc::new(rustysynth::SoundFont::new(&mut &bytes[..]).unwrap())
     }
 
-    /// §229: bursts of 256 / 1,024 / 4,096 / 16,384 simultaneous starts with
-    /// the default settings: every note is scheduled (bursts beyond the
-    /// per-block budget are spread, not dropped), voice demand beyond the
-    /// voices is reported, nothing is silently lost.
+    /// §229: bursts of 256 / 1,024 / 4,096 / 16,384 simultaneous starts with the default settings: every note is
+    /// scheduled (bursts beyond the per-block budget are spread, not dropped), voice demand beyond the voices is
+    /// reported, nothing is silently lost.
     #[test]
     fn audio_event_density_bursts_lose_nothing_silently() {
         use crate::audio::engine::render_offline_bank;
@@ -289,18 +245,11 @@ mod tests {
             assert_eq!(st.note_ons as usize, count * 2, "{count}: all scheduled");
             assert_eq!(st.note_ons_skipped, 0, "{count}");
             if count > cfg.note_ons_per_block {
-                assert!(
-                    st.note_ons_deferred > 0,
-                    "{count}: spread over blocks (reported)"
-                );
+                assert!(st.note_ons_deferred > 0, "{count}: spread over blocks (reported)");
                 assert!(st.max_lateness <= 2_400);
             }
             if count > r.capacity {
-                assert!(
-                    r.overflow_blocks > 0,
-                    "{count}: voice demand above {} reported",
-                    r.capacity
-                );
+                assert!(r.overflow_blocks > 0, "{count}: voice demand above {} reported", r.capacity);
             }
             println!(
                 "burst {count}: {} scheduled, {} deferred (max {} frames late), {} skipped, voice-limited blocks {}, {:?}",
@@ -314,9 +263,8 @@ mod tests {
         }
     }
 
-    /// v1.0-beta2 (B2-S33, contract §012): Pre-Render is event-preserving —
-    /// a 4,096-note burst starts in its own block, nothing deferred or skipped;
-    /// real time spreads it over blocks of at most the budget (counted).
+    /// v1.0-beta2 (B2-S33, contract §012): Pre-Render is event-preserving — a 4,096-note burst starts in its own block,
+    /// nothing deferred or skipped; real time spreads it over blocks of at most the budget (counted).
     #[test]
     fn pre_render_starts_every_note_in_its_own_block() {
         use crate::audio::engine::limits_for;
@@ -354,18 +302,13 @@ mod tests {
                 assert_eq!(per_block[0], 4_096, "the whole burst in its own block");
             } else {
                 assert!(st.note_ons_deferred > 0);
-                assert!(
-                    per_block
-                        .iter()
-                        .all(|&n| n <= cfg.note_ons_per_block as u64)
-                );
+                assert!(per_block.iter().all(|&n| n <= cfg.note_ons_per_block as u64));
             }
         }
     }
 
-    /// §230: dense chords — the peak before output conversion, headroom and
-    /// limiter: no hard clipping at the defaults, and with the limiter off
-    /// overload is counted, never hidden.
+    /// §230: dense chords — the peak before output conversion, headroom and limiter: no hard clipping at the defaults,
+    /// and with the limiter off overload is counted, never hidden.
     #[test]
     fn audio_signal_dense_chords_never_hard_clip_at_defaults() {
         use crate::audio::engine::render_offline_bank;
@@ -373,43 +316,17 @@ mod tests {
         let font = tiny();
         let doc = wall(200);
         let idx = Arc::new(PlaybackIndex::build(&doc, 48_000));
-        let def = render_offline_bank(
-            &font,
-            Arc::clone(&idx),
-            0,
-            48_000,
-            96_000,
-            &SynthConfig::default(),
-            None,
-        );
+        let def = render_offline_bank(&font, Arc::clone(&idx), 0, 48_000, 96_000, &SynthConfig::default(), None);
         assert_eq!(def.clipped, 0);
         assert!(def.peak_post <= LIMITER_THRESHOLD + 1e-6);
         assert!(def.samples.iter().all(|s| s.abs() <= 1.0));
         // +12 dB drives it hard: the limiter holds; the pre meter shows it.
-        let hot = SynthConfig {
-            gain_db: 12.0,
-            ..SynthConfig::default()
-        };
+        let hot = SynthConfig { gain_db: 12.0, ..SynthConfig::default() };
         let lim = render_offline_bank(&font, Arc::clone(&idx), 0, 48_000, 96_000, &hot, None);
-        assert!(
-            lim.peak_pre > 1.0,
-            "pre-limiter overload visible: {}",
-            lim.peak_pre
-        );
+        assert!(lim.peak_pre > 1.0, "pre-limiter overload visible: {}", lim.peak_pre);
         assert!(lim.limited > 0);
         assert_eq!(lim.clipped, 0);
-        let raw = render_offline_bank(
-            &font,
-            idx,
-            0,
-            48_000,
-            96_000,
-            &SynthConfig {
-                limiter: false,
-                ..hot
-            },
-            None,
-        );
+        let raw = render_offline_bank(&font, idx, 0, 48_000, 96_000, &SynthConfig { limiter: false, ..hot }, None);
         assert!(raw.clipped > 0, "without the limiter, clipping is counted");
         println!(
             "dense chords: defaults peak {:.2} → {:.2}; +12 dB peak {:.2} → {:.2} (limited {} frames); no limiter clipped {} samples",
@@ -417,9 +334,8 @@ mod tests {
         );
     }
 
-    /// Shards: 1,024 voices sound more notes than 256 do — same events, the
-    /// notes are spread over four synthesizers — and renders are
-    /// deterministic (same input → same samples).
+    /// Shards: 1,024 voices sound more notes than 256 do — same events, the notes are spread over four synthesizers —
+    /// and renders are deterministic (same input → same samples).
     #[test]
     fn shards_add_voices_and_render_deterministically() {
         use crate::audio::engine::render_offline_bank;
@@ -427,25 +343,14 @@ mod tests {
         let font = tiny();
         let doc = bursts(1_024, 2, 480);
         let idx = Arc::new(PlaybackIndex::build(&doc, 48_000));
-        let one = SynthConfig {
-            max_voices: 256,
-            ..SynthConfig::default()
-        };
-        let four = SynthConfig {
-            max_voices: 1_024,
-            limiter: false,
-            gain_db: -24.0,
-            ..SynthConfig::default()
-        };
+        let one = SynthConfig { max_voices: 256, ..SynthConfig::default() };
+        let four = SynthConfig { max_voices: 1_024, limiter: false, gain_db: -24.0, ..SynthConfig::default() };
         let a = render_offline_bank(&font, Arc::clone(&idx), 0, 48_000, 24_000, &one, None);
         let b = render_offline_bank(&font, Arc::clone(&idx), 0, 48_000, 24_000, &four, None);
         assert_eq!(a.capacity, 256);
         assert_eq!(b.capacity, 1_024);
         assert!(a.overflow_blocks > 0);
-        assert_eq!(
-            b.overflow_blocks, 0,
-            "1,024 notes fit 1,024 voices (spread over the keys)"
-        );
+        assert_eq!(b.overflow_blocks, 0, "1,024 notes fit 1,024 voices (spread over the keys)");
         let b2 = render_offline_bank(&font, idx, 0, 48_000, 24_000, &four, None);
         assert_eq!(b.samples, b2.samples, "deterministic");
     }

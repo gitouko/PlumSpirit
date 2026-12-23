@@ -1,10 +1,9 @@
 //! Semantic normalization of a MIDI file, independent of PlumSpirit's document model.
 //!
-//! Two files are *semantically equivalent* when they have the same header fields,
-//! the same tracks, the same non-note events in the same order at the same ticks, the
-//! same multiset of note-on events and the same multiset of note terminations (tick,
-//! channel, key, velocity, encoding), and the same End-of-Track ticks. Byte-level
-//! details such as running status are ignored.
+//! Two files are *semantically equivalent* when they have the same header fields, the same tracks, the same non-note
+//! events in the same order at the same ticks, the same multiset of note-on events and the same multiset of note
+//! terminations (tick, channel, key, velocity, encoding), and the same End-of-Track ticks. Byte-level details such as
+//! running status are ignored.
 //!
 //! This is used as a test oracle for import → export round trips: it only shares the
 //! low-level tokenizer with the importer, not the pairing, storage or export code.
@@ -43,15 +42,9 @@ pub fn semantic_from_bytes(bytes: &[u8]) -> Result<SemanticFile, MidiError> {
 
 /// [`semantic_from_bytes`]; `extended_keys` reads the v0.9 experimental
 /// 256-key file (keys above 127 after an explicit Note On / Off status).
-pub fn semantic_from_bytes_with(
-    bytes: &[u8],
-    extended_keys: bool,
-) -> Result<SemanticFile, MidiError> {
+pub fn semantic_from_bytes_with(bytes: &[u8], extended_keys: bool) -> Result<SemanticFile, MidiError> {
     let mut src = ByteSource::new(bytes, Some(bytes.len() as u64));
-    let mut h = SemHandler {
-        extended_keys,
-        ..SemHandler::default()
-    };
+    let mut h = SemHandler { extended_keys, ..SemHandler::default() };
     read_smf(&mut src, &mut h)?;
     for t in &mut h.file.tracks {
         t.note_ons.sort_unstable();
@@ -97,11 +90,7 @@ impl SmfHandler for SemHandler {
                     t.other.push((tick, v));
                 }
             }
-            Token::Meta {
-                tick,
-                meta_type,
-                payload,
-            } => {
+            Token::Meta { tick, meta_type, payload } => {
                 let mut v = vec![0xFF, meta_type];
                 v.extend_from_slice(&(payload.len() as u32).to_be_bytes());
                 v.extend_from_slice(payload);
@@ -131,12 +120,7 @@ impl SmfHandler for SemHandler {
         Ok(())
     }
 
-    fn extra_chunk(
-        &mut self,
-        chunk_type: [u8; 4],
-        data: Vec<u8>,
-        _after: usize,
-    ) -> Result<(), MidiError> {
+    fn extra_chunk(&mut self, chunk_type: [u8; 4], data: Vec<u8>, _after: usize) -> Result<(), MidiError> {
         self.file.extra_chunks.push((chunk_type, data));
         Ok(())
     }

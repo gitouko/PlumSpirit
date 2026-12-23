@@ -9,18 +9,14 @@ fn host(limit: Option<usize>) -> Host {
         .globals()
         .set(
             "native_bytes",
-            host.lua
-                .create_function(|lua, ()| Ok(lua.app_data_ref::<NativeBudget>().unwrap().used()))
-                .unwrap(),
+            host.lua.create_function(|lua, ()| Ok(lua.app_data_ref::<NativeBudget>().unwrap().used())).unwrap(),
         )
         .unwrap();
     host.lua
         .globals()
         .set(
             "cache_entries",
-            host.lua
-                .create_function(|lua, ()| Ok(lua.app_data_ref::<ImageSlot>().unwrap().cache.len()))
-                .unwrap(),
+            host.lua.create_function(|lua, ()| Ok(lua.app_data_ref::<ImageSlot>().unwrap().cache.len())).unwrap(),
         )
         .unwrap();
     host
@@ -46,27 +42,12 @@ fn immutable_cached_results_share_buffers_keep_independent_handles_and_expire() 
     )
     .unwrap();
     host.lua.gc_collect().unwrap();
-    assert_eq!(
-        host.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
-    assert!(
-        host.lua
-            .app_data_ref::<ImageSlot>()
-            .unwrap()
-            .cache
-            .is_empty()
-    );
-    assert_eq!(
-        host.run("expired-cache.lua", "kept_cached:pixel(0,0)")
-            .unwrap_err()
-            .category,
-        Category::Expired
-    );
+    assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
+    assert!(host.lua.app_data_ref::<ImageSlot>().unwrap().cache.is_empty());
+    assert_eq!(host.run("expired-cache.lua", "kept_cached:pixel(0,0)").unwrap_err().category, Category::Expired);
     host.lua.globals().set("kept_cached", Value::Nil).unwrap();
     host.lua.gc_collect().unwrap();
-    host.lua
-        .set_app_data(NativeBudget::isolated(64 * HANDLE_BYTES + 8));
+    host.lua.set_app_data(NativeBudget::isolated(64 * HANDLE_BYTES + 8));
     let error = host
         .run(
             "cached-handle-limit.lua",
@@ -86,7 +67,9 @@ fn immutable_cached_results_share_buffers_keep_independent_handles_and_expire() 
 #[test]
 fn cache_bounds_source_identity_and_exact_settings_are_enforced() {
     let host = host(None);
-    host.run("cache-identity.lua",r#"
+    host.run(
+        "cache-identity.lua",
+        r#"
         local a=plum.images.from_rgba(1,1,string.char(1,0,0,255))
         local b=plum.images.from_rgba(1,1,string.char(2,0,0,255))
         assert(a:transform{}:pixel(0,0)==1 and b:transform{}:pixel(0,0)==2)
@@ -104,7 +87,9 @@ fn cache_bounds_source_identity_and_exact_settings_are_enforced() {
         assert(native_bytes()==before+8+512)
         local same=a:resize(2,1,'nearest')
         assert(native_bytes()==before+8+2*512 and same~=resized)
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     host.lua.gc_collect().unwrap();
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
 }
@@ -144,7 +129,9 @@ fn affine_composition_inverse_pivots_and_pixel_mapping_are_exact() {
 #[test]
 fn contain_cover_stretch_preserve_declared_aspect_and_return_reusable_maps() {
     let host = host(None);
-    host.run("image-fit.lua",r#"
+    host.run(
+        "image-fit.lua",
+        r#"
         local a=string.char(255,0,0,255);local b=string.char(0,255,0,128);local t=string.char(0,0,0,0)
         local image=plum.images.from_rgba(2,1,a..b)
         local contain,map=image:fit(4,4)
@@ -162,7 +149,9 @@ fn contain_cover_stretch_preserve_declared_aspect_and_return_reusable_maps() {
         for _,m in ipairs({map,fill,s}) do
             local x,y=plum.images.map_point(m,1,0.5);assert(x==2 and y==2)
         end
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     host.lua.gc_collect().unwrap();
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
 }

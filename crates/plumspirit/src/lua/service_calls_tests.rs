@@ -12,14 +12,8 @@ struct Rig {
 }
 impl Rig {
     fn new() -> Self {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "plumspirit-service-broker-{}-{stamp}",
-            std::process::id()
-        ));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("plumspirit-service-broker-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         Self {
             manager: PluginManager::new(Some(root.join("plugins")), Scripts::default()),
@@ -30,13 +24,7 @@ impl Rig {
     fn install(&mut self, id: &str, caps: &[&str], deps: &[&str], source: &str) {
         let folder = self.root.join(id);
         std::fs::create_dir_all(&folder).unwrap();
-        let quote = |values: &[&str]| {
-            values
-                .iter()
-                .map(|s| format!("\"{s}\""))
-                .collect::<Vec<_>>()
-                .join(",")
-        };
+        let quote = |values: &[&str]| values.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
         let manifest = format!(
             "id=\"{id}\"\nname=\"Broker test\"\nversion=\"1.0.0\"\napi=\"0.2\"\nentry=\"main.lua\"\ncapabilities=[{}]\nservice_dependencies=[{}]\n",
             quote(caps),
@@ -44,20 +32,13 @@ impl Rig {
         );
         std::fs::write(folder.join("plum-plugin.toml"), manifest).unwrap();
         std::fs::write(folder.join("main.lua"), source).unwrap();
-        self.manager
-            .install(&folder, false, &mut self.prefs)
-            .unwrap();
+        self.manager.install(&folder, false, &mut self.prefs).unwrap();
         for cap in caps {
             self.manager.set_granted(id, cap, true, &mut self.prefs);
         }
         self.manager.set_enabled(id, true, &mut self.prefs);
         self.settle();
-        assert_eq!(
-            self.manager.plugin(id).unwrap().status,
-            Status::Ready,
-            "{}",
-            self.log(id).join("\n")
-        );
+        assert_eq!(self.manager.plugin(id).unwrap().status, Status::Ready, "{}", self.log(id).join("\n"));
     }
     fn settle(&mut self) -> Vec<PluginEvent> {
         let start = Instant::now();
@@ -72,13 +53,7 @@ impl Rig {
         }
     }
     fn log(&self, id: &str) -> Vec<String> {
-        self.manager
-            .plugin(id)
-            .unwrap()
-            .log
-            .lines()
-            .map(|l| l.text.clone())
-            .collect()
+        self.manager.plugin(id).unwrap().log.lines().map(|l| l.text.clone()).collect()
     }
     fn command(&mut self, id: &str, world: Option<World>) -> Vec<PluginEvent> {
         self.manager.run_command(id, "run", world).unwrap();
@@ -91,12 +66,7 @@ impl Drop for Rig {
         let root = self.root.canonicalize().unwrap();
         let temp = std::env::temp_dir().canonicalize().unwrap();
         assert_eq!(root.parent(), Some(temp.as_path()));
-        assert!(
-            root.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("plumspirit-service-broker-")
-        );
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with("plumspirit-service-broker-"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -115,51 +85,49 @@ fn provider() -> &'static str {
 "#
 }
 fn client(body: &str) -> String {
-    format!(
-        "function register(p) p.command{{id='run',name='Run',run=function(ctx) {body} end}} end"
-    )
+    format!("function register(p) p.command{{id='run',name='Run',run=function(ctx) {body} end}} end")
 }
 #[test]
 fn actual_installed_client_provider_reply_is_versioned_exact_and_plain() {
     let mut r = Rig::new();
     r.install("test.provider", &["services.provide"], &[], provider());
-    r.install("test.client",&["services.call"],&["test.provider/double@1.1"],&client(r#"
+    r.install(
+        "test.client",
+        &["services.call"],
+        &["test.provider/double@1.1"],
+        &client(
+            r#"
         local out=plum.services.call('test.provider/double',{value=21,tick=9007199254740993},{seed=17})
         assert(out.value==42 and out.tick==9007199254740993 and math.type(out.tick)=='integer' and out.seed==17)
         print('COMPOSED EXACT 42')
-    "#));
-    r.command("test.client", None);
-    assert!(
-        r.log("test.client")
-            .iter()
-            .any(|l| l.contains("COMPOSED EXACT 42")),
-        "{:?}",
-        r.log("test.client")
+    "#,
+        ),
     );
+    r.command("test.client", None);
+    assert!(r.log("test.client").iter().any(|l| l.contains("COMPOSED EXACT 42")), "{:?}", r.log("test.client"));
 }
 #[test]
 fn services_compose_inside_one_existing_native_transaction_and_undo_redo() {
     let mut r = Rig::new();
     r.install("test.provider", &["services.provide"], &[], provider());
-    r.install("test.client",&["services.call","project.read","notes.edit"],&["test.provider/double@1.0"],&client(r#"
+    r.install(
+        "test.client",
+        &["services.call", "project.read", "notes.edit"],
+        &["test.provider/double@1.0"],
+        &client(
+            r#"
         local tx=plum.transaction{label='Service composition'}
         local out=plum.services.call('test.provider/double',{value=32,tick=0})
         tx:insert_notes(plum.project.current():track(1),{{start=out.tick,gate=120,key=60,velocity=out.value}})
         tx:commit()
-    "#));
-    let mut doc = Arc::new(PlumDocument::new_project(
-        "Composition".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    "#,
+        ),
+    );
+    let mut doc = Arc::new(PlumDocument::new_project("Composition".into(), Bpm::DEFAULT, 960));
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
-    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot()).with_info(
-        crate::lua::handles::ProjectInfo {
-            revision: history.current_state(),
-            ..Default::default()
-        },
-    );
+    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot())
+        .with_info(crate::lua::handles::ProjectInfo { revision: history.current_state(), ..Default::default() });
     r.manager.project_opened(world.clone());
     r.settle();
     let events = r.command("test.client", Some(world));
@@ -172,17 +140,7 @@ fn services_compose_inside_one_existing_native_transaction_and_undo_redo() {
     }
     assert_eq!(count, 1, "{:?}", r.log("test.client"));
     assert_eq!(doc.note_count(), 1);
-    assert_eq!(
-        doc.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .next()
-            .unwrap()
-            .attrs
-            .velocity(),
-        64
-    );
+    assert_eq!(doc.track(0).unwrap().notes.iter().next().unwrap().attrs.velocity(), 64);
     history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();
     assert_eq!(doc.note_count(), 0);
     history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap();
@@ -199,9 +157,7 @@ fn undeclared_disabled_and_incompatible_service_calls_are_denied() {
         &client("plum.services.call('test.provider/double',{value=1})"),
     );
     let events = r.command("test.undeclared", None);
-    assert!(events.iter().any(
-        |e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("not declared"))
-    ));
+    assert!(events.iter().any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("not declared"))));
     r.install(
         "test.incompatible",
         &["services.call"],
@@ -209,9 +165,7 @@ fn undeclared_disabled_and_incompatible_service_calls_are_denied() {
         &client("plum.services.call('test.provider/double',{value=1})"),
     );
     let events = r.command("test.incompatible", None);
-    assert!(events.iter().any(
-        |e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("incompatible"))
-    ));
+    assert!(events.iter().any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("incompatible"))));
     r.install(
         "test.client",
         &["services.call"],
@@ -221,9 +175,7 @@ fn undeclared_disabled_and_incompatible_service_calls_are_denied() {
     r.manager.set_enabled("test.provider", false, &mut r.prefs);
     r.settle();
     let events = r.command("test.client", None);
-    assert!(events.iter().any(
-        |e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("not enabled"))
-    ));
+    assert!(events.iter().any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("not enabled"))));
 }
 #[test]
 fn global_cross_root_wait_cycles_fail_instead_of_deadlocking() {
@@ -238,30 +190,15 @@ fn global_cross_root_wait_cycles_fail_instead_of_deadlocking() {
     "#
         )
     };
-    r.install(
-        "test.alpha",
-        &["services.call", "services.provide"],
-        &["test.beta/double@1.0"],
-        &make("test.beta"),
-    );
-    r.install(
-        "test.beta",
-        &["services.call", "services.provide"],
-        &["test.alpha/double@1.0"],
-        &make("test.alpha"),
-    );
+    r.install("test.alpha", &["services.call", "services.provide"], &["test.beta/double@1.0"], &make("test.beta"));
+    r.install("test.beta", &["services.call", "services.provide"], &["test.alpha/double@1.0"], &make("test.alpha"));
     r.manager.run_command("test.alpha", "run", None).unwrap();
     r.manager.run_command("test.beta", "run", None).unwrap();
     let events = r.settle();
-    assert!(events.iter().any(
-        |e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("deadlock cycle"))
-    ));
     assert!(
-        r.log("test.alpha")
-            .iter()
-            .chain(r.log("test.beta").iter())
-            .any(|s| s.contains("DONE 42"))
+        events.iter().any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("deadlock cycle")))
     );
+    assert!(r.log("test.alpha").iter().chain(r.log("test.beta").iter()).any(|s| s.contains("DONE 42")));
 }
 #[test]
 fn nested_provider_calls_need_delegated_permission_and_cannot_reenter_owners() {
@@ -277,53 +214,49 @@ fn nested_provider_calls_need_delegated_permission_and_cannot_reenter_owners() {
         end} end
     "#,
     );
-    r.install("test.client",&["services.call"],&["test.middle/double@1.0"],&client("local out=plum.services.call('test.middle/double',{value=21});assert(out.value==84);print('NESTED 84')"));
+    r.install(
+        "test.client",
+        &["services.call"],
+        &["test.middle/double@1.0"],
+        &client(
+            "local out=plum.services.call('test.middle/double',{value=21});assert(out.value==84);print('NESTED 84')",
+        ),
+    );
     r.command("test.client", None);
     assert!(r.log("test.client").iter().any(|l| l.contains("NESTED 84")));
-    r.manager
-        .set_granted("test.middle", "services.call", false, &mut r.prefs);
+    r.manager.set_granted("test.middle", "services.call", false, &mut r.prefs);
     r.settle();
     let events = r.command("test.client", None);
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, PluginEvent::Notice { error: true, .. }))
-    );
+    assert!(events.iter().any(|e| matches!(e, PluginEvent::Notice { error: true, .. })));
 }
 #[test]
 fn manifest_dependency_versions_are_bounded_and_legacy_text_is_unchanged() {
     for bad in [
-        "",
-        "p/a@1.0",
-        "test.owner/service",
-        "test.owner/service@-1.0",
-        "test.owner/a/b@1.0",
+        "", "p/a@1.0", "test.owner/service", "test.owner/service@-1.0", "test.owner/a/b@1.0",
         "test.owner/service@1.0.0",
     ] {
         assert!(Dependency::parse(bad).is_err(), "{bad}");
     }
     let source = "id=\"test.owner\"\nname=\"Owner\"\nversion=\"1.0.0\"\napi=\"0.2\"\ncapabilities=[\"services.call\"]\nservice_dependencies=[\"test.provider/double@1.0\"]\n";
     let manifest = crate::lua::package::Manifest::parse(source).unwrap();
-    assert_eq!(
-        crate::lua::package::Manifest::parse(&manifest.to_text()).unwrap(),
-        manifest
-    );
-    let legacy = crate::lua::package::Manifest::parse(
-        "id=\"test.legacy\"\nname=\"Legacy\"\nversion=\"1.0.0\"\napi=\"0.1\"\n",
-    )
-    .unwrap();
+    assert_eq!(crate::lua::package::Manifest::parse(&manifest.to_text()).unwrap(), manifest);
+    let legacy =
+        crate::lua::package::Manifest::parse("id=\"test.legacy\"\nname=\"Legacy\"\nversion=\"1.0.0\"\napi=\"0.1\"\n")
+            .unwrap();
     assert!(!legacy.to_text().contains("service_dependencies"));
-    let duplicate = source.replace(
-        "[\"test.provider/double@1.0\"]",
-        "[\"test.provider/double@1.0\",\"test.provider/double@1.1\"]",
-    );
+    let duplicate =
+        source.replace("[\"test.provider/double@1.0\"]", "[\"test.provider/double@1.0\",\"test.provider/double@1.1\"]");
     assert!(crate::lua::package::Manifest::parse(&duplicate).is_err());
 }
 
 #[test]
 fn provider_capabilities_are_intersected_and_restored_after_reply() {
     let mut r = Rig::new();
-    r.install("test.provider",&["services.provide","services.call","project.read","notes.edit"],&[],r#"
+    r.install(
+        "test.provider",
+        &["services.provide", "services.call", "project.read", "notes.edit"],
+        &[],
+        r#"
         function register(p)
             p.service{id='inspect',version='1.0',run=function(data)
                 assert(plum.has('services.call'))
@@ -337,27 +270,18 @@ fn provider_capabilities_are_intersected_and_restored_after_reply() {
                 print('BASE AUTHORITY RESTORED')
             end}
         end
-    "#);
+    "#,
+    );
     r.install(
         "test.client",
         &["services.call"],
         &["test.provider/inspect@1.0"],
-        &client(
-            "assert(plum.services.call('test.provider/inspect',{}).confined);print('CONFINED')",
-        ),
+        &client("assert(plum.services.call('test.provider/inspect',{}).confined);print('CONFINED')"),
     );
     r.command("test.client", None);
-    assert!(
-        r.log("test.client").iter().any(|l| l.contains("CONFINED")),
-        "{:?}",
-        r.log("test.client")
-    );
+    assert!(r.log("test.client").iter().any(|l| l.contains("CONFINED")), "{:?}", r.log("test.client"));
     r.command("test.provider", None);
-    assert!(
-        r.log("test.provider")
-            .iter()
-            .any(|l| l.contains("BASE AUTHORITY RESTORED"))
-    );
+    assert!(r.log("test.provider").iter().any(|l| l.contains("BASE AUTHORITY RESTORED")));
 }
 #[test]
 fn service_timeout_and_disable_cancel_workers_and_release_queued_calls() {
@@ -379,11 +303,7 @@ fn service_timeout_and_disable_cancel_workers_and_release_queued_calls() {
         &client("plum.services.call('test.provider/slow',{}, {timeout_ms=40})"),
     );
     let events = r.command("test.client", None);
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, PluginEvent::Notice { error: true, .. }))
-    );
+    assert!(events.iter().any(|e| matches!(e, PluginEvent::Notice { error: true, .. })));
     assert!(!r.manager.plugin("test.provider").unwrap().is_busy());
     r.install(
         "test.other",
@@ -395,12 +315,7 @@ fn service_timeout_and_disable_cancel_workers_and_release_queued_calls() {
     let start = Instant::now();
     loop {
         r.manager.poll(&r.prefs);
-        if r.manager
-            .plugin("test.provider")
-            .unwrap()
-            .progress()
-            .is_some_and(|p| p.fraction == Some(0.5))
-        {
+        if r.manager.plugin("test.provider").unwrap().progress().is_some_and(|p| p.fraction == Some(0.5)) {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(2));
@@ -408,11 +323,7 @@ fn service_timeout_and_disable_cancel_workers_and_release_queued_calls() {
     }
     r.manager.set_enabled("test.provider", false, &mut r.prefs);
     let events = r.settle();
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, PluginEvent::Notice { error: true, .. }))
-    );
+    assert!(events.iter().any(|e| matches!(e, PluginEvent::Notice { error: true, .. })));
 }
 #[test]
 fn bound_project_calls_drop_on_close_and_nested_owner_cycles_are_rejected() {
@@ -433,28 +344,17 @@ fn bound_project_calls_drop_on_close_and_nested_owner_cycles_are_rejected() {
         &["test.provider/slow@1.0"],
         &client("plum.services.call('test.provider/slow',{})"),
     );
-    let doc = Arc::new(PlumDocument::new_project(
-        "Bound call".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let doc = Arc::new(PlumDocument::new_project("Bound call".into(), Bpm::DEFAULT, 960));
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
     let world = World::new(Arc::clone(&doc), history.incarnations().snapshot());
     r.manager.project_opened(world.clone());
     r.settle();
-    r.manager
-        .run_command("test.client", "run", Some(world))
-        .unwrap();
+    r.manager.run_command("test.client", "run", Some(world)).unwrap();
     let start = Instant::now();
     loop {
         r.manager.poll(&r.prefs);
-        if r.manager
-            .plugin("test.provider")
-            .unwrap()
-            .progress()
-            .is_some_and(|p| p.fraction == Some(0.5))
-        {
+        if r.manager.plugin("test.provider").unwrap().progress().is_some_and(|p| p.fraction == Some(0.5)) {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(2));
@@ -463,36 +363,42 @@ fn bound_project_calls_drop_on_close_and_nested_owner_cycles_are_rejected() {
     r.manager.project_closed();
     r.settle();
     assert_eq!(Arc::strong_count(&doc), 1);
-    r.install("test.cycle",&["services.provide","services.call"],&["test.cycle/self@1.0"],r#"
+    r.install(
+        "test.cycle",
+        &["services.provide", "services.call"],
+        &["test.cycle/self@1.0"],
+        r#"
         function register(p)
             p.service{id='self',version='1.0',run=function(data) return data end}
             p.command{id='run',name='Run',run=function() plum.services.call('test.cycle/self',{}) end}
         end
-    "#);
-    let events = r.command("test.cycle", None);
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("reenter")))
+    "#,
     );
+    let events = r.command("test.cycle", None);
+    assert!(events.iter().any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("reenter"))));
 }
 #[test]
 fn root_tree_and_frozen_declaration_budgets_cannot_be_reset_from_lua() {
     let mut r = Rig::new();
     r.install("test.provider", &["services.provide"], &[], provider());
-    r.install("test.client",&["services.call","services.provide","project.read","project.observe"],&["test.provider/double@1.0"],&client(r#"
+    r.install(
+        "test.client",
+        &["services.call", "services.provide", "project.read", "project.observe"],
+        &["test.provider/double@1.0"],
+        &client(
+            r#"
         for i=1,64 do assert(plum.services.call('test.provider/double',{value=i}).value==i*2) end
         assert(not pcall(function() plum.services.call('test.provider/double',{value=1}) end))
         plum.plugin.__phase('load')
         assert(not pcall(function() plum.plugin.service{id='late',version='1.0',run=function()end} end))
         assert(not pcall(function() plum.plugin.observe{id='late',events={'undo'},run=function()end} end))
         print('TREE AND DECLARATIONS BOUNDED')
-    "#));
+    "#,
+        ),
+    );
     r.command("test.client", None);
     assert!(
-        r.log("test.client")
-            .iter()
-            .any(|l| l.contains("TREE AND DECLARATIONS BOUNDED")),
+        r.log("test.client").iter().any(|l| l.contains("TREE AND DECLARATIONS BOUNDED")),
         "{:?}",
         r.log("test.client")
     );
@@ -515,13 +421,15 @@ fn provider_queue_budget_and_four_computing_worker_limit_are_enforced() {
         );
     }
     for i in 0..12 {
-        r.manager
-            .run_command(&format!("test.queue{i}"), "run", None)
-            .unwrap();
+        r.manager.run_command(&format!("test.queue{i}"), "run", None).unwrap();
     }
     std::thread::sleep(Duration::from_millis(5));
     let events = r.settle();
-    assert!(events.iter().any(|e|matches!(e,PluginEvent::Notice {text,error:true} if text.contains("eight-call queue budget"))));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("eight-call queue budget")))
+    );
     for i in 0..5 {
         let provider = format!("test.compute{i}");
         let consumer = format!("test.consumer{i}");
@@ -531,9 +439,7 @@ fn provider_queue_budget_and_four_computing_worker_limit_are_enforced() {
         r.install(&consumer, &["services.call"], &[&dep], &client(&body));
     }
     for i in 0..5 {
-        r.manager
-            .run_command(&format!("test.consumer{i}"), "run", None)
-            .unwrap();
+        r.manager.run_command(&format!("test.consumer{i}"), "run", None).unwrap();
     }
     let start = Instant::now();
     let mut saw_computing = false;
@@ -558,7 +464,11 @@ fn provider_queue_budget_and_four_computing_worker_limit_are_enforced() {
 #[test]
 fn native_ready_freeze_survives_a_replaced_lua_phase_function() {
     let mut r = Rig::new();
-    r.install("test.frozen",&["services.provide"],&[],r#"
+    r.install(
+        "test.frozen",
+        &["services.provide"],
+        &[],
+        r#"
         function register(p)
             p.command{id='run',name='Run',run=function()
                 assert(not pcall(function() p.service{id='late',version='1.0',run=function()end} end))
@@ -566,22 +476,22 @@ fn native_ready_freeze_survives_a_replaced_lua_phase_function() {
             end}
             p.__phase=function() end
         end
-    "#);
-    r.command("test.frozen", None);
-    assert!(
-        r.log("test.frozen")
-            .iter()
-            .any(|l| l.contains("NATIVE FREEZE")),
-        "{:?}",
-        r.log("test.frozen")
+    "#,
     );
+    r.command("test.frozen", None);
+    assert!(r.log("test.frozen").iter().any(|l| l.contains("NATIVE FREEZE")), "{:?}", r.log("test.frozen"));
 }
 #[test]
 fn malformed_client_values_and_reply_failures_leave_no_partial_transaction() {
     let mut r = Rig::new();
-    r.install("test.bad",&["services.provide"],&[],r#"
+    r.install(
+        "test.bad",
+        &["services.provide"],
+        &[],
+        r#"
         function register(p) p.service{id='bad',version='1.0',run=function() return function()end end} end
-    "#);
+    "#,
+    );
     r.install(
         "test.client",
         &["services.call"],
@@ -601,26 +511,16 @@ fn malformed_client_values_and_reply_failures_leave_no_partial_transaction() {
         ),
     );
     r.command("test.client", None);
-    assert!(
-        r.log("test.client")
-            .iter()
-            .any(|l| l.contains("BAD DATA REFUSED"))
-    );
+    assert!(r.log("test.client").iter().any(|l| l.contains("BAD DATA REFUSED")));
 }
 
 #[test]
 fn installed_laboratory_packages_generate_deterministic_notes_with_undo() {
     let mut r = Rig::new();
-    for id in [
-        "plumspirit.example.note-service",
-        "plumspirit.example.service-composer",
-    ] {
+    for id in ["plumspirit.example.note-service", "plumspirit.example.service-composer"] {
         let example = super::super::examples::by_id(id).unwrap();
         let report = r.manager.install_example(example, &mut r.prefs).unwrap();
-        assert_eq!(
-            r.prefs.installed[id].origin,
-            super::super::package::Origin::Example
-        );
+        assert_eq!(r.prefs.installed[id].origin, super::super::package::Origin::Example);
         assert!(!r.prefs.installed[id].enabled && r.prefs.installed[id].granted.is_empty());
         let id = report.manifest.id;
         for cap in report.manifest.capabilities {
@@ -630,94 +530,40 @@ fn installed_laboratory_packages_generate_deterministic_notes_with_undo() {
         r.settle();
         assert_eq!(r.manager.plugin(&id).unwrap().status, Status::Ready);
     }
-    let mut doc = Arc::new(PlumDocument::new_project(
-        "Laboratory".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let mut doc = Arc::new(PlumDocument::new_project("Laboratory".into(), Bpm::DEFAULT, 960));
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
-    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot()).with_info(
-        crate::lua::handles::ProjectInfo {
-            revision: history.current_state(),
-            ..Default::default()
-        },
-    );
+    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot())
+        .with_info(crate::lua::handles::ProjectInfo { revision: history.current_state(), ..Default::default() });
     r.manager.project_opened(world.clone());
     r.settle();
-    r.manager
-        .run_command(
-            "plumspirit.example.service-composer",
-            "generate",
-            Some(world),
-        )
-        .unwrap();
+    r.manager.run_command("plumspirit.example.service-composer", "generate", Some(world)).unwrap();
     for event in r.settle() {
         if let PluginEvent::Commits { mut commits, .. } = event {
             commits.apply(&mut history, &mut doc).unwrap();
         }
     }
-    assert_eq!(
-        doc.note_count(),
-        16,
-        "{:?}",
-        r.log("plumspirit.example.service-composer")
-    );
-    let expected: Vec<_> = doc
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| n.record())
-        .collect();
+    assert_eq!(doc.note_count(), 16, "{:?}", r.log("plumspirit.example.service-composer"));
+    let expected: Vec<_> = doc.track(0).unwrap().notes.iter().map(|n| n.record()).collect();
     history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();
     assert_eq!(doc.note_count(), 0);
     history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap();
-    assert_eq!(
-        doc.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.record())
-            .collect::<Vec<_>>(),
-        expected
-    );
-    Arc::get_mut(&mut doc)
-        .unwrap()
-        .track_mut(0)
-        .unwrap()
-        .notes
-        .select_all();
+    assert_eq!(doc.track(0).unwrap().notes.iter().map(|n| n.record()).collect::<Vec<_>>(), expected);
+    Arc::get_mut(&mut doc).unwrap().track_mut(0).unwrap().notes.select_all();
     history.observe_ids(&doc);
     r.manager.observation_context(Some(ProjectStamp {
         serial: history.incarnations().project(),
         revision: history.current_state(),
     }));
-    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot()).with_info(
-        crate::lua::handles::ProjectInfo {
-            revision: history.current_state(),
-            ..Default::default()
-        },
-    );
-    r.manager
-        .run_command(
-            "plumspirit.example.service-composer",
-            "transform",
-            Some(world),
-        )
-        .unwrap();
+    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot())
+        .with_info(crate::lua::handles::ProjectInfo { revision: history.current_state(), ..Default::default() });
+    r.manager.run_command("plumspirit.example.service-composer", "transform", Some(world)).unwrap();
     for event in r.settle() {
         if let PluginEvent::Commits { mut commits, .. } = event {
             commits.apply(&mut history, &mut doc).unwrap();
         }
     }
-    let changed: Vec<_> = doc
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| n.record())
-        .collect();
+    let changed: Vec<_> = doc.track(0).unwrap().notes.iter().map(|n| n.record()).collect();
     assert_eq!(changed.len(), expected.len());
     for (before, after) in expected.iter().zip(&changed) {
         let after_time = (after.start_tick, after.duration_ticks);
@@ -729,15 +575,7 @@ fn installed_laboratory_packages_generate_deterministic_notes_with_undo() {
         assert_eq!(after.sub, before.sub);
     }
     history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();
-    assert_eq!(
-        doc.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.record())
-            .collect::<Vec<_>>(),
-        expected
-    );
+    assert_eq!(doc.track(0).unwrap().notes.iter().map(|n| n.record()).collect::<Vec<_>>(), expected);
 }
 #[test]
 fn global_graph_budget_and_long_nested_chains_are_bounded() {
@@ -753,17 +591,9 @@ fn global_graph_budget_and_long_nested_chains_are_bounded() {
     };
     let mut graph = Graph::default();
     for i in 0..MAX_PENDING {
-        graph
-            .admit(&format!("test.c{i}"), &format!("test.p{i}"), &frame)
-            .unwrap();
+        graph.admit(&format!("test.c{i}"), &format!("test.p{i}"), &frame).unwrap();
     }
-    assert_eq!(
-        graph
-            .admit("test.extra", "test.target", &frame)
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(graph.admit("test.extra", "test.target", &frame).unwrap_err().category, Category::Budget);
     let life = Fence::live();
     let mut expired = frame.clone();
     expired.lives.push(Arc::clone(&life));
@@ -781,24 +611,18 @@ fn global_graph_budget_and_long_nested_chains_are_bounded() {
         let source = format!(
             "function register(p) p.service{{id='double',version='1.0',run=function(data) return plum.services.call('{target}/double',data) end}} end"
         );
-        r.install(
-            &owner,
-            &["services.provide", "services.call"],
-            &[&dep],
-            &source,
-        );
+        r.install(&owner, &["services.provide", "services.call"], &[&dep], &source);
         target = owner;
     }
     let dep = format!("{target}/double@1.0");
-    r.install("test.client",&["services.call"],&[&dep],&client(&format!("assert(plum.services.call('{target}/double',{{value=21}}).value==42);print('DEEP REPLY')")));
-    r.command("test.client", None);
-    assert!(
-        r.log("test.client")
-            .iter()
-            .any(|l| l.contains("DEEP REPLY")),
-        "{:?}",
-        r.log("test.client")
+    r.install(
+        "test.client",
+        &["services.call"],
+        &[&dep],
+        &client(&format!("assert(plum.services.call('{target}/double',{{value=21}}).value==42);print('DEEP REPLY')")),
     );
+    r.command("test.client", None);
+    assert!(r.log("test.client").iter().any(|l| l.contains("DEEP REPLY")), "{:?}", r.log("test.client"));
 }
 
 #[test]
@@ -824,30 +648,23 @@ fn provider_reload_expires_inflight_work_and_a_later_call_uses_the_new_version()
     let start = Instant::now();
     loop {
         r.manager.poll(&r.prefs);
-        if r.manager
-            .plugin("test.provider")
-            .unwrap()
-            .progress()
-            .is_some_and(|p| p.fraction == Some(0.5))
-        {
+        if r.manager.plugin("test.provider").unwrap().progress().is_some_and(|p| p.fraction == Some(0.5)) {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(2));
         std::thread::sleep(Duration::from_millis(1));
     }
     let dir = r.manager.plugin("test.provider").unwrap().dir.clone();
-    std::fs::write(dir.join("main.lua"),"function register(p) p.service{id='slow',version='2.0',run=function() return {value=42} end} end").unwrap();
+    std::fs::write(
+        dir.join("main.lua"),
+        "function register(p) p.service{id='slow',version='2.0',run=function() return {value=42} end} end",
+    )
+    .unwrap();
     r.manager.reload("test.provider", &r.prefs);
     let events = r.settle();
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, PluginEvent::Notice { error: true, .. }))
-    );
+    assert!(events.iter().any(|e| matches!(e, PluginEvent::Notice { error: true, .. })));
     let events = r.command("test.client", None);
-    assert!(events.iter().any(
-        |e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("incompatible"))
-    ));
+    assert!(events.iter().any(|e| matches!(e,PluginEvent::Notice {text,error:true} if text.contains("incompatible"))));
 }
 #[test]
 fn an_uncaught_service_failure_discards_even_an_already_committed_private_step() {
@@ -859,22 +676,14 @@ fn an_uncaught_service_failure_discards_even_an_already_committed_private_step()
         local tx=plum.transaction{};tx:insert_notes(plum.project.current():track(1),{{start=0,gate=1,key=60}});tx:commit()
         plum.services.call('test.bad/fail',{})
     "#));
-    let doc = Arc::new(PlumDocument::new_project(
-        "Failed composition".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let doc = Arc::new(PlumDocument::new_project("Failed composition".into(), Bpm::DEFAULT, 960));
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
     let world = World::new(Arc::clone(&doc), history.incarnations().snapshot());
     r.manager.project_opened(world.clone());
     r.settle();
     let events = r.command("test.client", Some(world));
-    assert!(
-        !events
-            .iter()
-            .any(|e| matches!(e, PluginEvent::Commits { .. }))
-    );
+    assert!(!events.iter().any(|e| matches!(e, PluginEvent::Commits { .. })));
     assert_eq!(doc.note_count(), 0);
     assert_eq!(Arc::strong_count(&doc), 1);
 }

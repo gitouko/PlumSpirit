@@ -1,7 +1,6 @@
-//! Key geometry of the Player's rainfall and keyboard (v0.9 V09-S17,
-//! `docs/PLAYER.md` P6 / P8): Kiva's layout — white keys share the width,
-//! black keys are narrower and sit on the boundary between their white
-//! neighbours, drawn after (over) the white ones.
+//! Key geometry of the Player's rainfall and keyboard (v0.9 V09-S17, `docs/PLAYER.md` P6 / P8): Kiva's layout — white
+//! keys share the width, black keys are narrower and sit on the boundary between their white neighbours, drawn after
+//! (over) the white ones.
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke};
 
@@ -24,10 +23,8 @@ pub struct KeySpan {
     pub black: bool,
 }
 
-/// The spans of keys `0..keys` over `[left, right]` (index = key). White
-/// keys share the width equally; a black key is [`BLACK_WIDTH`] of a white
-/// key, centred on the right edge of the white key below it (clamped to the
-/// area).
+/// The spans of keys `0..keys` over `[left, right]` (index = key). White keys share the width equally; a black key is
+/// [`BLACK_WIDTH`] of a white key, centred on the right edge of the white key below it (clamped to the area).
 pub fn spans(keys: usize, left: f32, right: f32) -> Vec<KeySpan> {
     let whites = (0..keys).filter(|&k| !is_black(k)).count().max(1);
     let w = (right - left) / whites as f32;
@@ -37,42 +34,25 @@ pub fn spans(keys: usize, left: f32, right: f32) -> Vec<KeySpan> {
         if is_black(key) {
             let edge = left + white as f32 * w;
             let half = w * BLACK_WIDTH / 2.0;
-            out.push(KeySpan {
-                key,
-                x0: (edge - half).max(left),
-                x1: (edge + half).min(right),
-                black: true,
-            });
+            out.push(KeySpan { key, x0: (edge - half).max(left), x1: (edge + half).min(right), black: true });
         } else {
-            out.push(KeySpan {
-                key,
-                x0: left + white as f32 * w,
-                x1: left + (white + 1) as f32 * w,
-                black: false,
-            });
+            out.push(KeySpan { key, x0: left + white as f32 * w, x1: left + (white + 1) as f32 * w, black: false });
             white += 1;
         }
     }
     out
 }
 
-/// Kiva's note border: `round(0.00091 × width)` physical pixels, at least
-/// one; in points.
+/// Kiva's note border: `round(0.00091 × width)` physical pixels, at least one; in points.
 pub fn inset_points(width_points: f32, pixels_per_point: f32) -> f32 {
     let ppp = pixels_per_point.max(0.1);
     (0.00091 * width_points * ppp).round().max(1.0) / ppp
 }
 
-/// The rainfall's columns: `(texel row, x0, x1)` per key — white keys
-/// first, then black keys, in key order — each inset by `inset` on both
-/// sides (less when the key is narrow, so at least `min_fill` stays).
-/// Texel row 0 is the highest key (`rows − 1 − key`).
-pub fn columns(
-    spans: &[KeySpan],
-    rows: usize,
-    inset: f32,
-    min_fill: f32,
-) -> Vec<(usize, f32, f32)> {
+/// The rainfall's columns: `(texel row, x0, x1)` per key — white keys first, then black keys, in key order — each inset
+/// by `inset` on both sides (less when the key is narrow, so at least `min_fill` stays). Texel row 0 is the highest key
+/// (`rows − 1 − key`).
+pub fn columns(spans: &[KeySpan], rows: usize, inset: f32, min_fill: f32) -> Vec<(usize, f32, f32)> {
     let col = |s: &KeySpan| {
         let w = s.x1 - s.x0;
         let i = inset.min(((w - min_fill) / 2.0).max(0.0));
@@ -83,15 +63,13 @@ pub fn columns(
     whites.chain(blacks).filter(|&(r, _, _)| r < rows).collect()
 }
 
-/// What a key shows while notes sound on it (P8): the keyboard tracker's
-/// colour bands (`app::keys::KeyDisplay`); `None` or no notes: the key's
-/// own colour.
+/// What a key shows while notes sound on it (P8): the keyboard tracker's colour bands (`app::keys::KeyDisplay`); `None`
+/// or no notes: the key's own colour.
 pub type KeyTint<'a> = &'a dyn Fn(usize) -> Option<crate::app::keys::KeyDisplay>;
 
-/// Paints a horizontal keyboard in `rect` with `spans` (from [`spans`] over
-/// the same width): white keys, separators, then black keys over them; a
-/// sounding key in its colour bands side by side (the roll's keyboard
-/// stacks them; up to `app::keys::MAX_BANDS`).
+/// Paints a horizontal keyboard in `rect` with `spans` (from [`spans`] over the same width): white keys, separators,
+/// then black keys over them; a sounding key in its colour bands side by side (the roll's keyboard stacks them; up to
+/// `app::keys::MAX_BANDS`).
 pub fn paint_keyboard(p: &Painter, rect: Rect, spans: &[KeySpan], tint: KeyTint<'_>) {
     const WHITE: Color32 = Color32::from_rgb(236, 236, 232);
     const BLACK: Color32 = Color32::from_rgb(24, 24, 26);
@@ -104,8 +82,7 @@ pub fn paint_keyboard(p: &Painter, rect: Rect, spans: &[KeySpan], tint: KeyTint<
             let w = r.width() / n as f32;
             for (i, c) in d.bands[..n].iter().enumerate() {
                 let x0 = r.left() + i as f32 * w;
-                let band =
-                    Rect::from_min_max(Pos2::new(x0, r.top()), Pos2::new(x0 + w, r.bottom()));
+                let band = Rect::from_min_max(Pos2::new(x0, r.top()), Pos2::new(x0 + w, r.bottom()));
                 p.rect_filled(band, 0.0, *c);
             }
         }
@@ -124,11 +101,7 @@ pub fn paint_keyboard(p: &Painter, rect: Rect, spans: &[KeySpan], tint: KeyTint<
         p.rect_stroke(r, 0.0, Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
     }
     // The playhead line: the top edge of the keyboard.
-    p.hline(
-        rect.x_range(),
-        rect.top(),
-        Stroke::new(1.0, Color32::from_gray(150)),
-    );
+    p.hline(rect.x_range(), rect.top(), Stroke::new(1.0, Color32::from_gray(150)));
 }
 
 #[cfg(test)]
@@ -169,16 +142,9 @@ mod tests {
         let cols = columns(&s, 128, 1.0, 1.0);
         assert_eq!(cols.len(), 128);
         // White keys first (75), then the 53 black keys.
-        let first_black = cols
-            .iter()
-            .position(|&(r, _, _)| is_black(127 - r))
-            .unwrap();
+        let first_black = cols.iter().position(|&(r, _, _)| is_black(127 - r)).unwrap();
         assert_eq!(first_black, 75);
-        assert!(
-            cols[first_black..]
-                .iter()
-                .all(|&(r, _, _)| is_black(127 - r))
-        );
+        assert!(cols[first_black..].iter().all(|&(r, _, _)| is_black(127 - r)));
         // Inset on both sides; row 0 is the highest key.
         let c60 = cols.iter().find(|&&(r, _, _)| r == 127 - 60).unwrap();
         assert!((c60.1 - (s[60].x0 + 1.0)).abs() < 1e-4);

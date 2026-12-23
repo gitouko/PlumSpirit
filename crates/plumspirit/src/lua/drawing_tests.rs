@@ -1,29 +1,12 @@
 use super::*;
 use crate::lua::{Limits, Plain};
 fn input(points: &[(u64, f64, f64)], shift: i128) -> Arc<Captured> {
-    Captured::new(
-        points,
-        1,
-        None,
-        shift,
-        256,
-        960,
-        120,
-        [true, false, true, false],
-    )
-    .unwrap()
+    Captured::new(points, 1, None, shift, 256, 960, 120, [true, false, true, false]).unwrap()
 }
 fn host(grant: bool, budget: usize) -> Host {
     let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        if grant {
-            vec![Capability::DrawingTools]
-        } else {
-            vec![]
-        },
+        Limits { memory: 8 * 1024 * 1024, ..Default::default() },
+        if grant { vec![Capability::DrawingTools] } else { vec![] },
     )
     .unwrap();
     h.lua.set_app_data(NativeBudget::isolated(budget));
@@ -44,14 +27,7 @@ fn host(grant: bool, budget: usize) -> Host {
 fn exact_native_samples_relative_coordinates_and_independent_batches() {
     let h = host(true, 4 * 1024 * 1024);
     let base = 9_007_199_254_741_002;
-    let s = input(
-        &[
-            (base, 128., 0.),
-            (base + 1, 130., 0.5),
-            (base + 2, 129., 1.),
-        ],
-        -i128::from(base) - 1,
-    );
+    let s = input(&[(base, 128., 0.), (base + 1, 130., 0.5), (base + 2, 129., 1.)], -i128::from(base) - 1);
     set_input(&h.lua, Some(s));
     let result = h
         .run(
@@ -75,15 +51,8 @@ fn exact_native_samples_relative_coordinates_and_independent_batches() {
         )
         .unwrap();
     assert_eq!(result, Plain::String("exact".into()));
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
-    h.run(
-        "expired.lua",
-        "assert(not pcall(function()kept:point(1)end));kept=nil;collectgarbage('collect')",
-    )
-    .unwrap();
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
+    h.run("expired.lua", "assert(not pcall(function()kept:point(1)end));kept=nil;collectgarbage('collect')").unwrap();
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
 }
 #[test]
@@ -106,38 +75,20 @@ fn native_capture_limits_and_nonfinite_or_unordered_samples_are_refused() {
     let mut too_many = points;
     too_many.push((10, 60., 0.));
     assert!(Captured::new(&too_many, 1, None, 0, 128, 960, 120, [false; 4]).is_err());
-    for (keys, ppq, snap, shift) in [
-        (127, 960, 120, 0),
-        (128, 0, 120, 0),
-        (256, 960, 0, 0),
-        (128, 960, 120, i128::MIN),
-    ] {
-        assert!(
-            Captured::new(&[(0, 1., 0.)], 1, None, shift, keys, ppq, snap, [false; 4]).is_err()
-        );
+    for (keys, ppq, snap, shift) in [(127, 960, 120, 0), (128, 0, 120, 0), (256, 960, 0, 0), (128, 960, 120, i128::MIN)]
+    {
+        assert!(Captured::new(&[(0, 1., 0.)], 1, None, shift, keys, ppq, snap, [false; 4]).is_err());
     }
 }
 #[test]
 fn permission_native_target_identity_close_and_quota_are_enforced() {
     let h = host(false, 4 * 1024 * 1024);
     set_input(&h.lua, Some(input(&[(0, 1., 0.)], 0)));
-    assert_eq!(
-        h.run("denied.lua", "native_stroke(1,nil,256)")
-            .unwrap_err()
-            .category,
-        Category::Capability
-    );
+    assert_eq!(h.run("denied.lua", "native_stroke(1,nil,256)").unwrap_err().category, Category::Capability);
     let h = host(true, 4 * 1024 * 1024);
-    for source in [
-        "native_stroke(2,nil,256)",
-        "native_stroke(1,1,256)",
-        "native_stroke(1,nil,128)",
-    ] {
+    for source in ["native_stroke(2,nil,256)", "native_stroke(1,1,256)", "native_stroke(1,nil,128)"] {
         set_input(&h.lua, Some(input(&[(0, 1., 0.)], 0)));
-        assert_eq!(
-            h.run("stale.lua", source).unwrap_err().category,
-            Category::Expired
-        );
+        assert_eq!(h.run("stale.lua", source).unwrap_err().category, Category::Expired);
     }
     set_input(&h.lua, Some(input(&[(0, 1., 0.)], 0)));
     h.run("close.lua","local s=native_stroke(1,nil,256);assert(s:close());assert(not s:close());assert(not pcall(function()s:info()end));assert(not pcall(function()native_stroke(1,nil,256)end))").unwrap();
@@ -145,21 +96,14 @@ fn permission_native_target_identity_close_and_quota_are_enforced() {
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
     let h = host(true, HANDLE_BYTES + 512);
     set_input(&h.lua, Some(input(&[(0, 1., 0.)], 0)));
-    assert_eq!(
-        h.run("quota.lua", "native_stroke(1,nil,256)")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(h.run("quota.lua", "native_stroke(1,nil,256)").unwrap_err().category, Category::Budget);
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
     assert!(h.run("no-input.lua", "native_stroke(1,nil,256)").is_err());
 }
 #[test]
 fn bounded_batch_reads_cover_maximum_capture_with_small_vm_and_cancel_cleanup() {
     let h = host(true, 4 * 1024 * 1024);
-    let points = (0..MAX_STROKE_POINTS)
-        .map(|i| (i as u64, (i % 256) as f64, i as f64 / 1000.))
-        .collect::<Vec<_>>();
+    let points = (0..MAX_STROKE_POINTS).map(|i| (i as u64, (i % 256) as f64, i as f64 / 1000.)).collect::<Vec<_>>();
     set_input(&h.lua, Some(input(&points, 0)));
     h.run(
         "stream.lua",
@@ -188,15 +132,16 @@ fn bounded_batch_reads_cover_maximum_capture_with_small_vm_and_cancel_cleanup() 
         )
         .unwrap();
     set_input(&h.lua, Some(input(&[(0, 1., 0.)], 0)));
-    assert_eq!(h.run("cancel.lua","retained=native_stroke(1,nil,256);native_cancel();pcall(function()retained:batch(1,1)end)").unwrap_err().category,Category::Canceled);
     assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
+        h.run(
+            "cancel.lua",
+            "retained=native_stroke(1,nil,256);native_cancel();pcall(function()retained:batch(1,1)end)"
+        )
+        .unwrap_err()
+        .category,
+        Category::Canceled
     );
-    h.run(
-        "reuse.lua",
-        "retained=nil;collectgarbage('collect');return true",
-    )
-    .unwrap();
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
+    h.run("reuse.lua", "retained=nil;collectgarbage('collect');return true").unwrap();
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
 }

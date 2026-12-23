@@ -1,26 +1,26 @@
-//! Note editing: creation, deletion, movement, resizing, copy/paste and the Flip /
-//! Scale transforms.
+//! Note editing: creation, deletion, movement, resizing, copy/paste and the Flip / Scale transforms.
 //!
 //! # Atomicity
 //!
-//! Every operation validates its complete result *before* touching the document. An
-//! operation either changes every selected note or none; a rejected request leaves
-//! the document bit-for-bit unchanged (verified by fingerprint tests). No operation
-//! snapshots the document.
+//! Every operation validates its complete result *before* touching the document. An operation either changes every
+//! selected note or none; a rejected request leaves the document bit-for-bit unchanged (verified by fingerprint tests).
+//! No operation snapshots the document.
 //!
 //! # Prepare / commit
 //!
-//! Operations that can be expensive on huge selections are split into a pure
-//! `prepare_*` step, which only reads the document and may run on a worker thread,
-//! and a cheap [`commit`] step that applies the prepared result on the owning
-//! thread. A prepared edit remembers the note host (a track's own notes or an
-//! owned content, [`target`]) and the note-store revision it was computed
-//! from, so a stale result (the document changed meanwhile) is refused.
+//! Operations that can be expensive on huge selections are split into a pure `prepare_*` step, which only reads the
+//! document and may run on a worker thread, and a cheap [`commit`] step that applies the prepared result on the owning
+//! thread. A prepared edit remembers the note host (a track's own notes or an owned content, [`target`]) and the
+//! note-store revision it was computed from, so a stale result (the document changed meanwhile) is refused.
 
+pub mod autoclips;
+pub mod automation;
 pub mod clip_merge;
+pub mod clip_ops;
 pub mod clip_repeat;
 pub mod clipboard;
 pub mod clips;
+pub mod conductor_props;
 pub mod controllers;
 pub mod curves;
 pub mod expr;
@@ -28,30 +28,37 @@ pub mod factor;
 pub mod folders;
 pub mod gate;
 pub mod interchange;
+pub mod layers;
+pub mod mass_change;
+pub mod melody_tempo;
 pub mod ops;
+pub mod patronize;
+pub mod patterns;
 pub mod ppqn;
 pub mod preview;
 pub mod quantize;
 pub mod ranges;
+pub mod rebar;
 pub mod target;
 pub mod transforms;
+pub mod visual_bpm;
 
 pub use clipboard::Clipboard;
 pub use controllers::{ControllerKind, ControllerPoint, EventsEdit};
 pub use factor::{ExactFactor, FactorError};
 pub use ops::*;
 pub use quantize::{
-    QuantizeMode, QuantizePreview, QuantizeSpec, prepare_quantize, preview_quantize,
-    preview_quantize_all,
+    QuantizeMode, QuantizePreview, QuantizeSpec, prepare_quantize, preview_quantize, preview_quantize_all,
 };
 pub use target::{EventsWork, HostView, NoteTarget, note_host, note_view, notes_mut};
 pub use transforms::*;
 
 use crate::midi::group_digits;
 use crate::model::clip::ContentRef;
-use crate::model::note::NoteRecord;
+use crate::model::note::{AsNote, NoteRecord, SubchannelId};
 use crate::model::note_store::NoteStoreError;
 use crate::model::track::TrackId;
+use crate::transform::TNote;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -70,8 +77,7 @@ pub enum EditError {
         operation: &'static str,
         earliest: i128,
     },
-    /// The result would leave the project's keys (0..=`top`: 127, or 255 in
-    /// 256-Key Mode).
+    /// The result would leave the project's keys (0..=`top`: 127, or 255 in 256-Key Mode).
     PitchOutOfRange {
         operation: &'static str,
         lowest: i32,
@@ -187,7 +193,7 @@ impl EditError {
                 t.clone()
             }
             EditError::UndoTooLarge { needed, limit } => format!(
-                "Undo information for this edit needs about {} MB, more than the {} MB undo memory. Nothing was changed.",
+                "Undo information for this edit needs about {} MB, more than the {} MB of memory left for it. Nothing was changed.",
                 needed / (1024 * 1024) + 1,
                 limit / (1024 * 1024)
             ),
@@ -228,9 +234,7 @@ impl From<FactorError> for EditError {
 impl From<NoteStoreError> for EditError {
     fn from(e: NoteStoreError) -> Self {
         match e {
-            NoteStoreError::EndOverflow { .. } => EditError::TickOverflow {
-                operation: "This edit",
-            },
+            NoteStoreError::EndOverflow { .. } => EditError::TickOverflow { operation: "This edit" },
             NoteStoreError::DurationOutOfRange => EditError::DurationTooShort,
             NoteStoreError::OutOfMemory { bytes } => EditError::OutOfMemory { bytes },
             NoteStoreError::UnsortedBatch => EditError::Stale,
@@ -247,7 +251,8 @@ pub struct EditControl<'a> {
 }
 
 impl EditControl<'_> {
-    pub(crate) fn tick(&self, done: u64) -> Result<(), EditError> {
+    /// Reports `done` and ends the work once it was cancelled.
+    pub fn tick(&self, done: u64) -> Result<(), EditError> {
         if let Some(p) = self.progress {
             p.store(done, Ordering::Relaxed);
         }
@@ -278,31 +283,137 @@ pub fn identity_pitch_table() -> Box<PitchTable> {
     t
 }
 
+/// The notes a replacing edit writes, sorted by start: records, or a
+/// transform's results as they are (a large Apply makes no second copy).
+#[derive(Clone, Debug)]
+pub enum NoteList {
+    Records(Vec<NoteRecord>),
+    Results(Vec<TNote>),
+}
+
+/// Runs the same code on the notes of a [`NoteList`], whatever they are.
+macro_rules! on_notes {
+    ($list:expr, $notes:ident => $code:expr) => {
+        match $list {
+            $crate::editor::NoteList::Records($notes) => $code,
+            $crate::editor::NoteList::Results($notes) => $code,
+        }
+    };
+}
+pub(crate) use on_notes;
+
+impl NoteList {
+    pub fn len(&self) -> usize {
+        on_notes!(self, v => v.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self, i: usize) -> NoteRecord {
+        on_notes!(self, v => v[i].note())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = NoteRecord> + '_ {
+        (0..self.len()).map(|i| self.get(i))
+    }
+
+    /// The notes as records that can be changed.
+    pub fn records_mut(&mut self) -> &mut Vec<NoteRecord> {
+        if let NoteList::Results(v) = self {
+            *self = NoteList::Records(v.iter().map(TNote::to_record).collect());
+        }
+        match self {
+            NoteList::Records(v) => v,
+            NoteList::Results(_) => unreachable!("converted above"),
+        }
+    }
+
+    /// The subchannels the notes use, each with its first note's MIDI channel.
+    pub(crate) fn subchannels(&self) -> Vec<(SubchannelId, u8)> {
+        on_notes!(self, v => used_subchannels(v))
+    }
+}
+
+/// The subchannels `notes` use, each with its first note's MIDI channel, in the order they appear.
+pub(crate) fn used_subchannels<N: AsNote>(notes: &[N]) -> Vec<(SubchannelId, u8)> {
+    first_of_each(notes, |n| n.sub.0).into_iter().map(|n| (n.sub, n.attrs.channel())).collect()
+}
+
+/// The first note of every different `id`, in order.
+pub(crate) fn first_of_each<N: AsNote>(notes: &[N], id: impl Fn(&NoteRecord) -> u32 + Sync) -> Vec<NoteRecord> {
+    /// Ids below this are looked up in a table of bits.
+    const SMALL: usize = 4096;
+    let parts = in_parts(notes, |_, part| {
+        let mut found = Vec::new();
+        let mut small = [0u64; SMALL / 64];
+        let mut large = std::collections::HashSet::new();
+        for n in part.iter().map(N::note) {
+            let id = id(&n);
+            let new = if (id as usize) < SMALL {
+                let word = &mut small[id as usize / 64];
+                let bit = 1 << (id % 64);
+                let new = *word & bit == 0;
+                *word |= bit;
+                new
+            } else {
+                large.insert(id)
+            };
+            if new {
+                found.push(n);
+            }
+        }
+        found
+    });
+    let mut seen = std::collections::HashSet::new();
+    let mut all: Vec<NoteRecord> = parts.into_iter().flatten().collect();
+    all.retain(|n| seen.insert(id(n)));
+    all
+}
+
+/// `f(first, part)` for every part of `notes` (`first` is the part's position), on several threads.
+fn in_parts<N: AsNote, R: Send>(notes: &[N], f: impl Fn(usize, &[N]) -> R + Sync) -> Vec<R> {
+    const PART: usize = 1 << 16;
+    let threads = crate::par::threads(notes.len());
+    crate::par::map(notes.len().div_ceil(PART), threads, |p| {
+        let from = p * PART;
+        f(from, &notes[from..notes.len().min(from + PART)])
+    })
+}
+
+impl From<Vec<NoteRecord>> for NoteList {
+    fn from(v: Vec<NoteRecord>) -> NoteList {
+        NoteList::Records(v)
+    }
+}
+
+impl PartialEq for NoteList {
+    fn eq(&self, other: &NoteList) -> bool {
+        self.len() == other.len() && (0..self.len()).all(|i| self.get(i) == other.get(i))
+    }
+}
+
+impl Eq for NoteList {}
+
 /// The result of a `prepare_*` call, applied with [`commit`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreparedEdit {
     /// Nothing to do (for example Scale by exactly 1).
     Identity,
-    /// Replace the selected notes with `records` (sorted by start); the new notes
-    /// are selected.
+    /// Replace the selected notes with `records` (sorted by start); the new notes are selected.
     ReplaceSelected {
         host: ContentRef,
         base_revision: u64,
-        records: Vec<NoteRecord>,
+        records: NoteList,
         /// Set when `records` are the selected notes shifted uniformly (a move), so
         /// the undo history can store the shift instead of a second copy.
         shift: Option<Shift>,
     },
-    /// v0.9 V09-S39 (Draw "replace under the stroke"): replace the selected
-    /// notes with `records` (sorted by start) and delete the unselected notes
-    /// equal to `erase` (each record one note, found when applied) — one
-    /// change, undone and redone as one patch like [`PreparedEdit::ReplaceSelected`].
-    ReplaceSelectedErasing {
-        host: ContentRef,
-        base_revision: u64,
-        records: Vec<NoteRecord>,
-        erase: Vec<NoteRecord>,
-    },
+    /// v0.9 V09-S39 (Draw "replace under the stroke"): replace the selected notes with `records` (sorted by start) and
+    /// delete the unselected notes equal to `erase` (each record one note, found when applied) — one change, undone and
+    /// redone as one patch like [`PreparedEdit::ReplaceSelected`].
+    ReplaceSelectedErasing { host: ContentRef, base_revision: u64, records: Vec<NoteRecord>, erase: Vec<NoteRecord> },
     /// Rewrite the pitch of every selected note through `table` (time order is
     /// unaffected, so no index rebuild is needed).
     RemapSelectedPitch {
@@ -316,7 +427,7 @@ pub enum PreparedEdit {
     InsertSelected {
         host: ContentRef,
         base_revision: u64,
-        records: Vec<NoteRecord>,
+        records: std::sync::Arc<Vec<NoteRecord>>,
         /// The track whose subchannel table interprets the records (the host
         /// itself, or the track an owned content is edited on).
         subs_track: TrackId,
@@ -331,11 +442,9 @@ impl PreparedEdit {
     pub fn affected_notes(&self) -> usize {
         match self {
             PreparedEdit::Identity => 0,
-            PreparedEdit::ReplaceSelected { records, .. }
-            | PreparedEdit::InsertSelected { records, .. } => records.len(),
-            PreparedEdit::ReplaceSelectedErasing { records, erase, .. } => {
-                records.len() + erase.len()
-            }
+            PreparedEdit::ReplaceSelected { records, .. } => records.len(),
+            PreparedEdit::InsertSelected { records, .. } => records.len(),
+            PreparedEdit::ReplaceSelectedErasing { records, erase, .. } => records.len() + erase.len(),
             PreparedEdit::RemapSelectedPitch { notes, .. } => *notes,
         }
     }
@@ -346,36 +455,24 @@ impl PreparedEdit {
 pub fn commit(doc: &mut crate::model::PlumDocument, edit: PreparedEdit) -> Result<(), EditError> {
     match edit {
         PreparedEdit::Identity => Ok(()),
-        PreparedEdit::ReplaceSelected {
-            host,
-            base_revision,
-            records,
-            ..
-        } => {
+        PreparedEdit::ReplaceSelected { host, base_revision, records, .. } => {
             let keys = doc.project().keys;
             let notes = doc.notes_of_mut(host).ok_or(EditError::Stale)?;
             if notes.revision() != base_revision {
                 return Err(EditError::Stale);
             }
-            check_sorted_records(&records)?;
-            check_keys(&records, keys)?;
+            on_notes!(&records, v => check_records(v, keys))?;
             notes.remove_selected();
-            notes.insert_sorted_batch(&records, true)?;
+            on_notes!(&records, v => notes.insert_sorted_batch(v, true))?;
             Ok(())
         }
-        PreparedEdit::ReplaceSelectedErasing {
-            host,
-            base_revision,
-            records,
-            erase,
-        } => {
+        PreparedEdit::ReplaceSelectedErasing { host, base_revision, records, erase } => {
             let keys = doc.project().keys;
             let notes = doc.notes_of_mut(host).ok_or(EditError::Stale)?;
             if notes.revision() != base_revision {
                 return Err(EditError::Stale);
             }
-            check_sorted_records(&records)?;
-            check_keys(&records, keys)?;
+            check_records(&records, keys)?;
             let gone = erase_ranks(notes, &erase)?;
             let mut all: Vec<usize> = notes.selected_ranks().iter().collect();
             all.extend(gone.iter().map(|g| g.0));
@@ -384,19 +481,12 @@ pub fn commit(doc: &mut crate::model::PlumDocument, edit: PreparedEdit) -> Resul
             for r in all {
                 b.push(r);
             }
-            notes
-                .select_ranks(&b.finish())
-                .map_err(|_| EditError::Stale)?;
+            notes.select_ranks(&b.finish()).map_err(|_| EditError::Stale)?;
             notes.remove_selected();
             notes.insert_sorted_batch(&records, true)?;
             Ok(())
         }
-        PreparedEdit::RemapSelectedPitch {
-            host,
-            base_revision,
-            table,
-            ..
-        } => {
+        PreparedEdit::RemapSelectedPitch { host, base_revision, table, .. } => {
             let notes = doc.notes_of_mut(host).ok_or(EditError::Stale)?;
             if notes.revision() != base_revision {
                 return Err(EditError::Stale);
@@ -404,31 +494,24 @@ pub fn commit(doc: &mut crate::model::PlumDocument, edit: PreparedEdit) -> Resul
             notes.map_selected_attrs(|a| {
                 // Table entries were validated against the project's key
                 // range during prepare.
-                a.with_pitch_wide(table[usize::from(a.pitch())])
-                    .unwrap_or(a)
+                a.with_pitch_wide(table[usize::from(a.pitch())]).unwrap_or(a)
             });
             Ok(())
         }
-        PreparedEdit::InsertSelected {
-            host,
-            base_revision,
-            records,
-            subs_track,
-            new_subs,
-        } => {
+        PreparedEdit::InsertSelected { host, base_revision, records, subs_track, new_subs } => {
             let keys = doc.project().keys;
             if doc.notes_of(host).ok_or(EditError::Stale)?.revision() != base_revision {
                 return Err(EditError::Stale);
             }
-            check_sorted_records(&records)?;
-            check_keys(&records, keys)?;
+            check_records(&records, keys)?;
             let table = doc
                 .track_by_id(subs_track)
                 .ok_or(EditError::Stale)?
                 .subchannels()
                 .swapped(&[], &new_subs)
                 .map_err(EditError::Invalid)?;
-            if records.iter().any(|r| !table.contains(r.sub)) {
+            let used = used_subchannels(&records[..]);
+            if used.iter().any(|(id, _)| !table.contains(*id)) {
                 return Err(EditError::Stale);
             }
             let notes = doc.notes_of_mut(host).ok_or(EditError::Stale)?;
@@ -446,21 +529,30 @@ pub fn commit(doc: &mut crate::model::PlumDocument, edit: PreparedEdit) -> Resul
 
 /// Re-checks the invariants `insert_sorted_batch` relies on so that the removal in
 /// `ReplaceSelected` can never be followed by a failing insertion.
-/// Every record's pitch is a key of the project (v0.9: a standard project
-/// never receives a pitch above 127 — a paste or score from a 256-key project
-/// is refused, never clamped).
-fn check_keys(
-    records: &[NoteRecord],
-    keys: crate::model::project::KeyRange,
-) -> Result<(), EditError> {
+fn check_records<N: AsNote>(records: &[N], keys: crate::model::project::KeyRange) -> Result<(), EditError> {
     let top = keys.max_pitch();
-    if let Some(hi) = records
-        .iter()
-        .map(|r| r.attrs.pitch())
-        .filter(|&p| p > top)
-        .max()
-    {
-        let lo = records.iter().map(|r| r.attrs.pitch()).min().unwrap_or(hi);
+    let fine = in_parts(records, |from, part| {
+        let mut last = from.checked_sub(1).map_or(0, |i| records[i].start());
+        let mut ok = true;
+        for r in part.iter().map(N::note) {
+            ok &= last <= r.start_tick && r.end_tick().is_some() && r.attrs.pitch() <= top;
+            last = r.start_tick;
+        }
+        ok
+    });
+    if fine.into_iter().all(|ok| ok) {
+        return Ok(());
+    }
+    check_sorted_records(records)?;
+    check_keys(records, keys)
+}
+
+/// Every record's pitch is a key of the project (v0.9: a standard project never receives a pitch above 127 — a paste or
+/// score from a 256-key project is refused, never clamped).
+fn check_keys<N: AsNote>(records: &[N], keys: crate::model::project::KeyRange) -> Result<(), EditError> {
+    let top = keys.max_pitch();
+    if let Some(hi) = records.iter().map(|r| r.note().attrs.pitch()).filter(|&p| p > top).max() {
+        let lo = records.iter().map(|r| r.note().attrs.pitch()).min().unwrap_or(hi);
         return Err(EditError::PitchOutOfRange {
             operation: "This edit",
             lowest: i32::from(lo),
@@ -471,13 +563,11 @@ fn check_keys(
     Ok(())
 }
 
-/// The ranks of the unselected notes equal to `records` (each record one
-/// note), sorted, with their records ([`PreparedEdit::ReplaceSelectedErasing`]).
-/// A record without its note is stale. O(records × notes sounding at their
+/// The ranks of the unselected notes equal to `records` (each record one note), sorted, with their records
+/// ([`PreparedEdit::ReplaceSelectedErasing`]). A record without its note is stale. O(records × notes sounding at their
 /// starts).
 pub(crate) fn erase_ranks(
-    store: &crate::model::NoteStore,
-    records: &[NoteRecord],
+    store: &crate::model::NoteStore, records: &[NoteRecord],
 ) -> Result<Vec<(usize, NoteRecord)>, EditError> {
     let mut out: Vec<(usize, NoteRecord)> = Vec::with_capacity(records.len());
     let mut taken = std::collections::HashSet::new();
@@ -501,22 +591,19 @@ pub(crate) fn erase_ranks(
     Ok(out)
 }
 
-fn check_sorted_records(records: &[NoteRecord]) -> Result<(), EditError> {
+fn check_sorted_records<N: AsNote>(records: &[N]) -> Result<(), EditError> {
     for w in records.windows(2) {
-        if w[0].start_tick > w[1].start_tick {
+        if w[0].start() > w[1].start() {
             return Err(EditError::Stale);
         }
     }
-    if records.iter().any(|r| r.end_tick().is_none()) {
-        return Err(EditError::TickOverflow {
-            operation: "This edit",
-        });
+    if records.iter().any(|r| r.note().end_tick().is_none()) {
+        return Err(EditError::TickOverflow { operation: "This edit" });
     }
     Ok(())
 }
 
-/// Parses a typed note velocity: a whole number from 1 to 127. Out-of-range
-/// values are refused, never clamped.
+/// Parses a typed note velocity: a whole number from 1 to 127. Out-of-range values are refused, never clamped.
 pub fn parse_velocity(input: &str) -> Result<u8, EditError> {
     let t = input.trim();
     match t.parse::<i64>() {
@@ -524,9 +611,7 @@ pub fn parse_velocity(input: &str) -> Result<u8, EditError> {
         Ok(0) => Err(EditError::VelocityText(
             "Velocity 0 would turn the note off; note velocities range from 1 to 127.".into(),
         )),
-        Ok(_) => Err(EditError::VelocityText(
-            "Note velocities range from 1 to 127.".into(),
-        )),
+        Ok(_) => Err(EditError::VelocityText("Note velocities range from 1 to 127.".into())),
         Err(_) => Err(EditError::VelocityText(format!(
             "\"{}\" is not a whole number. Enter a velocity from 1 to 127.",
             t.chars().take(40).collect::<String>()
@@ -540,9 +625,7 @@ pub fn parse_gate(input: &str) -> Result<u64, EditError> {
     let t = input.trim();
     let s = t.replace(['_', ','], "");
     if s.is_empty() {
-        return Err(EditError::GateText(
-            "Enter a gate length in ticks, for example 240.".into(),
-        ));
+        return Err(EditError::GateText("Enter a gate length in ticks, for example 240.".into()));
     }
     if let Some(rest) = s.strip_prefix('-')
         && !rest.is_empty()
@@ -557,9 +640,7 @@ pub fn parse_gate(input: &str) -> Result<u64, EditError> {
         )));
     }
     match s.parse::<u64>() {
-        Ok(0) => Err(EditError::GateText(
-            "The gate must be at least 1 tick.".into(),
-        )),
+        Ok(0) => Err(EditError::GateText("The gate must be at least 1 tick.".into())),
         Ok(v) => Ok(v),
         Err(_) => Err(EditError::GateText(format!(
             "The gate can be at most {} ticks (the largest tick PlumSpirit can store).",
@@ -571,8 +652,7 @@ pub fn parse_gate(input: &str) -> Result<u64, EditError> {
 /// Reserves a vector for `n` records, failing gracefully instead of aborting.
 pub(crate) fn try_records(n: usize) -> Result<Vec<NoteRecord>, EditError> {
     let mut v = Vec::new();
-    v.try_reserve_exact(n).map_err(|_| EditError::OutOfMemory {
-        bytes: n.saturating_mul(std::mem::size_of::<NoteRecord>()),
-    })?;
+    v.try_reserve_exact(n)
+        .map_err(|_| EditError::OutOfMemory { bytes: n.saturating_mul(std::mem::size_of::<NoteRecord>()) })?;
     Ok(v)
 }

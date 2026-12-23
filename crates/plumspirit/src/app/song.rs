@@ -1,6 +1,5 @@
-//! Song-level editing: the Conductor (tempo, time signatures, markers), the
-//! Pitch Bend / Pan / BPM lanes, the Erase tool, Quantize and the numeric Gate /
-//! Velocity / Zoom fields. Every change goes through the undo history as one
+//! Song-level editing: the Conductor (tempo, time signatures, markers), the Pitch Bend / Pan / BPM lanes, the Erase
+//! tool, Quantize and the numeric Gate / Velocity / Zoom fields. Every change goes through the undo history as one
 //! operation; dialogs validate before anything changes.
 
 use super::PlumSpiritApp;
@@ -32,18 +31,12 @@ pub struct SelectionSummary {
 impl PlumSpiritApp {
     // ------------------------------------------------------------ helpers
 
-    /// Applies a prepared Conductor edit as one undo step. Returns true when the
-    /// song changed.
-    pub(super) fn apply_conductor(
-        &mut self,
-        edit: Result<ConductorEdit, ConductorError>,
-        label: &'static str,
-    ) -> bool {
+    /// Applies a prepared Conductor edit as one undo step. Returns true when the song changed.
+    pub(super) fn apply_conductor(&mut self, edit: Result<ConductorEdit, ConductorError>, label: &'static str) -> bool {
         match edit {
             Ok(edit) => {
-                let changed = self
-                    .apply_op(Operation::Conductor { edit, label })
-                    .is_some_and(|o| o != Outcome::Unchanged);
+                let changed =
+                    self.apply_op(Operation::Conductor { edit, label }).is_some_and(|o| o != Outcome::Unchanged);
                 if changed {
                     self.meter = None;
                     self.set_status(format!("{label}."), StatusKind::Info);
@@ -59,15 +52,12 @@ impl PlumSpiritApp {
 
     /// Readable position for dialogs: "Bar 3 · Beat 2 (tick 1,920)".
     fn position_hint(&mut self, tick: u64) -> String {
-        let bar = self
-            .meter_map()
-            .map(|m| m.describe(tick))
-            .unwrap_or_default();
+        let bar = self.meter_map().map(|m| m.describe(tick)).unwrap_or_default();
         format!("{bar} (tick {})", group_digits(tick))
     }
 
     /// The edit / playback position (where Song → Add … puts new entries).
-    fn insert_position(&self) -> u64 {
+    pub(super) fn insert_position(&self) -> u64 {
         self.transport.position()
     }
 
@@ -87,15 +77,10 @@ impl PlumSpiritApp {
         {
             return s;
         }
-        // L-S38: one columnar pass in the engine (fully selected chunks by
-        // column), not a closure per selected note.
+        // L-S38: one columnar pass in the engine (fully selected chunks by column), not a closure per selected note.
         let u = t.notes.selection_uniformity();
-        let s = SelectionSummary {
-            count: t.notes.selected_count(),
-            muted: u.muted,
-            gate: u.gate,
-            velocity: u.velocity,
-        };
+        let s =
+            SelectionSummary { count: t.notes.selected_count(), muted: u.muted, gate: u.gate, velocity: u.velocity };
         self.summary = Some((key, s));
         s
     }
@@ -106,16 +91,9 @@ impl PlumSpiritApp {
         match parse_gate(text) {
             Ok(g) => {
                 let ti = self.edit_target();
-                if let Some(Outcome::Notes(n)) = self.apply_op(Operation::SetDuration {
-                    track: ti,
-                    duration: g,
-                }) {
+                if let Some(Outcome::Notes(n)) = self.apply_op(Operation::SetDuration { track: ti, duration: g }) {
                     self.set_status(
-                        format!(
-                            "Gate {} ticks set on {} note(s).",
-                            group_digits(g),
-                            group_digits(n as u64)
-                        ),
+                        format!("Gate {} ticks set on {} note(s).", group_digits(g), group_digits(n as u64)),
                         StatusKind::Info,
                     );
                 }
@@ -132,10 +110,7 @@ impl PlumSpiritApp {
                 self.settings.default_gate = plumspirit_engine::editor::gate::DefaultGate::Ticks(g);
                 self.save_settings();
                 self.set_status(
-                    format!(
-                        "New notes: {} ticks (Custom). Existing notes are unchanged.",
-                        group_digits(g)
-                    ),
+                    format!("New notes: {} ticks (Custom). Existing notes are unchanged.", group_digits(g)),
                     StatusKind::Info,
                 );
             }
@@ -147,10 +122,7 @@ impl PlumSpiritApp {
         match parse_velocity(text) {
             Ok(v) => {
                 let ti = self.edit_target();
-                if let Some(Outcome::Notes(n)) = self.apply_op(Operation::SetVelocity {
-                    track: ti,
-                    velocity: v,
-                }) {
+                if let Some(Outcome::Notes(n)) = self.apply_op(Operation::SetVelocity { track: ti, velocity: v }) {
                     self.set_status(
                         format!("Velocity {v} set on {} note(s).", group_digits(n as u64)),
                         StatusKind::Info,
@@ -162,8 +134,7 @@ impl PlumSpiritApp {
     }
 
     pub(super) fn commit_zoom_text(&mut self, text: &str, x_axis: bool) {
-        let in_track_list =
-            self.main_view == super::track_list::MainView::TrackList && self.open.is_some();
+        let in_track_list = self.main_view == super::track_list::MainView::TrackList && self.open.is_some();
         let result = viewport::parse_percent(text).and_then(|p| {
             if in_track_list {
                 match (x_axis, self.open.as_ref().map(|o| o.doc.clone())) {
@@ -203,14 +174,8 @@ impl PlumSpiritApp {
         for r in &ranks {
             b.push(*r);
         }
-        if let Some(Outcome::Notes(n)) = self.apply_op(Operation::EraseNotes {
-            track: ti,
-            ranks: b.finish(),
-        }) {
-            self.set_status(
-                format!("Erased {} note(s).", group_digits(n as u64)),
-                StatusKind::Info,
-            );
+        if let Some(Outcome::Notes(n)) = self.apply_op(Operation::EraseNotes { track: ti, ranks: b.finish() }) {
+            self.set_status(format!("Erased {} note(s).", group_digits(n as u64)), StatusKind::Info);
         }
     }
 
@@ -309,9 +274,7 @@ impl PlumSpiritApp {
         };
         // Start from the signature in effect there; snap the position to the bar.
         let s = *doc.conductor().signature_at(tick);
-        let at = self
-            .meter_map()
-            .map_or(tick, |m| m.bar_start_at_or_before(tick));
+        let at = self.meter_map().map_or(tick, |m| m.bar_start_at_or_before(tick));
         let hint = self.position_hint(at);
         self.dialog = Some(Dialog::TimeSignature {
             id: None,
@@ -331,40 +294,23 @@ impl PlumSpiritApp {
         };
         let c = doc.conductor();
         let (tick, bpm, linear, first) = match id.and_then(|id| c.tempo_by_id(id)) {
-            Some((i, p)) => (
-                p.tick,
-                format_tempo(p.value),
-                p.interp == Interp::Linear,
-                i == 0,
-            ),
+            Some((i, p)) => (p.tick, format_tempo(p.value), p.interp == Interp::Linear, i == 0),
             None => {
                 let p = c.tempo_points()[c.tempo_index_at(tick)];
                 (tick, format_tempo(p.value), false, false)
             }
         };
         let hint = self.position_hint(tick);
-        self.dialog = Some(Dialog::Tempo {
-            id,
-            tick: tick.to_string(),
-            bpm,
-            linear,
-            first,
-            hint,
-            error: None,
-            focused: false,
-        });
+        self.dialog =
+            Some(Dialog::Tempo { id, tick: tick.to_string(), bpm, linear, first, hint, error: None, focused: false });
     }
 
     pub(super) fn apply_events(
-        &mut self,
-        edit: Result<controllers::EventsEdit, editor::EditError>,
-        label: &'static str,
+        &mut self, edit: Result<controllers::EventsEdit, editor::EditError>, label: &'static str,
     ) {
         match edit {
             Ok(edit) => {
-                let changed = self
-                    .apply_op(Operation::Events { edit, label })
-                    .is_some_and(|o| o != Outcome::Unchanged);
+                let changed = self.apply_op(Operation::Events { edit, label }).is_some_and(|o| o != Outcome::Unchanged);
                 if changed {
                     self.set_status(format!("{label}."), StatusKind::Info);
                 }
@@ -386,9 +332,7 @@ impl PlumSpiritApp {
             return true;
         }
         if let Some(id) = self.roll.selected_signature {
-            let first = self
-                .doc()
-                .and_then(|d| d.conductor().time_signatures().first().map(|s| s.id));
+            let first = self.doc().and_then(|d| d.conductor().time_signatures().first().map(|s| s.id));
             if first != Some(id) {
                 self.apply_song_action(RollAction::DeleteSignature(id));
                 self.roll.selected_signature = None;
@@ -416,114 +360,55 @@ impl PlumSpiritApp {
             return Ok(());
         };
         match dialog {
-            Dialog::Marker {
-                id,
-                title,
-                chapter,
-                start,
-                end,
-                by_duration,
-                ..
-            } => {
+            Dialog::Marker { id, title, chapter, start, end, by_duration, .. } => {
                 let s = parse_tick(&start, "start")?;
                 let e = if chapter {
                     let v = parse_tick(&end, if by_duration { "duration" } else { "end" })?;
                     Some(if by_duration {
-                        s.checked_add(v)
-                            .ok_or("The chapter would end beyond the largest possible tick.")?
+                        s.checked_add(v).ok_or("The chapter would end beyond the largest possible tick.")?
                     } else {
                         v
                     })
                 } else {
                     None
                 };
-                let edit = self
-                    .doc()
-                    .map(|d| d.conductor().prepare_set_marker(id, s, e, &title))
-                    .ok_or_else(String::new)?;
+                let edit =
+                    self.doc().map(|d| d.conductor().prepare_set_marker(id, s, e, &title)).ok_or_else(String::new)?;
                 let edit = edit.map_err(|e| e.to_string())?;
-                self.apply_conductor(
-                    Ok(edit),
-                    if id.is_some() {
-                        "Edit Marker"
-                    } else {
-                        "Add Marker"
-                    },
-                );
+                self.apply_conductor(Ok(edit), if id.is_some() { "Edit Marker" } else { "Add Marker" });
                 Ok(())
             }
-            Dialog::TimeSignature {
-                id,
-                tick,
-                numerator,
-                denominator,
-                first,
-                ..
-            } => {
+            Dialog::TimeSignature { id, tick, numerator, denominator, first, .. } => {
                 let n = parse_numerator(&numerator).map_err(|e| e.to_string())?;
                 let d = parse_denominator(&denominator).map_err(|e| e.to_string())?;
-                let t = if first {
-                    0
-                } else {
-                    parse_tick(&tick, "position")?
-                };
+                let t = if first { 0 } else { parse_tick(&tick, "position")? };
                 let edit = self
                     .doc()
                     .map(|doc| doc.conductor().prepare_set_signature(id, t, n, d))
                     .ok_or_else(String::new)?
                     .map_err(|e| e.to_string())?;
-                self.apply_conductor(
-                    Ok(edit),
-                    if id.is_some() {
-                        "Edit Time Signature"
-                    } else {
-                        "Add Time Signature"
-                    },
-                );
+                self.apply_conductor(Ok(edit), if id.is_some() { "Edit Time Signature" } else { "Add Time Signature" });
                 Ok(())
             }
-            Dialog::Tempo {
-                id,
-                tick,
-                bpm,
-                linear,
-                first,
-                ..
-            } => {
+            Dialog::KeySignature { tick, sharps, minor, .. } => {
+                let t = parse_tick(&tick, "position")?;
+                self.set_key_signature(t, Some((sharps, minor)));
+                Ok(())
+            }
+            Dialog::Tempo { id, tick, bpm, linear, first, .. } => {
                 // B1-0101: a tempo a MIDI file can store.
                 let b = Bpm::parse_midi(&bpm)?;
-                let t = if first {
-                    0
-                } else {
-                    parse_tick(&tick, "position")?
-                };
+                let t = if first { 0 } else { parse_tick(&tick, "position")? };
                 let interp = if linear { Interp::Linear } else { Interp::Step };
                 let edit = self
                     .doc()
-                    .map(|doc| {
-                        doc.conductor()
-                            .prepare_set_tempo(id, t, TempoValue::Bpm(b), interp)
-                    })
+                    .map(|doc| doc.conductor().prepare_set_tempo(id, t, TempoValue::Bpm(b), interp))
                     .ok_or_else(String::new)?
                     .map_err(|e| e.to_string())?;
-                self.apply_conductor(
-                    Ok(edit),
-                    if id.is_some() {
-                        "Change Tempo"
-                    } else {
-                        "Add Tempo Point"
-                    },
-                );
+                self.apply_conductor(Ok(edit), if id.is_some() { "Change Tempo" } else { "Add Tempo Point" });
                 Ok(())
             }
-            Dialog::Controller {
-                kind,
-                channel,
-                index,
-                tick,
-                value,
-                ..
-            } => {
+            Dialog::Controller { kind, channel, index, tick, value, .. } => {
                 let v = kind.parse(&value).map_err(|e| e.user_message())?;
                 let t = parse_tick(&tick, "position")?;
                 let ti = self.edit_target();
@@ -533,31 +418,18 @@ impl PlumSpiritApp {
                     .map(|tr| controllers::prepare_set(tr, kind, channel, index, t, v))
                     .ok_or_else(String::new)?
                     .map_err(|e| e.user_message())?;
-                self.apply_op(Operation::Events {
-                    edit,
-                    label: kind.label(),
-                });
+                self.apply_op(Operation::Events { edit, label: kind.label() });
                 Ok(())
             }
-            Dialog::MasterVolume {
-                id, tick, value, ..
-            } => {
-                let v = plumspirit_engine::model::conductor::parse_master_volume(&value)
-                    .map_err(|e| e.to_string())?;
+            Dialog::MasterVolume { id, tick, value, .. } => {
+                let v = plumspirit_engine::model::conductor::parse_master_volume(&value).map_err(|e| e.to_string())?;
                 let t = parse_tick(&tick, "position")?;
                 let edit = self
                     .doc()
                     .map(|d| d.conductor().prepare_set_master(id, t, v))
                     .ok_or_else(String::new)?
                     .map_err(|e| e.to_string())?;
-                self.apply_conductor(
-                    Ok(edit),
-                    if id.is_some() {
-                        "Change Master Volume"
-                    } else {
-                        "Add Master Volume"
-                    },
-                );
+                self.apply_conductor(Ok(edit), if id.is_some() { "Change Master Volume" } else { "Add Master Volume" });
                 Ok(())
             }
             Dialog::TrackProperties(draft, _) => self.apply_track_properties(&draft),
@@ -569,16 +441,12 @@ impl PlumSpiritApp {
                 if let Some(n) = chosen {
                     self.settings.curve.custom = n;
                 }
-                self.settings.graph_tool = crate::piano_roll::graph::GraphTool::Curve(
-                    plumspirit_engine::editor::curves::Shape::Custom,
-                );
+                self.settings.graph_tool =
+                    crate::piano_roll::graph::GraphTool::Curve(plumspirit_engine::editor::curves::Shape::Custom);
                 self.custom_expr = None;
                 self.save_settings();
                 self.set_status(
-                    format!(
-                        "Custom function “{}” selected for the f(t) tool.",
-                        self.settings.curve.custom
-                    ),
+                    format!("Custom function “{}” selected for the f(t) tool.", self.settings.curve.custom),
                     StatusKind::Info,
                 );
                 Ok(())
@@ -599,13 +467,16 @@ impl PlumSpiritApp {
             Dialog::TimeSignature { id: Some(id), .. } => {
                 self.apply_song_action(RollAction::DeleteSignature(id));
             }
+            Dialog::KeySignature { tick, .. } => {
+                if let Ok(t) = tick.trim().parse::<u64>() {
+                    self.set_key_signature(t, None);
+                }
+            }
             Dialog::Tempo { id: Some(id), .. } => {
                 let slot = self.active_graph;
                 self.apply_graph_action(slot, GraphAction::DeleteTempo(vec![id]));
             }
-            Dialog::Controller {
-                index: Some(index), ..
-            } => {
+            Dialog::Controller { index: Some(index), .. } => {
                 let slot = self.active_graph;
                 self.apply_graph_action(slot, GraphAction::DeleteControllers(vec![index]));
             }
@@ -621,11 +492,7 @@ impl PlumSpiritApp {
     /// The Conductor menu's Add Tempo Change / Time Signature / Marker
     /// (V09-S10): at `at` (the Track List's Conductor lane) or at the edit
     /// position; nothing when the Conductor's timing / markers are fixed.
-    pub(super) fn conductor_add(
-        &mut self,
-        what: crate::ui::track_panel::ConductorAdd,
-        at: Option<u64>,
-    ) {
+    pub(super) fn conductor_add(&mut self, what: crate::ui::track_panel::ConductorAdd, at: Option<u64>) {
         use crate::ui::track_panel::ConductorAdd;
         let Some(c) = self.doc().map(|d| d.conductor().clone()) else {
             return;
@@ -643,6 +510,7 @@ impl PlumSpiritApp {
             (Some(t), SongAdd::Marker) => self.open_marker_dialog(t),
             (Some(t), SongAdd::TimeSignature) => self.open_signature_dialog(t),
             (Some(t), SongAdd::Tempo) => self.open_tempo_dialog(None, t),
+            (Some(t), SongAdd::KeySignature) => self.open_key_dialog(t),
         }
     }
 
@@ -652,7 +520,44 @@ impl PlumSpiritApp {
             SongAdd::Marker => self.open_marker_dialog(tick),
             SongAdd::TimeSignature => self.open_signature_dialog(tick),
             SongAdd::Tempo => self.open_tempo_dialog(None, tick),
+            SongAdd::KeySignature => self.open_key_dialog(tick),
         }
+    }
+
+    /// v1.4 (parity S40): the Key Signature dialog at `tick` (snapped to its
+    /// bar), starting from the key in effect there.
+    pub(super) fn open_key_dialog(&mut self, tick: u64) {
+        let at = self.meter_map().map_or(tick, |m| m.bar_start_at_or_before(tick));
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let keys = controllers::key_signatures(doc);
+        let now = keys.iter().rev().find(|k| k.tick <= at).copied();
+        let (sharps, minor) = now.map_or((0, false), |k| (k.sharps, k.minor));
+        let hint = self.position_hint(at);
+        self.dialog = Some(Dialog::KeySignature {
+            tick: at.to_string(),
+            sharps,
+            minor,
+            listed: keys.iter().map(|k| (k.tick, controllers::key_name(k.sharps, k.minor))).collect(),
+            hint,
+            error: None,
+            focused: false,
+        });
+    }
+
+    /// v1.4 (parity S40): sets (or with `None` removes) the key signature at
+    /// `tick` on the track that holds the song's key signatures.
+    pub(super) fn set_key_signature(&mut self, tick: u64, key: Option<(i8, bool)>) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let t = controllers::key_signature_track(doc);
+        let Some(track) = doc.track(t) else {
+            return;
+        };
+        let edit = controllers::prepare_key_signature(track, tick, key);
+        self.apply_events(edit, if key.is_some() { "Key Signature" } else { "Remove Key Signature" });
     }
 }
 
@@ -661,4 +566,45 @@ pub enum SongAdd {
     Marker,
     TimeSignature,
     Tempo,
+    KeySignature,
+}
+
+#[cfg(test)]
+mod key_signature_dialog_tests {
+    use super::super::test_support::Harness;
+    use super::*;
+    use crate::app::commands::Command;
+    use plumspirit_engine::model::{Bpm, PlumDocument};
+
+    /// v1.4 parity S40: Song → Add Key Signature… sets a key signature (one
+    /// undo step), the dialog lists it, and Remove takes it out.
+    #[test]
+    fn the_key_signature_dialog_adds_and_removes_a_key() {
+        let doc = PlumDocument::new_project("keys".into(), Bpm::DEFAULT, 960);
+        let mut h = Harness::new(doc);
+        assert!(h.command(Command::AddKeySignature));
+        match h.app.dialog.as_mut() {
+            Some(Dialog::KeySignature { sharps, minor, tick, .. }) => {
+                *sharps = -3;
+                *minor = true;
+                *tick = "0".into();
+            }
+            d => panic!("{:?}", d.is_some()),
+        }
+        h.app.apply_song_dialog(&h.ctx.clone()).unwrap();
+        h.app.dialog = None;
+        let keys = controllers::key_signatures(h.doc());
+        assert_eq!(keys.len(), 1);
+        assert_eq!(controllers::key_name(keys[0].sharps, keys[0].minor), "C minor");
+        // The dialog lists it; Remove takes it out.
+        h.app.open_key_dialog(0);
+        match h.app.dialog.as_ref() {
+            Some(Dialog::KeySignature { listed, .. }) => {
+                assert_eq!(listed, &vec![(0, "C minor".to_string())]);
+            }
+            _ => panic!("the dialog"),
+        }
+        h.app.delete_from_dialog();
+        assert!(controllers::key_signatures(h.doc()).is_empty());
+    }
 }

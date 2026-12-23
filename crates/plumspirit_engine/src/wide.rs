@@ -29,8 +29,7 @@ impl U256 {
 
     /// `Some(v)` if the value fits in a `u128`.
     pub fn to_u128(self) -> Option<u128> {
-        (self.0[2] == 0 && self.0[3] == 0)
-            .then_some(u128::from(self.0[0]) | (u128::from(self.0[1]) << 64))
+        (self.0[2] == 0 && self.0[3] == 0).then_some(u128::from(self.0[0]) | (u128::from(self.0[1]) << 64))
     }
 
     pub fn checked_mul_u64(&self, m: u64) -> Option<U256> {
@@ -136,9 +135,8 @@ impl U256 {
                     }
                 }
                 None => {
-                    // r >= 2^255, so 2r + bit >= 2^256 > d and the quotient bit is 1.
-                    // New remainder 2r + bit - d computed as r - (d - r) + bit, which
-                    // stays below d because r <= d - 1.
+                    // r >= 2^255, so 2r + bit >= 2^256 > d and the quotient bit is 1. New remainder 2r + bit - d
+                    // computed as r - (d - r) + bit, which stays below d because r <= d - 1.
                     let diff = d.sub(&r);
                     let mut nr = r.sub(&diff);
                     if self.bit(i) {

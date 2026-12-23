@@ -2,14 +2,7 @@ use super::*;
 use crate::lua::{Host, Limits};
 
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     h
 }
@@ -163,14 +156,9 @@ fn native_quota_and_internal_sampling_cancellation_release_all_buffers() {
                 .unwrap(),
         )
         .unwrap();
-    let e = h
-        .run("cancel-inside.lua", &format!("controlled_curve({CONTROL})"))
-        .unwrap_err();
+    let e = h.run("cancel-inside.lua", &format!("controlled_curve({CONTROL})")).unwrap_err();
     assert_eq!(e.category, Category::Canceled);
     clear(&h);
-    run(
-        &h,
-        &format!("assert(plum.geometry.sample_cubic({CONTROL},16).count==17)"),
-    );
+    run(&h, &format!("assert(plum.geometry.sample_cubic({CONTROL},16).count==17)"));
     clear(&h);
 }

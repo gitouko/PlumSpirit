@@ -18,8 +18,7 @@ fn tables<'a>(face: &FontRef<'a>) -> mlua::Result<Option<(Colr<'a>, Cpal<'a>)>> 
     if colr.version() > 1 || cpal.version() > 1 {
         return Err(bad("Unsupported COLR/CPAL table version."));
     }
-    if cpal.num_palettes() == 0 || cpal.color_record_indices().len() != cpal.num_palettes() as usize
-    {
+    if cpal.num_palettes() == 0 || cpal.color_record_indices().len() != cpal.num_palettes() as usize {
         return Err(bad("Invalid CPAL palette index table."));
     }
     Ok(Some((colr, cpal)))
@@ -44,9 +43,7 @@ fn foreground(t: &Table) -> mlua::Result<[u8; 4]> {
     match t.raw_get::<Value>("foreground")? {
         Value::Nil => Ok([0, 0, 0, 255]),
         Value::Table(t) => crate::lua::images::rgba(&t),
-        _ => Err(bad(
-            "Color foreground must be a plain four-byte RGBA array.",
-        )),
+        _ => Err(bad("Color foreground must be a plain four-byte RGBA array.")),
     }
 }
 
@@ -57,11 +54,7 @@ struct Layer {
     foreground: bool,
 }
 fn layers_controlled(
-    lua: &Lua,
-    font: &Font,
-    id: Value,
-    opts: Option<Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, font: &Font, id: Value, opts: Option<Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Option<Table>> {
     check()?;
     let opts = match opts {
@@ -77,10 +70,7 @@ fn layers_controlled(
         _ => return Err(bad("Color palette must be an integer index0–65535.")),
     };
     font.with(lua, |_, face| {
-        let count = u32::from(
-            face.metrics(Size::unscaled(), LocationRef::default())
-                .glyph_count,
-        );
+        let count = u32::from(face.metrics(Size::unscaled(), LocationRef::default()).glyph_count);
         let glyph = index(id, count - 1)?;
         let Some((colr, cpal)) = tables(&face)? else {
             return Ok(None);
@@ -96,10 +86,7 @@ fn layers_controlled(
             return Ok(None);
         };
         if range.len() > cap {
-            return Err(stop(
-                Category::Budget,
-                "Color glyph exceeds max_layers; no partial layers returned.",
-            ));
+            return Err(stop(Category::Budget, "Color glyph exceeds max_layers; no partial layers returned."));
         }
         if range.end > colr.num_layer_records() as usize {
             return Err(bad("Color glyph layer range is outside COLR."));
@@ -109,10 +96,7 @@ fn layers_controlled(
             .ok_or_else(|| bad("Color glyph accounting unavailable."))?
             .reserve(cap * 64 + 1024)
             .map_err(|e| e.lua())?;
-        let colors = cpal
-            .color_records_array()
-            .ok_or_else(|| bad("Missing CPAL color array."))?
-            .map_err(malformed)?;
+        let colors = cpal.color_records_array().ok_or_else(|| bad("Missing CPAL color array."))?.map_err(malformed)?;
         let start = cpal.color_record_indices()[palette].get() as usize;
         if start + cpal.num_palette_entries() as usize > colors.len() {
             return Err(bad("Color palette range is outside CPAL."));
@@ -140,27 +124,12 @@ fn layers_controlled(
                 let c = &colors[start + pal as usize];
                 [c.red(), c.green(), c.blue(), c.alpha()]
             };
-            layers.push(Layer {
-                glyph,
-                palette: pal,
-                rgba,
-                foreground,
-            });
+            layers.push(Layer { glyph, palette: pal, rgba, foreground });
         }
         let out = lua.create_table()?;
-        let names = [
-            "glyph_id",
-            "palette_index",
-            "foreground",
-            "red",
-            "green",
-            "blue",
-            "alpha",
-        ];
-        let cols = names
-            .iter()
-            .map(|_| lua.create_table_with_capacity(layers.len(), 0))
-            .collect::<mlua::Result<Vec<_>>>()?;
+        let names = ["glyph_id", "palette_index", "foreground", "red", "green", "blue", "alpha"];
+        let cols =
+            names.iter().map(|_| lua.create_table_with_capacity(layers.len(), 0)).collect::<mlua::Result<Vec<_>>>()?;
         for (i, layer) in layers.iter().enumerate() {
             if i.is_multiple_of(16) {
                 check()?;
@@ -186,12 +155,9 @@ fn layers_controlled(
 }
 pub(super) fn add_methods<M: UserDataMethods<Font>>(m: &mut M) {
     m.add_method("color_info", |lua, font, ()| info(lua, font));
-    m.add_method(
-        "color_layers",
-        |lua, font, (id, opts): (Value, Option<Table>)| {
-            layers_controlled(lua, font, id, opts, || notes::check_budget(lua))
-        },
-    );
+    m.add_method("color_layers", |lua, font, (id, opts): (Value, Option<Table>)| {
+        layers_controlled(lua, font, id, opts, || notes::check_budget(lua))
+    });
 }
 #[cfg(test)]
 #[path = "text_font_color_tests.rs"]

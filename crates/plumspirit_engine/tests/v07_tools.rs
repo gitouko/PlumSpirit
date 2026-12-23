@@ -1,26 +1,21 @@
-//! v0.7 generic tool harness (docs/v0_7/TEST_MATRIX.md, T-H-*): every tool of
-//! the transformation registry is run on a rich fixture (several tracks, a
-//! subtrack, several subchannels, stacked duplicates, pitch and tick extremes)
-//! with its defaults, with each advanced function enabled, and with seeded
-//! random parameters. Invariants: valid output, determinism, lazy preview ==
-//! full run, commit + undo + redo exact, preview never mutates the document,
-//! every advanced function materially changes the result for some parameters.
+//! v0.7 generic tool harness (docs/v0_7/TEST_MATRIX.md, T-H-*): every tool of the transformation registry is run on a
+//! rich fixture (several tracks, a subtrack, several subchannels, stacked duplicates, pitch and tick extremes) with its
+//! defaults, with each advanced function enabled, and with seeded random parameters. Invariants: valid output,
+//! determinism, lazy preview == full run, commit + undo + redo exact, preview never mutates the document, every
+//! advanced function materially changes the result for some parameters.
 
 mod tool_support;
 
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::model::project::KeyRange;
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId};
 use plumspirit_engine::native::{project_from_bytes, project_to_bytes};
 use plumspirit_engine::transform::param::{ADV_KEYS, ParamKind, ParamValue};
 use plumspirit_engine::transform::registry::BuildCtx;
 use plumspirit_engine::transform::rng::Rng;
 use plumspirit_engine::transform::run::collect_for;
 use plumspirit_engine::transform::{
-    Ctx, Limits, Output, ParamSet, Source, TNote, ToolDef, TrackScope, TransformError, commit,
-    registry, run_kernel,
+    Ctx, Limits, Output, ParamSet, Source, TNote, ToolDef, TrackScope, TransformError, commit, registry, run_kernel,
 };
 use tool_support::random_value;
 
@@ -34,32 +29,20 @@ fn rec(start: u64, dur: u64, pitch: u8, vel: u8, ch: u8, sub: u32) -> NoteRecord
     }
 }
 
-/// Track 0 (4 subchannels) with a subtrack (index 1) and track 2. Chords,
-/// stacks, extremes. Everything selected.
+/// Track 0 (4 subchannels) with a subtrack (index 1) and track 2. Chords, stacks, extremes. Everything selected.
 fn fixture(extra: usize) -> PlumDocument {
     fixture_in(extra, KeyRange::Standard, 0, false)
 }
 
-/// [`fixture`] in a project of key range `keys` with every pitch moved up by
-/// `shift` semitones (v0.9 256-Key Mode); `wide_extremes` adds notes on keys
-/// 128, 200, 254 and 255 (a stacked pair on 255).
+/// [`fixture`] in a project of key range `keys` with every pitch moved up by `shift` semitones (v0.9 256-Key Mode);
+/// `wide_extremes` adds notes on keys 128, 200, 254 and 255 (a stacked pair on 255).
 fn fixture_in(extra: usize, keys: KeyRange, shift: u8, wide_extremes: bool) -> PlumDocument {
     let mut d = PlumDocument::new_project("v07".into(), Bpm::DEFAULT, 960);
     d.project_mut().keys = keys;
     let mut h = History::default();
-    let subs: Vec<Subchannel> = (1..4)
-        .map(|i| Subchannel::new(SubchannelId(i), i as u8))
-        .collect();
-    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs })
-        .unwrap();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap();
+    let subs: Vec<Subchannel> = (1..4).map(|i| Subchannel::new(SubchannelId(i), i as u8)).collect();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs }).unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
     d.add_track().unwrap();
     let mut recs: Vec<Vec<NoteRecord>> = vec![Vec::new(), Vec::new(), Vec::new()];
     // Chords on beats, four subchannels.
@@ -69,14 +52,7 @@ fn fixture_in(extra: usize, keys: KeyRange, shift: u8, wide_extremes: bool) -> P
         }
         // A melody.
         for s in 0..8u64 {
-            recs[0].push(rec(
-                bar * 3840 + s * 480,
-                240,
-                72 + (s % 5) as u8,
-                60 + s as u8,
-                0,
-                (s % 4) as u32,
-            ));
+            recs[0].push(rec(bar * 3840 + s * 480, 240, 72 + (s % 5) as u8, 60 + s as u8, 0, (s % 4) as u32));
         }
     }
     // Stacked duplicates.
@@ -89,12 +65,9 @@ fn fixture_in(extra: usize, keys: KeyRange, shift: u8, wide_extremes: bool) -> P
     recs[0].push(rec(7, 1 << 20, 64, 64, 0, 1));
     // Fragments (Join): a touching chain in two groups, an overlapping pair,
     // a gapped chain and a touching pair across subchannels.
-    for (st, du, v, g) in [
-        (20_000u64, 100u64, 40u8, 1u32),
-        (20_100, 200, 80, 1),
-        (20_300, 50, 120, 2),
-        (20_350, 150, 60, 2),
-    ] {
+    for (st, du, v, g) in
+        [(20_000u64, 100u64, 40u8, 1u32), (20_100, 200, 80, 1), (20_300, 50, 120, 2), (20_350, 150, 60, 2)]
+    {
         let mut r = rec(st, du, 90, v, 2, 2);
         r.group = g;
         recs[0].push(r);
@@ -109,8 +82,7 @@ fn fixture_in(extra: usize, keys: KeyRange, shift: u8, wide_extremes: bool) -> P
     }
     recs[0].push(rec(23_000, 100, 93, 50, 1, 1));
     recs[0].push(rec(23_100, 100, 93, 90, 2, 2));
-    // A note of subchannel 2 over the subtrack's row 40 (subchannel-sensitive
-    // masking).
+    // A note of subchannel 2 over the subtrack's row 40 (subchannel-sensitive masking).
     recs[0].push(rec(900, 400, 40, 70, 2, 2));
     // Track 3 overlaps the subtrack's rows (Clipping Mask union / subtract).
     recs[2].push(rec(100, 1500, 40, 77, 0, 0));
@@ -135,13 +107,7 @@ fn fixture_in(extra: usize, keys: KeyRange, shift: u8, wide_extremes: bool) -> P
     // The fragments' groups 1 and 2, and a group 3 nested in 1 (no notes).
     let g1 = d.project_mut().groups.add(Default::default());
     let g2 = d.project_mut().groups.add(Default::default());
-    let g3 = d
-        .project_mut()
-        .groups
-        .add(plumspirit_engine::model::GroupInfo {
-            parent: g1,
-            ..Default::default()
-        });
+    let g3 = d.project_mut().groups.add(plumspirit_engine::model::GroupInfo { parent: g1, ..Default::default() });
     assert_eq!((g1, g2, g3), (1, 2, 3));
     if wide_extremes {
         for (st, p) in [(30u64, 128u8), (40, 200), (50, 254), (60, 255), (60, 255)] {
@@ -171,8 +137,7 @@ fn ctx_of(d: &PlumDocument) -> Ctx {
     ctx_in(d, 0)
 }
 
-/// [`ctx_of`] with the stroke moved up by `shift` semitones and the
-/// document's key range (v0.9 256-Key Mode).
+/// [`ctx_of`] with the stroke moved up by `shift` semitones and the document's key range (v0.9 256-Key Mode).
 fn ctx_in(d: &PlumDocument, shift: u8) -> Ctx {
     let mut c = Ctx::simple(960);
     c.keys = d.project().keys;
@@ -185,11 +150,7 @@ fn ctx_in(d: &PlumDocument, shift: u8) -> Ctx {
 fn scopes(d: &PlumDocument) -> Vec<TrackScope> {
     (0..d.track_count())
         .filter(|&i| d.track(i).unwrap().notes.selected_count() > 0)
-        .map(|index| TrackScope {
-            index,
-            all: false,
-            content: None,
-        })
+        .map(|index| TrackScope { index, all: false, content: None })
         .collect()
 }
 
@@ -211,29 +172,14 @@ fn run(d: &PlumDocument, tool: &ToolDef, set: &ParamSet) -> Result<Outcome, Tran
 }
 
 /// [`run`] with the stroke moved up by `shift` semitones ([`ctx_in`]).
-fn run_in(
-    d: &PlumDocument,
-    tool: &ToolDef,
-    set: &ParamSet,
-    shift: u8,
-) -> Result<Outcome, TransformError> {
+fn run_in(d: &PlumDocument, tool: &ToolDef, set: &ParamSet, shift: u8) -> Result<Outcome, TransformError> {
     let sc = scopes(d);
     let src = collect_for(tool, d, &sc, 10_000_000)?;
     let ctx = ctx_in(d, shift);
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = tool.kernel(set, &b)?;
     let est = k.estimate(&src.stats);
-    let r = run_kernel(
-        k.as_ref(),
-        &src,
-        tool.boundary(set),
-        &Limits::default(),
-        None,
-    )?;
+    let r = run_kernel(k.as_ref(), &src, tool.boundary(set), &Limits::preview(Some(1 << 30)), None)?;
     // The preflight is an upper bound of the output (contract §25, §141).
     assert!(
         r.notes.len() as u64 <= est.notes + src.locked.len() as u64,
@@ -242,38 +188,34 @@ fn run_in(
         r.notes.len(),
         est.notes
     );
-    Ok(Outcome {
-        notes: r.notes,
-        events: r.events,
-        groups: r.groups,
-    })
+    Ok(Outcome { notes: r.notes, events: r.events, groups: r.groups })
 }
 
 /// Tools whose results may use subchannels the track lacks (created on apply).
-const CREATES_SUBCHANNELS: &[&str] = &["note_props", "subpaint", "paste_repeat_notes"];
+// v1.2: Paint Color n12 "Create subchannels" (V12-PAINT-TIME-INDEX).
+const CREATES_SUBCHANNELS: &[&str] = &[
+    "note_props", "subpaint", "paste_repeat_notes", "paint_color",
+    // v1.4: Wrapped slices and Channel per strip route to new Subchannels.
+    "gate_shaper", // v1.4: Recolor's Colors past a track's own are new Subchannels.
+    "recolor",     // v1.4: Duplicate n13's Subchannels per copy (Spiderweb's Colours).
+    "duplicate",
+];
 
 fn check_valid(d: &PlumDocument, tool: &str, notes: &[TNote]) {
     let sc = scopes(d);
     for w in notes.windows(2) {
-        assert!(
-            (w[0].track, w[0].start) <= (w[1].track, w[1].start),
-            "{tool}: unsorted"
-        );
+        assert!((w[0].track, w[0].start) <= (w[1].track, w[1].start), "{tool}: unsorted");
     }
     for n in notes {
         assert!(
-            d.project().keys.contains(n.pitch)
-                && (1..=127).contains(&n.vel)
-                && n.ch <= 15
-                && n.rel <= 127,
+            d.project().keys.contains(n.pitch) && (1..=127).contains(&n.vel) && n.ch <= 15 && n.rel <= 127,
             "{tool}: {n:?}"
         );
         assert!(n.dur >= 1, "{tool}: zero length");
         assert!(n.start.checked_add(n.dur).is_some(), "{tool}: overflow");
         let t = d.track(sc[usize::from(n.track)].index).unwrap();
-        // v0.8 §161: a Subchannel Offset may reach subchannels the track does
-        // not have yet; applying creates them in the same undo step
-        // (`v08_editing::subchannel_offset_…`).
+        // v0.8 §161: a Subchannel Offset may reach subchannels the track does not have yet; applying creates them in
+        // the same undo step (`v08_editing::subchannel_offset_…`).
         assert!(
             CREATES_SUBCHANNELS.contains(&tool) || t.subchannels().contains(SubchannelId(n.sub)),
             "{tool}: unknown subchannel {}",
@@ -286,23 +228,18 @@ fn base_set(tool: &ToolDef) -> ParamSet {
     ParamSet::defaults(&(tool.spec)().params)
 }
 
-/// The defaults in a project of key range `keys` (keyed defaults of 127 are
-/// its top key).
+/// The defaults in a project of key range `keys` (keyed defaults of 127 are its top key).
 fn base_set_in(tool: &ToolDef, keys: KeyRange) -> ParamSet {
     ParamSet::defaults_in(&(tool.spec)().params, keys)
 }
 
-/// The registry, or only the tools named in `PLUMSPIRIT_HARNESS_TOOLS`
-/// (comma-separated ids) — a tool expansion step sweeps its own tool with
-/// many draws: `PLUMSPIRIT_HARNESS_TOOLS=articulate
-/// PLUMSPIRIT_HARNESS_DRAWS=300 cargo test --release … --test v07_tools`.
+/// The registry, or only the tools named in `PLUMSPIRIT_HARNESS_TOOLS` (comma-separated ids) — a tool expansion step
+/// sweeps its own tool with many draws: `PLUMSPIRIT_HARNESS_TOOLS=articulate PLUMSPIRIT_HARNESS_DRAWS=300 cargo test
+/// --release … --test v07_tools`.
 fn harness_tools() -> impl Iterator<Item = &'static ToolDef> {
-    let only: Option<Vec<String>> = std::env::var("PLUMSPIRIT_HARNESS_TOOLS")
-        .ok()
-        .map(|v| v.split(',').map(|t| t.trim().to_owned()).collect());
-    registry()
-        .iter()
-        .filter(move |t| only.as_ref().is_none_or(|o| o.iter().any(|x| x == t.id)))
+    let only: Option<Vec<String>> =
+        std::env::var("PLUMSPIRIT_HARNESS_TOOLS").ok().map(|v| v.split(',').map(|t| t.trim().to_owned()).collect());
+    registry().iter().filter(move |t| only.as_ref().is_none_or(|o| o.iter().any(|x| x == t.id)))
 }
 
 fn randomized(tool: &ToolDef, seed: u64, adv_on: Option<usize>) -> ParamSet {
@@ -336,16 +273,11 @@ fn every_tool_runs_with_defaults_and_each_advanced_function_alone() {
     for tool in registry() {
         let out = run(&d, tool, &base_set(tool)).unwrap_or_else(|e| panic!("{}: {e}", tool.id));
         check_valid(&d, tool.id, &out.notes);
-        for (i, key) in ADV_KEYS
-            .iter()
-            .enumerate()
-            .take((tool.spec)().advanced.len())
-        {
+        for (i, key) in ADV_KEYS.iter().enumerate().take((tool.spec)().advanced.len()) {
             let mut set = base_set(tool);
             set.set(key, ParamValue::Bool(true));
             set.set("b.pitch", ParamValue::Choice(1));
-            let out = run(&d, tool, &set)
-                .unwrap_or_else(|e| panic!("{} advanced {}: {e}", tool.id, i + 1));
+            let out = run(&d, tool, &set).unwrap_or_else(|e| panic!("{} advanced {}: {e}", tool.id, i + 1));
             check_valid(&d, tool.id, &out.notes);
         }
     }
@@ -355,11 +287,7 @@ fn every_tool_runs_with_defaults_and_each_advanced_function_alone() {
 fn every_advanced_function_materially_changes_the_result_for_some_parameters() {
     let d = fixture(0);
     for tool in registry() {
-        for (i, key) in ADV_KEYS
-            .iter()
-            .enumerate()
-            .take((tool.spec)().advanced.len())
-        {
+        for (i, key) in ADV_KEYS.iter().enumerate().take((tool.spec)().advanced.len()) {
             // v0.8 plugins (HZ-Chop, SAFOR) have no advanced functions.
             if i >= (tool.spec)().advanced.len() {
                 continue;
@@ -386,12 +314,7 @@ fn every_advanced_function_materially_changes_the_result_for_some_parameters() {
                     _ => {}
                 }
             }
-            assert!(
-                changed,
-                "{}: advanced function {} never changed the result",
-                tool.id,
-                i + 1
-            );
+            assert!(changed, "{}: advanced function {} never changed the result", tool.id, i + 1);
         }
     }
 }
@@ -399,12 +322,8 @@ fn every_advanced_function_materially_changes_the_result_for_some_parameters() {
 #[test]
 fn random_parameters_give_valid_deterministic_results() {
     let d = fixture(0);
-    // `PLUMSPIRIT_HARNESS_DRAWS` widens the sweep (release sweeps before a
-    // release use a few hundred).
-    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(20);
+    // `PLUMSPIRIT_HARNESS_DRAWS` widens the sweep (release sweeps before a release use a few hundred).
+    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
     for tool in harness_tools() {
         for draw in 0..draws {
             let adv = (draw % 11) as usize;
@@ -416,33 +335,23 @@ fn random_parameters_give_valid_deterministic_results() {
                     assert!(a.same(&b), "{}: events / groups not deterministic", tool.id);
                 }
                 (Err(a), Err(b)) => assert_eq!(a, b, "{}", tool.id),
-                (a, b) => panic!(
-                    "{}: nondeterministic success {:?} {:?}",
-                    tool.id,
-                    a.is_ok(),
-                    b.is_ok()
-                ),
+                (a, b) => panic!("{}: nondeterministic success {:?} {:?}", tool.id, a.is_ok(), b.is_ok()),
             }
         }
     }
 }
 
-/// Every Seed control matters: for each tool with a seed, some setting
-/// (defaults, one advanced function, or random parameters) gives a different
-/// result for a different seed (T-H-SEED; a seed that never changes anything
-/// would be a dead control).
+/// Every Seed control matters: for each tool with a seed, some setting (defaults, one advanced function, or random
+/// parameters) gives a different result for a different seed (T-H-SEED; a seed that never changes anything would be a
+/// dead control).
 #[test]
 fn every_seed_control_changes_the_result_for_some_setting() {
     let d = fixture(0);
     let mut dead = Vec::new();
     for tool in registry() {
         let spec = (tool.spec)();
-        let seeds: Vec<&str> = spec
-            .params
-            .iter()
-            .filter(|p| matches!(p.kind, ParamKind::Seed))
-            .map(|p| p.key)
-            .collect();
+        let seeds: Vec<&str> =
+            spec.params.iter().filter(|p| matches!(p.kind, ParamKind::Seed)).map(|p| p.key).collect();
         for key in seeds {
             let mut sets = vec![base_set(tool)];
             for (adv, key_adv) in ADV_KEYS.iter().enumerate() {
@@ -481,33 +390,19 @@ fn lazy_viewport_preview_equals_the_full_run_for_pointwise_tools() {
         for draw in 0..6u64 {
             let set = randomized(tool, 77 + draw, (draw < 5).then_some((draw * 2) as usize));
             let src = collect_for(tool, &d, &sc, 10_000_000).unwrap();
-            let b = BuildCtx {
-                ctx: &ctx,
-                stats: &src.stats,
-                tracks: &src.tracks,
-            };
+            let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
             let Ok(k) = tool.kernel(&set, &b) else {
                 continue;
             };
             let Some(p) = k.as_point() else { continue };
-            let Ok(full) = run_kernel(
-                k.as_ref(),
-                &src,
-                tool.boundary(&set),
-                &Limits::default(),
-                None,
-            ) else {
+            let Ok(full) = run_kernel(k.as_ref(), &src, tool.boundary(&set), &Limits::preview(Some(1 << 30)), None)
+            else {
                 continue;
             };
             if full.stats.shifted_by > 0 {
                 continue;
             }
-            for (t0, t1) in [
-                (0u64, 1000u64),
-                (3000, 9000),
-                (10_000, 10_500),
-                (0, u64::MAX),
-            ] {
+            for (t0, t1) in [(0u64, 1000u64), (3000, 9000), (10_000, 10_500), (0, u64::MAX)] {
                 let (a, bb) = p.source_window(t0, t1);
                 let mut out = Output::new(tool.boundary(&set), usize::MAX);
                 for n in &src.notes {
@@ -517,12 +412,8 @@ fn lazy_viewport_preview_equals_the_full_run_for_pointwise_tools() {
                 }
                 let (mut lazy, _) = out.finish().unwrap();
                 lazy.retain(|n| n.start <= t1 && n.end() >= t0);
-                let mut want: Vec<TNote> = full
-                    .notes
-                    .iter()
-                    .copied()
-                    .filter(|n| n.start <= t1 && n.end() >= t0)
-                    .collect();
+                let mut want: Vec<TNote> =
+                    full.notes.iter().copied().filter(|n| n.start <= t1 && n.end() >= t0).collect();
                 // Group ids a kernel generates are renumbered into the table
                 // by the full run (registration); the drawn preview does not
                 // depend on them.
@@ -531,11 +422,7 @@ fn lazy_viewport_preview_equals_the_full_run_for_pointwise_tools() {
                 }
                 want.sort();
                 lazy.sort();
-                assert_eq!(
-                    lazy, want,
-                    "{}: lazy preview differs in [{t0}, {t1}]",
-                    tool.id
-                );
+                assert_eq!(lazy, want, "{}: lazy preview differs in [{t0}, {t1}]", tool.id);
             }
         }
     }
@@ -545,22 +432,8 @@ fn lazy_viewport_preview_equals_the_full_run_for_pointwise_tools() {
 fn notes_of(d: &PlumDocument) -> Vec<Vec<NoteRecord>> {
     (0..d.track_count())
         .map(|i| {
-            let mut v: Vec<NoteRecord> = d
-                .track(i)
-                .unwrap()
-                .notes
-                .iter()
-                .map(|n| n.record())
-                .collect();
-            v.sort_by_key(|r| {
-                (
-                    r.start_tick,
-                    r.duration_ticks,
-                    r.attrs.raw(),
-                    r.sub.0,
-                    r.group,
-                )
-            });
+            let mut v: Vec<NoteRecord> = d.track(i).unwrap().notes.iter().map(|n| n.record()).collect();
+            v.sort_by_key(|r| (r.start_tick, r.duration_ticks, r.attrs.raw(), r.sub.0, r.group));
             v
         })
         .collect()
@@ -576,22 +449,15 @@ fn apply_undo_redo_are_exact_and_preview_never_mutates() {
         let sc = scopes(&d);
         let src = collect_for(tool, &d, &sc, 10_000_000).unwrap();
         let ctx = ctx_of(&d);
-        let b = BuildCtx {
-            ctx: &ctx,
-            stats: &src.stats,
-            tracks: &src.tracks,
-        };
-        // The random draw of seed 5 — or, when the preflight refuses it
-        // (TooLarge: e.g. the geometry's Split × Fill bound times many
-        // copies; V09-S40 step 6), the next seed's: a refusal says nothing
-        // about apply / undo, and which draw fits depends on how many
-        // parameters the tool has. A generator may refuse at build (its
-        // analytic caps — S54: Circles' ring / point / line caps). A draw
-        // needing an input this document cannot give (S50: Tumours' picture
-        // mask without a picture file, a mask track without notes) is
-        // refused with a sentence and skipped the same way.
+        let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
+        // The random draw of seed 5 — or, when the preflight refuses it (TooLarge: e.g. the geometry's Split × Fill
+        // bound times many copies; V09-S40 step 6), the next seed's: a refusal says nothing about apply / undo, and
+        // which draw fits depends on how many parameters the tool has. A generator may refuse at build (its analytic
+        // caps — S54: Circles' ring / point / line caps). A draw needing an input this document cannot give (S50:
+        // Tumours' picture mask without a picture file, a mask track without notes) is refused with a sentence and
+        // skipped the same way.
         let skip = |e: &TransformError| match e {
-            TransformError::TooLarge(_) => true,
+            TransformError::TooLarge(_) | TransformError::Held(_) => true,
             TransformError::Invalid(m) => {
                 assert!(m.ends_with('.'), "{}: not a sentence: {m}", tool.id);
                 true
@@ -606,13 +472,7 @@ fn apply_undo_redo_are_exact_and_preview_never_mutates() {
                     Err(e) if skip(&e) => return None,
                     Err(e) => panic!("{}: {e}", tool.id),
                 };
-                match run_kernel(
-                    k.as_ref(),
-                    &src,
-                    tool.boundary(&set),
-                    &Limits::default(),
-                    None,
-                ) {
+                match run_kernel(k.as_ref(), &src, tool.boundary(&set), &Limits::preview(Some(1 << 30)), None) {
                     Ok(r) => Some(r),
                     Err(e) if skip(&e) => None,
                     Err(e) => panic!("{}: {e}", tool.id),
@@ -620,12 +480,7 @@ fn apply_undo_redo_are_exact_and_preview_never_mutates() {
             })
             .unwrap_or_else(|| panic!("{}: every draw refused", tool.id));
         // Preview (the run above) changed nothing; cancelling = dropping it.
-        assert_eq!(
-            d.state_fingerprint(),
-            before,
-            "{}: preview mutated",
-            tool.id
-        );
+        assert_eq!(d.state_fingerprint(), before, "{}: preview mutated", tool.id);
         assert_eq!(h.undo_len(), 0);
         match commit(&mut h, &mut d, &r, "Tool") {
             Ok(()) => {}
@@ -643,14 +498,9 @@ fn apply_undo_redo_are_exact_and_preview_never_mutates() {
         for (slot, st) in r.tracks.iter().enumerate() {
             let t = d.track(st.index).unwrap();
             let mut got: Vec<(u64, u64, u8, u32)> = Vec::new();
-            t.notes.for_each_selected(|v| {
-                got.push((v.start_tick, v.duration_ticks, v.attrs.pitch(), v.sub.0))
-            });
-            let mut want: Vec<(u64, u64, u8, u32)> = r
-                .track_notes(slot as u16)
-                .iter()
-                .map(|n| (n.start, n.dur, n.pitch, n.sub))
-                .collect();
+            t.notes.for_each_selected(|v| got.push((v.start_tick, v.duration_ticks, v.attrs.pitch(), v.sub.0)));
+            let mut want: Vec<(u64, u64, u8, u32)> =
+                r.track_notes(slot as u16).iter().map(|n| (n.start, n.dur, n.pitch, n.sub)).collect();
             got.sort();
             want.sort();
             assert_eq!(got, want, "{}: committed notes differ", tool.id);
@@ -661,21 +511,11 @@ fn apply_undo_redo_are_exact_and_preview_never_mutates() {
         assert_eq!(d.state_fingerprint(), after, "{}: redo inexact", tool.id);
         // Save / reopen keeps the result exactly (contract §150).
         let (back, _) = project_from_bytes(&project_to_bytes(&d).unwrap()).unwrap();
-        assert_eq!(
-            back.state_fingerprint(),
-            after,
-            "{}: save / reopen differs",
-            tool.id
-        );
+        assert_eq!(back.state_fingerprint(), after, "{}: save / reopen differs", tool.id);
         // A run whose notes were applied is stale afterwards (a run that only
         // writes controller points over unchanged notes stays valid).
         if notes_of(&d) != notes_before {
-            assert_eq!(
-                commit(&mut h, &mut d, &r, "Tool"),
-                Err(TransformError::Stale),
-                "{}",
-                tool.id
-            );
+            assert_eq!(commit(&mut h, &mut d, &r, "Tool"), Err(TransformError::Stale), "{}", tool.id);
         }
     }
 }
@@ -694,25 +534,10 @@ fn an_unchanged_result_records_no_undo_step() {
         let src = collect_for(tool, &d, &sc, 10_000_000).unwrap();
         let mut ctx = ctx_of(&d);
         ctx.stroke = None;
-        let b = BuildCtx {
-            ctx: &ctx,
-            stats: &src.stats,
-            tracks: &src.tracks,
-        };
+        let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
         let k = tool.kernel(&set, &b).unwrap();
-        let r = run_kernel(
-            k.as_ref(),
-            &src,
-            tool.boundary(&set),
-            &Limits::default(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            commit(&mut h, &mut d, &r, "Tool"),
-            Err(TransformError::Unchanged),
-            "{id}"
-        );
+        let r = run_kernel(k.as_ref(), &src, tool.boundary(&set), &Limits::preview(Some(1 << 30)), None).unwrap();
+        assert_eq!(commit(&mut h, &mut d, &r, "Tool"), Err(TransformError::Unchanged), "{id}");
         assert!(TransformError::Unchanged.to_string().ends_with('.'));
         assert_eq!(h.undo_len(), 0, "{id}");
         assert_eq!(d.state_fingerprint(), before, "{id}");
@@ -727,20 +552,9 @@ fn an_unchanged_result_records_no_undo_step() {
     let sc = scopes(&d);
     let src = collect_for(tool, &d, &sc, 10_000_000).unwrap();
     let ctx = ctx_of(&d);
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = tool.kernel(&set, &b).unwrap();
-    let r = run_kernel(
-        k.as_ref(),
-        &src,
-        tool.boundary(&set),
-        &Limits::default(),
-        None,
-    )
-    .unwrap();
+    let r = run_kernel(k.as_ref(), &src, tool.boundary(&set), &Limits::preview(Some(1 << 30)), None).unwrap();
     commit(&mut h, &mut d, &r, "Tool").unwrap();
     assert_eq!(h.undo_len(), 1);
 }
@@ -752,30 +566,16 @@ fn empty_selections_and_single_notes_are_handled() {
         d.track_mut(i).unwrap().notes.clear_selection();
     }
     for tool in registry() {
-        let sc: Vec<TrackScope> = vec![TrackScope {
-            index: 0,
-            all: false,
-            content: None,
-        }];
+        let sc: Vec<TrackScope> = vec![TrackScope { index: 0, all: false, content: None }];
         let src = Source::collect(&d, &sc, 1000).unwrap();
         assert!(src.notes.is_empty());
         let ctx = ctx_of(&d);
-        let b = BuildCtx {
-            ctx: &ctx,
-            stats: &src.stats,
-            tracks: &src.tracks,
-        };
+        let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
         let set = base_set(tool);
         let needs_selection = (tool.spec)().needs_selection;
-        let result = tool.kernel(&set, &b).and_then(|k| {
-            run_kernel(
-                k.as_ref(),
-                &src,
-                tool.boundary(&set),
-                &Limits::default(),
-                None,
-            )
-        });
+        let result = tool
+            .kernel(&set, &b)
+            .and_then(|k| run_kernel(k.as_ref(), &src, tool.boundary(&set), &Limits::preview(Some(1 << 30)), None));
         match result {
             // Tools that work on a selection produce nothing from an empty one
             // (the toolbar says "Select notes first"); generators may create notes.
@@ -792,11 +592,7 @@ fn empty_selections_and_single_notes_are_handled() {
     }
     // One note.
     let mut d = PlumDocument::new_project("one".into(), Bpm::DEFAULT, 960);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert(rec(960, 480, 60, 100, 0, 0), true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert(rec(960, 480, 60, 100, 0, 0), true).unwrap();
     for tool in registry() {
         for draw in 0..5 {
             let set = randomized(tool, 300 + draw, Some(draw as usize));
@@ -807,15 +603,11 @@ fn empty_selections_and_single_notes_are_handled() {
     }
 }
 
-/// Runs every tool on `d` (everything selected) with its defaults, each
-/// advanced function alone and `draws` random parameter sets: each run must
-/// refuse with a sentence or give valid notes that commit and undo exactly —
-/// no overflow, wrap-around or panic. Returns the failures.
+/// Runs every tool on `d` (everything selected) with its defaults, each advanced function alone and `draws` random
+/// parameter sets: each run must refuse with a sentence or give valid notes that commit and undo exactly — no overflow,
+/// wrap-around or panic. Returns the failures.
 fn extreme_runs(case: &str, d: &PlumDocument, draws: u64) -> Vec<String> {
-    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(draws);
+    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS").ok().and_then(|v| v.parse().ok()).unwrap_or(draws);
     let mut failures: Vec<String> = Vec::new();
     for tool in harness_tools() {
         let mut sets = vec![base_set(tool)];
@@ -829,12 +621,9 @@ fn extreme_runs(case: &str, d: &PlumDocument, draws: u64) -> Vec<String> {
             let adv = (draw % 11) as usize;
             sets.push(randomized(tool, 70 + draw, (adv < 10).then_some(adv)));
         }
-        // `PLUMSPIRIT_HARNESS_CASE=i` runs only set i (a slow or failing
-        // case named by `PLUMSPIRIT_HARNESS_TIMES`, which prints a line when
-        // a case starts and when it ends).
-        let only_case: Option<usize> = std::env::var("PLUMSPIRIT_HARNESS_CASE")
-            .ok()
-            .and_then(|v| v.parse().ok());
+        // `PLUMSPIRIT_HARNESS_CASE=i` runs only set i (a slow or failing case named by `PLUMSPIRIT_HARNESS_TIMES`,
+        // which prints a line when a case starts and when it ends).
+        let only_case: Option<usize> = std::env::var("PLUMSPIRIT_HARNESS_CASE").ok().and_then(|v| v.parse().ok());
         let times = std::env::var_os("PLUMSPIRIT_HARNESS_TIMES").is_some();
         for (i, set) in sets.iter().enumerate() {
             if only_case.is_some_and(|c| c != i) {
@@ -858,20 +647,10 @@ fn extreme_runs(case: &str, d: &PlumDocument, draws: u64) -> Vec<String> {
                         let sc = scopes(&d2);
                         let src = collect_for(tool, &d2, &sc, 10_000_000).unwrap();
                         let ctx = ctx_of(&d2);
-                        let b = BuildCtx {
-                            ctx: &ctx,
-                            stats: &src.stats,
-                            tracks: &src.tracks,
-                        };
+                        let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
                         let k = tool.kernel(set, &b).unwrap();
-                        let r = run_kernel(
-                            k.as_ref(),
-                            &src,
-                            tool.boundary(set),
-                            &Limits::default(),
-                            None,
-                        )
-                        .unwrap();
+                        let r = run_kernel(k.as_ref(), &src, tool.boundary(set), &Limits::preview(Some(1 << 30)), None)
+                            .unwrap();
                         match commit(&mut h2, &mut d2, &r, "Tool") {
                             Ok(()) => {
                                 h2.undo(&mut d2).unwrap();
@@ -886,11 +665,7 @@ fn extreme_runs(case: &str, d: &PlumDocument, draws: u64) -> Vec<String> {
                             // nothing changes.
                             Err(TransformError::History(m)) if m.contains("undo memory") => {
                                 assert!(m.ends_with('.'), "not a sentence: {m}");
-                                assert_eq!(
-                                    d2.state_fingerprint(),
-                                    before,
-                                    "refused commit changed"
-                                );
+                                assert_eq!(d2.state_fingerprint(), before, "refused commit changed");
                             }
                             Err(e) => panic!("commit: {e}"),
                         }
@@ -917,8 +692,7 @@ fn extreme_runs(case: &str, d: &PlumDocument, draws: u64) -> Vec<String> {
     failures
 }
 
-/// Prints a selected harness case as preset text (the settings to reproduce
-/// it in the app or in a test).
+/// Prints a selected harness case as preset text (the settings to reproduce it in the app or in a test).
 fn dump_case(tool: &ToolDef, set: &ParamSet) {
     let p = plumspirit_engine::transform::preset::Preset {
         tool: tool.id.to_owned(),
@@ -934,24 +708,10 @@ fn far_end_doc() -> PlumDocument {
     let top = u64::MAX;
     let mut d = PlumDocument::new_project("far".into(), Bpm::DEFAULT, 960);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![Subchannel::new(SubchannelId(1), 1)],
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![Subchannel::new(SubchannelId(1), 1)] }).unwrap();
     let mut v = Vec::new();
     for k in 0..24u64 {
-        v.push(rec(
-            top - 60_000 + k * 1900,
-            1000,
-            40 + (k % 30) as u8,
-            90,
-            (k % 2) as u8,
-            (k % 2) as u32,
-        ));
+        v.push(rec(top - 60_000 + k * 1900, 1000, 40 + (k % 30) as u8, 90, (k % 2) as u8, (k % 2) as u32));
     }
     for p in [60u8, 64, 67] {
         v.push(rec(top - 3000, 2000, p, 100, 0, 0));
@@ -959,11 +719,7 @@ fn far_end_doc() -> PlumDocument {
     v.push(rec(top - 1000, 1000, 72, 100, 0, 0));
     v.push(rec(top - 1, 1, 73, 100, 1, 1));
     v.sort_by_key(|n| n.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&v, true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
     d
 }
 
@@ -979,9 +735,7 @@ fn notes_at_the_far_end_of_the_tick_range_never_overflow() {
 fn a_note_spanning_the_whole_tick_range_never_overflows() {
     let mut d = far_end_doc();
     let t = d.track_mut(0).unwrap();
-    t.notes
-        .insert(rec(0, u64::MAX - 1, 50, 80, 0, 0), true)
-        .unwrap();
+    t.notes.insert(rec(0, u64::MAX - 1, 50, 80, 0, 0), true).unwrap();
     t.notes.insert(rec(0, 1, 51, 80, 1, 1), true).unwrap();
     let failures = extreme_runs("whole range", &d, 2);
     assert!(failures.is_empty(), "{failures:#?}");
@@ -990,21 +744,16 @@ fn a_note_spanning_the_whole_tick_range_never_overflows() {
 #[test]
 fn explosive_expansions_are_refused_before_allocating() {
     // One note of 2^40 ticks: arpeggiating or chopping it at 1/16 would create
-    // billions of notes — refused by the preflight, never attempted.
+    // billions of notes — a preview is held back by its estimate.
     let mut d = PlumDocument::new_project("big".into(), Bpm::DEFAULT, 960);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert(rec(0, 1 << 40, 60, 100, 0, 0), true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert(rec(0, 1 << 40, 60, 100, 0, 0), true).unwrap();
     for id in ["arpeggiate", "chop"] {
         let tool = plumspirit_engine::transform::tool(id).unwrap();
         match run(&d, tool, &base_set(tool)) {
-            Err(TransformError::TooLarge(m)) => assert!(m.contains("limit"), "{m}"),
-            other => panic!(
-                "{id}: expected a refusal, got {:?}",
-                other.map(|o| o.notes.len())
-            ),
+            Err(TransformError::TooLarge(m) | TransformError::Held(m)) => {
+                assert!(m.contains("memory left"), "{m}")
+            }
+            other => panic!("{id}: expected a refusal, got {:?}", other.map(|o| o.notes.len())),
         }
     }
 }
@@ -1022,18 +771,14 @@ fn a_large_selection_transforms_quickly() {
     }
 }
 
-/// Release sweep of the preflight bound over many random settings, reporting
-/// every tool that exceeds it (instead of stopping at the first):
-/// `PLUMSPIRIT_HARNESS_DRAWS=300 cargo test --release -p plumspirit_engine
-/// --test v07_tools preflight_sweep -- --ignored --nocapture`.
+/// Release sweep of the preflight bound over many random settings, reporting every tool that exceeds it (instead of
+/// stopping at the first): `PLUMSPIRIT_HARNESS_DRAWS=300 cargo test --release -p plumspirit_engine --test v07_tools
+/// preflight_sweep -- --ignored --nocapture`.
 #[test]
 #[ignore = "sweep: run with --release --ignored --nocapture"]
 fn preflight_sweep() {
     let d = fixture(0);
-    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(100);
+    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
     let sc = scopes(&d);
     let ctx = ctx_of(&d);
     let mut bad = Vec::new();
@@ -1046,22 +791,12 @@ fn preflight_sweep() {
             let Ok(src) = collect_for(tool, &d, &sc, 10_000_000) else {
                 continue;
             };
-            let b = BuildCtx {
-                ctx: &ctx,
-                stats: &src.stats,
-                tracks: &src.tracks,
-            };
+            let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
             let Ok(k) = tool.kernel(&set, &b) else {
                 continue;
             };
             let est = k.estimate(&src.stats).notes + src.locked.len() as u64;
-            let Ok(r) = run_kernel(
-                k.as_ref(),
-                &src,
-                tool.boundary(&set),
-                &Limits::default(),
-                None,
-            ) else {
+            let Ok(r) = run_kernel(k.as_ref(), &src, tool.boundary(&set), &Limits::preview(Some(1 << 30)), None) else {
                 continue;
             };
             let n = r.notes.len();
@@ -1087,47 +822,30 @@ fn preflight_sweep() {
     for b in &bad {
         println!("{b}");
     }
-    assert!(
-        bad.is_empty(),
-        "{} tool(s) exceed their preflight",
-        bad.len()
-    );
+    assert!(bad.is_empty(), "{} tool(s) exceed their preflight", bad.len());
 }
 
-/// v0.9 256-Key Mode (V09-S20): every tool runs in a 256-key project — the
-/// fixture moved up 64 keys plus notes on keys 128, 200, 254 and 255 — with
-/// its defaults, with each advanced function and with seeded random
-/// parameters: no panic, every result inside 0–255, deterministic, the
-/// preflight an upper bound.
+/// v0.9 256-Key Mode (V09-S20): every tool runs in a 256-key project — the fixture moved up 64 keys plus notes on keys
+/// 128, 200, 254 and 255 — with its defaults, with each advanced function and with seeded random parameters: no panic,
+/// every result inside 0–255, deterministic, the preflight an upper bound.
 #[test]
 fn every_tool_runs_in_a_256_key_project() {
     let wide = KeyRange::Extended256;
     let d = fixture_in(0, wide, 64, true);
-    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(20);
+    let draws: u64 = std::env::var("PLUMSPIRIT_HARNESS_DRAWS").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
     let mut failures = Vec::new();
     for tool in harness_tools() {
         let r = std::panic::catch_unwind(|| {
-            let out = run_in(&d, tool, &base_set_in(tool, wide), 64)
-                .unwrap_or_else(|e| panic!("{}: {e}", tool.id));
+            let out = run_in(&d, tool, &base_set_in(tool, wide), 64).unwrap_or_else(|e| panic!("{}: {e}", tool.id));
             check_valid(&d, tool.id, &out.notes);
-            for (i, key) in ADV_KEYS
-                .iter()
-                .enumerate()
-                .take((tool.spec)().advanced.len())
-            {
+            for (i, key) in ADV_KEYS.iter().enumerate().take((tool.spec)().advanced.len()) {
                 let mut set = base_set_in(tool, wide);
                 set.set(key, ParamValue::Bool(true));
                 set.set("b.pitch", ParamValue::Choice(1));
-                let out = run_in(&d, tool, &set, 64)
-                    .unwrap_or_else(|e| panic!("{} advanced {}: {e}", tool.id, i + 1));
+                let out = run_in(&d, tool, &set, 64).unwrap_or_else(|e| panic!("{} advanced {}: {e}", tool.id, i + 1));
                 check_valid(&d, tool.id, &out.notes);
             }
-            let only_draw: Option<u64> = std::env::var("PLUMSPIRIT_HARNESS_CASE")
-                .ok()
-                .and_then(|v| v.parse().ok());
+            let only_draw: Option<u64> = std::env::var("PLUMSPIRIT_HARNESS_CASE").ok().and_then(|v| v.parse().ok());
             for draw in 0..draws {
                 if only_draw.is_some_and(|c| c != draw) {
                     continue;
@@ -1144,12 +862,7 @@ fn every_tool_runs_in_a_256_key_project() {
                             assert!(a.same(&b), "{}: not deterministic", tool.id);
                         }
                         (Err(a), Err(b)) => assert_eq!(a, b, "{}", tool.id),
-                        (a, b) => panic!(
-                            "{}: nondeterministic success {:?} {:?}",
-                            tool.id,
-                            a.is_ok(),
-                            b.is_ok()
-                        ),
+                        (a, b) => panic!("{}: nondeterministic success {:?} {:?}", tool.id, a.is_ok(), b.is_ok()),
                     }
                 }));
                 if let Err(e) = r {
@@ -1171,22 +884,14 @@ fn every_tool_runs_in_a_256_key_project() {
             failures.push(format!("{}: {}", tool.id, msg));
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} tools fail in 256-Key Mode:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{} tools fail in 256-Key Mode:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// A standard selection gives the same result in a 256-key project (V09-S20,
-/// contract §242 "Normal project: same behavior"): every tool with its
-/// defaults and with each advanced function, results above 127 aside (the
-/// wider keyboard keeps notes a standard project discards). The only
-/// differences are the functions defined over the whole keyboard: the
-/// pitch-dependent velocity curve and slice count run from the lowest to the
-/// highest key, and Contour Trace's offset contour meets the keyboard's top
-/// edge at 127 only in a standard project.
+/// A standard selection gives the same result in a 256-key project (V09-S20, contract §242 "Normal project: same
+/// behavior"): every tool with its defaults and with each advanced function, results above 127 aside (the wider
+/// keyboard keeps notes a standard project discards). The only differences are the functions defined over the whole
+/// keyboard: the pitch-dependent velocity curve and slice count run from the lowest to the highest key, and Contour
+/// Trace's offset contour meets the keyboard's top edge at 127 only in a standard project.
 #[test]
 fn a_standard_selection_gives_the_same_result_on_the_256_key_keyboard() {
     let std = fixture(0);
@@ -1202,8 +907,7 @@ fn a_standard_selection_gives_the_same_result_on_the_256_key_keyboard() {
             set.set("b.pitch", ParamValue::Choice(0));
             let same = match (run(&std, tool, &set), run(&wide, tool, &set)) {
                 (Ok(a), Ok(b)) => {
-                    let kept: Vec<TNote> =
-                        b.notes.iter().copied().filter(|n| n.pitch <= 127).collect();
+                    let kept: Vec<TNote> = b.notes.iter().copied().filter(|n| n.pitch <= 127).collect();
                     a.notes == kept && a.events == b.events && a.groups == b.groups
                 }
                 (Err(a), Err(b)) => a == b,
@@ -1214,24 +918,18 @@ fn a_standard_selection_gives_the_same_result_on_the_256_key_keyboard() {
             }
         }
     }
-    assert!(
-        diffs.is_empty(),
-        "differ on the 256-key keyboard: {diffs:?}"
-    );
+    assert!(diffs.is_empty(), "differ on the 256-key keyboard: {diffs:?}");
 }
 
-/// Octave registers reach the 256-key range (V09-S20): generators placed by
-/// an octave number give, ten octaves higher, exactly the standard result
-/// moved up 120 keys.
+/// Octave registers reach the 256-key range (V09-S20): generators placed by an octave number give, ten octaves higher,
+/// exactly the standard result moved up 120 keys.
 #[test]
 fn octave_registers_reach_the_256_key_range() {
     let std = fixture(0);
     let wide = fixture_in(0, KeyRange::Extended256, 120, false);
-    for (id, key, adv) in [
-        ("chord_progression", "octave", 0usize),
-        ("randomize", "octave", 0),
-        ("chord_stamp", "a5.octave", 5),
-    ] {
+    for (id, key, adv) in
+        [("chord_progression", "octave", 0usize), ("randomize", "octave", 0), ("chord_stamp", "a5.octave", 5)]
+    {
         let tool = registry().iter().find(|t| t.id == id).unwrap();
         let mut set = base_set(tool);
         if adv > 0 {
@@ -1251,23 +949,14 @@ fn octave_registers_reach_the_256_key_range() {
             .range_in(KeyRange::Extended256)
             .map(|r| (r.0 <= oct + 10 && oct + 10 <= r.1, r))
             .unwrap();
-        assert!(
-            in_range,
-            "{id}: octave {} outside the 256-key range",
-            oct + 10
-        );
+        assert!(in_range, "{id}: octave {} outside the 256-key range", oct + 10);
         let a = run(&std, tool, &set).unwrap();
         let b = run_in(&wide, tool, &high, 120).unwrap();
         let mut moved = a.notes.clone();
         for n in &mut moved {
             n.pitch += 120;
         }
-        let kept: Vec<TNote> = b
-            .notes
-            .iter()
-            .copied()
-            .filter(|n| (120..=247).contains(&n.pitch))
-            .collect();
+        let kept: Vec<TNote> = b.notes.iter().copied().filter(|n| (120..=247).contains(&n.pitch)).collect();
         assert!(!moved.is_empty(), "{id}: no result");
         assert_eq!(moved, kept, "{id}: not the standard result ten octaves up");
     }

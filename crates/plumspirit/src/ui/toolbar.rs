@@ -1,11 +1,8 @@
-//! The small editing toolbar: tools, snap, Zoom X / Zoom Y and the Gate /
-//! Velocity fields of the selected notes.
+//! The small editing toolbar: tools, snap, Zoom X / Zoom Y and the Gate / Velocity fields of the selected notes.
 //!
-//! Numeric fields show the current value while not being edited. Typing never
-//! changes anything until Enter; Escape (or clicking elsewhere) puts the current
-//! value back. While a field has focus, the editor's keyboard shortcuts are off
-//! (the app checks `egui_wants_keyboard_input`), so typing "3" or Delete edits
-//! the text, not the notes.
+//! Numeric fields show the current value while not being edited. Typing never changes anything until Enter; Escape (or
+//! clicking elsewhere) puts the current value back. While a field has focus, the editor's keyboard shortcuts are off
+//! (the app checks `egui_wants_keyboard_input`), so typing "3" or Delete edits the text, not the notes.
 
 use crate::app::commands::Command;
 use crate::piano_roll::Tool;
@@ -23,28 +20,16 @@ pub struct NumericField {
     pub focus_next: bool,
 }
 
-/// A single-line numeric field: shows `current` unless focused; returns the
-/// typed text when Enter commits it.
+/// A single-line numeric field: shows `current` unless focused; returns the typed text when Enter commits it.
 pub fn numeric_field(
-    ui: &mut egui::Ui,
-    field: &mut NumericField,
-    current: &str,
-    hint: &str,
-    width: f32,
-    enabled: bool,
-    tip: &str,
+    ui: &mut egui::Ui, field: &mut NumericField, current: &str, hint: &str, width: f32, enabled: bool, tip: &str,
 ) -> Option<String> {
     if !field.editing {
         field.text.clear();
         field.text.push_str(current);
     }
     let resp = ui
-        .add_enabled(
-            enabled,
-            egui::TextEdit::singleline(&mut field.text)
-                .desired_width(width)
-                .hint_text(hint),
-        )
+        .add_enabled(enabled, egui::TextEdit::singleline(&mut field.text).desired_width(width).hint_text(hint))
         .on_hover_text(tip);
     if field.focus_next {
         field.focus_next = false;
@@ -62,64 +47,31 @@ pub fn numeric_field(
     None
 }
 
-/// A menu button with a painted down-arrow (not a font glyph, so it looks the
-/// same with every UI font).
-pub fn dropdown<R>(
-    ui: &mut egui::Ui,
-    text: &str,
-    add_contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::Response {
-    dropdown_with(
-        ui,
-        text,
-        egui::PopupCloseBehavior::CloseOnClick,
-        add_contents,
-    )
+/// A menu button with a painted down-arrow (not a font glyph, so it looks the same with every UI font).
+pub fn dropdown<R>(ui: &mut egui::Ui, text: &str, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::Response {
+    dropdown_with(ui, text, egui::PopupCloseBehavior::CloseOnClick, add_contents)
 }
 
 /// A dropdown that holds settings: it stays open while its own controls
 /// (including combo boxes inside it) are used, and closes on a click outside.
 pub fn settings_dropdown<R>(
-    ui: &mut egui::Ui,
-    text: &str,
-    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ui: &mut egui::Ui, text: &str, add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::Response {
-    dropdown_with(
-        ui,
-        text,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        add_contents,
-    )
+    dropdown_with(ui, text, egui::PopupCloseBehavior::CloseOnClickOutside, add_contents)
 }
 
 fn dropdown_with<R>(
-    ui: &mut egui::Ui,
-    text: &str,
-    close: egui::PopupCloseBehavior,
-    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ui: &mut egui::Ui, text: &str, close: egui::PopupCloseBehavior, add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::Response {
-    let label = if text.is_empty() {
-        "    ".to_owned()
-    } else {
-        format!("{text}     ")
-    };
-    let (response, _) =
-        egui::containers::menu::MenuButton::new(RichText::new(label).size(size::SMALL))
-            .config(egui::containers::menu::MenuConfig::new().close_behavior(close))
-            .ui(ui, add_contents);
+    let label = if text.is_empty() { "    ".to_owned() } else { format!("{text}     ") };
+    let (response, _) = egui::containers::menu::MenuButton::new(RichText::new(label).size(size::SMALL))
+        .config(egui::containers::menu::MenuConfig::new().close_behavior(close))
+        .ui(ui, add_contents);
     let rect = response.rect;
     let c = egui::pos2(rect.right() - 9.0, rect.center().y + 0.5);
-    let color = if response.enabled() {
-        ui.visuals().text_color()
-    } else {
-        ui.visuals().weak_text_color()
-    };
+    let color = if response.enabled() { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
     ui.painter().add(egui::Shape::convex_polygon(
-        vec![
-            c + egui::vec2(-3.5, -2.0),
-            c + egui::vec2(3.5, -2.0),
-            c + egui::vec2(0.0, 2.5),
-        ],
+        vec![c + egui::vec2(-3.5, -2.0), c + egui::vec2(3.5, -2.0), c + egui::vec2(0.0, 2.5)],
         color,
         Stroke::NONE,
     ));
@@ -132,6 +84,7 @@ pub struct ToolbarInput<'a> {
     pub main_view: crate::app::track_list::MainView,
     pub tool: Tool,
     pub snap: Snap,
+    pub edge_snap: bool,
     pub division: Option<Division>,
     pub has_doc: bool,
     /// Note tools apply (a regular track is active and nothing is running).
@@ -173,6 +126,7 @@ pub struct ToolbarFields<'a> {
 pub struct ToolbarOutput {
     pub command: Option<Command>,
     pub snap: Option<Snap>,
+    pub edge_snap: Option<bool>,
     /// v0.7: Custom Snap text committed with Enter.
     pub custom_snap: Option<String>,
     pub zoom_x: Option<String>,
@@ -183,38 +137,24 @@ pub struct ToolbarOutput {
     /// Set the selected notes to this many ticks (Gate presets menu: Set selected notes to).
     pub set_selected_gate: Option<u64>,
     pub link_gate: Option<bool>,
-    /// B1-0064: the toolbar's Onion menu (opacity / outline darkness; its
-    /// commands arrive in `command`).
+    /// B1-0064: the toolbar's Onion menu (opacity / outline darkness; its commands arrive in `command`).
     pub onion: crate::ui::menu::OnionMenuOut,
 }
 
 fn tool_button(
-    ui: &mut egui::Ui,
-    pal: &Palette,
-    active: bool,
-    enabled: bool,
-    label: &str,
-    tip: &str,
-    icon: crate::ui::icons::Icon,
+    ui: &mut egui::Ui, pal: &Palette, active: bool, enabled: bool, label: &str, tip: &str, icon: crate::ui::icons::Icon,
 ) -> bool {
     // Room for the icon painted at the left of the label.
     let label = format!("     {label}");
-    let text = if active {
-        RichText::new(label).color(pal.text).strong()
-    } else {
-        RichText::new(label)
-    };
+    let text = if active { RichText::new(label).color(pal.text).strong() } else { RichText::new(label) };
     let mut b = Button::new(text).min_size(egui::vec2(52.0, 22.0));
     if active {
-        // Fill only; the outline is painted so the button (and the toolbar) keeps
-        // its size when hovered.
+        // Fill only; the outline is painted so the button (and the toolbar) keeps its size when hovered.
         b = b.fill(pal.accent_weak);
     }
     let resp = ui.add_enabled(enabled, b).on_hover_text(tip);
-    let ir = egui::Rect::from_center_size(
-        egui::pos2(resp.rect.left() + 13.0, resp.rect.center().y),
-        egui::vec2(16.0, 16.0),
-    );
+    let ir =
+        egui::Rect::from_center_size(egui::pos2(resp.rect.left() + 13.0, resp.rect.center().y), egui::vec2(16.0, 16.0));
     let ic = if enabled { pal.text } else { pal.text_weak };
     crate::ui::icons::paint(ui.painter(), ir, icon, ic);
     if active {
@@ -228,18 +168,11 @@ fn tool_button(
     resp.clicked()
 }
 
-/// B1-0062: one group of a wrapping bar (a label with its field, a button
-/// cluster) kept together on one row: when its width measured on the last
-/// frame no longer fits after the controls before it, the group starts the
-/// next row. (A child `Ui` placed in a wrapping layout would otherwise wrap
-/// inside the sliver left at the end of the row.) `enabled: false` greys the
-/// group out like `add_enabled_ui`.
-pub fn wrap_group<R>(
-    ui: &mut egui::Ui,
-    salt: &str,
-    enabled: bool,
-    add: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
+/// B1-0062: one group of a wrapping bar (a label with its field, a button cluster) kept together on one row: when its
+/// width measured on the last frame no longer fits after the controls before it, the group starts the next row. (A
+/// child `Ui` placed in a wrapping layout would otherwise wrap inside the sliver left at the end of the row.) `enabled:
+/// false` greys the group out like `add_enabled_ui`.
+pub fn wrap_group<R>(ui: &mut egui::Ui, salt: &str, enabled: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let id = ui.id().with(("wrap_group", salt));
     let last: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
     let row_started = ui.cursor().min.x > ui.max_rect().min.x + 0.5;
@@ -265,12 +198,7 @@ fn separator(ui: &mut egui::Ui) {
     ui.separator();
 }
 
-pub fn toolbar(
-    ui: &mut egui::Ui,
-    input: &ToolbarInput<'_>,
-    fields: ToolbarFields<'_>,
-    pal: &Palette,
-) -> ToolbarOutput {
+pub fn toolbar(ui: &mut egui::Ui, input: &ToolbarInput<'_>, fields: ToolbarFields<'_>, pal: &Palette) -> ToolbarOutput {
     let mut out = ToolbarOutput::default();
     use crate::app::track_list::MainView;
     let in_track_list = input.main_view == MainView::TrackList;
@@ -333,10 +261,9 @@ pub fn toolbar(
             }
         }
         separator(ui);
-        // v0.8 §158: the high-frequency actions as icons (enabled only when
-        // they would do something now). B1-0057: Mute and Unmute share one
-        // state-aware button; Repeat Last Tool (F5) lives in Edit and the
-        // note menu — the primary toolbar stays on one row.
+        // v0.8 §158: the high-frequency actions as icons (enabled only when they would do something now). B1-0057: Mute
+        // and Unmute share one state-aware button; Repeat Last Tool (F5) lives in Edit and the note menu — the primary
+        // toolbar stays on one row.
         let settings_tip = format!("Settings…{}: every option in one window", hint(Command::OpenSettings));
         if icon_button(ui, Icon::Gear, true, &settings_tip).clicked() {
             out.command = Some(Command::OpenSettings);
@@ -384,6 +311,7 @@ pub fn toolbar(
             ui.label("Snap");
             let mut snap = input.snap;
             let mut custom = false;
+            let mut edge = input.edge_snap;
             egui::ComboBox::from_id_salt("snap")
                 .width(52.0)
                 .selected_text(snap.display())
@@ -398,11 +326,17 @@ pub fn toolbar(
                     {
                         custom = true;
                     }
+                    ui.separator();
+                    ui.checkbox(&mut edge, "Edge snapping")
+                        .on_hover_text("Within 6 screen points, a neighboring edge takes priority for exact adjacency. Works with Snap Off.");
                 })
                 .response
                 .on_hover_text(
-                    "Snap: the grid that drawn and moved notes, the edit cursor and selections land on. Custom… takes any ticks or note fraction.",
+                    "Snap sets the grid for drawing and ruler placement and the step size for moves. Open this menu for Custom Snap and Edge snapping.",
                 );
+            if edge != input.edge_snap {
+                out.edge_snap = Some(edge);
+            }
             if snap != input.snap {
                 out.snap = Some(snap);
             }
@@ -458,8 +392,7 @@ pub fn toolbar(
             });
             separator(ui);
         }
-        // B1-0063: each zoom box is followed by its own [−][+] pair (the
-        // shared stepper buttons), the same for X and Y.
+        // B1-0063: each zoom box is followed by its own [−][+] pair (the shared stepper buttons), the same for X and Y.
         wrap_group(ui, "zoom", input.has_doc, |ui| {
             ui.label("X");
             out.zoom_x = numeric_field(
@@ -546,8 +479,7 @@ pub fn toolbar(
         } else {
             ""
         };
-        // Link With Default Gate: without a selection the Gate field shows and
-        // edits the length of new notes.
+        // Link With Default Gate: without a selection the Gate field shows and edits the length of new notes.
         let default_mode = input.selected == 0 && input.link_gate;
         let gate_on = input.has_doc && input.note_tools && (input.selected > 0 || input.link_gate);
         wrap_group(ui, "gate", gate_on, |ui| {

@@ -24,20 +24,12 @@ fn permitted(app: &PlumSpiritApp, plugin: &str, index: usize) -> bool {
     let state = prefs.installed.get(plugin);
     prefs.run_plugins
         && state.is_some_and(|s| s.enabled)
-        && app
-            .lua_plugins
-            .as_ref()
-            .and_then(|m| m.plugin(plugin))
-            .is_some_and(|p| {
-                let caps = p.effective(state);
-                p.status == crate::lua::plugins::Status::Ready
-                    && caps.contains(&Capability::UiOverlay)
-                    && caps.contains(&if index == 0 {
-                        Capability::ReadProject
-                    } else {
-                        Capability::ReadPlayback
-                    })
-            })
+        && app.lua_plugins.as_ref().and_then(|m| m.plugin(plugin)).is_some_and(|p| {
+            let caps = p.effective(state);
+            p.status == crate::lua::plugins::Status::Ready
+                && caps.contains(&Capability::UiOverlay)
+                && caps.contains(&if index == 0 { Capability::ReadProject } else { Capability::ReadPlayback })
+        })
 }
 impl PlumSpiritApp {
     pub(super) fn reset_lua_upload_budget(&mut self, ctx: &egui::Context) {
@@ -48,11 +40,7 @@ impl PlumSpiritApp {
         }
     }
     pub(super) fn paint_lua_overlays(
-        &mut self,
-        ui: &egui::Ui,
-        painter: &egui::Painter,
-        index: usize,
-        slot: Option<egui::layers::ShapeIdx>,
+        &mut self, ui: &egui::Ui, painter: &egui::Painter, index: usize, slot: Option<egui::layers::ShapeIdx>,
     ) {
         self.reset_lua_upload_budget(ui.ctx());
         if !self.lua_views.enabled && self.lua_overlays.views.is_empty() {
@@ -70,9 +58,7 @@ impl PlumSpiritApp {
 
         for v in &mut state.views {
             if v.frame.view.facts.index() != index
-                || state
-                    .disabled
-                    .contains(&(v.plugin.clone(), index, v.frame.id.clone()))
+                || state.disabled.contains(&(v.plugin.clone(), index, v.frame.id.clone()))
             {
                 continue;
             }
@@ -102,11 +88,7 @@ impl PlumSpiritApp {
         let current = self.lua_view_snapshots();
         // One atomic batch per worker, at most8batches per native surface pass.
         for _ in 0..overlays::MAX_VISIBLE {
-            let Some((plugin, batch)) = self
-                .lua_plugins
-                .as_ref()
-                .and_then(|m| m.poll_overlay_request())
-            else {
+            let Some((plugin, batch)) = self.lua_plugins.as_ref().and_then(|m| m.poll_overlay_request()) else {
                 break;
             };
             if batch.frames.iter().any(|f| {
@@ -149,15 +131,9 @@ impl PlumSpiritApp {
                         && v.frame.id == frame.id
                         && v.frame.view.facts.index() == frame.view.facts.index()
                 });
-                let textures = old
-                    .map(|i| self.lua_overlays.views.remove(i).textures)
-                    .unwrap_or_default();
+                let textures = old.map(|i| self.lua_overlays.views.remove(i).textures).unwrap_or_default();
                 if frame.primitives.is_some() {
-                    self.lua_overlays.views.push(View {
-                        plugin: plugin.clone(),
-                        frame,
-                        textures,
-                    });
+                    self.lua_overlays.views.push(View { plugin: plugin.clone(), frame, textures });
                 }
             }
         }
@@ -184,21 +160,12 @@ impl Overlays {
         ui.collapsing("Editor overlays", |ui| {
             ui.label("Disable an overlay here without changing its plugin's other features.");
             for v in &self.views {
-                let key = (
-                    v.plugin.clone(),
-                    v.frame.view.facts.index(),
-                    v.frame.id.clone(),
-                );
+                let key = (v.plugin.clone(), v.frame.view.facts.index(), v.frame.id.clone());
                 let mut enabled = !self.disabled.contains(&key);
                 if ui
                     .checkbox(
                         &mut enabled,
-                        format!(
-                            "{} / {} ({})",
-                            v.plugin,
-                            v.frame.id,
-                            if key.1 == 0 { "Piano Roll" } else { "Player" }
-                        ),
+                        format!("{} / {} ({})", v.plugin, v.frame.id, if key.1 == 0 { "Piano Roll" } else { "Player" }),
                     )
                     .changed()
                 {

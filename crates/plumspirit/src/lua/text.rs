@@ -47,27 +47,16 @@ fn source(value: Value) -> mlua::Result<BorrowedStr> {
         return Err(stop(Category::Runtime, "Text must be a UTF-8 string."));
     };
     if text.as_bytes().len() > MAX_TEXT_BYTES {
-        return Err(stop(
-            Category::Budget,
-            "Text exceeds the 1 MiB segmentation input limit.",
-        ));
+        return Err(stop(Category::Budget, "Text exceeds the 1 MiB segmentation input limit."));
     }
-    text.to_str().map_err(|_| {
-        stop(
-            Category::Runtime,
-            "Text must be valid UTF-8; input bytes were not replaced.",
-        )
-    })
+    text.to_str().map_err(|_| stop(Category::Runtime, "Text must be valid UTF-8; input bytes were not replaced."))
 }
 
 fn scope(lua: &Lua, job: &Arc<JobLease>) -> mlua::Result<()> {
     job.check().map_err(|e| e.lua())?;
     let current = lua.app_data_ref::<Session>().and_then(|s| s.lease.clone());
     if !current.is_some_and(|s| Arc::ptr_eq(&s, job)) {
-        return Err(stop(
-            Category::Expired,
-            "This grapheme iterator belongs to an earlier job.",
-        ));
+        return Err(stop(Category::Expired, "This grapheme iterator belongs to an earlier job."));
     }
     notes::check_budget(lua)
 }
@@ -116,16 +105,12 @@ impl Scanner {
         Ok(())
     }
     fn next(
-        &mut self,
-        text: &str,
-        mut check: impl FnMut() -> mlua::Result<()>,
+        &mut self, text: &str, mut check: impl FnMut() -> mlua::Result<()>,
     ) -> mlua::Result<Option<(usize, usize, usize)>> {
         loop {
             check()?;
             let before = self.cursor.cur_cursor();
-            let next = self
-                .cursor
-                .next_boundary(&text[self.chunk_start..self.chunk_end], self.chunk_start);
+            let next = self.cursor.next_boundary(&text[self.chunk_start..self.chunk_end], self.chunk_start);
             self.charge(self.cursor.cur_cursor().saturating_sub(before))?;
             if self.cursor.cur_cursor().saturating_sub(self.boundary) > MAX_CLUSTER_BYTES {
                 return Err(stop(
@@ -136,10 +121,7 @@ impl Scanner {
             match next {
                 Ok(Some(end)) => {
                     if self.count == MAX_GRAPHEMES {
-                        return Err(stop(
-                            Category::Budget,
-                            "Text exceeds the 65,536 grapheme limit.",
-                        ));
+                        return Err(stop(Category::Budget, "Text exceeds the 65,536 grapheme limit."));
                     }
                     let start = self.boundary;
                     self.boundary = end;
@@ -149,10 +131,7 @@ impl Scanner {
                 Ok(None) => return Ok(None),
                 Err(GraphemeIncomplete::NextChunk) => {
                     if self.chunk_end == text.len() {
-                        return Err(stop(
-                            Category::Internal,
-                            "Unicode cursor requested text beyond the input.",
-                        ));
+                        return Err(stop(Category::Internal, "Unicode cursor requested text beyond the input."));
                     }
                     let forward = self.chunk_end;
                     // Keep one scalar of left context. At an exact chunk start
@@ -166,10 +145,7 @@ impl Scanner {
                 }
                 Err(GraphemeIncomplete::PreContext(end)) => {
                     if end == 0 || end > text.len() || !text.is_char_boundary(end) {
-                        return Err(stop(
-                            Category::Internal,
-                            "Unicode cursor requested invalid context.",
-                        ));
+                        return Err(stop(Category::Internal, "Unicode cursor requested invalid context."));
                     }
                     let mut start = end.saturating_sub(self.chunk_bytes);
                     while !text.is_char_boundary(start) {
@@ -180,10 +156,7 @@ impl Scanner {
                     self.cursor.provide_context(&text[start..end], start);
                 }
                 Err(_) => {
-                    return Err(stop(
-                        Category::Internal,
-                        "Unicode cursor lost its validated text boundary.",
-                    ));
+                    return Err(stop(Category::Internal, "Unicode cursor lost its validated text boundary."));
                 }
             }
         }
@@ -197,28 +170,18 @@ fn advance(lua: &Lua, data: &Data, job: &Arc<JobLease>) -> mlua::Result<Output> 
         }
         return Err(error);
     }
-    let mut data = data.try_borrow_mut().map_err(|_| {
-        stop(
-            Category::Runtime,
-            "This grapheme iterator is already in use.",
-        )
-    })?;
+    let mut data =
+        data.try_borrow_mut().map_err(|_| stop(Category::Runtime, "This grapheme iterator is already in use."))?;
     let Some(state) = data.as_mut() else {
         return Ok((None, None, None, None));
     };
     let result: mlua::Result<Output> = (|| {
         let text = &state.input;
-        let Some((start, end, index)) = state.scanner.next(text, || notes::check_budget(lua))?
-        else {
+        let Some((start, end, index)) = state.scanner.next(text, || notes::check_budget(lua))? else {
             return Ok((None, None, None, None));
         };
         let cluster = lua.create_string(&text.as_bytes()[start..end])?;
-        Ok((
-            Some(cluster),
-            Some((start + 1) as i64),
-            Some((end + 1) as i64),
-            Some(index as i64),
-        ))
+        Ok((Some(cluster), Some((start + 1) as i64), Some((end + 1) as i64), Some(index as i64)))
     })();
     if result.as_ref().map_or(true, |out| out.0.is_none()) {
         data.take();
@@ -248,34 +211,19 @@ pub fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
                 .and_then(|s| s.lease.clone())
                 .ok_or_else(|| stop(Category::Expired, "No text job is active."))?;
             scope(lua, &job)?;
-            if lua
-                .app_data_ref::<TextSlot>()
-                .is_none_or(|s| s.0.len() >= MAX_ITERATORS)
-            {
-                return Err(stop(
-                    Category::Budget,
-                    "At most 64 grapheme iterators may be created per job.",
-                ));
+            if lua.app_data_ref::<TextSlot>().is_none_or(|s| s.0.len() >= MAX_ITERATORS) {
+                return Err(stop(Category::Budget, "At most 64 grapheme iterators may be created per job."));
             }
             let budget = lua
                 .app_data_ref::<NativeBudget>()
                 .ok_or_else(|| stop(Category::Internal, "Native text accounting is unavailable."))?
                 .clone();
             let allocation = budget
-                .reserve(
-                    std::mem::size_of::<State>() + std::mem::size_of::<RefCell<Option<State>>>(),
-                )
+                .reserve(std::mem::size_of::<State>() + std::mem::size_of::<RefCell<Option<State>>>())
                 .map_err(|e| e.lua())?;
             let scanner = Scanner::new(&input, CHUNK_BYTES);
-            let data = Rc::new(RefCell::new(Some(State {
-                input,
-                scanner,
-                _allocation: allocation,
-            })));
-            lua.app_data_mut::<TextSlot>()
-                .unwrap()
-                .0
-                .push(Rc::downgrade(&data));
+            let data = Rc::new(RefCell::new(Some(State { input, scanner, _allocation: allocation })));
+            lua.app_data_mut::<TextSlot>().unwrap().0.push(Rc::downgrade(&data));
             lua.create_function(move |lua, ()| advance(lua, &data, &job))
         })?,
     )?;

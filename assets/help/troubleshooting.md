@@ -14,6 +14,11 @@ notes are counted in Audio Settings → Diagnostics; they are never removed from
 Onion, try the other renderer there (**Renderer**), and close the MIDI Inspector while
 editing millions of notes. See [Performance and Diagnostics](#performance).
 
+**A large edit or copy is refused.** The message names the reason. If it names a limit,
+raise it or switch it off in Settings → Performance / Memory. If memory ran out, close
+other programs or work on a smaller selection; the project has not changed. A Cut keeps
+the notes until Windows has taken the copy.
+
 **A MIDI file does not open.** PlumSpirit names the place of the problem. A file with keys
 above 127 can be opened as a 256-Key Mode project when PlumSpirit offers it.
 

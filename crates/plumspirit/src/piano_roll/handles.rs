@@ -1,14 +1,12 @@
-//! Direct selection scale handles (v0.7, contract §135–137): eight handles on
-//! the selection's box — left / right scale X, top / bottom scale Y, corners
-//! both. Dragging shows a transient preview (the app evaluates the same exact
-//! `BoxScale` kernel it commits); releasing commits one undo step; Escape
-//! cancels. Holding Shift snaps the dragged edges to the current Snap.
+//! Direct selection scale handles (v0.7, contract §135–137): eight handles on the selection's box — left / right scale
+//! X, top / bottom scale Y, corners both. Dragging shows a transient preview (the app evaluates the same exact
+//! `BoxScale` kernel it commits); releasing commits one undo step; Escape cancels. Holding Shift snaps the dragged
+//! edges to the current Snap.
 //!
-//! v0.9 direct gestures on the corners (§084, §085): Ctrl+drag skews (the
-//! drag's first clear direction picks time or pitch; the dragged corner's edge
-//! slides, the opposite edge's two corners stay) and Ctrl+Shift+drag moves the
-//! one corner freely (Perspective; the other three stay) — both through the
-//! engine's exact [`CornerWarp`] kernel, previewed and committed like scaling.
+//! v0.9 direct gestures on the corners (§084, §085): Ctrl+drag skews (the drag's first clear direction picks time or
+//! pitch; the dragged corner's edge slides, the opposite edge's two corners stay) and Ctrl+Shift+drag moves the one
+//! corner freely (Perspective; the other three stay) — both through the engine's exact [`CornerWarp`] kernel, previewed
+//! and committed like scaling.
 
 use super::Geometry;
 use super::hit_test::note_rect;
@@ -27,12 +25,7 @@ const HALF: f32 = 4.0;
 const MIN_BOX: f32 = 6.0;
 
 pub fn geom_box(b: &SelectionBounds) -> GeomBox {
-    GeomBox {
-        t0: b.min_start,
-        t1: b.max_end.max(b.min_start + 1),
-        p0: b.min_pitch,
-        p1: b.max_pitch,
-    }
+    GeomBox { t0: b.min_start, t1: b.max_end.max(b.min_start + 1), p0: b.min_pitch, p1: b.max_pitch }
 }
 
 /// The box on screen (top of row `p1` to bottom of row `p0`).
@@ -68,10 +61,7 @@ pub fn handle_rect(c: Pos2) -> Rect {
 
 /// The handle under `pos` (a little larger than drawn).
 pub fn hit(r: Rect, pos: Pos2) -> Option<u8> {
-    handles(r)
-        .into_iter()
-        .find(|(_, c)| handle_rect(*c).expand(2.0).contains(pos))
-        .map(|(m, _)| m)
+    handles(r).into_iter().find(|(_, c)| handle_rect(*c).expand(2.0).contains(pos)).map(|(m, _)| m)
 }
 
 /// The box after dragging handle `mask` to `pos` (`snap`: Shift held, with the
@@ -81,8 +71,9 @@ pub fn dragged(g: &Geometry, from: &GeomBox, mask: u8, pos: Pos2, snap: Option<u
     let tick = || {
         let t = g.tick_at(pos.x);
         match snap {
-            Some(u) => plumspirit_engine::transform::geom::snap_edge(i128::from(t), u)
-                .clamp(0, i128::from(u64::MAX)) as u64,
+            Some(u) => {
+                plumspirit_engine::transform::geom::snap_edge(i128::from(t), u).clamp(0, i128::from(u64::MAX)) as u64
+            }
             None => t,
         }
     };
@@ -113,31 +104,19 @@ pub fn corner_of(mask: u8) -> Option<Corner> {
     }
 }
 
-/// A Skew drag picks its axis once the pointer has moved this far (points)
-/// from where it was pressed: along time when the move was mostly
-/// horizontal, along pitch otherwise.
+/// A Skew drag picks its axis once the pointer has moved this far (points) from where it was pressed: along time when
+/// the move was mostly horizontal, along pitch otherwise.
 pub const AXIS_SLOP: f32 = 6.0;
 
 /// The skew axis of a drag from `origin` to `pos` (`None` until it is clear).
 pub fn skew_axis(origin: Pos2, pos: Pos2) -> Option<WarpKind> {
     let d = pos - origin;
-    (d.length() >= AXIS_SLOP).then_some(if d.x.abs() >= d.y.abs() {
-        WarpKind::SkewX
-    } else {
-        WarpKind::SkewY
-    })
+    (d.length() >= AXIS_SLOP).then_some(if d.x.abs() >= d.y.abs() { WarpKind::SkewX } else { WarpKind::SkewY })
 }
 
-/// Corner `corner` dragged from `origin` (where the handle was pressed) to
-/// `pos`: whole ticks, and whole rows (the corner snaps to row lines — half a
-/// row moves it one row). A click without movement changes nothing.
-pub fn corner_warp(
-    g: &Geometry,
-    corner: Corner,
-    kind: WarpKind,
-    origin: Pos2,
-    pos: Pos2,
-) -> CornerWarp {
+/// Corner `corner` dragged from `origin` (where the handle was pressed) to `pos`: whole ticks, and whole rows (the
+/// corner snaps to row lines — half a row moves it one row). A click without movement changes nothing.
+pub fn corner_warp(g: &Geometry, corner: Corner, kind: WarpKind, origin: Pos2, pos: Pos2) -> CornerWarp {
     let dt = i128::from(g.tick_at(pos.x)) - i128::from(g.tick_at(origin.x));
     let row = |y: f32| g.pitch_f_at(y).round() as i64;
     CornerWarp {
@@ -148,19 +127,11 @@ pub fn corner_warp(
     }
 }
 
-/// B1-0091: the rotation an Alt + corner drag from `origin` to `pos` makes —
-/// the angle the pointer turned about the pivot on screen (counter-clockwise
-/// positive), in 15° steps with `snap` (Shift); the view's aspect when the
-/// drag is evaluated keeps it round on screen. `None` while the pointer is
-/// too close to the pivot to give an angle.
+/// B1-0091: the rotation an Alt + corner drag from `origin` to `pos` makes — the angle the pointer turned about the
+/// pivot on screen (counter-clockwise positive), in 15° steps with `snap` (Shift); the view's aspect when the drag is
+/// evaluated keeps it round on screen. `None` while the pointer is too close to the pivot to give an angle.
 pub fn rotation_warp(
-    g: &Geometry,
-    from: &GeomBox,
-    corner: Corner,
-    about_center: bool,
-    origin: Pos2,
-    pos: Pos2,
-    snap: bool,
+    g: &Geometry, from: &GeomBox, corner: Corner, about_center: bool, origin: Pos2, pos: Pos2, snap: bool,
 ) -> Option<CornerWarp> {
     let ppt = g.view.time.pixels_per_tick.max(1e-12);
     let k = g.view.pitch.row_height / ppt;
@@ -179,17 +150,12 @@ pub fn rotation_warp(
     Some(CornerWarp::rotation(corner, about_center, deg, k))
 }
 
-/// The warped box's outline on screen (bottom left, bottom right, top right,
-/// top left).
+/// The warped box's outline on screen (bottom left, bottom right, top right, top left).
 pub fn warp_outline(g: &Geometry, from: &GeomBox, w: &CornerWarp) -> [Pos2; 4] {
     w.corners(from).map(|(x, y)| {
         let p = g.point_of(x.max(0.0).round() as u64, y);
         // Ticks left of zero stay visible as their offset from tick 0.
-        if x < 0.0 {
-            Pos2::new(p.x + (x * g.view.time.pixels_per_tick) as f32, p.y)
-        } else {
-            p
-        }
+        if x < 0.0 { Pos2::new(p.x + (x * g.view.time.pixels_per_tick) as f32, p.y) } else { p }
     })
 }
 

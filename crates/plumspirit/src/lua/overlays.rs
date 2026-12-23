@@ -78,10 +78,7 @@ impl Slot {
         Self {
             sender,
             native_pending: Arc::new(AtomicBool::new(false)),
-            owner: Arc::new(Owner {
-                active: AtomicBool::new(true),
-                epoch,
-            }),
+            owner: Arc::new(Owner { active: AtomicBool::new(true), epoch }),
             pending: Vec::new(),
             ids: BTreeSet::new(),
             next_ids: BTreeSet::new(),
@@ -125,33 +122,18 @@ pub(super) fn begin_run(lua: &Lua) {
     }
 }
 pub(super) fn end_run(lua: &Lua, ok: bool) -> mlua::Result<()> {
-    let mut s = lua
-        .app_data_mut::<Slot>()
-        .ok_or_else(|| bad("Overlay scope unavailable."))?;
+    let mut s = lua.app_data_mut::<Slot>().ok_or_else(|| bad("Overlay scope unavailable."))?;
     let frames = std::mem::take(&mut s.pending);
     if !ok || frames.is_empty() {
         return Ok(());
     }
     notes::check_budget(lua)?;
     if frames.iter().any(|f| !f.active()) {
-        return Err(stop(
-            Category::Expired,
-            "The overlay project or plugin lifecycle expired.",
-        ));
+        return Err(stop(Category::Expired, "The overlay project or plugin lifecycle expired."));
     }
-    let sender = s
-        .sender
-        .as_ref()
-        .ok_or_else(|| bad("No native editor overlay consumer is attached."))?;
-    let full = || {
-        stop(
-            Category::Budget,
-            "The native overlay mailbox is full or closed; no frame was published.",
-        )
-    };
-    s.native_pending
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .map_err(|_| full())?;
+    let sender = s.sender.as_ref().ok_or_else(|| bad("No native editor overlay consumer is attached."))?;
+    let full = || stop(Category::Budget, "The native overlay mailbox is full or closed; no frame was published.");
+    s.native_pending.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).map_err(|_| full())?;
     if sender.try_send(Batch { frames }).is_err() {
         s.native_pending.store(false, Ordering::Release);
         return Err(full());
@@ -166,13 +148,9 @@ fn bad(message: &str) -> mlua::Error {
 fn id(value: String) -> mlua::Result<String> {
     if value.is_empty()
         || value.len() > 64
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        || !value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
     {
-        return Err(bad(
-            "Overlay id must contain1–64ASCII letters, digits, underscores, hyphens or dots.",
-        ));
+        return Err(bad("Overlay id must contain1–64ASCII letters, digits, underscores, hyphens or dots."));
     }
     Ok(value)
 }
@@ -185,14 +163,9 @@ fn id_value(value: Value) -> mlua::Result<String> {
 fn admit(lua: &Lua) -> mlua::Result<()> {
     super::reactive::check_read(lua)?;
     notes::check_budget(lua)?;
-    let mut s = lua
-        .app_data_mut::<Slot>()
-        .ok_or_else(|| bad("Overlay scope unavailable."))?;
+    let mut s = lua.app_data_mut::<Slot>().ok_or_else(|| bad("Overlay scope unavailable."))?;
     if s.attempts >= MAX_FRAMES {
-        return Err(stop(
-            Category::Budget,
-            "At most4overlay publications/clears are allowed per job.",
-        ));
+        return Err(stop(Category::Budget, "At most4overlay publications/clears are allowed per job."));
     }
     s.attempts += 1;
     if s.last.is_some_and(|t| t.elapsed() < MIN_REFRESH) {
@@ -203,49 +176,24 @@ fn admit(lua: &Lua) -> mlua::Result<()> {
     }
     Ok(())
 }
-fn stage(
-    lua: &Lua,
-    view: visual::Snapshot,
-    id: String,
-    primitives: Option<schema::PrimitiveList>,
-) -> mlua::Result<()> {
+fn stage(lua: &Lua, view: visual::Snapshot, id: String, primitives: Option<schema::PrimitiveList>) -> mlua::Result<()> {
     super::reactive::check_read(lua)?;
     notes::check_budget(lua)?;
-    let grants = lua
-        .app_data_ref::<super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let grants = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&grants, Capability::UiOverlay)?;
-    Host::require(
-        &grants,
-        if view.facts.index() == 0 {
-            Capability::ReadProject
-        } else {
-            Capability::ReadPlayback
-        },
-    )?;
-    let lease = lua
-        .app_data_ref::<Session>()
-        .and_then(|s| s.lease.clone())
-        .ok_or_else(|| bad("No overlay job is active."))?;
+    Host::require(&grants, if view.facts.index() == 0 { Capability::ReadProject } else { Capability::ReadPlayback })?;
+    let lease =
+        lua.app_data_ref::<Session>().and_then(|s| s.lease.clone()).ok_or_else(|| bad("No overlay job is active."))?;
     lease.check().map_err(|e| e.lua())?;
     if lease.project != Some(view.stamp) {
-        return Err(stop(
-            Category::Expired,
-            "Overlay view belongs to a different project revision.",
-        ));
+        return Err(stop(Category::Expired, "Overlay view belongs to a different project revision."));
     }
     let epoch = images::retained_run_epoch(lua)
         .ok_or_else(|| stop(Category::Expired, "Overlay lifecycle generation expired."))?;
-    let mut s = lua
-        .app_data_mut::<Slot>()
-        .ok_or_else(|| bad("Overlay scope unavailable."))?;
+    let mut s = lua.app_data_mut::<Slot>().ok_or_else(|| bad("Overlay scope unavailable."))?;
     let key = (view.facts.index(), id.clone());
     if primitives.is_some() && !s.next_ids.contains(&key) && s.next_ids.len() >= MAX_FRAMES {
-        return Err(stop(
-            Category::Budget,
-            "A plugin may own at most4overlay ids across both surfaces.",
-        ));
+        return Err(stop(Category::Budget, "A plugin may own at most4overlay ids across both surfaces."));
     }
     let allocation = lua
         .app_data_ref::<NativeBudget>()
@@ -257,18 +205,8 @@ fn stage(
     } else {
         s.next_ids.remove(&key);
     }
-    let frame = Arc::new(Frame {
-        id,
-        view,
-        primitives,
-        owner: Arc::clone(&s.owner),
-        epoch,
-        _allocation: allocation,
-    });
-    if let Some(i) = s
-        .pending
-        .iter()
-        .position(|f| f.id == frame.id && f.view.facts.index() == frame.view.facts.index())
+    let frame = Arc::new(Frame { id, view, primitives, owner: Arc::clone(&s.owner), epoch, _allocation: allocation });
+    if let Some(i) = s.pending.iter().position(|f| f.id == frame.id && f.view.facts.index() == frame.view.facts.index())
     {
         s.pending[i] = frame;
     } else {
@@ -295,9 +233,7 @@ pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
                 if let schema::Primitive::Image { resource, .. } = p
                     && !resource.retained()
                 {
-                    return Err(bad(
-                        "Editor overlay images must be promoted with plum.ui.retain_image.",
-                    ));
+                    return Err(bad("Editor overlay images must be promoted with plum.ui.retain_image."));
                 }
             }
             stage(lua, view, id, Some(primitives))

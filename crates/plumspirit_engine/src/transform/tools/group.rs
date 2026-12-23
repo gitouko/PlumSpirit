@@ -1,15 +1,12 @@
-//! Group Notes (v0.7): persistent note groups (`GroupId` per note, the
-//! project's [`GroupTable`]) — Group / Ungroup the selection plus ten advanced
-//! functions (nesting, temporary and locked groups, names, colours, group-local
-//! transforms, instance clones and links). The new table travels with the run
-//! (`Output::groups`) and is committed in the same undo step as the notes.
+//! Group Notes (v0.7): persistent note groups (`GroupId` per note, the project's [`GroupTable`]) — Group / Ungroup the
+//! selection plus ten advanced functions (nesting, temporary and locked groups, names, colours, group-local transforms,
+//! instance clones and links). The new table travels with the run (`Output::groups`) and is committed in the same undo
+//! step as the notes.
 //!
-//! v0.9 (V09-S36 step 7): eleven functions declared by id (n01 – n11,
-//! docs/TRANSFORM_ENGINE.md "Group Notes") run in a separate kernel
-//! ([`Group9`]); with every one off and no Control Sweep the v0.8 kernel runs
-//! unchanged. Group evaluates its Control Sweeps itself, once per group
-//! ([`super::super::definition::kernel_sweeps`]): its output does not come
-//! note by note from the selection, so the platform must not split it.
+//! v0.9 (V09-S36 step 7): eleven functions declared by id (n01 – n11, docs/TRANSFORM_ENGINE.md "Group Notes") run in a
+//! separate kernel ([`Group9`]); with every one off and no Control Sweep the v0.8 kernel runs unchanged. Group
+//! evaluates its Control Sweeps itself, once per group ([`super::super::definition::kernel_sweeps`]): its output does
+//! not come note by note from the selection, so the platform must not split it.
 
 use super::super::boundary::{self, PitchPolicy};
 use super::super::drivers::Place;
@@ -25,30 +22,15 @@ use super::notes::{sub_at, sub_place};
 use super::{Contextual, boxed};
 use crate::model::group::MAX_GROUPS as MAX_PROJECT_GROUPS;
 use crate::model::{GroupInfo, GroupTable};
+use crate::transform::shared::fast_hash::FastMap;
 use crate::view::grid::MeterMap;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-pub const GROUP: ToolDef = ToolDef {
-    id: "group",
-    spec: group_spec,
-    build: group_build,
-};
+pub const GROUP: ToolDef = ToolDef { id: "group", spec: group_spec, build: group_build };
 
-const GRP_BY: &[&str] = &[
-    "Phrases (split at rests)",
-    "Chords",
-    "Bars",
-    "Subchannels",
-    "Connected shapes",
-];
+const GRP_BY: &[&str] = &["Phrases (split at rests)", "Chords", "Bars", "Subchannels", "Connected shapes"];
 const GRP_PER: &[&str] = &["Each track", "All selected notes together"];
-const GRP_PERM: &[&str] = &[
-    "Reverse",
-    "Rotate",
-    "By pitch (lowest first)",
-    "By length (shortest first)",
-    "List",
-];
+const GRP_PERM: &[&str] = &["Reverse", "Rotate", "By pitch (lowest first)", "By length (shortest first)", "List"];
 const GRP_ORDER: &[&str] = &["By time", "By pitch"];
 const GRP_FILL: &[&str] = &["Repeat", "Stretch"];
 const GRP_NEXT: &[&str] = &["The next group", "The next group on the same track"];
@@ -57,17 +39,9 @@ const GRP_ANCHOR: &[&str] = &["Start", "Center", "End"];
 const GRP_SPLIT: &[&str] = &["Largest rests", "Bar lines", "Equal note counts"];
 const GRP_SOURCE: &[&str] = &["First group", "Largest group", "Group number"];
 const GRP_SHAPE_FIT: &[&str] = &["Keep the size", "Scale to each group's length"];
-const GRP_THIN: &[&str] = &[
-    "Outline (lowest and highest of each onset)",
-    "Loudest",
-    "Evenly spaced",
-];
-const GRP_TARGET: &[&str] = &[
-    "Velocity",
-    "Gate (% of the length)",
-    "MIDI channel",
-    "Subchannel (position, 0 = the first)",
-];
+const GRP_THIN: &[&str] = &["Outline (lowest and highest of each onset)", "Loudest", "Evenly spaced"];
+const GRP_TARGET: &[&str] =
+    &["Velocity", "Gate (% of the length)", "MIDI channel", "Subchannel (position, 0 = the first)"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const GROUP_HELP: &[(&str, &str)] = &[
@@ -75,159 +49,63 @@ const GROUP_HELP: &[(&str, &str)] = &[
         "action",
         "Group puts the selected notes into one group; Ungroup removes one level of grouping; Keep the Groups changes nothing but runs the functions below.",
     ),
-    (
-        "a1",
-        "Groups the selection inside its existing groups, as a nested level, instead of replacing them.",
-    ),
-    (
-        "a2",
-        "Makes the new group temporary: it is not saved with the project.",
-    ),
-    (
-        "a3",
-        "Locks or unlocks the selection's groups; tools never change the notes of a locked group.",
-    ),
+    ("a1", "Groups the selection inside its existing groups, as a nested level, instead of replacing them."),
+    ("a2", "Makes the new group temporary: it is not saved with the project."),
+    ("a3", "Locks or unlocks the selection's groups; tools never change the notes of a locked group."),
     ("a3.mode", "Lock or unlock."),
     ("a4", "Gives the group a name."),
     ("a4.name", "The group's name."),
-    (
-        "a5",
-        "Draws the group with a colored outline in the Piano Roll.",
-    ),
-    (
-        "a5.rgb",
-        "The outline color as red, green and blue (0 – 255 each).",
-    ),
+    ("a5", "Draws the group with a colored outline in the Piano Roll."),
+    ("a5.rgb", "The outline color as red, green and blue (0 – 255 each)."),
     ("a6", "Scales each group in time around its own pivot."),
-    (
-        "a6.pivot",
-        "The point of each group that stays in place: its start, center or end.",
-    ),
-    (
-        "a6.factor",
-        "The time scale (50 % = half as long, 200 % = twice as long).",
-    ),
+    ("a6.pivot", "The point of each group that stays in place: its start, center or end."),
+    ("a6.factor", "The time scale (50 % = half as long, 200 % = twice as long)."),
     ("a7", "Mirrors each group inside its own box."),
-    (
-        "a7.axis",
-        "Pitch turns each group upside down; Time plays it backwards.",
-    ),
-    (
-        "a8",
-        "Transposes each group by its place in time: the first group by the step, the second by twice the step …",
-    ),
+    ("a7.axis", "Pitch turns each group upside down; Time plays it backwards."),
+    ("a8", "Transposes each group by its place in time: the first group by the step, the second by twice the step …"),
     ("a8.step", "The semitones added per group."),
     ("a9", "Adds copies of each group after it."),
     ("a9.count", "How many copies follow each group."),
-    (
-        "a9.gap",
-        "The silence after each instance before the next copy, in ticks.",
-    ),
-    (
-        "a10",
-        "Links the selection's groups so editing one edits the others, or unlinks them.",
-    ),
+    ("a9.gap", "The silence after each instance before the next copy, in ticks."),
+    ("a10", "Links the selection's groups so editing one edits the others, or unlinks them."),
     ("a10.mode", "Link the selection's groups, or unlink them."),
-    (
-        "n01",
-        "Groups the notes automatically: by phrases, chords, bars, subchannels or connected shapes.",
-    ),
-    (
-        "n01.by",
-        "What makes one group: a phrase (split at rests), a chord, a bar, a subchannel, or a connected shape.",
-    ),
-    (
-        "n01.rest",
-        "For Phrases: a rest at least this long, in ticks, ends a group.",
-    ),
-    (
-        "n01.tol",
-        "For Chords: notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "n01.per",
-        "Group each track on its own, or all selected notes together.",
-    ),
-    (
-        "n02",
-        "Reorders the groups in time: each group moves to another group's slot.",
-    ),
+    ("n01", "Groups the notes automatically: by phrases, chords, bars, subchannels or connected shapes."),
+    ("n01.by", "What makes one group: a phrase (split at rests), a chord, a bar, a subchannel, or a connected shape."),
+    ("n01.rest", "For Phrases: a rest at least this long, in ticks, ends a group."),
+    ("n01.tol", "For Chords: notes that start within this many ticks of each other count as one chord."),
+    ("n01.per", "Group each track on its own, or all selected notes together."),
+    ("n02", "Reorders the groups in time: each group moves to another group's slot."),
     (
         "n02.order",
         "The new order: reversed, rotated, by pitch (lowest first), by length (shortest first), or your list.",
     ),
     ("n02.rotate", "For Rotate: how many slots each group moves."),
-    (
-        "n02.list",
-        "For List: the slot each group takes, in time order (0 = the first slot).",
-    ),
-    (
-        "n03",
-        "Moves each group a little further than the one before.",
-    ),
-    (
-        "n03.shift",
-        "How many ticks each group moves more than the previous one (+ later, − earlier).",
-    ),
+    ("n02.list", "For List: the slot each group takes, in time order (0 = the first slot)."),
+    ("n03", "Moves each group a little further than the one before."),
+    ("n03.shift", "How many ticks each group moves more than the previous one (+ later, − earlier)."),
     ("n03.order", "Count the groups by time or by pitch."),
-    (
-        "n04",
-        "Fills the gap after each group by repeating or stretching it up to the next group.",
-    ),
-    (
-        "n04.fill",
-        "Repeat the group until the next one, or stretch it to reach it.",
-    ),
+    ("n04", "Fills the gap after each group by repeating or stretching it up to the next group."),
+    ("n04.fill", "Repeat the group until the next one, or stretch it to reach it."),
     ("n04.gap", "A gap, in ticks, left before the next group."),
-    (
-        "n04.next",
-        "Fill up to the next group of any track, or the next group on the same track.",
-    ),
-    (
-        "n05",
-        "Fits every group to a target length and / or pitch span.",
-    ),
-    (
-        "n05.fit",
-        "What is fitted: the length, the pitch span, or both.",
-    ),
+    ("n04.next", "Fill up to the next group of any track, or the next group on the same track."),
+    ("n05", "Fits every group to a target length and / or pitch span."),
+    ("n05.fit", "What is fitted: the length, the pitch span, or both."),
     ("n05.len", "The target length, in ticks."),
     ("n05.span", "The target pitch span, in semitones."),
     (
         "n05.anchor",
         "The point that stays in place: the group's start, center or end (its lowest key, middle or highest for pitch).",
     ),
-    (
-        "n06",
-        "Splits groups that are too large and merges groups that are very close.",
-    ),
+    ("n06", "Splits groups that are too large and merges groups that are very close."),
     ("n06.largest", "Groups with more notes than this are split."),
-    (
-        "n06.merge",
-        "Groups closer together than this, in ticks, are merged (0 = never).",
-    ),
-    (
-        "n06.at",
-        "Where large groups are split: at their largest rests, at bar lines, or into equal note counts.",
-    ),
+    ("n06.merge", "Groups closer together than this, in ticks, are merged (0 = never)."),
+    ("n06.at", "Where large groups are split: at their largest rests, at bar lines, or into equal note counts."),
     ("n07", "Copies the shape of one group onto all the others."),
-    (
-        "n07.source",
-        "The group whose shape is copied: the first, the largest, or a group by number.",
-    ),
-    (
-        "n07.number",
-        "For Group Number: the group, counted in time order (1 = the first).",
-    ),
-    (
-        "n07.fit",
-        "Keep the copied shape's size, or scale it to each group's length.",
-    ),
+    ("n07.source", "The group whose shape is copied: the first, the largest, or a group by number."),
+    ("n07.number", "For Group Number: the group, counted in time order (1 = the first)."),
+    ("n07.fit", "Keep the copied shape's size, or scale it to each group's length."),
     ("n08", "Transposes each group by scale degrees from a list."),
-    (
-        "n08.degrees",
-        "The scale degrees each group moves, in turn; the list repeats.",
-    ),
+    ("n08.degrees", "The scale degrees each group moves, in turn; the list repeats."),
     ("n08.key", "The key of the scale."),
     ("n08.scale", "The scale the degrees count in."),
     ("n08.order", "Count the groups by time or by pitch."),
@@ -238,33 +116,18 @@ const GROUP_HELP: &[(&str, &str)] = &[
         "n09.keep",
         "Which notes stay: the outline (lowest and highest of each onset), the loudest, or notes evenly spaced through the group.",
     ),
-    (
-        "n10",
-        "Sets a property of each group's notes from the group's index, through a curve.",
-    ),
+    ("n10", "Sets a property of each group's notes from the group's index, through a curve."),
     (
         "n10.target",
         "The property set: velocity, gate (percent of the length), MIDI channel, or subchannel (position, 0 = the first).",
     ),
-    (
-        "n10.map",
-        "The curve from the first group (left) to the last (right), between Low and High.",
-    ),
+    ("n10.map", "The curve from the first group (left) to the last (right), between Low and High."),
     ("n10.lo", "The value where the curve is at 0."),
     ("n10.hi", "The value where the curve is at 1."),
     ("n10.order", "Count the groups by time or by pitch."),
-    (
-        "n11",
-        "Scales the groups in a series: each one by the factor again (shrinking or growing groups).",
-    ),
-    (
-        "n11.factor",
-        "Each group's size as a share of the previous group's.",
-    ),
-    (
-        "n11.pivot",
-        "The point of each group that stays in place: its start, center or end.",
-    ),
+    ("n11", "Scales the groups in a series: each one by the factor again (shrinking or growing groups)."),
+    ("n11.factor", "Each group's size as a share of the previous group's."),
+    ("n11.pivot", "The point of each group that stays in place: its start, center or end."),
     ("n11.order", "Count the groups by time or by pitch."),
 ];
 
@@ -273,11 +136,7 @@ fn group_spec() -> ToolSpec {
         choice(
             "action",
             "Action",
-            &[
-                "Group the selection",
-                "Ungroup (one level)",
-                "Keep the groups (advanced functions only)",
-            ],
+            &["Group the selection", "Ungroup (one level)", "Keep the groups (advanced functions only)"],
             0,
         ),
         adv_switch(1, "Nested groups"),
@@ -292,13 +151,7 @@ fn group_spec() -> ToolSpec {
         choice("a6.pivot", "Pivot", &["Group start", "Group center", "Group end"], 0).adv(6),
         float("a6.factor", "Time scale", 10.0, 400.0, 50.0, "%").adv(6),
         adv_switch(7, "Local coordinate system"),
-        choice(
-            "a7.axis",
-            "Mirror inside each group's box",
-            &["Pitch (upside down)", "Time (backwards)"],
-            0,
-        )
-        .adv(7),
+        choice("a7.axis", "Mirror inside each group's box", &["Pitch (upside down)", "Time (backwards)"], 0).adv(7),
         adv_switch(8, "Transform isolation (per-group transpose)"),
         int(
             "a8.step",
@@ -306,14 +159,14 @@ fn group_spec() -> ToolSpec {
             -24,
             24,
             2,
-        ).adv(8),
+        )
+        .adv(8),
         adv_switch(9, "Instance cloning"),
         int("a9.count", "Clones", 1, 16, 1).adv(9),
         ticks("a9.gap", "Gap after each instance (ticks)", 0, 1 << 40, 0).adv(9),
         adv_switch(10, "Linked groups"),
         choice("a10.mode", "Links", &["Link the selection's groups", "Unlink"], 0).adv(10),
-        // V09-S36 step 7: the functions declared by id
-        // (docs/TRANSFORM_ENGINE.md "Group Notes").
+        // V09-S36 step 7: the functions declared by id (docs/TRANSFORM_ENGINE.md "Group Notes").
         flag("n01", "Auto-group", false),
         choice("n01.by", "By", GRP_BY, 0),
         ticks("n01.rest", "Split rest (ticks)", 0, 1 << 40, 480),
@@ -322,14 +175,7 @@ fn group_spec() -> ToolSpec {
         flag("n02", "Group permutation", false),
         choice("n02.order", "Order", GRP_PERM, 0),
         int("n02.rotate", "Rotate by (slots)", -64, 64, 1),
-        list(
-            "n02.list",
-            "Slot of each group in time order (0 = the first slot)",
-            0,
-            4095,
-            256,
-            &[1, 0],
-        ),
+        list("n02.list", "Slot of each group in time order (0 = the first slot)", 0, 4095, 256, &[1, 0]),
         flag("n03", "Group stagger", false),
         int("n03.shift", "Shift per group (ticks)", -100_000, 100_000, 240),
         choice("n03.order", "Order", GRP_ORDER, 0),
@@ -351,14 +197,7 @@ fn group_spec() -> ToolSpec {
         int("n07.number", "Group number (in time order)", 1, 100_000, 1),
         choice("n07.fit", "Fit", GRP_SHAPE_FIT, 0),
         flag("n08", "Group degree sequence", false),
-        list(
-            "n08.degrees",
-            "Scale degrees per group (cycled)",
-            -14,
-            14,
-            64,
-            &[0, 2, 4, 1],
-        ),
+        list("n08.degrees", "Scale degrees per group (cycled)", -14, 14, 64, &[0, 2, 4, 1]),
         choice("n08.key", "Key", &KEY_NAMES, 0),
         choice("n08.scale", "Scale", scale_names(), 0),
         choice("n08.order", "Order", GRP_ORDER, 0),
@@ -386,16 +225,8 @@ fn group_spec() -> ToolSpec {
         summary: "Puts the selected notes into one group (saved with the project, Ctrl+G) or ungroups them; clicking a grouped note selects its whole group. Locked groups are never changed by tools.",
         params: p,
         advanced: vec![
-            "Nested groups",
-            "Temporary group",
-            "Lock group",
-            "Named group",
-            "Group color outline",
-            "Local pivot",
-            "Local coordinate system",
-            "Transform isolation",
-            "Instance cloning",
-            "Linked groups with unlink",
+            "Nested groups", "Temporary group", "Lock group", "Named group", "Group color outline", "Local pivot",
+            "Local coordinate system", "Transform isolation", "Instance cloning", "Linked groups with unlink",
         ],
         // Orders = where each runs in `Group9` (§235).
         functions: [
@@ -444,6 +275,8 @@ struct GrpV08 {
     iso: Option<i64>,
     clones: Option<(u64, u64)>,
     link: Option<bool>,
+    /// v1.4: the most clones a graph on a9 / a9.count can ask for (the preflight bound).
+    clones_max: Option<u64>,
 }
 
 impl GrpV08 {
@@ -463,16 +296,13 @@ impl GrpV08 {
                 let c = |i: usize| v.get(i).copied().unwrap_or(0).clamp(0, 255) as u8;
                 [c(0), c(1), c(2)]
             }),
-            pivot: p
-                .adv(6)
-                .then(|| (p.choice("a6.pivot"), p.float("a6.factor") / 100.0)),
+            pivot: p.adv(6).then(|| (p.choice("a6.pivot"), p.float("a6.factor") / 100.0)),
             pivot_pct: p.float("a6.factor"),
             mirror: p.adv(7).then(|| p.choice("a7.axis")),
             iso: p.adv(8).then(|| p.int("a8.step")),
-            clones: p
-                .adv(9)
-                .then(|| (p.int("a9.count") as u64, p.ticks("a9.gap"))),
+            clones: p.adv(9).then(|| (p.int("a9.count") as u64, p.ticks("a9.gap"))),
             link: p.adv(10).then(|| p.choice("a10.mode") == 0),
+            clones_max: None,
         }
     }
 
@@ -489,7 +319,10 @@ impl GrpV08 {
 
     /// Instances of every note (the note and its clones).
     fn copies(&self) -> u64 {
-        self.clones.map_or(1, |c| c.0 + 1)
+        match self.clones_max {
+            Some(m) => m + 1,
+            None => self.clones.map_or(1, |c| c.0 + 1),
+        }
     }
 }
 
@@ -499,28 +332,81 @@ fn group_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
     let swept = b.ctx.sweeps.as_ref().is_some_and(|s| !s.is_empty());
     let base = (*b.ctx.groups).clone();
     if new.any() || swept {
-        return Ok(Box::new(Group9 {
-            v8,
-            new,
-            base,
-            ctx: b.ctx.clone(),
-            count: b.stats.count as u64,
-        }));
+        // v1.4 (P14-GRAPH-01): a graph on a switch builds its settings.
+        let drives = |k: &str| b.ctx.sweeps.as_ref().is_some_and(|s| s.drives(k));
+        let on = [
+            v8.pivot.is_some(),
+            v8.mirror.is_some(),
+            v8.iso.is_some(),
+            new.fit.is_some(),
+            new.split.is_some(),
+            new.thin.is_some(),
+            new.perm.is_some(),
+            new.stagger.is_some(),
+            new.fill.is_some(),
+            new.shape.is_some(),
+            new.degrees.is_some(),
+            new.map.is_some(),
+            new.series.is_some(),
+            v8.clones.is_some(),
+        ];
+        let (mut v8, mut new) = (v8, new);
+        let mut set = p.set.clone();
+        for k in SWITCHES {
+            if drives(k) {
+                set.set(k, ParamValue::Bool(true));
+            }
+        }
+        let all = Params { specs: p.specs, set: &set, keys: p.keys };
+        if drives("a6") {
+            v8.pivot = GrpV08::from(&all).pivot;
+        }
+        if drives("a7") {
+            v8.mirror = GrpV08::from(&all).mirror;
+        }
+        if drives("a8") {
+            v8.iso = GrpV08::from(&all).iso;
+        }
+        if drives("a9") {
+            v8.clones = GrpV08::from(&all).clones;
+        }
+        if v8.clones.is_some() && (drives("a9") || drives("a9.count")) {
+            v8.clones_max = Some(16);
+        }
+        let full = GrpNew::from(&all);
+        if drives("n05") {
+            new.fit = full.fit;
+        }
+        if drives("n06") {
+            new.split = full.split;
+        }
+        if drives("n09") {
+            new.thin = full.thin;
+        }
+        if drives("n02") {
+            new.perm = full.perm;
+        }
+        if drives("n03") {
+            new.stagger = full.stagger;
+        }
+        if drives("n04") {
+            new.fill = full.fill;
+        }
+        if drives("n07") {
+            new.shape = full.shape;
+        }
+        if drives("n08") {
+            new.degrees = full.degrees;
+        }
+        if drives("n10") {
+            new.map = full.map;
+        }
+        if drives("n11") {
+            new.series = full.series;
+        }
+        return Ok(Box::new(Group9 { v8, new, base, ctx: b.ctx.clone(), count: b.stats.count as u64, on }));
     }
-    let GrpV08 {
-        action,
-        nested,
-        temporary,
-        lock,
-        name,
-        color,
-        pivot,
-        mirror,
-        iso,
-        clones,
-        link,
-        ..
-    } = v8;
+    let GrpV08 { action, nested, temporary, lock, name, color, pivot, mirror, iso, clones, link, .. } = v8;
     let copies = clones.map_or(1, |c| c.0 + 1);
     let total = (b.stats.count as u64).saturating_mul(copies);
     boxed(Contextual {
@@ -559,8 +445,7 @@ fn group_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
                 }
                 _ => {}
             }
-            // Top-level groups the selection belongs to (locked notes too, so
-            // they can be unlocked).
+            // Top-level groups the selection belongs to (locked notes too, so they can be unlocked).
             let mut roots: Vec<u32> = notes
                 .iter()
                 .chain(src.locked.iter())
@@ -596,8 +481,7 @@ fn group_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
                 }
             }
             // Group boxes (by top-level group; ungrouped notes are left alone).
-            let root =
-                |t: &GroupTable, n: &TNote| if n.group == 0 { 0 } else { t.root_of(n.group) };
+            let root = |t: &GroupTable, n: &TNote| if n.group == 0 { 0 } else { t.root_of(n.group) };
             let mut boxes: BTreeMap<u32, GBox> = BTreeMap::new();
             for n in &notes {
                 let r = root(&table, n);
@@ -619,11 +503,8 @@ fn group_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
             // Group order in time (transform isolation).
             let mut by_time: Vec<(u64, u32)> = boxes.iter().map(|(&id, b)| (b.t0, id)).collect();
             by_time.sort_unstable();
-            let order: BTreeMap<u32, i64> = by_time
-                .iter()
-                .enumerate()
-                .map(|(k, &(_, id))| (id, k as i64 + 1))
-                .collect();
+            let order: BTreeMap<u32, i64> =
+                by_time.iter().enumerate().map(|(k, &(_, id))| (id, k as i64 + 1)).collect();
             // Clone groups: one new group per (instance, top-level group).
             let mut clone_ids: BTreeMap<(u64, u32), u32> = BTreeMap::new();
             if let Some((count, _)) = clones {
@@ -637,12 +518,7 @@ fn group_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
                     }
                     let info = table.get(r).cloned().unwrap_or_default();
                     for k in 1..=count {
-                        let id = table.add(GroupInfo {
-                            parent: 0,
-                            link: set,
-                            locked: false,
-                            ..info.clone()
-                        });
+                        let id = table.add(GroupInfo { parent: 0, link: set, locked: false, ..info.clone() });
                         clone_ids.insert((k, r), id);
                     }
                 }
@@ -719,9 +595,11 @@ struct Auto {
 /// n05: what a group is fitted to.
 #[derive(Clone, Copy, Debug)]
 struct Fit {
-    len: Option<u64>,
-    span: Option<i64>,
     anchor: usize,
+    /// The Fit menu (0 length, 1 pitch span, 2 both) and both values (v1.4: a graph on `n05.fit` picks per group).
+    menu: usize,
+    len0: u64,
+    span0: i64,
 }
 
 /// The settings of the functions declared by id (`None` = off).
@@ -747,6 +625,9 @@ struct GrpNew {
     map: Option<(usize, Curve, i64, i64, bool)>,
     /// n11: factor per group (%), pivot, by pitch.
     series: Option<(f64, usize, bool)>,
+    /// v1.4: n08's key and scale menus (a graph picks them per group).
+    degree_key: usize,
+    degree_scale: usize,
 }
 
 impl GrpNew {
@@ -759,45 +640,22 @@ impl GrpNew {
                 tol: p.ticks("n01.tol"),
                 all: p.choice("n01.per") == 1,
             }),
-            perm: p.flag("n02").then(|| {
-                (
-                    p.choice("n02.order"),
-                    p.int("n02.rotate"),
-                    p.list("n02.list"),
-                )
-            }),
-            stagger: p
-                .flag("n03")
-                .then(|| (p.int("n03.shift"), by_pitch("n03.order"))),
-            fill: p.flag("n04").then(|| {
-                (
-                    p.choice("n04.fill") == 1,
-                    p.ticks("n04.gap"),
-                    p.choice("n04.next") == 1,
-                )
-            }),
+            perm: p.flag("n02").then(|| (p.choice("n02.order"), p.int("n02.rotate"), p.list("n02.list"))),
+            stagger: p.flag("n03").then(|| (p.int("n03.shift"), by_pitch("n03.order"))),
+            fill: p.flag("n04").then(|| (p.choice("n04.fill") == 1, p.ticks("n04.gap"), p.choice("n04.next") == 1)),
             fit: p.flag("n05").then(|| {
                 let f = p.choice("n05.fit");
                 Fit {
-                    len: (f != 1).then(|| p.ticks("n05.len").max(1)),
-                    span: (f != 0).then(|| p.int("n05.span").max(0)),
                     anchor: p.choice("n05.anchor"),
+                    menu: f,
+                    len0: p.ticks("n05.len").max(1),
+                    span0: p.int("n05.span").max(0),
                 }
             }),
-            split: p.flag("n06").then(|| {
-                (
-                    p.int("n06.largest").max(2),
-                    p.ticks("n06.merge"),
-                    p.choice("n06.at"),
-                )
-            }),
-            shape: p.flag("n07").then(|| {
-                (
-                    p.choice("n07.source"),
-                    p.int("n07.number").max(1),
-                    p.choice("n07.fit") == 1,
-                )
-            }),
+            split: p.flag("n06").then(|| (p.int("n06.largest").max(2), p.ticks("n06.merge"), p.choice("n06.at"))),
+            shape: p
+                .flag("n07")
+                .then(|| (p.choice("n07.source"), p.int("n07.number").max(1), p.choice("n07.fit") == 1)),
             degrees: p.flag("n08").then(|| {
                 (
                     p.list("n08.degrees"),
@@ -806,25 +664,13 @@ impl GrpNew {
                     p.int("n08.offset"),
                 )
             }),
-            thin: p
-                .flag("n09")
-                .then(|| (p.int("n09.count").max(1), p.choice("n09.keep"))),
+            thin: p.flag("n09").then(|| (p.int("n09.count").max(1), p.choice("n09.keep"))),
             map: p.flag("n10").then(|| {
-                (
-                    p.choice("n10.target"),
-                    p.curve("n10.map"),
-                    p.int("n10.lo"),
-                    p.int("n10.hi"),
-                    by_pitch("n10.order"),
-                )
+                (p.choice("n10.target"), p.curve("n10.map"), p.int("n10.lo"), p.int("n10.hi"), by_pitch("n10.order"))
             }),
-            series: p.flag("n11").then(|| {
-                (
-                    p.float("n11.factor"),
-                    p.choice("n11.pivot"),
-                    by_pitch("n11.order"),
-                )
-            }),
+            degree_key: p.choice("n08.key"),
+            degree_scale: p.choice("n08.scale"),
+            series: p.flag("n11").then(|| (p.float("n11.factor"), p.choice("n11.pivot"), by_pitch("n11.order"))),
         }
     }
 
@@ -849,9 +695,8 @@ impl GrpNew {
     }
 }
 
-/// The groups of the selection: top-level group ids (ascending) and each
-/// group's selected notes (indices, time-major), plus the notes without a
-/// group. Flat index lists with offsets — no allocation per group.
+/// The groups of the selection: top-level group ids (ascending) and each group's selected notes (indices, time-major),
+/// plus the notes without a group. Flat index lists with offsets — no allocation per group.
 struct Groups {
     ids: Vec<u32>,
     off: Vec<usize>,
@@ -873,12 +718,8 @@ impl Groups {
                 *r = lr;
             }
         }
-        // The distinct ids: a table over the id range when it is compact
-        // (ids are handed out in order), else a sort.
-        let (lo, hi) = slot
-            .iter()
-            .filter(|&&r| r != 0)
-            .fold((u32::MAX, 0u32), |(a, b), &r| (a.min(r), b.max(r)));
+        // The distinct ids: a table over the id range when it is compact (ids are handed out in order), else a sort.
+        let (lo, hi) = slot.iter().filter(|&&r| r != 0).fold((u32::MAX, 0u32), |(a, b), &r| (a.min(r), b.max(r)));
         let dense = lo <= hi && ((hi - lo) as usize) < 4 * slot.len() + 1024;
         let mut table_of: Vec<u32> = Vec::new();
         let ids: Vec<u32> = if dense {
@@ -934,12 +775,7 @@ impl Groups {
                 *f += 1;
             }
         }
-        Groups {
-            ids,
-            off,
-            members,
-            free,
-        }
+        Groups { ids, off, members, free }
     }
 
     fn len(&self) -> usize {
@@ -954,10 +790,7 @@ impl Groups {
 /// The distinct non-zero ids of `v`, ascending: a table over the id range
 /// when it is compact (ids are handed out in order), else a sort.
 fn distinct_ids(mut v: Vec<u32>) -> Vec<u32> {
-    let (lo, hi) = v
-        .iter()
-        .filter(|&&r| r != 0)
-        .fold((u32::MAX, 0u32), |(a, b), &r| (a.min(r), b.max(r)));
+    let (lo, hi) = v.iter().filter(|&&r| r != 0).fold((u32::MAX, 0u32), |(a, b), &r| (a.min(r), b.max(r)));
     if lo > hi {
         return Vec::new();
     }
@@ -968,12 +801,7 @@ fn distinct_ids(mut v: Vec<u32>) -> Vec<u32> {
                 seen[(r - lo) as usize] = true;
             }
         }
-        return seen
-            .iter()
-            .enumerate()
-            .filter(|x| *x.1)
-            .map(|(k, _)| lo + k as u32)
-            .collect();
+        return seen.iter().enumerate().filter(|x| *x.1).map(|(k, _)| lo + k as u32).collect();
     }
     v.retain(|&r| r != 0);
     v.sort_unstable();
@@ -991,12 +819,7 @@ struct B {
 }
 
 impl B {
-    const EMPTY: B = B {
-        t0: i128::MAX,
-        t1: i128::MIN,
-        p0: i64::MAX,
-        p1: i64::MIN,
-    };
+    const EMPTY: B = B { t0: i128::MAX, t1: i128::MIN, p0: i64::MAX, p1: i64::MIN };
 
     #[inline]
     fn add(&mut self, s: i128, e: i128, p: i64) {
@@ -1029,9 +852,8 @@ impl B {
     }
 }
 
-/// One note of a group being transformed: its time, length and pitch so
-/// far, the selected note it comes from and whether it is a copy of
-/// another group's note (n07).
+/// One note of a group being transformed: its time, length and pitch so far, the selected note it comes from and
+/// whether it is a copy of another group's note (n07).
 #[derive(Clone, Copy, Debug)]
 struct W {
     s: i128,
@@ -1046,11 +868,7 @@ struct W {
 /// Size of a work note (preflight memory).
 const W_BYTES: u64 = std::mem::size_of::<W>() as u64;
 
-/// Most work notes one run builds (the preflight's note ceiling).
-const MAX_WORK: u64 = 50_000_000;
-
-/// Scales `w`'s time by `f` around tick `a` (ends rounded; at least one
-/// tick long). `f = 1` leaves it exactly.
+/// Scales `w`'s time by `f` around tick `a` (ends rounded; at least one tick long). `f = 1` leaves it exactly.
 #[inline]
 fn scale_time(w: &mut W, a: f64, f: f64) {
     if f == 1.0 {
@@ -1075,8 +893,7 @@ fn wboxes(w: &[W], wr: &[(usize, usize)]) -> Vec<B> {
         .collect()
 }
 
-/// Groups in time order (start, id) or pitch order (lowest, highest,
-/// start, id).
+/// Groups in time order (start, id) or pitch order (lowest, highest, start, id).
 fn order_of(bx: &[B], ids: &[u32], by_pitch: bool) -> Vec<usize> {
     let mut o: Vec<usize> = (0..bx.len()).collect();
     if by_pitch {
@@ -1117,17 +934,14 @@ fn union(parent: &mut [u32], a: u32, b: u32) {
     }
 }
 
-/// n01 "Connected shapes": the component of each note of `pi` (positions,
-/// one representative each) — two notes connect when their pitches differ
-/// by at most a semitone and at most `rest` ticks lie between their spans
-/// (overlapping or touching spans connect). One sort by (pitch, start), a
-/// sweep per row and per pair of neighbouring rows keeping the latest end
-/// so far: O(n log n).
+/// n01 "Connected shapes": the component of each note of `pi` (positions, one representative each) — two notes connect
+/// when their pitches differ by at most a semitone and at most `rest` ticks lie between their spans (overlapping or
+/// touching spans connect). One sort by (pitch, start), a sweep per row and per pair of neighbouring rows keeping the
+/// latest end so far: O(n log n).
 fn shape_components(ns: &[TNote], pi: &[usize], rest: u64) -> Vec<u32> {
     let m = pi.len();
     let mut parent: Vec<u32> = (0..m as u32).collect();
-    // (pitch, start, position) packed into one value: a total order sorted
-    // without reading the notes per comparison.
+    // (pitch, start, position) packed into one value: a total order sorted without reading the notes per comparison.
     let mut packed: Vec<u128> = pi
         .iter()
         .enumerate()
@@ -1196,12 +1010,75 @@ fn shape_components(ns: &[TNote], pi: &[usize], rest: u64) -> Vec<u32> {
 
 /// n01: the unit of each note of `idx` (time-major indices into `ns`),
 /// numbered by first appearance, and the number of units.
-fn auto_units(
-    ns: &[TNote],
-    idx: &[usize],
-    a: &Auto,
-    src: &Source,
-    meter: &MeterMap,
+/// v1.4 (P14-GRAPH-01): graphs on n01's split rest and criterion, read
+/// at each note.
+struct PerNote<'a> {
+    sweeps: Option<&'a std::sync::Arc<super::super::sweep::UnitSweeps>>,
+    places: &'a [Place],
+}
+
+/// [`auto_units`] with the split rest per note (the rest before a note splits when longer than the graph's value there)
+/// and the criterion per note (a note starts a new unit where the criterion read at it says so: a rest, a new chord, a
+/// bar line, another subchannel, another shape).
+fn auto_units_per(
+    ns: &[TNote], idx: &[usize], a: &Auto, src: &Source, meter: &MeterMap, per: &PerNote,
+) -> (Vec<u32>, usize) {
+    let Some(s) = per.sweeps else {
+        return auto_units(ns, idx, a, src, meter);
+    };
+    let rest = |i: usize| s.int("n01.rest", a.rest as i64, &ns[i], per.places[i]).max(0) as u64;
+    if !s.drives("n01.by") {
+        if a.by != 0 {
+            return auto_units(ns, idx, a, src, meter);
+        }
+        return auto_units_with(ns, idx, a, src, meter, &rest);
+    }
+    let by = |i: usize| match s.value("n01.by", ParamValue::Choice(a.by as u32), &ns[i], per.places[i]) {
+        ParamValue::Choice(c) => c as usize,
+        _ => a.by,
+    };
+    // Partitions as auto_units; within each, the boundaries of every criterion, then each note's own.
+    let parts: Vec<Vec<usize>> = if a.all {
+        vec![(0..idx.len()).collect()]
+    } else {
+        let mut by_track: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+        for (k, &i) in idx.iter().enumerate() {
+            by_track.entry(ns[i].track).or_default().push(k);
+        }
+        by_track.into_values().collect()
+    };
+    let mut unit = vec![0u32; idx.len()];
+    let mut count = 0u32;
+    for part in &parts {
+        let pi: Vec<usize> = part.iter().map(|&k| idx[k]).collect();
+        let mut starts: Vec<Vec<bool>> = Vec::with_capacity(GRP_BY.len());
+        for c in 0..GRP_BY.len() {
+            let sub = Auto { by: c, ..*a };
+            let (labels, _) = if c == 0 {
+                auto_units_with(ns, &pi, &sub, src, meter, &rest)
+            } else {
+                auto_units(ns, &pi, &sub, src, meter)
+            };
+            starts.push((0..pi.len()).map(|j| j == 0 || labels[j] != labels[j - 1]).collect());
+        }
+        for (j, &i) in pi.iter().enumerate() {
+            let c = by(i).min(GRP_BY.len() - 1);
+            if j > 0 && starts[c][j] {
+                count += 1;
+            }
+            unit[part[j]] = count;
+        }
+        count += 1;
+    }
+    (unit, count as usize)
+}
+
+fn auto_units(ns: &[TNote], idx: &[usize], a: &Auto, src: &Source, meter: &MeterMap) -> (Vec<u32>, usize) {
+    auto_units_with(ns, idx, a, src, meter, &|_| a.rest)
+}
+
+fn auto_units_with(
+    ns: &[TNote], idx: &[usize], a: &Auto, src: &Source, meter: &MeterMap, rest: &dyn Fn(usize) -> u64,
 ) -> (Vec<u32>, usize) {
     // Partitions: positions into `idx`, per track or all together.
     let parts: Vec<Vec<usize>> = if a.all {
@@ -1229,7 +1106,7 @@ fn auto_units(
         };
         match a.by {
             0 => {
-                let ph = Phrases::of(ns, &pi, a.rest, None);
+                let ph = Phrases::of_by(ns, &pi, rest, None);
                 put(&mut ph.iter(&pi).map(<[usize]>::len));
                 base += ph.len() as u64;
             }
@@ -1252,14 +1129,10 @@ fn auto_units(
                 base += q + 1;
             }
             3 => {
-                let mut keys: HashMap<u64, u64> = HashMap::new();
+                let mut keys: FastMap<u64, u64> = FastMap::default();
                 for (j, &i) in pi.iter().enumerate() {
                     let n = &ns[i];
-                    let key = if a.all {
-                        sub_place(src, n.track, n.sub).0 as u64
-                    } else {
-                        u64::from(n.sub)
-                    };
+                    let key = if a.all { sub_place(src, n.track, n.sub).0 as u64 } else { u64::from(n.sub) };
                     let next = keys.len() as u64;
                     label[part[j]] = base + *keys.entry(key).or_insert(next);
                 }
@@ -1303,11 +1176,9 @@ struct Blk {
     child: u32,
 }
 
-/// n06: where a group of parts `blk` (time order) is cut into pieces of at
-/// most `most` notes — at the largest rests (`at` 0; ties: the latest), at
-/// bar lines (1; else after `most` notes) or into equal note counts (2).
-/// Returns the first part of every piece after the first. A part larger
-/// than `most` is a piece of its own.
+/// n06: where a group of parts `blk` (time order) is cut into pieces of at most `most` notes — at the largest rests
+/// (`at` 0; ties: the latest), at bar lines (1; else after `most` notes) or into equal note counts (2). Returns the
+/// first part of every piece after the first. A part larger than `most` is a piece of its own.
 fn split_cuts(blk: &[Blk], most: usize, at: usize, meter: &MeterMap) -> Vec<usize> {
     let m = blk.len();
     let mut sum = vec![0usize; m + 1];
@@ -1392,8 +1263,7 @@ fn split_cuts(blk: &[Blk], most: usize, at: usize, meter: &MeterMap) -> Vec<usiz
     cuts
 }
 
-/// The child of `r` on the way up from group `g` (`g` itself when its
-/// parent is `r`).
+/// The child of `r` on the way up from group `g` (`g` itself when its parent is `r`).
 fn child_of(table: &GroupTable, g: u32, r: u32) -> u32 {
     let mut cur = g;
     for _ in 0..=crate::model::group::MAX_GROUP_DEPTH {
@@ -1419,21 +1289,23 @@ struct Plan {
     /// a9: clone spacing per group and the clones' group ids (group-major).
     span0: Vec<i128>,
     clone_ids: Vec<u32>,
+    /// v1.4: clones per group and each group's first clone id in `clone_ids` (empty: none).
+    clone_n: Vec<u64>,
+    clone_at: Vec<usize>,
     /// n10: the value per group.
-    map: Vec<i64>,
+    map: Vec<Option<(usize, i64)>>,
     message: String,
 }
 
 impl Plan {
     /// Notes the emission writes.
-    fn emitted(&self, clones: u64) -> u64 {
+    fn emitted(&self) -> u64 {
         let mut total = self.groups.free.len() as u64;
         for (k, &(a, b)) in self.wr.iter().enumerate() {
             let fills = self.fills.get(k).map_or(0, |f| f.0);
+            let clones = self.clone_n.get(k).copied().unwrap_or(0);
             total = total.saturating_add(
-                ((b - a) as u64)
-                    .saturating_mul(fills.saturating_add(1))
-                    .saturating_mul(clones.saturating_add(1)),
+                ((b - a) as u64).saturating_mul(fills.saturating_add(1)).saturating_mul(clones.saturating_add(1)),
             );
         }
         total
@@ -1442,7 +1314,7 @@ impl Plan {
 
 enum Planned {
     Full(Box<Plan>),
-    /// More work notes than [`MAX_WORK`] (n07): their count, nothing built.
+    /// The work notes do not fit in memory (n07): their count, nothing built.
     Over(u64),
 }
 
@@ -1453,23 +1325,33 @@ struct Group9 {
     base: GroupTable,
     ctx: Ctx,
     count: u64,
+    /// v1.4 (P14-GRAPH-01): the switches a6, a7, a8, n05, n06, n09 as set (a graph on one turns it on and off per
+    /// group; its settings are then built although the switch is off).
+    on: [bool; 14],
 }
+
+/// v1.4: the switches [`Group9::on`] holds, in order.
+const SWITCHES: [&str; 14] =
+    ["a6", "a7", "a8", "n05", "n06", "n09", "n02", "n03", "n04", "n07", "n08", "n10", "n11", "a9"];
+const A9: usize = 13;
+const N02: usize = 6;
+const N03: usize = 7;
+const N04: usize = 8;
+const N07: usize = 9;
+const N08: usize = 10;
+const N10: usize = 11;
+const N11: usize = 12;
 
 type Unit = (TNote, Place);
 
 impl Group9 {
-    /// An upper bound of the result for `n` selected notes from the counts
-    /// alone: n × clones; n07 at most n groups × n source notes; n04's
-    /// repeats depend on where the groups land (no bound without the notes).
+    /// An upper bound of the result for `n` selected notes from the counts alone: n × clones; n07 at most n groups × n
+    /// source notes; n04's repeats depend on where the groups land (no bound without the notes).
     fn bound(&self, n: u64) -> u64 {
         if self.new.fill.is_some_and(|f| !f.0) {
             return u64::MAX;
         }
-        let work = if self.new.shape.is_some() {
-            n.saturating_mul(n)
-        } else {
-            n
-        };
+        let work = if self.new.shape.is_some() { n.saturating_mul(n) } else { n };
         work.saturating_mul(self.v8.copies())
     }
 
@@ -1487,16 +1369,7 @@ impl Group9 {
             .map(|k| {
                 let n = ns[gs.get(k)[0] as usize];
                 let (sub_pos, subs) = sub_place(src, n.track, n.sub);
-                (
-                    n,
-                    Place {
-                        index: rank[k],
-                        count: gs.len(),
-                        sub_pos,
-                        subs: subs.max(1),
-                        ..Place::default()
-                    },
-                )
+                (n, Place { index: rank[k], count: gs.len(), sub_pos, subs: subs.max(1), ..Place::default() })
             })
             .collect()
     }
@@ -1505,6 +1378,27 @@ impl Group9 {
     fn sv_int(&self, key: &str, base: i64, units: &[Unit], k: usize) -> i64 {
         match (&self.ctx.sweeps, units.get(k)) {
             (Some(s), Some(u)) => s.int(key, base, &u.0, u.1),
+            _ => base,
+        }
+    }
+
+    /// Switch `SWITCHES[i]` for group `k` (a graph's on/off span, or as set).
+    fn sv_on(&self, i: usize, units: &[Unit], k: usize) -> bool {
+        match (&self.ctx.sweeps, units.get(k)) {
+            (Some(s), Some(u)) if s.drives(SWITCHES[i]) => {
+                s.value(SWITCHES[i], ParamValue::Bool(self.on[i]), &u.0, u.1) == ParamValue::Bool(true)
+            }
+            _ => self.on[i],
+        }
+    }
+
+    /// Menu `key` for group `k` (swept or `base`).
+    fn sv_choice(&self, key: &str, base: usize, units: &[Unit], k: usize) -> usize {
+        match (&self.ctx.sweeps, units.get(k)) {
+            (Some(s), Some(u)) => match s.value(key, ParamValue::Choice(base as u32), &u.0, u.1) {
+                ParamValue::Choice(c) => c as usize,
+                _ => base,
+            },
             _ => base,
         }
     }
@@ -1523,11 +1417,7 @@ impl Group9 {
                 let mut b = B::EMPTY;
                 for &i in gs.get(k) {
                     let n = &ns[i as usize];
-                    b.add(
-                        i128::from(n.start),
-                        i128::from(n.start) + i128::from(n.dur),
-                        i64::from(n.pitch),
-                    );
+                    b.add(i128::from(n.start), i128::from(n.start) + i128::from(n.dur), i64::from(n.pitch));
                 }
                 b
             })
@@ -1536,13 +1426,11 @@ impl Group9 {
         (bx, o)
     }
 
-    /// The structure stage: the action with n01, the v0.8 attributes and
-    /// links, then n06. Returns the table, each note's group id, the roots
-    /// the v0.8 message counts and the message parts.
+    /// The structure stage: the action with n01, the v0.8 attributes and links, then n06. Returns the table, each
+    /// note's group id, the roots the v0.8 message counts and the message parts.
     #[allow(clippy::type_complexity)]
     fn structure(
-        &self,
-        src: &Source,
+        &self, src: &Source,
     ) -> Result<(GroupTable, Vec<u32>, usize, Option<u32>, Vec<String>), TransformError> {
         let ns = &src.notes;
         let (v, w) = (&self.v8, &self.new);
@@ -1550,12 +1438,36 @@ impl Group9 {
         let mut gid: Vec<u32> = ns.iter().map(|n| n.group).collect();
         let mut notes_msg = Vec::new();
         let mut new_id = None;
+        // v1.4 (P14-GRAPH-01): the action, the split rest and the auto-group criterion per note when a graph drives
+        // them (each note's action; the rest before a note; the criterion that decides whether a note starts a new
+        // unit).
+        let sw = self.ctx.sweeps.as_ref();
+        let drives = |k: &str| sw.is_some_and(|s| s.drives(k));
+        let places = if ["action", "n01.rest", "n01.by"].iter().any(|k| drives(k)) {
+            super::super::sweep::note_places(src)
+        } else {
+            Vec::new()
+        };
+        let acts: Vec<usize> = if drives("action") {
+            let s = sw.expect("driven");
+            (0..ns.len())
+                .map(|i| match s.value("action", ParamValue::Choice(v.action as u32), &ns[i], places[i]) {
+                    ParamValue::Choice(c) => c as usize,
+                    _ => v.action,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let act = |i: usize| acts.get(i).copied().unwrap_or(v.action);
+        let per = PerNote { sweeps: sw.filter(|_| drives("n01.rest") || drives("n01.by")), places: &places };
+        let mixed = !acts.is_empty();
         // 1. The action (n01: one group per unit instead of one group).
-        match v.action {
+        match if mixed { 0 } else { v.action } {
             0 => match &w.auto {
                 Some(a) => {
-                    let idx: Vec<usize> = (0..ns.len()).collect();
-                    let (unit, count) = auto_units(ns, &idx, a, src, &self.ctx.meter);
+                    let idx: Vec<usize> = (0..ns.len()).filter(|&i| act(i) == 0).collect();
+                    let (unit, count) = auto_units_per(ns, &idx, a, src, &self.ctx.meter, &per);
                     too_many_groups(&table, count)?;
                     let first = table.next_id();
                     let ids: Vec<u32> = (0..count).map(|_| table.add(v.info())).collect();
@@ -1577,10 +1489,14 @@ impl Group9 {
                     }
                     notes_msg.push(format!("Auto-group made {count} group(s)."));
                 }
+                None if mixed && !(0..ns.len()).any(|i| act(i) == 0) => {}
                 None => {
                     let id = table.add(v.info());
                     new_id = Some(id);
-                    for g in gid.iter_mut() {
+                    for (i, g) in gid.iter_mut().enumerate() {
+                        if act(i) != 0 {
+                            continue;
+                        }
                         if v.nested && *g != 0 && table.get(*g).is_some() {
                             let r = table.root_of(*g);
                             if r != id
@@ -1601,18 +1517,23 @@ impl Group9 {
             }
             _ => {}
         }
-        // n01 with the other actions: the selected notes left without a
-        // group.
-        if v.action != 0
+        if mixed {
+            // Ungroup the notes whose action is Ungroup (Keep: unchanged).
+            for (i, g) in gid.iter_mut().enumerate() {
+                if act(i) == 1 && ns[i].group == *g {
+                    *g = table.get(*g).map_or(0, |e| e.parent);
+                }
+            }
+        }
+        // n01 with the other actions: the selected notes left without a group.
+        if (v.action != 0 || mixed)
             && let Some(a) = &w.auto
         {
-            let idx: Vec<usize> = (0..ns.len()).filter(|&i| gid[i] == 0).collect();
+            let idx: Vec<usize> = (0..ns.len()).filter(|&i| gid[i] == 0 && act(i) != 0).collect();
             if !idx.is_empty() {
-                let (unit, count) = auto_units(ns, &idx, a, src, &self.ctx.meter);
+                let (unit, count) = auto_units_per(ns, &idx, a, src, &self.ctx.meter, &per);
                 too_many_groups(&table, count)?;
-                let ids: Vec<u32> = (0..count)
-                    .map(|_| table.add(GroupInfo::default()))
-                    .collect();
+                let ids: Vec<u32> = (0..count).map(|_| table.add(GroupInfo::default())).collect();
                 for (k, &i) in idx.iter().enumerate() {
                     gid[i] = ids[unit[k] as usize];
                 }
@@ -1635,7 +1556,7 @@ impl Group9 {
                 })
                 .collect(),
         );
-        if v.action != 0 {
+        if v.action != 0 || (mixed && (0..ns.len()).any(|i| act(i) != 0)) {
             for &r in &roots {
                 if let Some(g) = table.get_mut(r) {
                     if let Some(l) = v.lock {
@@ -1662,16 +1583,22 @@ impl Group9 {
             }
         }
         // 3. n06: merge groups closer than the gap (the later group's notes
-        // join the earlier one, its nested groups too), then split groups
-        // larger than N notes.
+        // join the earlier one, its nested groups too), then split groups larger than N notes.
         if let Some((largest, merge, at)) = w.split {
             let gs = Groups::of(&gid, &table);
             let (bx, tord) = Self::own(ns, &gs);
             let units = self.units(ns, &gs, &tord, src);
-            let mut merged: HashMap<u32, u32> = HashMap::new();
+            let mut merged: FastMap<u32, u32> = FastMap::default();
             if let Some(&first) = tord.first() {
                 let (mut cur, mut cur_t1) = (gs.ids[first], bx[first].t1);
                 for &k in &tord[1..] {
+                    if !self.sv_on(4, &units, k) {
+                        // n06 off for this group (a graph's span): it starts
+                        // its own chain.
+                        cur = gs.ids[k];
+                        cur_t1 = bx[k].t1;
+                        continue;
+                    }
                     let m = i128::from(self.sv_int("n06.merge", merge as i64, &units, k).max(0));
                     let gap = (bx[k].t0 - cur_t1).max(0);
                     if gap < m {
@@ -1689,11 +1616,8 @@ impl Group9 {
                         *g = a;
                     }
                 }
-                let kids: Vec<(u32, u32)> = table
-                    .entries()
-                    .iter()
-                    .filter_map(|e| merged.get(&e.parent).map(|&a| (e.id, a)))
-                    .collect();
+                let kids: Vec<(u32, u32)> =
+                    table.entries().iter().filter_map(|e| merged.get(&e.parent).map(|&a| (e.id, a))).collect();
                 for (id, a) in kids {
                     if let Some(e) = table.get_mut(id) {
                         e.parent = a;
@@ -1702,29 +1626,31 @@ impl Group9 {
             }
             // Split.
             let gs = Groups::of(&gid, &table);
-            let most = largest as usize;
+            let (_, tord2) = Self::own(ns, &gs);
+            let units2 = self.units(ns, &gs, &tord2, src);
             let mut plans: Vec<(usize, Vec<Blk>, Vec<u32>, Vec<usize>)> = Vec::new();
             let mut pieces = 0usize;
             for k in 0..gs.len() {
                 let m = gs.get(k);
+                if !self.sv_on(4, &units2, k) {
+                    continue;
+                }
+                // v1.4: the largest size and the split point per group.
+                let most = self.sv_int("n06.largest", largest, &units2, k).max(2) as usize;
+                let at = self.sv_choice("n06.at", at, &units2, k);
                 if m.len() <= most {
                     continue;
                 }
                 let r = gs.ids[k];
                 let mut blk: Vec<Blk> = Vec::new();
                 let mut part_of: Vec<u32> = Vec::with_capacity(m.len());
-                let mut child_part: HashMap<u32, u32> = HashMap::new();
-                let mut top: HashMap<u32, u32> = HashMap::new();
+                let mut child_part: FastMap<u32, u32> = FastMap::default();
+                let mut top: FastMap<u32, u32> = FastMap::default();
                 for &i in m {
                     let n = &ns[i as usize];
                     let g = gid[i as usize];
                     if g == r {
-                        blk.push(Blk {
-                            start: n.start,
-                            end: n.end(),
-                            size: 1,
-                            child: 0,
-                        });
+                        blk.push(Blk { start: n.start, end: n.end(), size: 1, child: 0 });
                         part_of.push(blk.len() as u32 - 1);
                         continue;
                     }
@@ -1737,12 +1663,7 @@ impl Group9 {
                             part_of.push(u);
                         }
                         None => {
-                            blk.push(Blk {
-                                start: n.start,
-                                end: n.end(),
-                                size: 1,
-                                child: c,
-                            });
+                            blk.push(Blk { start: n.start, end: n.end(), size: 1, child: c });
                             child_part.insert(c, blk.len() as u32 - 1);
                             part_of.push(blk.len() as u32 - 1);
                         }
@@ -1760,14 +1681,7 @@ impl Group9 {
                 let info = table.get(r).cloned().unwrap_or_default();
                 let ids: Vec<u32> = cuts
                     .iter()
-                    .map(|_| {
-                        table.add(GroupInfo {
-                            parent: 0,
-                            link: 0,
-                            locked: false,
-                            ..info.clone()
-                        })
-                    })
+                    .map(|_| table.add(GroupInfo { parent: 0, link: 0, locked: false, ..info.clone() }))
                     .collect();
                 // The piece of each part: the number of cuts at or before it.
                 let mut piece = vec![0usize; blk.len()];
@@ -1794,11 +1708,7 @@ impl Group9 {
                 }
             }
             if !merged.is_empty() || pieces > 0 {
-                notes_msg.push(format!(
-                    "{} group(s) merged, {} new from splits.",
-                    merged.len(),
-                    pieces
-                ));
+                notes_msg.push(format!("{} group(s) merged, {} new from splits.", merged.len(), pieces));
             }
         }
         Ok((table, gid, roots.len(), new_id, notes_msg))
@@ -1829,23 +1739,23 @@ impl Group9 {
             }),
             _ => None,
         };
+        // v1.4: n07 on and off per receiving group.
+        let receives: Vec<bool> = (0..g_n).map(|k| self.sv_on(N07, &units, k)).collect();
         let work: u64 = (0..g_n)
             .map(|k| match source {
-                Some(s) => gs.get(s).len() as u64,
-                None => gs.get(k).len() as u64,
+                Some(s) if receives[k] => gs.get(s).len() as u64,
+                _ => gs.get(k).len() as u64,
             })
             .sum();
-        if work > MAX_WORK {
-            return Ok(Planned::Over(
-                work.saturating_mul(v.copies()) + gs.free.len() as u64,
-            ));
-        }
-        let mut wv: Vec<W> = Vec::with_capacity(work as usize);
+        let room = usize::try_from(work).ok().and_then(crate::memory::try_vec);
+        let Some(mut wv): Option<Vec<W>> = room else {
+            return Ok(Planned::Over(work.saturating_mul(v.copies()) + gs.free.len() as u64));
+        };
         let mut wr = vec![(0usize, 0usize); g_n];
         for &k in &tord {
             let a = wv.len();
             match source {
-                Some(s) if s != k => {
+                Some(s) if s != k && receives[k] => {
                     let (sa, ta) = (gs.get(s)[0] as usize, gs.get(k)[0] as usize);
                     let (sa, ta) = (&ns[sa], &ns[ta]);
                     let f = match w.shape {
@@ -1903,11 +1813,12 @@ impl Group9 {
             for (k, &(a, b)) in wr.iter().enumerate() {
                 let c = b - a;
                 let most = self.sv_int("n09.count", count, &units, k).max(1) as usize;
-                if c <= most {
+                if c <= most || !self.sv_on(5, &units, k) {
                     kept[a..b].iter_mut().for_each(|x| *x = true);
                     continue;
                 }
                 removed += c - most;
+                let keep = self.sv_choice("n09.keep", keep, &units, k);
                 thin_group(&wv[a..b], ns, most, keep, &mut kept[a..b]);
             }
             if removed > 0 {
@@ -1935,23 +1846,28 @@ impl Group9 {
             for k in 0..g_n {
                 let (a, b) = wr[k];
                 let bx = box0[k];
-                // The v0.8 ratio unless a sweep drives it (then the swept
-                // percentage).
+                // The v0.8 ratio unless a sweep drives it (then the swept percentage).
                 let f = v.pivot.map(|(_, f)| match &self.ctx.sweeps {
-                    Some(s) if s.drives("a6.factor") => {
-                        self.sv_float("a6.factor", v.pivot_pct, &units, k) / 100.0
-                    }
+                    Some(s) if s.drives("a6.factor") => self.sv_float("a6.factor", v.pivot_pct, &units, k) / 100.0,
                     _ => f,
                 });
+                // v1.4: a6 / a7 switched and their menus per group.
+                let pivot = v
+                    .pivot
+                    .filter(|_| self.sv_on(0, &units, k))
+                    .map(|(pv, f)| (self.sv_choice("a6.pivot", pv, &units, k), f));
+                let f = f.filter(|_| pivot.is_some());
+                let mirror =
+                    v.mirror.filter(|_| self.sv_on(1, &units, k)).map(|a| self.sv_choice("a7.axis", a, &units, k));
                 for x in &mut wv[a..b] {
-                    if let (Some((pv, _)), Some(f)) = (v.pivot, f) {
+                    if let (Some((pv, _)), Some(f)) = (pivot, f) {
                         let c = bx.time_at(pv);
                         let a1 = c + (x.s as f64 - c) * f;
                         let e = c + ((x.s + x.d) as f64 - c) * f;
                         x.s = a1.round() as i128;
                         x.d = ((e - a1).round() as i128).max(1);
                     }
-                    match v.mirror {
+                    match mirror {
                         Some(0) => x.p = (bx.p0 + bx.p1 - i64::from(x.p)) as i32,
                         Some(_) => {
                             let e = x.s + x.d;
@@ -1968,14 +1884,19 @@ impl Group9 {
             for k in 0..g_n {
                 let (a, b) = wr[k];
                 let x = bx[k];
-                let tf = fit.len.map(|l| {
+                if !self.sv_on(3, &units, k) {
+                    continue;
+                }
+                // v1.4: the Fit menu and anchor per group.
+                let menu = self.sv_choice("n05.fit", fit.menu, &units, k);
+                let anchor = self.sv_choice("n05.anchor", fit.anchor, &units, k);
+                let tf = (menu != 1).then_some(fit.len0).map(|l| {
                     let l = self.sv_int("n05.len", l as i64, &units, k).max(1);
-                    (x.time_at(fit.anchor), l as f64 / x.span().max(1) as f64)
+                    (x.time_at(anchor), l as f64 / x.span().max(1) as f64)
                 });
-                let pf = fit.span.and_then(|sp| {
+                let pf = (menu != 0).then_some(fit.span0).and_then(|sp| {
                     let sp = self.sv_int("n05.span", sp, &units, k).max(0);
-                    (x.p1 > x.p0)
-                        .then(|| (x.pitch_at(fit.anchor), sp as f64 / (x.p1 - x.p0) as f64))
+                    (x.p1 > x.p0).then(|| (x.pitch_at(anchor), sp as f64 / (x.p1 - x.p0) as f64))
                 });
                 for y in &mut wv[a..b] {
                     if let Some((c, f)) = tf {
@@ -1991,11 +1912,17 @@ impl Group9 {
         if let Some((f, pivot, by_pitch)) = w.series {
             let bx = wboxes(&wv, &wr);
             let mut acc = 1.0f64;
-            for (j, &k) in order_of(&bx, &gs.ids, by_pitch).iter().enumerate() {
-                if j > 0 {
+            let mut first = true;
+            for &k in order_of(&bx, &gs.ids, by_pitch).iter() {
+                // v1.4: on / off and the pivot per group.
+                if !self.sv_on(N11, &units, k) {
+                    continue;
+                }
+                if !first {
                     acc *= self.sv_float("n11.factor", f, &units, k) / 100.0;
                 }
-                let c = bx[k].time_at(pivot);
+                first = false;
+                let c = bx[k].time_at(self.sv_choice("n11.pivot", pivot, &units, k));
                 let (a, b) = wr[k];
                 for y in &mut wv[a..b] {
                     scale_time(y, c, acc);
@@ -2005,73 +1932,71 @@ impl Group9 {
         // n02 permutation, n03 stagger: whole groups moved in time.
         let mut bx = wboxes(&wv, &wr);
         let mut moved = vec![0i128; g_n];
-        if let Some((order, rotate, list)) = &w.perm
-            && g_n > 1
-        {
-            let to = order_of(&bx, &gs.ids, false);
-            let slots: Vec<i128> = to.iter().map(|&k| bx[k].t0).collect();
-            let n = g_n as i64;
-            let ranked = |by_pitch: bool| {
-                let mut o: Vec<usize> = (0..g_n).collect();
-                if by_pitch {
-                    o.sort_unstable_by_key(|&k| (bx[k].p0, bx[k].p1, bx[k].t0, gs.ids[k]));
-                } else {
-                    o.sort_unstable_by_key(|&k| (bx[k].span(), bx[k].t0, gs.ids[k]));
-                }
-                let mut slot = vec![0usize; g_n];
-                for (j, &k) in o.iter().enumerate() {
-                    slot[k] = j;
-                }
-                slot
-            };
-            let slot: Vec<usize> = match order {
-                0 => {
-                    let mut s = vec![0; g_n];
-                    for (j, &k) in to.iter().enumerate() {
-                        s[k] = g_n - 1 - j;
+        if let Some((order, rotate, list)) = &w.perm {
+            // v1.4: only the groups where n02 is on trade places (a graph's span); the others stay.
+            let to: Vec<usize> =
+                order_of(&bx, &gs.ids, false).into_iter().filter(|&k| self.sv_on(N02, &units, k)).collect();
+            let m = to.len();
+            if m > 1 {
+                let slots: Vec<i128> = to.iter().map(|&k| bx[k].t0).collect();
+                let ranked = |by_pitch: bool| {
+                    let mut o = to.clone();
+                    if by_pitch {
+                        o.sort_unstable_by_key(|&k| (bx[k].p0, bx[k].p1, bx[k].t0, gs.ids[k]));
+                    } else {
+                        o.sort_unstable_by_key(|&k| (bx[k].span(), bx[k].t0, gs.ids[k]));
                     }
-                    s
-                }
-                1 => {
-                    let mut s = vec![0; g_n];
-                    for (j, &k) in to.iter().enumerate() {
-                        s[k] = (j as i64 + rotate).rem_euclid(n) as usize;
+                    let mut slot = vec![0usize; g_n];
+                    for (j, &k) in o.iter().enumerate() {
+                        slot[k] = j;
                     }
-                    s
-                }
-                2 => ranked(true),
-                3 => ranked(false),
-                _ => {
-                    let mut s = vec![0; g_n];
-                    for (j, &k) in to.iter().enumerate() {
-                        s[k] = if list.is_empty() {
-                            j
-                        } else {
-                            list[j % list.len()].rem_euclid(n) as usize
-                        };
+                    slot
+                };
+                let n = m as i64;
+                let slot: Vec<usize> = match order {
+                    0 => {
+                        let mut s = vec![0; g_n];
+                        for (j, &k) in to.iter().enumerate() {
+                            s[k] = m - 1 - j;
+                        }
+                        s
                     }
-                    s
+                    1 => {
+                        let mut s = vec![0; g_n];
+                        for (j, &k) in to.iter().enumerate() {
+                            s[k] = (j as i64 + rotate).rem_euclid(n) as usize;
+                        }
+                        s
+                    }
+                    2 => ranked(true),
+                    3 => ranked(false),
+                    _ => {
+                        let mut s = vec![0; g_n];
+                        for (j, &k) in to.iter().enumerate() {
+                            s[k] = if list.is_empty() { j } else { list[j % list.len()].rem_euclid(n) as usize };
+                        }
+                        s
+                    }
+                };
+                for &k in &to {
+                    moved[k] += slots[slot[k]] - bx[k].t0;
                 }
-            };
-            for k in 0..g_n {
-                moved[k] += slots[slot[k]] - bx[k].t0;
             }
         }
         if let Some((shift, by_pitch)) = w.stagger {
-            let cur: Vec<B> = bx
-                .iter()
-                .zip(&moved)
-                .map(|(b, &m)| B {
-                    t0: b.t0 + m,
-                    t1: b.t1 + m,
-                    ..*b
-                })
-                .collect();
+            let cur: Vec<B> = bx.iter().zip(&moved).map(|(b, &m)| B { t0: b.t0 + m, t1: b.t1 + m, ..*b }).collect();
             let mut off = 0i128;
-            for (j, &k) in order_of(&cur, &gs.ids, by_pitch).iter().enumerate() {
-                if j > 0 {
+            let mut first = true;
+            for &k in order_of(&cur, &gs.ids, by_pitch).iter() {
+                // v1.4: groups where n03 is off stay; the steps count the
+                // staggered groups.
+                if !self.sv_on(N03, &units, k) {
+                    continue;
+                }
+                if !first {
                     off += i128::from(self.sv_int("n03.shift", shift, &units, k));
                 }
+                first = false;
                 moved[k] += off;
             }
         }
@@ -2089,6 +2014,9 @@ impl Group9 {
         if let Some(step) = v.iso {
             let mut acc = 0i64;
             for &k in &order_of(&box0, &gs.ids, false) {
+                if !self.sv_on(2, &units, k) {
+                    continue;
+                }
                 acc = acc.saturating_add(self.sv_int("a8.step", step, &units, k));
                 let (a, b) = wr[k];
                 for y in &mut wv[a..b] {
@@ -2099,13 +2027,20 @@ impl Group9 {
             }
         }
         // n08 degree sequence.
-        if let Some((degrees, scale, by_pitch, offset)) = &w.degrees {
-            for (j, &k) in order_of(&bx, &gs.ids, *by_pitch).iter().enumerate() {
-                let base = if degrees.is_empty() {
-                    0
-                } else {
-                    degrees[j % degrees.len()]
-                };
+        if let Some((degrees, _, by_pitch, offset)) = &w.degrees {
+            let (key0, scale0) = (self.new.degree_key, self.new.degree_scale);
+            let mut j = 0usize;
+            for &k in order_of(&bx, &gs.ids, *by_pitch).iter() {
+                // v1.4: on / off, key and scale per group.
+                if !self.sv_on(N08, &units, k) {
+                    continue;
+                }
+                let base = if degrees.is_empty() { 0 } else { degrees[j % degrees.len()] };
+                j += 1;
+                let scale = Scale::new(
+                    self.sv_choice("n08.key", key0, &units, k),
+                    self.sv_choice("n08.scale", scale0, &units, k),
+                );
                 let deg = base + self.sv_int("n08.offset", *offset, &units, k);
                 let (a, b) = wr[k];
                 for y in &mut wv[a..b] {
@@ -2119,20 +2054,19 @@ impl Group9 {
         if let Some((stretch, gap, per_track)) = w.fill {
             let o = order_of(&bx, &gs.ids, false);
             let track_of = |k: usize| ns[gs.get(k)[0] as usize].track;
-            let mut next: HashMap<u16, i128> = HashMap::new();
+            let mut next: FastMap<u16, i128> = FastMap::default();
             let mut any: Option<i128> = None;
             let mut repeats = 0u64;
             for &k in o.iter().rev() {
                 let key = if per_track { track_of(k) } else { 0 };
-                let nt = if per_track {
-                    next.get(&key).copied()
-                } else {
-                    any
-                };
+                let nt = if per_track { next.get(&key).copied() } else { any };
                 let x = bx[k];
-                if let Some(nt) = nt {
+                if let Some(nt) = nt
+                    && self.sv_on(N04, &units, k)
+                {
                     let gap = i128::from(self.sv_int("n04.gap", gap as i64, &units, k).max(0));
                     let span = x.span().max(1);
+                    let stretch = self.sv_choice("n04.fill", usize::from(stretch), &units, k) == 1;
                     if stretch {
                         let end = nt - gap;
                         if end > x.t0 {
@@ -2145,13 +2079,8 @@ impl Group9 {
                     } else {
                         let period = span + gap;
                         let room = nt - x.t0;
-                        let r = if room >= 2 * period {
-                            (room / period - 1) as u64
-                        } else {
-                            0
-                        };
-                        repeats =
-                            repeats.saturating_add(r.saturating_mul((wr[k].1 - wr[k].0) as u64));
+                        let r = if room >= 2 * period { (room / period - 1) as u64 } else { 0 };
+                        repeats = repeats.saturating_add(r.saturating_mul((wr[k].1 - wr[k].0) as u64));
                         fills[k] = (r, period);
                     }
                 }
@@ -2167,29 +2096,49 @@ impl Group9 {
         }
         // n10 index mapping (applied as the notes are written).
         let mut map = Vec::new();
-        if let Some((_, curve, lo, hi, by_pitch)) = &w.map {
-            let bx = if *by_pitch {
-                wboxes(&wv, &wr)
-            } else {
-                bx.clone()
-            };
-            map = vec![0i64; g_n];
+        if let Some((target, curve, lo, hi, by_pitch)) = &w.map {
+            let bx = if *by_pitch { wboxes(&wv, &wr) } else { bx.clone() };
+            map = vec![None; g_n];
             for (j, &k) in order_of(&bx, &gs.ids, *by_pitch).iter().enumerate() {
-                let u = if g_n > 1 {
-                    j as f64 / (g_n - 1) as f64
-                } else {
-                    0.0
-                };
-                map[k] = (*lo as f64 + curve.eval(u) * (*hi - *lo) as f64).round() as i64;
+                // v1.4: on / off, target and range per group.
+                if !self.sv_on(N10, &units, k) {
+                    continue;
+                }
+                let u = if g_n > 1 { j as f64 / (g_n - 1) as f64 } else { 0.0 };
+                let lo = self.sv_int("n10.lo", *lo, &units, k);
+                let hi = self.sv_int("n10.hi", *hi, &units, k);
+                let tg = self.sv_choice("n10.target", *target, &units, k);
+                map[k] = Some((tg, (lo as f64 + curve.eval(u) * (hi - lo) as f64).round() as i64));
             }
         }
         // v0.8 a9: clone groups (ids by top-level group id, as v0.8).
         let mut span0 = Vec::new();
         let mut clone_ids = Vec::new();
+        let mut clone_n = Vec::new();
+        let mut clone_at = Vec::new();
         if let Some((count, gap)) = v.clones {
-            span0 = box0.iter().map(|b| b.span() + i128::from(gap)).collect();
-            clone_ids.reserve(g_n * count as usize);
-            for &r in &gs.ids {
+            // v1.4: on / off, count and gap per group.
+            clone_n = (0..g_n)
+                .map(|k| {
+                    if self.sv_on(A9, &units, k) {
+                        self.sv_int("a9.count", count as i64, &units, k).clamp(1, 16) as u64
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            span0 = box0
+                .iter()
+                .enumerate()
+                .map(|(k, b)| b.span() + i128::from(self.sv_int("a9.gap", gap as i64, &units, k).max(0)))
+                .collect();
+            clone_ids.reserve(clone_n.iter().sum::<u64>() as usize);
+            for (k, &r) in gs.ids.iter().enumerate() {
+                clone_at.push(clone_ids.len());
+                let count = clone_n[k];
+                if count == 0 {
+                    continue;
+                }
                 let set = match table.get(r) {
                     Some(g) if g.link != 0 => g.link,
                     _ => r,
@@ -2199,12 +2148,7 @@ impl Group9 {
                 }
                 let info = table.get(r).cloned().unwrap_or_default();
                 for _ in 1..=count {
-                    clone_ids.push(table.add(GroupInfo {
-                        parent: 0,
-                        link: set,
-                        locked: false,
-                        ..info.clone()
-                    }));
+                    clone_ids.push(table.add(GroupInfo { parent: 0, link: set, locked: false, ..info.clone() }));
                 }
             }
         }
@@ -2227,6 +2171,8 @@ impl Group9 {
             fills,
             span0,
             clone_ids,
+            clone_n,
+            clone_at,
             map,
             message,
         })))
@@ -2234,8 +2180,6 @@ impl Group9 {
 
     fn emit(&self, src: &Source, pl: Plan, out: &mut Output) -> Result<(), TransformError> {
         let ns = &src.notes;
-        let clones = self.v8.clones.map_or(0, |c| c.0);
-        let target = self.new.map.as_ref().map(|m| m.0);
         // V09-0143: each group's place in time (1 = the earliest by its
         // first note; ungrouped notes 0), the driver dimension.
         let place: Vec<u32> = {
@@ -2268,7 +2212,7 @@ impl Group9 {
                 t.group = pl.gid[x.n as usize];
             }
             let (mut d, mut vel) = (x.d, i64::from(t.vel));
-            if let (Some(tg), Some(&val)) = (target, pl.map.get(k)) {
+            if let Some(&Some((tg, val))) = pl.map.get(k) {
                 match tg {
                     0 => vel = val,
                     1 => d = ((d * i128::from(val.max(0)) + 50) / 100).max(1),
@@ -2280,9 +2224,9 @@ impl Group9 {
             for f in 0..=fills {
                 let s = x.s + period * i128::from(f);
                 out.emit(s, d, i64::from(x.p), vel, &t);
-                for c in 1..=clones {
+                for c in 1..=pl.clone_n.get(k).copied().unwrap_or(0) {
                     let mut t2 = t;
-                    t2.group = pl.clone_ids[k * clones as usize + c as usize - 1];
+                    t2.group = pl.clone_ids[pl.clone_at[k] + c as usize - 1];
                     out.emit(s + pl.span0[k] * i128::from(c), d, i64::from(x.p), vel, &t2);
                 }
                 out.check()?;
@@ -2295,13 +2239,7 @@ impl Group9 {
             let n = &ns[i];
             let mut t = *n;
             t.group = 0;
-            out.emit(
-                i128::from(n.start),
-                i128::from(n.dur),
-                i64::from(n.pitch),
-                i64::from(n.vel),
-                &t,
-            );
+            out.emit(i128::from(n.start), i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), &t);
             out.check()
         };
         if pl.w.iter().any(|x| x.copy) {
@@ -2348,9 +2286,7 @@ fn thin_group(w: &[W], ns: &[TNote], most: usize, keep: usize, kept: &mut [bool]
                     b += 1;
                 }
                 let lo = (a..b).min_by_key(|&j| (w[j].p, j)).unwrap_or(a);
-                let hi = (a..b)
-                    .max_by_key(|&j| (w[j].p, usize::MAX - j))
-                    .unwrap_or(a);
+                let hi = (a..b).max_by_key(|&j| (w[j].p, usize::MAX - j)).unwrap_or(a);
                 for j in a..b {
                     if j == lo || j == hi {
                         outline.push(j);
@@ -2376,14 +2312,7 @@ fn thin_group(w: &[W], ns: &[TNote], most: usize, keep: usize, kept: &mut [bool]
         }
         1 => {
             let mut o: Vec<usize> = (0..c).collect();
-            o.sort_unstable_by_key(|&j| {
-                (
-                    std::cmp::Reverse(ns[w[j].n as usize].vel),
-                    w[j].s,
-                    w[j].p,
-                    j,
-                )
-            });
+            o.sort_unstable_by_key(|&j| (std::cmp::Reverse(ns[w[j].n as usize].vel), w[j].s, w[j].p, j));
             for &j in &o[..most] {
                 kept[j] = true;
             }
@@ -2401,15 +2330,13 @@ impl Kernel for Group9 {
         Growth::Generate(self.bound(self.count))
     }
 
-    /// From the statistics alone (the exact count is
-    /// [`Kernel::estimate_source`]'s, which the run's preflight uses).
+    /// From the statistics alone (the exact count is [`Kernel::estimate_source`]'s, which the run's preflight uses).
     fn estimate(&self, stats: &super::super::SourceStats) -> Estimate {
         let n = stats.count as u64;
         Estimate::for_notes(n, self.bound(n))
     }
 
-    /// Exact when n07 or n04 (repeat) can add notes: the run's plan counted
-    /// without writing a note.
+    /// Exact when n07 or n04 (repeat) can add notes: the run's plan counted without writing a note.
     fn estimate_source(&self, src: &Source) -> Estimate {
         let n = src.notes.len() as u64;
         if !self.new.grows() {
@@ -2419,10 +2346,8 @@ impl Kernel for Group9 {
         }
         match self.plan(src) {
             Ok(Planned::Full(p)) => {
-                let mut e = Estimate::for_notes(n, p.emitted(self.v8.clones.map_or(0, |c| c.0)));
-                e.temp_bytes = e
-                    .temp_bytes
-                    .saturating_add((p.w.len() as u64).saturating_mul(W_BYTES));
+                let mut e = Estimate::for_notes(n, p.emitted());
+                e.temp_bytes = e.temp_bytes.saturating_add((p.w.len() as u64).saturating_mul(W_BYTES));
                 e
             }
             Ok(Planned::Over(c)) => Estimate::for_notes(n, c),
@@ -2436,7 +2361,7 @@ impl Kernel for Group9 {
             Planned::Full(p) => self.emit(src, *p, out)?,
             Planned::Over(c) => {
                 return Err(TransformError::TooLarge(format!(
-                    "Group shape copy would write about {} notes; select fewer groups or a smaller source group.",
+                    "There is not enough memory for the group shape copy (about {} notes). Nothing was changed; select fewer groups or a smaller source group.",
                     crate::midi::group_digits(c)
                 )));
             }
@@ -2460,12 +2385,7 @@ mod tests {
     }
 
     fn blk(start: u64, end: u64, size: usize) -> Blk {
-        Blk {
-            start,
-            end,
-            size,
-            child: 0,
-        }
+        Blk { start, end, size, child: 0 }
     }
 
     #[test]
@@ -2476,18 +2396,13 @@ mod tests {
         assert_eq!(split_cuts(&v, 4, 0, &m), vec![2]);
         assert_eq!(split_cuts(&v, 4, 1, &m), vec![2]);
         // Every piece of single notes holds at most the limit, in every mode.
-        let notes: Vec<Blk> = (0..37u64)
-            .map(|i| blk(i * 700 + (i % 5) * 300, i * 700 + 650, 1))
-            .collect();
+        let notes: Vec<Blk> = (0..37u64).map(|i| blk(i * 700 + (i % 5) * 300, i * 700 + 650, 1)).collect();
         for at in 0..3 {
             let cuts = split_cuts(&notes, 5, at, &m);
             let mut edges = vec![0];
             edges.extend(&cuts);
             edges.push(notes.len());
-            assert!(
-                edges.windows(2).all(|w| w[0] < w[1] && w[1] - w[0] <= 5),
-                "{at}"
-            );
+            assert!(edges.windows(2).all(|w| w[0] < w[1] && w[1] - w[0] <= 5), "{at}");
         }
     }
 }

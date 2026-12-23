@@ -1,7 +1,6 @@
-//! The random number generators Spiderweb's note rules use, reproduced bit for
-//! bit: Python's `random.Random(seed)` (MT19937; tumour sides) and NumPy's
-//! `default_rng(seed).random()` (SeedSequence + PCG64; claw random, Hz bass
-//! noise). Spec: `SPIDERWEB_NOTES_SPEC.md` Appendix A.
+//! The random number generators Spiderweb's note rules use, reproduced bit for bit: Python's `random.Random(seed)`
+//! (MT19937; tumour sides) and NumPy's `default_rng(seed).random()` (SeedSequence + PCG64; claw random, Hz bass noise).
+//! Spec: `SPIDERWEB_NOTES_SPEC.md` Appendix A.
 
 /// Python `random.Random(seed)` (integer seeds).
 pub struct PyRandom {
@@ -20,10 +19,7 @@ impl PyRandom {
                 break;
             }
         }
-        let mut r = PyRandom {
-            mt: [0; 624],
-            i: 624,
-        };
+        let mut r = PyRandom { mt: [0; 624], i: 624 };
         r.init_genrand(19_650_218);
         let mt = &mut r.mt;
         let (mut i, mut j) = (1usize, 0usize);
@@ -42,8 +38,7 @@ impl PyRandom {
             }
         }
         for _ in 0..623 {
-            mt[i] = (mt[i] ^ (mt[i - 1] ^ (mt[i - 1] >> 30)).wrapping_mul(1_566_083_941))
-                .wrapping_sub(i as u32);
+            mt[i] = (mt[i] ^ (mt[i - 1] ^ (mt[i - 1] >> 30)).wrapping_mul(1_566_083_941)).wrapping_sub(i as u32);
             i += 1;
             if i >= 624 {
                 mt[0] = mt[623];
@@ -57,9 +52,7 @@ impl PyRandom {
     fn init_genrand(&mut self, s: u32) {
         self.mt[0] = s;
         for i in 1..624 {
-            self.mt[i] = 1_812_433_253u32
-                .wrapping_mul(self.mt[i - 1] ^ (self.mt[i - 1] >> 30))
-                .wrapping_add(i as u32);
+            self.mt[i] = 1_812_433_253u32.wrapping_mul(self.mt[i - 1] ^ (self.mt[i - 1] >> 30)).wrapping_add(i as u32);
         }
         self.i = 624;
     }
@@ -126,9 +119,7 @@ impl NpRng {
             v ^ (v >> 16)
         };
         let mix = |x: u32, y: u32| -> u32 {
-            let r = 0xca01_f9ddu32
-                .wrapping_mul(x)
-                .wrapping_sub(0x4973_f715u32.wrapping_mul(y));
+            let r = 0xca01_f9ddu32.wrapping_mul(x).wrapping_sub(0x4973_f715u32.wrapping_mul(y));
             r ^ (r >> 16)
         };
         let mut pool = [0u32; 4];
@@ -157,9 +148,7 @@ impl NpRng {
             d = d.wrapping_mul(hb);
             *x = d ^ (d >> 16);
         }
-        let v: Vec<u64> = (0..4)
-            .map(|j| u64::from(w[2 * j]) | (u64::from(w[2 * j + 1]) << 32))
-            .collect();
+        let v: Vec<u64> = (0..4).map(|j| u64::from(w[2 * j]) | (u64::from(w[2 * j + 1]) << 32)).collect();
         let initstate = (u128::from(v[0]) << 64) | u128::from(v[1]);
         let inc = (((u128::from(v[2]) << 64) | u128::from(v[3])) << 1) | 1;
         let mut r = NpRng { state: 0, inc };
@@ -205,20 +194,9 @@ mod tests {
     fn numpy_default_rng_matches_numpy() {
         let mut r = NpRng::new(1);
         let v: Vec<f64> = (0..4).map(|_| r.random()).collect();
-        assert_eq!(
-            v,
-            vec![
-                0.5118216247002567,
-                0.9504636963259353,
-                0.14415961271963373,
-                0.9486494471372439
-            ]
-        );
+        assert_eq!(v, vec![0.5118216247002567, 0.9504636963259353, 0.14415961271963373, 0.9486494471372439]);
         let mut r = NpRng::new(1060);
         let v: Vec<f64> = (0..3).map(|_| r.random()).collect();
-        assert_eq!(
-            v,
-            vec![0.9845042964653733, 0.08682562888663004, 0.9250646896995482]
-        );
+        assert_eq!(v, vec![0.9845042964653733, 0.08682562888663004, 0.9250646896995482]);
     }
 }

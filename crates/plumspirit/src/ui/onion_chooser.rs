@@ -15,37 +15,27 @@ const ROW_H: f32 = 24.0;
 /// Shows the chooser. `selection` is edited in place; the caller applies it on
 /// `Done`. The active track cannot be its own ghost and is shown disabled.
 pub fn show(
-    ctx: &egui::Context,
-    doc: &PlumDocument,
-    ordinals: &[u32],
-    active: usize,
-    selection: &mut Vec<TrackId>,
-    pal: &Palette,
-    dark: bool,
+    ctx: &egui::Context, doc: &PlumDocument, ordinals: &[u32], active: usize, selection: &mut Vec<TrackId>,
+    pal: &Palette, dark: bool,
 ) -> ChooserOutcome {
     let mut outcome = ChooserOutcome::Open;
     let modal = Modal::new(Id::new("plumspirit-onion-chooser")).show(ctx, |ui| {
         ui.set_min_width(360.0);
         ui.set_max_width(420.0);
-        ui.label(
-            RichText::new("Onion Skin Tracks")
-                .size(size::EMPHASIS)
-                .strong(),
-        );
+        ui.label(RichText::new("Onion Skin Tracks").size(size::EMPHASIS).strong());
         ui.add_space(space::MICRO);
         ui.label(
-            RichText::new(
-                "Checked tracks are drawn as translucent ghosts behind the active track.",
-            )
-            .size(size::SMALL)
-            .color(pal.text_weak),
+            RichText::new("Checked tracks are drawn as translucent ghosts behind the active track.")
+                .size(size::SMALL)
+                .color(pal.text_weak),
         );
         ui.add_space(space::NORMAL);
         let n = doc.track_count();
-        egui::ScrollArea::vertical()
-            .max_height(320.0)
-            .auto_shrink([false, true])
-            .show_rows(ui, ROW_H, n, |ui, range| {
+        egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show_rows(
+            ui,
+            ROW_H,
+            n,
+            |ui, range| {
                 for i in range {
                     let Some(t) = doc.track(i) else { continue };
                     let id = t.id();
@@ -63,12 +53,7 @@ pub fn show(
                         ui.painter().rect_filled(
                             sw,
                             0.0,
-                            theme::note_palette(ui.ctx()).track_color(
-                                id.0,
-                                t.props().onion_color,
-                                dark,
-                                255,
-                            ),
+                            theme::note_palette(ui.ctx()).track_color(id.0, t.props().onion_color, dark, 255),
                         );
                         let resp = ui.add_enabled(!is_active, egui::Checkbox::new(&mut on, label));
                         if resp.changed() {
@@ -82,18 +67,13 @@ pub fn show(
                         }
                     });
                 }
-            });
+            },
+        );
         ui.add_space(space::NORMAL);
         ui.horizontal(|ui| {
             if ui.button("Select All").clicked() {
                 selection.clear();
-                selection.extend(
-                    doc.tracks()
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| *i != active)
-                        .map(|(_, t)| t.id()),
-                );
+                selection.extend(doc.tracks().iter().enumerate().filter(|(i, _)| *i != active).map(|(_, t)| t.id()));
             }
             if ui.button("Clear").clicked() {
                 selection.clear();

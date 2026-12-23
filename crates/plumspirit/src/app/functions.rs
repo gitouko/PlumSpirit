@@ -1,6 +1,5 @@
-//! Custom curve functions: the named formula list (user settings) and its
-//! editor. Formulas are safe arithmetic in `t` (0 … 1) — see
-//! `plumspirit_engine::editor::expr`; nothing else can run.
+//! Custom curve functions: the named formula list (user settings) and its editor. Formulas are safe arithmetic in `t`
+//! (0 … 1) — see `plumspirit_engine::editor::expr`; nothing else can run.
 
 use super::curves::CurvePreset;
 use crate::ui::theme::{self, Palette, space};
@@ -21,15 +20,10 @@ impl FunctionsDraft {
             presets = super::curves::default_presets();
         }
         let selected = presets.iter().position(|p| p.name == chosen).unwrap_or(0);
-        FunctionsDraft {
-            presets,
-            selected,
-            error: None,
-        }
+        FunctionsDraft { presets, selected, error: None }
     }
 
-    /// Checks the list before it is saved: names unique and non-empty, every
-    /// formula valid.
+    /// Checks the list before it is saved: names unique and non-empty, every formula valid.
     pub fn validate(&self) -> Result<(), String> {
         for (i, p) in self.presets.iter().enumerate() {
             let name = p.name.trim();
@@ -40,9 +34,7 @@ impl FunctionsDraft {
                 return Err(format!("The name “{name}” is longer than 80 characters."));
             }
             if self.presets[..i].iter().any(|q| q.name.trim() == name) {
-                return Err(format!(
-                    "Two functions are called “{name}”; names must differ."
-                ));
+                return Err(format!("Two functions are called “{name}”; names must differ."));
             }
             Expr::parse(&p.expr).map_err(|e| format!("“{name}”: {e}"))?;
         }
@@ -52,11 +44,7 @@ impl FunctionsDraft {
     fn unique_name(&self, base: &str) -> String {
         let mut n = 1;
         loop {
-            let candidate = if n == 1 {
-                base.to_owned()
-            } else {
-                format!("{base} {n}")
-            };
+            let candidate = if n == 1 { base.to_owned() } else { format!("{base} {n}") };
             if !self.presets.iter().any(|p| p.name == candidate) {
                 return candidate;
             }
@@ -79,12 +67,7 @@ fn plot(ui: &mut egui::Ui, pts: &[(f64, f64)], pal: &Palette) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(260.0, 130.0), Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, pal.roll_bg);
-    p.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, pal.panel_border),
-        egui::StrokeKind::Inside,
-    );
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, pal.panel_border), egui::StrokeKind::Inside);
     let inner = rect.shrink(8.0);
     let (mut lo, mut hi) = (0.0f64, 1.0f64);
     for &(_, v) in pts {
@@ -220,16 +203,10 @@ mod tests {
     fn the_function_list_is_validated_before_saving() {
         let mut d = FunctionsDraft::new(&[], "");
         assert!(d.validate().is_ok());
-        d.presets.push(CurvePreset {
-            name: "Linear".into(),
-            expr: "t".into(),
-        });
+        d.presets.push(CurvePreset { name: "Linear".into(), expr: "t".into() });
         assert!(d.validate().unwrap_err().contains("names must differ"));
         d.presets.pop();
-        d.presets.push(CurvePreset {
-            name: "Bad".into(),
-            expr: "system(t)".into(),
-        });
+        d.presets.push(CurvePreset { name: "Bad".into(), expr: "system(t)".into() });
         assert!(d.validate().is_err());
         assert!(sample(&Expr::parse("t*t").unwrap(), 4).unwrap()[2].1 - 0.25 < 1e-12);
     }

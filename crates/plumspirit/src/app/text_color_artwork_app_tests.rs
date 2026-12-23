@@ -26,6 +26,7 @@ mod color_artwork {
         });
     }
     #[test]
+    #[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
     fn actual_color_glyph_capture_preset_replacement_fences_old_preview_then_applies_one_undo_both_modes()
      {
         for (wide, scale) in [(false, 1.), (true, 1.5)] {
@@ -107,7 +108,7 @@ mod color_artwork {
                 .unwrap()
                 .1;
             let old_signature = old.commits.result().export_fingerprint();
-            assert!(old.notes.len() > 32);
+            assert!(old.preview_notes().len() > 32);
             // A plain pixel preset is independent of the installed font and input preset.
             let file = temp
                 .0
@@ -166,10 +167,10 @@ mod color_artwork {
             assert_ne!(expected, old_signature);
             assert!(
                 fresh
-                    .notes
+                    .preview_notes()
                     .iter()
-                    .filter(|n| n.vel == 100)
-                    .all(|n| n.sub == 7)
+                    .filter(|n| n.attrs.velocity() == 100)
+                    .all(|n| n.sub.0 == 7)
             );
             h.app.custom_tool.as_mut().unwrap().preset_name = "Captured color sizing".into();
             h.app

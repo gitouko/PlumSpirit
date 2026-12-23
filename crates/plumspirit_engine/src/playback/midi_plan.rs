@@ -83,15 +83,11 @@ impl Prepared {
     /// No sort: equal-tick/equal-frame event order remains authored order.
     /// Validation is completed before allocating the bounded result buffer.
     pub fn compile<E>(
-        events: &[Event],
-        tempo: &TempoMap,
-        mut check: impl FnMut() -> Result<(), E>,
+        events: &[Event], tempo: &TempoMap, mut check: impl FnMut() -> Result<(), E>,
     ) -> Result<Self, CompileError<E>> {
         let invalid = CompileError::Invalid;
         if compiled_bytes(events.len()).is_none() {
-            return Err(invalid(
-                "A scheduled plan requires 1 through 262144 events.",
-            ));
+            return Err(invalid("A scheduled plan requires 1 through 262144 events."));
         }
         let sample_rate = tempo.sample_rate();
         if !(8000..=384000).contains(&sample_rate) {
@@ -123,20 +119,14 @@ impl Prepared {
             if frame - first_frame > u64::from(sample_rate) * MAX_SPAN_SECONDS {
                 return Err(invalid("MIDI plan span exceeds 60 seconds."));
             }
-            if i >= MAX_BLOCK_EVENTS
-                && frame - window[i % MAX_BLOCK_EVENTS] < u64::from(BLOCK_FRAMES)
-            {
-                return Err(invalid(
-                    "MIDI plan exceeds 64 events in a sliding 64-frame window.",
-                ));
+            if i >= MAX_BLOCK_EVENTS && frame - window[i % MAX_BLOCK_EVENTS] < u64::from(BLOCK_FRAMES) {
+                return Err(invalid("MIDI plan exceeds 64 events in a sliding 64-frame window."));
             }
             window[i % MAX_BLOCK_EVENTS] = frame;
             let key = usize::from(event.status & 15) * 128 + usize::from(event.data1);
             if event.on() {
                 if held[key] {
-                    return Err(invalid(
-                        "Overlapping plugin note-ons for the same channel/key are unsupported.",
-                    ));
+                    return Err(invalid("Overlapping plugin note-ons for the same channel/key are unsupported."));
                 }
                 held[key] = true;
                 held_count += 1;
@@ -154,33 +144,22 @@ impl Prepared {
             previous_frame = frame;
         }
         if held_count != 0 {
-            return Err(invalid(
-                "Every plugin note-on requires a matching note-off.",
-            ));
+            return Err(invalid("Every plugin note-on requires a matching note-off."));
         }
         let release_end = previous_frame
             .checked_add(u64::from(sample_rate / 2))
             .ok_or_else(|| invalid("MIDI plan release tail overflowed."))?;
         check().map_err(CompileError::Interrupted)?;
         let mut compiled = Vec::new();
-        compiled
-            .try_reserve_exact(events.len())
-            .map_err(|_| CompileError::Allocation)?;
+        compiled.try_reserve_exact(events.len()).map_err(|_| CompileError::Allocation)?;
         for (i, event) in events.iter().copied().enumerate() {
             if i.is_multiple_of(256) {
                 check().map_err(CompileError::Interrupted)?;
             }
-            compiled.push(FrameEvent {
-                frame: tempo.frame_at_tick(event.tick),
-                event,
-            });
+            compiled.push(FrameEvent { frame: tempo.frame_at_tick(event.tick), event });
         }
         check().map_err(CompileError::Interrupted)?;
-        Ok(Self {
-            events: compiled,
-            sample_rate,
-            release_end,
-        })
+        Ok(Self { events: compiled, sample_rate, release_end })
     }
 }
 
@@ -204,12 +183,7 @@ impl Cursor {
         if start_frame > prepared.first_frame() {
             return Err(prepared);
         }
-        Ok(Self {
-            prepared,
-            next: 0,
-            expected_frame: start_frame,
-            status: Status::Active,
-        })
+        Ok(Self { prepared, next: 0, expected_frame: start_frame, status: Status::Active })
     }
     pub fn status(&self) -> Status {
         self.status
@@ -235,12 +209,7 @@ impl Cursor {
         }
         let end = end.unwrap();
         let timed = sink.timed();
-        while let Some(event) = self
-            .prepared
-            .events
-            .get(self.next)
-            .filter(|e| e.frame < end)
-        {
+        while let Some(event) = self.prepared.events.get(self.next).filter(|e| e.frame < end) {
             if timed {
                 sink.at_offset((event.frame - frame) as u32);
             }
@@ -257,9 +226,7 @@ impl Cursor {
         self.expected_frame = end;
         if end >= self.prepared.release_end {
             if timed {
-                sink.at_offset(
-                    (self.prepared.release_end.saturating_sub(frame)).min(u64::from(frames)) as u32,
-                );
+                sink.at_offset((self.prepared.release_end.saturating_sub(frame)).min(u64::from(frames)) as u32);
             }
             sink.silence();
             self.status = Status::Finished;

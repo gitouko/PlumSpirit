@@ -22,11 +22,7 @@ fn note(start: u64, len: u64, pitch: u8, ch: u8) -> NoteRecord {
 
 fn add(d: &mut PlumDocument, track: usize, mut recs: Vec<NoteRecord>) {
     recs.sort_by_key(|n| n.start_tick);
-    d.track_mut(track)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(track).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
 }
 
 /// Three tracks of chords and runs, a long note, back-to-back notes, a
@@ -37,57 +33,27 @@ fn song() -> PlumDocument {
     d.add_track().unwrap();
     for t in 0..3usize {
         let recs = (0..600u64)
-            .map(|k| {
-                note(
-                    k * 40 + t as u64 * 7,
-                    30 + (k % 7) * 40,
-                    (36 + (k * 5 + t as u64) % 50) as u8,
-                    t as u8,
-                )
-            })
+            .map(|k| note(k * 40 + t as u64 * 7, 30 + (k % 7) * 40, (36 + (k * 5 + t as u64) % 50) as u8, t as u8))
             .collect();
         add(&mut d, t, recs);
     }
-    add(
-        &mut d,
-        0,
-        vec![
-            note(1_000, 20_000, 100, 0),
-            note(2_000, 480, 101, 0),
-            note(2_480, 480, 101, 0),
-        ],
-    );
+    add(&mut d, 0, vec![note(1_000, 20_000, 100, 0), note(2_000, 480, 101, 0), note(2_480, 480, 101, 0)]);
     let bpm = |s: &str| TempoValue::Bpm(Bpm::parse(s).unwrap());
     let edit = d
         .conductor()
         .prepare_tempo_points(
-            &[
-                (0, bpm("100"), Interp::Linear),
-                (9_600, bpm("200"), Interp::Step),
-                (19_200, bpm("90"), Interp::Step),
-            ],
+            &[(0, bpm("100"), Interp::Linear), (9_600, bpm("200"), Interp::Step), (19_200, bpm("90"), Interp::Step)],
             true,
         )
         .unwrap();
-    History::default()
-        .apply(
-            &mut d,
-            Operation::Conductor {
-                edit,
-                label: "Tempo",
-            },
-        )
-        .unwrap();
+    History::default().apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
     let id = d.track(2).unwrap().id();
     History::default()
         .apply(
             &mut d,
             Operation::TrackProps {
                 track: id,
-                props: TrackProps {
-                    tick_correction: 333,
-                    ..TrackProps::default()
-                },
+                props: TrackProps { tick_correction: 333, ..TrackProps::default() },
                 end: None,
                 label: "Track Properties",
             },
@@ -124,10 +90,7 @@ fn brute(prep: &Prepared) -> (u64, u64, u64, u64) {
 }
 
 /// The service's index, timing and project profile once caught up.
-fn analysed(
-    svc: &mut AnalysisService,
-    d: &PlumDocument,
-) -> (Arc<AnalysisIndex>, Arc<Timing>, Arc<PeakProfile>) {
+fn analysed(svc: &mut AnalysisService, d: &PlumDocument) -> (Arc<AnalysisIndex>, Arc<Timing>, Arc<PeakProfile>) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         svc.sync(d, 1);
@@ -157,23 +120,13 @@ fn check_values(name: &str, d: &PlumDocument) -> InspectorValues {
     assert_eq!(v.stored, d.stored_note_count() as u64, "{name}");
     assert_eq!(v.end_tick, prep.snapshot.end_tick(), "{name}");
     assert_eq!(v.duration_ns, prep.length_ns, "{name}: the Player's length");
-    assert_eq!(
-        v.tempo_changes,
-        prep.snapshot.tempo_changes().len(),
-        "{name}"
-    );
+    assert_eq!(v.tempo_changes, prep.snapshot.tempo_changes().len(), "{name}");
     // The chart over the song: its highest column is the peaks.
-    let mut chart = Chart {
-        inline: true,
-        ..Chart::default()
-    };
+    let mut chart = Chart { inline: true, ..Chart::default() };
     for cols in [1usize, 37, 500, 5_000] {
         chart.sync(&idx, &prof, &timing, v.end_tick, cols);
         assert_eq!(chart.columns.len(), cols.min(MAX_COLUMNS), "{name}");
-        let top = chart
-            .columns
-            .iter()
-            .fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
+        let top = chart.columns.iter().fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
         assert_eq!(top, (nps, poly), "{name}: {cols} columns, highest column");
     }
     v
@@ -184,14 +137,7 @@ fn the_inspector_values_are_the_exported_files_exact_numbers() {
     let d = song();
     let v = check_values("song", &d);
     assert_eq!(v.timing, "480 PPQN");
-    assert_eq!(
-        (
-            v.bpm_start.as_str(),
-            v.bpm_low.as_str(),
-            v.bpm_high.as_str()
-        ),
-        ("100", "90", "200")
-    );
+    assert_eq!((v.bpm_start.as_str(), v.bpm_low.as_str(), v.bpm_high.as_str()), ("100", "90", "200"));
     assert!(v.duration_ns > 0 && v.notes == v.stored);
 
     // Muted notes: stored, not exported.
@@ -205,24 +151,12 @@ fn the_inspector_values_are_the_exported_files_exact_numbers() {
         .collect();
     add(&mut d, 1, muted);
     let v = check_values("muted", &d);
-    assert_eq!(
-        v.stored - v.notes,
-        7,
-        "muted notes are stored, not exported"
-    );
+    assert_eq!(v.stored - v.notes, 7, "muted notes are stored, not exported");
 
     // 256-Key Mode: keys above 127 counted, never truncated.
     let mut d = song();
     d.project_mut().keys = KeyRange::Extended256;
-    add(
-        &mut d,
-        1,
-        vec![
-            note(500, 100, 128, 0),
-            note(600, 100, 200, 1),
-            note(700, 100, 255, 2),
-        ],
-    );
+    add(&mut d, 1, vec![note(500, 100, 128, 0), note(600, 100, 200, 1), note(700, 100, 255, 2)]);
     let v = check_values("256 keys", &d);
     assert_eq!(v.wide_keys, 3);
 }
@@ -233,10 +167,7 @@ fn the_chart_after_a_small_edit_recomputes_only_the_columns_it_touches() {
     let mut svc = AnalysisService::default();
     let (idx, timing, prof) = analysed(&mut svc, &d);
     let end = Prepared::of(&d).snapshot.end_tick();
-    let mut chart = Chart {
-        inline: false,
-        ..Chart::default()
-    };
+    let mut chart = Chart { inline: false, ..Chart::default() };
     let deadline = Instant::now() + Duration::from_secs(60);
     while chart.sync(&idx, &prof, &timing, end, 600) {
         assert!(Instant::now() < deadline);
@@ -245,22 +176,12 @@ fn the_chart_after_a_small_edit_recomputes_only_the_columns_it_touches() {
     assert_eq!((chart.full_builds, chart.updates), (1, 0));
     // A short burst in the middle: the profile is updated at once and only
     // the touched columns are recomputed, in the frame.
-    add(
-        &mut d,
-        1,
-        (0..30).map(|k| note(9_000, 60, 40 + k, 1)).collect(),
-    );
+    add(&mut d, 1, (0..30).map(|k| note(9_000, 60, 40 + k, 1)).collect());
     let (idx2, timing2, prof2) = analysed(&mut svc, &d);
-    assert!(
-        Arc::ptr_eq(&timing, &timing2),
-        "a note edit keeps the tempo map"
-    );
+    assert!(Arc::ptr_eq(&timing, &timing2), "a note edit keeps the tempo map");
     assert!(!chart.sync(&idx2, &prof2, &timing2, end, 600), "no worker");
     assert_eq!((chart.full_builds, chart.updates), (1, 1));
-    assert_eq!(
-        chart.columns,
-        prof2.chart_columns(&idx2, &Scope::Project, &timing2, chart.bounds())
-    );
+    assert_eq!(chart.columns, prof2.chart_columns(&idx2, &Scope::Project, &timing2, chart.bounds()));
 }
 
 #[test]
@@ -268,21 +189,12 @@ fn the_on_save_check_agrees_with_a_fresh_analysis_and_names_a_difference() {
     let d = song();
     let idx = Arc::new(AnalysisIndex::for_document(&d));
     let timing = Arc::new(Timing::for_document(&d));
-    let profile =
-        Arc::new(PeakProfile::build(&idx, &Scope::Project, &timing, WINDOW_NS, None).unwrap());
-    let live = Live {
-        index: Arc::clone(&idx),
-        profile: Arc::clone(&profile),
-        timing: Arc::clone(&timing),
-    };
+    let profile = Arc::new(PeakProfile::build(&idx, &Scope::Project, &timing, WINDOW_NS, None).unwrap());
+    let live = Live { index: Arc::clone(&idx), profile: Arc::clone(&profile), timing: Arc::clone(&timing) };
     assert_eq!(check(&d, &live), Ok(()));
     // The live state of another version (a burst added): named.
     let mut other = song();
-    add(
-        &mut other,
-        0,
-        (0..40).map(|k| note(5_000, 2_000, 30 + k, 0)).collect(),
-    );
+    add(&mut other, 0, (0..40).map(|k| note(5_000, 2_000, 30 + k, 0)).collect());
     let e = check(&other, &live).unwrap_err();
     assert!(e.starts_with("notes "), "{e}");
     // Same count, other peaks: the peak is named.
@@ -306,64 +218,35 @@ fn the_chart_window_zooms_about_the_pointer_and_stays_inside_the_song() {
     // The point under the pointer (a quarter in) stays a quarter in.
     assert!((z.lo + 0.25 * z.span() - 0.25).abs() < 1e-12);
     let p = z.panned(10.0);
-    assert!(
-        (p.hi - 1.0).abs() < 1e-12 && (p.span() - 0.25).abs() < 1e-12,
-        "{p:?}"
-    );
+    assert!((p.hi - 1.0).abs() < 1e-12 && (p.span() - 0.25).abs() < 1e-12, "{p:?}");
     let p = z.panned(-10.0);
     assert_eq!(p.lo, 0.0);
     let tiny = w.zoomed(1e12, 0.5);
     assert!((tiny.span() - MIN_SPAN).abs() < 1e-15, "{tiny:?}");
-    assert_eq!(
-        z.zoomed(1e-9, 0.5),
-        Window::default(),
-        "zooming out stops at the song"
-    );
+    assert_eq!(z.zoomed(1e-9, 0.5), Window::default(), "zooming out stops at the song");
     let a = w.around(0.999, 0.1);
     assert!((a.hi - 1.0).abs() < 1e-12 && (a.span() - 0.1).abs() < 1e-12);
-    // Vertical: zoom 4 at the bottom shows the lowest quarter; the pivot
-    // stays; zooming out returns to the full range.
+    // Vertical: zoom 4 at the bottom shows the lowest quarter; the pivot stays; zooming out returns to the full range.
     let y = YView::default().zoomed(4.0, 0.0);
     assert_eq!(y.range(0.0, 100.0), (0.0, 25.0));
     let y = YView::default().zoomed(2.0, 0.5);
     let (a, b) = y.range(0.0, 100.0);
-    assert!(
-        (a - 25.0).abs() < 1e-9 && (b - 75.0).abs() < 1e-9,
-        "{a} {b}"
-    );
+    assert!((a - 25.0).abs() < 1e-9 && (b - 75.0).abs() < 1e-9, "{a} {b}");
     assert_eq!(y.zoomed(0.25, 0.5), YView::default());
     assert_eq!(YView::default().range(10.0, 20.0), (10.0, 20.0));
 }
 
-/// B1-0108: column bounds over a window — the whole song on the time axis
-/// is the v0.9 layout; the musical axis spaces ticks evenly; a zoomed
-/// window lies inside the song; tick ↔ fraction round trips.
+/// B1-0108: column bounds over a window — the whole song on the time axis is the v0.9 layout; the musical axis spaces
+/// ticks evenly; a zoomed window lies inside the song; tick ↔ fraction round trips.
 #[test]
 fn window_bounds_follow_the_axis_and_round_trip() {
     let d = song();
     let mut svc = AnalysisService::default();
     let (_, timing, _) = analysed(&mut svc, &d);
     let end = Prepared::of(&d).snapshot.end_tick();
-    assert_eq!(
-        bounds_in(&timing, end, Window::default(), 300),
-        bounds(&timing, end, 300)
-    );
-    let m = bounds_in(
-        &timing,
-        end,
-        Window {
-            axis: Axis::Musical,
-            lo: 0.0,
-            hi: 1.0,
-        },
-        4,
-    );
-    assert_eq!(
-        m,
-        (0..=4)
-            .map(|k| (end as f64 * k as f64 / 4.0).round() as u64)
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(bounds_in(&timing, end, Window::default(), 300), bounds(&timing, end, 300));
+    let m = bounds_in(&timing, end, Window { axis: Axis::Musical, lo: 0.0, hi: 1.0 }, 4);
+    assert_eq!(m, (0..=4).map(|k| (end as f64 * k as f64 / 4.0).round() as u64).collect::<Vec<_>>());
     let z = Window::default().zoomed(8.0, 0.5);
     let b = bounds_in(&timing, end, z, 100);
     assert_eq!(b.len(), 101);
@@ -378,62 +261,35 @@ fn window_bounds_follow_the_axis_and_round_trip() {
     }
 }
 
-/// B1-0108: two separate bursts (peaks) in one song: a coarse chart may
-/// merge them into one bar, but zoomed to each, the bars' maximum is that
-/// burst's own exact peak (from the profile over its span, not from
-/// sampling) — neither is lost.
+/// B1-0108: two separate bursts (peaks) in one song: a coarse chart may merge them into one bar, but zoomed to each,
+/// the bars' maximum is that burst's own exact peak (from the profile over its span, not from sampling) — neither is
+/// lost.
 #[test]
 fn zooming_tells_two_peaks_apart_with_exact_column_maxima() {
     let mut d = PlumDocument::new_project("peaks".into(), Bpm::parse("120").unwrap(), 480);
     // Burst A: 40 notes at once at tick 10,000; burst B: 25 at 10,960.
-    add(
-        &mut d,
-        0,
-        (0..40).map(|k| note(10_000, 100, 30 + k, 0)).collect(),
-    );
-    add(
-        &mut d,
-        0,
-        (0..25).map(|k| note(10_960, 100, 30 + k, 0)).collect(),
-    );
+    add(&mut d, 0, (0..40).map(|k| note(10_000, 100, 30 + k, 0)).collect());
+    add(&mut d, 0, (0..25).map(|k| note(10_960, 100, 30 + k, 0)).collect());
     add(&mut d, 0, vec![note(0, 10, 60, 0), note(40_000, 10, 60, 0)]);
     let mut svc = AnalysisService::default();
     let (idx, timing, prof) = analysed(&mut svc, &d);
     let end = Prepared::of(&d).snapshot.end_tick();
     let scope = Scope::Project;
-    let mut chart = Chart {
-        inline: true,
-        ..Chart::default()
-    };
+    let mut chart = Chart { inline: true, ..Chart::default() };
     // Four bars over the whole song: both bursts in one bar (the higher wins).
     chart.sync_in(&idx, &prof, &timing, end, 4, Window::default());
     let polys: Vec<u64> = chart.columns.iter().map(|c| c.1).collect();
     assert!(polys.contains(&40), "{polys:?}");
     assert!(!polys.contains(&25), "B hidden at this zoom: {polys:?}");
     for (lo_t, hi_t, want) in [(9_900u64, 10_200u64, 40u64), (10_900, 11_200, 25)] {
-        let w = Window {
-            axis: Axis::Musical,
-            lo: lo_t as f64 / end as f64,
-            hi: hi_t as f64 / end as f64,
-        };
+        let w = Window { axis: Axis::Musical, lo: lo_t as f64 / end as f64, hi: hi_t as f64 / end as f64 };
         chart.sync_in(&idx, &prof, &timing, end, 64, w);
         assert_eq!(chart.window(), Some(w));
         let top = chart.columns.iter().map(|c| c.1).max().unwrap();
         assert_eq!(top, want, "zoomed to {lo_t}..{hi_t}");
-        assert_eq!(
-            top,
-            prof.peak_poly_between(
-                &idx,
-                &scope,
-                Some(chart.bounds()[0]),
-                *chart.bounds().last().unwrap()
-            )
-        );
+        assert_eq!(top, prof.peak_poly_between(&idx, &scope, Some(chart.bounds()[0]), *chart.bounds().last().unwrap()));
         // Every column is the exact maximum over its own span.
-        assert_eq!(
-            chart.columns,
-            prof.chart_columns(&idx, &scope, &timing, chart.bounds())
-        );
+        assert_eq!(chart.columns, prof.chart_columns(&idx, &scope, &timing, chart.bounds()));
     }
 }
 
@@ -453,11 +309,7 @@ fn zoomed_chart_cost() {
             Window::default(),
             Window::default().zoomed(16.0, 0.4),
             Window::default().zoomed(4096.0, 0.7),
-            Window {
-                axis: Axis::Musical,
-                lo: 0.25,
-                hi: 0.5,
-            },
+            Window { axis: Axis::Musical, lo: 0.25, hi: 0.5 },
         ] {
             let b = bounds_in(&timing, end, w, 1_000);
             let mut best = f64::MAX;
@@ -467,14 +319,8 @@ fn zoomed_chart_cost() {
                 best = best.min(t.elapsed().as_secs_f64() * 1e3);
                 assert_eq!(c.len(), 1_000);
             }
-            times.push(format!(
-                "{:?} {:.4}-{:.4}: {best:.1} ms",
-                w.axis, w.lo, w.hi
-            ));
+            times.push(format!("{:?} {:.4}-{:.4}: {best:.1} ms", w.axis, w.lo, w.hi));
         }
-        println!(
-            "zoomed chart cost, {n} notes, 1,000 columns: {}",
-            times.join("; ")
-        );
+        println!("zoomed chart cost, {n} notes, 1,000 columns: {}", times.join("; "));
     }
 }

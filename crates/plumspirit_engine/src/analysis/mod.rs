@@ -1,11 +1,9 @@
-//! Seek-aware project analytics (v0.6): how many notes have started, how many
-//! sound, notes per second and polyphony per second — at **any** tick, without
-//! playing up to it.
+//! Seek-aware project analytics (v0.6): how many notes have started, how many sound, notes per second and polyphony per
+//! second — at **any** tick, without playing up to it.
 //!
-//! See `docs/ANALYTICS_ARCHITECTURE.md` for the metric definitions. In short,
-//! every authoritative note is counted once as it plays (Track Properties
-//! corrections applied exactly as playback applies them), active over the
-//! half-open interval `[start, end)`:
+//! See `docs/ANALYTICS_ARCHITECTURE.md` for the metric definitions. In short, every authoritative note is counted once
+//! as it plays (Track Properties corrections applied exactly as playback applies them), active over the half-open
+//! interval `[start, end)`:
 //!
 //! * **Notes passed** `N(T)` = notes with `start <= T`.
 //! * **Poly** `P(T)` = notes with `start <= T < end` (identical pitches count
@@ -18,22 +16,19 @@
 //!
 //! # Index
 //!
-//! [`AnalysisIndex`] is derived data only. For every chunk of every track (a
-//! "piece"; a corrected track splits its chunks at the correction start) it keeps
-//! the piece's start and end ticks as two compressed sorted multisets
-//! ([`ticks::SortedTicks`], about 1.2 bytes per value), plus counts, sums and
-//! extremes. Queries binary-search pieces by first start, use running prefix
-//! counts for the pieces before, and only touch pieces that are sounding across
-//! the query tick, so their cost depends on the music around `T`, not on the
-//! song's length. Building is per chunk; a rebuild reuses every piece whose
-//! chunk is unchanged (same shared allocation) or whose timing is unchanged
-//! (same fingerprint), so editing velocities or a few notes rebuilds almost
-//! nothing.
+//! [`AnalysisIndex`] is derived data only. For every chunk of every track (a "piece"; a corrected track splits its
+//! chunks at the correction start) it keeps the piece's start and end ticks as two compressed sorted multisets
+//! ([`ticks::SortedTicks`], about 1.2 bytes per value), plus counts, sums and extremes. Queries binary-search pieces by
+//! first start, use running prefix counts for the pieces before, and only touch pieces that are sounding across the
+//! query tick, so their cost depends on the music around `T`, not on the song's length. Building is per chunk; a
+//! rebuild reuses every piece whose chunk is unchanged (same shared allocation) or whose timing is unchanged (same
+//! fingerprint), so editing velocities or a few notes rebuilds almost nothing.
 //!
 //! The index holds only weak references to chunks (for identity), never the
 //! notes themselves, so it neither duplicates notes nor makes edits copy chunks.
 
 pub mod canonical;
+pub mod overlap_lanes;
 pub mod profile;
 pub mod selection;
 pub mod ticks;
@@ -62,10 +57,7 @@ pub const DEFAULT_WINDOW_NS: u64 = 1_000_000_000;
 /// The correction each track plays with (the same resolution playback uses).
 pub fn document_corrections(doc: &PlumDocument) -> Vec<Option<Correction>> {
     let meter = MeterMap::new(doc.division(), &doc.meter_events(0));
-    doc.tracks()
-        .iter()
-        .map(|t| Correction::resolve(t.props(), &meter, doc.project().keys))
-        .collect()
+    doc.tracks().iter().map(|t| Correction::resolve(t.props(), &meter, doc.project().keys)).collect()
 }
 
 // ------------------------------------------------------------------ pieces
@@ -80,18 +72,13 @@ pub struct PieceData {
     pub max_end: u64,
     pub starts: SortedTicks,
     pub ends: SortedTicks,
-    /// B1-0105: selection pieces only — the gates (end − start in ticks, as
-    /// the notes play) of its notes, for the selection's gate range and the
-    /// short / long counts at any threshold. `None` in project indexes.
+    /// B1-0105: selection pieces only — the gates (end − start in ticks, as the notes play) of its notes, for the
+    /// selection's gate range and the short / long counts at any threshold. `None` in project indexes.
     pub gates: Option<SortedTicks>,
 }
 
 impl PieceData {
-    fn from_sorted_starts(
-        starts: &[u64],
-        mut ends: Vec<u64>,
-        gates: Option<Vec<u64>>,
-    ) -> Option<PieceData> {
+    fn from_sorted_starts(starts: &[u64], mut ends: Vec<u64>, gates: Option<Vec<u64>>) -> Option<PieceData> {
         if starts.is_empty() {
             return None;
         }
@@ -109,9 +96,7 @@ impl PieceData {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.starts.heap_bytes()
-            + self.ends.heap_bytes()
-            + self.gates.as_ref().map_or(0, SortedTicks::heap_bytes)
+        self.starts.heap_bytes() + self.ends.heap_bytes() + self.gates.as_ref().map_or(0, SortedTicks::heap_bytes)
     }
 }
 
@@ -152,26 +137,14 @@ fn signature(c: &ChunkData, a: usize, b: usize, correction: Option<&Correction>)
             h = mix(h, 0xA5A5_0000_0000_0000 | i as u64);
         }
     }
-    Sig {
-        fp: h,
-        n: (b - a) as u32,
-        first: st.first().copied().unwrap_or(0),
-        last: st.last().copied().unwrap_or(0),
-    }
+    Sig { fp: h, n: (b - a) as u32, first: st.first().copied().unwrap_or(0), last: st.last().copied().unwrap_or(0) }
 }
 
-/// Content signature of the selected notes of a chunk range as a selection
-/// piece plays them (v0.9 V09-S19): start, length, pitch and mute of each
-/// selected note (pitch too: Unique Pitch Poly reads it), the shift, the
-/// correction and the run.
+/// Content signature of the selected notes of a chunk range as a selection piece plays them (v0.9 V09-S19): start,
+/// length, pitch and mute of each selected note (pitch too: Unique Pitch Poly reads it), the shift, the correction and
+/// the run.
 fn selected_signature(
-    c: &ChunkData,
-    a: usize,
-    b: usize,
-    sel: &BitSet,
-    shift: i128,
-    correction: Option<&Correction>,
-    run: usize,
+    c: &ChunkData, a: usize, b: usize, sel: &BitSet, shift: i128, correction: Option<&Correction>, run: usize,
 ) -> (Sig, u64) {
     let mut h = 0x1319_8A2E_0370_7344u64 ^ run as u64;
     h = mix(h, shift as u64);
@@ -181,13 +154,9 @@ fn selected_signature(
         h = mix(h, cr.ticks as u64);
         h = mix(h, u64::from(cr.keys as u16));
         h = mix(h, u64::from(cr.gate.hundredths()));
-        h = mix(
-            h,
-            u64::from(cr.range.0) << 16 | u64::from(cr.range.1) << 8 | u64::from(cr.top),
-        );
+        h = mix(h, u64::from(cr.range.0) << 16 | u64::from(cr.range.1) << 8 | u64::from(cr.top));
     }
-    // The timing signature: the same without pitches, unless a correction
-    // reads them (its key range drops notes).
+    // The timing signature: the same without pitches, unless a correction reads them (its key range drops notes).
     let mut tm = mix(h, 0x7457_4D49_4E47);
     let (st, du, at) = (c.starts(), c.durs(), c.attrs_col());
     let (mut n, mut first, mut last) = (0u32, 0u64, 0u64);
@@ -207,25 +176,14 @@ fn selected_signature(
             mix(tm, u64::from(x.muted()))
         };
     }
-    let sig = Sig {
-        fp: h,
-        n,
-        first,
-        last,
-    };
+    let sig = Sig { fp: h, n, first, last };
     (sig, mix(tm, u64::from(n) << 32 | u64::from(n > 0)))
 }
 
-/// [`build_piece`] for a clip (v0.9): the notes start `shift` ticks later in
-/// the song than in their content; the correction applies in song time. A
-/// separate function so the identity path's code stays exactly v0.8's.
+/// [`build_piece`] for a clip (v0.9): the notes start `shift` ticks later in the song than in their content; the
+/// correction applies in song time. A separate function so the identity path's code stays exactly v0.8's.
 fn build_piece_shifted(
-    c: &ChunkData,
-    a: usize,
-    b: usize,
-    shift: i128,
-    correction: Option<&Correction>,
-    sel: Option<&BitSet>,
+    c: &ChunkData, a: usize, b: usize, shift: i128, correction: Option<&Correction>, sel: Option<&BitSet>,
 ) -> Option<PieceData> {
     if shift == 0 {
         return build_piece(c, a, b, correction, sel);
@@ -249,9 +207,7 @@ fn build_piece_shifted(
             let (s, e) = match correction {
                 None => (r.start_tick, r.start_tick.saturating_add(r.duration_ticks)),
                 Some(cr) => match cr.note(r) {
-                    Corrected::Note { note, .. } => {
-                        (note.start_tick, note.start_tick + note.duration_ticks)
-                    }
+                    Corrected::Note { note, .. } => (note.start_tick, note.start_tick + note.duration_ticks),
                     _ => continue,
                 },
             };
@@ -271,11 +227,7 @@ fn build_piece_shifted(
 /// The piece of notes `a..b` of a chunk as they play. `sel`: only the notes
 /// whose bit is set (selection analytics, v0.7).
 fn build_piece(
-    c: &ChunkData,
-    a: usize,
-    b: usize,
-    correction: Option<&Correction>,
-    sel: Option<&BitSet>,
+    c: &ChunkData, a: usize, b: usize, correction: Option<&Correction>, sel: Option<&BitSet>,
 ) -> Option<PieceData> {
     let (st, du) = (&c.starts()[a..b], &c.durs()[a..b]);
     let at = &c.attrs_col()[a..b];
@@ -339,24 +291,21 @@ fn build_piece(
 
 #[derive(Clone, Debug)]
 struct Piece {
-    /// Address of the chunk allocation it was built from (identity only; the
-    /// owning [`TrackAnalysis`] keeps a `Weak` to it, so the address cannot be
-    /// reused by another chunk while this piece exists).
+    /// Address of the chunk allocation it was built from (identity only; the owning [`TrackAnalysis`] keeps a `Weak` to
+    /// it, so the address cannot be reused by another chunk while this piece exists).
     chunk: usize,
     sig: Sig,
     /// Selection analytics: the fingerprint of the chunk's selection bits it
     /// was built from (0 for a whole-chunk piece).
     sel: u64,
-    /// Selection analytics: the timing signature of its notes (start,
-    /// length, mute — and pitch when corrected, which can drop notes); `sig`
-    /// holds pitches too. 0 for a whole-chunk piece.
+    /// Selection analytics: the timing signature of its notes (start, length, mute — and pitch when corrected, which
+    /// can drop notes); `sig` holds pitches too. 0 for a whole-chunk piece.
     timing: u64,
     data: Arc<PieceData>,
 }
 
-/// Pieces whose start ranges are ordered and do not overlap (one per chunk of
-/// an uncorrected track; a corrected track has two runs: before and from the
-/// correction start).
+/// Pieces whose start ranges are ordered and do not overlap (one per chunk of an uncorrected track; a corrected track
+/// has two runs: before and from the correction start).
 #[derive(Clone, Debug, Default)]
 struct Run {
     pieces: Vec<Piece>,
@@ -383,12 +332,7 @@ impl Run {
         }
         cum_n.push(n);
         cum_sum.push(s);
-        Run {
-            pieces,
-            cum_n,
-            cum_sum,
-            prefix_max_end,
-        }
+        Run { pieces, cum_n, cum_sum, prefix_max_end }
     }
 
     fn notes(&self) -> u64 {
@@ -493,8 +437,7 @@ pub struct BuildStats {
     pub pieces_reused: usize,
     pub pieces_built: usize,
     pub notes_built: u64,
-    /// The project timeline was built from scratch (no usable previous index,
-    /// or the change was too large for a delta).
+    /// The project timeline was built from scratch (no usable previous index, or the change was too large for a delta).
     pub timeline_full: bool,
     /// Timeline segments rewritten by a delta.
     pub segments_rewritten: usize,
@@ -502,11 +445,9 @@ pub struct BuildStats {
     pub delta_events: u64,
 }
 
-/// A track's build between [`TrackAnalysis::plan`] and
-/// [`TrackPlan::finish`] (L-S38): the pieces to compute are independent, so
-/// the pieces of every track of a large build are computed on the analysis
-/// workers together (`par_map`), then each track is assembled in chunk order
-/// — exactly the analysis the one-thread build made.
+/// A track's build between [`TrackAnalysis::plan`] and [`TrackPlan::finish`] (L-S38): the pieces to compute are
+/// independent, so the pieces of every track of a large build are computed on the analysis workers together
+/// (`par_map`), then each track is assembled in chunk order — exactly the analysis the one-thread build made.
 struct TrackPlan<'a> {
     id: TrackId,
     chunks: &'a [Arc<ChunkData>],
@@ -520,16 +461,10 @@ enum PlanEntry {
     /// Reused by identity (run, piece).
     Ready(usize, Piece),
     /// To compute: notes `a..b` of chunk `chunk` for `run`.
-    Job {
-        run: usize,
-        chunk: usize,
-        a: usize,
-        b: usize,
-    },
+    Job { run: usize, chunk: usize, a: usize, b: usize },
 }
 
-/// A computed piece: reused by its signature, or built (`None`: every note
-/// of it muted or corrected away).
+/// A computed piece: reused by its signature, or built (`None`: every note of it muted or corrected away).
 enum PieceOut {
     Reused(Sig, Arc<PieceData>),
     Built(Sig, Option<Arc<PieceData>>),
@@ -549,9 +484,7 @@ impl TrackPlan<'_> {
 
     /// Answers the job `entry` (any thread).
     fn compute(&self, entry: usize) -> PieceOut {
-        let PlanEntry::Job { chunk, a, b, .. } = self.entries[entry] else {
-            unreachable!("only jobs are computed")
-        };
+        let PlanEntry::Job { chunk, a, b, .. } = self.entries[entry] else { unreachable!("only jobs are computed") };
         let c = &self.chunks[chunk];
         let corr = self.correction.as_ref();
         let sig = signature(c, a, b, corr);
@@ -562,11 +495,7 @@ impl TrackPlan<'_> {
     }
 
     /// The track's analysis, `out` answering its jobs in entry order.
-    fn finish(
-        self,
-        out: &mut impl Iterator<Item = PieceOut>,
-        stats: &mut BuildStats,
-    ) -> TrackAnalysis {
+    fn finish(self, out: &mut impl Iterator<Item = PieceOut>, stats: &mut BuildStats) -> TrackAnalysis {
         let mut runs: Vec<Vec<Piece>> = vec![Vec::new(); self.runs];
         for e in self.entries {
             match e {
@@ -576,25 +505,13 @@ impl TrackPlan<'_> {
                     match out.next().expect("one answer per job") {
                         PieceOut::Reused(sig, data) => {
                             stats.pieces_reused += 1;
-                            runs[run].push(Piece {
-                                chunk: chunk_addr,
-                                sig,
-                                sel: 0,
-                                timing: 0,
-                                data,
-                            });
+                            runs[run].push(Piece { chunk: chunk_addr, sig, sel: 0, timing: 0, data });
                         }
                         PieceOut::Built(sig, d) => {
                             stats.pieces_built += 1;
                             stats.notes_built += (b - a) as u64;
                             if let Some(d) = d {
-                                runs[run].push(Piece {
-                                    chunk: chunk_addr,
-                                    sig,
-                                    sel: 0,
-                                    timing: 0,
-                                    data: d,
-                                });
+                                runs[run].push(Piece { chunk: chunk_addr, sig, sel: 0, timing: 0, data: d });
                             }
                         }
                     }
@@ -614,13 +531,10 @@ impl TrackPlan<'_> {
     }
 }
 
-/// Worker threads for analysing about `notes` notes (L-S38): the MIDI
-/// workers' count (`midi::workers::threads_for`) less one hardware thread,
-/// which stays free for the UI (the app builds the index in the background
-/// while the user works: on 2 hardware threads the build stays in place);
-/// 0 (in place) for a small build, so an incremental update after an edit
-/// stays on the calling thread. `PLUMSPIRIT_MIDI_THREADS` overrides it
-/// exactly (A/B measurements).
+/// Worker threads for analysing about `notes` notes (L-S38): the MIDI workers' count (`midi::workers::threads_for`)
+/// less one hardware thread, which stays free for the UI (the app builds the index in the background while the user
+/// works: on 2 hardware threads the build stays in place); 0 (in place) for a small build, so an incremental update
+/// after an edit stays on the calling thread. `PLUMSPIRIT_MIDI_THREADS` overrides it exactly (A/B measurements).
 pub(crate) fn analysis_threads(notes: u64) -> usize {
     let t = crate::midi::workers::threads_for(Some(notes.saturating_mul(16)));
     if std::env::var_os("PLUMSPIRIT_MIDI_THREADS").is_some() {
@@ -633,15 +547,11 @@ pub(crate) fn analysis_threads(notes: u64) -> usize {
     }
 }
 
-/// `f` over `items` on up to `threads` scoped threads (0 or 1: in place),
-/// results in item order; each worker owns one `init()` state (scratch
-/// buffers). `None` as soon as any call returns `None` (cancelled). A
-/// worker's panic is resumed on the caller, as in the one-thread loop.
+/// `f` over `items` on up to `threads` scoped threads (0 or 1: in place), results in item order; each worker owns one
+/// `init()` state (scratch buffers). `None` as soon as any call returns `None` (cancelled). A worker's panic is resumed
+/// on the caller, as in the one-thread loop.
 pub(crate) fn par_map<T, S, R>(
-    items: &[T],
-    threads: usize,
-    init: impl Fn() -> S + Sync,
-    f: impl Fn(&mut S, &T) -> Option<R> + Sync,
+    items: &[T], threads: usize, init: impl Fn() -> S + Sync, f: impl Fn(&mut S, &T) -> Option<R> + Sync,
 ) -> Option<Vec<R>>
 where
     T: Sync,
@@ -679,10 +589,7 @@ where
                 })
             })
             .collect();
-        workers
-            .into_iter()
-            .map(|w| w.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
-            .collect()
+        workers.into_iter().map(|w| w.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
     });
     let mut out: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
     for part in parts {
@@ -693,22 +600,29 @@ where
     out.into_iter().collect()
 }
 
-/// Appends a clip piece (no signature reuse: its timing depends on the
-/// placement).
-fn runs_push(run: &mut Vec<Piece>, chunk: usize, d: PieceData) {
-    let sig = Sig {
-        fp: 0,
-        n: d.n as u32,
-        first: d.first_start,
-        last: d.last_start,
+/// Note `i` of a chunk as it plays: corrected, `None` when it is muted or dropped.
+fn played(c: &ChunkData, i: usize, correction: Option<&Correction>) -> Option<NoteRecord> {
+    let r = NoteRecord {
+        start_tick: c.starts()[i],
+        duration_ticks: c.durs()[i],
+        attrs: c.attrs_col()[i],
+        sub: SubchannelId(c.sub_at(i)),
+        group: c.group_at(i),
     };
-    run.push(Piece {
-        chunk,
-        sig,
-        sel: 0,
-        timing: 0,
-        data: Arc::new(d),
-    });
+    if r.attrs.muted() {
+        return None;
+    }
+    match correction.map(|cr| cr.note(r)) {
+        None => Some(r),
+        Some(Corrected::Note { note, .. }) => Some(note),
+        Some(_) => None,
+    }
+}
+
+/// Appends a clip piece (no signature reuse: its timing depends on the placement).
+fn runs_push(run: &mut Vec<Piece>, chunk: usize, d: PieceData) {
+    let sig = Sig { fp: 0, n: d.n as u32, first: d.first_start, last: d.last_start };
+    run.push(Piece { chunk, sig, sel: 0, timing: 0, data: Arc::new(d) });
 }
 
 /// The analysis of one track (or subtrack).
@@ -734,53 +648,33 @@ impl TrackAnalysis {
 
     /// True when this analysis describes exactly these chunks and correction.
     fn matches<'a>(
-        &self,
-        mut chunks: impl ExactSizeIterator<Item = &'a Arc<ChunkData>>,
-        correction: Option<Correction>,
+        &self, mut chunks: impl ExactSizeIterator<Item = &'a Arc<ChunkData>>, correction: Option<Correction>,
     ) -> bool {
         self.correction == correction
             && self.chunks.len() == chunks.len()
-            && self.chunks.iter().all(|w| {
-                chunks
-                    .next()
-                    .is_some_and(|a| std::ptr::eq(w.as_ptr(), Arc::as_ptr(a)))
-            })
+            && self.chunks.iter().all(|w| chunks.next().is_some_and(|a| std::ptr::eq(w.as_ptr(), Arc::as_ptr(a))))
     }
 
     /// Chunks of `chunks` not described by this analysis (work estimate).
     fn changed_chunks<'a>(&self, chunks: impl Iterator<Item = &'a Arc<ChunkData>>) -> usize {
-        let known: std::collections::HashSet<usize> =
-            self.chunks.iter().map(|w| w.as_ptr() as usize).collect();
-        chunks
-            .filter(|a| !known.contains(&(Arc::as_ptr(a) as usize)))
-            .count()
+        let known: std::collections::HashSet<usize> = self.chunks.iter().map(|w| w.as_ptr() as usize).collect();
+        chunks.filter(|a| !known.contains(&(Arc::as_ptr(a) as usize))).count()
     }
 
-    /// True when this analysis describes exactly `input` (chunks, correction
-    /// and, for clips, the placements).
+    /// True when this analysis describes exactly `input` (chunks, correction and, for clips, the placements).
     fn matches_input(&self, input: &TrackInput) -> bool {
         match &input.lanes {
-            None => {
-                self.lanes.is_empty()
-                    && self.matches(input.notes.chunk_arcs().iter(), input.correction)
-            }
+            None => self.lanes.is_empty() && self.matches(input.notes.chunk_arcs().iter(), input.correction),
             Some(lanes) => {
                 self.correction == input.correction
                     && self.lanes.len() == lanes.len()
-                    && self
-                        .lanes
-                        .iter()
-                        .zip(lanes)
-                        .all(|(a, l)| *a == (l.lo, l.hi, l.shift))
+                    && self.lanes.iter().zip(lanes).all(|(a, l)| *a == (l.lo, l.hi, l.shift))
                     && {
                         let mut mine = self.chunks.iter();
                         lanes
                             .iter()
                             .flat_map(|l| l.notes.chunk_arcs().iter())
-                            .all(|c| {
-                                mine.next()
-                                    .is_some_and(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(c)))
-                            })
+                            .all(|c| mine.next().is_some_and(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(c))))
                             && mine.next().is_none()
                     }
             }
@@ -793,17 +687,13 @@ impl TrackAnalysis {
     /// A track that plays through its clips (`lanes`), built whole. `None`
     /// once `cancel` is raised (checked per chunk, as [`TrackAnalysis::plan`]).
     fn build_lanes(
-        id: TrackId,
-        lanes: &[InputLane],
-        correction: Option<Correction>,
-        stats: &mut BuildStats,
+        id: TrackId, lanes: &[InputLane], correction: Option<Correction>, stats: &mut BuildStats,
         cancel: Option<&AtomicBool>,
     ) -> Option<TrackAnalysis> {
         let mut runs: Vec<Run> = Vec::new();
         let mut chunks_seen = Vec::new();
         for lane in lanes {
-            let content =
-                |t: u64| (i128::from(t) - lane.shift).clamp(0, i128::from(u64::MAX)) as u64;
+            let content = |t: u64| (i128::from(t) - lane.shift).clamp(0, i128::from(u64::MAX)) as u64;
             let split = correction.map(|c| content(c.from_tick).max(lane.lo));
             let mut parts: [Vec<Piece>; 2] = [Vec::new(), Vec::new()];
             for c in lane.notes.chunk_arcs() {
@@ -824,9 +714,7 @@ impl TrackAnalysis {
                     }
                     stats.pieces_built += 1;
                     stats.notes_built += (b - a) as u64;
-                    if let Some(d) =
-                        build_piece_shifted(c, a, b, lane.shift, correction.as_ref(), None)
-                    {
+                    if let Some(d) = build_piece_shifted(c, a, b, lane.shift, correction.as_ref(), None) {
                         runs_push(&mut parts[run], Arc::as_ptr(c) as usize, d);
                     }
                 }
@@ -848,19 +736,13 @@ impl TrackAnalysis {
         })
     }
 
-    /// The first half of a track's build (L-S38): every piece reused by
-    /// identity is taken at once; the rest become [`PlanEntry::Job`]s that
-    /// [`TrackPlan::compute`] answers (on any thread) and
-    /// [`TrackPlan::finish`] puts in place. `None` once `cancel` is raised
-    /// (checked per chunk, L-H03: a closed project's build stops within one
-    /// chunk, not one whole track).
+    /// The first half of a track's build (L-S38): every piece reused by identity is taken at once; the rest become
+    /// [`PlanEntry::Job`]s that [`TrackPlan::compute`] answers (on any thread) and [`TrackPlan::finish`] puts in place.
+    /// `None` once `cancel` is raised (checked per chunk, L-H03: a closed project's build stops within one chunk, not
+    /// one whole track).
     fn plan<'a>(
-        id: TrackId,
-        chunks: &'a [Arc<ChunkData>],
-        correction: Option<Correction>,
-        previous: Option<&TrackAnalysis>,
-        stats: &mut BuildStats,
-        cancel: Option<&AtomicBool>,
+        id: TrackId, chunks: &'a [Arc<ChunkData>], correction: Option<Correction>, previous: Option<&TrackAnalysis>,
+        stats: &mut BuildStats, cancel: Option<&AtomicBool>,
     ) -> Option<TrackPlan<'a>> {
         // Reuse by identity (same allocation, therefore unchanged), then by
         // content signature (same timing after a velocity / subchannel edit).
@@ -895,44 +777,23 @@ impl TrackAnalysis {
                     entries.push(PlanEntry::Ready(run, p.clone()));
                     continue;
                 }
-                entries.push(PlanEntry::Job {
-                    run,
-                    chunk: ci,
-                    a,
-                    b,
-                });
+                entries.push(PlanEntry::Job { run, chunk: ci, a, b });
             }
         }
-        Some(TrackPlan {
-            id,
-            chunks,
-            correction,
-            runs: if split.is_some() { 2 } else { 1 },
-            by_sig,
-            entries,
-        })
+        Some(TrackPlan { id, chunks, correction, runs: if split.is_some() { 2 } else { 1 }, by_sig, entries })
     }
 
-    /// The analysis of the **selected** notes of `store` as they play
-    /// (selection analytics, v0.7): the same pieces and runs as
-    /// [`TrackAnalysis::build`], restricted to the selection bits, `shift`
-    /// ticks later (an opened clip's content tick 0 is song tick `shift`;
-    /// V09-S11).
+    /// The analysis of the **selected** notes of `store` as they play (selection analytics, v0.7): the same pieces and
+    /// runs as [`TrackAnalysis::build`], restricted to the selection bits, `shift` ticks later (an opened clip's
+    /// content tick 0 is song tick `shift`; V09-S11).
     ///
-    /// v0.9 V09-S19 (`docs/SELECTION_PEAKS.md`): with `previous` — the
-    /// analysis of the same track's selection with the same correction and
-    /// shift — a piece is reused when its chunk is the same allocation with
-    /// the same selection bits, else when the selected notes' content
-    /// (start, length, pitch, mute) is that of a previous piece; only the
+    /// v0.9 V09-S19 (`docs/SELECTION_PEAKS.md`): with `previous` — the analysis of the same track's selection with the
+    /// same correction and shift — a piece is reused when its chunk is the same allocation with the same selection
+    /// bits, else when the selected notes' content (start, length, pitch, mute) is that of a previous piece; only the
     /// chunks an edit or a selection change touched are built.
     pub(crate) fn build_selected(
-        id: TrackId,
-        store: &NoteStore,
-        correction: Option<Correction>,
-        shift: i128,
-        previous: Option<&TrackAnalysis>,
-        stats: &mut BuildStats,
-        cancel: Option<&AtomicBool>,
+        id: TrackId, store: &NoteStore, correction: Option<Correction>, shift: i128, previous: Option<&TrackAnalysis>,
+        stats: &mut BuildStats, cancel: Option<&AtomicBool>,
     ) -> Option<TrackAnalysis> {
         let song = |t: u64| (i128::from(t) + shift).clamp(0, i128::from(u64::MAX)) as u64;
         let split = correction.map(|c| c.from_tick);
@@ -971,8 +832,7 @@ impl TrackAnalysis {
                     runs[run].push(p.clone());
                     continue;
                 }
-                let (sig, timing) =
-                    selected_signature(c, a, b, sel, shift, correction.as_ref(), run);
+                let (sig, timing) = selected_signature(c, a, b, sel, shift, correction.as_ref(), run);
                 // Same content; else same timing (a pitch-only edit: the
                 // index and the peak profile stay, `sig` tells Unique Pitch
                 // Poly that the pitches changed).
@@ -984,31 +844,17 @@ impl TrackAnalysis {
                     None => {
                         stats.pieces_built += 1;
                         stats.notes_built += (b - a) as u64;
-                        build_piece_shifted(c, a, b, shift, correction.as_ref(), Some(sel))
-                            .map(Arc::new)
+                        build_piece_shifted(c, a, b, shift, correction.as_ref(), Some(sel)).map(Arc::new)
                     }
                 };
                 if let Some(data) = data {
-                    runs[run].push(Piece {
-                        chunk: addr,
-                        sig,
-                        sel: fp,
-                        timing,
-                        data,
-                    });
+                    runs[run].push(Piece { chunk: addr, sig, sel: fp, timing, data });
                 }
             }
         }
         let runs: Vec<Run> = runs.into_iter().map(Run::new).collect();
         let notes = runs.iter().map(Run::notes).sum();
-        Some(TrackAnalysis {
-            id,
-            correction,
-            lanes: Vec::new(),
-            chunks,
-            runs,
-            notes,
-        })
+        Some(TrackAnalysis { id, correction, lanes: Vec::new(), chunks, runs, notes })
     }
 
     fn heap_bytes(&self) -> usize {
@@ -1031,9 +877,8 @@ impl TrackAnalysis {
 
 // ------------------------------------------------------------------ index
 
-/// One placement of a track (v0.9 clips): the content's notes, the content
-/// ticks `[lo, hi)` whose starts the clip plays, and `shift` = song tick −
-/// content tick.
+/// One placement of a track (v0.9 clips): the content's notes, the content ticks `[lo, hi)` whose starts the clip
+/// plays, and `shift` = song tick − content tick.
 #[derive(Clone, Debug)]
 pub struct InputLane {
     pub notes: NoteSnapshot,
@@ -1063,14 +908,9 @@ impl TrackInput {
 
     /// Every track of `doc` with the given corrections.
     pub fn with_corrections(doc: &PlumDocument, corr: Vec<Option<Correction>>) -> Vec<TrackInput> {
-        // B2-S27: every track's placements in one pass (a per-track
-        // `placed_contents` looked each content's track up by id: O(tracks²)
-        // for a project with thousands of tracks and any clip).
-        let mut placed = if doc.clips_are_identity() {
-            None
-        } else {
-            Some(doc.placed_contents_by_track().into_iter())
-        };
+        // B2-S27: every track's placements in one pass (a per-track `placed_contents` looked each content's track up by
+        // id: O(tracks²) for a project with thousands of tracks and any clip).
+        let mut placed = if doc.clips_are_identity() { None } else { Some(doc.placed_contents_by_track().into_iter()) };
         doc.tracks()
             .iter()
             .zip(corr)
@@ -1085,12 +925,7 @@ impl TrackInput {
                         .filter(|pc| !pc.placement.muted)
                         .map(|pc| {
                             let (lo, hi) = pc.window();
-                            InputLane {
-                                notes: pc.notes.snapshot(),
-                                lo,
-                                hi,
-                                shift: pc.shift(),
-                            }
+                            InputLane { notes: pc.notes.snapshot(), lo, hi, shift: pc.shift() }
                         })
                         .collect()
                 }),
@@ -1129,8 +964,7 @@ pub struct AnalysisIndex {
     pub stats: BuildStats,
 }
 
-/// How a scope is answered: the merged timeline, a sum over a few tracks, or
-/// the timeline minus a few excluded tracks.
+/// How a scope is answered: the merged timeline, a sum over a few tracks, or the timeline minus a few excluded tracks.
 enum Plan<'a> {
     All(&'a Timeline),
     Sum(Vec<&'a Run>),
@@ -1139,11 +973,8 @@ enum Plan<'a> {
 
 impl Plan<'_> {
     fn starts_le(&self, k: u64) -> (u64, u128) {
-        let sum = |runs: &[&Run]| {
-            runs.iter()
-                .map(|r| r.starts_le(k))
-                .fold((0u64, 0u128), |a, b| (a.0 + b.0, a.1 + b.1))
-        };
+        let sum =
+            |runs: &[&Run]| runs.iter().map(|r| r.starts_le(k)).fold((0u64, 0u128), |a, b| (a.0 + b.0, a.1 + b.1));
         match self {
             Plan::All(t) => t.starts_le(k),
             Plan::Sum(r) => sum(r),
@@ -1164,9 +995,7 @@ impl Plan<'_> {
 
     fn starts_range(&self, lo: Option<u64>, hi: u64) -> (u64, u128) {
         let sum = |runs: &[&Run]| {
-            runs.iter()
-                .map(|r| r.starts_range(lo, hi))
-                .fold((0u64, 0u128), |a, b| (a.0 + b.0, a.1 + b.1))
+            runs.iter().map(|r| r.starts_range(lo, hi)).fold((0u64, 0u128), |a, b| (a.0 + b.0, a.1 + b.1))
         };
         match self {
             Plan::All(t) => t.starts_range(lo, hi),
@@ -1180,9 +1009,7 @@ impl Plan<'_> {
 
     fn ends_range(&self, lo: Option<u64>, hi: u64) -> (u64, u128) {
         let sum = |runs: &[&Run]| {
-            runs.iter()
-                .map(|r| r.ends_range(lo, hi))
-                .fold((0u64, 0u128), |a, b| (a.0 + b.0, a.1 + b.1))
+            runs.iter().map(|r| r.ends_range(lo, hi)).fold((0u64, 0u128), |a, b| (a.0 + b.0, a.1 + b.1))
         };
         match self {
             Plan::All(t) => t.ends_range(lo, hi),
@@ -1231,18 +1058,12 @@ impl Plan<'_> {
     }
 }
 
-/// L-S48: whether patching `prev`'s timeline with `events` start / end ticks
-/// inside `spans` costs less than building the timeline of `after` notes
-/// from the pieces on `threads` threads. Per-tick costs measured on one
-/// thread (release, `timeline_patch_or_build`): a rewritten segment ~15 ns a
-/// note it holds, a delta tick ~40 ns (read, sort, merge), a build ~62 ns a
-/// note.
+/// L-S48: whether patching `prev`'s timeline with `events` start / end ticks inside `spans` costs less than building
+/// the timeline of `after` notes from the pieces on `threads` threads. Per-tick costs measured on one thread (release,
+/// `timeline_patch_or_build`): a rewritten segment ~15 ns a note it holds, a delta tick ~40 ns (read, sort, merge), a
+/// build ~62 ns a note.
 fn patch_is_cheaper(
-    prev: &AnalysisIndex,
-    spans: &mut [(u64, u64)],
-    events: u64,
-    after: u64,
-    threads: Option<usize>,
+    prev: &AnalysisIndex, spans: &mut [(u64, u64)], events: u64, after: u64, threads: Option<usize>,
 ) -> bool {
     let segs = prev.timeline.segments().max(1) as u128;
     let touched = prev.timeline.touched(spans) as u128;
@@ -1252,8 +1073,7 @@ fn patch_is_cheaper(
     patch <= build
 }
 
-/// Sorted `add` minus sorted `del` as multisets, both ways: returns
-/// `(del − add, add − del)`.
+/// Sorted `add` minus sorted `del` as multisets, both ways: returns `(del − add, add − del)`.
 fn net_delta(del: &[u64], add: &[u64]) -> (Vec<u64>, Vec<u64>) {
     let (mut d, mut a) = (Vec::new(), Vec::new());
     let (mut i, mut j) = (0, 0);
@@ -1285,11 +1105,10 @@ fn net_delta(del: &[u64], add: &[u64]) -> (Vec<u64>, Vec<u64>) {
     (d, a)
 }
 
-/// Start / end ticks removed and added between two versions of the tracks,
-/// from the pieces that are not shared (multiset-exact). L-S46: [`Delta::track`]
-/// only lists the pieces and counts their ticks; [`Delta::expand`] reads the
-/// ticks, so a caller over its budget never walks the notes (the Undo of a
-/// clip edit on 224M notes walked ~900M ticks before giving up).
+/// Start / end ticks removed and added between two versions of the tracks, from the pieces that are not shared
+/// (multiset-exact). L-S46: [`Delta::track`] only lists the pieces and counts their ticks; [`Delta::expand`] reads the
+/// ticks, so a caller over its budget never walks the notes (the Undo of a clip edit on 224M notes walked ~900M ticks
+/// before giving up).
 #[derive(Default)]
 struct Delta<'a> {
     pending: Vec<(&'a PieceData, i64)>,
@@ -1302,27 +1121,20 @@ struct Delta<'a> {
 
 impl<'a> Delta<'a> {
     fn piece(&mut self, d: &PieceData, times: i64) {
-        let (s, e) = if times > 0 {
-            (&mut self.add_s, &mut self.add_e)
-        } else {
-            (&mut self.del_s, &mut self.del_e)
-        };
+        let (s, e) = if times > 0 { (&mut self.add_s, &mut self.add_e) } else { (&mut self.del_s, &mut self.del_e) };
         for _ in 0..times.unsigned_abs() {
             d.starts.for_each_in(None, u64::MAX, |x| s.push(x));
             d.ends.for_each_in(None, u64::MAX, |x| e.push(x));
         }
     }
 
-    /// Lists the pieces `old` and `new` do not share (net count each) and
-    /// counts their ticks; reads none.
+    /// Lists the pieces `old` and `new` do not share (net count each) and counts their ticks; reads none.
     fn track(&mut self, old: Option<&'a TrackAnalysis>, new: Option<&'a TrackAnalysis>) {
         let mut net: HashMap<usize, (&'a Arc<PieceData>, i64)> = HashMap::new();
         for (t, w) in [(old, -1i64), (new, 1)] {
             for run in t.iter().flat_map(|t| t.runs.iter()) {
                 for p in &run.pieces {
-                    net.entry(Arc::as_ptr(&p.data) as usize)
-                        .or_insert((&p.data, 0))
-                        .1 += w;
+                    net.entry(Arc::as_ptr(&p.data) as usize).or_insert((&p.data, 0)).1 += w;
                 }
             }
         }
@@ -1334,18 +1146,14 @@ impl<'a> Delta<'a> {
         }
     }
 
-    /// Ticks the listed pieces hold (each start and end once per count):
-    /// what [`Delta::expand`] would push.
+    /// Ticks the listed pieces hold (each start and end once per count): what [`Delta::expand`] would push.
     fn events(&self) -> u64 {
         self.planned
     }
 
     /// L-S48: the tick span (first start to last end) of every listed piece.
     fn spans(&self) -> Vec<(u64, u64)> {
-        self.pending
-            .iter()
-            .map(|(d, _)| (d.first_start.min(d.min_end), d.last_start.max(d.max_end)))
-            .collect()
+        self.pending.iter().map(|(d, _)| (d.first_start.min(d.min_end), d.last_start.max(d.max_end))).collect()
     }
 
     /// Reads the listed pieces' ticks.
@@ -1360,9 +1168,8 @@ impl<'a> Delta<'a> {
     }
 }
 
-/// What a scope's note starts and ends gained and lost between two indexes
-/// (net multisets, each sorted): the change a peak profile re-sweeps
-/// (v0.9 V09-S18, `docs/INSPECTOR.md` I6; [`AnalysisIndex::delta_since`]).
+/// What a scope's note starts and ends gained and lost between two indexes (net multisets, each sorted): the change a
+/// peak profile re-sweeps (v0.9 V09-S18, `docs/INSPECTOR.md` I6; [`AnalysisIndex::delta_since`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TickDelta {
     pub removed_starts: Vec<u64>,
@@ -1372,8 +1179,7 @@ pub struct TickDelta {
 }
 
 impl TickDelta {
-    /// Nothing that counts changed (e.g. only pitches, velocities or the
-    /// selection did).
+    /// Nothing that counts changed (e.g. only pitches, velocities or the selection did).
     pub fn is_empty(&self) -> bool {
         self.removed_starts.is_empty()
             && self.added_starts.is_empty()
@@ -1383,31 +1189,21 @@ impl TickDelta {
 
     /// Ticks in the delta (each start and end once).
     pub fn len(&self) -> usize {
-        self.removed_starts.len()
-            + self.added_starts.len()
-            + self.removed_ends.len()
-            + self.added_ends.len()
+        self.removed_starts.len() + self.added_starts.len() + self.removed_ends.len() + self.added_ends.len()
     }
 }
 
 impl AnalysisIndex {
-    /// Builds the index of `inputs`, reusing what `previous` already describes.
-    /// Returns `None` when `cancel` is raised.
+    /// Builds the index of `inputs`, reusing what `previous` already describes. Returns `None` when `cancel` is raised.
     pub fn build(
-        inputs: &[TrackInput],
-        previous: Option<&AnalysisIndex>,
-        cancel: Option<&AtomicBool>,
+        inputs: &[TrackInput], previous: Option<&AnalysisIndex>, cancel: Option<&AtomicBool>,
     ) -> Option<AnalysisIndex> {
         Self::build_on(inputs, previous, cancel, None)
     }
 
-    /// [`AnalysisIndex::build`] on `threads` workers (`None`: as many as
-    /// [`analysis_threads`] gives the build's size).
+    /// [`AnalysisIndex::build`] on `threads` workers (`None`: as many as [`analysis_threads`] gives the build's size).
     pub(crate) fn build_on(
-        inputs: &[TrackInput],
-        previous: Option<&AnalysisIndex>,
-        cancel: Option<&AtomicBool>,
-        threads: Option<usize>,
+        inputs: &[TrackInput], previous: Option<&AnalysisIndex>, cancel: Option<&AtomicBool>, threads: Option<usize>,
     ) -> Option<AnalysisIndex> {
         let mut stats = BuildStats::default();
         let mut prev: HashMap<TrackId, &Arc<TrackAnalysis>> = HashMap::new();
@@ -1419,9 +1215,8 @@ impl AnalysisIndex {
         enum Slot<'a> {
             Done(Arc<TrackAnalysis>),
             Plan(TrackPlan<'a>),
-            /// L-S46: a track that plays through clips, built whole on the
-            /// analysis workers (one thread: ~20 ns a note — 11 s for the 448M
-            /// notes a linked duplicate of a 224M-note project plays).
+            /// L-S46: a track that plays through clips, built whole on the analysis workers (one thread: ~20 ns a note
+            /// — 11 s for the 448M notes a linked duplicate of a 224M-note project plays).
             Lanes(&'a TrackInput, &'a [InputLane]),
         }
         let mut slots = Vec::with_capacity(inputs.len());
@@ -1451,14 +1246,10 @@ impl AnalysisIndex {
                 cancel,
             )?));
         }
-        // L-S46: the tracks that play through clips, each built whole, on
-        // the analysis workers; exactly the one-thread result (each track is
-        // independent; the statistics are sums).
-        let lane_slots: Vec<usize> = slots
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| matches!(s, Slot::Lanes(..)).then_some(i))
-            .collect();
+        // L-S46: the tracks that play through clips, each built whole, on the analysis workers; exactly the one-thread
+        // result (each track is independent; the statistics are sums).
+        let lane_slots: Vec<usize> =
+            slots.iter().enumerate().filter_map(|(i, s)| matches!(s, Slot::Lanes(..)).then_some(i)).collect();
         if !lane_slots.is_empty() {
             let lane_notes: u64 = lane_slots
                 .iter()
@@ -1472,17 +1263,9 @@ impl AnalysisIndex {
                 threads.unwrap_or_else(|| analysis_threads(lane_notes)),
                 || (),
                 |_, &si| {
-                    let Slot::Lanes(input, lanes) = &slots[si] else {
-                        unreachable!("lane slots only")
-                    };
+                    let Slot::Lanes(input, lanes) = &slots[si] else { unreachable!("lane slots only") };
                     let mut own = BuildStats::default();
-                    let t = TrackAnalysis::build_lanes(
-                        input.id,
-                        lanes,
-                        input.correction,
-                        &mut own,
-                        cancel,
-                    )?;
+                    let t = TrackAnalysis::build_lanes(input.id, lanes, input.correction, &mut own, cancel)?;
                     Some((t, own.pieces_built, own.notes_built))
                 },
             )?;
@@ -1492,9 +1275,8 @@ impl AnalysisIndex {
                 slots[si] = Slot::Done(Arc::new(t));
             }
         }
-        // L-S38: the pieces of every track, computed together on the
-        // analysis workers when there are many (one thread: 87-94 ns a note,
-        // 8.7 s for 100M), then each track assembled in chunk order.
+        // L-S38: the pieces of every track, computed together on the analysis workers when there are many (one thread:
+        // 87-94 ns a note, 8.7 s for 100M), then each track assembled in chunk order.
         let mut jobs: Vec<(usize, usize)> = Vec::new();
         let mut job_notes = 0u64;
         for (si, slot) in slots.iter().enumerate() {
@@ -1515,9 +1297,7 @@ impl AnalysisIndex {
                 if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                     return None;
                 }
-                let Slot::Plan(p) = &slots[si] else {
-                    unreachable!("jobs belong to plans")
-                };
+                let Slot::Plan(p) = &slots[si] else { unreachable!("jobs belong to plans") };
                 Some(p.compute(ei))
             },
         )?;
@@ -1533,27 +1313,18 @@ impl AnalysisIndex {
         let total = tracks.iter().map(|t| t.notes).sum();
         let timeline = Self::timeline(&tracks, previous, &mut stats, cancel, threads)?;
         debug_assert_eq!(timeline.notes(), total);
-        Some(AnalysisIndex {
-            tracks,
-            timeline,
-            total,
-            stats,
-        })
+        Some(AnalysisIndex { tracks, timeline, total, stats })
     }
 
     /// The merged timeline of `tracks`: `previous`'s with the exact delta of
     /// the changed pieces when that is small, else built from the pieces.
     fn timeline(
-        tracks: &[Arc<TrackAnalysis>],
-        previous: Option<&AnalysisIndex>,
-        stats: &mut BuildStats,
-        cancel: Option<&AtomicBool>,
-        threads: Option<usize>,
+        tracks: &[Arc<TrackAnalysis>], previous: Option<&AnalysisIndex>, stats: &mut BuildStats,
+        cancel: Option<&AtomicBool>, threads: Option<usize>,
     ) -> Option<Timeline> {
         if let Some(prev) = previous {
             let mut delta = Delta::default();
-            let old: HashMap<TrackId, &Arc<TrackAnalysis>> =
-                prev.tracks.iter().map(|t| (t.id, t)).collect();
+            let old: HashMap<TrackId, &Arc<TrackAnalysis>> = prev.tracks.iter().map(|t| (t.id, t)).collect();
             let mut seen = HashSet::with_capacity(tracks.len());
             for t in tracks {
                 seen.insert(t.id);
@@ -1586,12 +1357,7 @@ impl AnalysisIndex {
                 )
             {
                 delta.expand();
-                for v in [
-                    &mut delta.del_s,
-                    &mut delta.add_s,
-                    &mut delta.del_e,
-                    &mut delta.add_e,
-                ] {
+                for v in [&mut delta.del_s, &mut delta.add_s, &mut delta.del_e, &mut delta.add_e] {
                     v.sort_unstable();
                 }
                 let (ds, as_) = net_delta(&delta.del_s, &delta.add_s);
@@ -1604,11 +1370,8 @@ impl AnalysisIndex {
         }
         stats.timeline_full = true;
         let runs: Vec<&Run> = tracks.iter().flat_map(|t| t.runs.iter()).collect();
-        let samples: Vec<(u64, u64)> = runs
-            .iter()
-            .flat_map(|r| r.pieces.iter())
-            .map(|p| (p.data.first_start, p.data.n as u64))
-            .collect();
+        let samples: Vec<(u64, u64)> =
+            runs.iter().flat_map(|r| r.pieces.iter()).map(|p| (p.data.first_start, p.data.n as u64)).collect();
         let bounds = timeline::windows(samples, BUILD_WINDOW_NOTES);
         let notes: u64 = tracks.iter().map(|t| t.notes).sum();
         let threads = threads.unwrap_or_else(|| analysis_threads(notes));
@@ -1622,49 +1385,30 @@ impl AnalysisIndex {
 
     /// An index over already analysed tracks (selection analytics: tracks
     /// built by [`TrackAnalysis::build_selected`]). `None` when cancelled.
-    pub(crate) fn from_tracks(
-        tracks: Vec<Arc<TrackAnalysis>>,
-        cancel: Option<&AtomicBool>,
-    ) -> Option<AnalysisIndex> {
+    pub(crate) fn from_tracks(tracks: Vec<Arc<TrackAnalysis>>, cancel: Option<&AtomicBool>) -> Option<AnalysisIndex> {
         let mut stats = BuildStats::default();
         let total = tracks.iter().map(|t| t.notes).sum();
         let timeline = Self::timeline(&tracks, None, &mut stats, cancel, None)?;
-        Some(AnalysisIndex {
-            tracks,
-            timeline,
-            total,
-            stats,
-        })
+        Some(AnalysisIndex { tracks, timeline, total, stats })
     }
 
-    /// [`AnalysisIndex::from_tracks`] for the next version of an index of
-    /// analysed tracks (v0.9 V09-S19: selection analytics): the timeline is
-    /// `prev`'s patched with the exact delta of the pieces the two do not
-    /// share (a fresh build past about half of the events).
+    /// [`AnalysisIndex::from_tracks`] for the next version of an index of analysed tracks (v0.9 V09-S19: selection
+    /// analytics): the timeline is `prev`'s patched with the exact delta of the pieces the two do not share (a fresh
+    /// build past about half of the events).
     pub(crate) fn from_tracks_after(
-        tracks: Vec<Arc<TrackAnalysis>>,
-        prev: &AnalysisIndex,
-        cancel: Option<&AtomicBool>,
+        tracks: Vec<Arc<TrackAnalysis>>, prev: &AnalysisIndex, cancel: Option<&AtomicBool>,
     ) -> Option<AnalysisIndex> {
         let mut stats = BuildStats::default();
         let total = tracks.iter().map(|t| t.notes).sum();
         let timeline = Self::timeline(&tracks, Some(prev), &mut stats, cancel, None)?;
         debug_assert_eq!(timeline.notes(), total);
-        Some(AnalysisIndex {
-            tracks,
-            timeline,
-            total,
-            stats,
-        })
+        Some(AnalysisIndex { tracks, timeline, total, stats })
     }
 
-    /// The starts and ends `scope` gained and lost since `prev` (this index
-    /// built from `prev`, or any two indexes of the same project), from the
-    /// pieces the two do not share — exact, net (a note whose chunk changed
-    /// but whose ticks did not cancels out). `None` when the changed pieces
-    /// hold more than twice the scope's notes (and more than 2^16 events): a
-    /// full rebuild of what depends on it is as cheap. Costs O(events of the
-    /// changed pieces).
+    /// The starts and ends `scope` gained and lost since `prev` (this index built from `prev`, or any two indexes of
+    /// the same project), from the pieces the two do not share — exact, net (a note whose chunk changed but whose ticks
+    /// did not cancels out). `None` when the changed pieces hold more than twice the scope's notes (and more than 2^16
+    /// events): a full rebuild of what depends on it is as cheap. Costs O(events of the changed pieces).
     pub fn delta_since(&self, prev: &AnalysisIndex, scope: &Scope) -> Option<TickDelta> {
         // Gross events of the changed pieces (both versions); small songs
         // live in one chunk, so a few chunks' worth is always allowed.
@@ -1672,22 +1416,12 @@ impl AnalysisIndex {
         self.delta_since_within(prev, scope, limit)
     }
 
-    /// [`AnalysisIndex::delta_since`] that gives up (`None`) once the changed
-    /// pieces hold more than `max_events` starts and ends — for callers that
-    /// must stay cheap (the UI thread) and hand larger changes to a worker.
-    pub fn delta_since_within(
-        &self,
-        prev: &AnalysisIndex,
-        scope: &Scope,
-        max_events: u64,
-    ) -> Option<TickDelta> {
+    /// [`AnalysisIndex::delta_since`] that gives up (`None`) once the changed pieces hold more than `max_events` starts
+    /// and ends — for callers that must stay cheap (the UI thread) and hand larger changes to a worker.
+    pub fn delta_since_within(&self, prev: &AnalysisIndex, scope: &Scope, max_events: u64) -> Option<TickDelta> {
         let limit = max_events;
-        let old: HashMap<TrackId, &Arc<TrackAnalysis>> = prev
-            .tracks
-            .iter()
-            .filter(|t| scope.includes(t.id))
-            .map(|t| (t.id, t))
-            .collect();
+        let old: HashMap<TrackId, &Arc<TrackAnalysis>> =
+            prev.tracks.iter().filter(|t| scope.includes(t.id)).map(|t| (t.id, t)).collect();
         let mut delta = Delta::default();
         let mut seen = HashSet::new();
         for t in self.tracks.iter().filter(|t| scope.includes(t.id)) {
@@ -1707,22 +1441,12 @@ impl AnalysisIndex {
             }
         }
         delta.expand();
-        for v in [
-            &mut delta.del_s,
-            &mut delta.add_s,
-            &mut delta.del_e,
-            &mut delta.add_e,
-        ] {
+        for v in [&mut delta.del_s, &mut delta.add_s, &mut delta.del_e, &mut delta.add_e] {
             v.sort_unstable();
         }
         let (removed_starts, added_starts) = net_delta(&delta.del_s, &delta.add_s);
         let (removed_ends, added_ends) = net_delta(&delta.del_e, &delta.add_e);
-        Some(TickDelta {
-            removed_starts,
-            added_starts,
-            removed_ends,
-            added_ends,
-        })
+        Some(TickDelta { removed_starts, added_starts, removed_ends, added_ends })
     }
 
     /// Convenience: the index of a document from scratch.
@@ -1736,11 +1460,7 @@ impl AnalysisIndex {
         if !doc.clips_are_identity() {
             let inputs = TrackInput::with_corrections(doc, corrections.to_vec());
             return self.tracks.len() == inputs.len()
-                && self
-                    .tracks
-                    .iter()
-                    .zip(&inputs)
-                    .all(|(a, i)| a.id == i.id && a.matches_input(i));
+                && self.tracks.iter().zip(&inputs).all(|(a, i)| a.id == i.id && a.matches_input(i));
         }
         self.tracks.len() == doc.track_count()
             && self
@@ -1751,22 +1471,15 @@ impl AnalysisIndex {
                 .all(|((a, t), c)| a.id == t.id() && a.matches(t.notes.chunk_data(), *c))
     }
 
-    /// Chunks of `doc` the index does not describe yet (how much an update
-    /// would rebuild at most; signature reuse may make it less), plus the
-    /// chunks of tracks the index describes that `doc` no longer has: their
-    /// notes leave the merged timeline (L-S48: the Undo of a 224M-note Import
-    /// Into counted 0 and patched 448M ticks out of the timeline on the
-    /// window's thread, 12.2 s).
+    /// Chunks of `doc` the index does not describe yet (how much an update would rebuild at most; signature reuse may
+    /// make it less), plus the chunks of tracks the index describes that `doc` no longer has: their notes leave the
+    /// merged timeline (L-S48: the Undo of a 224M-note Import Into counted 0 and patched 448M ticks out of the timeline
+    /// on the window's thread, 12.2 s).
     pub fn changed_chunks(&self, doc: &PlumDocument, corrections: &[Option<Correction>]) -> usize {
-        let prev: HashMap<TrackId, &Arc<TrackAnalysis>> =
-            self.tracks.iter().map(|t| (t.id, t)).collect();
+        let prev: HashMap<TrackId, &Arc<TrackAnalysis>> = self.tracks.iter().map(|t| (t.id, t)).collect();
         let present: HashSet<TrackId> = doc.tracks().iter().map(|t| t.id()).collect();
-        let removed: usize = self
-            .tracks
-            .iter()
-            .filter(|a| !present.contains(&a.id))
-            .map(|a| a.chunks.len().max(a.runs.len()))
-            .sum();
+        let removed: usize =
+            self.tracks.iter().filter(|a| !present.contains(&a.id)).map(|a| a.chunks.len().max(a.runs.len())).sum();
         if !doc.clips_are_identity() {
             // A track with clips is rebuilt whole when anything changed.
             return removed
@@ -1822,16 +1535,6 @@ impl AnalysisIndex {
             + self.timeline.heap_bytes()
     }
 
-    /// Heap bytes of the merged project timeline alone.
-    pub fn timeline_heap_bytes(&self) -> usize {
-        self.timeline.heap_bytes()
-    }
-
-    /// Segments of the project timeline.
-    pub fn timeline_segments(&self) -> usize {
-        self.timeline.segments()
-    }
-
     fn plan(&self, scope: &Scope) -> Plan<'_> {
         match scope {
             Scope::Project => Plan::All(&self.timeline),
@@ -1859,11 +1562,7 @@ impl AnalysisIndex {
     pub fn last_tick(&self, scope: &Scope) -> u64 {
         match self.plan(scope) {
             Plan::All(t) | Plan::Diff(t, _) => t.max_tick(),
-            Plan::Sum(r) => r
-                .iter()
-                .filter_map(|r| r.prefix_max_end.last().copied())
-                .max()
-                .unwrap_or(0),
+            Plan::Sum(r) => r.iter().filter_map(|r| r.prefix_max_end.last().copied()).max().unwrap_or(0),
         }
     }
 
@@ -1896,28 +1595,14 @@ impl AnalysisIndex {
         self.plan(scope).ends_range(lo, hi)
     }
 
-    /// Every note start in `(lo, hi]` with a weight: +1, or −1 for a start
-    /// that an excluded track contributes to an earlier +1 (summing the
-    /// weights per tick gives the scope's exact multiset). Unsorted.
-    pub fn for_each_start_in(
-        &self,
-        scope: &Scope,
-        lo: Option<u64>,
-        hi: u64,
-        mut f: impl FnMut(u64, i64),
-    ) {
+    /// Every note start in `(lo, hi]` with a weight: +1, or −1 for a start that an excluded track contributes to an
+    /// earlier +1 (summing the weights per tick gives the scope's exact multiset). Unsorted.
+    pub fn for_each_start_in(&self, scope: &Scope, lo: Option<u64>, hi: u64, mut f: impl FnMut(u64, i64)) {
         self.plan(scope).for_each_start_in(lo, hi, &mut f);
     }
 
-    /// Every note end in `(lo, hi]` with a weight (see
-    /// [`AnalysisIndex::for_each_start_in`]).
-    pub fn for_each_end_in(
-        &self,
-        scope: &Scope,
-        lo: Option<u64>,
-        hi: u64,
-        mut f: impl FnMut(u64, i64),
-    ) {
+    /// Every note end in `(lo, hi]` with a weight (see [`AnalysisIndex::for_each_start_in`]).
+    pub fn for_each_end_in(&self, scope: &Scope, lo: Option<u64>, hi: u64, mut f: impl FnMut(u64, i64)) {
         self.plan(scope).for_each_end_in(lo, hi, &mut f);
     }
 
@@ -1945,16 +1630,8 @@ impl AnalysisIndex {
     }
 
     /// PPS at `tick`: the time-weighted average poly over the trailing window.
-    fn pps_with(
-        plan: &Plan<'_>,
-        timing: &Timing,
-        tick: u64,
-        k_a: Option<u64>,
-        window_ns: u64,
-        poly_now: u64,
-    ) -> f64 {
-        // Exact (fractional) time of the position; the window is W long, or
-        // reaches back to the song start.
+    fn pps_with(plan: &Plan<'_>, timing: &Timing, tick: u64, k_a: Option<u64>, window_ns: u64, poly_now: u64) -> f64 {
+        // Exact (fractional) time of the position; the window is W long, or reaches back to the song start.
         let wb = timing.map.frames_at_tick_f64(tick);
         let w = if k_a.is_some() { window_ns as f64 } else { wb };
         if w <= 0.0 {
@@ -2009,11 +1686,7 @@ pub struct Timing {
 impl Timing {
     pub fn for_document(doc: &PlumDocument) -> Timing {
         Timing {
-            map: Arc::new(TempoMap::for_document_at(
-                doc,
-                crate::model::duration::NANOS_PER_SECOND,
-                Speed::NORMAL,
-            )),
+            map: Arc::new(TempoMap::for_document_at(doc, crate::model::duration::NANOS_PER_SECOND, Speed::NORMAL)),
         }
     }
 
@@ -2052,22 +1725,15 @@ pub struct Metrics {
 
 // --------------------------------------------------- sounding notes (doc)
 
-/// Calls `f` with every note of `store` sounding at `tick` as it plays
-/// (`correction` applied): `start <= tick < end`. Visits only chunks and
-/// notes that can reach `tick` (chunk maxima bound the scan).
-pub fn for_each_sounding(
-    store: &NoteStore,
-    correction: Option<&Correction>,
-    tick: u64,
-    mut f: impl FnMut(NoteRecord),
-) {
+/// Calls `f` with every note of `store` sounding at `tick` as it plays (`correction` applied): `start <= tick < end`.
+/// Visits only chunks and notes that can reach `tick` (chunk maxima bound the scan).
+pub fn for_each_sounding(store: &NoteStore, correction: Option<&Correction>, tick: u64, mut f: impl FnMut(NoteRecord)) {
     let (shift_pos, shift_neg) = match correction {
         Some(c) if c.ticks > 0 => (c.ticks as u64, 0u64),
         Some(c) => (0, c.ticks.unsigned_abs()),
         None => (0, 0),
     };
-    // Chunks ending (raw) before `tick − (longest possible extension)` cannot
-    // sound at `tick`.
+    // Chunks ending (raw) before `tick − (longest possible extension)` cannot sound at `tick`.
     let extend = match correction {
         Some(cr) if cr.gate.hundredths() > 10_000 => {
             let d = store.max_duration();
@@ -2082,42 +1748,18 @@ pub fn for_each_sounding(
             break;
         }
         let max_dur = match correction {
-            Some(cr) => cr
-                .gate
-                .apply(c.chunk_max_dur())
-                .unwrap_or(u64::MAX)
-                .max(c.chunk_max_dur()),
+            Some(cr) => cr.gate.apply(c.chunk_max_dur()).unwrap_or(u64::MAX).max(c.chunk_max_dur()),
             None => c.chunk_max_dur(),
         };
-        if c.chunk_max_end()
-            .saturating_add(shift_pos)
-            .saturating_add(max_dur - c.chunk_max_dur())
-            <= tick
-        {
+        if c.chunk_max_end().saturating_add(shift_pos).saturating_add(max_dur - c.chunk_max_dur()) <= tick {
             continue;
         }
         let lo = tick.saturating_sub(shift_pos).saturating_sub(max_dur);
         let hi = tick.saturating_add(shift_neg);
         let a = st.partition_point(|&s| s < lo);
         let b = st.partition_point(|&s| s <= hi);
-        for (i, &start) in st.iter().enumerate().take(b).skip(a) {
-            let r = NoteRecord {
-                start_tick: start,
-                duration_ticks: c.durs()[i],
-                attrs: c.attrs_col()[i],
-                sub: SubchannelId(c.sub_at(i)),
-                group: c.group_at(i),
-            };
-            if r.attrs.muted() {
-                continue;
-            }
-            let n = match correction {
-                None => r,
-                Some(cr) => match cr.note(r) {
-                    Corrected::Note { note, .. } => note,
-                    _ => continue,
-                },
-            };
+        for i in a..b {
+            let Some(n) = played(c, i, correction) else { continue };
             if n.start_tick <= tick && n.start_tick + n.duration_ticks > tick {
                 f(n);
             }
@@ -2136,12 +1778,7 @@ fn correction_reach(correction: Option<&Correction>) -> (u64, u64) {
 
 /// Calls `f` with every raw note (content ticks) of placement `pc` whose song
 /// start (before corrections) lies in `[a, b]`, moved to song time.
-fn placed_raw_starts(
-    pc: &crate::model::PlacedContent<'_>,
-    a: i128,
-    b: i128,
-    f: &mut impl FnMut(NoteRecord),
-) {
+fn placed_raw_starts(pc: &crate::model::PlacedContent<'_>, a: i128, b: i128, f: &mut impl FnMut(NoteRecord)) {
     let (lo, hi) = pc.window();
     let shift = pc.shift();
     let ca = (a - shift).max(i128::from(lo));
@@ -2158,15 +1795,10 @@ fn placed_raw_starts(
     });
 }
 
-/// [`for_each_sounding`] for track `index` of `doc` as it plays (v0.9: its
-/// unmuted placements; the track's own notes while the clips are the
-/// identity).
+/// [`for_each_sounding`] for track `index` of `doc` as it plays (v0.9: its unmuted placements; the track's own notes
+/// while the clips are the identity).
 pub fn for_each_sounding_placed(
-    doc: &PlumDocument,
-    index: usize,
-    correction: Option<&Correction>,
-    tick: u64,
-    mut f: impl FnMut(NoteRecord),
+    doc: &PlumDocument, index: usize, correction: Option<&Correction>, tick: u64, mut f: impl FnMut(NoteRecord),
 ) {
     if doc.clips_are_identity() {
         if let Some(t) = doc.track(index) {
@@ -2201,14 +1833,9 @@ pub fn for_each_sounding_placed(
     }
 }
 
-/// [`for_each_starting`] for track `index` of `doc` as it plays (see
-/// [`for_each_sounding_placed`]).
+/// [`for_each_starting`] for track `index` of `doc` as it plays (see [`for_each_sounding_placed`]).
 pub fn for_each_starting_placed(
-    doc: &PlumDocument,
-    index: usize,
-    correction: Option<&Correction>,
-    lo: Option<u64>,
-    hi: u64,
+    doc: &PlumDocument, index: usize, correction: Option<&Correction>, lo: Option<u64>, hi: u64,
     mut f: impl FnMut(NoteRecord),
 ) {
     if doc.clips_are_identity() {
@@ -2242,15 +1869,10 @@ pub fn for_each_starting_placed(
 /// [`next_start_bound`] for track `index` of `doc` as it plays (see
 /// [`for_each_sounding_placed`]): no note starts in `(t, bound)`.
 pub fn next_start_bound_placed(
-    doc: &PlumDocument,
-    index: usize,
-    correction: Option<&Correction>,
-    t: u64,
+    doc: &PlumDocument, index: usize, correction: Option<&Correction>, t: u64,
 ) -> Option<u64> {
     if doc.clips_are_identity() {
-        return doc
-            .track(index)
-            .and_then(|tr| next_start_bound(&tr.notes, correction, t));
+        return doc.track(index).and_then(|tr| next_start_bound(&tr.notes, correction, t));
     }
     let (later, earlier) = correction_reach(correction);
     let mut best: Option<u64> = None;
@@ -2263,17 +1885,10 @@ pub fn next_start_bound_placed(
         // A start s' > t needs a raw song start > t − later, i.e. a content
         // start > t − later − shift, inside the window.
         let raw = i128::from(t) - i128::from(later) - shift;
-        let from = if raw < i128::from(lo) {
-            lo.checked_sub(1)
-        } else {
-            Some(raw.clamp(0, i128::from(u64::MAX)) as u64)
-        };
+        let from =
+            if raw < i128::from(lo) { lo.checked_sub(1) } else { Some(raw.clamp(0, i128::from(u64::MAX)) as u64) };
         let next = match from {
-            None => pc
-                .notes
-                .chunk_data_after_start(None)
-                .next()
-                .map(|c| c.starts()[0]),
+            None => pc.notes.chunk_data_after_start(None).next().map(|c| c.starts()[0]),
             Some(f) => next_start_bound(pc.notes, None, f),
         };
         let Some(c) = next else {
@@ -2282,25 +1897,22 @@ pub fn next_start_bound_placed(
         if c >= hi {
             continue;
         }
-        let song =
-            (i128::from(c) + shift - i128::from(earlier)).clamp(0, i128::from(u64::MAX)) as u64;
+        let song = (i128::from(c) + shift - i128::from(earlier)).clamp(0, i128::from(u64::MAX)) as u64;
         let b = song.max(t.saturating_add(1));
         best = Some(best.map_or(b, |x| x.min(b)));
     }
     best
 }
 
-/// A lower bound of the first start, as the notes play, after `t`: no note of
-/// `store` starts in `(t, bound)`. `None`: no note can start after `t`.
-/// Exact without a correction; `O(log chunks + log chunk)`.
+/// A lower bound of the first start, as the notes play, after `t`: no note of `store` starts in `(t, bound)`. `None`:
+/// no note can start after `t`. Exact without a correction; `O(log chunks + log chunk)`.
 pub fn next_start_bound(store: &NoteStore, correction: Option<&Correction>, t: u64) -> Option<u64> {
     let (shift_pos, shift_neg) = match correction {
         Some(c) if c.ticks > 0 => (c.ticks as u64, 0u64),
         Some(c) => (0, c.ticks.unsigned_abs()),
         None => (0, 0),
     };
-    // A corrected start s' > t needs a raw start s > t − shift_pos, and then
-    // s' >= s − shift_neg.
+    // A corrected start s' > t needs a raw start s > t − shift_pos, and then s' >= s − shift_neg.
     let raw = t.checked_sub(shift_pos);
     let c = store.chunk_data_after_start(raw).next()?;
     let st = c.starts();
@@ -2312,11 +1924,7 @@ pub fn next_start_bound(store: &NoteStore, correction: Option<&Correction>, t: u
 /// Calls `f` with every note of `store` whose start as it plays lies in
 /// `(lo, hi]` (`lo = None`: from tick 0 inclusive).
 pub fn for_each_starting(
-    store: &NoteStore,
-    correction: Option<&Correction>,
-    lo: Option<u64>,
-    hi: u64,
-    mut f: impl FnMut(NoteRecord),
+    store: &NoteStore, correction: Option<&Correction>, lo: Option<u64>, hi: u64, mut f: impl FnMut(NoteRecord),
 ) {
     let (shift_pos, shift_neg) = match correction {
         Some(c) if c.ticks > 0 => (c.ticks as u64, 0u64),
@@ -2336,24 +1944,8 @@ pub fn for_each_starting(
             None => 0,
         };
         let b = st.partition_point(|&s| s <= raw_hi);
-        for (i, &start) in st.iter().enumerate().take(b).skip(a) {
-            let r = NoteRecord {
-                start_tick: start,
-                duration_ticks: c.durs()[i],
-                attrs: c.attrs_col()[i],
-                sub: SubchannelId(c.sub_at(i)),
-                group: c.group_at(i),
-            };
-            if r.attrs.muted() {
-                continue;
-            }
-            let n = match correction {
-                None => r,
-                Some(cr) => match cr.note(r) {
-                    Corrected::Note { note, .. } => note,
-                    _ => continue,
-                },
-            };
+        for i in a..b {
+            let Some(n) = played(c, i, correction) else { continue };
             if lo.is_none_or(|l| n.start_tick > l) && n.start_tick <= hi {
                 f(n);
             }
@@ -2361,9 +1953,8 @@ pub fn for_each_starting(
     }
 }
 
-/// V09-S07: the analysis of a document with clips equals the analysis of the
-/// same music written into plain tracks (notes, poly, starts / ends, NPS
-/// windows), fresh and incrementally after a clip changes.
+/// V09-S07: the analysis of a document with clips equals the analysis of the same music written into plain tracks
+/// (notes, poly, starts / ends, NPS windows), fresh and incrementally after a clip changes.
 #[cfg(test)]
 mod clip_tests {
     use super::*;
@@ -2383,11 +1974,7 @@ mod clip_tests {
         let timing = Timing::for_document(d);
         let mut out = vec![format!("total {}", idx.total_notes())];
         for sc in scopes(d) {
-            out.push(format!(
-                "in {} last {}",
-                idx.notes_in(&sc),
-                idx.last_tick(&sc)
-            ));
+            out.push(format!("in {} last {}", idx.notes_in(&sc), idx.last_tick(&sc)));
             for k in 0..160u64 {
                 let t = k * 97;
                 let m = idx.metrics(&sc, &timing, t, DEFAULT_WINDOW_NS);
@@ -2407,18 +1994,11 @@ mod clip_tests {
     fn clips_analyse_exactly_like_the_flattened_music() {
         let d = clipped();
         let f = flatten(&d);
-        let (a, b) = (
-            AnalysisIndex::for_document(&d),
-            AnalysisIndex::for_document(&f),
-        );
+        let (a, b) = (AnalysisIndex::for_document(&d), AnalysisIndex::for_document(&f));
         assert_eq!(answers(&d, &a), answers(&f, &b));
         assert!(a.describes(&d, &document_corrections(&d)));
         assert!(!a.describes(&f, &document_corrections(&f)));
-        assert_ne!(
-            a.total_notes(),
-            AnalysisIndex::for_document(&base()).total_notes(),
-            "clips change what counts"
-        );
+        assert_ne!(a.total_notes(), AnalysisIndex::for_document(&base()).total_notes(), "clips change what counts");
     }
 
     #[test]
@@ -2432,37 +2012,24 @@ mod clip_tests {
         assert!(!idx.describes(&d, &document_corrections(&d)));
         assert!(idx.changed_chunks(&d, &document_corrections(&d)) > 0);
         let next = AnalysisIndex::build(&TrackInput::all(&d), Some(&idx), None).unwrap();
-        assert_eq!(
-            next.stats.tracks_reused, 2,
-            "only the changed track is rebuilt"
-        );
+        assert_eq!(next.stats.tracks_reused, 2, "only the changed track is rebuilt");
         let f = flatten(&d);
-        assert_eq!(
-            answers(&d, &next),
-            answers(&f, &AnalysisIndex::for_document(&f))
-        );
+        assert_eq!(answers(&d, &next), answers(&f, &AnalysisIndex::for_document(&f)));
         // Back to plain tracks: the identity build again, exact.
         let mut e = base();
         let idx_e = AnalysisIndex::build(&TrackInput::all(&e), Some(&next), None).unwrap();
-        assert_eq!(
-            answers(&e, &idx_e),
-            answers(&e, &AnalysisIndex::for_document(&e))
-        );
+        assert_eq!(answers(&e, &idx_e), answers(&e, &AnalysisIndex::for_document(&e)));
         // A named identity primary is a record but counts like v0.8.
         let t = e.track(0).unwrap().id();
-        e.clips_mut().set_placement(ClipPlacement {
-            name: Some("x".into()),
-            ..ClipPlacement::primary(t)
-        });
+        e.clips_mut().set_placement(ClipPlacement { name: Some("x".into()), ..ClipPlacement::primary(t) });
         assert_eq!(
             answers(&e, &AnalysisIndex::for_document(&e)),
             answers(&base(), &AnalysisIndex::for_document(&base()))
         );
     }
 
-    /// The Live Keyboard's queries (sounding at a tick, starting in a range,
-    /// next start bound) through placements equal the flattened twin's, also
-    /// on a corrected host.
+    /// The Live Keyboard's queries (sounding at a tick, starting in a range, next start bound) through placements equal
+    /// the flattened twin's, also on a corrected host.
     #[test]
     fn keyboard_queries_through_placements_equal_the_flattened_music() {
         for corrected in [false, true] {
@@ -2514,20 +2081,18 @@ mod clip_tests {
         }
     }
 
-    /// L-S46 (Windows, 224M notes / 700 tracks: Undo of Duplicate Clips
-    /// (Linked) held the UI 7.3 s): removing every clip of tracks whose notes
-    /// did not change still rebuilds those tracks and their part of the
-    /// timeline, so the work estimate counts them whole (the app then builds
-    /// in the background, never on the UI thread); the result is exact.
+    /// L-S46 (Windows, 224M notes / 700 tracks: Undo of Duplicate Clips (Linked) held the UI 7.3 s): removing every
+    /// clip of tracks whose notes did not change still rebuilds those tracks and their part of the timeline, so the
+    /// work estimate counts them whole (the app then builds in the background, never on the UI thread); the result is
+    /// exact.
     #[test]
     fn removing_the_clips_of_unchanged_tracks_counts_the_tracks_whole() {
         use crate::history::History;
         let mut d = base();
         let plain = AnalysisIndex::for_document(&d);
         let end = 48 * 120 + 480;
-        let copies: Vec<(ClipId, usize, u64)> = (0..d.track_count())
-            .map(|i| (ClipId::Primary(d.track(i).unwrap().id()), i, end))
-            .collect();
+        let copies: Vec<(ClipId, usize, u64)> =
+            (0..d.track_count()).map(|i| (ClipId::Primary(d.track(i).unwrap().id()), i, end)).collect();
         let op = crate::editor::clips::duplicate_clips(&d, &copies, true).unwrap();
         let mut h = History::default();
         h.apply(&mut d, op).unwrap();
@@ -2539,11 +2104,7 @@ mod clip_tests {
         let corr = document_corrections(&d);
         assert!(!with_clips.describes(&d, &corr));
         let chunks: usize = d.tracks().iter().map(|t| t.notes.chunk_count()).sum();
-        assert!(
-            with_clips.changed_chunks(&d, &corr) >= chunks,
-            "{} < {chunks}",
-            with_clips.changed_chunks(&d, &corr)
-        );
+        assert!(with_clips.changed_chunks(&d, &corr) >= chunks, "{} < {chunks}", with_clips.changed_chunks(&d, &corr));
         let back = AnalysisIndex::build(&TrackInput::all(&d), Some(&with_clips), None).unwrap();
         assert_eq!(answers(&d, &back), answers(&d, &plain));
         // Redo: the clips again, exact.
@@ -2552,11 +2113,9 @@ mod clip_tests {
         assert_eq!(answers(&d, &again), answers(&d, &with_clips));
     }
 
-    /// L-S48 (Windows, 562M notes: the Undo of a 224M-note / 700-track
-    /// Import Into held the UI 12.2 s; Redo 41 ms): tracks the index
-    /// describes but the document no longer has count with all their chunks
-    /// (their notes leave the merged timeline), so the app builds in the
-    /// background; the result is exact.
+    /// L-S48 (Windows, 562M notes: the Undo of a 224M-note / 700-track Import Into held the UI 12.2 s; Redo 41 ms):
+    /// tracks the index describes but the document no longer has count with all their chunks (their notes leave the
+    /// merged timeline), so the app builds in the background; the result is exact.
     #[test]
     fn removed_tracks_count_their_chunks() {
         let mut d = base();
@@ -2567,23 +2126,15 @@ mod clip_tests {
         assert_eq!(taken.len(), 1);
         let corr = document_corrections(&d);
         assert!(!idx.describes(&d, &corr));
-        assert!(
-            idx.changed_chunks(&d, &corr) >= gone,
-            "{} < {gone}",
-            idx.changed_chunks(&d, &corr)
-        );
+        assert!(idx.changed_chunks(&d, &corr) >= gone, "{} < {gone}", idx.changed_chunks(&d, &corr));
         let next = AnalysisIndex::build(&TrackInput::all(&d), Some(&idx), None).unwrap();
-        assert_eq!(
-            answers(&d, &next),
-            answers(&d, &AnalysisIndex::for_document(&d))
-        );
+        assert_eq!(answers(&d, &next), answers(&d, &AnalysisIndex::for_document(&d)));
         // Nothing removed, nothing changed: no work.
         assert_eq!(next.changed_chunks(&d, &corr), 0);
     }
 
-    /// L-S48: removing half the notes (the Undo of a large Import Into)
-    /// builds the merged timeline from the pieces instead of patching every
-    /// segment on one thread; a small edit is still patched; both exact.
+    /// L-S48: removing half the notes (the Undo of a large Import Into) builds the merged timeline from the pieces
+    /// instead of patching every segment on one thread; a small edit is still patched; both exact.
     #[test]
     fn large_removals_build_the_timeline_small_edits_patch_it() {
         use crate::model::note::{NoteAttrs, NoteOffKind};
@@ -2593,45 +2144,29 @@ mod clip_tests {
             let i = d.add_track().unwrap();
             let recs: Vec<NoteRecord> = (0..20_000u64)
                 .map(|j| {
-                    let a = NoteAttrs::new(40 + (j % 30) as u8, 90, 0, 0, NoteOffKind::NoteOff)
-                        .unwrap();
+                    let a = NoteAttrs::new(40 + (j % 30) as u8, 90, 0, 0, NoteOffKind::NoteOff).unwrap();
                     NoteRecord::new(j * 40 + k, 30, a)
                 })
                 .collect();
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         let full = AnalysisIndex::for_document(&d);
         let mut half = d.clone();
         half.take_tracks(8, 8).unwrap();
         let next = AnalysisIndex::build(&TrackInput::all(&half), Some(&full), None).unwrap();
         assert!(next.stats.timeline_full, "{:?}", next.stats);
-        assert_eq!(
-            answers(&half, &next),
-            answers(&half, &AnalysisIndex::for_document(&half))
-        );
+        assert_eq!(answers(&half, &next), answers(&half, &AnalysisIndex::for_document(&half)));
         let mut one = d.clone();
         let a = NoteAttrs::new(64, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        one.track_mut(3)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[NoteRecord::new(400_000, 10, a)], false)
-            .unwrap();
+        one.track_mut(3).unwrap().notes.insert_sorted_batch(&[NoteRecord::new(400_000, 10, a)], false).unwrap();
         let next = AnalysisIndex::build(&TrackInput::all(&one), Some(&full), None).unwrap();
         assert!(!next.stats.timeline_full, "{:?}", next.stats);
-        assert_eq!(
-            answers(&one, &next),
-            answers(&one, &AnalysisIndex::for_document(&one))
-        );
+        assert_eq!(answers(&one, &next), answers(&one, &AnalysisIndex::for_document(&one)));
     }
 
-    /// L-S48 timing probe: the merged timeline patched with the delta of a
-    /// removed / added share of the tracks against a fresh build, as Undo /
-    /// Redo of a large Import Into make them. Sizes from
-    /// `PLUMSPIRIT_TIMELINE_PROBE` = "notes,tracks" (default 8M,64).
+    /// L-S48 timing probe: the merged timeline patched with the delta of a removed / added share of the tracks against
+    /// a fresh build, as Undo / Redo of a large Import Into make them. Sizes from `PLUMSPIRIT_TIMELINE_PROBE` =
+    /// "notes,tracks" (default 8M,64).
     #[test]
     #[ignore = "timing: cargo test --release -p plumspirit_engine --lib timeline_patch_or_build -- --ignored --nocapture"]
     fn timeline_patch_or_build() {
@@ -2641,10 +2176,7 @@ mod clip_tests {
             .ok()
             .and_then(|v| {
                 let (a, b) = v.split_once(',')?;
-                Some((
-                    a.trim().parse::<u64>().ok()?,
-                    b.trim().parse::<usize>().ok()?,
-                ))
+                Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))
             })
             .unwrap_or((8_000_000, 64));
         let mut d = PlumDocument::new_project("probe".into(), Bpm::DEFAULT, 960);
@@ -2675,12 +2207,10 @@ mod clip_tests {
             // (reused) pieces, on the threads a build uses.
             let mut st = BuildStats::default();
             let t = std::time::Instant::now();
-            let tl_patch =
-                AnalysisIndex::timeline(&patched.tracks, Some(&full), &mut st, None, None).unwrap();
+            let tl_patch = AnalysisIndex::timeline(&patched.tracks, Some(&full), &mut st, None, None).unwrap();
             let tl_patch_t = t.elapsed();
             let t = std::time::Instant::now();
-            let tl_full =
-                AnalysisIndex::timeline(&patched.tracks, None, &mut st, None, None).unwrap();
+            let tl_full = AnalysisIndex::timeline(&patched.tracks, None, &mut st, None, None).unwrap();
             let build = t.elapsed();
             assert_eq!(tl_patch.notes(), tl_full.notes());
             eprintln!("  timeline only: patch {tl_patch_t:?} vs built {build:?}");
@@ -2711,17 +2241,13 @@ mod clip_tests {
         };
         t.set_props(props, end);
         let f = flatten(&d);
-        assert_eq!(
-            answers(&d, &AnalysisIndex::for_document(&d)),
-            answers(&f, &AnalysisIndex::for_document(&f))
-        );
+        assert_eq!(answers(&d, &AnalysisIndex::for_document(&d)), answers(&f, &AnalysisIndex::for_document(&f)));
     }
 }
 
-/// L-S38: an index built on several workers is exactly the one-thread build —
-/// queries, per-track answers, segments and reuse statistics — fresh, after
-/// edits (pieces reused by identity and by signature), with corrections (two
-/// runs), muted notes, and when cancelled.
+/// L-S38: an index built on several workers is exactly the one-thread build — queries, per-track answers, segments and
+/// reuse statistics — fresh, after edits (pieces reused by identity and by signature), with corrections (two runs),
+/// muted notes, and when cancelled.
 #[cfg(test)]
 mod parallel_build_tests {
     use super::*;
@@ -2732,10 +2258,7 @@ mod parallel_build_tests {
     struct Lcg(u64);
     impl Lcg {
         fn below(&mut self, n: u64) -> u64 {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (self.0 >> 33) % n.max(1)
         }
     }
@@ -2757,23 +2280,13 @@ mod parallel_build_tests {
                     if k % 5 == 0 {
                         t += 1 + r.below(24);
                     }
-                    let a = NoteAttrs::new(
-                        20 + r.below(80) as u8,
-                        1 + r.below(127) as u8,
-                        0,
-                        64,
-                        NoteOffKind::NoteOff,
-                    )
-                    .unwrap()
-                    .with_muted(r.below(50) == 0);
+                    let a = NoteAttrs::new(20 + r.below(80) as u8, 1 + r.below(127) as u8, 0, 64, NoteOffKind::NoteOff)
+                        .unwrap()
+                        .with_muted(r.below(50) == 0);
                     NoteRecord::new(t, r.below(200), a)
                 })
                 .collect();
-            d.track_mut(ti)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(ti).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         let t = d.track(2).unwrap();
         let mut p = t.props().clone();
@@ -2781,16 +2294,7 @@ mod parallel_build_tests {
         p.key_correction = -2;
         p.correction_from_measure = 400;
         let id = t.id();
-        h.apply(
-            &mut d,
-            Operation::TrackProps {
-                track: id,
-                props: p,
-                end: None,
-                label: "Props",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::TrackProps { track: id, props: p, end: None, label: "Props" }).unwrap();
         d
     }
 
@@ -2828,14 +2332,7 @@ mod parallel_build_tests {
             .flat_map(|t| t.runs.iter().enumerate())
             .flat_map(|(ri, r)| {
                 r.pieces.iter().map(move |p| {
-                    (
-                        ri,
-                        p.data.n,
-                        p.data.first_start,
-                        p.data.max_end,
-                        p.data.starts.to_vec(),
-                        p.data.ends.to_vec(),
-                    )
+                    (ri, p.data.n, p.data.first_start, p.data.max_end, p.data.starts.to_vec(), p.data.ends.to_vec())
                 })
             })
             .collect()
@@ -2870,14 +2367,9 @@ mod parallel_build_tests {
         // signature), a note added to track 3 (that chunk rebuilt).
         let tr = d.track_mut(1).unwrap();
         tr.notes.select_range(0, 40_000, false);
-        tr.notes
-            .map_selected_attrs(|a| a.with_velocity(7).unwrap_or(a));
+        tr.notes.map_selected_attrs(|a| a.with_velocity(7).unwrap_or(a));
         let a = NoteAttrs::new(60, 100, 0, 64, NoteOffKind::NoteOff).unwrap();
-        d.track_mut(3)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[NoteRecord::new(5_000, 77, a)], false)
-            .unwrap();
+        d.track_mut(3).unwrap().notes.insert_sorted_batch(&[NoteRecord::new(5_000, 77, a)], false).unwrap();
         let inputs = TrackInput::all(&d);
         let one2 = AnalysisIndex::build_on(&inputs, Some(&one), None, Some(0)).unwrap();
         assert!(one2.stats.pieces_reused > 0 && one2.stats.pieces_built > 0);
@@ -2892,55 +2384,32 @@ mod parallel_build_tests {
                     .any(|o| Arc::ptr_eq(&o.data, &p.data))
             };
             let shared = |i: &AnalysisIndex| -> Vec<bool> {
-                i.tracks
-                    .iter()
-                    .flat_map(|t| t.runs.iter().flat_map(|r| r.pieces.iter()))
-                    .map(was_old)
-                    .collect()
+                i.tracks.iter().flat_map(|t| t.runs.iter().flat_map(|r| r.pieces.iter())).map(was_old).collect()
             };
             assert_eq!(shared(&one2), shared(&many2));
             assert!(shared(&many2).iter().any(|&x| x));
         }
         // A fresh build of the edited project agrees with the incremental one.
-        assert_eq!(
-            answers(&d, &one2),
-            answers(
-                &d,
-                &AnalysisIndex::build_on(&inputs, None, None, Some(3)).unwrap()
-            )
-        );
+        assert_eq!(answers(&d, &one2), answers(&d, &AnalysisIndex::build_on(&inputs, None, None, Some(3)).unwrap()));
     }
 
-    /// L-S46: tracks that play through clips (a linked duplicate of every
-    /// track, one windowed and moved, track 2 corrected) are built on the
-    /// workers exactly as on one thread; Undo back to the plain tracks too;
-    /// a raised cancel stops a clip build.
+    /// L-S46: tracks that play through clips (a linked duplicate of every track, one windowed and moved, track 2
+    /// corrected) are built on the workers exactly as on one thread; Undo back to the plain tracks too; a raised cancel
+    /// stops a clip build.
     #[test]
     fn parallel_clip_build_equals_the_one_thread_build() {
         use crate::model::{ClipId, ClipPlacement};
         let mut d = project();
         let plain = AnalysisIndex::build_on(&TrackInput::all(&d), None, None, Some(0)).unwrap();
-        let end = d
-            .tracks()
-            .iter()
-            .filter_map(|t| t.end_of_track_tick)
-            .max()
-            .unwrap_or(0)
-            + 96;
-        let copies: Vec<(ClipId, usize, u64)> = (0..d.track_count())
-            .map(|i| (ClipId::Primary(d.track(i).unwrap().id()), i, end))
-            .collect();
+        let end = d.tracks().iter().filter_map(|t| t.end_of_track_tick).max().unwrap_or(0) + 96;
+        let copies: Vec<(ClipId, usize, u64)> =
+            (0..d.track_count()).map(|i| (ClipId::Primary(d.track(i).unwrap().id()), i, end)).collect();
         let op = crate::editor::clips::duplicate_clips(&d, &copies, true).unwrap();
         let mut h = History::default();
         h.apply(&mut d, op).unwrap();
         let t1 = d.track(1).unwrap().id();
         let p = d.clips().placement(ClipId::Primary(t1)).unwrap();
-        d.clips_mut().set_placement(ClipPlacement {
-            start: 1_000,
-            offset: 2_000,
-            length: Some(50_000),
-            ..p.clone()
-        });
+        d.clips_mut().set_placement(ClipPlacement { start: 1_000, offset: 2_000, length: Some(50_000), ..p.clone() });
         let inputs = TrackInput::all(&d);
         assert!(inputs.iter().all(|i| i.lanes.is_some()));
         let one = AnalysisIndex::build_on(&inputs, Some(&plain), None, Some(0)).unwrap();
@@ -2959,11 +2428,7 @@ mod parallel_build_tests {
         let inputs = TrackInput::all(&d);
         let back = AnalysisIndex::build_on(&inputs, Some(&one), None, Some(0)).unwrap();
         for threads in [2, 5] {
-            same(
-                &d,
-                &back,
-                &AnalysisIndex::build_on(&inputs, Some(&one), None, Some(threads)).unwrap(),
-            );
+            same(&d, &back, &AnalysisIndex::build_on(&inputs, Some(&one), None, Some(threads)).unwrap());
         }
         assert_eq!(answers(&d, &back), answers(&d, &plain));
     }
@@ -2992,15 +2457,9 @@ mod parallel_build_tests {
                 },
             )
             .unwrap();
-            assert_eq!(
-                out,
-                items.iter().map(|&x| u64::from(x) * 3).collect::<Vec<_>>()
-            );
+            assert_eq!(out, items.iter().map(|&x| u64::from(x) * 3).collect::<Vec<_>>());
             assert!(par_map(&items, threads, || (), |_, &x| (x != 700).then_some(x)).is_none());
         }
-        assert_eq!(
-            par_map(&[] as &[u8], 4, || (), |_, &x| Some(x)),
-            Some(vec![])
-        );
+        assert_eq!(par_map(&[] as &[u8], 4, || (), |_, &x| Some(x)), Some(vec![]));
     }
 }

@@ -17,21 +17,13 @@ fn settle(h: &mut Harness) {
         if !h.app.lua_plugins.as_ref().unwrap().is_busy() && h.app.job.is_none() {
             return;
         }
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(8),
-            "App metadata worker timed out"
-        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(8), "App metadata worker timed out");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
 fn run(h: &mut Harness, id: &str) {
     let w = h.app.lua_world(true);
-    h.app
-        .lua_plugins
-        .as_mut()
-        .unwrap()
-        .run_command(ID, id, w)
-        .unwrap();
+    h.app.lua_plugins.as_mut().unwrap().run_command(ID, id, w).unwrap();
     settle(h);
 }
 
@@ -41,28 +33,17 @@ fn installed_notebook_uses_real_app_apply_undo_redo_and_background_lup_save() {
     let root = base.join(format!(
         "plumspirit-app-metadata-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
     std::fs::create_dir(&root).unwrap();
     let mut doc = PlumDocument::new_project("App notebook".into(), Bpm::DEFAULT, 960);
-    doc.project_mut()
-        .groups
-        .add(plumspirit_engine::model::GroupInfo::default());
+    doc.project_mut().groups.add(plumspirit_engine::model::GroupInfo::default());
     let mut h = Harness::new(doc);
     let mut manager = PluginManager::new(Some(root.join("plugins")), Scripts::default());
-    let mut prefs = PluginPrefs {
-        folder: Some(root.join("plugins")),
-        ..Default::default()
-    };
+    let mut prefs = PluginPrefs { folder: Some(root.join("plugins")), ..Default::default() };
     let example = crate::lua::examples::by_id(ID).unwrap();
     manager.install_example(example, &mut prefs).unwrap();
-    assert_eq!(
-        prefs.installed[ID].origin,
-        crate::lua::package::Origin::Example
-    );
+    assert_eq!(prefs.installed[ID].origin, crate::lua::package::Origin::Example);
     for cap in ["project.read", "metadata.edit"] {
         manager.set_granted(ID, cap, true, &mut prefs);
     }
@@ -71,16 +52,7 @@ fn installed_notebook_uses_real_app_apply_undo_redo_and_background_lup_save() {
     h.app.lua_plugins = Some(manager);
     h.app.lua_plugins_started = true;
     settle(&mut h);
-    assert_eq!(
-        h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .status,
-        Status::Ready
-    );
+    assert_eq!(h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().status, Status::Ready);
     let midi = plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap();
     run(&mut h, "remember");
     let table = h.doc().project().metadata.clone();
@@ -110,12 +82,8 @@ fn installed_notebook_uses_real_app_apply_undo_redo_and_background_lup_save() {
     settle(&mut h);
     let (reopened, _) = plumspirit_engine::native::load_project(&file, Default::default()).unwrap();
     assert_eq!(reopened.project().metadata, table);
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(&reopened).unwrap(),
-        midi
-    );
-    h.app
-        .install_document(reopened, DocSource::Project(file), true);
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(&reopened).unwrap(), midi);
+    h.app.install_document(reopened, DocSource::Project(file), true);
     settle(&mut h);
     run(&mut h, "inspect");
     run(&mut h, "clear-group");
@@ -133,12 +101,6 @@ fn installed_notebook_uses_real_app_apply_undo_redo_and_background_lup_save() {
     drop(h);
     let resolved = root.canonicalize().unwrap();
     assert_eq!(resolved.parent(), Some(base.as_path()));
-    assert!(
-        resolved
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("plumspirit-app-metadata-")
-    );
+    assert!(resolved.file_name().unwrap().to_string_lossy().starts_with("plumspirit-app-metadata-"));
     std::fs::remove_dir_all(resolved).unwrap();
 }

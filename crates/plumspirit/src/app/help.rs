@@ -1,19 +1,15 @@
-//! PlumSpirit Help (B1-0050 / B1-0051 / B1-0052): the Help window (F1, Help →
-//! PlumSpirit Help…) with topics, search, back / forward, text size, context
-//! "?" links from other windows, and the start screen's quick-start card.
+//! PlumSpirit Help (B1-0050 / B1-0051 / B1-0052): the Help window (F1, Help → PlumSpirit Help…) with topics, search,
+//! back / forward, text size, context "?" links from other windows, and the start screen's quick-start card.
 //!
-//! Everything is offline: the topics are text files in `assets/help/`
-//! compiled into the program. A topic is parsed the first time it is shown
-//! and the search index is built on the first search (lazy), so Help costs
-//! nothing until it is opened. The text is a small Markdown subset:
+//! Everything is offline: the topics are text files in `assets/help/` compiled into the program. A topic is parsed the
+//! first time it is shown and the search index is built on the first search (lazy), so Help costs nothing until it is
+//! opened. The text is a small Markdown subset:
 //!
-//! * `# ` / `## ` / `### ` headings, blank-line paragraphs, `* ` bullets (two
-//!   spaces more per level), `1. ` steps, `> ` tips, `| … |` tables,
-//!   fenced code;
+//! * `# ` / `## ` / `### ` headings, blank-line paragraphs, `* ` bullets (two spaces more per level), `1. ` steps, `> `
+//!   tips, `| … |` tables, fenced code;
 //! * inline `**bold**`, `` `code` ``, `[text](#topic-id)` links;
-//! * `{key:Command}` — the command's **current** shortcut (keybind overrides
-//!   included) and `{cmd:Command}` — its menu label with the shortcut, so
-//!   Help never names a shortcut or a menu entry that does not exist
+//! * `{key:Command}` — the command's **current** shortcut (keybind overrides included) and `{cmd:Command}` — its menu
+//!   label with the shortcut, so Help never names a shortcut or a menu entry that does not exist
 //!   (`app::keybinds::command_id` names; the tests check every reference);
 //! * a line `{fig:name}` — a drawn figure of a gesture ([`figure`]);
 //! * a line `{shortcuts}` — the live table of every shortcut.
@@ -34,22 +30,13 @@ pub struct Topic {
 impl Topic {
     /// The first line's `# ` heading.
     pub fn title(&self) -> &'static str {
-        self.text
-            .lines()
-            .next()
-            .and_then(|l| l.strip_prefix("# "))
-            .unwrap_or(self.id)
-            .trim()
+        self.text.lines().next().and_then(|l| l.strip_prefix("# ")).unwrap_or(self.id).trim()
     }
 }
 
 macro_rules! topic {
     ($id:literal, $group:literal) => {
-        Topic {
-            id: $id,
-            group: $group,
-            text: include_str!(concat!("../../../../assets/help/", $id, ".md")),
-        }
+        Topic { id: $id, group: $group, text: include_str!(concat!("../../../../assets/help/", $id, ".md")) }
     };
 }
 
@@ -57,6 +44,7 @@ macro_rules! topic {
 pub static TOPICS: &[Topic] = &[
     topic!("introduction", "Getting Started"),
     topic!("quick-start", "Getting Started"),
+    topic!("whats-new", "Getting Started"),
     topic!("glossary", "Getting Started"),
     topic!("shortcuts", "Getting Started"),
     topic!("projects-files", "Projects and Files"),
@@ -70,6 +58,7 @@ pub static TOPICS: &[Topic] = &[
     topic!("tools", "Tools and Plugins"),
     topic!("generators", "Tools and Plugins"),
     topic!("builtin-plugins", "Tools and Plugins"),
+    topic!("spiderweb", "Tools and Plugins"),
     topic!("lua-plugins", "Tools and Plugins"),
     topic!("analytics", "Listening and Analysis"),
     topic!("player-inspector", "Listening and Analysis"),
@@ -79,18 +68,10 @@ pub static TOPICS: &[Topic] = &[
     topic!("troubleshooting", "Settings and Support"),
 ];
 
-/// Topics the program opens by id (F1 context, "?" buttons, the quick-start
-/// card); the tests check each exists.
+/// Topics the program opens by id (F1 context, "?" buttons, the quick-start card); the tests check each exists.
 #[cfg(test)]
 pub const CONTEXT_TOPICS: &[&str] = &[
-    "settings",
-    "lua-plugins",
-    "playback",
-    "generators",
-    "tools",
-    "quick-start",
-    "player-inspector",
-    "track-list",
+    "settings", "lua-plugins", "playback", "generators", "tools", "quick-start", "player-inspector", "track-list",
     "piano-roll",
 ];
 
@@ -191,15 +172,8 @@ pub fn parse(text: &str) -> Vec<Block> {
         if trimmed.starts_with('|') {
             flush_para(&mut para, &mut out);
             flush_item(&mut item, &mut out);
-            let cells: Vec<&str> = trimmed
-                .trim_matches('|')
-                .split('|')
-                .map(str::trim)
-                .collect();
-            if cells
-                .iter()
-                .all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':'))
-            {
+            let cells: Vec<&str> = trimmed.trim_matches('|').split('|').map(str::trim).collect();
+            if cells.iter().all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')) {
                 continue; // the header separator
             }
             table.push(cells.iter().map(|c| spans(c)).collect());
@@ -220,25 +194,16 @@ pub fn parse(text: &str) -> Vec<Block> {
         if trimmed == "{shortcuts}" || trimmed == "{tools}" {
             flush_para(&mut para, &mut out);
             flush_item(&mut item, &mut out);
-            out.push(if trimmed == "{tools}" {
-                Block::Tools
-            } else {
-                Block::Shortcuts
-            });
+            out.push(if trimmed == "{tools}" { Block::Tools } else { Block::Shortcuts });
             continue;
         }
-        if let Some(name) = trimmed
-            .strip_prefix("{fig:")
-            .and_then(|r| r.strip_suffix('}'))
-        {
+        if let Some(name) = trimmed.strip_prefix("{fig:").and_then(|r| r.strip_suffix('}')) {
             flush_para(&mut para, &mut out);
             flush_item(&mut item, &mut out);
             out.push(Block::Figure(name.to_owned()));
             continue;
         }
-        let bullet = trimmed
-            .strip_prefix("* ")
-            .or_else(|| trimmed.strip_prefix("- "));
+        let bullet = trimmed.strip_prefix("* ").or_else(|| trimmed.strip_prefix("- "));
         if let Some(t) = bullet {
             flush_para(&mut para, &mut out);
             flush_item(&mut item, &mut out);
@@ -251,10 +216,7 @@ pub fn parse(text: &str) -> Vec<Block> {
             item = Some(Block::Step(n, spans(t)));
             continue;
         }
-        if let Some(t) = trimmed
-            .strip_prefix("> ")
-            .or_else(|| (trimmed == ">").then_some(""))
-        {
+        if let Some(t) = trimmed.strip_prefix("> ").or_else(|| (trimmed == ">").then_some("")) {
             flush_para(&mut para, &mut out);
             match item.as_mut() {
                 Some(Block::Tip(s)) => extend(s, t),
@@ -312,12 +274,10 @@ pub fn spans(text: &str) -> Vec<Span> {
     };
     while let Some(c) = rest.chars().next() {
         let taken = match c {
-            '*' if rest.starts_with("**") => rest[2..]
-                .find("**")
-                .map(|end| (Span::Bold(rest[2..2 + end].to_owned()), 4 + end)),
-            '`' => rest[1..]
-                .find('`')
-                .map(|end| (Span::Code(rest[1..1 + end].to_owned()), 2 + end)),
+            '*' if rest.starts_with("**") => {
+                rest[2..].find("**").map(|end| (Span::Bold(rest[2..2 + end].to_owned()), 4 + end))
+            }
+            '`' => rest[1..].find('`').map(|end| (Span::Code(rest[1..1 + end].to_owned()), 2 + end)),
             '[' => link_at(rest),
             '{' => ref_at(rest),
             _ => None,
@@ -346,13 +306,7 @@ fn link_at(s: &str) -> Option<(Span, usize)> {
     if text.contains('[') {
         return None;
     }
-    Some((
-        Span::Link {
-            text: text.to_owned(),
-            topic: s[close + 3..end].to_owned(),
-        },
-        end + 1,
-    ))
+    Some((Span::Link { text: text.to_owned(), topic: s[close + 3..end].to_owned() }, end + 1))
 }
 
 /// `{key:X}` / `{cmd:X}` at the start of `s`, and its length.
@@ -362,14 +316,11 @@ fn ref_at(s: &str) -> Option<(Span, usize)> {
     if let Some(id) = inner.strip_prefix("key:") {
         return Some((Span::Key(id.to_owned()), end + 1));
     }
-    inner
-        .strip_prefix("cmd:")
-        .map(|id| (Span::Cmd(id.to_owned()), end + 1))
+    inner.strip_prefix("cmd:").map(|id| (Span::Cmd(id.to_owned()), end + 1))
 }
 
-/// Commands of the menu bar (and a few fixed ones) Help may name besides
-/// the keybind table's rows.
-const MENU_ONLY: &[Command] = &[
+/// Commands of the menu bar (and a few fixed ones) Help may name besides the keybind table's rows.
+pub(crate) const MENU_ONLY: &[Command] = &[
     Command::AddClip,
     Command::AddMarker,
     Command::AddSubchannel,
@@ -378,6 +329,7 @@ const MENU_ONLY: &[Command] = &[
     Command::AddSubtracks,
     Command::AddTempoChange,
     Command::AddTimeSignature,
+    Command::AddKeySignature,
     Command::AddTrack,
     Command::ChooseOnionTracks,
     Command::OnionAddSelected,
@@ -395,6 +347,7 @@ const MENU_ONLY: &[Command] = &[
     Command::DuplicateOctaveUp,
     Command::Exit,
     Command::Export,
+    Command::ExportDms,
     Command::FitAllKeys,
     Command::FitKeys128,
     Command::FitSong,
@@ -425,6 +378,14 @@ const MENU_ONLY: &[Command] = &[
     Command::PasteRepeat,
     Command::PlayAll,
     Command::PlayPause,
+    Command::PlayClip,
+    Command::NewPattern,
+    Command::TogglePatternPicker,
+    Command::ConvertToPatterns,
+    Command::ExpandPatterns,
+    Command::ClonePattern,
+    Command::ToggleFlProfile,
+    Command::ToggleSideBySide,
     Command::PlayingTime,
     Command::PreviousMeasure,
     Command::ProgressorSettings,
@@ -452,6 +413,8 @@ const MENU_ONLY: &[Command] = &[
     Command::SelectionAnalyticsSettings,
     Command::SelectionOpacity,
     Command::ShowAbout,
+    Command::CheckForUpdates,
+    Command::ToggleCheckUpdates,
     Command::ShowHelp,
     Command::ShowKeybinds,
     Command::ShowLuaPlugins,
@@ -462,6 +425,7 @@ const MENU_ONLY: &[Command] = &[
     Command::SwitchView,
     Command::ToggleAnchorPlayhead,
     Command::ToggleAudition,
+    Command::ToggleAuditionOnTranspose,
     Command::ToggleDisplayNoteColors,
     Command::ToggleEventList,
     Command::ToggleExplicitStatus,
@@ -473,6 +437,20 @@ const MENU_ONLY: &[Command] = &[
     Command::ToggleLoudnessReference,
     Command::ToggleLockFitRange,
     Command::ToggleLoop,
+    Command::ToggleRepeatSong,
+    Command::ToggleSkipQuietNotes,
+    Command::ToggleOverlapView,
+    Command::OverlapScopeSameKey,
+    Command::OverlapScopeKeyChannel,
+    Command::OverlapScopeAllPitches,
+    Command::ToggleAutoExtendClips,
+    Command::ConductorProperties,
+    Command::Instrument,
+    Command::Layers,
+    Command::CreatePattern,
+    Command::AutomationClip,
+    Command::MakePatternUnique,
+    Command::ToggleReturnViewToAnchor,
     Command::ToggleMetrics,
     Command::ToggleMidiInspector,
     Command::ToggleMidiPlayer,
@@ -503,6 +481,9 @@ const MENU_ONLY: &[Command] = &[
     Command::UndoHistory,
     Command::UngroupNotes,
     Command::UnmuteNotes,
+    Command::VisualBpm,
+    Command::ChangeVisualMeter,
+    Command::ShapeDrawer,
     Command::ZoomBack,
     Command::ZoomForward,
     Command::ZoomInY,
@@ -513,25 +494,16 @@ const MENU_ONLY: &[Command] = &[
 
 /// The command a `{key:…}` / `{cmd:…}` reference names.
 pub fn command_named(id: &str) -> Option<Command> {
-    super::keybinds::command_from_id(id).or_else(|| {
-        MENU_ONLY
-            .iter()
-            .copied()
-            .find(|c| super::keybinds::command_id(*c) == id)
-    })
+    super::keybinds::command_from_id(id)
+        .or_else(|| MENU_ONLY.iter().copied().find(|c| super::keybinds::command_id(*c) == id))
 }
 
-/// What a `{key:…}` shows: the current shortcut(s), or a note that there
-/// is none.
+/// What a `{key:…}` shows: the current shortcut(s), or a note that there is none.
 pub fn key_text(id: &str) -> String {
     match command_named(id) {
         Some(c) => {
             let s = c.shortcut();
-            if s.is_empty() {
-                "(no shortcut)".to_owned()
-            } else {
-                s
-            }
+            if s.is_empty() { "(no shortcut)".to_owned() } else { s }
         }
         None => format!("{{{id}?}}"),
     }
@@ -542,11 +514,7 @@ pub fn cmd_text(id: &str) -> String {
     match command_named(id) {
         Some(c) => {
             let s = c.shortcut();
-            if s.is_empty() {
-                c.label().to_owned()
-            } else {
-                format!("{} ({s})", c.label())
-            }
+            if s.is_empty() { c.label().to_owned() } else { format!("{} ({s})", c.label()) }
         }
         None => format!("{{{id}?}}"),
     }
@@ -586,10 +554,9 @@ impl Index {
                     let (heading, mut text) = (matches!(b, Block::Heading(..)), String::new());
                     match &b {
                         Block::Heading(_, h) => text.push_str(h),
-                        Block::Para(s)
-                        | Block::Bullet(_, s)
-                        | Block::Step(_, s)
-                        | Block::Tip(s) => plain_spans(s, &mut text),
+                        Block::Para(s) | Block::Bullet(_, s) | Block::Step(_, s) | Block::Tip(s) => {
+                            plain_spans(s, &mut text)
+                        }
                         Block::Table(rows) => {
                             for r in rows {
                                 let mut row = String::new();
@@ -599,11 +566,7 @@ impl Index {
                                     }
                                     plain_spans(c, &mut row);
                                 }
-                                pieces.push(Piece {
-                                    heading: false,
-                                    lower: row.to_lowercase(),
-                                    text: row,
-                                });
+                                pieces.push(Piece { heading: false, lower: row.to_lowercase(), text: row });
                             }
                             continue;
                         }
@@ -612,35 +575,20 @@ impl Index {
                         Block::Tools => {
                             for (section, name, summary) in tool_rows() {
                                 let row = format!("{section} · {name} · {summary}");
-                                pieces.push(Piece {
-                                    heading: false,
-                                    lower: row.to_lowercase(),
-                                    text: row,
-                                });
+                                pieces.push(Piece { heading: false, lower: row.to_lowercase(), text: row });
                             }
                             continue;
                         }
                         Block::Shortcuts => {
                             for k in super::keybinds::effective().iter() {
-                                let row = format!(
-                                    "{} · {}",
-                                    k.command.label(),
-                                    super::keybinds::chord_text(k.mods, k.key)
-                                );
-                                pieces.push(Piece {
-                                    heading: false,
-                                    lower: row.to_lowercase(),
-                                    text: row,
-                                });
+                                let row =
+                                    format!("{} · {}", k.command.label(), super::keybinds::chord_text(k.mods, k.key));
+                                pieces.push(Piece { heading: false, lower: row.to_lowercase(), text: row });
                             }
                             continue;
                         }
                     }
-                    pieces.push(Piece {
-                        heading,
-                        lower: text.to_lowercase(),
-                        text,
-                    });
+                    pieces.push(Piece { heading, lower: text.to_lowercase(), text });
                 }
                 (t.title().to_lowercase(), pieces)
             })
@@ -648,14 +596,9 @@ impl Index {
         Index { topics }
     }
 
-    /// Topics containing every word of `query` (case ignored), best first:
-    /// (topic index, score, a snippet).
+    /// Topics containing every word of `query` (case ignored), best first: (topic index, score, a snippet).
     pub fn search(&self, query: &str) -> Vec<(usize, u32, String)> {
-        let words: Vec<String> = query
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .filter(|w| !w.is_empty())
-            .collect();
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).filter(|w| !w.is_empty()).collect();
         if words.is_empty() {
             return Vec::new();
         }
@@ -684,11 +627,7 @@ impl Index {
             let snippet = pieces
                 .iter()
                 .find(|p| !p.heading && words.iter().all(|w| p.lower.contains(w.as_str())))
-                .or_else(|| {
-                    pieces
-                        .iter()
-                        .find(|p| !p.heading && p.lower.contains(words[0].as_str()))
-                })
+                .or_else(|| pieces.iter().find(|p| !p.heading && p.lower.contains(words[0].as_str())))
                 .map(|p| snippet_of(&p.text, &p.lower, &words[0]))
                 .unwrap_or_default();
             hits.push((i, score, snippet));
@@ -701,8 +640,7 @@ impl Index {
 /// About 120 characters of `text` around the first `word`.
 fn snippet_of(text: &str, lower: &str, word: &str) -> String {
     let at = lower.find(word).unwrap_or(0);
-    // `lower` may differ in byte length from `text` for a few characters:
-    // fall back to the start then.
+    // `lower` may differ in byte length from `text` for a few characters: fall back to the start then.
     let at = if lower.len() == text.len() { at } else { 0 };
     let mut start = at.saturating_sub(40);
     while !text.is_char_boundary(start) {
@@ -762,9 +700,7 @@ impl HelpWindow {
 
     /// The parsed blocks of topic `i` (parsed once).
     fn blocks(&mut self, i: usize) -> &[Block] {
-        self.parsed
-            .entry(i)
-            .or_insert_with(|| parse(TOPICS[i].text))
+        self.parsed.entry(i).or_insert_with(|| parse(TOPICS[i].text))
     }
 
     /// Search results for the current query (the index is built once).
@@ -772,9 +708,7 @@ impl HelpWindow {
         if self.query.trim().is_empty() {
             return Vec::new();
         }
-        self.index
-            .get_or_insert_with(Index::build)
-            .search(&self.query)
+        self.index.get_or_insert_with(Index::build).search(&self.query)
     }
 
     /// The window was built (tests: lazy loading).
@@ -801,13 +735,7 @@ struct Sizes {
 impl Sizes {
     fn at(percent: u16) -> Sizes {
         let k = f32::from(percent.clamp(HELP_TEXT_MIN, HELP_TEXT_MAX)) / 100.0;
-        Sizes {
-            body: 14.0 * k,
-            h1: 22.0 * k,
-            h2: 18.0 * k,
-            h3: 15.5 * k,
-            small: 12.0 * k,
-        }
+        Sizes { body: 14.0 * k, h1: 22.0 * k, h2: 18.0 * k, h3: 15.5 * k, small: 12.0 * k }
     }
 }
 
@@ -820,15 +748,13 @@ pub const HELP_TEXT_STEP: u16 = 10;
 pub const HELP_LIST_WIDTH: f32 = 230.0;
 /// The narrowest the topic list gets before the article gives way.
 pub const HELP_LIST_MIN: f32 = 140.0;
-/// The narrowest article the list makes room for (about 40 characters of
-/// body text at 100 %).
+/// The narrowest article the list makes room for (about 40 characters of body text at 100 %).
 pub const HELP_ARTICLE_MIN: f32 = 260.0;
 /// The widest article line (a comfortable reading measure).
 pub const HELP_ARTICLE_MAX: f32 = 760.0;
 
-/// (list, article) widths for `avail` points of window content (B2-D03): the
-/// list keeps its width while the article has at least [`HELP_ARTICLE_MIN`],
-/// then shrinks down to [`HELP_LIST_MIN`]; the article takes the rest.
+/// (list, article) widths for `avail` points of window content (B2-D03): the list keeps its width while the article has
+/// at least [`HELP_ARTICLE_MIN`], then shrinks down to [`HELP_LIST_MIN`]; the article takes the rest.
 pub fn pane_widths(avail: f32) -> (f32, f32) {
     let avail = avail.max(0.0);
     let list = (avail - HELP_ARTICLE_MIN).clamp(HELP_LIST_MIN, HELP_LIST_WIDTH);
@@ -848,12 +774,7 @@ pub enum HelpAction {
 }
 
 /// Draws the Help window; returns what it asks the app to do.
-pub fn help_window(
-    ctx: &egui::Context,
-    w: &mut HelpWindow,
-    text_percent: u16,
-    pal: &Palette,
-) -> Vec<HelpAction> {
+pub fn help_window(ctx: &egui::Context, w: &mut HelpWindow, text_percent: u16, pal: &Palette) -> Vec<HelpAction> {
     let mut actions = Vec::new();
     if !w.open {
         return actions;
@@ -865,6 +786,16 @@ pub fn help_window(
         .open(&mut open)
         .default_size(Vec2::new(860.0, 600.0))
         .min_width(420.0)
+        // v1.1.2: never wider than the screen (the auto-sized window crept
+        // wider by a fraction of a point per topic visited).
+        .max_width({
+            // The content's width: the screen less the window frame.
+            let st = ctx.global_style();
+            let m = st.spacing.window_margin;
+            let frame = f32::from(m.left) + f32::from(m.right)
+                + 2.0 * st.visuals.window_stroke.width;
+            (ctx.content_rect().width() - frame).max(420.0)
+        })
         .min_height(260.0)
         .resizable(true)
         .collapsible(false)
@@ -958,9 +889,8 @@ pub fn help_window(
             ui.separator();
             let results = w.results();
             let searching = !w.query.trim().is_empty();
-            // B2-D03: the topic list and the article are separate panes. The
-            // article is laid out top to bottom at a known reading width; in a
-            // narrow window the list gives way first, never the article.
+            // B2-D03: the topic list and the article are separate panes. The article is laid out top to bottom at a
+            // known reading width; in a narrow window the list gives way first, never the article.
             let (list_w, _) = pane_widths(ui.available_width());
             egui::Panel::left("help-topic-list")
                 .resizable(false)
@@ -1103,11 +1033,9 @@ fn show_blocks(ui: &mut Ui, blocks: &[Block], sz: &Sizes, pal: &Palette) -> Opti
             Block::Table(rows) => {
                 let cols = rows.iter().map(Vec::len).max().unwrap_or(1);
                 let cw = cell_width(ui.available_width(), cols, 14.0);
-                egui::Grid::new(ui.next_auto_id())
-                    .striped(true)
-                    .spacing(Vec2::new(14.0, 4.0))
-                    .max_col_width(cw)
-                    .show(ui, |ui| {
+                egui::Grid::new(ui.next_auto_id()).striped(true).spacing(Vec2::new(14.0, 4.0)).max_col_width(cw).show(
+                    ui,
+                    |ui| {
                         for (r, row) in rows.iter().enumerate() {
                             for cell in row {
                                 ui.vertical(|ui| {
@@ -1115,12 +1043,7 @@ fn show_blocks(ui: &mut Ui, blocks: &[Block], sz: &Sizes, pal: &Palette) -> Opti
                                     if r == 0 {
                                         let mut t = String::new();
                                         plain_spans(cell, &mut t);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(t).size(sz.body).strong(),
-                                            )
-                                            .wrap(),
-                                        );
+                                        ui.add(egui::Label::new(RichText::new(t).size(sz.body).strong()).wrap());
                                     } else {
                                         inline(ui, cell, sz, pal, &mut goto);
                                     }
@@ -1128,7 +1051,8 @@ fn show_blocks(ui: &mut Ui, blocks: &[Block], sz: &Sizes, pal: &Palette) -> Opti
                             }
                             ui.end_row();
                         }
-                    });
+                    },
+                );
                 ui.add_space(8.0);
             }
             Block::Figure(name) => {
@@ -1165,11 +1089,7 @@ fn inline(ui: &mut Ui, s: &[Span], sz: &Sizes, pal: &Palette, goto: &mut Option<
                 }
                 Span::Link { text, topic } => {
                     let title = topic_index(topic).map_or("", |i| TOPICS[i].title());
-                    if ui
-                        .link(RichText::new(text).size(sz.body))
-                        .on_hover_text(format!("Help: {title}"))
-                        .clicked()
-                    {
+                    if ui.link(RichText::new(text).size(sz.body)).on_hover_text(format!("Help: {title}")).clicked() {
                         *goto = Some(topic.clone());
                     }
                 }
@@ -1184,9 +1104,8 @@ fn inline(ui: &mut Ui, s: &[Span], sz: &Sizes, pal: &Palette, goto: &mut Option<
     });
 }
 
-/// The width of each of `cols` table columns sharing `avail` points with
-/// `spacing` between them (B2-D03: a table never widens the window; at most
-/// 360 pt per column, as before).
+/// The width of each of `cols` table columns sharing `avail` points with `spacing` between them (B2-D03: a table never
+/// widens the window; at most 360 pt per column, as before).
 fn cell_width(avail: f32, cols: usize, spacing: f32) -> f32 {
     let cols = cols.max(1) as f32;
     ((avail - spacing * (cols - 1.0)) / cols).clamp(40.0, 360.0)
@@ -1205,11 +1124,9 @@ fn shortcut_table(ui: &mut Ui, sz: &Sizes) {
         ui.add_space(6.0);
         ui.label(RichText::new(g).size(sz.h3).strong());
         let cw = cell_width(ui.available_width(), 2, 18.0);
-        egui::Grid::new(("help-keys", g))
-            .striped(true)
-            .spacing(Vec2::new(18.0, 2.0))
-            .max_col_width(cw)
-            .show(ui, |ui| {
+        egui::Grid::new(("help-keys", g)).striped(true).spacing(Vec2::new(18.0, 2.0)).max_col_width(cw).show(
+            ui,
+            |ui| {
                 let mut seen: Vec<Command> = Vec::new();
                 for k in table.iter().filter(|k| k.group == g) {
                     if seen.contains(&k.command) {
@@ -1217,24 +1134,27 @@ fn shortcut_table(ui: &mut Ui, sz: &Sizes) {
                     }
                     seen.push(k.command);
                     ui.add(egui::Label::new(RichText::new(k.command.label()).size(sz.body)).wrap());
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(k.command.shortcut()).size(sz.body).strong(),
-                        )
-                        .wrap(),
-                    );
+                    ui.add(egui::Label::new(RichText::new(k.command.shortcut()).size(sz.body).strong()).wrap());
                     ui.end_row();
                 }
-            });
+            },
+        );
     }
 }
 
 /// Every tool of the Tools menu: (section, name, summary), in menu order.
 pub fn tool_rows() -> Vec<(&'static str, &'static str, &'static str)> {
     let mut v = Vec::new();
-    for s in crate::ui::menu::tool_menu_sections(&plumspirit_engine::transform::definition::LEGACY)
-    {
+    for s in crate::ui::menu::tool_menu_sections(&plumspirit_engine::transform::definition::LEGACY) {
         for id in &s.tools {
+            if *id == super::tools::PAINT_V3 {
+                v.push((
+                    s.label,
+                    "Paint V3",
+                    "Recolor or brush Subchannel colors with Spiderweb's Recolor and Liquify Colors modes.",
+                ));
+                continue;
+            }
             if let Some(def) = plumspirit_engine::transform::tool(id) {
                 let spec = (def.spec)();
                 v.push((s.label, spec.name, spec.summary));
@@ -1257,33 +1177,22 @@ fn tool_table(ui: &mut Ui, sz: &Sizes, pal: &Palette) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.label(RichText::new(name).size(sz.body).strong().color(pal.text));
-            ui.label(
-                RichText::new(format!(" — {summary}"))
-                    .size(sz.body)
-                    .color(pal.text),
-            );
+            ui.label(RichText::new(format!(" — {summary}")).size(sz.body).color(pal.text));
         });
     }
 }
 
 /// The figures Help can draw (`{fig:name}`; the tests check every use).
 #[cfg(test)]
-pub const FIGURES: &[&str] = &[
-    "scale-handles",
-    "rotate",
-    "ruler-selection",
-    "track-list-clips",
-    "draw-notes",
-    "onion-skin",
-];
+pub const FIGURES: &[&str] =
+    &["scale-handles", "rotate", "ruler-selection", "track-list-clips", "draw-notes", "onion-skin"];
 
 /// The narrowest a figure's drawing gets (its shapes reach about 300 pt).
 pub const FIGURE_MIN: f32 = 300.0;
 
-/// Draws figure `name`: a small diagram of a gesture in the theme's colors
-/// (no bitmaps; it follows the theme and the text size), its caption wrapped
-/// below it. B2-D03: in an article narrower than [`FIGURE_MIN`] the drawing
-/// scrolls sideways on its own instead of widening the window.
+/// Draws figure `name`: a small diagram of a gesture in the theme's colors (no bitmaps; it follows the theme and the
+/// text size), its caption wrapped below it. B2-D03: in an article narrower than [`FIGURE_MIN`] the drawing scrolls
+/// sideways on its own instead of widening the window.
 pub fn figure(ui: &mut Ui, name: &str, pal: &Palette) {
     let avail = ui.available_width();
     let caption = if avail >= FIGURE_MIN {
@@ -1303,33 +1212,13 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 150.0), egui::Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, pal.roll_bg);
-    p.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, pal.panel_border),
-        egui::StrokeKind::Inside,
-    );
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, pal.panel_border), egui::StrokeKind::Inside);
     let note = |r: egui::Rect, selected: bool| {
-        p.rect_filled(
-            r,
-            0.0,
-            if selected {
-                pal.note_selected_fill
-            } else {
-                pal.note_fill
-            },
-        );
+        p.rect_filled(r, 0.0, if selected { pal.note_selected_fill } else { pal.note_fill });
         p.rect_stroke(
             r,
             0.0,
-            Stroke::new(
-                1.0,
-                if selected {
-                    pal.note_selected_border
-                } else {
-                    pal.note_border
-                },
-            ),
+            Stroke::new(1.0, if selected { pal.note_selected_border } else { pal.note_border }),
             egui::StrokeKind::Inside,
         );
     };
@@ -1339,33 +1228,17 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
     let mut cap = String::new();
     let mut caption = |text: &str| cap = text.to_owned();
     let o = rect.left_top();
-    let at = |x: f32, y: f32, ww: f32, hh: f32| {
-        egui::Rect::from_min_size(o + Vec2::new(x, y), Vec2::new(ww, hh))
-    };
+    let at = |x: f32, y: f32, ww: f32, hh: f32| egui::Rect::from_min_size(o + Vec2::new(x, y), Vec2::new(ww, hh));
     let handle = |c: egui::Pos2| {
-        p.rect_filled(
-            egui::Rect::from_center_size(c, Vec2::splat(7.0)),
-            0.0,
-            pal.accent,
-        );
+        p.rect_filled(egui::Rect::from_center_size(c, Vec2::splat(7.0)), 0.0, pal.accent);
     };
     match name {
         "scale-handles" => {
             let sel = at(40.0, 30.0, 150.0, 70.0);
-            for (x, y, l) in [
-                (40.0, 30.0, 40.0),
-                (90.0, 50.0, 60.0),
-                (60.0, 70.0, 50.0),
-                (130.0, 88.0, 60.0),
-            ] {
+            for (x, y, l) in [(40.0, 30.0, 40.0), (90.0, 50.0, 60.0), (60.0, 70.0, 50.0), (130.0, 88.0, 60.0)] {
                 note(at(x, y, l, 10.0), true);
             }
-            p.rect_stroke(
-                sel,
-                0.0,
-                Stroke::new(1.0, pal.box_select_stroke),
-                egui::StrokeKind::Outside,
-            );
+            p.rect_stroke(sel, 0.0, Stroke::new(1.0, pal.box_select_stroke), egui::StrokeKind::Outside);
             for c in [
                 sel.left_top(),
                 sel.right_top(),
@@ -1376,14 +1249,8 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
             ] {
                 handle(c);
             }
-            arrow(
-                sel.right_center(),
-                sel.right_center() + Vec2::new(70.0, 0.0),
-            );
-            arrow(
-                sel.center_bottom(),
-                sel.center_bottom() + Vec2::new(0.0, 30.0),
-            );
+            arrow(sel.right_center(), sel.right_center() + Vec2::new(70.0, 0.0));
+            arrow(sel.center_bottom(), sel.center_bottom() + Vec2::new(0.0, 30.0));
             caption("Drag an edge handle to stretch time or pitch; a corner scales both.");
         }
         "rotate" => {
@@ -1391,12 +1258,7 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
             for (x, y, l) in [(70.0, 35.0, 50.0), (100.0, 60.0, 50.0), (130.0, 85.0, 60.0)] {
                 note(at(x, y, l, 10.0), true);
             }
-            p.rect_stroke(
-                sel,
-                0.0,
-                Stroke::new(1.0, pal.box_select_stroke),
-                egui::StrokeKind::Outside,
-            );
+            p.rect_stroke(sel, 0.0, Stroke::new(1.0, pal.box_select_stroke), egui::StrokeKind::Outside);
             handle(sel.right_top());
             p.circle_stroke(sel.center(), 4.0, Stroke::new(1.5, pal.accent));
             let r = sel.right_top() - sel.center();
@@ -1419,20 +1281,13 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
         "track-list-clips" => {
             for row in 0..3 {
                 p.line_segment(
-                    [
-                        o + Vec2::new(0.0, 30.0 + 36.0 * row as f32),
-                        o + Vec2::new(w, 30.0 + 36.0 * row as f32),
-                    ],
+                    [o + Vec2::new(0.0, 30.0 + 36.0 * row as f32), o + Vec2::new(w, 30.0 + 36.0 * row as f32)],
                     Stroke::new(1.0, pal.grid_minor),
                 );
             }
             let clip = |r: egui::Rect, label: &str| {
                 p.rect_filled(r, 0.0, pal.accent_weak.gamma_multiply(0.5));
-                p.rect_filled(
-                    egui::Rect::from_min_size(r.min, Vec2::new(r.width(), 9.0)),
-                    0.0,
-                    pal.accent,
-                );
+                p.rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(r.width(), 9.0)), 0.0, pal.accent);
                 p.text(
                     r.min + Vec2::new(3.0, 0.0),
                     egui::Align2::LEFT_TOP,
@@ -1444,20 +1299,11 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
             clip(at(20.0, 32.0, 120.0, 32.0), "Clip");
             clip(at(170.0, 68.0, 90.0, 32.0), "Clip (linked)");
             arrow(o + Vec2::new(80.0, 48.0), o + Vec2::new(200.0, 84.0));
-            p.line_segment(
-                [o + Vec2::new(140.0, 32.0), o + Vec2::new(140.0, 64.0)],
-                Stroke::new(2.0, pal.accent),
-            );
-            caption(
-                "Drag a clip to move it; drag its right edge to resize; double-click opens it.",
-            );
+            p.line_segment([o + Vec2::new(140.0, 32.0), o + Vec2::new(140.0, 64.0)], Stroke::new(2.0, pal.accent));
+            caption("Drag a clip to move it; drag its right edge to resize; double-click opens it.");
         }
         "draw-notes" => {
-            for (x, y, l, s) in [
-                (30.0, 40.0, 40.0, false),
-                (80.0, 60.0, 40.0, false),
-                (140.0, 50.0, 70.0, true),
-            ] {
+            for (x, y, l, s) in [(30.0, 40.0, 40.0, false), (80.0, 60.0, 40.0, false), (140.0, 50.0, 70.0, true)] {
                 note(at(x, y, l, 10.0), s);
             }
             arrow(o + Vec2::new(140.0, 55.0), o + Vec2::new(230.0, 55.0));
@@ -1468,9 +1314,7 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
                 egui::FontId::proportional(11.0),
                 pal.text_weak,
             );
-            caption(
-                "Click an empty place to add a note; drag a note to move it, its edge to resize.",
-            );
+            caption("Click an empty place to add a note; drag a note to move it, its edge to resize.");
         }
         "onion-skin" => {
             for (x, y, l) in [(30.0, 40.0, 50.0), (90.0, 70.0, 60.0), (170.0, 45.0, 80.0)] {
@@ -1488,21 +1332,14 @@ fn figure_drawing(ui: &mut Ui, name: &str, pal: &Palette, w: f32) -> String {
     cap
 }
 
-/// A small "?" button that opens Help at `topic` (context help). Returns
-/// true when clicked.
+/// A small "?" button that opens Help at `topic` (context help). Returns true when clicked.
 pub fn help_button(ui: &mut Ui, topic: &str) -> bool {
     let title = topic_index(topic).map_or("PlumSpirit Help", |i| TOPICS[i].title());
-    ui.small_button("?")
-        .on_hover_text(format!(
-            "Help: {title}{}",
-            super::keybinds::hint(Command::ShowHelp)
-        ))
-        .clicked()
+    ui.small_button("?").on_hover_text(format!("Help: {title}{}", super::keybinds::hint(Command::ShowHelp))).clicked()
 }
 
 impl super::PlumSpiritApp {
-    /// The Help topic for what is shown now (F1, B1-0050): the open window
-    /// that has its own topic, else the main view.
+    /// The Help topic for what is shown now (F1, B1-0050): the open window that has its own topic, else the main view.
     pub(super) fn help_context(&self) -> &'static str {
         use plumspirit_engine::transform::registry::Family;
         if self.settings_window.open {
@@ -1512,11 +1349,7 @@ impl super::PlumSpiritApp {
         } else if self.audio_window.open {
             "playback"
         } else if let Some(t) = &self.tool {
-            if t.spec.family == Family::Generator {
-                "generators"
-            } else {
-                "tools"
-            }
+            if t.spec.family == Family::Generator { "generators" } else { "tools" }
         } else if self.open.is_none() {
             "quick-start"
         } else if self.player_shown() || self.inspector_shown() {
@@ -1566,12 +1399,7 @@ mod tests {
                 egui::Shape::Text(t) => out.push((
                     t.galley.rect.translate(t.pos.to_vec2()),
                     t.galley.text().to_owned(),
-                    t.galley
-                        .rows
-                        .iter()
-                        .map(|r| r.glyphs.len())
-                        .max()
-                        .unwrap_or(0),
+                    t.galley.rows.iter().map(|r| r.glyphs.len()).max().unwrap_or(0),
                 )),
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
                 _ => {}
@@ -1584,11 +1412,9 @@ mod tests {
         out
     }
 
-    /// B2-D03 (owner screenshot 010510: paragraphs squeezed into 1 – 3
-    /// letters per line, side by side): at every window width (a narrow
-    /// window, the 175 % / 30 % UI scales of a 1280-pixel screen in points,
-    /// a wide screen) and Help text size, the article runs top to bottom —
-    /// the first heading above the next — long text wraps into readable
+    /// B2-D03 (owner screenshot 010510: paragraphs squeezed into 1 – 3 letters per line, side by side): at every window
+    /// width (a narrow window, the 175 % / 30 % UI scales of a 1280-pixel screen in points, a wide screen) and Help
+    /// text size, the article runs top to bottom — the first heading above the next — long text wraps into readable
     /// lines and nothing is drawn outside the window, which fits the screen.
     #[test]
     fn help_articles_wrap_top_to_bottom_at_every_width_and_text_size() {
@@ -1598,14 +1424,10 @@ mod tests {
                 let ctx = egui::Context::default();
                 let mut w = HelpWindow::default();
                 w.show_topic("introduction");
-                let screen =
-                    egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(screen_w, 800.0));
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(screen_w, 800.0));
                 let mut shapes = Vec::new();
                 for _ in 0..3 {
-                    let raw = egui::RawInput {
-                        screen_rect: Some(screen),
-                        ..Default::default()
-                    };
+                    let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
                     let mut out = ctx.run_ui(raw, |ui| {
                         let _ = help_window(ui.ctx(), &mut w, percent, pal);
                     });
@@ -1613,13 +1435,9 @@ mod tests {
                     shapes = out.shapes;
                 }
                 let at = format!("{screen_w} pt, text {percent} %");
-                let win = ctx
-                    .memory(|m| m.area_rect(egui::Id::new("plumspirit-help")))
-                    .expect("the Help window is shown");
-                assert!(
-                    win.width() <= screen_w + 1.0,
-                    "{at}: the window fits the screen: {win:?}"
-                );
+                let win =
+                    ctx.memory(|m| m.area_rect(egui::Id::new("plumspirit-help"))).expect("the Help window is shown");
+                assert!(win.width() <= screen_w + 1.0, "{at}: the window fits the screen: {win:?}");
                 let g = galleys(&shapes);
                 for (r, t, widest) in &g {
                     assert!(
@@ -1627,17 +1445,11 @@ mod tests {
                         "{at}: {t:?} at {r:?} is outside the window {win:?}"
                     );
                     if t.chars().count() >= 30 {
-                        assert!(
-                            *widest >= 12,
-                            "{at}: {t:?} is squeezed (widest line {widest} characters)"
-                        );
+                        assert!(*widest >= 12, "{at}: {t:?} is squeezed (widest line {widest} characters)");
                     }
                 }
                 let find = |p: &str| {
-                    g.iter()
-                        .find(|(_, t, _)| t.starts_with(p))
-                        .unwrap_or_else(|| panic!("{at}: {p:?} not drawn"))
-                        .0
+                    g.iter().find(|(_, t, _)| t.starts_with(p)).unwrap_or_else(|| panic!("{at}: {p:?} not drawn")).0
                 };
                 // The bug drew the heading and its paragraph side by side.
                 // The article's heading, not the topic list's entry.
@@ -1658,10 +1470,7 @@ mod tests {
                 );
                 // The next heading, when it is in view, is below the paragraph.
                 if let Some((next, _, _)) = g.iter().find(|(_, t, _)| t == "The window") {
-                    assert!(
-                        next.min.y >= intro.max.y - 0.5,
-                        "{at}: {next:?} / {intro:?}"
-                    );
+                    assert!(next.min.y >= intro.max.y - 0.5, "{at}: {next:?} / {intro:?}");
                 }
             }
         }
@@ -1673,28 +1482,20 @@ mod tests {
     fn every_help_topic_stays_inside_a_narrow_window() {
         let pal = &crate::ui::theme::DARK;
         let ctx = egui::Context::default();
-        let mut w = HelpWindow {
-            open: true,
-            ..HelpWindow::default()
-        };
+        let mut w = HelpWindow { open: true, ..HelpWindow::default() };
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(480.0, 800.0));
         for (i, topic) in TOPICS.iter().enumerate() {
             w.current = i;
             let mut shapes = Vec::new();
             for _ in 0..2 {
-                let raw = egui::RawInput {
-                    screen_rect: Some(screen),
-                    ..Default::default()
-                };
+                let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
                 let mut out = ctx.run_ui(raw, |ui| {
                     let _ = help_window(ui.ctx(), &mut w, 100, pal);
                 });
                 out.textures_delta.clear();
                 shapes = out.shapes;
             }
-            let win = ctx
-                .memory(|m| m.area_rect(egui::Id::new("plumspirit-help")))
-                .unwrap();
+            let win = ctx.memory(|m| m.area_rect(egui::Id::new("plumspirit-help"))).unwrap();
             assert!(win.width() <= 481.0, "{}: {win:?}", topic.id);
             for (r, t, widest) in galleys(&shapes) {
                 assert!(
@@ -1715,10 +1516,7 @@ mod tests {
         assert_eq!(pane_widths(1200.0).0, HELP_LIST_WIDTH);
         // The narrowest window (420 pt) leaves about 404 pt: list 144, article 260.
         let (l, a) = pane_widths(404.0);
-        assert!(
-            (l - 144.0).abs() < 1e-3 && (a - HELP_ARTICLE_MIN).abs() < 1e-3,
-            "{l} {a}"
-        );
+        assert!((l - 144.0).abs() < 1e-3 && (a - HELP_ARTICLE_MIN).abs() < 1e-3, "{l} {a}");
         // Narrower still: the list stops at its minimum, the article takes the rest.
         let (l, a) = pane_widths(380.0);
         assert_eq!((l, a), (HELP_LIST_MIN, 240.0));
@@ -1728,9 +1526,8 @@ mod tests {
         assert_eq!(article_width(2000.0), HELP_ARTICLE_MAX);
     }
 
-    /// L-F12 (contract §022): the Introduction opens with the owner's exact
-    /// sentence, and no topic promises that PlumSpirit fits a fixed amount of
-    /// RAM (what fits is measured, `docs/PERFORMANCE.md`).
+    /// L-F12 (contract §022): the Introduction opens with the owner's exact sentence, and no topic promises that
+    /// PlumSpirit fits a fixed amount of RAM (what fits is measured, `docs/PERFORMANCE.md`).
     #[test]
     fn the_introduction_says_exactly_what_was_asked_and_no_topic_promises_2_gb() {
         const INTRO: &str = "PlumSpirit is a MIDI sequencer and editor built for Black MIDI: \
@@ -1740,10 +1537,7 @@ mod tests {
         let intro = TOPICS.iter().find(|t| t.id == "introduction").unwrap();
         let blocks = parse(intro.text);
         let Some(Block::Para(first)) = blocks.get(1) else {
-            panic!(
-                "the introduction starts with a paragraph: {:?}",
-                blocks.get(1)
-            );
+            panic!("the introduction starts with a paragraph: {:?}", blocks.get(1));
         };
         let text: String = first
             .iter()
@@ -1780,18 +1574,10 @@ mod tests {
             "# T\n\nOne **bold** and `code` with [a link](#glossary) and {key:Undo}.\nSame paragraph.\n\n* item\n  continued\n  * nested\n1. step\n> tip\n\n| A | B |\n|---|---|\n| x | {cmd:Undo} |\n\n{fig:rotate}\n{shortcuts}\n```\ncode\n```\n",
         );
         assert_eq!(b[0], Block::Heading(1, "T".into()));
-        let Block::Para(p) = &b[1] else {
-            panic!("{b:?}")
-        };
+        let Block::Para(p) = &b[1] else { panic!("{b:?}") };
         assert_eq!(p[1], Span::Bold("bold".into()));
         assert_eq!(p[3], Span::Code("code".into()));
-        assert_eq!(
-            p[5],
-            Span::Link {
-                text: "a link".into(),
-                topic: "glossary".into()
-            }
-        );
+        assert_eq!(p[5], Span::Link { text: "a link".into(), topic: "glossary".into() });
         assert_eq!(p[7], Span::Key("Undo".into()));
         assert!(matches!(&p[8], Span::Text(t) if t.ends_with("Same paragraph.")));
         assert!(matches!(&b[2], Block::Bullet(0, s) if s.len() == 3));
@@ -1824,9 +1610,7 @@ mod tests {
         for t in TOPICS {
             for b in parse(t.text) {
                 match &b {
-                    Block::Para(s) | Block::Bullet(_, s) | Block::Step(_, s) | Block::Tip(s) => {
-                        check(s, t.id)
-                    }
+                    Block::Para(s) | Block::Bullet(_, s) | Block::Step(_, s) | Block::Tip(s) => check(s, t.id),
                     Block::Table(rows) => rows.iter().flatten().for_each(|c| check(c, t.id)),
                     Block::Figure(f) => {
                         assert!(FIGURES.contains(&f.as_str()), "{}: figure {f}", t.id)
@@ -1842,9 +1626,7 @@ mod tests {
     #[test]
     fn menu_paths_in_help_name_real_menus() {
         const MENU_SOURCE: &str = include_str!("../ui/menu.rs");
-        const TOP: &[&str] = &[
-            "File", "Edit", "Tools", "Plugins", "Song", "View", "Playback", "Help",
-        ];
+        const TOP: &[&str] = &["File", "Edit", "Tools", "Plugins", "Song", "View", "Playback", "Help"];
         let labels: Vec<String> = crate::app::keybinds::bindable()
             .into_iter()
             .chain(MENU_ONLY.iter().copied())
@@ -1869,11 +1651,7 @@ mod tests {
                             || labels.iter().any(|l| l.trim_end_matches('…') == bare)
                             || EXTRA_MENU_ENTRIES.contains(&bare)
                             || tool_rows().iter().any(|r| r.0 == bare || r.1 == bare);
-                        assert!(
-                            known,
-                            "{}: “{part}” in **{path}** is not in the menus",
-                            t.id
-                        );
+                        assert!(known, "{}: “{part}” in **{path}** is not in the menus", t.id);
                     }
                 }
             }
@@ -1891,19 +1669,15 @@ mod tests {
         }
         let rows = tool_rows();
         // Every tool but the built-in plugins' (they are in the Plugins menu).
-        let in_menu = plumspirit_engine::transform::registry()
-            .iter()
-            .filter(|t| (t.spec)().family != plumspirit_engine::transform::registry::Family::Plugin)
+        let in_menu = super::super::tools::menu_tools()
+            .filter(|(_, t)| (t.spec)().family != plumspirit_engine::transform::registry::Family::Plugin)
             .count();
         assert_eq!(rows.len(), in_menu, "every tool listed once");
         assert!(rows.iter().all(|r| !r.1.is_empty() && !r.2.is_empty()));
         // Searching finds a tool by its name in the Note Tools topic.
         let (_, name, _) = rows[0];
         let hits = Index::build().search(name);
-        assert!(
-            hits.iter().any(|h| TOPICS[h.0].id == "tools"),
-            "{name}: {hits:?}"
-        );
+        assert!(hits.iter().any(|h| TOPICS[h.0].id == "tools"), "{name}: {hits:?}");
     }
 
     #[test]
@@ -1919,11 +1693,7 @@ mod tests {
         for (i, _, _) in hits {
             let (title, pieces) = &idx.topics[i];
             for w in ["track", "clip"] {
-                assert!(
-                    title.contains(w) || pieces.iter().any(|p| p.lower.contains(w)),
-                    "{w} in {}",
-                    TOPICS[i].id
-                );
+                assert!(title.contains(w) || pieces.iter().any(|p| p.lower.contains(w)), "{w} in {}", TOPICS[i].id);
             }
         }
     }

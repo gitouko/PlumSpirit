@@ -1,13 +1,11 @@
-//! Compact track list on the left. The Conductor (the song's tempo, time
-//! signatures and markers) is pinned at the top; below it, the tracks — Standard
-//! MIDI File tracks, not MIDI channels. The list is virtualised, so files with
+//! Compact track list on the left. The Conductor (the song's tempo, time signatures and markers) is pinned at the top;
+//! below it, the tracks — Standard MIDI File tracks, not MIDI channels. The list is virtualised, so files with
 //! thousands of tracks stay fast.
 //!
-//! Each row has **M** (Mute) and **S** (Solo) buttons. Click a row to make it
-//! active, Ctrl+click to add it to the track selection (Select Range,
-//! Selected tracks), double-click (or right-click, Track Properties…) to edit
-//! its properties. A track that does not play is drawn dimmed with its name
-//! struck through (muted) or in italics (silenced by another track's Solo).
+//! Each row has **M** (Mute) and **S** (Solo) buttons. Click a row to make it active, Ctrl+click to add it to the track
+//! selection (Select Range, Selected tracks), double-click (or right-click, Track Properties…) to edit its properties.
+//! A track that does not play is drawn dimmed with its name struck through (muted) or in italics (silenced by another
+//! track's Solo).
 
 use crate::ui::theme::{Palette, size, space};
 use egui::text::{LayoutJob, TextWrapping};
@@ -16,25 +14,37 @@ use plumspirit_engine::midi::group_digits;
 use plumspirit_engine::model::PlumDocument;
 
 pub const PANEL_WIDTH: f32 = 216.0;
+/// v1.1 (V11-UI-06): the track panel's narrowest and widest drag width.
+pub const PANEL_MIN_WIDTH: f32 = 180.0;
+pub const PANEL_MAX_WIDTH: f32 = 560.0;
+/// The panel never takes more than this share of the window (the editor keeps room at the smallest window size).
+pub const PANEL_MAX_SHARE: f32 = 0.45;
+
+/// V11-UI-06: the width range the track panel may be dragged to in a window `window_w` wide.
+pub fn panel_width_range(window_w: f32) -> (f32, f32) {
+    let max = (window_w * PANEL_MAX_SHARE).clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH);
+    (PANEL_MIN_WIDTH, max)
+}
 /// Row height of the list next to the Piano Roll (and of the Conductor row).
 pub const ROW_H: f32 = 26.0;
+/// V112-UI-02: height of the drag handle on top of the track tools (Subchannel, Add / Delete Track). Dragged all the
+/// way down, the tools shrink to this handle and the list (and the Track List timeline beside it) takes the room.
+pub const TOOLS_HANDLE_H: f32 = 8.0;
 
-/// v0.9 (V09-S08): how the list lays out its rows. Next to the Track List
-/// the rows take the Track List's row height, and a wheel over the timeline
-/// scrolls this list (one vertical scroll for both).
+/// v0.9 (V09-S08): how the list lays out its rows. Next to the Track List the rows take the Track List's row height,
+/// and a wheel over the timeline scrolls this list (one vertical scroll for both).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowLayout {
     pub row_h: f32,
     /// Scroll the list to this offset (points) this frame.
     pub scroll_to: Option<f32>,
+    /// V112-UI-02: the height the user dragged the track tools to (points, handle included); `None`: all of them shown.
+    pub tools_h: Option<f32>,
 }
 
 impl Default for RowLayout {
     fn default() -> Self {
-        RowLayout {
-            row_h: ROW_H,
-            scroll_to: None,
-        }
+        RowLayout { row_h: ROW_H, scroll_to: None, tools_h: None }
     }
 }
 
@@ -53,6 +63,11 @@ pub struct RowGeometry {
     pub content_h: f32,
     /// The rows drawn this frame: (index into the visible-rows table, top y).
     pub rows: Vec<(usize, f32)>,
+    /// V112-UI-02: the track tools' height after this frame's drag on their
+    /// handle (`None`: all of them shown) — kept by the caller.
+    pub tools_h: Option<f32>,
+    /// Where the track tools' drag handle was drawn.
+    pub tools_handle: Rect,
 }
 
 impl Default for RowGeometry {
@@ -64,6 +79,8 @@ impl Default for RowGeometry {
             scroll: 0.0,
             content_h: 0.0,
             rows: Vec::new(),
+            tools_h: None,
+            tools_handle: Rect::ZERO,
         }
     }
 }
@@ -82,17 +99,12 @@ impl RowGeometry {
         self.list.top() - self.scroll + r as f32 * self.row_h
     }
 
-    /// The visible-rows entry under screen y `y` inside the list, if any of
-    /// the `count` rows is there.
+    /// The visible-rows entry under screen y `y` inside the list, if any of the `count` rows is there.
     pub fn row_at(&self, y: f32, count: usize) -> Option<usize> {
         if !(self.list.top()..self.list.bottom()).contains(&y) || self.row_h <= 0.0 {
             return None;
         }
-        if let Some(&(r, _)) = self
-            .rows
-            .iter()
-            .find(|&&(_, top)| y >= top && y < top + self.row_h)
-        {
+        if let Some(&(r, _)) = self.rows.iter().find(|&&(_, top)| y >= top && y < top + self.row_h) {
             return Some(r);
         }
         let r = ((y - self.list.top() + self.scroll) / self.row_h).floor();
@@ -114,17 +126,16 @@ pub enum TrackAction {
     SelectRange(usize),
     /// v0.7: add an empty sibling track after this track's subtree.
     AddBelow(usize),
-    /// B2-F03: Add Tracks… (a count, in a dialog) at this place; `None` =
-    /// the active context (below the active track, at the end from the
-    /// Conductor).
+    /// B2-F03: Add Tracks… (a count, in a dialog) at this place; `None` = the active context (below the active track,
+    /// at the end from the Conductor).
     AddTracks(Option<plumspirit_engine::editor::folders::AddTracksAt>),
-    /// v0.9 V09-S10: the Conductor menu's Add Tempo Change / Time Signature /
-    /// Marker, at a tick (the Track List's Conductor lane) or at the edit
-    /// position (`None`).
+    /// v0.9 V09-S10: the Conductor menu's Add Tempo Change / Time Signature / Marker, at a tick (the Track List's
+    /// Conductor lane) or at the edit position (`None`).
     ConductorAdd(ConductorAdd, Option<u64>),
-    /// v0.9 §041 (V09-0030): Add Piano Roll Clip on this track at the edit
-    /// cursor (one bar, snapped; the Track List row menu adds at the
-    /// clicked tick through its own clip intent).
+    /// v1.1 V11-CON-01: Conductor Properties… from the Conductor's menu.
+    ConductorProperties,
+    /// v0.9 §041 (V09-0030): Add Piano Roll Clip on this track at the edit cursor (one bar, snapped; the Track List row
+    /// menu adds at the clicked tick through its own clip intent).
     AddClip(usize),
     /// v0.7: delete this track (or the selection it belongs to), with subtracks.
     DeleteTracks(usize),
@@ -134,8 +145,7 @@ pub enum TrackAction {
         target: usize,
         place: plumspirit_engine::history::TrackPlace,
     },
-    /// v0.7: move a track (or the selection it belongs to) one sibling down
-    /// (true) / up.
+    /// v0.7: move a track (or the selection it belongs to) one sibling down (true) / up.
     Nudge(usize, bool),
     /// v0.7: indent (true) / outdent a track.
     Indent(usize, bool),
@@ -143,13 +153,18 @@ pub enum TrackAction {
     Add,
     Delete,
     Properties(usize),
+    /// v1.1 V11-INST-01: Instrument… for this track / subtrack.
+    Instrument(usize),
+    /// v1.1 V11-MIC-01: Layers… of this track / subtrack.
+    Layers(usize),
+    /// v1.1 V11-AUT-01: Automation Clip… of this track / subtrack.
+    Automation(usize),
     FitEnd(usize),
     ToggleMute(usize),
     /// Solo; `true` = keep other soloed tracks (Ctrl+click).
     ToggleSolo(usize, bool),
     PlayAll,
-    /// L-F08: monitor exactly the selected tracks (or the clicked one) /
-    /// back to the song's own Mute / Solo.
+    /// L-F08: monitor exactly the selected tracks (or the clicked one) / back to the song's own Mute / Solo.
     PlayOnlySelected,
     RestoreAllTracks,
     /// v0.8 §204: Mute / Unmute every track of the selection the clicked
@@ -245,44 +260,28 @@ const SWATCHES_PER_ROW: usize = 8;
 const INDENT: f32 = 12.0;
 const MAX_INDENT_LEVELS: u32 = 8;
 
-/// B1-0069: the M / S buttons of a track row at `rect` (painted box, hit
-/// rectangle) — Mute left of Solo. The painted boxes stay compact; each hit
-/// rectangle reaches half-way into the gap between them and nearly the full
-/// row height, so both targets are at least [`size::MIN_TARGET`] square.
+/// B1-0069: the M / S buttons of a track row at `rect` (painted box, hit rectangle) — Mute left of Solo. The painted
+/// boxes stay compact; each hit rectangle reaches half-way into the gap between them and nearly the full row height, so
+/// both targets are at least [`size::MIN_TARGET`] square.
 pub fn ms_rects(rect: Rect) -> [(Rect, Rect); 2] {
     // L-F10: larger boxes (19 → 22 px).
     const BOX: f32 = 22.0;
     const GAP: f32 = 4.0;
-    let s = Rect::from_center_size(
-        Pos2::new(rect.right() - 4.0 - BOX / 2.0, rect.center().y),
-        Vec2::splat(BOX),
-    );
+    let s = Rect::from_center_size(Pos2::new(rect.right() - 4.0 - BOX / 2.0, rect.center().y), Vec2::splat(BOX));
     let m = s.translate(Vec2::new(-(BOX + GAP), 0.0));
     let hit_h = (rect.height() - 2.0).max(BOX);
     let hit = |r: Rect, left: f32, right: f32| {
-        Rect::from_min_max(
-            Pos2::new(left, r.center().y - hit_h / 2.0),
-            Pos2::new(right, r.center().y + hit_h / 2.0),
-        )
+        Rect::from_min_max(Pos2::new(left, r.center().y - hit_h / 2.0), Pos2::new(right, r.center().y + hit_h / 2.0))
     };
     let mid = (m.right() + s.left()) / 2.0;
-    [
-        (m, hit(m, m.left() - GAP / 2.0, mid)),
-        (s, hit(s, mid, s.right() + 2.0)),
-    ]
+    [(m, hit(m, m.left() - GAP / 2.0, mid)), (s, hit(s, mid, s.right() + 2.0))]
 }
 
 /// A small square toggle (M / S) painted in the row; returns true when clicked.
 #[allow(clippy::too_many_arguments)] // one helper, two call sites
 fn ms_button(
-    ui: &mut egui::Ui,
-    (rect, hit): (Rect, Rect),
-    id: egui::Id,
-    label: &str,
-    on: bool,
-    on_color: egui::Color32,
-    pal: &Palette,
-    tip: &str,
+    ui: &mut egui::Ui, (rect, hit): (Rect, Rect), id: egui::Id, label: &str, on: bool, on_color: egui::Color32,
+    pal: &Palette, tip: &str,
 ) -> (bool, bool) {
     let resp = ui.interact(hit, id, Sense::click()).on_hover_text(tip);
     let p = ui.painter_at(rect.expand(2.0));
@@ -294,12 +293,7 @@ fn ms_button(
         egui::Color32::TRANSPARENT
     };
     p.rect_filled(rect, 0.0, fill);
-    p.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, if on { on_color } else { pal.panel_border }),
-        egui::StrokeKind::Inside,
-    );
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, if on { on_color } else { pal.panel_border }), egui::StrokeKind::Inside);
     p.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -309,37 +303,18 @@ fn ms_button(
     );
     if resp.has_focus() {
         // B1-0069: keyboard focus is always visible.
-        p.rect_stroke(
-            rect.expand(1.0),
-            0.0,
-            Stroke::new(2.0, pal.accent),
-            egui::StrokeKind::Inside,
-        );
+        p.rect_stroke(rect.expand(1.0), 0.0, Stroke::new(2.0, pal.accent), egui::StrokeKind::Inside);
     }
     (resp.clicked(), resp.ctx.input(|i| i.modifiers.command))
 }
 
 /// A small metronome drawn with shapes (the Conductor's icon).
 fn conductor_icon(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    let body = vec![
-        c + Vec2::new(-4.5, 6.0),
-        c + Vec2::new(4.5, 6.0),
-        c + Vec2::new(2.0, -6.0),
-        c + Vec2::new(-2.0, -6.0),
-    ];
-    p.add(egui::Shape::convex_polygon(
-        body,
-        egui::Color32::TRANSPARENT,
-        Stroke::new(1.2, color),
-    ));
-    p.line_segment(
-        [c + Vec2::new(0.0, 4.0), c + Vec2::new(3.5, -5.0)],
-        Stroke::new(1.2, color),
-    );
-    p.line_segment(
-        [c + Vec2::new(-4.5, 6.0), c + Vec2::new(4.5, 6.0)],
-        Stroke::new(1.5, color),
-    );
+    let body =
+        vec![c + Vec2::new(-4.5, 6.0), c + Vec2::new(4.5, 6.0), c + Vec2::new(2.0, -6.0), c + Vec2::new(-2.0, -6.0)];
+    p.add(egui::Shape::convex_polygon(body, egui::Color32::TRANSPARENT, Stroke::new(1.2, color)));
+    p.line_segment([c + Vec2::new(0.0, 4.0), c + Vec2::new(3.5, -5.0)], Stroke::new(1.2, color));
+    p.line_segment([c + Vec2::new(-4.5, 6.0), c + Vec2::new(4.5, 6.0)], Stroke::new(1.5, color));
 }
 
 #[allow(clippy::too_many_arguments)] // one call site; plain values
@@ -364,20 +339,13 @@ pub fn track_panel(
 ) -> (Option<TrackAction>, RowGeometry) {
     let mut out = None;
     let row_h = layout.row_h.max(1.0);
-    let mut geo = RowGeometry {
-        row_h,
-        ..RowGeometry::default()
-    };
+    let mut geo = RowGeometry { row_h, tools_h: layout.tools_h, ..RowGeometry::default() };
     ui.add_space(space::NORMAL);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Tracks").size(size::EMPHASIS).strong());
         if let Some(d) = doc {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(d.track_count().to_string())
-                        .size(size::SMALL)
-                        .color(pal.text_weak),
-                );
+                ui.label(RichText::new(d.track_count().to_string()).size(size::SMALL).color(pal.text_weak));
                 if d.tracks().iter().any(|t| t.mute || t.solo)
                     && ui
                         .small_button(RichText::new("Play All").size(size::SMALL))
@@ -392,50 +360,58 @@ pub fn track_panel(
     // L-F08 / L-F10 (contract §016): the current track's Mute / Solo as
     // larger buttons, and monitoring (Play Only Selected / Restore All).
     if let Some(d) = doc {
-        ui.horizontal(|ui| {
-            if let Some(t) = (!conductor_active).then(|| d.track(active)).flatten() {
-                let big = |ui: &mut egui::Ui, text: &str, on: bool, color: egui::Color32, tip: &str| {
-                    let rt = RichText::new(text).size(size::BODY).strong();
-                    let b = egui::Button::new(if on { rt.color(pal.panel_bg) } else { rt })
-                        .fill(if on { color } else { egui::Color32::TRANSPARENT })
-                        .stroke(Stroke::new(1.0, if on { color } else { pal.panel_border }))
-                        .min_size(Vec2::new(30.0, 24.0));
-                    ui.add(b).on_hover_text(tip).clicked()
-                };
-                let muted_solo = t.mute && t.solo;
-                if big(
-                    ui,
-                    "M",
-                    t.mute,
-                    pal.warning,
-                    &format!(
-                        "Mute the current track ({}){}",
-                        t.display_name(active),
-                        crate::app::keybinds::hint(crate::app::commands::Command::MuteCurrentTrack)
-                    ),
-                ) {
-                    out = Some(TrackAction::ToggleMute(active));
-                }
-                if big(
-                    ui,
-                    "S",
-                    t.solo && !t.mute,
-                    pal.accent,
-                    &if muted_solo {
-                        "Soloed but muted: Mute wins over Solo, so this track does not play. Unmute it, or click to un-solo.".to_owned()
-                    } else {
-                        format!(
-                            "Solo the current track ({}){}",
+        // V11-UI-01: the monitor button (Play Only Selected / Restore All) never overlaps the current track's M / S /
+        // "current" — when the row is too narrow it moves to a row of its own (DOCX p.10, image 7).
+        let monitor_text = if d.project().monitor.is_some() { "Restore All" } else { "Play Only Selected" };
+        let (mut left_out, mut right_out) = (None, None);
+        left_right_row(
+            ui,
+            |ui| {
+                if let Some(t) = (!conductor_active).then(|| d.track(active)).flatten() {
+                    let big = |ui: &mut egui::Ui, text: &str, on: bool, color: egui::Color32, tip: &str| {
+                        let rt = RichText::new(text).size(size::BODY).strong();
+                        let b = egui::Button::new(if on { rt.color(pal.panel_bg) } else { rt })
+                            .fill(if on { color } else { egui::Color32::TRANSPARENT })
+                            .stroke(Stroke::new(1.0, if on { color } else { pal.panel_border }))
+                            .min_size(Vec2::new(30.0, 24.0));
+                        ui.add(b).on_hover_text(tip).clicked()
+                    };
+                    let muted_solo = t.mute && t.solo;
+                    if big(
+                        ui,
+                        "M",
+                        t.mute,
+                        pal.warning,
+                        &format!(
+                            "Mute the current track ({}){}",
                             t.display_name(active),
-                            crate::app::keybinds::hint(crate::app::commands::Command::SoloCurrentTrack)
-                        )
-                    },
-                ) {
-                    out = Some(TrackAction::ToggleSolo(active, false));
+                            crate::app::keybinds::hint(crate::app::commands::Command::MuteCurrentTrack)
+                        ),
+                    ) {
+                        left_out = Some(TrackAction::ToggleMute(active));
+                    }
+                    if big(
+                        ui,
+                        "S",
+                        t.solo && !t.mute,
+                        pal.accent,
+                        &if muted_solo {
+                            "Soloed but muted: Mute wins over Solo, so this track does not play. Unmute it, or click to un-solo.".to_owned()
+                        } else {
+                            format!(
+                                "Solo the current track ({}){}",
+                                t.display_name(active),
+                                crate::app::keybinds::hint(crate::app::commands::Command::SoloCurrentTrack)
+                            )
+                        },
+                    ) {
+                        left_out = Some(TrackAction::ToggleSolo(active, false));
+                    }
+                    ui.label(RichText::new("current").size(size::SMALL).color(pal.text_weak));
                 }
-                ui.label(RichText::new("current").size(size::SMALL).color(pal.text_weak));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            },
+            monitor_text,
+            |ui| {
                 match &d.project().monitor {
                     Some(m) => {
                         if ui
@@ -448,7 +424,7 @@ pub fn track_panel(
                             ))
                             .clicked()
                         {
-                            out = Some(TrackAction::RestoreAllTracks);
+                            right_out = Some(TrackAction::RestoreAllTracks);
                         }
                     }
                     None => {
@@ -460,12 +436,15 @@ pub fn track_panel(
                             ))
                             .clicked()
                         {
-                            out = Some(TrackAction::PlayOnlySelected);
+                            right_out = Some(TrackAction::PlayOnlySelected);
                         }
                     }
                 }
-            });
-        });
+            },
+        );
+        if out.is_none() {
+            out = left_out.or(right_out);
+        }
     }
     ui.add_space(space::MICRO);
     let Some(doc) = doc else {
@@ -475,28 +454,20 @@ pub fn track_panel(
     };
     // The Conductor row: always first, never scrolls away, cannot be deleted.
     {
-        let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
         geo.conductor = rect;
         let p = ui.painter_at(rect);
         if conductor_active {
             p.rect_filled(rect, 0.0, pal.accent_weak);
             p.rect_filled(
-                Rect::from_min_size(
-                    rect.min + Vec2::new(0.0, 4.0),
-                    Vec2::new(3.0, rect.height() - 8.0),
-                ),
+                Rect::from_min_size(rect.min + Vec2::new(0.0, 4.0), Vec2::new(3.0, rect.height() - 8.0)),
                 0.0,
                 pal.accent,
             );
         } else if resp.hovered() {
             p.rect_filled(rect, 0.0, pal.roll_black_row);
         }
-        conductor_icon(
-            &p,
-            Pos2::new(rect.left() + 14.0, rect.center().y),
-            pal.accent,
-        );
+        conductor_icon(&p, Pos2::new(rect.left() + 14.0, rect.center().y), pal.accent);
         p.text(
             Pos2::new(rect.left() + 36.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -524,34 +495,29 @@ pub fn track_panel(
         ));
         // v0.9 V09-S10 (§043): the Conductor's own menu (at the edit position).
         resp.context_menu(|ui| {
-            if let Some(a) = conductor_menu(
-                ui,
-                editable,
-                c.timing_editable(),
-                c.markers_editable(),
-                None,
-            ) {
+            if let Some(a) = conductor_menu(ui, editable, c.timing_editable(), c.markers_editable(), None) {
                 out = Some(a);
             }
         });
         ui.add_space(2.0);
         let y = ui.cursor().top();
-        ui.painter()
-            .hline(rect.x_range(), y, Stroke::new(1.0, pal.panel_border));
+        ui.painter().hline(rect.x_range(), y, Stroke::new(1.0, pal.panel_border));
         ui.add_space(3.0);
     }
     // The subchannel section (three rows) and the Add / Delete footer stay
     // visible below the list at every window height.
     let sub_h = if sub.is_some() { 92.0 } else { 0.0 };
-    // B2-F03: the buttons wrap onto a second row (Add Track, Add Tracks… |
-    // Delete Track).
+    // B2-F03: the buttons wrap onto a second row (Add Track, Add Tracks… | Delete Track).
     let button_row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let footer_h = 44.0 + button_row + sub_h;
-    let list_h = (ui.available_height() - footer_h).max(row_h);
+    // V112-UI-02: the tools' top edge is a drag handle; shrunk, they scroll
+    // inside their height (down to the handle alone).
+    // (The handle takes the place of the small gap and line above them.)
+    let tools_full = footer_h + (TOOLS_HANDLE_H - space::MICRO).max(0.0);
+    let tools_h = layout.tools_h.map_or(tools_full, |h| h.clamp(TOOLS_HANDLE_H, tools_full));
+    let list_h = (ui.available_height() - tools_h).max(row_h);
     let eligible = plumspirit_engine::playback::eligibility(doc);
-    let mut area = egui::ScrollArea::vertical()
-        .max_height(list_h)
-        .auto_shrink([false, false]);
+    let mut area = egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]);
     if let Some(y) = layout.scroll_to {
         area = area.vertical_scroll_offset(y.max(0.0));
     }
@@ -593,8 +559,19 @@ pub fn track_panel(
                         Sense::click()
                     },
                 );
-                if editable {
+                // V11-ONI-01 (Flopp, Domino behaviour): Shift+drag over the
+                // rows shows / hides each track passed as Onion Skin ghosts
+                // (the state the first track gets); a plain drag still
+                // reorders, Shift+click still selects a range.
+                let shift_drag = ui.input(|inp| inp.modifiers.shift);
+                if editable && !shift_drag && paint.is_none() {
                     resp.dnd_set_drag_payload(DragTrack(i));
+                }
+                if editable && shift_drag && resp.drag_started() && i != active {
+                    let on = !ghosts.contains(&i);
+                    paint = Some(on);
+                    ui.data_mut(|d| d.insert_temp(paint_id, on));
+                    onion_set.push(i);
                 }
                 // Drop target: the upper third = before, the lower third =
                 // after, the middle = into (as the last subtrack).
@@ -958,6 +935,8 @@ pub fn track_panel(
             }
         });
     ui.spacing_mut().item_spacing.y = spacing_y;
+    onion_set.sort_unstable();
+    onion_set.dedup();
     if let Some(on) = paint
         && !onion_set.is_empty()
         && out.is_none()
@@ -967,86 +946,112 @@ pub fn track_panel(
     geo.list = shown.inner_rect;
     geo.scroll = shown.state.offset.y;
     geo.content_h = shown.content_size.y;
-    // v0.9 V09-S10: the list's empty space below the rows has its own menu
-    // (Add Track, New Folder).
+    // v0.9 V09-S10: the list's empty space below the rows has its own menu (Add Track, New Folder).
     let below_top = geo.list.top() + geo.content_h - geo.scroll;
     if below_top < geo.list.bottom() - 1.0 {
-        let below = Rect::from_min_max(
-            Pos2::new(geo.list.left(), below_top.max(geo.list.top())),
-            geo.list.max,
-        );
-        ui.interact(below, ui.id().with("tracks_empty_space"), Sense::click())
-            .context_menu(|ui| {
-                if let Some(a) = empty_menu(ui, editable) {
-                    out = Some(a);
-                }
-            });
+        let below = Rect::from_min_max(Pos2::new(geo.list.left(), below_top.max(geo.list.top())), geo.list.max);
+        ui.interact(below, ui.id().with("tracks_empty_space"), Sense::click()).context_menu(|ui| {
+            if let Some(a) = empty_menu(ui, editable) {
+                out = Some(a);
+            }
+        });
     }
-    ui.add_space(space::MICRO);
+    // V112-UI-02: the handle (drag: resize; double-click: hide / show).
+    let (handle, hresp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), TOOLS_HANDLE_H), Sense::click_and_drag());
+    geo.tools_handle = handle;
+    let hot = hresp.hovered() || hresp.dragged();
     ui.painter().hline(
         ui.max_rect().x_range(),
-        ui.cursor().top(),
-        Stroke::new(1.0, pal.panel_border),
+        handle.center().y,
+        Stroke::new(1.0, if hot { pal.text_weak } else { pal.panel_border }),
     );
-    if let Some(sv) = sub {
-        subchannel_section(ui, sv, editable, pal, dark, &mut out);
-        ui.painter().hline(
-            ui.max_rect().x_range(),
-            ui.cursor().top(),
-            Stroke::new(1.0, pal.panel_border),
+    for k in -1..=1 {
+        ui.painter().circle_filled(
+            Pos2::new(handle.center().x + k as f32 * 5.0, handle.center().y),
+            if hot { 1.6 } else { 1.2 },
+            pal.text_weak,
         );
     }
-    ui.add_space(space::NORMAL);
-    // v0.8 §204: the Delete button follows the multi-selection (it used to
-    // delete only the active track while several were selected).
-    let multi_delete = !conductor_active
-        && doc
-            .track(active)
-            .is_some_and(|t| acts_on_several(selected, Some(t.id()), t.id()));
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled(editable, Button::new("+ Add Track"))
-            .on_hover_text("Add an empty track and make it active")
-            .clicked()
-        {
-            out = Some(TrackAction::Add);
-        }
-        if ui
-            .add_enabled(editable, Button::new("Add Tracks…"))
-            .on_hover_text(format!(
-                "Add several empty tracks below the active track (at the end from the Conductor), in one step{}",
-                crate::app::keybinds::hint(crate::app::commands::Command::AddTracks)
-            ))
-            .clicked()
-        {
-            out = Some(TrackAction::AddTracks(None));
-        }
-        if ui
-            .add_enabled(
-                editable,
-                Button::new(if multi_delete {
-                    "Delete Tracks"
-                } else {
-                    "Delete Track"
-                }),
-            )
-            .on_hover_text(if multi_delete {
-                "Delete the selected tracks (with their subtracks) after a confirmation"
-            } else {
-                "Delete the active track and all of its events (the Conductor cannot be deleted)"
-            })
-            .clicked()
-        {
-            out = Some(TrackAction::Delete);
-        }
-    });
+    let hresp = hresp
+        .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_text(
+            "Drag to resize the track tools (Subchannel, Add / Delete Track) — the track list gets the room. Double-click: hide or show them.",
+        );
+    if hresp.dragged() {
+        let h = (tools_h - hresp.drag_delta().y).clamp(TOOLS_HANDLE_H, tools_full);
+        geo.tools_h = (h < tools_full - 0.5).then_some(h);
+    }
+    if hresp.double_clicked() {
+        geo.tools_h = (tools_h > TOOLS_HANDLE_H + 0.5).then_some(TOOLS_HANDLE_H);
+    }
+    let tools_body = (tools_h - TOOLS_HANDLE_H).max(0.0);
+    if tools_body >= 1.0 {
+        egui::ScrollArea::vertical()
+            .id_salt("track_tools")
+            .max_height(tools_body)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+            if let Some(sv) = sub {
+                subchannel_section(ui, sv, editable, pal, dark, &mut out);
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    ui.cursor().top(),
+                    Stroke::new(1.0, pal.panel_border),
+                );
+            }
+            ui.add_space(space::NORMAL);
+            // v0.8 §204: the Delete button follows the multi-selection (it used to
+            // delete only the active track while several were selected).
+            let multi_delete = !conductor_active
+                && doc
+                    .track(active)
+                    .is_some_and(|t| acts_on_several(selected, Some(t.id()), t.id()));
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(editable, Button::new("+ Add Track"))
+                    .on_hover_text("Add an empty track and make it active")
+                    .clicked()
+                {
+                    out = Some(TrackAction::Add);
+                }
+                if ui
+                    .add_enabled(editable, Button::new("Add Tracks…"))
+                    .on_hover_text(format!(
+                        "Add several empty tracks below the active track (at the end from the Conductor), in one step{}",
+                        crate::app::keybinds::hint(crate::app::commands::Command::AddTracks)
+                    ))
+                    .clicked()
+                {
+                    out = Some(TrackAction::AddTracks(None));
+                }
+                if ui
+                    .add_enabled(
+                        editable,
+                        Button::new(if multi_delete {
+                            "Delete Tracks"
+                        } else {
+                            "Delete Track"
+                        }),
+                    )
+                    .on_hover_text(if multi_delete {
+                        "Delete the selected tracks (with their subtracks) after a confirmation"
+                    } else {
+                        "Delete the active track and all of its events (the Conductor cannot be deleted)"
+                    })
+                    .clicked()
+                {
+                    out = Some(TrackAction::Delete);
+                }
+            });
+            });
+    }
     (out, geo)
 }
 
-/// What the track menu needs. One builder serves the panel's row, the Track
-/// List's row (inside "Track “name” ▸") and the clip menu's Track ▸ (v0.9
-/// §043 / §199, `docs/v0_9/CONTEXT_MATRIX.md`): the same actions from every
-/// place a track is the context.
+/// What the track menu needs. One builder serves the panel's row, the Track List's row (inside "Track “name” ▸") and
+/// the clip menu's Track ▸ (v0.9 §043 / §199, `docs/v0_9/CONTEXT_MATRIX.md`): the same actions from every place a track
+/// is the context.
 pub struct TrackMenu<'a> {
     pub doc: &'a PlumDocument,
     pub index: usize,
@@ -1085,18 +1090,30 @@ pub fn track_menu(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
         );
         ui.separator();
     }
+    item(ui, editable, "Track Properties…", "", TrackAction::Properties(i));
     item(
         ui,
         editable,
-        "Track Properties…",
-        "",
-        TrackAction::Properties(i),
+        "Instrument…",
+        "The General MIDI instrument (Program Change, optional Bank Select) this track plays",
+        TrackAction::Instrument(i),
+    );
+    item(
+        ui,
+        true,
+        "Layers…",
+        "Microtracks: separate layers of this track's notes to draw, hide and lock independently (they play and export as this track)",
+        TrackAction::Layers(i),
+    );
+    item(
+        ui,
+        true,
+        "Automation Clip…",
+        "A Control Change or Pitch Bend curve with an optional LFO, written as this track's channel events",
+        TrackAction::Automation(i),
     );
     if ui
-        .add_enabled(
-            editable && track.end_of_track_tick.is_some(),
-            Button::new("Fit Track End to Content"),
-        )
+        .add_enabled(editable && track.end_of_track_tick.is_some(), Button::new("Fit Track End to Content"))
         .on_disabled_hover_text("The track end already fits its content.")
         .clicked()
     {
@@ -1104,8 +1121,7 @@ pub fn track_menu(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
         ui.close();
     }
     ui.separator();
-    // v0.8 §204: with several tracks selected, Mute / Solo act on the whole
-    // selection (the M / S buttons stay per row).
+    // v0.8 §204: with several tracks selected, Mute / Solo act on the whole selection (the M / S buttons stay per row).
     let multi = acts_on_several(m.selected, m.active, track.id());
     let mut item = |ui: &mut egui::Ui, enabled: bool, label: &str, tip: &str, act: TrackAction| {
         let mut r = ui.add_enabled(enabled, Button::new(label));
@@ -1128,11 +1144,7 @@ pub fn track_menu(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
         true,
         mute_label,
         "",
-        if multi {
-            TrackAction::MuteSelection(i, !track.mute)
-        } else {
-            TrackAction::ToggleMute(i)
-        },
+        if multi { TrackAction::MuteSelection(i, !track.mute) } else { TrackAction::ToggleMute(i) },
     );
     let solo_label = match (multi, track.solo) {
         (true, _) => "Solo Selected Tracks",
@@ -1144,71 +1156,19 @@ pub fn track_menu(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
         true,
         solo_label,
         "",
-        if multi {
-            TrackAction::SoloSelection(i)
-        } else {
-            TrackAction::ToggleSolo(i, false)
-        },
+        if multi { TrackAction::SoloSelection(i) } else { TrackAction::ToggleSolo(i, false) },
     );
-    item(
-        ui,
-        true,
-        "Play Only Selected Tracks",
-        "",
-        TrackAction::PlayOnlySelected,
-    );
-    item(
-        ui,
-        true,
-        "Restore All Tracks",
-        "",
-        TrackAction::RestoreAllTracks,
-    );
-    item(
-        ui,
-        true,
-        "Play All (clear Mute / Solo)",
-        "",
-        TrackAction::PlayAll,
-    );
+    item(ui, true, "Play Only Selected Tracks", "", TrackAction::PlayOnlySelected);
+    item(ui, true, "Restore All Tracks", "", TrackAction::RestoreAllTracks);
+    item(ui, true, "Play All (clear Mute / Solo)", "", TrackAction::PlayAll);
     if row.has_children {
-        item(
-            ui,
-            true,
-            "Mute Track + Subtracks",
-            "",
-            TrackAction::MuteSubtree(i, true),
-        );
-        item(
-            ui,
-            true,
-            "Unmute Track + Subtracks",
-            "",
-            TrackAction::MuteSubtree(i, false),
-        );
-        item(
-            ui,
-            true,
-            "Solo Track + Subtracks",
-            "",
-            TrackAction::SoloSubtree(i),
-        );
+        item(ui, true, "Mute Track + Subtracks", "", TrackAction::MuteSubtree(i, true));
+        item(ui, true, "Unmute Track + Subtracks", "", TrackAction::MuteSubtree(i, false));
+        item(ui, true, "Solo Track + Subtracks", "", TrackAction::SoloSubtree(i));
     }
     ui.separator();
-    item(
-        ui,
-        editable,
-        "Add Subtrack",
-        "",
-        TrackAction::AddSubtrack(i),
-    );
-    item(
-        ui,
-        editable,
-        "Add Subtracks…",
-        "",
-        TrackAction::AddSubtracks(i),
-    );
+    item(ui, editable, "Add Subtrack", "", TrackAction::AddSubtrack(i));
+    item(ui, editable, "Add Subtracks…", "", TrackAction::AddSubtracks(i));
     item(
         ui,
         editable,
@@ -1221,27 +1181,15 @@ pub fn track_menu(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
         editable,
         "Add Tracks Below…",
         "Several empty tracks after this one (and its subtracks), at the same level, in one step",
-        TrackAction::AddTracks(Some(
-            plumspirit_engine::editor::folders::AddTracksAt::Below(i),
-        )),
+        TrackAction::AddTracks(Some(plumspirit_engine::editor::folders::AddTracksAt::Below(i))),
     );
     ui.separator();
     ui.menu_button("Move", |ui| {
         use crate::app::commands::Command;
         use crate::app::keybinds::hint;
         for (label, act, tip, cmd) in [
-            (
-                "Up",
-                TrackAction::Nudge(i, false),
-                "Before the previous track of the same level",
-                Command::MoveTrackUp,
-            ),
-            (
-                "Down",
-                TrackAction::Nudge(i, true),
-                "After the next track of the same level",
-                Command::MoveTrackDown,
-            ),
+            ("Up", TrackAction::Nudge(i, false), "Before the previous track of the same level", Command::MoveTrackUp),
+            ("Down", TrackAction::Nudge(i, true), "After the next track of the same level", Command::MoveTrackDown),
             (
                 "Indent (make subtrack)",
                 TrackAction::Indent(i, true),
@@ -1275,21 +1223,11 @@ pub fn track_menu(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
         item(
             ui,
             editable,
-            if multi {
-                "New Folder with Selected Tracks"
-            } else {
-                "New Folder with This Track"
-            },
+            if multi { "New Folder with Selected Tracks" } else { "New Folder with This Track" },
             "",
             TrackAction::FolderNew(Some((i, true))),
         );
-        item(
-            ui,
-            editable,
-            "New Empty Folder Here",
-            "",
-            TrackAction::FolderNew(Some((i, false))),
-        );
+        item(ui, editable, "New Empty Folder Here", "", TrackAction::FolderNew(Some((i, false))));
         item(
             ui,
             editable && row.folder != 0,
@@ -1299,59 +1237,78 @@ pub fn track_menu(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
         );
     });
     if row.has_children {
-        item(
-            ui,
-            true,
-            if row.collapsed { "Expand" } else { "Collapse" },
-            "",
-            TrackAction::ToggleCollapse(track.id()),
-        );
+        item(ui, true, if row.collapsed { "Expand" } else { "Collapse" }, "", TrackAction::ToggleCollapse(track.id()));
     }
     ui.separator();
     item(
         ui,
         editable,
-        if multi {
-            "Delete Selected Tracks (with subtracks)…"
-        } else {
-            "Delete Track (with subtracks)…"
-        },
+        if multi { "Delete Selected Tracks (with subtracks)…" } else { "Delete Track (with subtracks)…" },
         "",
         TrackAction::DeleteTracks(i),
     );
     out
 }
 
-/// The Conductor's menu (the panel's Conductor row at the edit position,
-/// the Track List's Conductor lane at the clicked tick): Add Tempo Change /
-/// Time Signature / Marker | Add Track, New Folder | Play All.
+/// V13-PARTIAL-ADD-DELETE-TRACK (owner, v1.3: “the Conductor has Add / Delete Tracks, Tracks / Subtracks do not”): the
+/// items a track or subtrack row's own menu in the Track List offers at its top level, as the Conductor lane offers Add
+/// Track(s) — Add Track Below, Add Tracks Below…, Delete Track (or the selection it belongs to). The same actions and
+/// labels as in [`track_menu`].
+pub fn track_add_delete_items(ui: &mut egui::Ui, m: &TrackMenu<'_>) -> Option<TrackAction> {
+    let i = m.index;
+    let track = m.doc.track(i)?;
+    let multi = acts_on_several(m.selected, m.active, track.id());
+    let mut out = None;
+    for (label, tip, act) in [
+        (
+            "Add Track Below",
+            "An empty track after this one (and its subtracks), at the same level",
+            TrackAction::AddBelow(i),
+        ),
+        (
+            "Add Tracks Below…",
+            "Several empty tracks after this one (and its subtracks), at the same level, in one step",
+            TrackAction::AddTracks(Some(plumspirit_engine::editor::folders::AddTracksAt::Below(i))),
+        ),
+        (
+            if multi { "Delete Selected Tracks (with subtracks)…" } else { "Delete Track (with subtracks)…" },
+            "Deletes after a confirmation; Undo brings everything back",
+            TrackAction::DeleteTracks(i),
+        ),
+    ] {
+        if ui.add_enabled(m.editable, Button::new(label)).on_hover_text(tip).clicked() {
+            out = Some(act);
+            ui.close();
+        }
+    }
+    out
+}
+
+/// The Conductor's menu (the panel's Conductor row at the edit position, the Track List's Conductor lane at the clicked
+/// tick): Add Tempo Change / Time Signature / Marker | Add Track, New Folder | Play All.
 pub fn conductor_menu(
-    ui: &mut egui::Ui,
-    editable: bool,
-    timing: bool,
-    markers: bool,
-    at: Option<u64>,
+    ui: &mut egui::Ui, editable: bool, timing: bool, markers: bool, at: Option<u64>,
 ) -> Option<TrackAction> {
     use crate::app::commands::Command;
     let mut out = None;
     let fixed = "The Conductor's timing cannot be edited in this project (SMPTE timing or a MIDI Format 2 file).";
     for (enabled, cmd, what) in [
         (timing, Command::AddTempoChange, ConductorAdd::Tempo),
-        (
-            timing,
-            Command::AddTimeSignature,
-            ConductorAdd::TimeSignature,
-        ),
+        (timing, Command::AddTimeSignature, ConductorAdd::TimeSignature),
         (markers, Command::AddMarker, ConductorAdd::Marker),
     ] {
-        if ui
-            .add_enabled(editable && enabled, Button::new(cmd.label()))
-            .on_disabled_hover_text(fixed)
-            .clicked()
-        {
+        if ui.add_enabled(editable && enabled, Button::new(cmd.label())).on_disabled_hover_text(fixed).clicked() {
             out = Some(TrackAction::ConductorAdd(what, at));
             ui.close();
         }
+    }
+    if ui
+        .add_enabled(editable, Button::new(Command::ConductorProperties.label()))
+        .on_hover_text("The start tempo and time signature, a tempo change at the edit cursor, every tempo scaled, and the markers (one undo step)")
+        .clicked()
+    {
+        out = Some(TrackAction::ConductorProperties);
+        ui.close();
     }
     ui.separator();
     if let Some(a) = empty_menu(ui, editable) {
@@ -1372,8 +1329,7 @@ pub fn conductor_menu(
     out
 }
 
-/// The menu of empty space (below the rows, in the panel and the Track
-/// List): Add Track, New Folder.
+/// The menu of empty space (below the rows, in the panel and the Track List): Add Track, New Folder.
 pub fn empty_menu(ui: &mut egui::Ui, editable: bool) -> Option<TrackAction> {
     let mut out = None;
     if ui
@@ -1392,9 +1348,7 @@ pub fn empty_menu(ui: &mut egui::Ui, editable: bool) -> Option<TrackAction> {
         .on_hover_text("Several empty tracks at the end, in one step")
         .clicked()
     {
-        out = Some(TrackAction::AddTracks(Some(
-            plumspirit_engine::editor::folders::AddTracksAt::End,
-        )));
+        out = Some(TrackAction::AddTracks(Some(plumspirit_engine::editor::folders::AddTracksAt::End)));
         ui.close();
     }
     if ui
@@ -1410,22 +1364,13 @@ pub fn empty_menu(ui: &mut egui::Ui, editable: bool) -> Option<TrackAction> {
 
 /// The folder header's menu (the panel's header and the Track List's folder
 /// row): Rename / Expand | Add Track to Folder | New / Delete.
-pub fn folder_menu(
-    ui: &mut egui::Ui,
-    id: u32,
-    collapsed: bool,
-    count: u32,
-    editable: bool,
-) -> Option<TrackAction> {
+pub fn folder_menu(ui: &mut egui::Ui, id: u32, collapsed: bool, count: u32, editable: bool) -> Option<TrackAction> {
     let mut out = None;
     if ui.add_enabled(editable, Button::new("Rename…")).clicked() {
         out = Some(TrackAction::FolderRenameStart(id));
         ui.close();
     }
-    if ui
-        .button(if collapsed { "Expand" } else { "Collapse" })
-        .clicked()
-    {
+    if ui.button(if collapsed { "Expand" } else { "Collapse" }).clicked() {
         out = Some(TrackAction::FolderToggle(id));
         ui.close();
     }
@@ -1443,16 +1388,11 @@ pub fn folder_menu(
         .on_hover_text("Several empty tracks at the end of this folder, in one step")
         .clicked()
     {
-        out = Some(TrackAction::AddTracks(Some(
-            plumspirit_engine::editor::folders::AddTracksAt::Folder(id),
-        )));
+        out = Some(TrackAction::AddTracks(Some(plumspirit_engine::editor::folders::AddTracksAt::Folder(id))));
         ui.close();
     }
     ui.separator();
-    if ui
-        .add_enabled(editable, Button::new("New Folder"))
-        .clicked()
-    {
+    if ui.add_enabled(editable, Button::new("New Folder")).clicked() {
         out = Some(TrackAction::FolderNew(None));
         ui.close();
     }
@@ -1466,7 +1406,9 @@ pub fn folder_menu(
     }
     if ui
         .add_enabled(editable && count > 0, Button::new("Delete Folder and Its Tracks…"))
-        .on_hover_text("Deletes the folder and every track in it (with subtracks), after a confirmation. One undo step.")
+        .on_hover_text(
+            "Deletes the folder and every track in it (with subtracks), after a confirmation. One undo step.",
+        )
         .clicked()
     {
         out = Some(TrackAction::FolderDeleteWithTracks(id));
@@ -1475,13 +1417,11 @@ pub fn folder_menu(
     out
 }
 
-/// Whether an action on `clicked` acts on several tracks: the same rule as
-/// `app::track_ops::action_set` (the Ctrl-clicked tracks plus the active one,
-/// when `clicked` is one of them), so labels say what the action does.
+/// Whether an action on `clicked` acts on several tracks: the same rule as `app::track_ops::action_set` (the
+/// Ctrl-clicked tracks plus the active one, when `clicked` is one of them), so labels say what the action does.
 fn acts_on_several(
     selected: &std::collections::BTreeSet<plumspirit_engine::model::TrackId>,
-    active: Option<plumspirit_engine::model::TrackId>,
-    clicked: plumspirit_engine::model::TrackId,
+    active: Option<plumspirit_engine::model::TrackId>, clicked: plumspirit_engine::model::TrackId,
 ) -> bool {
     let in_sel = selected.contains(&clicked) || active == Some(clicked);
     if !in_sel || selected.is_empty() {
@@ -1494,24 +1434,14 @@ fn acts_on_several(
 /// rename), member count; drop target for tracks and folders, draggable.
 #[allow(clippy::too_many_arguments)] // one call site; plain values
 fn folder_row(
-    ui: &mut egui::Ui,
-    doc: &PlumDocument,
-    row: &crate::app::TreeRowView,
-    row_h: f32,
-    editable: bool,
-    pal: &Palette,
-    renaming: &mut Option<(u32, String)>,
-    out: &mut Option<TrackAction>,
+    ui: &mut egui::Ui, doc: &PlumDocument, row: &crate::app::TreeRowView, row_h: f32, editable: bool, pal: &Palette,
+    renaming: &mut Option<(u32, String)>, out: &mut Option<TrackAction>,
 ) {
     use plumspirit_engine::history::TrackPlace;
     let id = row.folder;
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), row_h),
-        if editable {
-            Sense::click_and_drag()
-        } else {
-            Sense::click()
-        },
+        if editable { Sense::click_and_drag() } else { Sense::click() },
     );
     let Some(info) = doc.project().folders.get(id) else {
         return;
@@ -1526,26 +1456,17 @@ fn folder_row(
         if before_edge(pos) {
             ui.painter().hline(rect.x_range(), rect.top() + 1.0, stroke);
         } else {
-            ui.painter()
-                .rect_stroke(rect.shrink(1.0), 0.0, stroke, egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect.shrink(1.0), 0.0, stroke, egui::StrokeKind::Inside);
         }
     }
     if let (Some(d), Some(pos)) = (resp.dnd_release_payload::<DragTrack>(), pointer) {
-        *out = Some(TrackAction::DropOnFolder {
-            dragged: d.0,
-            folder: id,
-            before: before_edge(pos),
-        });
+        *out = Some(TrackAction::DropOnFolder { dragged: d.0, folder: id, before: before_edge(pos) });
     }
     let above = |pos: Pos2| pos.y < rect.center().y;
     if let (Some(d), Some(pos)) = (resp.dnd_hover_payload::<DragFolder>(), pointer)
         && d.0 != id
     {
-        let y = if above(pos) {
-            rect.top() + 1.0
-        } else {
-            rect.bottom() - 1.0
-        };
+        let y = if above(pos) { rect.top() + 1.0 } else { rect.bottom() - 1.0 };
         ui.painter().hline(rect.x_range(), y, stroke);
     }
     if let (Some(d), Some(pos)) = (resp.dnd_release_payload::<DragFolder>(), pointer)
@@ -1554,11 +1475,7 @@ fn folder_row(
         *out = Some(TrackAction::MoveFolder {
             folder: d.0,
             target: row.index,
-            place: if above(pos) {
-                TrackPlace::Before
-            } else {
-                TrackPlace::After
-            },
+            place: if above(pos) { TrackPlace::Before } else { TrackPlace::After },
         });
     }
     let p = ui.painter_at(rect);
@@ -1569,33 +1486,19 @@ fn folder_row(
     let c = Pos2::new(rect.left() + 6.0, rect.center().y);
     let col = pal.text_weak;
     let pts = if row.collapsed {
-        vec![
-            c + Vec2::new(-2.5, -4.0),
-            c + Vec2::new(3.5, 0.0),
-            c + Vec2::new(-2.5, 4.0),
-        ]
+        vec![c + Vec2::new(-2.5, -4.0), c + Vec2::new(3.5, 0.0), c + Vec2::new(-2.5, 4.0)]
     } else {
-        vec![
-            c + Vec2::new(-4.0, -2.5),
-            c + Vec2::new(4.0, -2.5),
-            c + Vec2::new(0.0, 3.5),
-        ]
+        vec![c + Vec2::new(-4.0, -2.5), c + Vec2::new(4.0, -2.5), c + Vec2::new(0.0, 3.5)]
     };
     p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
     // Folder glyph: a tab and a body.
-    let g = Rect::from_min_size(
-        Pos2::new(rect.left() + 15.0, rect.center().y - 5.0),
-        Vec2::new(15.0, 11.0),
-    );
+    let g = Rect::from_min_size(Pos2::new(rect.left() + 15.0, rect.center().y - 5.0), Vec2::new(15.0, 11.0));
     let tab = Rect::from_min_size(g.min - Vec2::new(0.0, 2.0), Vec2::new(6.0, 3.0));
     p.rect_filled(tab, 0.0, pal.text_weak);
     p.rect_filled(g, 0.0, pal.text_weak);
     let count = row.ordinal;
-    let count_text = if count == 1 {
-        "1 track".to_owned()
-    } else {
-        format!("{} tracks", group_digits(u64::from(count)))
-    };
+    let count_text =
+        if count == 1 { "1 track".to_owned() } else { format!("{} tracks", group_digits(u64::from(count))) };
     let count_rect = p.text(
         Pos2::new(rect.right() - 6.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -1619,8 +1522,7 @@ fn folder_row(
                     .font(FontId::proportional(size::BODY)),
             );
             if !te.has_focus() && !te.lost_focus() {
-                // First frame: focus with the whole name selected, so typing
-                // replaces it.
+                // First frame: focus with the whole name selected, so typing replaces it.
                 te.request_focus();
                 if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), te.id) {
                     let all = egui::text::CCursorRange::two(
@@ -1652,11 +1554,7 @@ fn folder_row(
         job.append(
             &info.name,
             0.0,
-            egui::TextFormat {
-                font_id: FontId::proportional(size::BODY),
-                color: pal.text,
-                ..Default::default()
-            },
+            egui::TextFormat { font_id: FontId::proportional(size::BODY), color: pal.text, ..Default::default() },
         );
         job.wrap = TextWrapping::truncate_at_width((count_rect.left() - 6.0 - name_left).max(10.0));
         let galley = p.layout_job(job);
@@ -1682,16 +1580,10 @@ fn folder_row(
     });
 }
 
-/// The active track's subchannel: colour, number/name, MIDI channel, quick
-/// switching among the first 16, direct number entry, add and the full list.
-/// Never one widget per subchannel beyond the first 16 swatches.
+/// The active track's subchannel: colour, number/name, MIDI channel, quick switching among the first 16, direct number
+/// entry, add and the full list. Never one widget per subchannel beyond the first 16 swatches.
 fn subchannel_section(
-    ui: &mut egui::Ui,
-    sv: SubchannelView<'_>,
-    editable: bool,
-    pal: &Palette,
-    dark: bool,
-    out: &mut Option<TrackAction>,
+    ui: &mut egui::Ui, sv: SubchannelView<'_>, editable: bool, pal: &Palette, dark: bool, out: &mut Option<TrackAction>,
 ) {
     use crate::ui::theme::subchannel_color;
     let palette = crate::ui::theme::note_palette(ui.ctx());
@@ -1710,17 +1602,13 @@ fn subchannel_section(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let (sw, _) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
-        ui.painter()
-            .rect_filled(sw, 0.0, subchannel_color(&palette, sv.active.id.0, dark));
+        ui.painter().rect_filled(sw, 0.0, subchannel_color(&palette, sv.active.id.0, dark));
         let label = match &sv.active.name {
             Some(n) => format!("{} · {n}", sv.active.id.number()),
             None => format!("Subchannel {}", sv.active.id.number()),
         };
         let b = ui
-            .add_sized(
-                [100.0, 20.0],
-                Button::new(RichText::new(label).size(size::SMALL)).truncate(),
-            )
+            .add_sized([100.0, 20.0], Button::new(RichText::new(label).size(size::SMALL)).truncate())
             .on_hover_text(format!(
                 "New notes go to this subchannel. {} subchannel(s) in this track — click for the full list.",
                 group_digits(sv.table.len() as u64)
@@ -1749,26 +1637,19 @@ fn subchannel_section(
             *out = Some(TrackAction::Sub(SubAction::GoTo(sv.goto.clone())));
         }
     });
-    // Quick switching: the first 16 subchannels as colour swatches, eight
-    // per row; each a `size::MIN_TARGET` square target around a 12 pt mark
-    // (B1-0069; they were 9 pt targets).
+    // Quick switching: the first 16 subchannels as colour swatches, eight per row; each a `size::MIN_TARGET` square
+    // target around a 12 pt mark (B1-0069; they were 9 pt targets).
     let entries: Vec<_> = sv.table.entries().iter().take(16).collect();
     for (row, chunk) in entries.chunks(SWATCHES_PER_ROW).enumerate() {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for e in chunk {
-                let (cell, resp) =
-                    ui.allocate_exact_size(Vec2::splat(size::MIN_TARGET), Sense::click());
+                let (cell, resp) = ui.allocate_exact_size(Vec2::splat(size::MIN_TARGET), Sense::click());
                 let r = Rect::from_center_size(cell.center(), Vec2::splat(SWATCH));
                 let c = subchannel_color(&palette, e.id.0, dark);
                 ui.painter().rect_filled(r, 0.0, c);
                 if e.id == sv.active.id {
-                    ui.painter().rect_stroke(
-                        r.expand(1.5),
-                        0.0,
-                        Stroke::new(1.0, pal.text),
-                        egui::StrokeKind::Outside,
-                    );
+                    ui.painter().rect_stroke(r.expand(1.5), 0.0, Stroke::new(1.0, pal.text), egui::StrokeKind::Outside);
                 } else if resp.hovered() {
                     ui.painter().rect_stroke(
                         r.expand(1.5),
@@ -1785,25 +1666,124 @@ fn subchannel_section(
                         egui::StrokeKind::Inside,
                     );
                 }
-                let resp = resp.on_hover_text(format!(
-                    "{} (MIDI Ch {})",
-                    e.display_name(),
-                    u16::from(e.midi_channel) + 1
-                ));
+                let resp =
+                    resp.on_hover_text(format!("{} (MIDI Ch {})", e.display_name(), u16::from(e.midi_channel) + 1));
                 if resp.clicked() {
                     *out = Some(TrackAction::Sub(SubAction::Select(e.id)));
                 }
             }
             if row == 1 && sv.table.len() > 16 {
-                ui.label(
-                    RichText::new(format!("+{}", sv.table.len() - 16))
-                        .size(size::SMALL)
-                        .color(pal.text_weak),
-                );
+                ui.label(RichText::new(format!("+{}", sv.table.len() - 16)).size(size::SMALL).color(pal.text_weak));
             }
         });
     }
     ui.add_space(space::MICRO);
+}
+
+/// Lays out `left` and, right-aligned after it, a small button-sized widget drawn by `right` whose label is
+/// `right_text` (used only to measure). When the row cannot hold both, `right` goes to its own row, so the two never
+/// overlap at any panel width or DPI (V11-UI-01). Returns the rectangles `left` and `right` occupied.
+pub(crate) fn left_right_row(
+    ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), right_text: &str, right: impl FnOnce(&mut egui::Ui),
+) -> (Rect, Rect) {
+    let need = {
+        let galley =
+            ui.painter().layout_no_wrap(right_text.to_owned(), FontId::proportional(size::SMALL), egui::Color32::WHITE);
+        // the strong variant is a little wider: keep a margin
+        galley.size().x * 1.08 + ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x * 2.0
+    };
+    let mut left_rect = Rect::NOTHING;
+    let mut right_rect = Rect::NOTHING;
+    let mut right = Some(right);
+    ui.horizontal(|ui| {
+        let r = ui.scope(left).response.rect;
+        left_rect = r;
+        if ui.available_width() >= need
+            && let Some(f) = right.take()
+        {
+            right_rect = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), f).response.rect;
+        }
+    });
+    if let Some(f) = right.take() {
+        ui.horizontal(|ui| {
+            right_rect = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), f).response.rect;
+        });
+    }
+    (left_rect, right_rect)
+}
+
+#[cfg(test)]
+mod left_right_row_tests {
+    use super::left_right_row;
+    use egui::{Pos2, Rect, RichText, Vec2};
+
+    fn layout(width: f32, scale: f32, right_text: &str) -> (Rect, Rect, Rect) {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(scale);
+        let mut out = (Rect::NOTHING, Rect::NOTHING, Rect::NOTHING);
+        let mut button = Rect::NOTHING;
+        for _ in 0..2 {
+            let mut o = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = ui.allocate_ui_with_layout(
+                        Vec2::new(width, 400.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_max_width(width);
+                            let (l, _r) = left_right_row(
+                                ui,
+                                |ui| {
+                                    let _ = ui.add(
+                                        egui::Button::new(RichText::new("M").strong()).min_size(Vec2::new(30.0, 24.0)),
+                                    );
+                                    let _ = ui.add(
+                                        egui::Button::new(RichText::new("S").strong()).min_size(Vec2::new(30.0, 24.0)),
+                                    );
+                                    ui.label("current");
+                                },
+                                right_text,
+                                |ui| {
+                                    button = ui
+                                        .small_button(RichText::new(right_text).size(crate::ui::theme::size::SMALL))
+                                        .rect;
+                                },
+                            );
+                            out = (l, Rect::NOTHING, ui.max_rect());
+                        },
+                    );
+                },
+            );
+            o.textures_delta.clear();
+        }
+        (out.0, button, out.2)
+    }
+
+    #[test]
+    fn the_monitor_button_never_overlaps_mute_solo_and_current_at_any_width_or_scale() {
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            for width in (140..=520).step_by(10) {
+                for text in ["Play Only Selected", "Restore All"] {
+                    let (left, button, panel) = layout(width as f32, scale, text);
+                    assert!(left.is_positive() && button.is_positive(), "{width} {scale} {text}");
+                    let overlap = left.intersect(button);
+                    assert!(
+                        !overlap.is_positive() || overlap.width() < 0.5,
+                        "overlap at width {width}, scale {scale}, {text}: {left:?} vs {button:?}"
+                    );
+                    assert!(button.right() <= panel.right() + 1.0, "button inside the panel");
+                }
+            }
+        }
+        // wide panels keep it on the same row; narrow ones move it below
+        let (l, b, _) = layout(520.0, 1.0, "Play Only Selected");
+        assert!((l.center().y - b.center().y).abs() < 4.0);
+        let (l, b, _) = layout(180.0, 1.0, "Play Only Selected");
+        assert!(b.top() >= l.bottom() - 0.5);
+    }
 }
 
 #[cfg(test)]
@@ -1827,11 +1807,7 @@ mod label_tests {
         // A row outside the selection: that row alone.
         assert!(!acts_on_several(&one, Some(TrackId(2)), TrackId(5)));
         // The active track is the only selected one.
-        assert!(!acts_on_several(
-            &[TrackId(2)].into(),
-            Some(TrackId(2)),
-            TrackId(2)
-        ));
+        assert!(!acts_on_several(&[TrackId(2)].into(), Some(TrackId(2)), TrackId(2)));
         // Conductor selected (no active track): Ctrl-clicked tracks only.
         assert!(acts_on_several(&two, None, TrackId(4)));
         assert!(!acts_on_several(&one, None, TrackId(3)));
@@ -1846,8 +1822,7 @@ mod menu_tests {
     use std::collections::BTreeSet;
 
     fn run(
-        build: &dyn Fn(&mut egui::Ui) -> Option<TrackAction>,
-        label: Option<&str>,
+        build: &dyn Fn(&mut egui::Ui) -> Option<TrackAction>, label: Option<&str>,
     ) -> (Option<TrackAction>, Vec<String>) {
         crate::ui::testkit::run_menu(build, label)
     }
@@ -1897,18 +1872,11 @@ mod menu_tests {
         assert!(pos("Add Subtrack") < pos("Move"));
         assert!(pos("Move") < pos("Delete Track (with subtracks)…"));
         // Without the clip item (the Track List row and the clip menu).
-        let m = TrackMenu {
-            add_clip: false,
-            ..m
-        };
+        let m = TrackMenu { add_clip: false, ..m };
         let (_, labels) = run(&|ui| track_menu(ui, &m), None);
         assert!(!labels.iter().any(|l| l == "Add Piano Roll Clip"));
         // Not editable: nothing that edits can be chosen.
-        let m = TrackMenu {
-            editable: false,
-            add_clip: true,
-            ..m
-        };
+        let m = TrackMenu { editable: false, add_clip: true, ..m };
         let (a, _) = run(&|ui| track_menu(ui, &m), Some("Add Piano Roll Clip"));
         assert_eq!(a, None);
     }
@@ -1931,27 +1899,16 @@ mod menu_tests {
         };
         let (a, labels) = run(&|ui| track_menu(ui, &m), Some("Mute Selected Tracks"));
         assert_eq!(a, Some(TrackAction::MuteSelection(2, true)));
-        assert!(
-            labels
-                .iter()
-                .any(|l| l == "Delete Selected Tracks (with subtracks)…")
-        );
+        assert!(labels.iter().any(|l| l == "Delete Selected Tracks (with subtracks)…"));
     }
 
     #[test]
     fn the_folder_menu_offers_every_folder_action() {
-        let (a, labels) = run(
-            &|ui| folder_menu(ui, 7, false, 2, true),
-            Some("Add Track to Folder"),
-        );
+        let (a, labels) = run(&|ui| folder_menu(ui, 7, false, 2, true), Some("Add Track to Folder"));
         assert_eq!(a, Some(TrackAction::FolderAddTrack(7)));
-        for l in [
-            "Rename…",
-            "Collapse",
-            "New Folder",
-            "Delete Folder (tracks are kept)",
-            "Delete Folder and Its Tracks…",
-        ] {
+        for l in
+            ["Rename…", "Collapse", "New Folder", "Delete Folder (tracks are kept)", "Delete Folder and Its Tracks…"]
+        {
             assert!(labels.iter().any(|x| x == l), "{l}");
         }
     }
@@ -1972,6 +1929,7 @@ mod onion_cell_tests {
         ghosts: Vec<usize>,
         geo: RowGeometry,
         left: f32,
+        mods: egui::Modifiers,
     }
 
     impl Rig {
@@ -1998,6 +1956,7 @@ mod onion_cell_tests {
                 ghosts: vec![],
                 geo: RowGeometry::default(),
                 left: 0.0,
+                mods: egui::Modifiers::NONE,
             };
             r.frame(vec![]);
             r
@@ -2007,7 +1966,7 @@ mod onion_cell_tests {
         fn frame(&mut self, events: Vec<egui::Event>) -> Option<TrackAction> {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0))),
-                events,
+                events: std::iter::once(egui::Event::ModifiersChanged(self.mods)).chain(events).collect(),
                 ..Default::default()
             };
             let mut act = None;
@@ -2015,39 +1974,31 @@ mod onion_cell_tests {
             let mut geo = RowGeometry::default();
             let mut left = 0.0;
             let mut o = self.ctx.run_ui(input, |ui| {
-                egui::Panel::left("tracks")
-                    .resizable(false)
-                    .exact_size(PANEL_WIDTH)
-                    .show(ui, |ui| {
-                        left = ui.max_rect().left();
-                        let mut renaming = None;
-                        let counts = vec![0; doc.track_count()];
-                        let (a, g) = track_panel(
-                            ui,
-                            Some(doc),
-                            0,
-                            false,
-                            true,
-                            &crate::ui::theme::DARK,
-                            ghosts,
-                            true,
-                            &BTreeSet::new(),
-                            rows,
-                            &counts,
-                            "120",
-                            "",
-                            None,
-                            FolderPanel {
-                                renaming: &mut renaming,
-                            },
-                            RowLayout {
-                                row_h: 26.0,
-                                scroll_to: None,
-                            },
-                        );
-                        act = a;
-                        geo = g;
-                    });
+                egui::Panel::left("tracks").resizable(false).exact_size(PANEL_WIDTH).show(ui, |ui| {
+                    left = ui.max_rect().left();
+                    let mut renaming = None;
+                    let counts = vec![0; doc.track_count()];
+                    let (a, g) = track_panel(
+                        ui,
+                        Some(doc),
+                        0,
+                        false,
+                        true,
+                        &crate::ui::theme::DARK,
+                        ghosts,
+                        true,
+                        &BTreeSet::new(),
+                        rows,
+                        &counts,
+                        "120",
+                        "",
+                        None,
+                        FolderPanel { renaming: &mut renaming },
+                        RowLayout { row_h: 26.0, scroll_to: None, tools_h: None },
+                    );
+                    act = a;
+                    geo = g;
+                });
             });
             o.textures_delta.clear();
             self.geo = geo;
@@ -2079,21 +2030,62 @@ mod onion_cell_tests {
         let c = r.cell(3);
         r.frame(vec![egui::Event::PointerMoved(c)]);
         let a = r.frame(vec![press(c, true), press(c, false)]);
-        assert!(
-            matches!(a, Some(TrackAction::OnionSet(ref t, true)) if t == &vec![3]),
-            "{a:?}"
-        );
+        assert!(matches!(a, Some(TrackAction::OnionSet(ref t, true)) if t == &vec![3]), "{a:?}");
         r.ghosts = vec![3];
         r.frame(vec![]);
         let a = r.frame(vec![press(c, true), press(c, false)]);
-        assert!(
-            matches!(a, Some(TrackAction::OnionSet(ref t, false)) if t == &vec![3]),
-            "{a:?}"
-        );
+        assert!(matches!(a, Some(TrackAction::OnionSet(ref t, false)) if t == &vec![3]), "{a:?}");
         let own = r.cell(0);
         r.frame(vec![egui::Event::PointerMoved(own)]);
         let a = r.frame(vec![press(own, true), press(own, false)]);
         assert!(!matches!(a, Some(TrackAction::OnionSet(..))), "{a:?}");
+    }
+
+    /// V11-ONI-01 (Flopp, Domino behaviour): Shift+drag anywhere on the rows sets every track passed to the first one's
+    /// new state; a plain drag on a row still reorders (no Onion change) and Shift+click still selects a range (no
+    /// gesture collision).
+    #[test]
+    fn shift_drag_over_the_rows_sets_onion_skin_and_other_gestures_keep_their_meaning() {
+        let mut r = Rig::new(6);
+        r.ghosts = vec![3];
+        let name = |r: &Rig, i: usize| Pos2::new(r.left + 70.0, r.cell(i).y);
+        let (a, b, c, d) = (name(&r, 1), name(&r, 2), name(&r, 3), name(&r, 4));
+        r.mods = egui::Modifiers::SHIFT;
+        let shift_press = |p: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        r.frame(vec![egui::Event::PointerMoved(a)]);
+        r.frame(vec![shift_press(a, true)]);
+        let mut got: Vec<usize> = Vec::new();
+        let mut on = None;
+        for p in [Pos2::new(a.x + 8.0, a.y + 4.0), b, c, d] {
+            if let Some(TrackAction::OnionSet(t, v)) = r.frame(vec![egui::Event::PointerMoved(p)]) {
+                got.extend(t);
+                on = Some(v);
+            }
+        }
+        r.frame(vec![shift_press(d, false)]);
+        got.sort_unstable();
+        got.dedup();
+        assert_eq!(on, Some(true));
+        assert_eq!(got, vec![1, 2, 4], "3 was already shown");
+        // Shift+click (no drag): the range selection, not the Onion Skin.
+        r.frame(vec![egui::Event::PointerMoved(b)]);
+        let act = r.frame(vec![shift_press(b, true), shift_press(b, false)]);
+        assert!(!matches!(act, Some(TrackAction::OnionSet(..))), "{act:?}");
+        assert!(matches!(act, Some(TrackAction::SelectRange(2))), "{act:?}");
+        // A plain drag on a row: never an Onion change (it reorders).
+        r.mods = egui::Modifiers::NONE;
+        r.frame(vec![egui::Event::PointerMoved(a)]);
+        r.frame(vec![press(a, true)]);
+        for p in [Pos2::new(a.x + 8.0, a.y + 4.0), b, c, d] {
+            let act = r.frame(vec![egui::Event::PointerMoved(p)]);
+            assert!(!matches!(act, Some(TrackAction::OnionSet(..))), "{act:?}");
+        }
+        r.frame(vec![press(d, false)]);
     }
 
     /// A drag from one colour box over the next rows sets them all to the
@@ -2128,9 +2120,8 @@ mod onion_cell_tests {
 mod target_tests {
     use super::*;
 
-    /// B1-0069: the M / S hit targets are at least `size::MIN_TARGET` in
-    /// both directions at every row height the panel uses, never overlap,
-    /// and contain their painted boxes.
+    /// B1-0069: the M / S hit targets are at least `size::MIN_TARGET` in both directions at every row height the panel
+    /// uses, never overlap, and contain their painted boxes.
     #[test]
     fn mute_and_solo_targets_are_big_enough_and_apart() {
         for row_h in [ROW_H, 22.0, 30.0] {

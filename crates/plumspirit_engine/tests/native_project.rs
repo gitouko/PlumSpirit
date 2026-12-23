@@ -1,6 +1,5 @@
-//! `.lup` native project tests: complete round trips, corruption, versions,
-//! unknown sections, large note counts, failed writes, overwrite protection and
-//! MIDI → .lup → MIDI.
+//! `.lup` native project tests: complete round trips, corruption, versions, unknown sections, large note counts, failed
+//! writes, overwrite protection and MIDI → .lup → MIDI.
 
 mod common;
 
@@ -11,8 +10,7 @@ use plumspirit_engine::model::{
     Bpm, OnionConfig, OnionMode, PlumDocument, SoundFontRef, TrackId, project::UnknownSection,
 };
 use plumspirit_engine::native::{
-    LUP_MAGIC, LupControl, LupError, load_project, project_from_bytes, project_to_bytes,
-    save_project,
+    LUP_MAGIC, LupControl, LupError, load_project, project_from_bytes, project_to_bytes, save_project,
 };
 use std::path::PathBuf;
 
@@ -64,9 +62,7 @@ fn rich_project() -> PlumDocument {
     let (mut doc, _) = import_bytes(&bytes).expect("import");
     let p = doc.project_mut();
     p.name = "Rich Project ✓".into();
-    p.soundfont = Some(SoundFontRef {
-        path: "C:\\SoundFonts\\GeneralUser GS.sf2".into(),
-    });
+    p.soundfont = Some(SoundFontRef { path: "C:\\SoundFonts\\GeneralUser GS.sf2".into() });
     p.onion = OnionConfig {
         mode: OnionMode::Specific,
         specific: vec![TrackId(1), TrackId(77)],
@@ -104,27 +100,15 @@ fn roundtrip_preserves_every_field() {
 
 #[test]
 fn new_project_with_extreme_values_roundtrips() {
-    for (bpm, ppqn) in [
-        ("120", 960u32),
-        ("0.000001", 1),
-        ("1e12", 2_147_483_647),
-        ("123456789.123456789", 100_000),
-        ("0.5", 3),
-    ] {
-        let mut doc =
-            PlumDocument::new_project(format!("BPM {bpm}"), Bpm::parse(bpm).unwrap(), ppqn);
+    for (bpm, ppqn) in
+        [("120", 960u32), ("0.000001", 1), ("1e12", 2_147_483_647), ("123456789.123456789", 100_000), ("0.5", 3)]
+    {
+        let mut doc = PlumDocument::new_project(format!("BPM {bpm}"), Bpm::parse(bpm).unwrap(), ppqn);
         doc.add_track().unwrap();
-        doc.track_mut(1)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[rec(0, 1, 0), rec(u64::MAX - 5, 5, 127)], false)
-            .unwrap();
+        doc.track_mut(1).unwrap().notes.insert_sorted_batch(&[rec(0, 1, 0), rec(u64::MAX - 5, 5, 127)], false).unwrap();
         let (back, _) = project_from_bytes(&project_to_bytes(&doc).unwrap()).unwrap();
         assert_eq!(back.state_fingerprint(), doc.state_fingerprint(), "{bpm}");
-        assert_eq!(
-            back.conductor().start_tempo(),
-            plumspirit_engine::model::TempoValue::Bpm(Bpm::parse(bpm).unwrap())
-        );
+        assert_eq!(back.conductor().start_tempo(), plumspirit_engine::model::TempoValue::Bpm(Bpm::parse(bpm).unwrap()));
         assert_eq!(back.division().musical_ppqn(), Some(u64::from(ppqn)));
         // Empty project: one time signature event, no notes.
         let empty = PlumDocument::new_project("E".into(), Bpm::DEFAULT, ppqn);
@@ -162,27 +146,15 @@ fn corruption_is_detected() {
     }
     // Truncation at every length is reported, not a panic.
     for len in 0..good.len() {
-        assert!(
-            project_from_bytes(&good[..len]).is_err(),
-            "truncated to {len}"
-        );
+        assert!(project_from_bytes(&good[..len]).is_err(), "truncated to {len}");
     }
-    assert!(matches!(
-        project_from_bytes(&good[..good.len() - 1]),
-        Err(LupError::Truncated { .. })
-    ));
+    assert!(matches!(project_from_bytes(&good[..good.len() - 1]), Err(LupError::Truncated { .. })));
     // Trailing data is rejected.
     let mut long = good.clone();
     long.push(0);
-    assert!(matches!(
-        project_from_bytes(&long),
-        Err(LupError::Malformed { .. })
-    ));
+    assert!(matches!(project_from_bytes(&long), Err(LupError::Malformed { .. })));
     // A MIDI file or random bytes are not projects.
-    assert_eq!(
-        project_from_bytes(b"MThd\0\0\0\x06").unwrap_err(),
-        LupError::NotAProject
-    );
+    assert_eq!(project_from_bytes(b"MThd\0\0\0\x06").unwrap_err(), LupError::NotAProject);
     assert_eq!(project_from_bytes(b"").unwrap_err(), LupError::NotAProject);
 }
 
@@ -196,26 +168,16 @@ fn fix_header_crc(b: &mut [u8]) {
 fn versions_are_distinguished() {
     let good = project_to_bytes(&rich_project()).unwrap();
     let mut newer = good.clone();
-    let next = plumspirit_engine::native::lup::LUP_VERSION_CLIPS + 1;
+    // v1.1: the newest version this build reads is LUP_VERSION_LAYERS (9).
+    let next = plumspirit_engine::native::lup::LUP_VERSION_LAYERS + 1;
     newer[8..10].copy_from_slice(&next.to_le_bytes());
     fix_header_crc(&mut newer);
-    assert_eq!(
-        project_from_bytes(&newer).unwrap_err(),
-        LupError::NewerVersion(next)
-    );
-    assert!(
-        project_from_bytes(&newer)
-            .unwrap_err()
-            .user_message()
-            .contains("Unsupported .lup version")
-    );
+    assert_eq!(project_from_bytes(&newer).unwrap_err(), LupError::NewerVersion(next));
+    assert!(project_from_bytes(&newer).unwrap_err().user_message().contains("Unsupported .lup version"));
     let mut zero = good.clone();
     zero[8..10].copy_from_slice(&0u16.to_le_bytes());
     fix_header_crc(&mut zero);
-    assert!(matches!(
-        project_from_bytes(&zero),
-        Err(LupError::Malformed { .. })
-    ));
+    assert!(matches!(project_from_bytes(&zero), Err(LupError::Malformed { .. })));
 }
 
 /// Appends a raw section and bumps the header's section count.
@@ -252,26 +214,16 @@ fn unknown_sections_optional_kept_mandatory_rejected() {
     assert_eq!(back.fingerprint(), doc.fingerprint());
     assert_eq!(
         back.project().unknown_sections,
-        vec![UnknownSection {
-            tag: *b"FUTR",
-            flags: 0,
-            data: b"future data".to_vec()
-        }]
+        vec![UnknownSection { tag: *b"FUTR", flags: 0, data: b"future data".to_vec() }]
     );
     assert_eq!(report.warnings.len(), 1);
     // Saved again, the section is still there, unchanged.
     let again = project_to_bytes(&back).unwrap();
     let (back2, _) = project_from_bytes(&again).unwrap();
-    assert_eq!(
-        back2.project().unknown_sections,
-        back.project().unknown_sections
-    );
+    assert_eq!(back2.project().unknown_sections, back.project().unknown_sections);
     // A mandatory unknown section refuses to load.
     let man = with_section(&base, b"MUST", 1, b"x");
-    assert_eq!(
-        project_from_bytes(&man).unwrap_err(),
-        LupError::UnsupportedSection("MUST".into())
-    );
+    assert_eq!(project_from_bytes(&man).unwrap_err(), LupError::UnsupportedSection("MUST".into()));
 }
 
 /// Keeps only the sections whose tags are listed (and fixes the header).
@@ -303,10 +255,7 @@ fn a_version_2_project_without_a_conductor_is_refused() {
     let out = filter_sections(&full, |t| t != b"COND");
     assert!(out.len() < full.len());
     let err = project_from_bytes(&out).unwrap_err();
-    assert!(
-        matches!(&err, LupError::Malformed { detail, .. } if detail.contains("Conductor")),
-        "{err:?}"
-    );
+    assert!(matches!(&err, LupError::Malformed { detail, .. } if detail.contains("Conductor")), "{err:?}");
 }
 
 #[test]
@@ -364,10 +313,7 @@ fn large_projects_roundtrip() {
         let read = started.elapsed();
         assert_eq!(back.state_fingerprint(), doc.state_fingerprint());
         let bpn = bytes.len() as f64 / n as f64;
-        println!(
-            "{n} notes: {} bytes ({bpn:.2} B/note), write {write:?}, read {read:?}",
-            bytes.len()
-        );
+        println!("{n} notes: {} bytes ({bpn:.2} B/note), write {write:?}, read {read:?}", bytes.len());
         assert!(bpn < 10.0, "{bpn} bytes per note");
         for t in back.tracks() {
             t.notes.validate().unwrap();
@@ -385,20 +331,13 @@ fn save_is_transactional() {
     assert_eq!(r.write.bytes, std::fs::metadata(&dest).unwrap().len());
     let mut doc2 = doc.clone();
     for i in 0..5u64 {
-        doc2.track_mut(1)
-            .unwrap()
-            .notes
-            .insert(rec(i * 7, 3, 50), false)
-            .unwrap();
+        doc2.track_mut(1).unwrap().notes.insert(rec(i * 7, 3, 50), false).unwrap();
         save_project(&doc2, &dest, LupControl::default()).unwrap();
         let (back, _) = load_project(&dest, LupControl::default()).unwrap();
         assert_eq!(back.state_fingerprint(), doc2.state_fingerprint());
     }
     // No temporary files are left behind.
-    let names: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
+    let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names.len(), 1, "{names:?}");
 
     // Failed write: destination folder does not exist → error, nothing created.
@@ -416,15 +355,7 @@ fn save_is_transactional() {
     let before = std::fs::read(&dest).unwrap();
     let cancel = std::sync::atomic::AtomicBool::new(true);
     let big = generate(FixtureShape::Dense, 200_000, 960, 3);
-    let err = save_project(
-        &big,
-        &dest,
-        LupControl {
-            cancel: Some(&cancel),
-            progress_notes: None,
-        },
-    )
-    .unwrap_err();
+    let err = save_project(&big, &dest, LupControl { cancel: Some(&cancel), progress_notes: None }).unwrap_err();
     assert_eq!(err, LupError::Cancelled);
     assert_eq!(std::fs::read(&dest).unwrap(), before);
     let _ = std::fs::remove_dir_all(&dir);
@@ -438,12 +369,7 @@ fn midi_to_lup_to_midi_keeps_everything() {
     let original_midi = midi::export_to_bytes(&doc).unwrap();
     let before = midi::semantic::semantic_from_bytes(&original_midi).unwrap();
     let mut edited = doc.clone();
-    edited
-        .track_mut(1)
-        .unwrap()
-        .notes
-        .insert(rec(100, 50, 64), false)
-        .unwrap();
+    edited.track_mut(1).unwrap().notes.insert(rec(100, 50, 64), false).unwrap();
     let (reopened, _) = project_from_bytes(&project_to_bytes(&edited).unwrap()).unwrap();
     let out = midi::export_to_bytes(&reopened).unwrap();
     let after = midi::semantic::semantic_from_bytes(&out).unwrap();
@@ -459,9 +385,8 @@ fn midi_to_lup_to_midi_keeps_everything() {
     assert_eq!(reimported.fingerprint(), reopened.fingerprint());
 }
 
-/// v0.9 (V09-0118): the Track List's view (`TLST`) round-trips; a project
-/// without one saves byte for byte as before; hostile sections are refused
-/// with a sentence; a newer layout is skipped (the default view is shown).
+/// v0.9 (V09-0118): the Track List's view (`TLST`) round-trips; a project without one saves byte for byte as before;
+/// hostile sections are refused with a sentence; a newer layout is skipped (the default view is shown).
 #[test]
 fn the_track_list_view_round_trips_and_hostile_sections_are_refused() {
     use plumspirit_engine::codec::put_uvarint;
@@ -478,11 +403,7 @@ fn the_track_list_view_round_trips_and_hostile_sections_are_refused() {
     assert_eq!(back.project().track_list, Some(v));
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     assert_eq!(back.fingerprint(), doc.fingerprint());
-    assert_eq!(
-        project_to_bytes(&back).unwrap(),
-        bytes,
-        "saved again unchanged"
-    );
+    assert_eq!(project_to_bytes(&back).unwrap(), bytes, "saved again unchanged");
     doc.project_mut().track_list = None;
     assert_eq!(project_to_bytes(&doc).unwrap(), base, "no view: as before");
     // Hand-made sections on top of the file without a view.
@@ -495,19 +416,12 @@ fn the_track_list_view_round_trips_and_hostile_sections_are_refused() {
     };
     let good = payload(&[1, 960, 0.125f64.to_bits(), u64::from(40.0f32.to_bits())]);
     let (b, _) = project_from_bytes(&with_section(&base, b"TLST", 0, &good)).unwrap();
-    assert_eq!(
-        b.project().track_list,
-        Some(TrackListView::new(960, 0.125, 40.0))
-    );
+    assert_eq!(b.project().track_list, Some(TrackListView::new(960, 0.125, 40.0)));
     // Twice: refused.
     let twice = with_section(&with_section(&base, b"TLST", 0, &good), b"TLST", 0, &good);
     let e = project_from_bytes(&twice).unwrap_err();
     assert!(matches!(e, LupError::Malformed { .. }), "{e:?}");
-    assert!(
-        e.user_message().contains("Track List"),
-        "{}",
-        e.user_message()
-    );
+    assert!(e.user_message().contains("Track List"), "{}", e.user_message());
     // Invalid values: refused.
     for bad in [
         payload(&[1, 0, f64::NAN.to_bits(), u64::from(34.0f32.to_bits())]),
@@ -540,10 +454,9 @@ fn the_track_list_view_round_trips_and_hostile_sections_are_refused() {
     assert!(project_from_bytes(&project_to_bytes(&d).unwrap()).is_err());
 }
 
-/// B1-0064: Per-Track Onion settings travel in their own optional section
-/// (ONPT): saved, read back, verified by the transactional save; a project
-/// that never used them has no such section (saved as before); a file
-/// without it reads as off.
+/// B1-0064: Per-Track Onion settings travel in their own optional section (ONPT): saved, read back, verified by the
+/// transactional save; a project that never used them has no such section (saved as before); a file without it reads as
+/// off.
 #[test]
 fn per_track_onion_settings_roundtrip_in_an_optional_section() {
     use plumspirit_engine::model::project::OnionTrackEntry;
@@ -555,16 +468,8 @@ fn per_track_onion_settings_roundtrip_in_an_optional_section() {
         let o = &mut doc.project_mut().onion;
         o.per_track = true;
         o.track_entries = vec![
-            OnionTrackEntry {
-                track: TrackId(0),
-                mode: OnionMode::PreviousAndNext,
-                specific: vec![],
-            },
-            OnionTrackEntry {
-                track: TrackId(1),
-                mode: OnionMode::Specific,
-                specific: vec![TrackId(0), TrackId(77)],
-            },
+            OnionTrackEntry { track: TrackId(0), mode: OnionMode::PreviousAndNext, specific: vec![] },
+            OnionTrackEntry { track: TrackId(1), mode: OnionMode::Specific, specific: vec![TrackId(0), TrackId(77)] },
         ];
     }
     let bytes = project_to_bytes(&doc).unwrap();
@@ -593,10 +498,7 @@ fn per_track_onion_settings_roundtrip_in_an_optional_section() {
 fn plugin_project_data_roundtrips_and_is_verified() {
     let mut doc = rich_project();
     doc.project_mut().plugin_data = vec![
-        (
-            "com.example.a".into(),
-            "{\"version\":1,\"values\":{\"x\":3}}".into(),
-        ),
+        ("com.example.a".into(), "{\"version\":1,\"values\":{\"x\":3}}".into()),
         ("local.tool".into(), "{\"version\":2,\"values\":{}}".into()),
     ];
     let bytes = project_to_bytes(&doc).unwrap();

@@ -1,13 +1,10 @@
 //! Helvetica-first UI typography.
 //!
-//! Helvetica is a proprietary typeface and is **never bundled**. At startup PlumSpirit
-//! looks for an installed Helvetica family (Windows font registry, the system and
-//! per-user font folders, and `PLUMSPIRIT_FONT_DIRS` for testing), verifies every
-//! candidate by reading the font's own `name` table, and loads the best match.
-//! If none is installed it falls back to a conservative sans-serif (Arial on Windows,
-//! Liberation Sans / Arimo / DejaVu Sans elsewhere) and finally to egui's built-in
-//! font. The choice is logged; the app never claims Helvetica when a fallback is in
-//! use.
+//! Helvetica is a proprietary typeface and is **never bundled**. At startup PlumSpirit looks for an installed Helvetica
+//! family (Windows font registry, the system and per-user font folders, and `PLUMSPIRIT_FONT_DIRS` for testing),
+//! verifies every candidate by reading the font's own `name` table, and loads the best match. If none is installed it
+//! falls back to a conservative sans-serif (Arial on Windows, Liberation Sans / Arimo / DejaVu Sans elsewhere) and
+//! finally to egui's built-in font. The choice is logged; the app never claims Helvetica when a fallback is in use.
 
 use std::path::{Path, PathBuf};
 #[path = "fonts_bounded.rs"]
@@ -34,18 +31,12 @@ pub struct UiFont {
 impl UiFont {
     pub fn describe(&self) -> String {
         match (&self.kind, &self.path) {
-            (UiFontKind::BuiltIn, _) => {
-                "built-in egui font (no Helvetica or fallback found)".into()
-            }
+            (UiFontKind::BuiltIn, _) => "built-in egui font (no Helvetica or fallback found)".into(),
             (k, Some(p)) => format!(
                 "{} {} ({}) from {}",
                 self.family,
                 self.style,
-                if *k == UiFontKind::Helvetica {
-                    "Helvetica"
-                } else {
-                    "fallback"
-                },
+                if *k == UiFontKind::Helvetica { "Helvetica" } else { "fallback" },
                 p.display()
             ),
             (_, None) => self.family.clone(),
@@ -70,9 +61,7 @@ impl FaceNames {
         self.typographic_family.as_deref().unwrap_or(&self.family)
     }
     pub fn effective_style(&self) -> &str {
-        self.typographic_subfamily
-            .as_deref()
-            .unwrap_or(&self.subfamily)
+        self.typographic_subfamily.as_deref().unwrap_or(&self.subfamily)
     }
 }
 
@@ -81,33 +70,21 @@ fn be16(b: &[u8], at: usize) -> Option<u16> {
 }
 
 fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes([
-        *b.get(at)?,
-        *b.get(at + 1)?,
-        *b.get(at + 2)?,
-        *b.get(at + 3)?,
-    ]))
+    Some(u32::from_be_bytes([*b.get(at)?, *b.get(at + 1)?, *b.get(at + 2)?, *b.get(at + 3)?]))
 }
 
 fn decode_utf16be(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_be_bytes([c[0], c[1]]))
-        .collect();
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
     String::from_utf16_lossy(&units)
 }
 
-/// Where the `name` table of the face whose table directory starts at `dir`
-/// is: (offset, length).
+/// Where the `name` table of the face whose table directory starts at `dir` is: (offset, length).
 fn name_table_at(data: &[u8], dir: usize) -> Option<(usize, usize)> {
     let num_tables = usize::from(be16(data, dir + 4)?);
     for i in 0..num_tables.min(512) {
         let rec = dir + 12 + i * 16;
         if data.get(rec..rec + 4)? == b"name" {
-            return Some((
-                be32(data, rec + 8)? as usize,
-                be32(data, rec + 12)? as usize,
-            ));
+            return Some((be32(data, rec + 8)? as usize, be32(data, rec + 12)? as usize));
         }
     }
     None
@@ -125,10 +102,7 @@ fn parse_names(table: &[u8], index: u32) -> Option<FaceNames> {
     parse_names_checked(table, index, usize::MAX, &mut |_| true)
 }
 fn parse_names_checked(
-    table: &[u8],
-    index: u32,
-    max_name: usize,
-    check: &mut impl FnMut(usize) -> bool,
+    table: &[u8], index: u32, max_name: usize, check: &mut impl FnMut(usize) -> bool,
 ) -> Option<FaceNames> {
     let count = usize::from(be16(table, 2)?);
     let strings = usize::from(be16(table, 4)?);
@@ -162,13 +136,9 @@ fn parse_names_checked(
             continue;
         }
         let (priority, text) = match platform {
-            3 if encoding == 1 || encoding == 10 => {
-                (if language == 0x0409 { 0 } else { 1 }, decode_utf16be(raw))
-            }
+            3 if encoding == 1 || encoding == 10 => (if language == 0x0409 { 0 } else { 1 }, decode_utf16be(raw)),
             0 => (2, decode_utf16be(raw)),
-            1 if encoding == 0 && language == 0 => {
-                (3, raw.iter().map(|&b| char::from(b)).collect())
-            }
+            1 if encoding == 0 && language == 0 => (3, raw.iter().map(|&b| char::from(b)).collect()),
             _ => continue,
         };
         let text = text.trim_matches('\0').trim().to_owned();
@@ -189,8 +159,7 @@ fn parse_names_checked(
     })
 }
 
-/// Lists the faces in a TrueType / OpenType file or collection. Malformed data
-/// yields an empty list (never a panic).
+/// Lists the faces in a TrueType / OpenType file or collection. Malformed data yields an empty list (never a panic).
 pub fn inspect_font(data: &[u8]) -> Vec<FaceNames> {
     let Some(tag) = data.get(0..4) else {
         return Vec::new();
@@ -210,8 +179,7 @@ pub fn inspect_font(data: &[u8]) -> Vec<FaceNames> {
     }
 }
 
-/// The faces of a font file, reading only its table directories and `name`
-/// tables (a few KB, not the whole file).
+/// The faces of a font file, reading only its table directories and `name` tables (a few KB, not the whole file).
 trait NameReader {
     fn read_at(&mut self, off: u64, len: usize) -> Option<Vec<u8>>;
     fn max_name(&self) -> usize {
@@ -238,9 +206,7 @@ impl NameReader for NativeNameReader {
     }
 }
 pub fn read_face_names(path: &Path) -> Vec<FaceNames> {
-    std::fs::File::open(path)
-        .map(|f| read_faces_with(&mut NativeNameReader(f)))
-        .unwrap_or_default()
+    std::fs::File::open(path).map(|f| read_faces_with(&mut NativeNameReader(f))).unwrap_or_default()
 }
 fn read_faces_with(reader: &mut impl NameReader) -> Vec<FaceNames> {
     let Some(head) = reader.read_at(0, 12) else {
@@ -251,9 +217,7 @@ fn read_faces_with(reader: &mut impl NameReader) -> Vec<FaceNames> {
         let Some(offs) = reader.read_at(12, n * 4) else {
             return Vec::new();
         };
-        (0..n)
-            .filter_map(|i| Some((u64::from(be32(&offs, i * 4)?), i as u32)))
-            .collect()
+        (0..n).filter_map(|i| Some((u64::from(be32(&offs, i * 4)?), i as u32))).collect()
     } else if matches!(&head[0..4], [0, 1, 0, 0] | b"OTTO" | b"true") {
         vec![(0, 0)]
     } else {
@@ -288,9 +252,8 @@ pub struct InstalledFace {
     pub path: PathBuf,
 }
 
-/// Every font face installed (system and per-user font folders, and
-/// `PLUMSPIRIT_FONT_DIRS`), read from the files' own name tables. Bounded
-/// (at most 20,000 directory entries); slow folders only cost a scan.
+/// Every font face installed (system and per-user font folders, and `PLUMSPIRIT_FONT_DIRS`), read from the files' own
+/// name tables. Bounded (at most 20,000 directory entries); slow folders only cost a scan.
 pub fn installed_faces() -> Vec<InstalledFace> {
     let mut files = Vec::new();
     let mut budget = 20_000usize;
@@ -302,10 +265,7 @@ pub fn installed_faces() -> Vec<InstalledFace> {
     let mut out = Vec::new();
     for path in files {
         for names in read_face_names(&path) {
-            out.push(InstalledFace {
-                names,
-                path: path.clone(),
-            });
+            out.push(InstalledFace { names, path: path.clone() });
         }
     }
     out
@@ -328,16 +288,9 @@ pub fn helvetica_score(face: &FaceNames) -> Option<u32> {
         return None;
     }
     let italic = style.contains("italic") || style.contains("oblique");
-    let distorted = [
-        "condensed",
-        "compressed",
-        "narrow",
-        "extended",
-        "rounded",
-        "inserat",
-    ]
-    .iter()
-    .any(|w| fam.contains(w) || style.contains(w));
+    let distorted = ["condensed", "compressed", "narrow", "extended", "rounded", "inserat"]
+        .iter()
+        .any(|w| fam.contains(w) || style.contains(w));
     let mut score: u32 = if fam == "helvetica" {
         100
     } else if fam == "helvetica neue" {
@@ -360,12 +313,9 @@ pub fn helvetica_score(face: &FaceNames) -> Option<u32> {
 // ------------------------------------------------------------------ discovery
 
 fn is_font_file(p: &Path) -> bool {
-    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(
-            e.to_ascii_lowercase().as_str(),
-            "ttf" | "otf" | "ttc" | "otc"
-        )
-    })
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc" | "otc"))
 }
 
 #[derive(Clone, Copy)]
@@ -381,21 +331,12 @@ fn scan_dir(dir: &Path, depth: u32, name_filter: &str, out: &mut Vec<PathBuf>, b
         name_filter,
         out,
         budget,
-        ScanLimits {
-            files: usize::MAX,
-            path_bytes: usize::MAX,
-            no_links: false,
-        },
+        ScanLimits { files: usize::MAX, path_bytes: usize::MAX, no_links: false },
         &mut || true,
     );
 }
 fn scan_dir_checked(
-    dir: &Path,
-    depth: u32,
-    name_filter: &str,
-    out: &mut Vec<PathBuf>,
-    budget: &mut usize,
-    limits: ScanLimits,
+    dir: &Path, depth: u32, name_filter: &str, out: &mut Vec<PathBuf>, budget: &mut usize, limits: ScanLimits,
     check: &mut impl FnMut() -> bool,
 ) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -420,9 +361,7 @@ fn scan_dir_checked(
             continue;
         }
         if ft.is_dir() {
-            if depth > 0
-                && !scan_dir_checked(&p, depth - 1, name_filter, out, budget, limits, check)
-            {
+            if depth > 0 && !scan_dir_checked(&p, depth - 1, name_filter, out, budget, limits, check) {
                 return false;
             }
         } else if is_font_file(&p) {
@@ -442,16 +381,10 @@ fn system_font_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
     #[cfg(windows)]
     {
-        let windir =
-            std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let windir = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
         v.push(windir.join("Fonts"));
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            v.push(
-                PathBuf::from(local)
-                    .join("Microsoft")
-                    .join("Windows")
-                    .join("Fonts"),
-            );
+            v.push(PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
         }
     }
     #[cfg(target_os = "macos")]
@@ -475,9 +408,7 @@ fn system_font_dirs() -> Vec<PathBuf> {
 }
 
 fn override_dirs() -> Vec<PathBuf> {
-    std::env::var_os("PLUMSPIRIT_FONT_DIRS")
-        .map(|v| std::env::split_paths(&v).collect())
-        .unwrap_or_default()
+    std::env::var_os("PLUMSPIRIT_FONT_DIRS").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default()
 }
 
 /// Candidate files that may contain Helvetica. Only file names and registry entries
@@ -501,16 +432,13 @@ fn fallback_candidates() -> Vec<PathBuf> {
     let mut v = Vec::new();
     #[cfg(windows)]
     {
-        let windir =
-            std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let windir = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
         v.push(windir.join("Fonts").join("arial.ttf"));
         v.push(windir.join("Fonts").join("segoeui.ttf"));
     }
     #[cfg(target_os = "macos")]
     {
-        v.push(PathBuf::from(
-            "/System/Library/Fonts/Supplemental/Arial.ttf",
-        ));
+        v.push(PathBuf::from("/System/Library/Fonts/Supplemental/Arial.ttf"));
         v.push(PathBuf::from("/Library/Fonts/Arial.ttf"));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -594,13 +522,9 @@ pub fn install(ctx: &egui::Context, font: &UiFont) {
     if let Some(bytes) = &font.bytes {
         let mut data = egui::FontData::from_owned(bytes.clone());
         data.index = font.face_index;
-        defs.font_data
-            .insert("plumspirit-ui".into(), std::sync::Arc::new(data));
+        defs.font_data.insert("plumspirit-ui".into(), std::sync::Arc::new(data));
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            defs.families
-                .entry(family)
-                .or_default()
-                .insert(0, "plumspirit-ui".into());
+            defs.families.entry(family).or_default().insert(0, "plumspirit-ui".into());
         }
     }
     ctx.set_fonts(defs);
@@ -655,10 +579,7 @@ mod tests {
         assert!(helvetica_score(&neue[0]).unwrap() < 120);
         let obl = inspect_font(&fake_font("Helvetica", "Oblique"));
         assert!(helvetica_score(&obl[0]).unwrap() < helvetica_score(&neue[0]).unwrap());
-        assert_eq!(
-            helvetica_score(&inspect_font(&fake_font("Arial", "Regular"))[0]),
-            None
-        );
+        assert_eq!(helvetica_score(&inspect_font(&fake_font("Arial", "Regular"))[0]), None);
     }
 
     #[test]

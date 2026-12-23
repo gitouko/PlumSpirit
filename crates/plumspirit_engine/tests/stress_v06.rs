@@ -1,6 +1,5 @@
-//! v0.6 analytics stress (contract §235–§241): random seeks over 1M / 5M notes
-//! (one track and spread over hundreds of tracks), rapid large edits with
-//! incremental index updates, and massive same-tick stacks.
+//! v0.6 analytics stress (contract §235–§241): random seeks over 1M / 5M notes (one track and spread over hundreds of
+//! tracks), rapid large edits with incremental index updates, and massive same-tick stacks.
 //!
 //! The quick fixture runs with `cargo test`. The heavyweight ones are `#[ignore]`d:
 //!
@@ -9,13 +8,9 @@
 //! ```
 
 use plumspirit_engine::analysis::profile::PeakProfile;
-use plumspirit_engine::analysis::{
-    AnalysisIndex, DEFAULT_WINDOW_NS, Scope, Timing, TrackInput, for_each_sounding,
-};
+use plumspirit_engine::analysis::{AnalysisIndex, DEFAULT_WINDOW_NS, Scope, Timing, TrackInput, for_each_sounding};
 use plumspirit_engine::editor::transforms::prepare_scale_x;
-use plumspirit_engine::editor::{
-    self, Clipboard, EditControl, ExactFactor, QuantizeMode, QuantizeSpec,
-};
+use plumspirit_engine::editor::{self, Clipboard, EditControl, ExactFactor, QuantizeMode, QuantizeSpec};
 use plumspirit_engine::fixtures::{FixtureShape, generate};
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument};
@@ -30,9 +25,7 @@ fn ms(d: Duration) -> String {
 }
 
 fn lcg(s: &mut u64) -> u64 {
-    *s = s
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
+    *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     *s >> 11
 }
 
@@ -47,11 +40,7 @@ fn spread(notes: usize, tracks: usize) -> PlumDocument {
     drop(src);
     for (k, recs) in per.iter().enumerate() {
         let ti = if k == 0 { 0 } else { d.add_track().unwrap() };
-        d.track_mut(ti)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(recs, false)
-            .unwrap();
+        d.track_mut(ti).unwrap().notes.insert_sorted_batch(recs, false).unwrap();
     }
     d
 }
@@ -126,11 +115,7 @@ fn a_stack_of_200k_notes_on_one_tick_is_counted_exactly() {
             group: 0,
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let idx = AnalysisIndex::for_document(&d);
     let timing = Timing::for_document(&d);
     for t in [959, 960, 961, 1400, 1918, 1919, 1920, 5000] {
@@ -142,11 +127,7 @@ fn a_stack_of_200k_notes_on_one_tick_is_counted_exactly() {
     for_each_sounding(&d.track(0).unwrap().notes, None, 1000, |_| n += 1);
     assert_eq!(n, brute(&d, 1000).1);
     // Stacked ticks compress to almost nothing.
-    assert!(
-        idx.heap_bytes() < 200_000,
-        "{} bytes for 200k stacked notes",
-        idx.heap_bytes()
-    );
+    assert!(idx.heap_bytes() < 200_000, "{} bytes for 200k stacked notes", idx.heap_bytes());
 }
 
 #[test]
@@ -193,90 +174,37 @@ fn rapid_large_edits_keep_the_index_exact_and_incremental() {
             "{label}: index update {} (pieces built {}, timeline {}, segments rewritten {}, delta {} ticks)",
             ms(took),
             next.stats.pieces_built,
-            if next.stats.timeline_full {
-                "rebuilt"
-            } else {
-                "patched"
-            },
+            if next.stats.timeline_full { "rebuilt" } else { "patched" },
             next.stats.segments_rewritten,
             next.stats.delta_events
         );
         *idx = next;
     };
     // Large paste: ~100,000 notes (520 bars) copied from the middle, pasted after the end.
-    let n =
-        d.track_mut(track)
-            .unwrap()
-            .notes
-            .select_in_region(end / 2, end / 2 + bar * 520, 0, 127);
-    let clip = Clipboard::copy_selected(d.track(track).unwrap())
-        .unwrap()
-        .unwrap();
+    let n = d.track_mut(track).unwrap().notes.select_in_region(end / 2, end / 2 + bar * 520, 0, 127);
+    let clip = Clipboard::copy_selected(d.track(track).unwrap()).unwrap().unwrap();
     let e = clip.prepare_paste(&d, track, end + bar).unwrap();
-    h.apply(
-        &mut d,
-        Operation::Prepared {
-            edit: e,
-            label: "Paste",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Prepared { edit: e, label: "Paste" }).unwrap();
     step(&format!("paste {n} notes"), &d, &mut idx);
     // Large delete (the pasted notes are selected after a paste).
     let sel = d.track(track).unwrap().notes.selected_count();
-    h.apply(
-        &mut d,
-        Operation::DeleteSelected {
-            track: track.into(),
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::DeleteSelected { track: track.into() }).unwrap();
     step(&format!("delete {sel} notes"), &d, &mut idx);
     h.undo(&mut d).unwrap();
     step("undo the delete", &d, &mut idx);
     h.redo(&mut d).unwrap();
     step("redo the delete", &d, &mut idx);
     // Quantize a quarter of the song.
-    d.track_mut(track)
-        .unwrap()
-        .notes
-        .select_in_region(0, end / 4, 0, 127);
-    let spec = QuantizeSpec {
-        mode: QuantizeMode::Both,
-        grid: 960,
-        origin: 0,
-    };
+    d.track_mut(track).unwrap().notes.select_in_region(0, end / 4, 0, 127);
+    let spec = QuantizeSpec { mode: QuantizeMode::Both, grid: 960, origin: 0 };
     let e = editor::prepare_quantize(&d, track, &spec, EditControl::default()).unwrap();
-    h.apply(
-        &mut d,
-        Operation::Prepared {
-            edit: e,
-            label: "Quantize",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Prepared { edit: e, label: "Quantize" }).unwrap();
     step("quantize a quarter of the song (Both, 1/4)", &d, &mut idx);
     // Scale X of one bar's notes (x2).
     d.track_mut(track).unwrap().notes.clear_selection();
-    d.track_mut(track)
-        .unwrap()
-        .notes
-        .select_in_region(end / 2, end / 2 + bar, 0, 127);
-    let e = prepare_scale_x(
-        &d,
-        track,
-        &ExactFactor::parse("2").unwrap(),
-        EditControl::default(),
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Prepared {
-            edit: e,
-            label: "Scale",
-        },
-    )
-    .unwrap();
+    d.track_mut(track).unwrap().notes.select_in_region(end / 2, end / 2 + bar, 0, 127);
+    let e = prepare_scale_x(&d, track, &ExactFactor::parse("2").unwrap(), EditControl::default()).unwrap();
+    h.apply(&mut d, Operation::Prepared { edit: e, label: "Scale" }).unwrap();
     step("scale X one bar of notes (x2)", &d, &mut idx);
     h.undo(&mut d).unwrap();
     h.undo(&mut d).unwrap();
@@ -298,11 +226,7 @@ fn a_two_million_note_stack_and_its_peaks_are_exact() {
         .collect();
     let mut sorted = recs;
     sorted.sort_by_key(|r| r.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&sorted, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&sorted, false).unwrap();
     drop(sorted);
     let t = Instant::now();
     let idx = AnalysisIndex::for_document(&d);
@@ -322,9 +246,5 @@ fn a_two_million_note_stack_and_its_peaks_are_exact() {
         2_000_000,
         "both stacks start within one second"
     );
-    println!(
-        "2M-note stack: index {} ({} bytes), peak poly {want}",
-        ms(built),
-        idx.heap_bytes()
-    );
+    println!("2M-note stack: index {} ({} bytes), peak poly {want}", ms(built), idx.heap_bytes());
 }

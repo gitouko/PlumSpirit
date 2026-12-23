@@ -1,6 +1,5 @@
-//! Curve generation for the event graphs: turns a curve gesture (two anchors or
-//! a free-hand stroke) plus the curve settings into the events it writes, and
-//! the same computation (with a small budget) into the live preview.
+//! Curve generation for the event graphs: turns a curve gesture (two anchors or a free-hand stroke) plus the curve
+//! settings into the events it writes, and the same computation (with a small budget) into the live preview.
 //!
 //! What a curve writes, by graph target:
 //!
@@ -11,16 +10,13 @@
 //! | Master Volume | Conductor Master Volume points at every interval step |
 //! | BPM | Conductor tempo points (a Line becomes one exact linear ramp; other shapes are steps at every interval step) |
 //!
-//! Existing events: *Replace* removes the target's events (same track, channel
-//! and type only) between the first and last new event; *Merge* keeps them and
-//! only takes over the ticks the curve writes to. The number of events is
-//! checked against a budget derived from the undo memory before anything is
-//! built; too many is refused with a message, never truncated.
+//! Existing events: *Replace* removes the target's events (same track, channel and type only) between the first and
+//! last new event; *Merge* keeps them and only takes over the ticks the curve writes to. The number of events is
+//! checked against a budget derived from the undo memory before anything is built; too many is refused with a message,
+//! never truncated.
 
 use plumspirit_engine::editor::EditError;
-use plumspirit_engine::editor::controllers::{
-    self, ControllerKind, EventsEdit, WritePolicy, graph_controller,
-};
+use plumspirit_engine::editor::controllers::{self, ControllerKind, EventsEdit, WritePolicy, graph_controller};
 use plumspirit_engine::editor::curves::{
     self, Bend, CurveSpec, Interval, Shape, distinct_ticks, interval_ticks, notes_in_scope,
 };
@@ -89,11 +85,7 @@ impl IntervalSetting {
             "measure" => Some(IntervalSetting::Measure),
             _ => {
                 if let Some(t) = s.strip_prefix("ticks:") {
-                    return t
-                        .parse()
-                        .ok()
-                        .filter(|&t: &u64| t >= 1)
-                        .map(IntervalSetting::Ticks);
+                    return t.parse().ok().filter(|&t: &u64| t >= 1).map(IntervalSetting::Ticks);
                 }
                 let (n, d) = s.strip_prefix("note:")?.split_once('/')?;
                 let (n, d): (u64, u64) = (n.parse().ok()?, d.parse().ok()?);
@@ -141,18 +133,14 @@ pub fn default_presets() -> Vec<CurvePreset> {
         ("Wobble", "t + 0.1*sin(8*pi*t)"),
     ]
     .into_iter()
-    .map(|(n, e)| CurvePreset {
-        name: n.into(),
-        expr: e.into(),
-    })
+    .map(|(n, e)| CurvePreset { name: n.into(), expr: e.into() })
     .collect()
 }
 
 /// Which notes Velocity curves and "Only Before the Note" apply to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum NoteScope {
-    /// The selected notes inside the curve's range (all notes there when none
-    /// is selected).
+    /// The selected notes inside the curve's range (all notes there when none is selected).
     #[default]
     SelectedOrAll,
     /// Every note starting inside the curve's range.
@@ -201,16 +189,8 @@ impl Default for CurveSettings {
 /// What a curve writes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Generated {
-    Controller {
-        kind: ControllerKind,
-        channel: u8,
-        points: Vec<(u64, u16)>,
-    },
-    Velocities {
-        ranks: RankSet,
-        starts: Vec<u64>,
-        values: Vec<u8>,
-    },
+    Controller { kind: ControllerKind, channel: u8, points: Vec<(u64, u16)> },
+    Velocities { ranks: RankSet, starts: Vec<u64>, values: Vec<u8> },
     Master(Vec<(u64, u16)>),
     Tempo(Vec<(u64, TempoValue, Interp)>),
 }
@@ -231,11 +211,9 @@ impl Generated {
             Generated::Controller { points, .. } | Generated::Master(points) => {
                 points.iter().map(|&(t, v)| (t, f64::from(v))).collect()
             }
-            Generated::Velocities { starts, values, .. } => starts
-                .iter()
-                .zip(values)
-                .map(|(&t, &v)| (t, f64::from(v)))
-                .collect(),
+            Generated::Velocities { starts, values, .. } => {
+                starts.iter().zip(values).map(|(&t, &v)| (t, f64::from(v))).collect()
+            }
             Generated::Tempo(p) => p
                 .iter()
                 .map(|(t, v, _)| {
@@ -277,10 +255,7 @@ pub struct CurveError {
 
 impl From<String> for CurveError {
     fn from(message: String) -> Self {
-        CurveError {
-            message,
-            too_many: false,
-        }
+        CurveError { message, too_many: false }
     }
 }
 
@@ -297,10 +272,7 @@ impl std::fmt::Display for CurveError {
 }
 
 fn err(e: EditError) -> CurveError {
-    CurveError {
-        too_many: matches!(e, EditError::TooManyEvents { .. }),
-        message: e.user_message(),
-    }
+    CurveError { too_many: matches!(e, EditError::TooManyEvents { .. }), message: e.user_message() }
 }
 
 /// Tempo curves sample BPM in scaled integer units: `10^exp` units per BPM, so
@@ -320,12 +292,7 @@ impl<'a> CurveContext<'a> {
     }
 
     fn spec<'e>(
-        &self,
-        shape: Shape,
-        from: (u64, f64),
-        to: (u64, f64),
-        limits: (i64, i64),
-        custom: Option<&'e Expr>,
+        &self, shape: Shape, from: (u64, f64), to: (u64, f64), limits: (i64, i64), custom: Option<&'e Expr>,
     ) -> CurveSpec<'e> {
         CurveSpec {
             shape,
@@ -348,30 +315,19 @@ impl<'a> CurveContext<'a> {
         match self.custom {
             Some(Ok(e)) => Ok(Some(e)),
             Some(Err(e)) => Err(format!("The custom function does not work: {e}").into()),
-            None => {
-                Err("Choose a custom function in the Curve menu (Custom Functions…) first.".into())
-            }
+            None => Err("Choose a custom function in the Curve menu (Custom Functions…) first.".into()),
         }
     }
 
     fn track(&self) -> Result<plumspirit_engine::editor::HostView<'a>, CurveError> {
-        self.track
-            .ok_or_else(|| "Select a regular track to draw on this graph.".into())
+        self.track.ok_or_else(|| "Select a regular track to draw on this graph.".into())
     }
 
     /// Notes in `[t0, t1]` the scope covers: (ranks, starts).
-    fn notes(
-        &self,
-        t0: u64,
-        t1: u64,
-        channel: Option<u8>,
-        budget: usize,
-    ) -> Result<(RankSet, Vec<u64>), CurveError> {
+    fn notes(&self, t0: u64, t1: u64, channel: Option<u8>, budget: usize) -> Result<(RankSet, Vec<u64>), CurveError> {
         let t = self.track()?;
-        let selected_only =
-            self.settings.scope == NoteScope::SelectedOrAll && t.notes.selected_count() > 0;
-        let (ranks, starts) =
-            notes_in_scope(t.notes, t0, t1, selected_only, channel, budget).map_err(err)?;
+        let selected_only = self.settings.scope == NoteScope::SelectedOrAll && t.notes.selected_count() > 0;
+        let (ranks, starts) = notes_in_scope(t.notes, t0, t1, selected_only, channel, budget).map_err(err)?;
         if starts.is_empty() {
             return Err(if selected_only {
                 "No selected note starts inside the curve.".into()
@@ -384,12 +340,7 @@ impl<'a> CurveContext<'a> {
 
     /// The events a curve from `from` to `to` writes on `target`.
     pub fn generate(
-        &self,
-        target: GraphTarget,
-        shape: Shape,
-        from: (u64, f64),
-        to: (u64, f64),
-        budget: usize,
+        &self, target: GraphTarget, shape: Shape, from: (u64, f64), to: (u64, f64), budget: usize,
     ) -> Result<Generated, CurveError> {
         let (t0, t1) = (from.0.min(to.0), from.0.max(to.0));
         let custom = self.custom_expr(shape)?;
@@ -399,19 +350,13 @@ impl<'a> CurveContext<'a> {
                 let (ranks, starts) = self.notes(t0, t1, None, budget)?;
                 let spec = self.spec(shape, from, to, (1, 127), custom);
                 let values = spec.sample(&starts).map_err(err)?;
-                Ok(Generated::Velocities {
-                    ranks,
-                    starts,
-                    values: values.into_iter().map(|(_, v)| v as u8).collect(),
-                })
+                Ok(Generated::Velocities { ranks, starts, values: values.into_iter().map(|(_, v)| v as u8).collect() })
             }
             GraphTarget::MasterVolume => {
                 let ticks = interval_ticks(t0, t1, interval, self.meter, budget).map_err(err)?;
                 let spec = self.spec(shape, from, to, (0, 16_383), custom);
                 let pts = spec.sample(&ticks).map_err(err)?;
-                Ok(Generated::Master(
-                    pts.into_iter().map(|(t, v)| (t, v as u16)).collect(),
-                ))
+                Ok(Generated::Master(pts.into_iter().map(|(t, v)| (t, v as u16)).collect()))
             }
             GraphTarget::Bpm => {
                 if from.1 <= 0.0 || to.1 <= 0.0 {
@@ -430,13 +375,7 @@ impl<'a> CurveContext<'a> {
                     ]));
                 }
                 let ticks = interval_ticks(t0, t1, interval, self.meter, budget).map_err(err)?;
-                let spec = self.spec(
-                    shape,
-                    (from.0, from.1 * k),
-                    (to.0, to.1 * k),
-                    (1, i64::MAX / 2),
-                    custom,
-                );
+                let spec = self.spec(shape, (from.0, from.1 * k), (to.0, to.1 * k), (1, i64::MAX / 2), custom);
                 let pts = spec.sample(&ticks).map_err(err)?;
                 let mut out = Vec::with_capacity(pts.len());
                 for (t, v) in pts {
@@ -475,46 +414,31 @@ impl<'a> CurveContext<'a> {
 
     /// The events a free-hand stroke writes on `target`.
     pub fn generate_freehand(
-        &self,
-        target: GraphTarget,
-        samples: &[(u64, f64)],
-        budget: usize,
+        &self, target: GraphTarget, samples: &[(u64, f64)], budget: usize,
     ) -> Result<Generated, CurveError> {
         let step = match self.settings.interval.resolve(self.ppqn(), self.snap) {
             Interval::Ticks(t) => t,
             Interval::Beat => self.ppqn().unwrap_or(120),
             Interval::Measure => self.ppqn().map_or(480, |p| 4 * p),
         };
-        let (lo, hi) = (
-            samples.iter().map(|s| s.0).min().unwrap_or(0),
-            samples.iter().map(|s| s.0).max().unwrap_or(0),
-        );
+        let (lo, hi) = (samples.iter().map(|s| s.0).min().unwrap_or(0), samples.iter().map(|s| s.0).max().unwrap_or(0));
         match target {
             GraphTarget::Velocity => {
                 let (ranks, starts) = self.notes(lo, hi, None, budget)?;
-                let values = starts
-                    .iter()
-                    .map(|&t| stroke_value_at(samples, t).round().clamp(1.0, 127.0) as u8)
-                    .collect();
-                Ok(Generated::Velocities {
-                    ranks,
-                    starts,
-                    values,
-                })
+                let values =
+                    starts.iter().map(|&t| stroke_value_at(samples, t).round().clamp(1.0, 127.0) as u8).collect();
+                Ok(Generated::Velocities { ranks, starts, values })
             }
             GraphTarget::MasterVolume => {
                 let pts = curves::freehand(samples, step, (0, 16_383), budget).map_err(err)?;
-                Ok(Generated::Master(
-                    pts.into_iter().map(|(t, v)| (t, v as u16)).collect(),
-                ))
+                Ok(Generated::Master(pts.into_iter().map(|(t, v)| (t, v as u16)).collect()))
             }
             GraphTarget::Bpm => {
                 let min = samples.iter().map(|s| s.1).fold(f64::INFINITY, f64::min);
                 let exp = bpm_exponent(min, min);
                 let k = 10f64.powi(exp);
                 let scaled: Vec<(u64, f64)> = samples.iter().map(|&(t, v)| (t, v * k)).collect();
-                let pts =
-                    curves::freehand(&scaled, step, (1, i64::MAX / 2), budget).map_err(err)?;
+                let pts = curves::freehand(&scaled, step, (1, i64::MAX / 2), budget).map_err(err)?;
                 let mut out = Vec::with_capacity(pts.len());
                 for (t, v) in pts {
                     out.push((t, TempoValue::Bpm(bpm_of(v, exp)?), Interp::Step));
@@ -524,11 +448,9 @@ impl<'a> CurveContext<'a> {
             other => {
                 let kind = graph_controller(other).ok_or("This graph has no events to draw.")?;
                 if !kind.curve_drawable() {
-                    return Err(format!(
-                        "{} is a channel-mode command; add it with the Edit tool.",
-                        kind.full_label()
-                    )
-                    .into());
+                    return Err(
+                        format!("{} is a channel-mode command; add it with the Edit tool.", kind.full_label()).into()
+                    );
                 }
                 self.track()?;
                 let (vlo, vhi) = target_limits(other).unwrap_or((0, 127));
@@ -537,12 +459,7 @@ impl<'a> CurveContext<'a> {
                     let (_, starts) = self.notes(lo, hi, ch, budget)?;
                     distinct_ticks(&starts)
                         .into_iter()
-                        .map(|t| {
-                            (
-                                t,
-                                (stroke_value_at(samples, t).round() as i64).clamp(vlo, vhi),
-                            )
-                        })
+                        .map(|t| (t, (stroke_value_at(samples, t).round() as i64).clamp(vlo, vhi)))
                         .collect()
                 } else {
                     curves::freehand(samples, step, (vlo, vhi), budget).map_err(err)?
@@ -557,13 +474,7 @@ impl<'a> CurveContext<'a> {
     }
 
     /// The preview of a curve (the real events when few enough, else the shape).
-    pub fn preview(
-        &self,
-        target: GraphTarget,
-        shape: Shape,
-        from: (u64, f64),
-        to: (u64, f64),
-    ) -> CurvePreview {
+    pub fn preview(&self, target: GraphTarget, shape: Shape, from: (u64, f64), to: (u64, f64)) -> CurvePreview {
         match self.generate(target, shape, from, to, PREVIEW_BUDGET) {
             Ok(g) => CurvePreview {
                 note: Some(format!("{} event(s)", group_digits(g.len() as u64))),
@@ -571,58 +482,34 @@ impl<'a> CurveContext<'a> {
                 ..CurvePreview::default()
             },
             Err(e) if e.too_many => {
-                // Too many to list: draw the shape (the real generation checks its
-                // own, larger budget).
+                // Too many to list: draw the shape (the real generation checks its own, larger budget).
                 let custom = self.custom_expr(shape).ok().flatten();
                 let limits = target_limits(target).unwrap_or((1, i64::MAX / 2));
                 let spec = self.spec(shape, from, to, limits, custom);
                 CurvePreview {
                     points: Vec::new(),
                     shape: spec.preview(160).unwrap_or_default(),
-                    note: Some(
-                        "Many events: the shape is shown; applying checks the limit.".into(),
-                    ),
+                    note: Some("Many events: the shape is shown; applying checks the limit.".into()),
                     error: false,
                 }
             }
-            Err(e) => CurvePreview {
-                note: Some(e.message),
-                error: true,
-                ..CurvePreview::default()
-            },
+            Err(e) => CurvePreview { note: Some(e.message), error: true, ..CurvePreview::default() },
         }
     }
 
     /// The operation that applies `g`, with its undo label.
-    pub fn operation(
-        &self,
-        g: Generated,
-        label: &'static str,
-        budget: usize,
-    ) -> Result<Operation, CurveError> {
+    pub fn operation(&self, g: Generated, label: &'static str, budget: usize) -> Result<Operation, CurveError> {
         match g {
-            Generated::Controller {
-                kind,
-                channel,
-                points,
-            } => {
+            Generated::Controller { kind, channel, points } => {
                 let t = self.track()?;
-                let edit: EventsEdit = controllers::prepare_points(
-                    t,
-                    kind,
-                    channel,
-                    &points,
-                    self.settings.policy,
-                    budget,
-                )
-                .map_err(err)?;
+                let edit: EventsEdit =
+                    controllers::prepare_points(t, kind, channel, &points, self.settings.policy, budget)
+                        .map_err(err)?;
                 Ok(Operation::Events { edit, label })
             }
-            Generated::Velocities { ranks, values, .. } => Ok(Operation::SetVelocities {
-                track: self.track_index,
-                ranks,
-                values,
-            }),
+            Generated::Velocities { ranks, values, .. } => {
+                Ok(Operation::SetVelocities { track: self.track_index, ranks, values })
+            }
             Generated::Master(points) => {
                 let edit: ConductorEdit = self
                     .doc
@@ -689,32 +576,16 @@ mod tests {
                 group: 0,
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         d
     }
 
     #[test]
     fn intervals_resolve_against_the_project() {
-        assert_eq!(
-            IntervalSetting::Note(1, 4).resolve(Some(480), None),
-            Interval::Ticks(120)
-        );
-        assert_eq!(
-            IntervalSetting::Note(1, 6).resolve(Some(1000), None),
-            Interval::Ticks(167)
-        );
-        assert_eq!(
-            IntervalSetting::Snap.resolve(Some(480), Some(60)),
-            Interval::Ticks(60)
-        );
-        assert_eq!(
-            IntervalSetting::Snap.resolve(Some(480), None),
-            Interval::Ticks(120)
-        );
+        assert_eq!(IntervalSetting::Note(1, 4).resolve(Some(480), None), Interval::Ticks(120));
+        assert_eq!(IntervalSetting::Note(1, 6).resolve(Some(1000), None), Interval::Ticks(167));
+        assert_eq!(IntervalSetting::Snap.resolve(Some(480), Some(60)), Interval::Ticks(60));
+        assert_eq!(IntervalSetting::Snap.resolve(Some(480), None), Interval::Ticks(120));
         for (s, _) in IntervalSetting::PRESETS {
             assert_eq!(IntervalSetting::from_key(&s.key()), Some(s));
         }
@@ -737,96 +608,32 @@ mod tests {
             snap: None,
         };
         // CC 7 line over one beat at 1/16 = 5 events incl. both ends, exact ends.
-        let g = ctx
-            .generate(
-                GraphTarget::Cc(7),
-                Shape::Line,
-                (0, 0.0),
-                (480, 127.0),
-                1000,
-            )
-            .unwrap();
-        let Generated::Controller { points, .. } = &g else {
-            panic!("{g:?}")
-        };
+        let g = ctx.generate(GraphTarget::Cc(7), Shape::Line, (0, 0.0), (480, 127.0), 1000).unwrap();
+        let Generated::Controller { points, .. } = &g else { panic!("{g:?}") };
         assert_eq!(points.first(), Some(&(0, 0)));
         assert_eq!(points.last(), Some(&(480, 127)));
         assert_eq!(points.len(), 5);
         // Velocity: one value per note start (no selection → all notes).
-        let g = ctx
-            .generate(
-                GraphTarget::Velocity,
-                Shape::Line,
-                (0, 1.0),
-                (3360, 127.0),
-                1000,
-            )
-            .unwrap();
-        let Generated::Velocities { values, .. } = &g else {
-            panic!()
-        };
+        let g = ctx.generate(GraphTarget::Velocity, Shape::Line, (0, 1.0), (3360, 127.0), 1000).unwrap();
+        let Generated::Velocities { values, .. } = &g else { panic!() };
         assert_eq!(values.len(), 8);
         assert_eq!((values[0], values[7]), (1, 127));
         // BPM line: one exact ramp.
-        let g = ctx
-            .generate(
-                GraphTarget::Bpm,
-                Shape::Line,
-                (960, 120.0),
-                (1920, 60.0),
-                1000,
-            )
-            .unwrap();
+        let g = ctx.generate(GraphTarget::Bpm, Shape::Line, (960, 120.0), (1920, 60.0), 1000).unwrap();
         let Generated::Tempo(p) = &g else { panic!() };
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].2, Interp::Linear);
         // Only Before the Note: CC at the note starts on the graph's channel.
-        let obn = CurveSettings {
-            before_notes: true,
-            ..CurveSettings::default()
-        };
-        let ctx2 = CurveContext {
-            settings: &obn,
-            ..ctx
-        };
-        let g = ctx2
-            .generate(
-                GraphTarget::Cc(1),
-                Shape::Line,
-                (0, 0.0),
-                (3360, 127.0),
-                1000,
-            )
-            .unwrap();
-        let Generated::Controller { points, .. } = &g else {
-            panic!()
-        };
-        assert_eq!(
-            points.iter().map(|p| p.0).collect::<Vec<_>>(),
-            vec![0, 960, 1920, 2880],
-            "channel-1 notes only"
-        );
+        let obn = CurveSettings { before_notes: true, ..CurveSettings::default() };
+        let ctx2 = CurveContext { settings: &obn, ..ctx };
+        let g = ctx2.generate(GraphTarget::Cc(1), Shape::Line, (0, 0.0), (3360, 127.0), 1000).unwrap();
+        let Generated::Controller { points, .. } = &g else { panic!() };
+        assert_eq!(points.iter().map(|p| p.0).collect::<Vec<_>>(), vec![0, 960, 1920, 2880], "channel-1 notes only");
         // Too many events is refused, not truncated.
-        let e = ctx
-            .generate(
-                GraphTarget::Cc(7),
-                Shape::Line,
-                (0, 0.0),
-                (1_000_000, 1.0),
-                100,
-            )
-            .unwrap_err();
+        let e = ctx.generate(GraphTarget::Cc(7), Shape::Line, (0, 0.0), (1_000_000, 1.0), 100).unwrap_err();
         assert!(e.too_many && e.message.contains("100"), "{e}");
         // The operation applies as one undo step and Undo restores everything.
-        let g = ctx
-            .generate(
-                GraphTarget::Cc(7),
-                Shape::SCurve,
-                (0, 0.0),
-                (480, 127.0),
-                1000,
-            )
-            .unwrap();
+        let g = ctx.generate(GraphTarget::Cc(7), Shape::SCurve, (0, 0.0), (480, 127.0), 1000).unwrap();
         let op = ctx.operation(g, "S Curve", 1000).unwrap();
         let mut d2 = d.clone();
         let fp = d2.fingerprint();
@@ -854,12 +661,8 @@ mod tests {
             custom: None,
             snap: None,
         };
-        let g = ctx
-            .generate_freehand(GraphTarget::Cc(11), &[(0, 0.0), (960, 100.0)], 1000)
-            .unwrap();
-        let Generated::Controller { points, .. } = g else {
-            panic!()
-        };
+        let g = ctx.generate_freehand(GraphTarget::Cc(11), &[(0, 0.0), (960, 100.0)], 1000).unwrap();
+        let Generated::Controller { points, .. } = g else { panic!() };
         assert_eq!(points.len(), 9); // every 120 ticks from 0 to 960
         assert_eq!(points[4], (480, 50));
         assert!((stroke_value_at(&[(0, 0.0), (100, 10.0)], 50) - 5.0).abs() < 1e-9);
@@ -880,28 +683,10 @@ mod tests {
             custom: None,
             snap: None,
         };
-        let a = ctx
-            .generate(
-                GraphTarget::Cc(1),
-                Shape::Random,
-                (0, 10.0),
-                (1920, 90.0),
-                1000,
-            )
-            .unwrap();
-        let b = ctx
-            .generate(
-                GraphTarget::Cc(1),
-                Shape::Random,
-                (0, 10.0),
-                (1920, 90.0),
-                1000,
-            )
-            .unwrap();
+        let a = ctx.generate(GraphTarget::Cc(1), Shape::Random, (0, 10.0), (1920, 90.0), 1000).unwrap();
+        let b = ctx.generate(GraphTarget::Cc(1), Shape::Random, (0, 10.0), (1920, 90.0), 1000).unwrap();
         assert_eq!(a, b);
-        let Generated::Controller { points, .. } = a else {
-            panic!()
-        };
+        let Generated::Controller { points, .. } = a else { panic!() };
         assert!(points.iter().all(|p| (10..=90).contains(&p.1)));
     }
 }

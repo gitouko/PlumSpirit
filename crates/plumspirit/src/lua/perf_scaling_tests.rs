@@ -20,11 +20,7 @@ struct Samples {
 }
 fn host() -> (Host, NativeBudget, Arc<Mutex<Samples>>) {
     let h = Host::new(
-        Limits {
-            memory: VM,
-            time: Duration::from_secs(60),
-            ..Default::default()
-        },
+        Limits { memory: VM, time: Duration::from_secs(60), ..Default::default() },
         [Capability::ReadProject, Capability::EditNotes],
     )
     .unwrap();
@@ -43,9 +39,7 @@ fn host() -> (Host, NativeBudget, Arc<Mutex<Samples>>) {
 }
 fn run(h: &Host, source: &str) -> (f64, Plain) {
     let t = Instant::now();
-    let value = h
-        .run("manual-scaling.lua", source)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let value = h.run("manual-scaling.lua", source).unwrap_or_else(|e| panic!("{e}"));
     (t.elapsed().as_secs_f64() * 1000., value)
 }
 fn cancel(h: &Host, source: &str) -> f64 {
@@ -69,8 +63,7 @@ fn cancel(h: &Host, source: &str) -> f64 {
     let stamp = Arc::new(Mutex::new(None));
     let clock = stamp.clone();
     let thread = std::thread::spawn(move || {
-        rx.recv_timeout(Duration::from_secs(10))
-            .expect("The job must begin before cancellation");
+        rx.recv_timeout(Duration::from_secs(10)).expect("The job must begin before cancellation");
         std::thread::sleep(Duration::from_millis(2));
         *clock.lock().unwrap() = Some(Instant::now());
         flag.store(true, Ordering::Release);
@@ -87,36 +80,23 @@ fn notes(count: usize) -> serde_json::Value {
     assert!([1, 100, 10_000, 100_000, 1_000_000, 10_000_000].contains(&count));
     let before = memory();
     let needed = count.saturating_mul(80).saturating_add(NATIVE);
-    if crate::platform::available_memory_bytes().is_some_and(|available| available < needed as u64)
-    {
+    if crate::platform::available_memory_bytes().is_some_and(|available| available < needed as u64) {
         return serde_json::json!({"case":"notes","source_notes":count,"outcome":"refused_setup_headroom","estimated_setup_and_native_bytes":needed,"available_physical_bytes":crate::platform::available_memory_bytes(),"process_before":before});
     }
     let setup = Instant::now();
     // Existing deterministic native fixture, not an alternative note-store builder.
     let mut doc = generate(FixtureShape::Dense, count, 960, 89451);
-    let source = doc
-        .tracks()
-        .iter()
-        .position(|t| !t.notes.is_empty())
-        .unwrap()
-        + 1;
+    let source = doc.tracks().iter().position(|t| !t.notes.is_empty()).unwrap() + 1;
     doc.add_track().unwrap();
     let dest = doc.track_count();
-    let heap = doc
-        .tracks()
-        .iter()
-        .map(|t| t.notes.heap_bytes())
-        .sum::<usize>();
+    let heap = doc.tracks().iter().map(|t| t.notes.heap_bytes()).sum::<usize>();
     let mut doc = Arc::new(doc);
     let mut history = History::new(HistoryLimits::default());
     history.reset(false);
     history.observe_ids(&doc);
     let setup_ms = setup.elapsed().as_secs_f64() * 1000.;
     let (h, native, samples) = host();
-    h.set_world(Some(World::new(
-        doc.clone(),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(World::new(doc.clone(), history.incarnations().snapshot())));
     h.lua.globals().set("source_index", source).unwrap();
     h.lua.globals().set("dest_index", dest).unwrap();
     h.lua.globals().set("expected", count).unwrap();
@@ -183,17 +163,11 @@ fn notes(count: usize) -> serde_json::Value {
             let apply_ms = start.elapsed().as_secs_f64() * 1000.;
             drop(commits);
             let start = Instant::now();
-            history
-                .undo(Arc::get_mut(&mut doc).unwrap())
-                .unwrap()
-                .unwrap();
+            history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
             let undo_ms = start.elapsed().as_secs_f64() * 1000.;
             assert_eq!(doc.note_count(), count);
             let start = Instant::now();
-            history
-                .redo(Arc::get_mut(&mut doc).unwrap())
-                .unwrap()
-                .unwrap();
+            history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
             let redo_ms = start.elapsed().as_secs_f64() * 1000.;
             assert_eq!(doc.note_count(), count + output);
             serde_json::json!({"outcome":"applied_undo_redo","output_notes":output,"stage_ms":stage_ms,"apply_ms":apply_ms,"undo_ms":undo_ms,"redo_ms":redo_ms,"native_kept_bytes":native_kept})
@@ -205,10 +179,7 @@ fn notes(count: usize) -> serde_json::Value {
         }
     };
     history.observe_ids(&doc);
-    h.set_world(Some(World::new(
-        doc.clone(),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(World::new(doc.clone(), history.incarnations().snapshot())));
     let cancel_ms = cancel(
         &h,
         r#"local t=plum.project.current():track(source_index);perf_ready()
@@ -261,8 +232,7 @@ fn images(width: u32, height: u32) -> serde_json::Value {
 #[test]
 #[ignore = "Manual Windows scaling: set PLUMSPIRIT_PERF_CASE and run this exact test in a fresh process"]
 fn isolated_native_api02_scaling_case() {
-    let case =
-        std::env::var("PLUMSPIRIT_PERF_CASE").expect("Set an explicit notes:N or images:WxH case");
+    let case = std::env::var("PLUMSPIRIT_PERF_CASE").expect("Set an explicit notes:N or images:WxH case");
     let (family, number) = case.split_once(':').unwrap();
     let result = match family {
         "notes" => notes(number.parse().unwrap()),

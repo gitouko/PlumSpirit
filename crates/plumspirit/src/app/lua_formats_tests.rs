@@ -23,10 +23,7 @@ impl Drop for Temp {
         let base = std::env::temp_dir().canonicalize().unwrap();
         assert!(
             p.parent() == Some(base.as_path())
-                && p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("plum-format-app-")
+                && p.file_name().unwrap().to_string_lossy().starts_with("plum-format-app-")
         );
         std::fs::remove_dir_all(p).unwrap();
     }
@@ -49,37 +46,24 @@ fn setup(keys: u16) -> (Harness, Temp) {
         .map(|i| NoteRecord {
             start_tick: i * 240,
             duration_ticks: 96,
-            attrs: NoteAttrs::new_wide(
-                if keys == 256 { 200 } else { 60 },
-                80,
-                0,
-                0,
-                NoteOffKind::NoteOff,
-            )
-            .unwrap(),
+            attrs: NoteAttrs::new_wide(if keys == 256 { 200 } else { 60 }, 80, 0, 0, NoteOffKind::NoteOff).unwrap(),
             sub: Default::default(),
             group: 0,
         })
         .collect::<Vec<_>>();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&records, true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&records, true).unwrap();
     let mut h = Harness::new(d);
     h.app.settings.lua_plugins.folder = Some(temp.0.join("plugins"));
     h.app.settings.lua_plugins.enable_on_install = true;
     h.app_frame(egui::vec2(1366., 768.), 1.);
     let mut prefs = h.app.settings.lua_plugins.clone();
-    h.app
-        .lua_plugins()
-        .install_example(crate::lua::examples::by_id(ID).unwrap(), &mut prefs)
-        .unwrap();
+    h.app.lua_plugins().install_example(crate::lua::examples::by_id(ID).unwrap(), &mut prefs).unwrap();
     h.app.settings.lua_plugins = prefs;
     frames(&mut h, "codec loads", |h| {
-        h.app.lua_plugins.as_ref().is_some_and(|m| {
-            !m.is_busy() && m.plugin(ID).is_some_and(|p| p.status == Status::Ready)
-        })
+        h.app
+            .lua_plugins
+            .as_ref()
+            .is_some_and(|m| !m.is_busy() && m.plugin(ID).is_some_and(|p| p.status == Status::Ready))
     });
     h.app.main_view = crate::app::track_list::MainView::PianoRoll;
     h.app_frame(egui::vec2(1366., 768.), 1.);
@@ -96,10 +80,7 @@ fn request(h: &mut Harness, mode: Mode) -> crate::lua::bridge::UiRequest {
             assert_eq!(request.spec.filters[0].1, vec!["pnotes"]);
             return request;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "format picker request missing"
-        );
+        assert!(start.elapsed() < Duration::from_secs(10), "format picker request missing");
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -111,15 +92,9 @@ fn choose(h: &mut Harness, mode: Mode, path: Option<PathBuf>) {
 fn import(h: &mut Harness, temp: &Temp, keys: u16) {
     let path = temp.0.join("input.pnotes");
     let pitch = if keys == 256 { 200 } else { 60 };
-    std::fs::write(
-        &path,
-        format!("PNOTES1\r\n19,29,{pitch},93\r\n9007199254741001,24,{pitch},96"),
-    )
-    .unwrap();
+    std::fs::write(&path, format!("PNOTES1\r\n19,29,{pitch},93\r\n9007199254741001,24,{pitch},96")).unwrap();
     choose(h, Mode::Import, Some(path));
-    frames(h, "private format review", |h| {
-        h.app.lua_formats.review.is_some()
-    });
+    frames(h, "private format review", |h| h.app.lua_formats.review.is_some());
 }
 #[test]
 fn actual_native_menu_review_store_preview_apply_cancel_and_one_undo_redo_both_modes() {
@@ -137,51 +112,19 @@ fn actual_native_menu_review_store_preview_apply_cancel_and_one_undo_redo_both_m
         let r = h.app.lua_formats.review.as_ref().unwrap();
         let expected = r.commits.result().export_fingerprint();
         assert_eq!(r.commits.result().note_count(), 10);
-        let summary = r
-            .commits
-            .format_review()
-            .expect("native worker prepares review before delivery");
-        assert_eq!(
-            (summary.before.track_notes, summary.after.track_notes),
-            (8, 10)
-        );
-        assert_eq!(
-            (
-                summary.changes.notes,
-                summary.changes.added,
-                summary.changes.removed
-            ),
-            (1, 0, 0)
-        );
+        let summary = r.commits.format_review().expect("native worker prepares review before delivery");
+        assert_eq!((summary.before.track_notes, summary.after.track_notes), (8, 10));
+        assert_eq!((summary.changes.notes, summary.changes.added, summary.changes.removed), (1, 0, 0));
         assert_eq!(summary.samples.len(), 1);
         assert_eq!(r.commits.steps.len(), 1);
-        let p = preview(
-            &h.app.lua_formats,
-            &h.app.open.as_ref().unwrap().doc,
-            NoteTarget::Track(0),
-        )
-        .unwrap();
-        let crate::piano_roll::ToolPreview::Store { notes, .. } = p else {
-            panic!("native Store preview expected")
-        };
+        let p = preview(&h.app.lua_formats, &h.app.open.as_ref().unwrap().doc, NoteTarget::Track(0)).unwrap();
+        let crate::piano_roll::ToolPreview::Store { notes, .. } = p else { panic!("native Store preview expected") };
         assert_eq!(notes.len(), 10);
         for _ in 0..3 {
             h.app_frame(egui::vec2(1366., 900.), 1.);
         }
-        let pos = h
-            .app
-            .lua_formats
-            .review
-            .as_ref()
-            .unwrap()
-            .inspect_button
-            .unwrap()
-            .center();
-        h.app_frame_events(
-            egui::vec2(1366., 900.),
-            1.,
-            vec![egui::Event::PointerMoved(pos)],
-        );
+        let pos = h.app.lua_formats.review.as_ref().unwrap().inspect_button.unwrap().center();
+        h.app_frame_events(egui::vec2(1366., 900.), 1., vec![egui::Event::PointerMoved(pos)]);
         for pressed in [true, false] {
             h.app_frame_events(
                 egui::vec2(1366., 900.),
@@ -195,27 +138,12 @@ fn actual_native_menu_review_store_preview_apply_cancel_and_one_undo_redo_both_m
             );
         }
         assert!(
-            h.app
-                .lua_formats
-                .review
-                .as_ref()
-                .unwrap()
-                .browser
-                .as_ref()
-                .is_some_and(|b| b.open),
+            h.app.lua_formats.review.as_ref().unwrap().browser.as_ref().is_some_and(|b| b.open),
             "native Inspect button opens the staged browser"
         );
         h.app_frame(egui::vec2(820., 620.), 1.5);
         assert_eq!(h.doc().export_fingerprint(), original);
-        h.app
-            .lua_formats
-            .review
-            .as_mut()
-            .unwrap()
-            .browser
-            .as_mut()
-            .unwrap()
-            .open = false;
+        h.app.lua_formats.review.as_mut().unwrap().browser.as_mut().unwrap().open = false;
         h.app_frame(egui::vec2(820., 620.), 1.5);
         assert!(
             h.app.lua_formats.review.as_ref().unwrap().browser.is_none(),
@@ -225,11 +153,7 @@ fn actual_native_menu_review_store_preview_apply_cancel_and_one_undo_redo_both_m
         assert!(
             h.app.lua_formats.review.is_none(),
             "{:?}",
-            h.app
-                .lua_formats
-                .review
-                .as_ref()
-                .and_then(|r| r.error.as_ref())
+            h.app.lua_formats.review.as_ref().and_then(|r| r.error.as_ref())
         );
         assert_eq!(h.doc().export_fingerprint(), expected);
         assert!(h.command(Command::Undo));
@@ -252,9 +176,7 @@ fn source_change_and_permission_revoke_expire_preview_without_applying_import() 
         import(&mut h, &temp, 128);
         if revoke {
             let mut prefs = h.app.settings.lua_plugins.clone();
-            h.app
-                .lua_plugins()
-                .set_granted(ID, "notes.edit", false, &mut prefs);
+            h.app.lua_plugins().set_granted(ID, "notes.edit", false, &mut prefs);
             h.app.settings.lua_plugins = prefs;
         } else {
             let o = h.app.open.as_mut().unwrap();
@@ -274,14 +196,7 @@ fn source_change_and_permission_revoke_expire_preview_without_applying_import() 
                 )
                 .unwrap();
         }
-        assert!(
-            preview(
-                &h.app.lua_formats,
-                &h.app.open.as_ref().unwrap().doc,
-                NoteTarget::Track(0)
-            )
-            .is_none()
-        );
+        assert!(preview(&h.app.lua_formats, &h.app.open.as_ref().unwrap().doc, NoteTarget::Track(0)).is_none());
         let current = h.doc().export_fingerprint();
         h.app.maintain_lua_format();
         assert!(h.app.lua_formats.review.is_none());
@@ -318,9 +233,7 @@ fn actual_native_export_and_malformed_import_keep_musical_state_and_release_dial
     assert_eq!(h.doc().export_fingerprint(), original);
     assert!(h.app.lua_formats.review.is_none());
     choose(&mut h, Mode::Import, None);
-    frames(&mut h, "picker cancellation ends", |h| {
-        !h.app.lua_formats.busy()
-    });
+    frames(&mut h, "picker cancellation ends", |h| !h.app.lua_formats.busy());
     assert_eq!(h.doc().export_fingerprint(), original);
     drop(h);
     drop(temp);
@@ -331,24 +244,10 @@ fn busy_apply_keeps_exact_preview_and_can_apply_after_other_reader_releases() {
     let (mut h, temp) = setup(128);
     let original = h.doc().export_fingerprint();
     import(&mut h, &temp, 128);
-    let expected = h
-        .app
-        .lua_formats
-        .review
-        .as_ref()
-        .unwrap()
-        .commits
-        .result()
-        .export_fingerprint();
+    let expected = h.app.lua_formats.review.as_ref().unwrap().commits.result().export_fingerprint();
     let reader = Arc::clone(&h.app.open.as_ref().unwrap().doc);
     h.app.apply_lua_format();
-    assert!(
-        h.app
-            .lua_formats
-            .review
-            .as_ref()
-            .is_some_and(|r| r.error.is_some())
-    );
+    assert!(h.app.lua_formats.review.as_ref().is_some_and(|r| r.error.is_some()));
     assert_eq!(h.doc().export_fingerprint(), original);
     drop(reader);
     h.app.apply_lua_format();
@@ -370,9 +269,10 @@ fn reload_while_picker_waits_retires_only_old_request_and_new_plugin_still_loads
     assert!(old.lease.check().is_err());
     let _ = old.respond(stamp, None);
     frames(&mut h, "reloaded codec remains usable", |h| {
-        h.app.lua_plugins.as_ref().is_some_and(|m| {
-            !m.is_busy() && m.plugin(ID).is_some_and(|p| p.status == Status::Ready)
-        })
+        h.app
+            .lua_plugins
+            .as_ref()
+            .is_some_and(|m| !m.is_busy() && m.plugin(ID).is_some_and(|p| p.status == Status::Ready))
     });
     import(&mut h, &temp, 128);
     h.app.cancel_lua_format();
@@ -389,9 +289,7 @@ fn pending_cancel_and_project_close_release_review_without_a_project_write() {
     let stamp = pending.lease.project;
     assert!(pending.lease.check().is_err());
     let _ = pending.respond(stamp, None);
-    frames(&mut h, "canceled request worker stops", |h| {
-        h.app.lua_plugins.as_ref().is_some_and(|m| !m.is_busy())
-    });
+    frames(&mut h, "canceled request worker stops", |h| h.app.lua_plugins.as_ref().is_some_and(|m| !m.is_busy()));
     assert_eq!(h.doc().export_fingerprint(), original);
     import(&mut h, &temp, 128);
     h.app.open = None;
@@ -404,26 +302,13 @@ fn pending_cancel_and_project_close_release_review_without_a_project_write() {
 #[test]
 fn an_empty_project_can_review_and_apply_its_first_imported_notes() {
     let (mut h, temp) = setup(128);
-    Arc::make_mut(&mut h.app.open.as_mut().unwrap().doc)
-        .track_mut(0)
-        .unwrap()
-        .notes = NoteStore::default();
+    Arc::make_mut(&mut h.app.open.as_mut().unwrap().doc).track_mut(0).unwrap().notes = NoteStore::default();
     h.app_frame(egui::vec2(1366., 768.), 1.);
     let original = h.doc().export_fingerprint();
     assert_eq!(h.doc().note_count(), 0);
     import(&mut h, &temp, 128);
     assert_eq!(h.doc().export_fingerprint(), original);
-    assert_eq!(
-        h.app
-            .lua_formats
-            .review
-            .as_ref()
-            .unwrap()
-            .commits
-            .result()
-            .note_count(),
-        2
-    );
+    assert_eq!(h.app.lua_formats.review.as_ref().unwrap().commits.result().note_count(), 2);
     h.app_frame(egui::vec2(820., 620.), 1.5);
     h.app.apply_lua_format();
     assert!(h.app.lua_formats.review.is_none());

@@ -24,8 +24,29 @@ pub fn uvarint_len(v: u64) -> usize {
 
 /// Reads an unsigned LEB128 value starting at `*pos`, advancing `pos`. Rejects
 /// encodings longer than 10 bytes or values that overflow `u64`.
-#[inline]
+#[inline(always)]
 pub fn get_uvarint(data: &[u8], pos: &mut usize) -> Option<u64> {
+    // Up to eight bytes at once: the first byte without its top bit ends the
+    // value, and the seven-bit groups before it are moved together.
+    if let Some(bytes) = data.get(*pos..).and_then(|d| d.first_chunk::<8>()) {
+        let w = u64::from_le_bytes(*bytes);
+        let last = !w & 0x8080_8080_8080_8080;
+        if last != 0 {
+            let bits = last.trailing_zeros() + 1;
+            *pos += bits as usize / 8;
+            let x = w & (u64::MAX >> (64 - bits));
+            let x = (x & 0x007F_007F_007F_007F) | ((x & 0x7F00_7F00_7F00_7F00) >> 1);
+            let x = (x & 0x0000_3FFF_0000_3FFF) | ((x & 0x3FFF_0000_3FFF_0000) >> 2);
+            return Some((x & 0x0FFF_FFFF) | ((x & 0x0FFF_FFFF_0000_0000) >> 4));
+        }
+    }
+    get_long_uvarint(data, pos)
+}
+
+/// [`get_uvarint`] byte by byte: long values and the end of the data.
+#[cold]
+#[inline(never)]
+fn get_long_uvarint(data: &[u8], pos: &mut usize) -> Option<u64> {
     let mut v: u64 = 0;
     let mut shift = 0u32;
     loop {
@@ -46,6 +67,37 @@ pub fn get_uvarint(data: &[u8], pos: &mut usize) -> Option<u64> {
     }
 }
 
+/// [`put_uvarint`] to `b[at..]`, which has room for ten bytes and at least
+/// eight more than the value takes; returns where the value ends.
+#[inline(always)]
+pub(crate) fn put_uvarint_at(b: &mut [u8], mut at: usize, mut v: u64) -> usize {
+    if v < 1 << 56 {
+        let (bytes, len) = short_uvarint(v);
+        b[at..at + 8].copy_from_slice(&bytes.to_le_bytes());
+        return at + len;
+    }
+    while v >= 0x80 {
+        b[at] = (v as u8) | 0x80;
+        at += 1;
+        v >>= 7;
+    }
+    b[at] = v as u8;
+    at + 1
+}
+
+/// `v` as unsigned LEB128 in the low bytes of a word, and how many bytes; for values below 2^56.
+#[inline(always)]
+fn short_uvarint(v: u64) -> (u64, usize) {
+    debug_assert!(v < 1 << 56);
+    let len = uvarint_len(v);
+    let x = (v & 0x0FFF_FFFF) | ((v << 4) & 0x0FFF_FFFF_0000_0000);
+    let x = (x & 0x0000_3FFF_0000_3FFF) | ((x << 2) & 0x3FFF_0000_3FFF_0000);
+    let x = (x & 0x007F_007F_007F_007F) | ((x << 1) & 0x7F00_7F00_7F00_7F00);
+    // Every byte but the last says that more follow.
+    let more = 0x0080_8080_8080_8080 & ((1u64 << (8 * (len - 1))) - 1);
+    (x | more, len)
+}
+
 /// Appends a signed value as zig-zag LEB128.
 #[inline]
 pub fn put_ivarint(out: &mut Vec<u8>, v: i64) {
@@ -62,27 +114,60 @@ pub fn get_ivarint(data: &[u8], pos: &mut usize) -> Option<i64> {
 #[derive(Clone, Copy, Debug)]
 pub struct Crc32(u32);
 
-const fn crc_table() -> [u32; 256] {
-    let mut table = [0u32; 256];
+/// `CRC_TABLES[k][b]`: the checksum of byte `b` followed by `k` zero bytes.
+const fn crc_tables() -> [[u32; 256]; 16] {
+    let mut tables = [[0u32; 256]; 16];
     let mut i = 0;
     while i < 256 {
         let mut c = i as u32;
         let mut k = 0;
         while k < 8 {
-            c = if c & 1 != 0 {
-                0xEDB8_8320 ^ (c >> 1)
-            } else {
-                c >> 1
-            };
+            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
             k += 1;
         }
-        table[i] = c;
+        tables[0][i] = c;
         i += 1;
     }
-    table
+    let mut t = 1;
+    while t < 16 {
+        let mut i = 0;
+        while i < 256 {
+            let before = tables[t - 1][i];
+            tables[t][i] = (before >> 8) ^ tables[0][(before & 0xFF) as usize];
+            i += 1;
+        }
+        t += 1;
+    }
+    tables
 }
 
-static CRC_TABLE: [u32; 256] = crc_table();
+static CRC_TABLES: [[u32; 256]; 16] = crc_tables();
+
+/// The checksum of eight bytes that `after` zero bytes follow (0 or 8).
+#[inline(always)]
+fn crc_of_word(w: u64, after: usize) -> u32 {
+    let mut c = 0;
+    let mut i = 0;
+    while i < 8 {
+        c ^= CRC_TABLES[after + 7 - i][(w >> (8 * i)) as usize & 0xFF];
+        i += 1;
+    }
+    c
+}
+
+/// The product of two polynomials modulo the checksum's (bit 31 is x^0).
+fn crc_times(a: u32, mut b: u32) -> u32 {
+    let mut product = 0;
+    let mut bit = 1u32 << 31;
+    while bit != 0 {
+        if a & bit != 0 {
+            product ^= b;
+        }
+        b = if b & 1 != 0 { 0xEDB8_8320 ^ (b >> 1) } else { b >> 1 };
+        bit >>= 1;
+    }
+    product
+}
 
 impl Default for Crc32 {
     fn default() -> Self {
@@ -97,10 +182,37 @@ impl Crc32 {
 
     pub fn update(&mut self, bytes: &[u8]) {
         let mut c = self.0;
-        for &b in bytes {
-            c = CRC_TABLE[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8);
+        // Sixteen bytes at a time, each through the table of its place.
+        let (blocks, rest) = bytes.as_chunks::<8>();
+        let (pairs, odd) = blocks.as_chunks::<2>();
+        for [a, b] in pairs {
+            let a = u64::from_le_bytes(*a) ^ u64::from(c);
+            c = crc_of_word(a, 8) ^ crc_of_word(u64::from_le_bytes(*b), 0);
+        }
+        for a in odd {
+            c = crc_of_word(u64::from_le_bytes(*a) ^ u64::from(c), 0);
+        }
+        for &b in rest {
+            c = CRC_TABLES[0][((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8);
         }
         self.0 = c;
+    }
+
+    /// Continues with `len` more bytes whose own checksum is `of_them` ([`Crc32::of`]), as if they had been read here:
+    /// the parts of a long list of bytes can be summed on several threads.
+    pub fn append(&mut self, of_them: u32, len: u64) {
+        // Multiplying by x^8n is what n zero bytes do to a checksum.
+        let mut sum = self.finish();
+        // x^8 in the reflected order of the polynomial's bits.
+        let (mut power, mut n) = (1u32 << 23, len);
+        while n > 0 {
+            if n & 1 == 1 {
+                sum = crc_times(sum, power);
+            }
+            power = crc_times(power, power);
+            n >>= 1;
+        }
+        self.0 = (sum ^ of_them) ^ 0xFFFF_FFFF;
     }
 
     pub fn finish(&self) -> u32 {
@@ -122,9 +234,8 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn b64encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
+        let n =
+            (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
         let k = [18, 12, 6, 0];
         for (i, s) in k.iter().enumerate() {
             if i <= c.len() {
@@ -137,28 +248,40 @@ pub fn b64encode(data: &[u8]) -> String {
     out
 }
 
-/// Python's `base64.b64decode(text)` (non-strict `binascii.a2b_base64`):
-/// characters outside the alphabet are skipped, a complete pad sequence ends
-/// the data, a dangling quad is an error. None: not ASCII / bad padding.
+/// Python's `base64.b64decode(text)` (non-strict `binascii.a2b_base64`): characters outside the alphabet are skipped, a
+/// complete pad sequence ends the data, a dangling quad is an error. None: not ASCII / bad padding.
 pub fn b64decode_py(text: &str) -> Option<Vec<u8>> {
-    if !text.is_ascii() {
-        return None;
-    }
+    if text.is_ascii() { b64decode(text, false) } else { None }
+}
+
+/// Base64; `strict`: `b64decode(text, validate=True)` (binascii's strict mode), which takes no other characters and
+/// nothing after the padding.
+pub(crate) fn b64decode(text: &str, strict: bool) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut quad, mut left, mut pads) = (0u8, 0u32, 0u32);
-    for &c in text.as_bytes() {
+    let (mut quad, mut left, mut pads, mut padding) = (0u8, 0u32, 0u32, false);
+    for (i, &c) in text.as_bytes().iter().enumerate() {
         if c == b'=' {
+            padding = true;
+            if strict && quad == 0 {
+                return None;
+            }
             if quad >= 2 {
                 pads += 1;
                 if u32::from(quad) + pads >= 4 {
-                    return Some(out);
+                    return (!strict || i + 1 >= text.len()).then_some(out);
                 }
             }
             continue;
         }
         let Some(v) = B64.iter().position(|&b| b == c) else {
+            if strict {
+                return None;
+            }
             continue;
         };
+        if strict && padding {
+            return None;
+        }
         let v = v as u32;
         pads = 0;
         match quad {
@@ -274,21 +397,15 @@ impl Huff {
     }
 }
 
-const LBASE: [u16; 29] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
-    163, 195, 227, 258,
-];
-const LEXT: [u8; 29] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
-];
+const LBASE: [u16; 29] =
+    [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+const LEXT: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
 const DBASE: [u16; 30] = [
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
-    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+    8193, 12289, 16385, 24577,
 ];
-const DEXT: [u8; 30] = [
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
-    13,
-];
+const DEXT: [u8; 30] =
+    [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
 fn fixed_tables() -> (Huff, Huff) {
     let mut l = [0u8; 288];
@@ -296,10 +413,7 @@ fn fixed_tables() -> (Huff, Huff) {
     l[144..256].fill(9);
     l[256..280].fill(7);
     l[280..].fill(8);
-    (
-        Huff::new(&l).expect("fixed"),
-        Huff::new(&[5u8; 30]).expect("fixed"),
-    )
+    (Huff::new(&l).expect("fixed"), Huff::new(&[5u8; 30]).expect("fixed"))
 }
 
 /// zlib's `decompress` (a zlib stream; trailing data ignored). None: not a
@@ -309,19 +423,43 @@ pub fn zlib_decompress(data: &[u8], limit: usize) -> Option<Vec<u8>> {
         return None;
     }
     let (cmf, flg) = (data[0], data[1]);
-    if cmf & 0x0f != 8
-        || cmf >> 4 > 7
-        || (u16::from(cmf) * 256 + u16::from(flg)) % 31 != 0
-        || flg & 0x20 != 0
-    {
+    if cmf & 0x0f != 8 || cmf >> 4 > 7 || (u16::from(cmf) * 256 + u16::from(flg)) % 31 != 0 || flg & 0x20 != 0 {
         return None;
     }
-    let mut b = Bits {
-        data,
-        pos: 2,
-        bit: 0,
-        nbits: 0,
-    };
+    let (out, p) = inflate_raw(data, 2, limit)?;
+    // the Adler-32 after the (byte-aligned) stream
+    let c = data.get(p..p + 4)?;
+    (u32::from_be_bytes([c[0], c[1], c[2], c[3]]) == adler32(&out)).then_some(out)
+}
+
+/// v1.4 (parity S42): gzip's `decompress` (one member, as Python's `gzip` writes Spiderweb's `.spwb` projects); the
+/// length in the trailer is checked. None: not gzip, damaged, or past `limit` bytes.
+pub fn gzip_decompress(data: &[u8], limit: usize) -> Option<Vec<u8>> {
+    if data.len() < 18 || data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 {
+        return None;
+    }
+    let flg = data[3];
+    let mut p = 10usize;
+    if flg & 4 != 0 {
+        let x = usize::from(u16::from_le_bytes([*data.get(p)?, *data.get(p + 1)?]));
+        p += 2 + x;
+    }
+    for bit in [8u8, 16] {
+        if flg & bit != 0 {
+            p += data.get(p..)?.iter().position(|&c| c == 0)? + 1;
+        }
+    }
+    if flg & 2 != 0 {
+        p += 2;
+    }
+    let (out, end) = inflate_raw(data, p, limit)?;
+    let t = data.get(end + 4..end + 8)?;
+    (u32::from_le_bytes([t[0], t[1], t[2], t[3]]) == out.len() as u32).then_some(out)
+}
+
+/// A raw DEFLATE stream from `start`: the bytes and where the (byte-aligned) data after it starts.
+fn inflate_raw(data: &[u8], start: usize, limit: usize) -> Option<(Vec<u8>, usize)> {
+    let mut b = Bits { data, pos: start, bit: 0, nbits: 0 };
     let mut out: Vec<u8> = Vec::new();
     loop {
         let last = b.need(1)?;
@@ -353,9 +491,7 @@ pub fn zlib_decompress(data: &[u8], limit: usize) -> Option<Vec<u8>> {
                 if nlen > 286 || ndist > 30 {
                     return None;
                 }
-                const ORDER: [usize; 19] = [
-                    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-                ];
+                const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
                 let mut cl = [0u8; 19];
                 for &o in &ORDER[..ncode] {
                     cl[o] = b.need(3)? as u8;
@@ -390,19 +526,10 @@ pub fn zlib_decompress(data: &[u8], limit: usize) -> Option<Vec<u8>> {
             break;
         }
     }
-    // the Adler-32 after the (byte-aligned) stream
-    let p = b.pos - (b.nbits / 8) as usize;
-    let c = data.get(p..p + 4)?;
-    (u32::from_be_bytes([c[0], c[1], c[2], c[3]]) == adler32(&out)).then_some(out)
+    Some((out, b.pos - (b.nbits / 8) as usize))
 }
 
-fn inflate_block(
-    b: &mut Bits,
-    out: &mut Vec<u8>,
-    lt: &Huff,
-    dt: &Huff,
-    limit: usize,
-) -> Option<()> {
+fn inflate_block(b: &mut Bits, out: &mut Vec<u8>, lt: &Huff, dt: &Huff, limit: usize) -> Option<()> {
     loop {
         let sym = usize::from(lt.decode(b)?);
         if sym < 256 {
@@ -469,14 +596,9 @@ impl BitOut {
     }
 }
 
-/// A zlib stream of `data` (fixed Huffman codes, greedy LZ77 matches) that
-/// any zlib can read.
+/// A zlib stream of `data` (fixed Huffman codes, greedy LZ77 matches) that any zlib can read.
 pub fn zlib_compress(data: &[u8]) -> Vec<u8> {
-    let mut w = BitOut {
-        out: vec![0x78, 0x01],
-        bit: 0,
-        n: 0,
-    };
+    let mut w = BitOut { out: vec![0x78, 0x01], bit: 0, n: 0 };
     w.put(1, 1); // last block
     w.put(1, 2); // fixed Huffman
     const HBITS: u32 = 15;
@@ -505,16 +627,10 @@ pub fn zlib_compress(data: &[u8]) -> Vec<u8> {
         }
         if best.0 >= 3 {
             let (len, dist) = best;
-            let s = LBASE
-                .iter()
-                .rposition(|&b| usize::from(b) <= len)
-                .expect("len >= 3");
+            let s = LBASE.iter().rposition(|&b| usize::from(b) <= len).expect("len >= 3");
             w.lit(257 + s);
             w.put((len - usize::from(LBASE[s])) as u32, u32::from(LEXT[s]));
-            let d = DBASE
-                .iter()
-                .rposition(|&b| usize::from(b) <= dist)
-                .expect("dist >= 1");
+            let d = DBASE.iter().rposition(|&b| usize::from(b) <= dist).expect("dist >= 1");
             w.code(d as u32, 5);
             w.put((dist - usize::from(DBASE[d])) as u32, u32::from(DEXT[d]));
             for p in i + 1..(i + len).min(data.len().saturating_sub(2)) {
@@ -546,12 +662,10 @@ fn mix(h: u64, w: u64) -> u64 {
     (h ^ w.wrapping_mul(K1)).rotate_left(31).wrapping_mul(K2)
 }
 
-/// A fast streaming 64-bit hash of words and bytes (deterministic across runs
-/// and platforms). Words go alternately into two independent lanes (even and
-/// odd word index), so two multiply chains overlap in the CPU. Byte input is
-/// hashed as little-endian 8-byte words with the total length mixed in, so
-/// how the bytes arrive (chunk sizes) does not matter. For detecting change,
-/// not for security.
+/// A fast streaming 64-bit hash of words and bytes (deterministic across runs and platforms). Words go alternately into
+/// two independent lanes (even and odd word index), so two multiply chains overlap in the CPU. Byte input is hashed as
+/// little-endian 8-byte words with the total length mixed in, so how the bytes arrive (chunk sizes) does not matter.
+/// For detecting change, not for security.
 #[derive(Clone, Debug)]
 pub struct WordHash {
     h: [u64; 2],
@@ -570,13 +684,7 @@ impl Default for WordHash {
 
 impl WordHash {
     pub fn new() -> Self {
-        WordHash {
-            h: [0x6A09_E667_F3BC_C908, 0xBB67_AE85_84CA_A73B],
-            n: 0,
-            tail: [0; 8],
-            tail_len: 0,
-            bytes: 0,
-        }
+        WordHash { h: [0x6A09_E667_F3BC_C908, 0xBB67_AE85_84CA_A73B], n: 0, tail: [0; 8], tail_len: 0, bytes: 0 }
     }
 
     /// Mixes one word.
@@ -587,8 +695,7 @@ impl WordHash {
         self.n += 1;
     }
 
-    /// Mixes two words: the same as `word(a); word(b)`, faster when the word
-    /// count so far is even.
+    /// Mixes two words: the same as `word(a); word(b)`, faster when the word count so far is even.
     #[inline(always)]
     pub fn pair(&mut self, a: u64, b: u64) {
         if self.n & 1 == 0 {
@@ -716,26 +823,65 @@ mod tests {
         assert_eq!(zlib_decompress(&zlib_compress(b""), 10).unwrap(), b"");
         assert!(zlib_decompress(&z, 100).is_none());
         // Python: zlib.compress(b"hello hello hello", 1)
-        let py = [
-            120u8, 1, 203, 72, 205, 201, 201, 87, 200, 64, 144, 0, 58, 46, 6, 125,
-        ];
+        let py = [120u8, 1, 203, 72, 205, 201, 201, 87, 200, 64, 144, 0, 58, 46, 6, 125];
         assert_eq!(zlib_decompress(&py, 100).unwrap(), b"hello hello hello");
+    }
+
+    /// Every length, at every distance from the end of the data (the eight-byte
+    /// read and the plain one), and the short writer against the plain one.
+    #[test]
+    fn varints_of_every_length_read_alike_everywhere() {
+        for bits in 0..=64u32 {
+            for v in [
+                u64::MAX.checked_shr(64 - bits).unwrap_or(0),
+                1u64.checked_shl(bits).unwrap_or(0),
+                0x5555_5555_5555_5555u64.checked_shr(64 - bits).unwrap_or(0),
+            ] {
+                let mut buf = Vec::new();
+                put_uvarint(&mut buf, v);
+                let len = buf.len();
+                assert_eq!(len, uvarint_len(v));
+                if v < 1 << 56 {
+                    let (bytes, n) = short_uvarint(v);
+                    assert_eq!((&bytes.to_le_bytes()[..n], n), (&buf[..], len));
+                }
+                for more in 0..12 {
+                    buf.resize(len + more, 0xFF);
+                    let mut pos = 0;
+                    assert_eq!(get_uvarint(&buf, &mut pos), Some(v));
+                    assert_eq!(pos, len);
+                }
+                assert_eq!(get_uvarint(&buf[..len - 1], &mut 0), None);
+            }
+        }
+        // Longer than needed is still that value; without an end it is none.
+        assert_eq!(get_uvarint(&[0x81, 0x80, 0, 9, 9, 9, 9, 9], &mut 0), Some(1));
+        assert_eq!(get_uvarint(&[0xFF; 32], &mut 0), None);
+    }
+
+    /// Checksums by sixteen bytes and in parts, against the definition.
+    #[test]
+    fn checksums_of_parts_add_up() {
+        assert_eq!(Crc32::of(b"123456789"), 0xCBF4_3926);
+        let data: Vec<u8> = (0..1000u32).map(|i| (i * i >> 3) as u8).collect();
+        let plain = |bytes: &[u8]| {
+            !bytes.iter().fold(!0u32, |c, b| CRC_TABLES[0][((c ^ u32::from(*b)) & 0xFF) as usize] ^ (c >> 8))
+        };
+        for cut in [0, 1, 15, 16, 17, 500, 999, 1000] {
+            let (a, b) = data.split_at(cut);
+            assert_eq!((Crc32::of(a), Crc32::of(b)), (plain(a), plain(b)));
+            let mut c = Crc32::new();
+            c.update(a);
+            c.append(Crc32::of(b), b.len() as u64);
+            assert_eq!(c.finish(), plain(&data));
+            c.update(b"more");
+            assert_eq!(c.finish(), plain(&[&data[..], b"more"].concat()));
+        }
     }
 
     #[test]
     fn varint_roundtrip_and_lengths() {
-        let values = [
-            0u64,
-            1,
-            127,
-            128,
-            300,
-            16_383,
-            16_384,
-            u64::from(u32::MAX),
-            u64::MAX - 1,
-            u64::MAX,
-        ];
+        let values = [0u64, 1, 127, 128, 300, 16_383, 16_384, u64::from(u32::MAX), u64::MAX - 1, u64::MAX];
         let mut buf = Vec::new();
         for &v in &values {
             let before = buf.len();

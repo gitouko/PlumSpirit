@@ -1,7 +1,6 @@
-//! Funnels (funnel.py): lines leading to a wall, opening along curves,
-//! filled with spam or long notes. `sh["pts"]` = [line start, line end,
-//! wall end 1, wall end 2, (line 2 start, line 2 end, ...)];
-//! `sh["starts"]` = curves opening from points on the lines to the wall ends.
+//! Funnels (funnel.py): lines leading to a wall, opening along curves, filled with spam or long notes. `sh["pts"]` =
+//! [line start, line end, wall end 1, wall end 2, (line 2 start, line 2 end, ...)]; `sh["starts"]` = curves opening
+//! from points on the lines to the wall ends.
 
 use super::custom::{poly_edges, row_spans};
 use super::fit::fit;
@@ -35,6 +34,34 @@ fn fcmp(a: f64, b: f64) -> std::cmp::Ordering {
 
 /// The funnel settings (not its lines or curves), made valid.
 pub fn clean_funnel(sh: &Value, out: &mut Value) -> Option<()> {
+    // v1.4 (Spiderweb 1.8.3 `funnel.clean_funnel`): a spam gate (beats) and a gate Range from the line start to the
+    // wall (gaterange.py; time only, no rows / fit / Exact; "follow": "curve" = as the funnel opens), in place of the
+    // first versions' gate0 / gate1 / vary / change / follow.
+    if sh.get("gate").is_some() && sh.get("gate0").is_none() {
+        for (key, choices, d) in [("fill", &FUNNEL_FILLS, "spam"), ("wall", &WALL_MODES, "in")] {
+            let v = gets(sh, key).filter(|v| choices.contains(v)).unwrap_or(d);
+            out.set(key, Value::Str(v.to_owned()));
+        }
+        let g = fnum(sh.get("gate")?)?;
+        out.set("gate", Value::Num(pmax(1e-6, g)));
+        if let Some(r) = super::gaterange::clean_range(sh.get("range")) {
+            let mut rv = Value::obj();
+            rv.set("to", Value::Num(r.to));
+            rv.set(
+                "graph",
+                Value::Arr(r.graph.iter().map(|p| Value::Arr(vec![Value::Num(p[0]), Value::Num(p[1])])).collect()),
+            );
+            rv.set("halves", Value::Bool(r.halves));
+            let follow = sh.get("range").and_then(|r| r.get("follow")).and_then(Value::as_str);
+            rv.set("follow", Value::Bool(follow == Some("curve")));
+            out.set("range", rv);
+        }
+        if sh.get("hz").is_some_and(Value::truthy) {
+            out.set("hz_lost", Value::Bool(true));
+        }
+        out.set("v183", Value::Bool(true));
+        return Some(());
+    }
     for (key, choices, d) in [
         ("fill", &FUNNEL_FILLS, "spam"),
         ("change", &GATE_CHANGES, "steps"),
@@ -94,11 +121,7 @@ fn funnel_u(bend: P, y: f64) -> f64 {
         return y;
     };
     let y = if mirrored { 1.0 - y } else { y };
-    let u = if a + y > 0.0 {
-        y * (1.0 + a) / (a + y)
-    } else {
-        0.0
-    };
+    let u = if a + y > 0.0 { y * (1.0 + a) / (a + y) } else { 0.0 };
     if mirrored { 1.0 - u } else { u }
 }
 
@@ -208,28 +231,17 @@ fn clean_curve(c: &Value) -> Result<Option<Value>, ()> {
     let n = curves::anchor_count(pts.len()) as i64;
     let mut sharp: Vec<i64> = match c.get("sharp") {
         None => Vec::new(),
-        Some(v) => v
-            .as_arr()
-            .ok_or(())?
-            .iter()
-            .map(|a| inum(a).ok_or(()))
-            .collect::<Result<Vec<i64>, ()>>()?,
+        Some(v) => v.as_arr().ok_or(())?.iter().map(|a| inum(a).ok_or(())).collect::<Result<Vec<i64>, ()>>()?,
     };
     sharp.retain(|a| 0 < *a && *a < n - 1);
     sharp.sort_unstable();
     sharp.dedup();
     let mut out = Value::obj();
     out.set("pts", pts_value(&pts));
-    out.set(
-        "sharp",
-        Value::Arr(sharp.into_iter().map(|a| Value::Num(a as f64)).collect()),
-    );
+    out.set("sharp", Value::Arr(sharp.into_iter().map(|a| Value::Num(a as f64)).collect()));
     if let Some(l) = c.get("link").filter(|l| !matches!(l, Value::Null)) {
         out.set("link", Value::Num(inum(l).ok_or(())? as f64));
-        out.set(
-            "flip",
-            Value::Bool(c.get("flip").is_some_and(Value::truthy)),
-        );
+        out.set("flip", Value::Bool(c.get("flip").is_some_and(Value::truthy)));
     }
     let pat = pattern::clean_pattern(c.get("pattern"));
     let form = pattern::clean_shape_formula(c.get("shape"));
@@ -291,10 +303,7 @@ pub fn clean_starts(starts: Option<&Value>, lines: usize) -> Option<Value> {
             let mut s = Value::obj();
             s.set("line", Value::Num(line as f64));
             s.set("at", Value::Num(pmin(1.0, pmax(0.0, at))));
-            s.set(
-                "ends",
-                Value::Arr(ends.into_iter().map(|e| e.unwrap_or(Value::Null)).collect()),
-            );
+            s.set("ends", Value::Arr(ends.into_iter().map(|e| e.unwrap_or(Value::Null)).collect()));
             out.push(s);
             if both && raw.iter().any(|c| c.as_arr().is_some()) {
                 old_twins.push(out.len() - 1);
@@ -312,12 +321,7 @@ pub fn clean_starts(starts: Option<&Value>, lines: usize) -> Option<Value> {
             }
         }
     }
-    let key = |s: &Value| {
-        (
-            s.get("line").and_then(fnum).unwrap_or(0.0),
-            s.get("at").and_then(fnum).unwrap_or(0.0),
-        )
-    };
+    let key = |s: &Value| (s.get("line").and_then(fnum).unwrap_or(0.0), s.get("at").and_then(fnum).unwrap_or(0.0));
     out.sort_by(|a, b| {
         let (ka, kb) = (key(a), key(b));
         fcmp(ka.0, kb.0).then(fcmp(ka.1, kb.1))
@@ -342,16 +346,10 @@ pub fn old_funnel(sh: &Value, pts: &[P]) -> Option<(Vec<P>, Value)> {
     let bv = pts_value(&[bend]);
     let one = gets(sh, "sides") == Some("one");
     let (pts, ends) = if one {
-        (
-            vec![[b0, p0], [b1, p0], [b1, p1], [b1, p0]],
-            vec![bv, Value::Null],
-        )
+        (vec![[b0, p0], [b1, p0], [b1, p1], [b1, p0]], vec![bv, Value::Null])
     } else {
         let h = (p1 - p0).abs();
-        (
-            vec![[b0, p0], [b1, p0], [b1, p0 + h], [b1, p0 - h]],
-            vec![bv.clone(), bv],
-        )
+        (vec![[b0, p0], [b1, p0], [b1, p0 + h], [b1, p0 - h]], vec![bv.clone(), bv])
     };
     let mut st = Value::obj();
     st.set("line", Value::Num(0.0));
@@ -363,10 +361,7 @@ pub fn old_funnel(sh: &Value, pts: &[P]) -> Option<(Vec<P>, Value)> {
 /// The funnel part of `engine.clean_shape` (None: not a valid funnel).
 pub fn clean_shape_funnel(sh: &Value, out: &mut Value) -> Option<()> {
     let mut pts = super::shape_pts(out);
-    let mut starts = sh
-        .get("starts")
-        .filter(|s| !matches!(s, Value::Null))
-        .cloned();
+    let mut starts = sh.get("starts").filter(|s| !matches!(s, Value::Null)).cloned();
     if pts.len() == 2 && starts.is_none() {
         let (p, s) = old_funnel(sh, &pts)?;
         pts = p;
@@ -396,6 +391,9 @@ pub struct Funnel<'a> {
     pub change: &'a str,
     pub follow: &'a str,
     pub wall: &'a str,
+    /// v1.4: Spiderweb 1.8.3's gate + Range (`v183`): the gate (beats) and
+    /// (to (beats), graph, halves, follows the curve).
+    pub v183: Option<(f64, Option<(f64, Vec<[f64; 2]>, bool, bool)>)>,
 }
 
 impl<'a> Funnel<'a> {
@@ -422,6 +420,17 @@ impl<'a> Funnel<'a> {
             change: gets(sh, "change").unwrap_or("steps"),
             follow: gets(sh, "follow").unwrap_or("time"),
             wall: gets(sh, "wall").unwrap_or("in"),
+            v183: (sh.get("v183") == Some(&Value::Bool(true))).then(|| {
+                let range = sh.get("range").map(|r| {
+                    (
+                        super::getf(r, "to", 0.0625),
+                        r.get("graph").and_then(super::pts_of).unwrap_or_else(|| vec![[0.0, 0.0], [1.0, 1.0]]),
+                        r.get("halves").is_some_and(Value::truthy),
+                        r.get("follow").is_some_and(Value::truthy),
+                    )
+                });
+                (super::getf(sh, "gate", 0.0625), range)
+            }),
         }
     }
 
@@ -474,8 +483,7 @@ impl<'a> Funnel<'a> {
         Some((s, u, v))
     }
 
-    /// `[(curve points, corner)]` (short: each curve stops just inside its
-    /// last key).
+    /// `[(curve points, corner)]` (short: each curve stops just inside its last key).
     pub fn curves(&self, short: bool) -> Vec<(Vec<P>, P)> {
         let mut out = Vec::new();
         for &(line, at, ends) in &self.starts {
@@ -489,13 +497,7 @@ impl<'a> Funnel<'a> {
                     bx.2 = [bx.2[0] * k, bx.2[1] * k];
                 }
                 let corner = box_point(bx, 1.0, 0.0);
-                out.push((
-                    curve_points(c)
-                        .iter()
-                        .map(|&[u, f]| box_point(bx, u, f))
-                        .collect(),
-                    corner,
-                ));
+                out.push((curve_points(c).iter().map(|&[u, f]| box_point(bx, u, f)).collect(), corner));
             }
         }
         out
@@ -514,11 +516,7 @@ impl<'a> Funnel<'a> {
 
     /// The lines, the wall and every curve, as polylines.
     pub fn strokes(&self) -> Vec<Vec<P>> {
-        let mut out: Vec<Vec<P>> = self
-            .segments()
-            .into_iter()
-            .map(|(a, b)| vec![a, b])
-            .collect();
+        let mut out: Vec<Vec<P>> = self.segments().into_iter().map(|(a, b)| vec![a, b]).collect();
         out.extend(self.curves(false).into_iter().map(|(c, _)| c));
         out
     }
@@ -550,9 +548,7 @@ impl<'a> Funnel<'a> {
         let main = side(&lines[0]);
         let mut out = Vec::new();
         for keep in [main, !main] {
-            let ns: Vec<usize> = (0..lines.len())
-                .filter(|&n| side(&lines[n]) == keep)
-                .collect();
+            let ns: Vec<usize> = (0..lines.len()).filter(|&n| side(&lines[n]) == keep).collect();
             if ns.is_empty() {
                 continue;
             }
@@ -564,24 +560,14 @@ impl<'a> Funnel<'a> {
             let starts = self
                 .starts
                 .iter()
-                .filter_map(|&(line, at, ends)| {
-                    ns.iter().position(|&n| n == line).map(|i| (i, at, ends))
-                })
+                .filter_map(|&(line, at, ends)| ns.iter().position(|&n| n == line).map(|i| (i, at, ends)))
                 .collect();
-            out.push((
-                Funnel {
-                    pts,
-                    starts,
-                    ..self.clone()
-                },
-                keep == main,
-            ));
+            out.push((Funnel { pts, starts, ..self.clone() }, keep == main));
         }
         out
     }
 
-    /// Where each key plays: `[(key, merged [first beat, last beat] list)]`
-    /// in the order the keys were first met.
+    /// Where each key plays: `[(key, merged [first beat, last beat] list)]` in the order the keys were first met.
     fn key_spans(&self, main: bool) -> Vec<(i64, Vec<[f64; 2]>)> {
         let mut pieces: Vec<(i64, Vec<[f64; 2]>)> = Vec::new();
         let mut add = |q: i64, s: [f64; 2]| match pieces.iter_mut().find(|(k, _)| *k == q) {
@@ -626,54 +612,60 @@ impl<'a> Funnel<'a> {
     }
 
     /// (t0, sign, length) in beats: where the note grid starts and which way.
-    fn axis(&self, spans: &[(i64, Vec<[f64; 2]>)]) -> (f64, f64, f64) {
+    fn axis(&self, spans: &[(i64, Vec<[f64; 2]>)], ppq: f64) -> (f64, f64, f64) {
         let p = &self.pts;
-        let rf = if p.len() >= 4 {
-            (p[2][0] + p[3][0]) / 2.0
-        } else {
-            p[1][0]
-        };
-        if (rf - p[0][0]).abs() > 1e-9 {
-            return (
-                p[0][0],
-                if rf > p[0][0] { 1.0 } else { -1.0 },
-                (rf - p[0][0]).abs(),
-            );
+        if let Some((gate, range)) = &self.v183 {
+            // Spiderweb 1.8.3 `axis_ref`: the beat the grid runs to is where
+            // the line meets the wall (else the wall's middle); an upright
+            // line (it reaches the wall less than a tick, or 1/32 of how far
+            // the straight parts spread in time, from its start) runs left
+            // to right across the spans.
+            let rf = if p.len() < 4 {
+                Some(p[1][0])
+            } else {
+                let m = wall_meet(p).map_or((p[2][0] + p[3][0]) / 2.0, |m| m[0]);
+                let lo = p.iter().map(|q| q[0]).fold(f64::INFINITY, pmin);
+                let hi = p.iter().map(|q| q[0]).fold(f64::NEG_INFINITY, pmax);
+                ((m - p[0][0]).abs() >= pmax(1.0 / ppq, (hi - lo) / 32.0)).then_some(m)
+            };
+            if let Some(rf) = rf {
+                return (p[0][0], if rf > p[0][0] { 1.0 } else { -1.0 }, (rf - p[0][0]).abs());
+            }
+            let lo = spans.iter().flat_map(|(_, s)| s.iter().map(|x| x[0])).fold(f64::INFINITY, pmin);
+            let hi = spans.iter().flat_map(|(_, s)| s.iter().map(|x| x[1])).fold(f64::NEG_INFINITY, pmax);
+            if hi - lo < 1e-9 {
+                let wall = match range {
+                    Some((to, ..)) if self.fill == "spam" => *to,
+                    _ => *gate,
+                };
+                return (lo, -1.0, wall);
+            }
+            return (lo, 1.0, hi - lo);
         }
-        let lo = spans
-            .iter()
-            .flat_map(|(_, s)| s.iter().map(|x| x[0]))
-            .fold(f64::INFINITY, pmin);
-        let hi = spans
-            .iter()
-            .flat_map(|(_, s)| s.iter().map(|x| x[1]))
-            .fold(f64::NEG_INFINITY, pmax);
+        let rf = if p.len() >= 4 { (p[2][0] + p[3][0]) / 2.0 } else { p[1][0] };
+        if (rf - p[0][0]).abs() > 1e-9 {
+            return (p[0][0], if rf > p[0][0] { 1.0 } else { -1.0 }, (rf - p[0][0]).abs());
+        }
+        let lo = spans.iter().flat_map(|(_, s)| s.iter().map(|x| x[0])).fold(f64::INFINITY, pmin);
+        let hi = spans.iter().flat_map(|(_, s)| s.iter().map(|x| x[1])).fold(f64::NEG_INFINITY, pmax);
         if hi - lo < 1e-9 {
             return (lo, -1.0, self.gate1);
         }
         (lo, 1.0, hi - lo)
     }
 
-    /// Spam: (grid ticks, [(key, first grid line, last grid line)]); long:
-    /// (None, [(key, start, end)]).
+    /// Spam: (grid ticks, [(key, first grid line, last grid line)]); long: (None, [(key, start, end)]).
     fn cells(&self, ppq: f64, main: bool) -> (Option<Vec<i64>>, Vec<[i64; 3]>) {
         let spans = self.key_spans(main);
         if spans.is_empty() {
             return (None, Vec::new());
         }
-        let (t0, sign, length) = self.axis(&spans);
+        let (t0, sign, length) = self.axis(&spans, ppq);
         let t0 = t0 * ppq;
         let dist = |beat: f64| sign * (beat * ppq - t0);
         let sorted2 = |a: f64, b: f64| if b < a { [b, a] } else { [a, b] };
-        let mut dspans: Vec<(i64, Vec<[f64; 2]>)> = spans
-            .iter()
-            .map(|(q, s)| {
-                (
-                    *q,
-                    s.iter().map(|x| sorted2(dist(x[0]), dist(x[1]))).collect(),
-                )
-            })
-            .collect();
+        let mut dspans: Vec<(i64, Vec<[f64; 2]>)> =
+            spans.iter().map(|(q, s)| (*q, s.iter().map(|x| sorted2(dist(x[0]), dist(x[1]))).collect())).collect();
         let mut walls: Vec<(i64, [f64; 2])> = Vec::new();
         if self.pts.len() >= 4 {
             let (w0, w1) = (self.pts[2], self.pts[3]);
@@ -689,11 +681,8 @@ impl<'a> Funnel<'a> {
                 .into_iter()
                 .filter_map(|(q, s)| match wall_of(q) {
                     Some(w) => {
-                        let cut: Vec<[f64; 2]> = s
-                            .iter()
-                            .filter(|x| x[0] <= w[1])
-                            .map(|x| [x[0], pmin(x[1], w[1])])
-                            .collect();
+                        let cut: Vec<[f64; 2]> =
+                            s.iter().filter(|x| x[0] <= w[1]).map(|x| [x[0], pmin(x[1], w[1])]).collect();
                         (!cut.is_empty()).then_some((q, cut))
                     }
                     None => Some((q, s)),
@@ -705,26 +694,23 @@ impl<'a> Funnel<'a> {
         }
         let length = pmax(length * ppq, 1.0);
         let past = main && self.wall == "past";
-        let g1 = ((self.gate1 * ppq + 0.5).floor() as i64).max(1);
-        let at_wall =
-            |q: i64, d: f64| wall_of(q).is_some_and(|w| w[0] - 1.0 <= d && d <= w[1] + 1.0);
+        let wall_beats = match &self.v183 {
+            Some((gate, range)) => match range {
+                Some((to, ..)) if self.fill == "spam" => *to,
+                _ => *gate,
+            },
+            None => self.gate1,
+        };
+        let g1 = ((wall_beats * ppq + 0.5).floor() as i64).max(1);
+        let at_wall = |q: i64, d: f64| wall_of(q).is_some_and(|w| w[0] - 1.0 <= d && d <= w[1] + 1.0);
         let tick = |d: f64| (t0 + sign * d + 0.5).floor() as i64;
         if self.fill == "long" {
             let mut out = Vec::new();
             for (q, s) in &dspans {
                 for &[a, b] in s {
-                    let far = tick(b)
-                        + if past && at_wall(*q, b) {
-                            sign as i64 * g1
-                        } else {
-                            0
-                        };
-                    let (s0, e0) = if far < tick(a) {
-                        (far, tick(a))
-                    } else {
-                        (tick(a), far)
-                    };
-                    out.push([*q, s0, e0.max(s0 + 1)]);
+                    let far = tick(b).saturating_add(if past && at_wall(*q, b) { sign as i64 * g1 } else { 0 });
+                    let (s0, e0) = if far < tick(a) { (far, tick(a)) } else { (tick(a), far) };
+                    out.push([*q, s0, e0.max(s0.saturating_add(1))]);
                 }
             }
             return (None, out);
@@ -783,6 +769,9 @@ impl<'a> Funnel<'a> {
 
     /// The note grid every key of a spam funnel shares (grid distances).
     fn grid(&self, ppq: f64, dspans: &[(i64, Vec<[f64; 2]>)], length: f64) -> Vec<f64> {
+        if let Some((gate, range)) = &self.v183 {
+            return grid_183(*gate, range.as_ref(), ppq, dspans, length);
+        }
         let (g0, g1) = (self.gate0 * ppq, self.gate1 * ppq);
         let opened = (self.follow == "curve").then(|| openness(dspans));
         let gate = |d: f64| {
@@ -795,14 +784,8 @@ impl<'a> Funnel<'a> {
             };
             self.gate_at(g0, g1, w)
         };
-        let lo = dspans
-            .iter()
-            .flat_map(|(_, s)| s.iter().map(|x| x[0]))
-            .fold(f64::INFINITY, pmin);
-        let hi = dspans
-            .iter()
-            .flat_map(|(_, s)| s.iter().map(|x| x[1]))
-            .fold(f64::NEG_INFINITY, pmax);
+        let lo = dspans.iter().flat_map(|(_, s)| s.iter().map(|x| x[0])).fold(f64::INFINITY, pmin);
+        let hi = dspans.iter().flat_map(|(_, s)| s.iter().map(|x| x[1])).fold(f64::NEG_INFINITY, pmax);
         let mut marks = vec![0.0];
         let mut d = 0.0;
         while d + 1.5 * gate(d) <= length {
@@ -828,15 +811,87 @@ impl<'a> Funnel<'a> {
     }
 }
 
+/// Spiderweb 1.8.3 `funnel_grid`: the shared note grid of a spam funnel in whole-tick gates — the gate (or, with a
+/// Range, the gate where each note starts: by the share of the way to the wall, or how far the funnel has opened), a
+/// leftover under half a gate joining the last note at the wall, then on past everything plus one more, and the first
+/// gate back before the line start.
+fn grid_183(
+    gate: f64, range: Option<&(f64, Vec<[f64; 2]>, bool, bool)>, ppq: f64, dspans: &[(i64, Vec<[f64; 2]>)], length: f64,
+) -> Vec<f64> {
+    let ticks = |g: f64| ((g * ppq + 0.5).floor()).max(1.0) as i64;
+    let a = ticks(gate);
+    let opened = range.filter(|r| r.3).map(|_| openness(dspans));
+    let gate_at = |d: f64| -> f64 {
+        let Some((to, graph, halves, _)) = range else {
+            return a as f64;
+        };
+        let b = ticks(*to);
+        let u = if d >= length {
+            1.0
+        } else {
+            match &opened {
+                Some(o) => o(d),
+                None => pmin(1.0, pmax(0.0, d / length)),
+            }
+        };
+        let i = (graph.partition_point(|p| p[0] <= u) as i64 - 1).clamp(0, graph.len() as i64 - 2) as usize;
+        let (p, q) = (graph[i], graph[i + 1]);
+        let k = if q[0] > p[0] { (u - p[0]) / (q[0] - p[0]) } else { 1.0 };
+        let y = p[1] + (q[1] - p[1]) * pmin(1.0, pmax(0.0, k));
+        super::gaterange::y_gate(a, b, y, *halves) as f64
+    };
+    let lo = dspans.iter().flat_map(|(_, s)| s.iter().map(|x| x[0])).fold(f64::INFINITY, pmin);
+    let hi = dspans.iter().flat_map(|(_, s)| s.iter().map(|x| x[1])).fold(f64::NEG_INFINITY, pmax);
+    let mut marks = vec![0.0];
+    let mut gates = vec![gate_at(0.0)];
+    let mut d = 0.0;
+    while d + 1.5 * gates[gates.len() - 1] <= length {
+        d += gates[gates.len() - 1];
+        marks.push(d);
+        gates.push(gate_at(d));
+    }
+    marks.push(length);
+    gates.push(gate_at(length));
+    while marks[marks.len() - 1] < hi {
+        let l = marks[marks.len() - 1] + gates[gates.len() - 1];
+        marks.push(l);
+        gates.push(gate_at(l));
+    }
+    let l = marks[marks.len() - 1] + gates[gates.len() - 1];
+    marks.push(l);
+    let first = gates[0];
+    let mut front = Vec::new();
+    let mut x = marks[0];
+    while x > lo {
+        x -= first;
+        front.push(x);
+    }
+    front.reverse();
+    front.extend(marks);
+    front
+}
+
+/// Where the (endless) first line meets the (endless) wall (`wall_meet`).
+fn wall_meet(p: &[P]) -> Option<P> {
+    if p.len() < 4 {
+        return None;
+    }
+    let ([ax, ay], [bx, by], [cx, cy], [dx, dy]) = (p[0], p[1], p[2], p[3]);
+    let (d1, d2) = ((bx - ax, by - ay), (dx - cx, dy - cy));
+    let det = d1.0 * d2.1 - d1.1 * d2.0;
+    let scale = d1.0.hypot(d1.1) * d2.0.hypot(d2.1);
+    if !(det.abs() > 1e-6 * scale && 1e-6 * scale > 0.0) {
+        return None;
+    }
+    let t = ((cx - ax) * d2.1 - (cy - ay) * d2.0) / det;
+    Some([ax + t * d1.0, ay + t * d1.1])
+}
+
 fn openness(dspans: &[(i64, Vec<[f64; 2]>)]) -> impl Fn(f64) -> f64 {
     let mut events: Vec<(f64, i64)> = dspans
         .iter()
         .flat_map(|(_, s)| s.iter().map(|x| (x[0], 1)))
-        .chain(
-            dspans
-                .iter()
-                .flat_map(|(_, s)| s.iter().map(|x| (x[1], -1))),
-        )
+        .chain(dspans.iter().flat_map(|(_, s)| s.iter().map(|x| (x[1], -1))))
         .collect();
     events.sort_by(|a, b| fcmp(a.0, b.0).then(a.1.cmp(&b.1)));
     let (mut xs, mut counts): (Vec<f64>, Vec<i64>) = (Vec::new(), Vec::new());
@@ -854,11 +909,7 @@ fn openness(dspans: &[(i64, Vec<[f64; 2]>)]) -> impl Fn(f64) -> f64 {
     move |d: f64| {
         let i = xs.partition_point(|x| *x <= d) as i64 - 1;
         let n = if i >= 0 { counts[i as usize] } else { 0 };
-        if top > 1 {
-            pmin(1.0, pmax(0.0, (n - 1) as f64 / (top - 1) as f64))
-        } else {
-            0.0
-        }
+        if top > 1 { pmin(1.0, pmax(0.0, (n - 1) as f64 / (top - 1) as f64)) } else { 0.0 }
     }
 }
 
@@ -925,11 +976,7 @@ pub fn funnel_note_count(sh: &Value, ppq: u32) -> usize {
         .iter()
         .map(|(half, main)| {
             let (ticks, cells) = half.cells(f64::from(ppq), *main);
-            if ticks.is_none() {
-                cells.len()
-            } else {
-                cells.iter().map(|c| (c[2] - c[1]).max(0) as usize).sum()
-            }
+            if ticks.is_none() { cells.len() } else { cells.iter().map(|c| (c[2] - c[1]).max(0) as usize).sum() }
         })
         .sum()
 }

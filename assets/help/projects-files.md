@@ -62,7 +62,9 @@ subchannel, group and mute state.
 
 In Project Properties: rescale the project to another PPQN (1 – 2,147,483,647).
 **Preserve beats** multiplies every position by new ÷ old (tempos stay, so it plays the
-same); **Preserve seconds** keeps every tick and changes the tempos instead. **Preview**
+same); **Preserve seconds** keeps every tick and changes the tempos instead; **Reinterpret**
+keeps every tick and every tempo, so the song plays faster or slower (for a file whose stated
+time base was wrong). **Preview**
 lists every rounding before anything changes; Apply is one Undo step, and going up and back
 again (960 → 30,720 → 960) is exact.
 

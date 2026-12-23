@@ -29,34 +29,19 @@ fn identity(label: &str) -> Identity {
     for (a, b) in name.iter_mut().zip(label.encode_utf16()) {
         *a = b;
     }
-    Identity {
-        manufacturer: 1,
-        product: 2,
-        version: 3,
-        name,
-        support: 0,
-    }
+    Identity { manufacturer: 1, product: 2, version: 3, name, support: 0 }
 }
 fn selected() -> Approved {
-    Approved::after_user_consent(Device {
-        slot: 0,
-        identity: identity("Fixture"),
-    })
+    Approved::after_user_consent(Device { slot: 0, identity: identity("Fixture") })
 }
 fn setup() -> (Fake, NativeBudget, Arc<AtomicUsize>) {
     (
-        Fake(Arc::new(Mutex::new(State {
-            count: 1,
-            ..State::default()
-        }))),
+        Fake(Arc::new(Mutex::new(State { count: 1, ..State::default() }))),
         NativeBudget::isolated(8 * 1024 * 1024),
         Arc::new(AtomicUsize::new(0)),
     )
 }
-pub(crate) fn fixture_owner(
-    capacity: usize,
-    budget: &NativeBudget,
-) -> Result<Owner<Fake>, OpenFailure> {
+pub(crate) fn fixture_owner(capacity: usize, budget: &NativeBudget) -> Result<Owner<Fake>, OpenFailure> {
     let (driver, _, pool) = setup();
     Owner::open_with(driver, selected(), capacity, budget, &pool)
 }
@@ -79,12 +64,7 @@ unsafe impl Driver for Fake {
         if s.missing.contains(&id) {
             return Err(2);
         }
-        Ok(if id == HANDLE {
-            s.after.clone()
-        } else {
-            s.before.clone()
-        }
-        .unwrap_or_else(|| identity("Fixture")))
+        Ok(if id == HANDLE { s.after.clone() } else { s.before.clone() }.unwrap_or_else(|| identity("Fixture")))
     }
     unsafe fn open(&self, id: u32, instance: usize) -> Result<usize, u32> {
         let (code, closed) = {
@@ -107,11 +87,7 @@ unsafe impl Driver for Fake {
     fn id(&self, _: usize) -> Result<u32, u32> {
         let mut s = self.0.lock().unwrap();
         s.calls.push("id".into());
-        if let Some(code) = s.id_error {
-            Err(code)
-        } else {
-            Ok(u32::from(s.wrong_id))
-        }
+        if let Some(code) = s.id_error { Err(code) } else { Ok(u32::from(s.wrong_id)) }
     }
     fn start(&self, _: usize) -> u32 {
         let (code, instance, closed) = {
@@ -128,10 +104,7 @@ unsafe impl Driver for Fake {
         let mut s = self.0.lock().unwrap();
         s.calls.push("stop".into());
         // SAFETY: Owner retains its context throughout stop/reset/close.
-        assert_ne!(
-            unsafe { &*(s.instance as *const Context) }.capture.status(),
-            Status::Open
-        );
+        assert_ne!(unsafe { &*(s.instance as *const Context) }.capture.status(), Status::Open);
         s.stop
     }
     fn reset(&self, _: usize) -> u32 {
@@ -161,41 +134,16 @@ fn bounded_inventory_preserves_real_slots_raw_identity_and_safe_display_labels()
         s.missing = vec![3, 7, 255];
     }
     let inv = inventory_with(&driver).unwrap();
-    assert_eq!(
-        (
-            inv.reported,
-            inv.unavailable,
-            inv.truncated,
-            inv.devices.len()
-        ),
-        (512, 3, true, 253)
-    );
+    assert_eq!((inv.reported, inv.unavailable, inv.truncated, inv.devices.len()), (512, 3, true, 253));
     assert_eq!(inv.devices[3].slot, 4);
     assert_eq!(driver.0.lock().unwrap().calls.len(), MAX_DEVICES);
-    let device = Device {
-        slot: 7,
-        identity: identity("  A\nB\u{202e}C\u{2066}\u{61c}  "),
-    };
+    let device = Device { slot: 7, identity: identity("  A\nB\u{202e}C\u{2066}\u{61c}  ") };
     assert_eq!(device.name(), "ABC");
     assert_ne!(device.identity, identity("ABC"));
-    assert_eq!(
-        Device {
-            slot: 0,
-            identity: identity("\n\u{202e}")
-        }
-        .name(),
-        "Unnamed MIDI input"
-    );
+    assert_eq!(Device { slot: 0, identity: identity("\n\u{202e}") }.name(), "Unnamed MIDI input");
     let mut malformed = identity("x");
     malformed.name[0] = 0xd800;
-    assert_eq!(
-        Device {
-            slot: 0,
-            identity: malformed
-        }
-        .name(),
-        "\u{fffd}"
-    );
+    assert_eq!(Device { slot: 0, identity: malformed }.name(), "\u{fffd}");
 }
 
 #[test]
@@ -208,20 +156,10 @@ fn changed_or_unavailable_selection_is_refused_before_any_native_open_or_allocat
             1 => driver.0.lock().unwrap().caps_error = Some(2),
             _ => approved.0.slot = MAX_DEVICES as u32,
         }
-        let failure = Owner::open_with(driver.clone(), approved, 16, &budget, &pool)
-            .err()
-            .expect("identity refusal");
+        let failure = Owner::open_with(driver.clone(), approved, 16, &budget, &pool).err().expect("identity refusal");
         assert_eq!(failure.reason, Error::DeviceChanged);
         assert!(failure.cleanup.is_none());
-        assert!(
-            !driver
-                .0
-                .lock()
-                .unwrap()
-                .calls
-                .iter()
-                .any(|x| x.starts_with("open"))
-        );
+        assert!(!driver.0.lock().unwrap().calls.iter().any(|x| x.starts_with("open")));
         assert_eq!((budget.used(), pool.load(Ordering::Acquire)), (0, 0));
     }
 }
@@ -238,18 +176,10 @@ fn opened_handle_identity_and_id_are_checked_before_start_and_failure_closes_onc
                 _ => s.id_error = Some(5),
             }
         }
-        let failure = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-            .err()
-            .expect("post-open refusal");
+        let failure =
+            Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).err().expect("post-open refusal");
         assert_eq!(failure.reason, Error::DeviceChanged);
-        assert_eq!(
-            failure.cleanup,
-            Some(CloseReport {
-                stop: 0,
-                reset: 0,
-                close: 0
-            })
-        );
+        assert_eq!(failure.cleanup, Some(CloseReport { stop: 0, reset: 0, close: 0 }));
         let s = driver.0.lock().unwrap();
         assert!(!s.calls.contains(&"start".into()));
         assert_eq!(&s.calls[s.calls.len() - 3..], &["stop", "reset", "close"]);
@@ -262,16 +192,8 @@ fn opened_handle_identity_and_id_are_checked_before_start_and_failure_closes_onc
 fn failed_open_and_start_release_reservations_and_preserve_cleanup_error_codes() {
     let (driver, budget, pool) = setup();
     driver.0.lock().unwrap().open = 4;
-    let failure = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-        .err()
-        .expect("open error");
-    assert_eq!(
-        failure.reason,
-        Error::Driver {
-            operation: "open",
-            code: 4
-        }
-    );
+    let failure = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).err().expect("open error");
+    assert_eq!(failure.reason, Error::Driver { operation: "open", code: 4 });
     assert!(failure.cleanup.is_none());
     assert_eq!((budget.used(), pool.load(Ordering::Acquire)), (0, 0));
     assert!(!driver.0.lock().unwrap().calls.contains(&"close".into()));
@@ -282,24 +204,9 @@ fn failed_open_and_start_release_reservations_and_preserve_cleanup_error_codes()
         s.stop = 12;
         s.reset = 13;
     }
-    let failure = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-        .err()
-        .expect("start error");
-    assert_eq!(
-        failure.reason,
-        Error::Driver {
-            operation: "start",
-            code: 5
-        }
-    );
-    assert_eq!(
-        failure.cleanup,
-        Some(CloseReport {
-            stop: 12,
-            reset: 13,
-            close: 0
-        })
-    );
+    let failure = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).err().expect("start error");
+    assert_eq!(failure.reason, Error::Driver { operation: "start", code: 5 });
+    assert_eq!(failure.cleanup, Some(CloseReport { stop: 12, reset: 13, close: 0 }));
     assert_eq!((budget.used(), pool.load(Ordering::Acquire)), (0, 0));
 }
 
@@ -312,14 +219,10 @@ fn unexpected_close_during_open_or_start_cannot_return_a_live_device() {
             s.close_on_open = before_start;
             s.close_on_start = !before_start;
         }
-        let failure = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-            .err()
-            .expect("closed during open");
+        let failure =
+            Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).err().expect("closed during open");
         assert_eq!(failure.reason, Error::Disconnected);
-        assert_eq!(
-            driver.0.lock().unwrap().calls.contains(&"start".into()),
-            !before_start
-        );
+        assert_eq!(driver.0.lock().unwrap().calls.contains(&"start".into()), !before_start);
         assert!(failure.cleanup.is_some());
         assert_eq!((budget.used(), pool.load(Ordering::Acquire)), (0, 0));
     }
@@ -328,39 +231,20 @@ fn unexpected_close_during_open_or_start_cannot_return_a_live_device() {
 #[test]
 fn successful_close_revokes_before_driver_calls_and_keeps_accounting_until_last_reader() {
     let (driver, budget, pool) = setup();
-    let mut owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-        .ok()
-        .expect("open");
+    let mut owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).ok().expect("open");
     let context = owner.context();
     let weak = Arc::downgrade(&context);
     send(Arc::as_ptr(&context) as usize, MM_MIM_DATA, 0x016490, 20);
     assert_eq!(context.capture.drain(1).unwrap().events.len(), 1);
     send(Arc::as_ptr(&context) as usize, MM_MIM_DATA, 0x016590, 21);
-    assert_eq!(
-        owner.shutdown(),
-        Some(CloseReport {
-            stop: 0,
-            reset: 0,
-            close: 0
-        })
-    );
+    assert_eq!(owner.shutdown(), Some(CloseReport { stop: 0, reset: 0, close: 0 }));
     assert_eq!(owner.shutdown(), None);
     drop(owner);
     assert_eq!(context.capture.status(), Status::Closed);
     assert!(context.capture.drain(256).unwrap().events.is_empty());
     assert!(budget.used() > 0);
     assert_eq!(pool.load(Ordering::Acquire), 1);
-    assert_eq!(
-        driver
-            .0
-            .lock()
-            .unwrap()
-            .calls
-            .iter()
-            .filter(|x| *x == "close")
-            .count(),
-        1
-    );
+    assert_eq!(driver.0.lock().unwrap().calls.iter().filter(|x| *x == "close").count(), 1);
     drop(context);
     assert!(weak.upgrade().is_none());
     assert_eq!((budget.used(), pool.load(Ordering::Acquire)), (0, 0));
@@ -369,36 +253,14 @@ fn successful_close_revokes_before_driver_calls_and_keeps_accounting_until_last_
 #[test]
 fn drop_has_one_ordered_stop_reset_close_boundary_and_invalid_capacity_or_budget_never_opens() {
     let (driver, budget, pool) = setup();
-    let failure = Owner::open_with(driver.clone(), selected(), 0, &budget, &pool)
-        .err()
-        .expect("capacity");
-    assert_eq!(
-        failure.reason,
-        Error::Queue(super::super::native::Error::Capacity)
-    );
-    let failure = Owner::open_with(
-        driver.clone(),
-        selected(),
-        16,
-        &NativeBudget::isolated(1),
-        &pool,
-    )
-    .err()
-    .expect("budget");
+    let failure = Owner::open_with(driver.clone(), selected(), 0, &budget, &pool).err().expect("capacity");
+    assert_eq!(failure.reason, Error::Queue(super::super::native::Error::Capacity));
+    let failure =
+        Owner::open_with(driver.clone(), selected(), 16, &NativeBudget::isolated(1), &pool).err().expect("budget");
     assert_eq!(failure.reason, Error::Budget);
     assert_eq!(pool.load(Ordering::Acquire), 0);
-    assert!(
-        !driver
-            .0
-            .lock()
-            .unwrap()
-            .calls
-            .iter()
-            .any(|x| x.starts_with("open"))
-    );
-    let owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-        .ok()
-        .expect("open");
+    assert!(!driver.0.lock().unwrap().calls.iter().any(|x| x.starts_with("open")));
+    let owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).ok().expect("open");
     drop(owner);
     let s = driver.0.lock().unwrap();
     assert_eq!(&s.calls[s.calls.len() - 3..], &["stop", "reset", "close"]);
@@ -412,24 +274,17 @@ fn failed_close_keeps_callback_memory_and_budget_and_four_slots_bound_quarantine
     for _ in 0..MAX_OPEN {
         let (driver, _, _) = setup();
         driver.0.lock().unwrap().close = 5;
-        let mut owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-            .ok()
-            .expect("open");
+        let mut owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).ok().expect("open");
         let instance = driver.0.lock().unwrap().instance;
         assert_eq!(owner.shutdown().unwrap().close, 5);
         drop(owner);
         // A delayed driver callback must still have a valid, revoked context.
         send(instance, MM_MIM_DATA, 0x7f4090, 99);
-        assert_eq!(
-            unsafe { &*(instance as *const Context) }.capture.status(),
-            Status::Closed
-        );
+        assert_eq!(unsafe { &*(instance as *const Context) }.capture.status(), Status::Closed);
         instances.push(instance);
     }
     let (driver, _, _) = setup();
-    let failure = Owner::open_with(driver, selected(), 16, &budget, &pool)
-        .err()
-        .expect("slots exhausted");
+    let failure = Owner::open_with(driver, selected(), 16, &budget, &pool).err().expect("slots exhausted");
     assert_eq!(failure.reason, Error::Slots);
     assert_eq!(pool.load(Ordering::Acquire), MAX_OPEN);
     assert!(budget.used() > 0);
@@ -456,21 +311,10 @@ fn fixed_callback_preserves_packets_overrun_and_forced_invalid_without_touching_
     send(ptr, MM_MIM_LONGDATA, usize::MAX, 13); // never dereferenced
     send(ptr, MM_MIM_LONGERROR, usize::MAX, 14);
     let b = context.capture.drain(8).unwrap();
-    assert_eq!(
-        (
-            b.events.len(),
-            b.stats.accepted,
-            b.stats.invalid,
-            b.stats.driver_overruns
-        ),
-        (2, 2, 3, 1)
-    );
+    assert_eq!((b.events.len(), b.stats.accepted, b.stats.invalid, b.stats.driver_overruns), (2, 2, 3, 1));
     assert_eq!(b.events[0].message.kind, super::super::native::Kind::NoteOn);
     assert_eq!(b.events[0].message.channel(), Some(1));
-    assert_eq!(
-        b.events[1].message.kind,
-        super::super::native::Kind::NoteOff
-    );
+    assert_eq!(b.events[1].message.kind, super::super::native::Kind::NoteOff);
     assert_eq!(b.events[1].driver_ms, 11);
     assert!(b.events[1].driver_overrun);
     send(ptr, MM_MIM_DATA, 0x7f4191, 15);
@@ -485,11 +329,7 @@ fn fixed_callback_preserves_packets_overrun_and_forced_invalid_without_touching_
 fn actual_windows_inventory_is_bounded_and_never_opens_any_device() {
     let inv = inventory().expect("native read-only inventory");
     assert!(inv.devices.len() + inv.unavailable <= MAX_DEVICES);
-    assert!(
-        inv.devices
-            .iter()
-            .all(|d| d.slot < MAX_DEVICES as u32 && !d.name().is_empty())
-    );
+    assert!(inv.devices.iter().all(|d| d.slot < MAX_DEVICES as u32 && !d.name().is_empty()));
     assert_eq!(inv.truncated, inv.reported as usize > MAX_DEVICES);
     eprintln!(
         "WinMM read-only inventory: {} reported, {} described, {} unavailable; no device opened",
@@ -500,13 +340,10 @@ fn actual_windows_inventory_is_bounded_and_never_opens_any_device() {
 }
 
 #[test]
-fn worker_connection_probe_revokes_missing_changed_or_invalid_handles_without_callback_device_calls()
- {
+fn worker_connection_probe_revokes_missing_changed_or_invalid_handles_without_callback_device_calls() {
     for mode in 0..5 {
         let (driver, budget, pool) = setup();
-        let owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool)
-            .ok()
-            .expect("open");
+        let owner = Owner::open_with(driver.clone(), selected(), 16, &budget, &pool).ok().expect("open");
         let context = owner.context();
         assert!(owner.check_connection());
         {

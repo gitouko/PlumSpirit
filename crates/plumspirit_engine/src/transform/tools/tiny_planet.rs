@@ -1,29 +1,22 @@
-//! Tiny Planet (V09-S48, contract §144 – §145): an original MIDI adaptation
-//! of a "tiny planet" polar projection (the parameter accounting is in
-//! `docs/references/v0_9/TINY_PLANET.md`): **time → angle**, **pitch →
-//! radius**, drawn back into the selection's box through the shared
-//! geometry engine ([`Geom`]).
+//! Tiny Planet (V09-S48, contract §144 – §145): an original MIDI adaptation of a "tiny planet" polar projection (the
+//! parameter accounting is in `docs/references/v0_9/TINY_PLANET.md`): **time → angle**, **pitch → radius**, drawn back
+//! into the selection's box through the shared geometry engine ([`Geom`]).
 //!
 //! For a point (u, v) of the selection's unit box (u = time, v = pitch):
 //!
-//! * turns a = (ticks from the box's start) / turn length − seam, the turn
-//!   length being the whole selection or N note values (**time wrapping**:
-//!   later turns overlay the first, or move outwards with **Spiral**);
-//!   θ = **Longitude** + direction · 2π · frac(a), 0° pointing up;
-//! * v' = v, or 1 − v with **Radial inversion**; r = v' − c with c =
-//!   **Latitude** / 180° (0°: the lowest row at the centre — a planet;
-//!   180°: the highest row there with the rest folded through it — a
-//!   "hollow earth"; negative: a hole of |c| in the middle); + Spiral × the
-//!   turn; mapped **Linear** or **Stereographic** (tan(π r / 4): rows crowd
+//! * turns a = (ticks from the box's start) / turn length − seam, the turn length being the whole selection or N note
+//!   values (**time wrapping**: later turns overlay the first, or move outwards with **Spiral**); θ = **Longitude** +
+//!   direction · 2π · frac(a), 0° pointing up;
+//! * v' = v, or 1 − v with **Radial inversion**; r = v' − c with c = **Latitude** / 180° (0°: the lowest row at the
+//!   centre — a planet; 180°: the highest row there with the rest folded through it — a "hollow earth"; negative: a
+//!   hole of |c| in the middle); + Spiral × the turn; mapped **Linear** or **Stereographic** (tan(π r / 4): rows crowd
 //!   at the centre); × **Radius scale** / **Z** (zoom distance);
 //! * the point = **Centre** + r · (sin θ, cos θ) · half the box.
 //!
-//! **Arc density**: Transform Existing (each note one note: its start and
-//! end mapped, its row from its middle), Follow the arcs (the note split
-//! along the circle, `Geom`'s Split raster with the arc segments), or
-//! Follow and fill the rings (+ the shared Fill). **Subchannel phase**: the
-//! note's subchannel stepped by its angle (steps around a circle) or by its
-//! turn. Boundary policies as every Geometry tool.
+//! **Arc density**: Transform Existing (each note one note: its start and end mapped, its row from its middle), Follow
+//! the arcs (the note split along the circle, `Geom`'s Split raster with the arc segments), or Follow and fill the
+//! rings (+ the shared Fill). **Subchannel phase**: the note's subchannel stepped by its angle (steps around a circle)
+//! or by its turn. Boundary policies as every Geometry tool.
 
 use super::super::boundary::{self, PitchPolicy};
 use super::super::geom::{Fill, Geom, Raster, geom_specs};
@@ -35,11 +28,7 @@ use super::super::{Ctx, Kernel, Output, Source, SourceTrack, TNote, TransformErr
 use super::xgeom::sub_stepped;
 use super::{NOTE_VALUES, boxed, note_value};
 
-pub const TINY_PLANET: ToolDef = ToolDef {
-    id: "tiny_planet",
-    spec: tp_spec,
-    build: tp_build,
-};
+pub const TINY_PLANET: ToolDef = ToolDef { id: "tiny_planet", spec: tp_spec, build: tp_build };
 
 const TURNS: &[&str] = &["The whole selection is one turn", "Every N note values"];
 const DIRS: &[&str] = &["Clockwise", "Counter-clockwise"];
@@ -49,11 +38,7 @@ const DENSITIES: &[&str] = &[
     "Follow the arcs (split along the circle)",
     "Follow the arcs and fill the rings",
 ];
-const PHASES: &[&str] = &[
-    "Off",
-    "By angle (steps around the circle)",
-    "By turn (each turn a step)",
-];
+const PHASES: &[&str] = &["Off", "By angle (steps around the circle)", "By turn (each turn a step)"];
 /// Most arc segments a note is split into.
 pub const MAX_SEGMENTS: i64 = 64;
 
@@ -63,48 +48,21 @@ const TINY_PLANET_HELP: &[(&str, &str)] = &[
         "latitude",
         "Which row sits at the planet's center: 0° puts the lowest row there (a planet), 180° the highest (a hollow earth); negative leaves a hole in the middle.",
     ),
-    (
-        "longitude",
-        "Turns the planet around its center, in degrees.",
-    ),
-    (
-        "zoom",
-        "How far away the planet is seen from: larger values make it smaller.",
-    ),
-    (
-        "cx",
-        "Where the planet's center lies in time, as a share of the selection's box.",
-    ),
-    (
-        "cy",
-        "Where the planet's center lies in pitch, as a share of the selection's box.",
-    ),
+    ("longitude", "Turns the planet around its center, in degrees."),
+    ("zoom", "How far away the planet is seen from: larger values make it smaller."),
+    ("cx", "Where the planet's center lies in time, as a share of the selection's box."),
+    ("cy", "Where the planet's center lies in pitch, as a share of the selection's box."),
     ("radius", "How big the planet is, as a share of the box."),
     (
         "turn",
         "How much time makes one full turn around the circle: the whole selection, or a number of note values (later turns lie over the first).",
     ),
-    (
-        "turn.value",
-        "The note value used to measure one turn, with Every N Note Values.",
-    ),
+    ("turn.value", "The note value used to measure one turn, with Every N Note Values."),
     ("turn.n", "How many of those note values make one turn."),
-    (
-        "seam",
-        "Where on the circle the selection's start lies (the seam), as a share of a turn.",
-    ),
-    (
-        "dir",
-        "Whether time runs clockwise or counterclockwise around the circle.",
-    ),
-    (
-        "invert",
-        "Puts the highest row at the center and the lowest at the rim instead of the other way around.",
-    ),
-    (
-        "radius.map",
-        "Linear spaces the rows evenly from the center out; Stereographic crowds them toward the center.",
-    ),
+    ("seam", "Where on the circle the selection's start lies (the seam), as a share of a turn."),
+    ("dir", "Whether time runs clockwise or counterclockwise around the circle."),
+    ("invert", "Puts the highest row at the center and the lowest at the rim instead of the other way around."),
+    ("radius.map", "Linear spaces the rows evenly from the center out; Stereographic crowds them toward the center."),
     (
         "spiral",
         "Moves each later turn outward (or inward) by this much, so the turns form a spiral instead of lying on top of each other.",
@@ -113,18 +71,9 @@ const TINY_PLANET_HELP: &[(&str, &str)] = &[
         "density",
         "Transform Existing keeps one note per note; Follow the Arcs splits notes along the circle; the last choice also fills the rings.",
     ),
-    (
-        "density.segments",
-        "How many pieces each note is split into along its arc.",
-    ),
-    (
-        "phase",
-        "Steps the subchannel (color) around the circle: off, by the angle, or once per turn.",
-    ),
-    (
-        "phase.steps",
-        "How many subchannel positions the color steps around one circle (or per turn).",
-    ),
+    ("density.segments", "How many pieces each note is split into along its arc."),
+    ("phase", "Steps the subchannel (color) around the circle: off, by the angle, or once per turn."),
+    ("phase.steps", "How many subchannel positions the color steps around one circle (or per turn)."),
 ];
 
 fn tp_spec() -> ToolSpec {
@@ -132,58 +81,21 @@ fn tp_spec() -> ToolSpec {
         float("latitude", "Latitude", -180.0, 180.0, 0.0, "°"),
         float("longitude", "Longitude (rotation)", -360.0, 360.0, 0.0, "°"),
         float("zoom", "Z (zoom distance)", 0.1, 10.0, 1.0, ""),
-        float(
-            "cx",
-            "Center in time (of the box)",
-            -100.0,
-            200.0,
-            50.0,
-            "%",
-        ),
-        float(
-            "cy",
-            "Center in pitch (of the box)",
-            -100.0,
-            200.0,
-            50.0,
-            "%",
-        ),
+        float("cx", "Center in time (of the box)", -100.0, 200.0, 50.0, "%"),
+        float("cy", "Center in pitch (of the box)", -100.0, 200.0, 50.0, "%"),
         float("radius", "Radius scale", 1.0, 400.0, 100.0, "%"),
         choice("turn", "Time wrapping", TURNS, 0),
         choice("turn.value", "Turn: note value", NOTE_VALUES, 0),
         int("turn.n", "Turn: note values a turn", 1, 1024, 1),
         float("seam", "Seam position (of a turn)", 0.0, 100.0, 0.0, "%"),
         choice("dir", "Direction", DIRS, 0),
-        flag(
-            "invert",
-            "Radial inversion (the highest row at the center)",
-            false,
-        ),
+        flag("invert", "Radial inversion (the highest row at the center)", false),
         choice("radius.map", "Radius mapping", RADII, 0),
-        float(
-            "spiral",
-            "Spiral (radius added a turn)",
-            -100.0,
-            100.0,
-            0.0,
-            "%",
-        ),
+        float("spiral", "Spiral (radius added a turn)", -100.0, 100.0, 0.0, "%"),
         choice("density", "Arc density", DENSITIES, 0),
-        int(
-            "density.segments",
-            "Arc segments a note",
-            2,
-            MAX_SEGMENTS,
-            8,
-        ),
+        int("density.segments", "Arc segments a note", 2, MAX_SEGMENTS, 8),
         choice("phase", "Subchannel phase", PHASES, 0),
-        int(
-            "phase.steps",
-            "Subchannel steps (a circle, or a turn)",
-            -64,
-            64,
-            4,
-        ),
+        int("phase.steps", "Subchannel steps (a circle, or a turn)", -64, 64, 4),
     ];
     p.extend(geom_specs());
     p.extend(boundary::specs(PitchPolicy::Discard));
@@ -226,8 +138,7 @@ struct Planet {
     g: Geom,
     tracks: Vec<SourceTrack>,
     base: Proj,
-    /// Ticks of the turn's note value (`None`: the whole selection is a
-    /// turn).
+    /// Ticks of the turn's note value (`None`: the whole selection is a turn).
     unit: Option<f64>,
     dir: f64,
     invert: bool,
@@ -269,10 +180,7 @@ impl Planet {
         let (u, _) = self.g.bbox.to_unit(mid, f64::from(n.pitch));
         let a = self.turns(pr, u);
         match self.phase {
-            1 => {
-                ((a - a.floor()) * pr.steps.unsigned_abs() as f64).floor() as i64
-                    * pr.steps.signum()
-            }
+            1 => ((a - a.floor()) * pr.steps.unsigned_abs() as f64).floor() as i64 * pr.steps.signum(),
             _ => a.floor() as i64 * pr.steps,
         }
     }
@@ -288,28 +196,17 @@ impl Planet {
             .zip(&places)
             .map(|(n, &pl)| {
                 let f = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v, n, pl)
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v, n, pl) } else { v }
                 };
                 Proj {
                     c: f("latitude", b.c * 180.0) / 180.0,
                     lon: f("longitude", b.lon.to_degrees()).to_radians(),
                     zoom: f("zoom", b.zoom).clamp(0.1, 10.0),
-                    centre: (
-                        f("cx", b.centre.0 * 100.0) / 100.0,
-                        f("cy", b.centre.1 * 100.0) / 100.0,
-                    ),
+                    centre: (f("cx", b.centre.0 * 100.0) / 100.0, f("cy", b.centre.1 * 100.0) / 100.0),
                     radius: f("radius", b.radius * 100.0).max(0.0) / 100.0,
                     seam: f("seam", b.seam * 100.0) / 100.0,
                     spiral: f("spiral", b.spiral * 100.0) / 100.0,
-                    steps: if sw.drives("phase.steps") {
-                        sw.int("phase.steps", b.steps, n, pl)
-                    } else {
-                        b.steps
-                    },
+                    steps: if sw.drives("phase.steps") { sw.int("phase.steps", b.steps, n, pl) } else { b.steps },
                     turn: match self.unit {
                         Some(unit) if sw.drives("turn.n") => {
                             let n0 = (b.turn / unit).round() as i64;
@@ -330,20 +227,19 @@ impl Kernel for Planet {
 
     fn run(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         let projs = self.projs(src);
-        for (n, pr) in src.notes.iter().zip(&projs) {
+        out.each_note(&src.notes, |i, n, out| {
+            let pr = &projs[i];
             let mut t = *n;
             let steps = self.phase_steps(pr, n);
             if steps != 0 {
                 let s = sub_stepped(&self.tracks, n, steps);
                 (t.sub, t.ch) = (s.sub, s.ch);
             }
-            if !self
-                .g
-                .rasterize(&t, &|u, v| self.map(pr, u, v), &self.tracks, out)
-            {
-                return out.check();
+            if !self.g.rasterize(&t, &|u, v| self.map(pr, u, v), &self.tracks, out) {
+                return out.check().map(|()| false);
             }
-        }
+            Ok(true)
+        })?;
         out.check()
     }
 }

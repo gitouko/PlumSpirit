@@ -1,10 +1,8 @@
-//! V09-S18 (V09-0053, `docs/INSPECTOR.md` I5): the MIDI Inspector's chart
-//! columns hold the exact highest NPS and polyphony over their tick ranges,
-//! and the highest column is the song's exact peak — never a sampled value.
-//! Checked against a brute-force evaluation at every event tick of the
-//! export snapshot's notes (the notes the Inspector reports, I1) on every
-//! golden-corpus project, with columns laid out in song time the way the
-//! Inspector lays them out and with seeded random (also empty) columns.
+//! V09-S18 (V09-0053, `docs/INSPECTOR.md` I5): the MIDI Inspector's chart columns hold the exact highest NPS and
+//! polyphony over their tick ranges, and the highest column is the song's exact peak — never a sampled value. Checked
+//! against a brute-force evaluation at every event tick of the export snapshot's notes (the notes the Inspector
+//! reports, I1) on every golden-corpus project, with columns laid out in song time the way the Inspector lays them out
+//! and with seeded random (also empty) columns.
 
 mod common;
 
@@ -41,11 +39,7 @@ impl Brute {
         let mut events: Vec<u64> = starts.iter().chain(ends.iter()).copied().collect();
         events.sort_unstable();
         events.dedup();
-        Brute {
-            starts,
-            ends,
-            events,
-        }
+        Brute { starts, ends, events }
     }
     fn le(v: &[u64], t: u64) -> u64 {
         v.partition_point(|&x| x <= t) as u64
@@ -59,9 +53,8 @@ impl Brute {
         let lo = window_lo(timing, timing.nanos_at(x), SECOND);
         Self::le(&self.starts, x) - lo.map_or(0, |k| Self::le(&self.starts, k))
     }
-    /// Highest (NPS, poly) over the ticks `[a, b]`: at `a` and at every event
-    /// tick inside (both step functions only change at events — NPS also
-    /// falls between starts, never rises).
+    /// Highest (NPS, poly) over the ticks `[a, b]`: at `a` and at every event tick inside (both step functions only
+    /// change at events — NPS also falls between starts, never rises).
     fn column(&self, timing: &Timing, a: u64, b: u64) -> (u64, u64) {
         let mut best = (self.nps(timing, a), self.poly(a));
         let i = self.events.partition_point(|&x| x <= a);
@@ -73,20 +66,14 @@ impl Brute {
     }
     /// The song's peaks over every event tick.
     fn peaks(&self, timing: &Timing) -> (u64, u64) {
-        self.events.iter().fold((0, 0), |b, &x| {
-            (b.0.max(self.nps(timing, x)), b.1.max(self.poly(x)))
-        })
+        self.events.iter().fold((0, 0), |b, &x| (b.0.max(self.nps(timing, x)), b.1.max(self.poly(x))))
     }
 }
 
 /// The tick range column `k` of `bounds` covers (the last one inclusive).
 fn range(bounds: &[u64], k: usize) -> (u64, u64) {
     let a = bounds[k];
-    let b = if k + 2 == bounds.len() {
-        bounds[k + 1].max(a)
-    } else {
-        bounds[k + 1].saturating_sub(1).max(a)
-    };
+    let b = if k + 2 == bounds.len() { bounds[k + 1].max(a) } else { bounds[k + 1].saturating_sub(1).max(a) };
     (a, b)
 }
 
@@ -94,9 +81,8 @@ fn range(bounds: &[u64], k: usize) -> (u64, u64) {
 /// out: `cols` equal time spans from 0 to the last event.
 fn time_bounds(timing: &Timing, last: u64, cols: u64) -> Vec<u64> {
     let dur = timing.nanos_at(last);
-    let mut v: Vec<u64> = (0..=cols)
-        .map(|k| timing.tick_at_nanos((u128::from(dur) * u128::from(k) / u128::from(cols)) as u64))
-        .collect();
+    let mut v: Vec<u64> =
+        (0..=cols).map(|k| timing.tick_at_nanos((u128::from(dur) * u128::from(k) / u128::from(cols)) as u64)).collect();
     *v.last_mut().unwrap() = last;
     v
 }
@@ -125,22 +111,11 @@ fn check(name: &str, d: &PlumDocument, seed: u64) -> usize {
     let last = brute.events.last().copied().unwrap_or(0);
     let (pn, pp) = brute.peaks(&timing);
     // Whole-song peaks: the profile's answer at the last tick.
-    assert_eq!(
-        prof.peak_nps_so_far(&idx, &scope, &timing, last),
-        pn,
-        "{name}: peak NPS"
-    );
-    assert_eq!(
-        prof.peak_poly_so_far(&idx, &scope, last),
-        pp,
-        "{name}: peak poly"
-    );
+    assert_eq!(prof.peak_nps_so_far(&idx, &scope, &timing, last), pn, "{name}: peak NPS");
+    assert_eq!(prof.peak_poly_so_far(&idx, &scope, last), pp, "{name}: peak poly");
     let mut checked = 0;
     let mut r = rng(seed);
-    let mut layouts: Vec<Vec<u64>> = [1u64, 7, 64, 2_048]
-        .iter()
-        .map(|&c| time_bounds(&timing, last, c))
-        .collect();
+    let mut layouts: Vec<Vec<u64>> = [1u64, 7, 64, 2_048].iter().map(|&c| time_bounds(&timing, last, c)).collect();
     for _ in 0..6 {
         let n = 2 + r(120) as usize;
         let mut b: Vec<u64> = (0..n).map(|_| r(last + 3)).collect();
@@ -164,14 +139,8 @@ fn check(name: &str, d: &PlumDocument, seed: u64) -> usize {
         }
         // Columns from 0 to the last event: the highest one is the peak.
         if bounds[0] == 0 && *bounds.last().unwrap() == last && li < 4 {
-            let top = cols
-                .iter()
-                .fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
-            assert_eq!(
-                top,
-                (pn, pp),
-                "{name}: layout {li}: highest column == the peaks"
-            );
+            let top = cols.iter().fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
+            assert_eq!(top, (pn, pp), "{name}: layout {li}: highest column == the peaks");
         }
     }
     // Arbitrary ranges straight through the between-queries.
@@ -183,21 +152,13 @@ fn check(name: &str, d: &PlumDocument, seed: u64) -> usize {
             Some(a) => brute.column(&timing, a, b),
             None => brute.column(&timing, 0, b),
         };
-        assert_eq!(
-            prof.peak_nps_between(&idx, &scope, &timing, lo, b),
-            want.0,
-            "{name}: NPS in ({lo:?}, {b}]"
-        );
+        assert_eq!(prof.peak_nps_between(&idx, &scope, &timing, lo, b), want.0, "{name}: NPS in ({lo:?}, {b}]");
         assert_eq!(
             window_peak_nps(&idx, &scope, &timing, SECOND, lo, b),
             want.0,
             "{name}: window NPS in ({lo:?}, {b}]"
         );
-        assert_eq!(
-            prof.peak_poly_between(&idx, &scope, lo, b),
-            want.1,
-            "{name}: poly in ({lo:?}, {b}]"
-        );
+        assert_eq!(prof.peak_poly_between(&idx, &scope, lo, b), want.1, "{name}: poly in ({lo:?}, {b}]");
     }
     checked
 }
@@ -230,11 +191,7 @@ fn chart_columns_combine_whole_blocks_exactly_on_a_long_dense_song() {
         recs.push(note(t, 1 + r(400), (20 + r(90)) as u8, (k % 16) as u8));
     }
     recs.sort_by_key(|n| n.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let c = check("dense", &d, 3);
     assert!(c > 2_000, "{c}");
 }
@@ -250,36 +207,24 @@ fn back_to_back_notes_never_make_a_false_one_tick_peak() {
         note(1_440, 240, 64, 0),
         note(1_440, 240, 67, 0),
     ];
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let idx = AnalysisIndex::for_document(&d);
     let timing = Timing::for_document(&d);
     let prof = PeakProfile::build(&idx, &Scope::Project, &timing, SECOND, None).unwrap();
     let bounds = time_bounds(&timing, 1_680, 8);
     let cols = prof.chart_columns(&idx, &Scope::Project, &timing, &bounds);
     // The column holding tick 480 shows one sounding note, not two.
-    let k = bounds
-        .windows(2)
-        .position(|w| w[0] <= 480 && 480 < w[1])
-        .unwrap();
+    let k = bounds.windows(2).position(|w| w[0] <= 480 && 480 < w[1]).unwrap();
     assert_eq!(cols[k].1, 1, "{cols:?}");
-    assert_eq!(
-        cols.iter().map(|c| c.1).max(),
-        Some(2),
-        "the chord is the peak"
-    );
+    assert_eq!(cols.iter().map(|c| c.1).max(), Some(2), "the chord is the peak");
     // And every column of every layout against the brute force.
     assert!(check("ties", &d, 9) > 2_000);
 }
 
 // ---- step 2b: the ranged profile update (INSPECTOR.md I6) ----
 
-/// Every answer a profile gives, for comparing two profiles of one index:
-/// peaks so far at seeded ticks, chart columns of several layouts and
-/// between-queries over seeded ranges.
+/// Every answer a profile gives, for comparing two profiles of one index: peaks so far at seeded ticks, chart columns
+/// of several layouts and between-queries over seeded ranges.
 fn answers(idx: &AnalysisIndex, scope: &Scope, timing: &Timing, prof: &PeakProfile) -> Vec<u64> {
     let last = idx.last_tick(scope);
     let mut v = vec![prof.events];
@@ -312,14 +257,11 @@ fn answers(idx: &AnalysisIndex, scope: &Scope, timing: &Timing, prof: &PeakProfi
     v
 }
 
-/// Applies `edit`, then checks that the previous profile updated with the
-/// index's delta answers exactly like a profile built from scratch (for
-/// the project and for a one-track scope). Returns the updated profiles
-/// (chained into the next edit) and whether the update path was taken.
+/// Applies `edit`, then checks that the previous profile updated with the index's delta answers exactly like a profile
+/// built from scratch (for the project and for a one-track scope). Returns the updated profiles (chained into the next
+/// edit) and whether the update path was taken.
 fn step(
-    what: &str,
-    d: &mut PlumDocument,
-    state: &mut (AnalysisIndex, PeakProfile, PeakProfile),
+    what: &str, d: &mut PlumDocument, state: &mut (AnalysisIndex, PeakProfile, PeakProfile),
     edit: impl FnOnce(&mut PlumDocument),
 ) -> bool {
     edit(d);
@@ -383,15 +325,10 @@ fn edits(name: &str, d: &mut PlumDocument, seed: u64) -> usize {
         let k = r(5);
         let ok = match k {
             0 => step(&format!("{what}: insert"), d, &mut state, |d| {
-                let mut recs: Vec<_> = (0..1 + r(40))
-                    .map(|_| note(r(last + 500), r(300), (30 + r(60)) as u8, (r(16)) as u8))
-                    .collect();
+                let mut recs: Vec<_> =
+                    (0..1 + r(40)).map(|_| note(r(last + 500), r(300), (30 + r(60)) as u8, (r(16)) as u8)).collect();
                 recs.sort_by_key(|n| n.start_tick);
-                d.track_mut(t)
-                    .unwrap()
-                    .notes
-                    .insert_sorted_batch(&recs, false)
-                    .unwrap();
+                d.track_mut(t).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
             }),
             1 => step(&format!("{what}: delete a region"), d, &mut state, |d| {
                 let a = r(last);
@@ -446,34 +383,15 @@ fn the_ranged_profile_update_answers_like_a_full_build_after_edits_on_the_corpus
     let one = Scope::Tracks(std::iter::once(d.track(0).unwrap().id()).collect());
     let mut state = (
         idx,
-        PeakProfile::build(
-            &AnalysisIndex::for_document(&d),
-            &Scope::Project,
-            &timing,
-            SECOND,
-            None,
-        )
-        .unwrap(),
-        PeakProfile::build(
-            &AnalysisIndex::for_document(&d),
-            &one,
-            &timing,
-            SECOND,
-            None,
-        )
-        .unwrap(),
+        PeakProfile::build(&AnalysisIndex::for_document(&d), &Scope::Project, &timing, SECOND, None).unwrap(),
+        PeakProfile::build(&AnalysisIndex::for_document(&d), &one, &timing, SECOND, None).unwrap(),
     );
     let p = common::corpus::primary(&d, 1);
     for at in [9_999u64, 0, 123] {
-        ranged += usize::from(step(
-            &format!("clip moved to {at}"),
-            &mut d,
-            &mut state,
-            |d| {
-                let op = plumspirit_engine::editor::clips::move_clips(d, &[(p, 1, at)]).unwrap();
-                common::corpus::apply(d, op);
-            },
-        ));
+        ranged += usize::from(step(&format!("clip moved to {at}"), &mut d, &mut state, |d| {
+            let op = plumspirit_engine::editor::clips::move_clips(d, &[(p, 1, at)]).unwrap();
+            common::corpus::apply(d, op);
+        }));
     }
     assert!(projects >= 20, "{projects}");
     assert!(ranged >= 30, "{ranged} ranged updates");
@@ -482,29 +400,17 @@ fn the_ranged_profile_update_answers_like_a_full_build_after_edits_on_the_corpus
 
 #[test]
 fn the_ranged_profile_update_is_exact_on_a_long_dense_song_with_many_blocks() {
-    // 960 PPQN at 120 BPM with a note every two ticks: about seven profile
-    // blocks per second, so a changed start's one-second window and a long
-    // note's sounding range reach well past the blocks holding their ticks.
+    // 960 PPQN at 120 BPM with a note every two ticks: about seven profile blocks per second, so a changed start's
+    // one-second window and a long note's sounding range reach well past the blocks holding their ticks.
     let mut d = PlumDocument::new_project("dense".into(), Bpm::parse("120").unwrap(), 960);
     d.add_track().unwrap();
     let mut r = rng(91);
     for t in 0..2u64 {
         let mut recs: Vec<_> = (0..40_000u64)
-            .map(|k| {
-                note(
-                    k * 4 + t * 2 + r(2),
-                    1 + r(200),
-                    (20 + r(90)) as u8,
-                    (k % 16) as u8,
-                )
-            })
+            .map(|k| note(k * 4 + t * 2 + r(2), 1 + r(200), (20 + r(90)) as u8, (k % 16) as u8))
             .collect();
         recs.sort_by_key(|n| n.start_tick);
-        d.track_mut(t as usize)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(t as usize).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     let idx = AnalysisIndex::for_document(&d);
     let timing = Timing::for_document(&d);
@@ -513,22 +419,12 @@ fn the_ranged_profile_update_is_exact_on_a_long_dense_song_with_many_blocks() {
     let p1 = PeakProfile::build(&idx, &one, &timing, SECOND, None).unwrap();
     let mut state = (idx, p, p1);
     let mut ranged = 0;
-    // A burst of 400 starts at one tick (NPS +400 for a second) with long
-    // notes (poly +400 for 40,000 ticks), then a burst of short ones, then
-    // the long burst removed, then durations changed under a region.
-    for (what, at, len) in [
-        ("long burst", 50_000u64, 40_000u64),
-        ("short burst", 120_001, 7),
-    ] {
+    // A burst of 400 starts at one tick (NPS +400 for a second) with long notes (poly +400 for 40,000 ticks), then a
+    // burst of short ones, then the long burst removed, then durations changed under a region.
+    for (what, at, len) in [("long burst", 50_000u64, 40_000u64), ("short burst", 120_001, 7)] {
         ranged += usize::from(step(what, &mut d, &mut state, |d| {
-            let recs: Vec<_> = (0..400u64)
-                .map(|k| note(at, len, (k % 120) as u8, 0))
-                .collect();
-            d.track_mut(1)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            let recs: Vec<_> = (0..400u64).map(|k| note(at, len, (k % 120) as u8, 0)).collect();
+            d.track_mut(1).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }));
     }
     ranged += usize::from(step("long burst removed", &mut d, &mut state, |d| {
@@ -557,24 +453,16 @@ fn updated_chart_columns_are_exact_down_to_one_tick_columns() {
         // 123 BPM at 24 PPQN: a second is 49.2 ticks, so a start's window
         // ends inside a tick and the window's last tick still counts it.
         let mut d = PlumDocument::new_project("ticks".into(), Bpm::parse("123").unwrap(), 24);
-        let mut recs: Vec<_> = (0..150)
-            .map(|_| note(r(1_500), r(20), (40 + r(40)) as u8, 0))
-            .collect();
+        let mut recs: Vec<_> = (0..150).map(|_| note(r(1_500), r(20), (40 + r(40)) as u8, 0)).collect();
         recs.sort_by_key(|n| n.start_tick);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         let timing = Timing::for_document(&d);
         let scope = Scope::Project;
         let idx0 = AnalysisIndex::for_document(&d);
         let p0 = PeakProfile::build(&idx0, &scope, &timing, SECOND, None).unwrap();
         let bounds: Vec<u64> = (0..=1_800u64).collect();
         let before = p0.chart_columns(&idx0, &scope, &timing, &bounds);
-        let mut add: Vec<_> = (0..1 + r(4))
-            .map(|_| note(r(1_500), r(12), 50, 1))
-            .collect();
+        let mut add: Vec<_> = (0..1 + r(4)).map(|_| note(r(1_500), r(12), 50, 1)).collect();
         add.sort_by_key(|n| n.start_tick);
         let s = &mut d.track_mut(0).unwrap().notes;
         s.insert_sorted_batch(&add, false).unwrap();
@@ -582,12 +470,7 @@ fn updated_chart_columns_are_exact_down_to_one_tick_columns() {
         s.clear_selection();
         s.select_in_region(a, a + r(100), 0, 127);
         s.remove_selected();
-        let idx1 = AnalysisIndex::build(
-            &plumspirit_engine::analysis::TrackInput::all(&d),
-            Some(&idx0),
-            None,
-        )
-        .unwrap();
+        let idx1 = AnalysisIndex::build(&plumspirit_engine::analysis::TrackInput::all(&d), Some(&idx0), None).unwrap();
         let delta = idx1.delta_since(&idx0, &scope).unwrap();
         let built = PeakProfile::build(&idx1, &scope, &timing, SECOND, None).unwrap();
         let dirty = built.dirty_ranges(&delta, &timing);

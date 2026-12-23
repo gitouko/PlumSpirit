@@ -1,22 +1,16 @@
 //! Plugin settings and presets (B1-0035, `docs/LUA_API.md` "Settings and
 //! presets"): namespaced per plugin, in two scopes.
 //!
-//! * **User** (`plum.config`, `plum.presets`): files in the plugin's data
-//!   folder (`<settings>\plugin-data\<id>\config.json`, `presets\<name>.json`),
-//!   written atomically (temporary file, then rename). Configuration is published
-//!   at successful run completion; explicit preset save/delete act immediately.
-//! * **Project** (`plum.config.project`): saved inside the open project
-//!   (`.lup` section `PLUG`); the run hands the change to the app, which
-//!   stores it outside the undo history (it marks the project changed, like
-//!   Mute / Solo).
+//! * **User** (`plum.config`, `plum.presets`): files in the plugin's data folder
+//!   (`<settings>\plugin-data\<id>\config.json`, `presets\<name>.json`), written atomically (temporary file, then
+//!   rename). Configuration is published at successful run completion; explicit preset save/delete act immediately.
+//! * **Project** (`plum.config.project`): saved inside the open project (`.lup` section `PLUG`); the run hands the
+//!   change to the app, which stores it outside the undo history (it marks the project changed, like Mute / Solo).
 //!
-//! Stored data is `{"version": n, "values": {…}}`. The manifest's
-//! `config_version` is the plugin's current layout; older data is passed to
-//! the plugin's `migrate_config(old_version, values)` (when it has one) and
-//! saved again with the new version; data written by a newer version of the
-//! plugin is left untouched and not used. A damaged file is set aside
-//! (`config.json.damaged-<time>`) and the plugin starts empty — each of these
-//! says so in the plugin's log.
+//! Stored data is `{"version": n, "values": {…}}`. The manifest's `config_version` is the plugin's current layout;
+//! older data is passed to the plugin's `migrate_config(old_version, values)` (when it has one) and saved again with
+//! the new version; data written by a newer version of the plugin is left untouched and not used. A damaged file is set
+//! aside (`config.json.damaged-<time>`) and the plugin starts empty — each of these says so in the plugin's log.
 
 use super::{Category, stop};
 use mlua::{Lua, Table, Value};
@@ -54,10 +48,7 @@ impl Write for EncodedBudget {
 }
 impl EncodedBudget {
     fn charge(&mut self, n: usize) -> Result<(), String> {
-        self.0 = self
-            .0
-            .checked_sub(n)
-            .ok_or("stored data exceeds the one MiB size limit")?;
+        self.0 = self.0.checked_sub(n).ok_or("stored data exceeds the one MiB size limit")?;
         Ok(())
     }
     fn string(&mut self, s: &str) -> Result<(), String> {
@@ -78,8 +69,7 @@ struct Scope {
 
 /// The settings state of one plugin's Lua state (app data).
 pub(super) struct ConfigSlot {
-    /// `<settings>\plugin-data\<id>` (None: no settings folder: values live
-    /// for the session only).
+    /// `<settings>\plugin-data\<id>` (None: no settings folder: values live for the session only).
     dir: Option<PathBuf>,
     plugin: String,
     /// The plugin's current layout (manifest `config_version`).
@@ -127,9 +117,7 @@ fn bounded_json(v: &Value, depth: usize, budget: &mut EncodedBudget) -> Result<J
             Json::from(*n)
         }
         Value::Number(f) => {
-            let number = serde_json::Number::from_f64(*f)
-                .map(Json::Number)
-                .ok_or("numbers must be finite")?;
+            let number = serde_json::Number::from_f64(*f).map(Json::Number).ok_or("numbers must be finite")?;
             budget.charge(number.to_string().len())?;
             number
         }
@@ -155,14 +143,9 @@ fn bounded_json(v: &Value, depth: usize, budget: &mut EncodedBudget) -> Result<J
                     return Err("stored data exceeds the one MiB size limit".into());
                 }
                 let mut a = Vec::new();
-                a.try_reserve_exact(n)
-                    .map_err(|_| "stored data allocation failed".to_owned())?;
+                a.try_reserve_exact(n).map_err(|_| "stored data allocation failed".to_owned())?;
                 for i in 1..=n {
-                    a.push(bounded_json(
-                        &t.raw_get::<Value>(i).map_err(|e| e.to_string())?,
-                        depth + 1,
-                        budget,
-                    )?);
+                    a.push(bounded_json(&t.raw_get::<Value>(i).map_err(|e| e.to_string())?, depth + 1, budget)?);
                 }
                 Json::Array(a)
             } else {
@@ -211,15 +194,13 @@ pub fn from_json(lua: &Lua, j: &Json) -> mlua::Result<Value> {
     })
 }
 
-/// A settings key / preset name: 1 – 64 characters `a-z A-Z 0-9 . _ -`
-/// and spaces (presets), no leading dot.
+/// A settings key / preset name: 1 – 64 characters `a-z A-Z 0-9 . _ -` and spaces (presets), no leading dot.
 fn check_key(k: &str, what: &str) -> mlua::Result<()> {
     let ok = !k.is_empty()
         && k.len() <= 64
         && !k.starts_with('.')
         && !k.ends_with([' ', '.'])
-        && k.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '));
+        && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '));
     if ok {
         Ok(())
     } else {
@@ -242,31 +223,21 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 fn read_bounded(path: &Path, limit: usize) -> std::io::Result<String> {
     let file = std::fs::File::open(path)?;
     if file.metadata()?.len() > limit as u64 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "stored data exceeds the one MiB size limit",
-        ));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "stored data exceeds the one MiB size limit"));
     }
     let mut text = String::new();
     file.take(limit as u64 + 1).read_to_string(&mut text)?;
     if text.len() > limit {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "stored data exceeds the one MiB size limit",
-        ));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "stored data exceeds the one MiB size limit"));
     }
     Ok(text)
 }
 
-/// A preset name: a settings key that is also a file name on every system
-/// (no `con`, `nul`, …).
+/// A preset name: a settings key that is also a file name on every system (no `con`, `nul`, …).
 fn check_preset(name: &str) -> mlua::Result<()> {
     check_key(name, "preset name")?;
-    super::package::safe_component(&format!("{name}.json")).map_err(|_| {
-        runtime(format!(
-            "The preset name \u{201C}{name}\u{201D} is reserved by Windows; choose another."
-        ))
-    })
+    super::package::safe_component(&format!("{name}.json"))
+        .map_err(|_| runtime(format!("The preset name \u{201C}{name}\u{201D} is reserved by Windows; choose another.")))
 }
 
 /// `{"version", "values"}` from stored text, or why it is not usable.
@@ -275,10 +246,7 @@ fn parse_stored(text: &str) -> Result<(u64, Map<String, Json>), String> {
         return Err("stored data exceeds the one MiB size limit".into());
     }
     let j: Json = serde_json::from_str(text).map_err(|e| format!("not valid JSON ({e})"))?;
-    let version = j
-        .get("version")
-        .and_then(Json::as_u64)
-        .ok_or("no version")?;
+    let version = j.get("version").and_then(Json::as_u64).ok_or("no version")?;
     let values = match j.get("values") {
         Some(Json::Object(m)) => {
             if serde_json::to_writer(&mut EncodedBudget(MAX_BYTES), m).is_err() {
@@ -292,21 +260,17 @@ fn parse_stored(text: &str) -> Result<(u64, Map<String, Json>), String> {
 }
 
 fn stored_text(version: u64, values: &Map<String, Json>) -> String {
-    serde_json::to_string(&serde_json::json!({ "version": version, "values": values }))
-        .unwrap_or_else(|_| "{}".into())
+    serde_json::to_string(&serde_json::json!({ "version": version, "values": values })).unwrap_or_else(|_| "{}".into())
 }
 
-/// Older data through the plugin's `migrate_config(old, values)` (when it
-/// has one); the result must be a table.
+/// Older data through the plugin's `migrate_config(old, values)` (when it has one); the result must be a table.
 fn migrate(lua: &Lua, old: u64, values: Map<String, Json>) -> Result<Map<String, Json>, String> {
     let f = match lua.globals().get::<Value>("migrate_config") {
         Ok(Value::Function(f)) => f,
         _ => return Ok(values),
     };
     let arg = from_json(lua, &Json::Object(values)).map_err(|e| e.to_string())?;
-    let r: Value = f
-        .call((i64::try_from(old).unwrap_or(i64::MAX), arg))
-        .map_err(|e| super::error_text(&e))?;
+    let r: Value = f.call((i64::try_from(old).unwrap_or(i64::MAX), arg)).map_err(|e| super::error_text(&e))?;
     match to_json(&r, 0)? {
         Json::Object(m) => Ok(m),
         Json::Array(a) if a.is_empty() => Ok(Map::new()),
@@ -318,9 +282,7 @@ fn migrate(lua: &Lua, old: u64, values: Map<String, Json>) -> Result<Map<String,
 fn ensure_user(lua: &Lua) -> mlua::Result<()> {
     super::services::check_write(lua)?;
     let (dir, version, loaded) = {
-        let s = lua
-            .app_data_ref::<ConfigSlot>()
-            .ok_or_else(|| runtime("Settings are available to plugins only."))?;
+        let s = lua.app_data_ref::<ConfigSlot>().ok_or_else(|| runtime("Settings are available to plugins only."))?;
         (s.dir.clone(), s.version, s.user.loaded)
     };
     if loaded {
@@ -366,17 +328,13 @@ fn ensure_user(lua: &Lua) -> mlua::Result<()> {
         } else if let Err(e) = stored
             && e.kind() == std::io::ErrorKind::InvalidData
         {
-            notes.push(format!("The settings file could not be used ({e}); it is kept and the plugin starts with empty settings."));
+            notes.push(format!(
+                "The settings file could not be used ({e}); it is kept and the plugin starts with empty settings."
+            ));
         }
     }
-    let mut s = lua
-        .app_data_mut::<ConfigSlot>()
-        .ok_or_else(|| runtime("Settings are available to plugins only."))?;
-    s.user = Scope {
-        loaded: true,
-        values,
-        dirty,
-    };
+    let mut s = lua.app_data_mut::<ConfigSlot>().ok_or_else(|| runtime("Settings are available to plugins only."))?;
+    s.user = Scope { loaded: true, values, dirty };
     s.notes.extend(notes);
     Ok(())
 }
@@ -385,9 +343,7 @@ fn ensure_user(lua: &Lua) -> mlua::Result<()> {
 fn ensure_project(lua: &Lua) -> mlua::Result<()> {
     super::services::check_write(lua)?;
     let (plugin, version, loaded) = {
-        let s = lua
-            .app_data_ref::<ConfigSlot>()
-            .ok_or_else(|| runtime("Settings are available to plugins only."))?;
+        let s = lua.app_data_ref::<ConfigSlot>().ok_or_else(|| runtime("Settings are available to plugins only."))?;
         (s.plugin.clone(), s.version, s.project.loaded)
     };
     if loaded {
@@ -395,13 +351,7 @@ fn ensure_project(lua: &Lua) -> mlua::Result<()> {
     }
     let w = super::handles::current_world(lua)
         .ok_or_else(|| runtime("No project is open, so there are no project settings."))?;
-    let stored = w
-        .doc
-        .project()
-        .plugin_data
-        .iter()
-        .find(|(id, _)| *id == plugin)
-        .map(|(_, t)| t.as_str());
+    let stored = w.doc.project().plugin_data.iter().find(|(id, _)| *id == plugin).map(|(_, t)| t.as_str());
     let mut notes = Vec::new();
     let mut values = Map::new();
     let mut dirty = false;
@@ -423,14 +373,8 @@ fn ensure_project(lua: &Lua) -> mlua::Result<()> {
             )),
         }
     }
-    let mut s = lua
-        .app_data_mut::<ConfigSlot>()
-        .ok_or_else(|| runtime("Settings are available to plugins only."))?;
-    s.project = Scope {
-        loaded: true,
-        values,
-        dirty,
-    };
+    let mut s = lua.app_data_mut::<ConfigSlot>().ok_or_else(|| runtime("Settings are available to plugins only."))?;
+    s.project = Scope { loaded: true, values, dirty };
     s.notes.extend(notes);
     Ok(())
 }
@@ -438,8 +382,7 @@ fn ensure_project(lua: &Lua) -> mlua::Result<()> {
 /// Validated JSON of a value to store, within the size limit.
 fn storable(lua: &Lua, v: &Value) -> mlua::Result<Json> {
     super::notes::check_budget(lua)?;
-    let value =
-        to_json(v, 0).map_err(|why| runtime(format!("That value cannot be saved: {why}.")))?;
+    let value = to_json(v, 0).map_err(|why| runtime(format!("That value cannot be saved: {why}.")))?;
     super::notes::check_budget(lua)?;
     Ok(value)
 }
@@ -475,11 +418,7 @@ fn replacement_fits(values: &Map<String, Json>, key: &str, value: &Json) -> bool
 fn scope_fns(lua: &Lua, project: bool) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     let ensure = move |lua: &Lua| {
-        if project {
-            ensure_project(lua)
-        } else {
-            ensure_user(lua)
-        }
+        if project { ensure_project(lua) } else { ensure_user(lua) }
     };
     t.set(
         "get",
@@ -584,22 +523,17 @@ pub(super) fn install(lua: &Lua, plum: &Table, slot: ConfigSlot) -> mlua::Result
             let j = storable(lua, &value)?;
             let dir = preset_dir(lua)?;
             let path = dir.join(format!("{name}.json"));
-            let count =
-                std::fs::read_dir(&dir).map_or(0, |entries| entries.take(MAX_PRESETS).count());
+            let count = std::fs::read_dir(&dir).map_or(0, |entries| entries.take(MAX_PRESETS).count());
             if !path.exists() && count >= MAX_PRESETS {
-                return Err(runtime(format!(
-                    "A plugin can keep at most {MAX_PRESETS} presets."
-                )));
+                return Err(runtime(format!("A plugin can keep at most {MAX_PRESETS} presets.")));
             }
             let version = lua.app_data_ref::<ConfigSlot>().map_or(1, |s| s.version);
-            let text =
-                serde_json::to_string(&serde_json::json!({ "version": version, "value": j }))
-                    .map_err(|e| runtime(e.to_string()))?;
+            let text = serde_json::to_string(&serde_json::json!({ "version": version, "value": j }))
+                .map_err(|e| runtime(e.to_string()))?;
             if text.len() > MAX_BYTES {
                 return Err(runtime("That preset is too large to save."));
             }
-            write_atomic(&path, &text)
-                .map_err(|e| runtime(format!("The preset could not be saved ({e}).")))
+            write_atomic(&path, &text).map_err(|e| runtime(format!("The preset could not be saved ({e}).")))
         })?,
     )?;
     presets.set(
@@ -626,24 +560,17 @@ pub(super) fn install(lua: &Lua, plum: &Table, slot: ConfigSlot) -> mlua::Result
             if let Ok(entries) = std::fs::read_dir(preset_dir(lua)?) {
                 for (i, entry) in entries.take(MAX_PRESET_ENTRIES + 1).enumerate() {
                     if i == MAX_PRESET_ENTRIES {
-                        return Err(runtime(
-                            "The preset directory exceeds the bounded listing limit.",
-                        ));
+                        return Err(runtime("The preset directory exceeds the bounded listing limit."));
                     }
                     if i % 64 == 0 {
                         super::notes::check_budget(lua)?;
                     }
                     if let Ok(entry) = entry
-                        && let Some(name) = entry
-                            .file_name()
-                            .to_str()
-                            .and_then(|n| n.strip_suffix(".json"))
+                        && let Some(name) = entry.file_name().to_str().and_then(|n| n.strip_suffix(".json"))
                         && check_preset(name).is_ok()
                     {
                         if names.len() == MAX_PRESETS {
-                            return Err(runtime(
-                                "The preset directory exceeds the bounded listing limit.",
-                            ));
+                            return Err(runtime("The preset directory exceeds the bounded listing limit."));
                         }
                         names.push(name.to_owned());
                     }
@@ -667,9 +594,8 @@ pub(super) fn install(lua: &Lua, plum: &Table, slot: ConfigSlot) -> mlua::Result
     Ok(())
 }
 
-/// After a run: writes changed user settings, hands a project change over,
-/// resets the project scope (each run reads the project afresh). `ok`:
-/// the run succeeded (a failed run saves nothing).
+/// After a run: writes changed user settings, hands a project change over, resets the project scope (each run reads the
+/// project afresh). `ok`: the run succeeded (a failed run saves nothing).
 pub(super) fn end_run(lua: &Lua, ok: bool) -> (Option<String>, Vec<String>) {
     let Some(mut s) = lua.app_data_mut::<ConfigSlot>() else {
         return (None, Vec::new());
@@ -689,11 +615,7 @@ pub(super) fn end_run(lua: &Lua, ok: bool) -> (Option<String>, Vec<String>) {
         s.user = Scope::default();
     }
     let project = if ok && s.project.dirty {
-        Some(if s.project.values.is_empty() {
-            String::new()
-        } else {
-            stored_text(version, &s.project.values)
-        })
+        Some(if s.project.values.is_empty() { String::new() } else { stored_text(version, &s.project.values) })
     } else {
         None
     };

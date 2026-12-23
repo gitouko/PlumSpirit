@@ -1,5 +1,362 @@
 # PlumSpirit changelog
 
+## v1.5.0
+
+Editing
+
+- Tools, generators, scaling, duplicating, Image to MIDI, score files and the Spiderweb
+  features have no fixed note ceiling. What fits in memory works. An operation that does
+  not fit stops before the project changes and says so.
+- Context, other-track and captured notes are read whole. Before, very large projects
+  could give a tool only the first 1,048,576 or 20,000,000 of them without saying so.
+- Repeats, slices and particle emissions run to the end of a long note instead of stopping
+  after a fixed count.
+- The newest edit can always be undone, whatever its size. The undo budget applies to older
+  steps.
+- Large edits are applied on a worker with progress and Cancel; the window stays usable.
+- Tools, applying, undo, redo, delete, copy and paste use several processor cores for large
+  selections. The notes they make are the same for any number of cores.
+- Generators draw their shapes once instead of twice when the cheap size bound is small
+  enough. Lines with a wide pen and Hz Bass are several times faster; Funnel and Custom
+  Shape are also faster.
+- A script that removes a million notes or more asks first. Before, it was refused.
+
+Clipboard
+
+- No fixed limit for notes, size or duration. Copies within the sizes of v1.4.2 keep its
+  format; larger ones use version 3 of the payload (docs/MUSICAL_CLIPBOARD.md).
+- A copy is compressed only when it would fill a large part of the free memory. Compressing
+  took longer than everything else a copy does.
+- Cut removes the notes only after Windows has taken the copy. A failed copy names the
+  reason.
+
+Settings
+
+- Settings → Performance / Memory has optional limits for the notes one operation reads or
+  makes, and for the notes, size and duration of one copy. All are off by default.
+
+Fixes
+
+- Trails: Displacement Acceleration also changes the spacing between the trails (Trail
+  Separation), on both sides of the source. Without acceleration the spacing stays even.
+  The window says when another Feedback or Acceleration cannot change anything.
+- Taking a selection into Spiderweb keeps every note (it kept the first 2,000,000).
+- The threads that draw dense notes always end when their view closes. One could miss the call
+  and leave PlumSpirit waiting.
+
+Development
+
+- One packaging tool (tools/package.py), one editing benchmark (edit_bench, compared by
+  tools/bench.py) and one guide (AGENTS.md) replace the version-specific scripts and
+  examples. docs/LIMITS.md lists every limit that remains and why.
+- The mingw-w64 build gives back the memory of threads that have ended. MSVC builds always did.
+- The source is about a fifth shorter: one compact layout, one implementation of tools that
+  had two, shared code for generators and tests, no unused functions. No feature was removed.
+- No dependency was added, removed or upgraded. Lua API stays 0.2.0.
+
+## v1.4.2
+
+- Dense Piano Roll previews keep transformed subchannel colors, velocity shading
+  and note borders throughout the visible result. The same renderer covers tool,
+  batch, import and drag previews.
+- Note rendering is unlimited by default. Settings → Performance / Memory
+  offers optional, editable tool and batch/import preview limits. A notice
+  appears when a preview reaches its configured limit.
+- Dense previews build in the background and are refreshed when the view,
+  operation or note appearance changes.
+
+## v1.4.1
+
+- Playback reuses controller and reset merge positions across note events. Timed
+  outputs reuse the timestamp for events at the same tick. The scheduler reads
+  consecutive filtered starts directly from the note store on uncorrected external tracks.
+- Audio Settings adds a playback-only minimum velocity, separate filter counts, and
+  scheduler and consumed-frame diagnostics.
+- Keep song time bounds external onset admission in each audio block. Releases
+  and channel state can continue when a dense stream exceeds the output budget.
+  A route stopped by its delivery safety limit stays separate from the internal synth.
+  Raw note filtering preserves the release sequence of repeated notes.
+- The verified Maestro 0.2.4 KDMAPI driver uses same-time channel packets. Audio
+  diagnostics distinguish channel packets, short sends, skipped onsets, and uncertain
+  delivery. Other WinMM and KDMAPI devices use ordered short sends.
+- Panning dense Piano Roll views reuses exact velocity summaries in the Event
+  Graph. The graph retains its average, peak, selection, and editing behavior.
+- Paint V3 brings Spiderweb's Recolor and Liquify Colors into one Iterations window.
+  Each mode uses its existing presets, settings, and note operation.
+- The Progressor uses exact indexed peak queries during dense playback and
+  retains the reached peaks through the tail. The Piano Roll shows exact
+  live key counts on large scores without rebuilding a heap for each frame.
+- Custom Shape Drawer replaces the active generator preview in its current box.
+  The Spiderweb Shape Engine can put colored outlines over Fill or Spam.
+
+## v1.4 (1.4.0)
+
+- **PlumSpirit is now a community-based Black MIDI editor** (owner direction 2026-12-02,
+  D14-011): README, About, Help (Introduction, What's New, new page "Spiderweb Features in
+  PlumSpirit"), the Windows file description and manifest say so. Spiderweb-derived features
+  with a PlumSpirit twin carry a **Spiderweb** tag in the tool window with the difference on
+  hover (`transform::spiderweb_labels`, 20 labels, test-checked against the tools).
+- Spiderweb projects: funnels saved by Spiderweb 1.8.3 (a "gate" and a gate Range in place of
+  gate0 / gate1) use 1.8.3's grid (`funnel_grid`: whole-tick gates, the Range by the way to the
+  wall or by how far the funnel has opened, Steps) and axis (`axis_ref`: where the line meets
+  the wall); Hz bass funnels are reported (made without their Hz repeats).
+- Opening Spiderweb files directly: Spiderweb shape files (`.json`, name + strokes) open in the
+  Custom Shape Drawer (`shape_draw::from_spiderweb_shape`); projects, MIDI files, FL Studio /
+  Domino / Spiderweb projects, shape files and archives dropped on the window open as with
+  File → Open; the Open dialog lists `*.spwb; *.json` as Spiderweb files.
+
+- Spiderweb projects: flips after note pages (`engine.before_step` / `unflipped` with
+  `fx.flip_shape`: the pages run on the drawing flipped back, their result flipped within its
+  box).
+- Spiderweb projects: velocity lines drawn after a note page (`fx` "vel" steps, Spiderweb 1.8.3
+  `fx.velocities` over `engine.line_span`) set the notes' velocities where they start.
+- Visual BPM Follow the melody: **Strength** (parity S06; Spiderweb 1.8.3 `melody.graph_at`
+  with `tempo.bent`): Grow / Fade / Swell / Dip from the first jump to the last, on top of the
+  pitch shares, both ways (Keep the audio, catch-up).
+- Gate Shaper: **n12 Mould (cut by notes)** (parity S31; Spiderweb 1.8.3 `mould.py`
+  `mould_rows` / `mould_cut`): walls = the first group (track / Subchannel), inside / outside,
+  parts under 25 % of their note dropped; every gap between walls counts as inside (notes have
+  no outline to ask).
+- Gate Shaper: **n11 Gate-sensitive merge** (parity S30; Spiderweb 1.8.3 `merge.py` `_merge`
+  with shapes kept apart): groups by track or Subchannel, to the right / left, leftover rows
+  slide by the smallest slide or stay; a group wholly behind a row is left out.
+- Gate Shaper: **n10 Gate range** (parity S07; `spiderweb::gaterange`, Spiderweb 1.8.3
+  `gaterange.py`): steps_of / y_gate / halved / range_squares / RangeKeys; time, keys up, keys
+  down; Steps; Fit. Spiderweb projects: custom shapes' spam gate Range (time / keys; "each key
+  row by itself" and Exact ends reported).
+- Lines: **c32 Wide Pen** (parity S01; `spiderweb::pen`, Spiderweb 1.8.3 `pen.py`): band
+  notes (round via `shrink::near_rows`; flat ends / taper via the convex hull of each piece's
+  circles), Thickness 1 – 128 keys, round at k beats per key. Spiderweb projects make wide-pen
+  lines (Thickness, pk, pen ends / taper / width from speed with ink).
+- Duplicate: **n13 Spiderweb copy along a path** (parity S23; `spiderweb::copypath`, Spiderweb
+  1.8.3 `copypath.py`): straight stretches through B – E, One copy every / Number of copies,
+  Speed even / up / down (restart per point), Copies on the points, half copies at the turns,
+  Colours Keep / Shift / Turn / One each as Subchannels, Flip each / Mirror, On top, Keep inside.
+  Spiderweb projects run their Copy along a path pages (bent stretches, patterns, custom Speed,
+  grown / turned copies reported); flips, turns and velocity lines before any page are dropped
+  as Spiderweb drops them.
+
+- Spiderweb projects: upright Wrapped slices pages (`spiderweb::after::apply_wrap`, Spiderweb
+  1.8.3 `wrap.py`): rows cut into Round / Even slices, colours in turn; tilted ones reported.
+- Spiderweb projects: Trim shape pages (`spiderweb::after::apply_trim`, Spiderweb 1.8.3
+  `trim.py`) run in their place among the note pages; switched-off pages do nothing.
+- Song: **Add Key Signature…** (parity S40, Spiderweb's Conductor key signatures):
+  `editor::controllers::{key_signatures, prepare_key_signature, key_name}` on meta 0x59 events,
+  one undo step, kept by .lup and MIDI export.
+- Note Properties: **Change velocity** by −126 … +126 steps, stopping at 1 and 127 (parity S17,
+  Spiderweb's velocity − / + buttons).
+- Chopper: **n12 Spiderweb chop rhythm** (parity S20): Spiderweb 1.8.3's `chop.py` — 8 built-in
+  rhythms or drawn pieces, step length or one-tick steps, from the song's start, touching notes
+  as one run, velocity amount, fixed velocities; its preflight counts the pieces. Spiderweb
+  projects: the 1.8.3 note pages (`fx`) run in order (Claw, Strum, Chop); other pages are
+  reported (parity S42).
+- Claw Machine: **n12 Spiderweb claw rules** (parity S21): Spiderweb 1.8.3's `claw.py` — time
+  mode (typed periods, any k/n slice, stretch, bend, short notes, stacked notes keep the
+  longest), every few notes / keys / chords, random, shorten; the engine port takes typed
+  periods and slices too.
+- Strum: **n12 Spiderweb strum rules** (parity S19): Spiderweb 1.8.3's `strum.py` — geometric
+  steps by tension, ahead, end and velocity steps, alternate, chop, notes per step and keys
+  ranges, Cut / Wrap edges, the 4,000-beat cap; the Spiderweb engine port (`spiderweb::after`)
+  is on the 1.8.3 rules too (projects and share codes).
+- Visual BPM: curve-written Automation lanes move with their events (each point keeps its
+  heard time) instead of refusing the plan; content lanes and tick-rate LFOs are still refused.
+- File ▸ Open: **Spiderweb projects** (`.spwb` gzip JSON and older `.json`; `interop::spwb`,
+  `codec::gzip_decompress`): shapes through the ported note engine, tempo line, time
+  signatures, import report; a `.spwb` is never taken for a `.gz` archive.
+- Lines c30 Morph Between Lines (Spiderweb's Add Between for open lines): up to 500 in-between
+  lines (MAX_BETWEEN), .spacing, .colors (Subchannels in turn), .reverse (end-to-start pairing).
+- Follow the melody, the catch-up way: catch-up shapes Ease / Rise / Ramp (upstream
+  `catch_weight`, push solved so each jump lands on time).
+- Visual BPM with a PPQN change rescales the Pattern library, and Automation Clips' points move
+  with their song time (both were refused).
+- **Song → Change Visual Time Signature…** (Spiderweb's rebar; `editor::rebar::plan_rebar` on
+  Visual BPM): per-bar factors, the old signature and tempo back after the bars, ramps across a
+  factor change refused.
+- Visual BPM: **Follow the melody** (Spiderweb's Melody, Keep the audio way;
+  `editor::melody_tempo`): runs, top notes, every step, Burst / Jump / Up–down / Random,
+  higher notes jump further.
+- **Song → Visual BPM Manipulation (Experimental)**: draw a new tempo curve over the song's
+  seconds; every note start and end, event, track end, time signature, marker, Master Volume
+  point, loop range and view moves through one elapsed-time map (`model::retime`, nearest
+  whole tick from the exact inverse, from absolute time — no drift). The report gives the
+  worst event and note-length error, p50/p95/p99, collapsed notes, and the error of the
+  tempo events a MIDI export writes. Apply needs ≤ 1 ms (or an explicit approximate result);
+  one Undo restores the grid exactly. Refused with the reason: linked copies, looping clips,
+  tick corrections, Automation definitions/Clips, Format 2, Pattern library + PPQN change.
+- **Tools → Experimental → Time Manipulator** (`time_manipulator`): graph over normalized
+  time as positions or speed, length and duration policies, 21 functions (n01–n21) and the
+  shared Subchannel / Pitch Offset Drivers, Remove Overlaps and Graph Controls (25 entries).
+- **Graph Controls**: the Graph window's draft drives the live preview before OK (Cancel
+  restores, Apply waits for OK; a result computed from an unconfirmed graph is never
+  applied); superseded preview jobs no longer block the window. 21 **graph operations** with
+  the window's own Undo.
+- **Math Functions — Generator → Attributes (one line)**: `x`, `y`, `vel`, `gate`, `sub` in one
+  line of named formulas for strokes, notes and filled rows; empty = v1.3 output.
+- Lines: **Glissando Run** (c31; Spiderweb's Glissando tool): picked keys, auto / fixed step,
+  grid or on-the-line timing, note length, copies above / below.
+- Custom Shape: **Nested Fill** (c26; Spiderweb's Nested fill, Scaling): steps, last size,
+  spacing, turn, Subchannels in turn, skip, center point; each mirrored instance nests alone.
+  Way **Even band** (nested.py "band"): the inside eroded step by step (exact capsule erosion,
+  `GeomSpec::inset`), each step's band up to the next depth.
+- Visual BPM Follow the melody: **the catch-up way** (`melody_tempo::catch_up_points`): the
+  jumps and their catch-ups written into the Conductor, every jump on time, notes keep their
+  ticks.
+- Fixes: Liquify Colors takes colors from each note's own track; the ported Hz engine no
+  longer panics on an empty run (pitch effect far out); the Hz Bass box must end before 2^52
+  ticks.
+- **Recolor** (`recolor`, parity S24): Spiderweb's Recolour — Shuffle, Scatter (torn), Stir (turn,
+  twist, center, Escape / Wrap edges, squeeze, Bulge lens, Kaleidoscope, Ripple sideways / up /
+  rings, Wring, Straight to round; `stir_from`, `bulged`, `bent`), Clumps
+  (bands / swirl / wedges, angle, center, push, tightness, rough edges by smooth noise); Colors,
+  Shares, Amount, steady seeded dice per note / chord / run; same-key overlaps never share a
+  new color.
+- **Liquify Colors** (`liquify_colors`, parity S25): Spiderweb's Recolour Liquify as a
+  pointer tool — a bend map over the notes' box, Push / Twirl / Pinch / Bulge dabs, colors
+  fetched from the notes' own Subchannels; notes never move.
+- Ctrl+V pastes a **Spiderweb share code** (copied shapes) as the notes the ported engine makes
+  of them (`interop::spwb::share_to_clipboard`, parity S43).
+- Fix: Spiderweb Notes, Domino and share-code pastes give every note its channel's Subchannel
+  (`Clipboard::from_channel_records`); they were refused with "A copied note refers to a
+  missing Subchannel".
+- **Hz Bass Generator** (`gen.hz_bass`, parity S35 / S36): the ported Spiderweb Hz bass
+  engine with a native front end — tone key / cents / BPM, whole-tick and Auto gates, tones
+  from selected notes, slides, parallel tone, 15 effects (ramp or repeating), effect strength.
+- Custom Shape: Shape A→B Morph (Spiderweb's Add Between): up to 64 shapes drawn, their
+  spacing, and each shape on a Subchannel in turn.
+- Custom Shape: **Ripples** (c27; Spiderweb's Ripples): rings from the inner shapes (or the
+  center) to the outline; rings, reach the outline / biggest ring, spacing, turn, Subchannels,
+  skip, plain or empty inside.
+- **Domino**: copy / paste in Domino's own clipboard format (`MidiPortalSequence`, layout from
+  Spiderweb 1.8.3, gates over 65,535 cut on copy) and File ▸ Export Domino Song (.dms)… (the
+  MIDI export's events as Domino items; round trip through the v1.1 Domino importer tested).
+- **Spiderweb Notes** (format v1, protocol name kept): bounded reader/writer in the engine;
+  Ctrl+V pastes Spiderweb Notes from the Windows clipboard when no PlumSpirit music is there,
+  and a note copy also puts Spiderweb Notes on the clipboard (≤ 1,000,000 notes, keys 0–127,
+  one track per channel).
+- Fixed: Scramble, Advanced Move and the Funnel Generator overflowed (debug) or wrapped
+  (release) on notes at the far end of the tick range; they saturate now.
+- Every Time Manipulator control has help text.
+- Custom Shape Drawer (Tools ▸ Generator ▸ Custom Shape Drawer…): its own board, eleven tools,
+  snapping, mirror, layers, deform, tracing picture, shape library (save / open / rename /
+  delete, share and import); "Use on the piano roll" opens the Custom Shape generator with the
+  shape. The generator's library takes open strokes (`~`) and shapes up to 16,384 points.
+- Gate Shaper (Note Editors): Fill gaps, Gate-aware flip, Run trim, Wrapped slices, Sustain,
+  Gate extend, Gate subtract, Channel per strip, Fold Subchannels — Spiderweb 1.8.3's gate,
+  strip and fold edits on any notes.
+- Graph Controls: graphs on the shared Pitch / Subchannel Offset Drivers apply (v1.3 ignored
+  them on every tool); all 22 Group Notes settings v1.3 read once act per group or per note,
+  and ten more Group Notes settings that accepted a graph but ignored it; the Randomizer's 44,
+  the Riff Machine's 48 and Chord Progression's 53 read-once settings act per slot / bar /
+  chord (11 structure settings say why they take no graph) — graph::READ_ONCE is empty. Runtime audit:
+  `examples/v14_graph_effects.rs` → docs/v1_4/evidence/GRAPH_EFFECTS.tsv.
+- Graph Controls: one run combines up to 64 switched-on graphs (was 16; 128-bit group key;
+  identical results up to 16 graphs).
+- Version 1.4.0 (release label v1.4). Lua API stays 0.2.0.
+
+## v1.3 (1.3.0)
+
+### Local complete-delivery update
+
+- Keep the release display name **PlumSpirit v1.3** and Windows/workspace version 1.3.0.
+- Include the complete portable distribution: all original examples, documentation,
+  notices, current MSVC runtime DLLs and the GeneralUser GS SoundFont. The full source
+  also contains the reference documents and restored historical documentation.
+- Add the native progress-reset binding `plum.clear_progress`.
+
+### Original v1.3 changes
+
+- **Removed: Patterns — Generator / Manipulator** (Tools → Experimental), retired by the owner. Its presets are refused with a notice ("…was removed in PlumSpirit 1.3 … no other tool is run instead"); nothing else runs in its place. Playlist Patterns (Pattern bar, linked instances, Make Pattern Unique, Convert MIDI to Patterns, FL Studio Pattern import, the Lua example *MIDI Pattern Laboratory*) are a separate feature and are unchanged.
+
+- **Graph Controls:** every point of a graph — the first and last too — moves when you hold the left mouse button on it and drag (no Shift needed; a quick drag no longer misses the point); before the first and after the last point the graph keeps that point's value. Graphs on many per-note settings that used to be ignored now change the notes (1,243 settings fixed); settings a tool reads once per run (some generator and Group Notes settings) no longer offer a Graph button, and a graph an older preset stored on one shows **Remove graph**. `docs/v1_3/GRAPH_EFFECTS.toml` lists every setting and its result.
+- **Text MIDI Art → Font:** PlumSpirit Line (the built-in font, still the default) or any installed font family, chosen from a searchable list with a live preview of the highlighted font drawn as the notes will be (on a worker, never blocking the window). Installed fonts are drawn as filled letters with their own spacing and kerning. A preset whose font is not installed on this computer is drawn with PlumSpirit Line and the status line says so. Presets made before give exactly the same notes.
+- **Track List:** right-clicking a track's or a subtrack's lane now offers **Add Track Below**, **Add Tracks Below…** and **Delete Track** directly (as the Conductor lane offers Add Track), not only inside the Track submenu.
+- **Loading a MIDI file:** once the file is read, the progress bar says "opening it in the editor" while the editor builds its views, instead of staying at "checking the project…"; the log records how long that took.
+- Corrupt `.lup`, FL Studio and Domino files are covered by new mutation tests (no crash on truncated or damaged files).
+
+## v1.2 (1.2.0)
+
+- **Graph Controls**: a **Graph** button next to every setting that can follow a graph (in the base settings and inside Advanced functions) opens that setting's own graph window — "Graph: Tool › Function › Setting" — to draw its value along time, pitch, note order, velocity, subchannel or the bar (the window names both ends of the one you choose): draggable points (Shift = free), click to add, right-click to delete, exact numbers for the selected point, Flat (off) / Rise / Fall / Hill / Valley, the range shown (From / To), "% of the value" / Add / Replace, a formula in `x` (e.g. `50+50*sin(x*2*pi)`, with the sampling error shown), its own Undo / Redo, OK / Cancel. A new graph starts flat at the box's value, so nothing changes until you draw. Graphs are saved in tool presets.
+- Old Control Sweep settings keep working exactly as before; Advanced → Control Sweep shows which settings follow a graph and **Convert to setting graphs** moves an earlier preset's sweeps into the settings' own graphs with identical results. The old ten-target section is folded away as "Old Control Sweep (earlier presets)".
+- **Claw Machine**: the Multi-Stage Distortion Curve takes any number of stages (up to 16,384) instead of four; one to four stages give exactly the same result as before. The stage editor gains Insert, Duplicate, move ◀ ▶, Count, Copy and Paste, and draws thousands of stages as one band.
+- **Slice** is a Piano Roll tool again with fifteen new functions (Advanced): Onset threshold, Reference-track onsets, Groove-offset grid, Real-time interval (follows tempo changes), Rhythm pattern, Density-adaptive, Gate-proportional, Per-note expression, Chord-synchronized, Mirrored, Velocity envelope, Gate redistribution, Boundary-list cycling, Region segmentation and Hybrid precedence. Slice's first ten functions give exactly the same notes as before.
+- **Paint Color → Time-index Subchannel pattern**: colors notes by their order in time (per note, per chord or per onset) with a start, stride, pattern and offset; past the end of the pattern it wraps, holds the last entry or creates new Subchannels. The pitch modes are unchanged.
+- **Line generator → Multi-Lines**: any number of lines (up to 256) drawn at once, each on its own Subchannel offset, plus phase offset, repetition, a gate / velocity envelope along the lines and bridges / morphs between neighbouring lines. Presets made before give the same notes.
+- Every eligible tool now lists **Graph Controls** as one of its shared four functions.
+- **FL Studio projects with a modified PPQ** (the "PPQ mod" saved in the project header — 1,920, 2,048, 4,096 or 65,535): the import report now names the time base ("2,048 PPQ, from a modified project header"); notes, clips and tempo are read in it, as FL Studio places them.
+- Fixed: FL Studio's time signature imported as 4/8 when the project said "4 beats per bar, 8 steps per beat" — FL's second number is the step grid, not the beat unit. Such projects now open in 4/4 and their bar numbers match FL Studio's (DTYD, the GM Blacking Pack templates).
+- **File → Project Properties → Change PPQN → Reinterpret** keeps every tick and tempo and changes only the PPQN, so a song whose file stated the wrong time base plays at the right speed (Undo restores it).
+- When playback cannot keep up and the song stretches, the status bar now says so: "Playback is running at about N% of real-time speed", with the reason (rendering or the MIDI output) and what helps.
+- **Dark themes for FL Studio users:** Settings → Appearance → Theme now offers **FL Studio Dark** (slate panels and Piano Roll, orange highlights, a green playhead) beside PlumSpirit's Dark, Light and System.
+- **The area above the grid works like FL Studio's timeline:** the mouse wheel over the ruler, the Conductor lane under it and the empty part of the Pattern bar zooms the Track List in and out around the pointer (also over the Piano Roll's ruler); clicking or dragging anywhere there sets the position or selects time — the Conductor lane is no longer a dead gap. The Pattern bar has its own background (it showed black in the light theme).
+- **Clip Properties → Mass Change (Domino style):** V (velocity), S (step), G (gate), N (note number) and T (tick) for every note the clips play, each written as n, n%, *n, /n, +n, -n or =formula; Preview shows what each field becomes; Apply makes one undo step with Transpose and Velocity.
+- **Formulas everywhere understand more:** comparisons (< <= > >= == !=), if(), piecewise(), and(), or(), not(), lerp(), smoothstep(), step(), whole-number gcd() / lcm() / idiv() (exact up to 2^53), seeded rand() / randint(), and deriv() / integral() over the first variable. Every earlier formula gives the same value.
+- **Math Functions — Generator** (Tools → Generators): notes from formulas — a waveform to start from and 21 functions (parametric and polar plots, implicit contours, inequality regions, recurrences, modular lattices, piecewise curves, harmonic sums, FM, Mandelbrot / Julia fields, cellular automata, attractors, a seeded density sampler, derivative / integral trajectories, streamlines, ribbons, tiling, a map of the selected notes and a multi-output map for start, key, gate, velocity and Subchannel), with the shared Subchannel / Pitch Offset Drivers, Remove Overlaps and Graph Controls.
+- **Scramble** (Tools → Experimental): cuts the selection's time into equal slices and puts them back in another seeded order — every note keeps its place inside its slice. 21 functions: derangement, within-bar shuffles, alternating-bar reversal, rotation, per-key / per-Subchannel / synchronized-track orders, chord and onset exchanges, velocity and density orders, block exchange and reverse-mirror, weighted and Markov chains, a rhythm motif pool, a rising strength, pairwise swaps, gate repair, a controller lane that records each slice's origin, and fixed first and last slices.
+- **Advanced Move** (Tools → Piano Roll): moves the selected notes by exact ticks and semitones, with 21 functions that shift each note by grid steps, the selection's own length, a curve, its key, velocity, Subchannel or order, alternating groups, a parametric path, a rotation, seeded jitter, a mirror, a wave, a bar phase or a formula — and that keep moved notes on the grid, inside their span, near the reference track's onsets, apart on a key, clear of unselected notes, or louder / longer the farther they moved.
+- **Note Outline** gains 21 functions: inner / outer / both bands, thickness that changes over time, by key or tapers at the ends, cell patterns of dashes, rounded corners, stepped (chamfered) outlines, several rings, a velocity fade with the distance from the art, exact inheritance from the nearest note (its velocity, its length), Subchannels by ring, row, order or side, thinning and thickening, seeded edge noise, only chosen connected parts, only the edges of holes or only the outer silhouette, one side only, and a velocity / gate envelope along the outline. Old presets give exactly the same notes.
+- **Text MIDI Art** (Tools → Generators): typed text drawn as notes with PlumSpirit's own single-stroke font (the same notes on every computer) — stretched to the box, fitted or a letter height in rows; filled, outlined or as one-cell strokes, bold, italic, underlined / overlined / struck through, letter spacing curves, justified lines, leading and alignment, text along a sine, zigzag or formula path or around a circle, per-letter rotation, scaling and waves, perspective, layered copies, mosaic tiles, gates following the stroke width, a palette of Subchannels, and a combined rotate / scale / flip.
+- **Tumours V2 — Line / Curve Growth** (Tools → Iterations): grows bumps along the selected line exactly like Spiderweb's tumours (shape, size, length, distance, sides), drawn back as notes on the grid, with 21 functions: shape families, amplitude and profile, spacing and range, length / size / distance / asymmetry curves along the line, side policy, mirrored normals and wrapping, rotation, easing, your own path or bump formula, a motif of heights, seeded variation, a collision policy, layered copies, recursive growth, a key-aware taper, Subchannel progression and stages that grow one after another.
+- **Funnel Generator** (Tools → Generators): Spiderweb's funnels in the generation box — a line leading to a wall, opening along curves, filled with spam or long notes — with 21 functions: line-to-wall construction, bends, curvature modes, formula and bend-point openings, lopsided fans, every selected note as a line, slanted or custom walls, spam gates, smooth gate tapers, gates following the curve, filling past the wall, cutoffs, nested walls, branches, density gradients, Subchannel bands, reversed or dual funnels and several funnels side by side.
+- **Math Functions — Experimental** (Tools → Experimental): changes the selected notes by formulas — key, start, length, velocity, release, channel, Subchannel, groups, controllers and pitch bend — simultaneously or in order, with neighbours, chords, bars and beats, a reference track, an X / Y warp, gradients, instrument Subchannels and a list of ordered assignments; keys outside the keyboard are clamped, wrapped by octaves or dropped.
+- **Patterns — Generator / Manipulator** (Tools → Experimental): repeats the selection (or a stored motif, or the notes of the track below / above) as instances shaped by templates — gates, spacing, velocity, intervals, channels, Subchannels, controllers, pitch-bend contours — placed sparse, dense, Euclidean, by a cellular automaton or with a polyrhythmic overlay, varied by permutations, mirrors, scales, time stretch and morphs. It never adds Playlist Patterns.
+- **Capture Slices** (Tools → Advanced Transform): cuts the selected notes at the note boundaries of the track below (or above, or a chosen track) — they take the reference's slicing and keep their own keys; the result says how many pieces were made.
+- **3D Box / Shape** (Tools → Generators): a box, pyramid, prism, octahedron, sphere or your own outline extruded, rotated and seen through an orthographic or perspective camera, drawn as edges, surfaces, corners or volume with hidden parts removed; velocity can fade with depth and Subchannels follow depth bands or faces.
+- **Clip Properties → Advanced Operations:** 21 operations on the selected clips in one undo step — placement, shift, resize, window offset, loops, mute / unmute / toggle, a name template, a colour palette, linked-safe transpose, velocity, gate, time-stretch, key / start / gate / velocity expressions, Subchannel and MIDI-channel maps, a note filter, a note-index graph — in the order you choose (Check shows it).
+
+## v1.1.2
+
+- Fixed: a new subchannel takes the lowest free number. Deleting #2–#15 next to #1 and #16 and adding one now gives #2 (it gave #17); a gap at #5 is filled before #7. Existing subchannels, their notes, channels and names are never renumbered, and the status bar names the numbers added.
+- Fixed: playing a short (for example one-bar) song or clip with Pre-Render on, the playhead stood still (or jumped to the end) while the music played — also with an external MIDI output and no SoundFont: playback was treated as finished as soon as the end had been *rendered*. The playhead now follows what you hear and stops when the end has actually been heard, in the Piano Roll and the MIDI Player.
+- Fixed: with the **Conductor** selected, the Piano Roll's playhead kept jumping back into the patterns of the track selected before it (it followed that track's pattern copies), so the Conductor view repeated a few bars instead of moving through the song. The Conductor always follows the song from start to end now; a track's Piano Roll still shows its own pattern.
+- In a looping clip's later repeats, or in another copy of the same (linked) content, the Piano Roll's playhead now shows where in the opened clip the music is. Playback → Play Clip from Its Start plays the clip open in the Piano Roll.
+- **New Pattern without selecting clips** (FL Studio style): the ➕ button above the Track List, in the new Pattern picker or Edit → New Pattern makes an empty one-bar pattern on the active track and places it; with Paint on and no pattern chosen, a click on the empty timeline makes one on that track. Double-click it to draw its notes. A blank project is never a dead end.
+- **Pattern picker** at the left of the Track List (View → Pattern Picker): search, color, a small preview of the notes and the number of instances per pattern; click to choose and paint, double-click to edit, right-click to rename, color, clone, remove or delete. The Pattern bar has previous / next buttons and the same commands; both always show the same pattern.
+- Clone Pattern makes a copy with its own notes; Delete Pattern removes a pattern and its instances (it asks first, Undo restores them).
+- Placing a new note sounds its pitch for as long as you hold the mouse button (like a piano key) and stops when you let go, press Esc or switch tools. Selecting, moving or resizing notes stays silent; transposed notes still sound as before.
+- A track without a clip now says how to start: make a pattern (➕ New Pattern) or add a Piano Roll Clip.
+- **MIDI Out** at the top of the Piano Roll while a pattern or clip is open: the track and subchannel new notes go to, their MIDI channel (1–16, one undo step; channel 10 is labelled as the General MIDI drums), the instrument (opens Instrument…) and the output (Internal SoundFont or an external MIDI device, with its state). Nothing suggests that FL Studio plugins are loaded.
+- **Track List and Piano Roll side by side** (View menu): both views at once on one project, selection, transport and undo history. A click (or Tab) gives a side the keyboard; drag the line between them to resize. Off by default.
+- **FL-Compatible keys and mouse** (View menu, or the new Profile switch in Help → Keyboard Shortcuts): F5 Track List, F7 Piano Roll, P Draw, E Select, D Erase, B Paint, F4 New Pattern, F2 Rename Pattern, + / − next / previous pattern, Ctrl+Shift+C Clone Pattern, and in the Piano Roll right-click on a note erases it and right-drag erases the notes it touches (one undo step); Ctrl+right-click opens the note menu. F2 Note Properties, F5 Repeat Last Tool and F7 Ghost Outlines stay in their menus in that profile. Off by default; the PlumSpirit profile is unchanged.
+- **Convert MIDI to Patterns…** (Edit menu): bars whose notes repeat exactly become one stored pattern placed as linked clips. A preview shows the motifs, instances and sizes first; after Convert every note and event is checked to play exactly as before (a difference undoes it). Nothing is quantized, transposed or otherwise changed; controllers, tempo and markers stay where they are; bars a held note crosses stay as notes. Optional: offer it after every MIDI import (off by default). **Expand Patterns to Notes** turns patterns back into plain notes, also after saving. Measured: a synthetic 10-million-note file converts in 2.4 s and its project shrinks from 60 MB to 1 MB.
+- **FL Studio projects keep their patterns:** each pattern is stored once per Channel Rack channel and every playlist clip becomes a linked clip of it, listed in the Pattern Picker under its FL name. The import checks the clips against the playlist's notes before using them (otherwise it keeps plain notes and says why). **FL Studio automation clips are imported as Automation Clips on the Track List** (see below): channel volume becomes CC 7, channel pitch becomes Pitch Bend and an active MIDI Out control becomes its CC, on the MIDI channels the target's notes use; every FL playlist clip keeps its position, window and length, on automation tracks (one per FL playlist track that holds them) after the instrument tracks. Tempo clips become tempo changes when their scale is confirmed by the project's own tempo. What has no MIDI equivalent (Master pitch, other plugins' parameters, switched-off MIDI Out controls) is listed in the import report with clip names and counts.
+- **Automation Clips on the Track List (FL Studio style):** point-to-point automation you place on the Track List many times, like a pattern. The Pattern picker lists them (curve preview, parameter, number of placements); **➕ New Automation Clip** makes one for Control Change, 14-bit CC or Pitch Bend on a new track of its own below the active track, and Paint places it again wherever you click. Each placement shows its curve: drag a point (Alt: no snap), drag the small circle for tension, double-click the curve to add a point, right-click a point to remove it. Every placement shares the curve (one undo step changes them all); Make Unique separates one. Placements can be moved, trimmed, looped, muted and duplicated like other clips; a placement that starts inside its curve starts at the curve's value there. MIDI export writes exactly what the Track List plays (checked with an independent MIDI reader). The v1.1 Track → Automation Clip… window is unchanged.
+- **The track tools under the track panel are resizable:** the Subchannel strip and the Add / Delete Track buttons have a drag handle on top. Drag it down and the track list — and the Track List timeline beside it, which used to stay empty there — gets the room; all the way down only the handle stays; double-click it to hide or show them. The height is remembered.
+- Help → Track List and Clips has a new section, Patterns and FL-style work (pattern workflow, MIDI Out, side by side, FL-Compatible keys, Convert MIDI to Patterns, FL Studio projects).
+- A project can hold up to 4,096 patterns (was 256). Projects with up to 256 patterns are saved exactly as before; larger pattern lists are not shown by v1.1.1 (their clips still play there).
+- Lua API remains 0.2.0.
+
+## v1.1.1
+
+- Fixed: the Pattern bar's **From Selected Clips** button, renaming a pattern, its Color menu and Remove from Library were refused with "could not be applied because the project is busy; try again". They now work. Edit → Create Pattern from Selected Clips was not affected.
+- Fixed: **Apply** and **Delete Clip and Its Events** in the Automation Clip window were refused in the same way. They now work.
+- The Pattern bar stays one row however many patterns a project has: the patterns are a searchable drop-down list showing the chosen one, and the drop-down also edits, renames, colors and removes it. Instance counts are no longer recounted every frame.
+- Undo and Redo now say so in the status bar when they cannot run because the project is busy, instead of doing nothing.
+- The start-here README explains step by step how to make a pattern.
+- Lua API remains 0.2.0.
+
+## v1.1 (1.1.0)
+
+- Import FL Studio projects (.flp) and Domino songs (.dms) without modifying the original file. Unsupported properties, such as VST and audio data, are listed in the import report and not recreated.
+- Clips can loop. Turn on Loop from the clip menu or Clip Properties (Alt+Enter); the repeats play, export, and draw at their seams. Auto-Extend grows a clip when you draw past its end; it is one undo step.
+- Clip Properties and Conductor Properties edit several clips, the starting tempo and time signature, tempo scaling, and markers in one dialog.
+- Microtracks: Track → Layers… lets you split a track's notes into layers you can show, hide, lock, rename, reorder, duplicate, and delete. The active layer receives new notes. Layers play and export as the track. Projects with layers use .lup format 9.
+- View → Overlap View outlines notes hidden under other notes on the same key, or the same key and channel, or every pitch. Each layer has its own color, and the counts appear in the corner. Nothing is changed.
+- Patterns: make a multi-track Pattern from the selected clips, select it in the Pattern bar above the Track List, and Paint it along the timeline. Every instance shares its notes; Make Pattern Unique splits one off.
+- Automation Clips (Track → Automation Clip…): Control Change or Pitch Bend curves with tension, Step/Linear/Curve, an LFO (Sine, Triangle, Pulse, Saw), and Hold/Reset ends. The clip is written as ordinary channel events and is one undo step.
+- Playback → Skip Quiet Notes While Playing (velocity 1–25), off by default, for dense files. Notes are heard when transposed (Settings). Track → Instrument… sets the program and bank. A 128 Keys button fits the keyboard. Shift+click selects clips across rows, and Shift+drag paints Onion visibility. Onion: All Unmuted is new. Ctrl+V works after a musical copy on Windows.
+- Lua plugin manager: search, compact Lua menu, install every example, remove all, and review permissions before granting them in bulk. The resizable track panel and settings windows are new.
+- Signed updates: Help → Check for Updates installs a newer release when its `update.json` is signed with PlumSpirit's release key. It checks the signature (Minisign, Ed25519), refuses older versions, checks the SHA-256, stages the files, and asks before restarting. If the new version does not start, the old one is restored. Releases without a signature only open their page.
+- Track List: Microtrack layers are drawn inside their track's clip, a pattern copy is selected as one (Alt+click selects a single clip), and Automation Clips are shown as strips you can double-click. Layers window: Isolate. Automation: 14-bit controllers and LFO rates in seconds.
+- Lua API remains 0.2.0.
+
+## v1.0.3
+
+- Keep song time when external MIDI output falls behind. Audio Pre-Render now follows the separate Keep Every Event setting for external MIDI. Keep Every Event can wait for the destination.
+- Bound the external MIDI queue, count skipped note starts and their paired releases, and report overloaded or refused output. Audio Settings separates queue lateness, platform call duration, and audio underruns.
+- Move existing notes and Clips in Snap-sized steps that retain their starting offsets. Turn on Edge snapping in the Snap menu to place neighboring objects directly against one another, including off-grid edges. The temporary guide shows an exact join.
+- Clear a timeline range with Escape or the ruler's × button. Escape cancels an active edit first.
+- Lua API remains 0.2.0.
+
 ## v1.0.2
 
 - Clicking a visible Piano Roll ruler position in a shifted Clip keeps that

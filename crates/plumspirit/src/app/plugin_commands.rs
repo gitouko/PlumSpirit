@@ -1,6 +1,5 @@
-//! v1.0-beta1 (B1-0034): plugin commands in the app — the options dialog
-//! of a command that declares `params` (the custom tools' native form) and
-//! the running indicator (progress, Cancel) shown while a command runs.
+//! v1.0-beta1 (B1-0034): plugin commands in the app — the options dialog of a command that declares `params` (the
+//! custom tools' native form) and the running indicator (progress, Cancel) shown while a command runs.
 
 use super::PlumSpiritApp;
 use super::custom_tools::param_form;
@@ -12,8 +11,7 @@ use egui::RichText;
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// A command waits this long before the indicator appears (short commands
-/// never flash it).
+/// A command waits this long before the indicator appears (short commands never flash it).
 const INDICATOR_DELAY: Duration = Duration::from_millis(300);
 
 /// The options dialog of one command.
@@ -31,18 +29,14 @@ pub struct CommandDialog {
 pub struct CommandMemory(HashMap<(String, String), Vec<ToolValue>>);
 
 impl PlumSpiritApp {
-    /// Runs a plugin command: at once, or after its options dialog when it
-    /// declares options.
+    /// Runs a plugin command: at once, or after its options dialog when it declares options.
     pub(super) fn run_lua_command(&mut self, plugin: &str, command: &str, dark: bool) {
         if let Some((mode, id)) = super::lua_formats::parse_action(command) {
             self.start_lua_format(plugin, id, mode);
             return;
         }
         if self.lua_formats.reviewing() {
-            self.set_status(
-                "Apply or Cancel the import before running another command.",
-                StatusKind::Warning,
-            );
+            self.set_status("Apply or Cancel the import before running another command.", StatusKind::Warning);
             return;
         }
         let decl = self.lua_plugins.as_ref().and_then(|m| {
@@ -61,13 +55,8 @@ impl PlumSpiritApp {
                 .filter(|v| v.len() == decl.params.len())
                 .cloned()
                 .unwrap_or_else(|| decl.params.iter().map(|p| p.default.clone()).collect());
-            self.lua_command_dialog = Some(CommandDialog {
-                plugin: plugin.to_owned(),
-                plugin_name,
-                decl,
-                values,
-                first_frame: true,
-            });
+            self.lua_command_dialog =
+                Some(CommandDialog { plugin: plugin.to_owned(), plugin_name, decl, values, first_frame: true });
             return;
         }
         self.start_lua_command(plugin, command, "nil".into(), dark);
@@ -75,9 +64,7 @@ impl PlumSpiritApp {
 
     fn start_lua_command(&mut self, plugin: &str, command: &str, params: String, dark: bool) {
         let world = self.lua_world(dark);
-        let r = self
-            .lua_plugins()
-            .run_command_with(plugin, command, params, world);
+        let r = self.lua_plugins().run_command_with(plugin, command, params, world);
         if let Err(e) = r {
             self.set_status(e, StatusKind::Warning);
         }
@@ -93,10 +80,7 @@ impl PlumSpiritApp {
         let Some(d) = self.lua_command_dialog.as_mut() else {
             return;
         };
-        let keys = self
-            .open
-            .as_ref()
-            .map_or(127, |o| o.doc.project().keys.max_pitch());
+        let keys = self.open.as_ref().map_or(127, |o| o.doc.project().keys.max_pitch());
         let mut open = true;
         let mut run = false;
         let mut cancel = false;
@@ -111,38 +95,23 @@ impl PlumSpiritApp {
                 if !d.decl.tooltip.is_empty() {
                     ui.label(&d.decl.tooltip);
                 }
-                ui.label(
-                    RichText::new(format!("Command from the plugin {}.", d.plugin_name))
-                        .small()
-                        .weak(),
-                );
+                ui.label(RichText::new(format!("Command from the plugin {}.", d.plugin_name)).small().weak());
                 ui.separator();
                 param_form(ui, &d.decl.params, &mut d.values, keys);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui
-                        .button("Run")
-                        .on_hover_text("Runs the command with these options.")
-                        .clicked()
-                    {
+                    if ui.button("Run").on_hover_text("Runs the command with these options.").clicked() {
                         run = true;
                     }
                     if ui.button("Cancel").clicked() {
                         cancel = true;
                     }
-                    if ui
-                        .button("Reset")
-                        .on_hover_text("Every option back to its default.")
-                        .clicked()
-                    {
+                    if ui.button("Reset").on_hover_text("Every option back to its default.").clicked() {
                         d.values = d.decl.params.iter().map(|p| p.default.clone()).collect();
                     }
                 });
             });
-        if !first
-            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
-            && !ctx.egui_wants_keyboard_input()
-        {
+        if !first && ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !ctx.egui_wants_keyboard_input() {
             run = true;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -155,16 +124,13 @@ impl PlumSpiritApp {
         }
     }
 
-    /// The options dialog's Run: the command runs with its values (kept
-    /// for the next time).
+    /// The options dialog's Run: the command runs with its values (kept for the next time).
     pub(super) fn confirm_command_dialog(&mut self) {
         let Some(d) = self.lua_command_dialog.take() else {
             return;
         };
         let params = values_literal(&d.decl.params, &d.values);
-        self.lua_command_memory
-            .0
-            .insert((d.plugin.clone(), d.decl.id.clone()), d.values);
+        self.lua_command_memory.0.insert((d.plugin.clone(), d.decl.id.clone()), d.values);
         let dark = self.dark_mode;
         self.start_lua_command(&d.plugin, &d.decl.id, params, dark);
     }

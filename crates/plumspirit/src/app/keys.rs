@@ -1,5 +1,4 @@
-//! Live keyboard colours (v0.6): which piano keys are sounding at the playhead,
-//! in the colours of the notes on them.
+//! Live keyboard colours (v0.6): which piano keys are sounding at the playhead, in the colours of the notes on them.
 //!
 //! State is kept for the 256 possible pitches only (v0.9: 0–255, so a
 //! 256-Key Mode project or a key correction above 127 never indexes past the
@@ -17,10 +16,9 @@
 //! document change rebuilds the state from the notes sounding at the new tick
 //! (an exact interval query, never a replay from the start).
 //!
-//! What a key shows is bounded (§127): up to [`MAX_BANDS`] colour bands — the
-//! identities with the most notes (ties by track, then subchannel, so the
-//! order never flickers), the rest blended into one band weighted by note
-//! count in linear light.
+//! What a key shows is bounded (§127): up to [`MAX_BANDS`] colour bands — the identities with the most notes (ties by
+//! track, then subchannel, so the order never flickers), the rest blended into one band weighted by note count in
+//! linear light.
 
 use crate::app::progressor::ScopeSetting;
 use crate::ui::theme::{NoteColors, NoteTint};
@@ -35,13 +33,14 @@ use std::collections::{BTreeSet, BinaryHeap, HashMap};
 
 /// Colour bands drawn on one key at most.
 pub const MAX_BANDS: usize = 4;
-/// Note starts processed incrementally per update at most; beyond that a jump
-/// rebuilds from the sounding notes instead.
+/// Note starts processed incrementally per update at most; beyond that a jump rebuilds from the sounding notes instead.
 const MAX_INCREMENTAL: u64 = 50_000;
-/// L-S45: notes one [`RollKeys::update`] reads to complete key masks (a few
-/// ms; measured 700 tracks × 100,000 notes: first update 212 ms reading
-/// every mask, 11 ms with 2M a update; a 224M-note project's masks complete
-/// over ~225 updates).
+/// On large scores the Piano Roll needs exact counts, while its colour
+/// already comes from the separate foremost-note query.
+const COUNT_ONLY_SCORE: usize = 1_000_000;
+/// L-S45: notes one [`RollKeys::update`] reads to complete key masks (a few ms; measured 700 tracks × 100,000 notes:
+/// first update 212 ms reading every mask, 11 ms with 2M a update; a 224M-note project's masks complete over ~225
+/// updates).
 const MASK_NOTES_PER_UPDATE: usize = 1_000_000;
 
 /// What one key shows.
@@ -83,9 +82,8 @@ pub struct KeysKey {
     pub active: Option<TrackId>,
     /// The note palette (v0.9 §068): keys use the roll's colours.
     pub palette: std::sync::Arc<crate::ui::theme::NotePalette>,
-    /// v0.9 (V09-S17): the MIDI Player's keyboard — every track in its
-    /// Player identity colours (`NoteTint::Played`, track × subchannel)
-    /// instead of the roll's.
+    /// v0.9 (V09-S17): the MIDI Player's keyboard — every track in its Player identity colours (`NoteTint::Played`,
+    /// track × subchannel) instead of the roll's.
     pub played: bool,
 }
 
@@ -97,9 +95,8 @@ pub struct KeyboardTracker {
     display: [KeyDisplay; KEYS],
     /// (end tick, pitch, identity, velocity) of every sounding note.
     ends: BinaryHeap<Reverse<(u64, u8, u64, u8)>>,
-    /// Per track (document order): no note starts before this tick after the
-    /// position (`u64::MAX`: none / out of scope). Lets playback skip the
-    /// tracks with nothing new this frame.
+    /// Per track (document order): no note starts before this tick after the position (`u64::MAX`: none / out of
+    /// scope). Lets playback skip the tracks with nothing new this frame.
     next: Vec<u64>,
     at: Option<u64>,
     key: Option<KeysKey>,
@@ -126,28 +123,15 @@ impl Default for KeyboardTracker {
     }
 }
 
-/// L-G02: the tracks the Piano Roll shows — `active` (`None`: the
-/// Conductor, which shows no track's notes) and its subtracks, plus the
-/// Onion ghosts `ghosts` (track indices; empty while the Onion is off).
-pub fn shown_tracks(
-    doc: &PlumDocument,
-    active: Option<usize>,
-    ghosts: &[usize],
-) -> BTreeSet<TrackId> {
-    let own = active
-        .into_iter()
-        .flat_map(|a| a..doc.subtree_end(a).max(a + 1));
-    own.chain(ghosts.iter().copied())
-        .filter_map(|i| doc.track(i).map(|t| t.id()))
-        .collect()
+/// L-G02: the tracks the Piano Roll shows — `active` (`None`: the Conductor, which shows no track's notes) and its
+/// subtracks, plus the Onion ghosts `ghosts` (track indices; empty while the Onion is off).
+pub fn shown_tracks(doc: &PlumDocument, active: Option<usize>, ghosts: &[usize]) -> BTreeSet<TrackId> {
+    let own = active.into_iter().flat_map(|a| a..doc.subtree_end(a).max(a + 1));
+    own.chain(ghosts.iter().copied()).filter_map(|i| doc.track(i).map(|t| t.id())).collect()
 }
 
 /// Tracks a scope covers (`None`: all).
-pub fn scope_tracks(
-    doc: &PlumDocument,
-    scope: ScopeSetting,
-    active: usize,
-) -> Option<BTreeSet<TrackId>> {
+pub fn scope_tracks(doc: &PlumDocument, scope: ScopeSetting, active: usize) -> Option<BTreeSet<TrackId>> {
     match scope {
         ScopeSetting::Project => None,
         ScopeSetting::Audible => Some(
@@ -159,9 +143,7 @@ pub fn scope_tracks(
                 .collect(),
         ),
         ScopeSetting::ActiveTrack => Some(
-            (active..doc.subtree_end(active).max(active + 1))
-                .filter_map(|i| doc.track(i).map(|t| t.id()))
-                .collect(),
+            (active..doc.subtree_end(active).max(active + 1)).filter_map(|i| doc.track(i).map(|t| t.id())).collect(),
         ),
     }
 }
@@ -195,13 +177,36 @@ impl KeyboardTracker {
         self.pitches[usize::from(pitch)].total
     }
 
+    pub fn update_roll_totals(
+        &mut self, doc: &PlumDocument, corrections: &[Option<Correction>], index: Option<&AnalysisIndex>, tick: u64,
+        key: KeysKey,
+    ) {
+        if doc.note_count() < COUNT_ONLY_SCORE {
+            self.update(doc, corrections, index, tick, key);
+            return;
+        }
+        if self.at == Some(tick) && self.key.as_ref() == Some(&key) {
+            return;
+        }
+        self.ends.clear();
+        self.display.fill(KeyDisplay::default());
+        for (i, track) in doc.tracks().iter().enumerate() {
+            if key.tracks.as_ref().is_some_and(|ids| !ids.contains(&track.id())) {
+                continue;
+            }
+            let correction = corrections.get(i).and_then(Option::as_ref);
+            for_each_sounding_placed(doc, i, correction, tick, |note| {
+                let pitch = usize::from(note.attrs.pitch());
+                self.display[pitch].total = self.display[pitch].total.saturating_add(1);
+            });
+        }
+        self.at = Some(tick);
+        self.key = Some(key);
+    }
+
     /// Brings the state to `tick`.
     pub fn update(
-        &mut self,
-        doc: &PlumDocument,
-        corrections: &[Option<Correction>],
-        index: Option<&AnalysisIndex>,
-        tick: u64,
+        &mut self, doc: &PlumDocument, corrections: &[Option<Correction>], index: Option<&AnalysisIndex>, tick: u64,
         key: KeysKey,
     ) {
         let same = self.key.as_ref() == Some(&key);
@@ -226,12 +231,7 @@ impl KeyboardTracker {
         g.velocity_sum += u32::from(vel);
         p.total += 1;
         p.dirty = true;
-        self.ends.push(Reverse((
-            n.start_tick + n.duration_ticks,
-            n.attrs.pitch(),
-            id,
-            vel,
-        )));
+        self.ends.push(Reverse((n.start_tick + n.duration_ticks, n.attrs.pitch(), id, vel)));
     }
 
     fn remove(&mut self, pitch: u8, id: u64, vel: u8) {
@@ -247,13 +247,7 @@ impl KeyboardTracker {
         }
     }
 
-    fn rebuild(
-        &mut self,
-        doc: &PlumDocument,
-        corr: &[Option<Correction>],
-        tick: u64,
-        key: &KeysKey,
-    ) {
+    fn rebuild(&mut self, doc: &PlumDocument, corr: &[Option<Correction>], tick: u64, key: &KeysKey) {
         self.rebuilds += 1;
         for p in &mut self.pitches {
             p.groups.clear();
@@ -263,21 +257,11 @@ impl KeyboardTracker {
         self.ends.clear();
         self.next.clear();
         self.tints = if key.played {
-            crate::player::track_bases(doc)
-                .into_iter()
-                .map(|(base, count)| NoteTint::Played { base, count })
-                .collect()
+            crate::player::track_bases(doc).into_iter().map(|(base, count)| NoteTint::Played { base, count }).collect()
         } else {
             doc.tracks()
                 .iter()
-                .map(|t| {
-                    key.palette.track_tint(
-                        t.id().0,
-                        t.props().onion_color,
-                        key.active == Some(t.id()),
-                        key.dark,
-                    )
-                })
+                .map(|t| key.palette.track_tint(t.id().0, t.props().onion_color, key.active == Some(t.id()), key.dark))
                 .collect()
         };
         let mut notes = Vec::new();
@@ -289,8 +273,7 @@ impl KeyboardTracker {
             let c = corr.get(i).and_then(Option::as_ref);
             // v0.9: what the track's clips play (its own notes without clips).
             for_each_sounding_placed(doc, i, c, tick, |n| notes.push((n, i)));
-            self.next
-                .push(next_start_bound_placed(doc, i, c, tick).unwrap_or(u64::MAX));
+            self.next.push(next_start_bound_placed(doc, i, c, tick).unwrap_or(u64::MAX));
         }
         for (n, i) in &notes {
             self.add(n, *i);
@@ -331,11 +314,7 @@ impl KeyboardTracker {
 
     fn refresh_display(&mut self) {
         let dark = self.key.as_ref().is_some_and(|k| k.dark);
-        let palette = self
-            .key
-            .as_ref()
-            .map(|k| k.palette.clone())
-            .unwrap_or_default();
+        let palette = self.key.as_ref().map(|k| k.palette.clone()).unwrap_or_default();
         let mut v = Vec::new();
         for (i, p) in self.pitches.iter_mut().enumerate() {
             if !p.dirty {
@@ -346,11 +325,7 @@ impl KeyboardTracker {
             for (&id, g) in &p.groups {
                 let track = (id >> 32) as usize;
                 let sub = id as u32;
-                let tint = self
-                    .tints
-                    .get(track)
-                    .copied()
-                    .unwrap_or(NoteTint::Subchannels);
+                let tint = self.tints.get(track).copied().unwrap_or(NoteTint::Subchannels);
                 let vel = ((g.velocity_sum + g.n / 2) / g.n.max(1)).min(127) as u8;
                 let c = self.colors.get(&palette, tint, sub, vel, dark);
                 v.push((id, u32::from_be_bytes(c.to_array()), g.n));
@@ -360,22 +335,17 @@ impl KeyboardTracker {
     }
 }
 
-/// v1.0-beta1 B1-0110 (contract §016): the Piano Roll keyboard shows one
-/// colour per key — the note the roll shows in front at the playhead. Layers
-/// as the roll draws them: the active track over the Onion ghosts in their
-/// drawing order, then the other tracks of the keyboard's scope in track
-/// order (the later track in front); within one track the latest-starting
-/// sounding note (the note drawn last), then the later clip, then the later
-/// stored note — `tiles::foremost_keys`. Notes sound as playback plays them
-/// (clips, corrections, muted notes silent), as the counts of
-/// [`KeyboardTracker`] (kept for the hover text). The selection never
-/// changes a key's colour. O(a few notes per key) per frame with the
-/// tracks' key masks (cached per content revision).
+/// v1.0-beta1 B1-0110 (contract §016): the Piano Roll keyboard shows one colour per key — the note the roll shows in
+/// front at the playhead. Layers as the roll draws them: the active track over the Onion ghosts in their drawing order,
+/// then the other tracks of the keyboard's scope in track order (the later track in front); within one track the
+/// latest-starting sounding note (the note drawn last), then the later clip, then the later stored note —
+/// `tiles::foremost_keys`. Notes sound as playback plays them (clips, corrections, muted notes silent), as the counts
+/// of [`KeyboardTracker`] (kept for the hover text). The selection never changes a key's colour. O(a few notes per key)
+/// per frame with the tracks' key masks (cached per content revision).
 pub struct RollKeys {
     masks: HashMap<(usize, u64), [u64; 4]>,
-    /// L-S45: masks still being read — (pitches so far, next chunk). A store
-    /// without its complete mask is read with every key (a superset gives
-    /// the same keys, only without the early stop).
+    /// L-S45: masks still being read — (pitches so far, next chunk). A store without its complete mask is read with
+    /// every key (a superset gives the same keys, only without the early stop).
     partial: HashMap<(usize, u64), ([u64; 4], usize)>,
     /// Notes the next [`RollKeys::update`] may still read for masks.
     mask_budget: usize,
@@ -398,29 +368,17 @@ impl Default for RollKeys {
 }
 
 impl RollKeys {
-    /// The keys at `tick`: `scope` (`None`: every track), the edited track
-    /// `active` (`None`: the Conductor), the Onion layers `onion` back to
-    /// front (track ids, repeated for clips), `totals` the tracker's counts.
+    /// The keys at `tick`: `scope` (`None`: every track), the edited track `active` (`None`: the Conductor), the Onion
+    /// layers `onion` back to front (track ids, repeated for clips), `totals` the tracker's counts.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
-        &mut self,
-        doc: &PlumDocument,
-        corrections: &[Option<Correction>],
-        scope: Option<&BTreeSet<TrackId>>,
-        active: Option<usize>,
-        onion: &[TrackId],
-        tick: u64,
-        totals: &[KeyDisplay; KEYS],
-        palette: &crate::ui::theme::NotePalette,
-        dark: bool,
+        &mut self, doc: &PlumDocument, corrections: &[Option<Correction>], scope: Option<&BTreeSet<TrackId>>,
+        active: Option<usize>, onion: &[TrackId], tick: u64, totals: &[KeyDisplay; KEYS],
+        palette: &crate::ui::theme::NotePalette, dark: bool,
     ) -> &[KeyDisplay; KEYS] {
         use plumspirit_engine::model::NoteStore;
         use plumspirit_engine::view::tiles::{self, Reading, SourcePlace};
-        let front: HashMap<TrackId, u32> = onion
-            .iter()
-            .enumerate()
-            .map(|(p, &id)| (id, p as u32))
-            .collect();
+        let front: HashMap<TrackId, u32> = onion.iter().enumerate().map(|(p, &id)| (id, p as u32)).collect();
         let identity = doc.clips_are_identity();
         let mut stores: Vec<&NoteStore> = Vec::new();
         let mut places = Vec::new();
@@ -462,11 +420,9 @@ impl RollKeys {
         if self.partial.len() > 4096 {
             self.partial.clear();
         }
-        // L-S45 (E0075): a store's key mask costs a pass over its notes.
-        // Switching the Onion to All Other Tracks of a 224M-note project
-        // asked for 699 of them in one frame (373 ms on Windows); now each
-        // update reads at most `mask_budget` notes and the stores not read
-        // yet use every key until their mask is complete.
+        // L-S45 (E0075): a store's key mask costs a pass over its notes. Switching the Onion to All Other Tracks of a
+        // 224M-note project asked for 699 of them in one frame (373 ms on Windows); now each update reads at most
+        // `mask_budget` notes and the stores not read yet use every key until their mask is complete.
         let mut budget = std::mem::replace(&mut self.mask_budget, MASK_NOTES_PER_UPDATE);
         let masks: Vec<[u64; 4]> = stores
             .iter()
@@ -494,42 +450,19 @@ impl RollKeys {
                 }
             })
             .collect();
-        tiles::foremost_keys(
-            &stores,
-            &places,
-            &readings,
-            &ranks,
-            &masks,
-            tick,
-            KEYS,
-            &mut self.out,
-        );
+        tiles::foremost_keys(&stores, &places, &readings, &ranks, &masks, tick, KEYS, &mut self.out);
         for (k, lit) in self.out.iter().enumerate() {
             let total = totals[k].total;
             self.display[k] = match lit {
                 Some((si, v)) => {
                     let t = &doc.tracks()[tracks[*si]];
-                    let tint = palette.track_tint(
-                        t.id().0,
-                        t.props().onion_color,
-                        active == Some(tracks[*si]),
-                        dark,
-                    );
-                    let c = self
-                        .colors
-                        .get(palette, tint, v.sub.0, v.attrs.velocity(), dark);
-                    let mut d = KeyDisplay {
-                        total: total.max(1),
-                        n: 1,
-                        ..KeyDisplay::default()
-                    };
+                    let tint = palette.track_tint(t.id().0, t.props().onion_color, active == Some(tracks[*si]), dark);
+                    let c = self.colors.get(palette, tint, v.sub.0, v.attrs.velocity(), dark);
+                    let mut d = KeyDisplay { total: total.max(1), n: 1, ..KeyDisplay::default() };
                     d.bands[0] = c;
                     d
                 }
-                None => KeyDisplay {
-                    total,
-                    ..KeyDisplay::default()
-                },
+                None => KeyDisplay { total, ..KeyDisplay::default() },
             };
         }
         &self.display
@@ -553,31 +486,19 @@ fn small_step(index: Option<&AnalysisIndex>, key: &KeysKey, at: u64, tick: u64) 
 
 fn lin(c: u8) -> f32 {
     let x = f32::from(c) / 255.0;
-    if x <= 0.04045 {
-        x / 12.92
-    } else {
-        ((x + 0.055) / 1.055).powf(2.4)
-    }
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
 }
 
 fn enc(x: f32) -> u8 {
     let x = x.clamp(0.0, 1.0);
-    let s = if x <= 0.003_130_8 {
-        x * 12.92
-    } else {
-        1.055 * x.powf(1.0 / 2.4) - 0.055
-    };
+    let s = if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
     (s * 255.0).round() as u8
 }
 
-/// Bounded display of one key (§127) from its identities `(identity, colour,
-/// notes)`: the identities with the most notes first (ties by identity —
-/// track, then subchannel — so the order never flickers), the rest blended.
+/// Bounded display of one key (§127) from its identities `(identity, colour, notes)`: the identities with the most
+/// notes first (ties by identity — track, then subchannel — so the order never flickers), the rest blended.
 pub fn summarize(v: &mut [(u64, u32, u32)], total: u32) -> KeyDisplay {
-    let mut d = KeyDisplay {
-        total,
-        ..KeyDisplay::default()
-    };
+    let mut d = KeyDisplay { total, ..KeyDisplay::default() };
     if total == 0 || v.is_empty() {
         return d;
     }
@@ -635,11 +556,7 @@ mod tests {
             }
             let mut v = v.clone();
             v.sort_by_key(|n| n.start_tick);
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         }
         d
     }
@@ -657,20 +574,13 @@ mod tests {
 
     #[test]
     fn keys_follow_note_boundaries_and_rebuild_on_seek() {
-        let d = doc(&[
-            vec![rec(0, 100, 60, 100, 0), rec(50, 100, 62, 1, 3)],
-            vec![rec(10, 500, 60, 127, 2)],
-        ]);
+        let d = doc(&[vec![rec(0, 100, 60, 100, 0), rec(50, 100, 62, 1, 3)], vec![rec(10, 500, 60, 127, 2)]]);
         let corr = document_corrections(&d);
         let mut k = KeyboardTracker::default();
         k.update(&d, &corr, None, 0, key(&d));
         assert_eq!((k.count(60), k.count(62)), (1, 0));
         k.update(&d, &corr, None, 60, key(&d));
-        assert_eq!(
-            (k.count(60), k.count(62)),
-            (2, 1),
-            "track 2's note lights C4 too"
-        );
+        assert_eq!((k.count(60), k.count(62)), (2, 1), "track 2's note lights C4 too");
         assert_eq!(k.display()[60].n, 2, "two colors on one key");
         k.update(&d, &corr, None, 100, key(&d));
         assert_eq!(k.count(60), 1, "a note ending at 100 is off at 100");
@@ -695,13 +605,8 @@ mod tests {
         assert_eq!(k.count(72), 1000);
         let disp = k.display()[72];
         assert_eq!(disp.total, 1000);
-        assert_eq!(
-            usize::from(disp.n),
-            MAX_BANDS,
-            "bounded however many colors"
-        );
-        // Deterministic: the same state gives the same bands, idle frames
-        // change nothing.
+        assert_eq!(usize::from(disp.n), MAX_BANDS, "bounded however many colors");
+        // Deterministic: the same state gives the same bands, idle frames change nothing.
         let rebuilds = k.rebuilds;
         for _ in 0..50 {
             k.update(&d, &corr, None, 10, key(&d));
@@ -724,24 +629,14 @@ mod tests {
             tracks.push(
                 (0..3000)
                     .map(|_| {
-                        rec(
-                            r() % 20_000,
-                            r() % 900,
-                            (r() % 40 + 40) as u8,
-                            (r() % 127 + 1) as u8,
-                            (r() % 5) as u32,
-                        )
+                        rec(r() % 20_000, r() % 900, (r() % 40 + 40) as u8, (r() % 127 + 1) as u8, (r() % 5) as u32)
                     })
                     .collect::<Vec<_>>(),
             );
         }
         // Sparse tracks too (most frames skip them).
         for k in 0..5u64 {
-            tracks.push(
-                (0..40)
-                    .map(|i| rec(i * 500 + k * 37, 120, 60, 90, 0))
-                    .collect(),
-            );
+            tracks.push((0..40).map(|i| rec(i * 500 + k * 37, 120, 60, 90, 0)).collect());
         }
         let mut d = doc(&tracks);
         // Corrections: shift back from measure 2 with a gate, shift on.
@@ -758,26 +653,10 @@ mod tests {
                     ..TrackProps::default()
                 },
             ),
-            (
-                4,
-                TrackProps {
-                    tick_correction: 300,
-                    key_range: (0, 100),
-                    ..TrackProps::default()
-                },
-            ),
+            (4, TrackProps { tick_correction: 300, key_range: (0, 100), ..TrackProps::default() }),
         ] {
             let id = d.track(ti).unwrap().id();
-            h.apply(
-                &mut d,
-                Operation::TrackProps {
-                    track: id,
-                    props,
-                    end: None,
-                    label: "p",
-                },
-            )
-            .unwrap();
+            h.apply(&mut d, Operation::TrackProps { track: id, props, end: None, label: "p" }).unwrap();
         }
         let corr = document_corrections(&d);
         assert!(corr[1].is_some() && corr[4].is_some());
@@ -790,25 +669,17 @@ mod tests {
             assert_eq!(inc.display(), fresh.display(), "at {t}");
             t += 7 + r() % 300;
         }
-        assert!(
-            inc.rebuilds <= 2,
-            "sequential play is incremental ({})",
-            inc.rebuilds
-        );
+        assert!(inc.rebuilds <= 2, "sequential play is incremental ({})", inc.rebuilds);
     }
 
-    /// §227: Track A / Subchannel 0, Track B / Subchannel 0 and Track C /
-    /// Subchannel 3 all sound C5: the key keeps three source colours (the
-    /// same colours the Piano Roll gives those notes), in a deterministic
-    /// order, unchanged over idle frames.
+    /// §227: Track A / Subchannel 0, Track B / Subchannel 0 and Track C / Subchannel 3 all sound C5: the key keeps
+    /// three source colours (the same colours the Piano Roll gives those notes), in a deterministic order, unchanged
+    /// over idle frames.
     #[test]
     fn keyboard_multicolour_keeps_tracks_with_the_same_subchannel_apart() {
         let c5 = 72u8;
-        let d = doc(&[
-            vec![rec(0, 1_000, c5, 100, 0)],
-            vec![rec(0, 1_000, c5, 100, 0)],
-            vec![rec(0, 1_000, c5, 100, 3)],
-        ]);
+        let d =
+            doc(&[vec![rec(0, 1_000, c5, 100, 0)], vec![rec(0, 1_000, c5, 100, 0)], vec![rec(0, 1_000, c5, 100, 3)]]);
         let corr = document_corrections(&d);
         let ids: Vec<TrackId> = d.tracks().iter().map(|t| t.id()).collect();
         let mut nc = NoteColors::default();
@@ -820,19 +691,12 @@ mod tests {
             assert_eq!(disp.total, 3);
             assert_eq!(disp.n, 3, "three sources, three bands ({active:?})");
             let bands = &disp.bands[..3];
-            assert!(
-                bands[0] != bands[1] && bands[1] != bands[2] && bands[0] != bands[2],
-                "{bands:?}"
-            );
+            assert!(bands[0] != bands[1] && bands[1] != bands[2] && bands[0] != bands[2], "{bands:?}");
             // Equal counts: track order (A, B, C), each in the roll's colour.
             for (i, (t, sub)) in [(0usize, 0u32), (1, 0), (2, 3)].into_iter().enumerate() {
                 let tr = d.track(t).unwrap();
                 let tint = NoteTint::of(tr.id().0, None, active == Some(tr.id()), true);
-                assert_eq!(
-                    bands[i],
-                    nc.get(&Default::default(), tint, sub, 100, true),
-                    "band {i} ({active:?})"
-                );
+                assert_eq!(bands[i], nc.get(&Default::default(), tint, sub, 100, true), "band {i} ({active:?})");
             }
             // Idle frames: no flicker, no rebuild.
             let rebuilds = k.rebuilds;
@@ -843,8 +707,7 @@ mod tests {
             assert_eq!(k.rebuilds, rebuilds);
         }
         // Many tracks on one key: bounded, deterministic; the busiest leads.
-        let mut tracks: Vec<Vec<NoteRecord>> =
-            (0..40).map(|_| vec![rec(0, 500, c5, 90, 0)]).collect();
+        let mut tracks: Vec<Vec<NoteRecord>> = (0..40).map(|_| vec![rec(0, 500, c5, 90, 0)]).collect();
         tracks[17].extend((0..5).map(|_| rec(0, 500, c5, 90, 0)));
         let d = doc(&tracks);
         let corr = document_corrections(&d);
@@ -853,10 +716,7 @@ mod tests {
         let disp = a.display()[usize::from(c5)];
         assert_eq!(usize::from(disp.n), MAX_BANDS);
         let lead = NoteTint::of(d.track(17).unwrap().id().0, None, false, true);
-        assert_eq!(
-            disp.bands[0],
-            nc.get(&Default::default(), lead, 0, 90, true)
-        );
+        assert_eq!(disp.bands[0], nc.get(&Default::default(), lead, 0, 90, true));
         let mut b = KeyboardTracker::default();
         b.update(&d, &corr, None, 1, key(&d));
         assert_eq!(b.display()[usize::from(c5)], disp);
@@ -870,10 +730,7 @@ mod tests {
         let blue = u32::from_be_bytes([40, 60, 230, 255]);
         let pale = u32::from_be_bytes([180, 170, 200, 255]);
         let yellow = u32::from_be_bytes([230, 220, 40, 255]);
-        for (i, (c, n)) in [(red, 5), (green, 4), (blue, 3), (pale, 2), (yellow, 2)]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, (c, n)) in [(red, 5), (green, 4), (blue, 3), (pale, 2), (yellow, 2)].into_iter().enumerate() {
             g.push((i as u64, c, n));
         }
         let d = summarize(&mut g, 16);
@@ -883,10 +740,9 @@ mod tests {
         assert!(lum(rest) > 0.2, "the blend is not darker than its parts");
     }
 
-    /// Per-frame cost of the live features on a 1M-note project: the
-    /// Progressor query (+ text) and the keyboard tracker, while playing
-    /// (60 fps steps of song time) and on random seeks. Also run with the same
-    /// notes spread over 512 tracks.
+    /// Per-frame cost of the live features on a 1M-note project: the Progressor query (+ text) and the keyboard
+    /// tracker, while playing (60 fps steps of song time) and on random seeks. Also run with the same notes spread over
+    /// 512 tracks.
     #[test]
     #[ignore = "measurement: run with --release --ignored --nocapture"]
     fn live_frame_cost() {
@@ -902,22 +758,10 @@ mod tests {
             per[i % 512].push(v.record());
         }
         for (k, recs) in per.iter().enumerate() {
-            let ti = if k == 0 {
-                0
-            } else {
-                spread.add_track().unwrap()
-            };
-            spread
-                .track_mut(ti)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(recs, false)
-                .unwrap();
+            let ti = if k == 0 { 0 } else { spread.add_track().unwrap() };
+            spread.track_mut(ti).unwrap().notes.insert_sorted_batch(recs, false).unwrap();
         }
-        for (name, doc) in [
-            ("1M notes, 1 track", &dense),
-            ("1M notes, 512 tracks", &spread),
-        ] {
+        for (name, doc) in [("1M notes, 1 track", &dense), ("1M notes, 512 tracks", &spread)] {
             let mut svc = AnalysisService::default();
             let t0 = Instant::now();
             while svc.index().is_none() {
@@ -943,9 +787,7 @@ mod tests {
                 let t = Instant::now();
                 let idx = svc.index().cloned();
                 keys.update(doc, &corr, idx.as_deref(), tick, key());
-                let snap = svc
-                    .query(tick, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::default())
-                    .unwrap();
+                let snap = svc.query(tick, &Scope::Project, DEFAULT_WINDOW_NS, Peaks::default()).unwrap();
                 let m = snap.metrics;
                 let text = render_text(
                     &tpl,
@@ -972,10 +814,7 @@ mod tests {
                     v.len()
                 );
             };
-            println!(
-                "live ({name}): analysis index ready after {:.1} ms",
-                built.as_secs_f64() * 1e3
-            );
+            println!("live ({name}): analysis index ready after {:.1} ms", built.as_secs_f64() * 1e3);
             // Playing from mid-song at 60 fps.
             let mut tick = end / 2;
             frame(tick, &mut keys, &mut svc);
@@ -991,9 +830,7 @@ mod tests {
             let mut s = 99u64;
             let mut v = Vec::new();
             for _ in 0..300 {
-                s = s
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 v.push(frame((s >> 11) % end, &mut keys, &mut svc));
             }
             report("random seek (keys rebuild + Progressor)", &mut v);
@@ -1003,10 +840,7 @@ mod tests {
                 v.push(frame(end * k / 300, &mut keys, &mut svc));
             }
             report("scrub across the song (300 frames)", &mut v);
-            println!(
-                "live ({name}): keyboard rebuilds while playing {}, after seeks {}",
-                rebuilds, keys.rebuilds
-            );
+            println!("live ({name}): keyboard rebuilds while playing {}, after seeks {}", rebuilds, keys.rebuilds);
         }
     }
 
@@ -1028,16 +862,8 @@ mod tests {
         let mut nc = NoteColors::default();
         let mut k = KeyboardTracker::default();
         let mut seen = Vec::new();
-        for palette in [
-            Arc::new(NotePalette::default()),
-            manual.clone(),
-            Arc::default(),
-        ] {
-            let kk = KeysKey {
-                active: Some(id),
-                palette: palette.clone(),
-                ..key(&d)
-            };
+        for palette in [Arc::new(NotePalette::default()), manual.clone(), Arc::default()] {
+            let kk = KeysKey { active: Some(id), palette: palette.clone(), ..key(&d) };
             k.update(&d, &corr, None, 10, kk);
             let band = k.display()[usize::from(c5)].bands[0];
             assert_eq!(band, nc.get(&palette, NoteTint::Subchannels, 2, 100, true));
@@ -1064,9 +890,8 @@ mod roll_keys_tests {
         }
     }
 
-    /// Three tracks on key 60 (and one note on key 200): track 0 holds
-    /// 0..1,000 and 500..700 (subchannel 1), track 1 holds 0..2,000, track 2
-    /// holds 100..3,000; a muted note on track 2 at 3,000..4,000.
+    /// Three tracks on key 60 (and one note on key 200): track 0 holds 0..1,000 and 500..700 (subchannel 1), track 1
+    /// holds 0..2,000, track 2 holds 100..3,000; a muted note on track 2 at 3,000..4,000.
     fn doc() -> PlumDocument {
         let mut d = PlumDocument::new_project("roll keys".into(), Bpm::DEFAULT, 960);
         d.add_track().unwrap();
@@ -1083,11 +908,7 @@ mod roll_keys_tests {
         {
             let mut v = v;
             v.sort_by_key(|n| n.start_tick);
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         }
         d
     }
@@ -1096,56 +917,28 @@ mod roll_keys_tests {
     fn colour(d: &PlumDocument, t: usize, active: bool, sub: u32) -> Color32 {
         let tr = &d.tracks()[t];
         let tint = NoteTint::of(tr.id().0, tr.props().onion_color, active, true);
-        NoteColors::default().get(
-            &crate::ui::theme::NotePalette::default(),
-            tint,
-            sub,
-            100,
-            true,
-        )
+        NoteColors::default().get(&crate::ui::theme::NotePalette::default(), tint, sub, 100, true)
     }
 
     fn at(
-        rk: &mut RollKeys,
-        d: &PlumDocument,
-        scope: Option<&BTreeSet<TrackId>>,
-        active: Option<usize>,
-        onion: &[usize],
+        rk: &mut RollKeys, d: &PlumDocument, scope: Option<&BTreeSet<TrackId>>, active: Option<usize>, onion: &[usize],
         tick: u64,
     ) -> Vec<(usize, Color32, u8)> {
         let ids: Vec<TrackId> = onion.iter().map(|&i| d.tracks()[i].id()).collect();
         let totals = [KeyDisplay::default(); KEYS];
         let palette = crate::ui::theme::NotePalette::default();
-        let shown = rk.update(
-            d,
-            &document_corrections(d),
-            scope,
-            active,
-            &ids,
-            tick,
-            &totals,
-            &palette,
-            true,
-        );
-        shown
-            .iter()
-            .enumerate()
-            .filter(|(_, k)| k.n > 0)
-            .map(|(i, k)| (i, k.bands[0], k.n))
-            .collect()
+        let shown = rk.update(d, &document_corrections(d), scope, active, &ids, tick, &totals, &palette, true);
+        shown.iter().enumerate().filter(|(_, k)| k.n > 0).map(|(i, k)| (i, k.bands[0], k.n)).collect()
     }
 
-    /// L-G02 (contract §013; "if there's no onion, the keyboard should also
-    /// be the same"): following the roll, the keys show the active track
-    /// only while the Onion is off — never another track's colour — and
-    /// the ghosts in the roll's layers while it is on; the Conductor (no
-    /// track's notes in the roll) lights nothing without the Onion.
+    /// L-G02 (contract §013; "if there's no onion, the keyboard should also be the same"): following the roll, the keys
+    /// show the active track only while the Onion is off — never another track's colour — and the ghosts in the roll's
+    /// layers while it is on; the Conductor (no track's notes in the roll) lights nothing without the Onion.
     #[test]
     fn the_keyboard_never_keeps_ghost_colours_with_onion_off() {
         let d = doc();
         let mut rk = RollKeys::default();
-        // Onion off, track 0 active: key 60 is track 0's (not track 2's in
-        // front of it in track order).
+        // Onion off, track 0 active: key 60 is track 0's (not track 2's in front of it in track order).
         let shown = shown_tracks(&d, Some(0), &[]);
         assert_eq!(shown.len(), 1);
         let k = at(&mut rk, &d, Some(&shown), Some(0), &[], 600);
@@ -1173,76 +966,45 @@ mod roll_keys_tests {
     fn a_roll_key_shows_the_foremost_note_in_the_rolls_layers() {
         let d = doc();
         let mut rk = RollKeys::default();
-        // The active track is in front of every ghost; within it the later
-        // start (subchannel 1 from 500) wins.
-        assert_eq!(
-            at(&mut rk, &d, None, Some(0), &[1, 2], 300),
-            vec![(60, colour(&d, 0, true, 0), 1)]
-        );
-        assert_eq!(
-            at(&mut rk, &d, None, Some(0), &[1, 2], 600),
-            vec![(60, colour(&d, 0, true, 1), 1)]
-        );
+        // The active track is in front of every ghost; within it the later start (subchannel 1 from 500) wins.
+        assert_eq!(at(&mut rk, &d, None, Some(0), &[1, 2], 300), vec![(60, colour(&d, 0, true, 0), 1)]);
+        assert_eq!(at(&mut rk, &d, None, Some(0), &[1, 2], 600), vec![(60, colour(&d, 0, true, 1), 1)]);
         // Note Off is exclusive: at 1,000 the active track is silent there,
         // so the front ghost (track 2, last in the Onion order) shows.
-        assert_eq!(
-            at(&mut rk, &d, None, Some(0), &[1, 2], 1_000),
-            vec![(60, colour(&d, 2, false, 0), 1)]
-        );
+        assert_eq!(at(&mut rk, &d, None, Some(0), &[1, 2], 1_000), vec![(60, colour(&d, 2, false, 0), 1)]);
         // The Onion order decides between ghosts (track 1 in front now).
-        assert_eq!(
-            at(&mut rk, &d, None, Some(0), &[2, 1], 1_000),
-            vec![(60, colour(&d, 1, false, 0), 1)]
-        );
+        assert_eq!(at(&mut rk, &d, None, Some(0), &[2, 1], 1_000), vec![(60, colour(&d, 1, false, 0), 1)]);
         // Tracks of the scope not drawn as ghosts: track order, later in front.
-        assert_eq!(
-            at(&mut rk, &d, None, Some(0), &[], 1_000),
-            vec![(60, colour(&d, 2, false, 0), 1)]
-        );
+        assert_eq!(at(&mut rk, &d, None, Some(0), &[], 1_000), vec![(60, colour(&d, 2, false, 0), 1)]);
         // Scope: only the active track lights keys.
         let only0: BTreeSet<TrackId> = [d.tracks()[0].id()].into();
-        assert_eq!(
-            at(&mut rk, &d, Some(&only0), Some(0), &[1, 2], 1_500),
-            vec![]
-        );
+        assert_eq!(at(&mut rk, &d, Some(&only0), Some(0), &[1, 2], 1_500), vec![]);
         // Muted notes never sound; the 256-key range lights key 200.
         assert_eq!(at(&mut rk, &d, None, Some(0), &[1, 2], 3_500), vec![]);
         assert_eq!(
             at(&mut rk, &d, None, Some(0), &[1, 2], 20),
-            vec![
-                (60, colour(&d, 0, true, 0), 1),
-                (200, colour(&d, 2, false, 0), 1)
-            ]
+            vec![(60, colour(&d, 0, true, 0), 1), (200, colour(&d, 2, false, 0), 1)]
         );
         // The Conductor edited: no active track, the ghosts' order alone.
-        assert_eq!(
-            at(&mut rk, &d, None, None, &[0, 1, 2], 300),
-            vec![(60, colour(&d, 2, false, 0), 1)]
-        );
+        assert_eq!(at(&mut rk, &d, None, None, &[0, 1, 2], 300), vec![(60, colour(&d, 2, false, 0), 1)]);
         // Paused frames (and a seek back) give the same keys.
         let a = at(&mut rk, &d, None, Some(0), &[1, 2], 600);
         let _ = at(&mut rk, &d, None, Some(0), &[1, 2], 2_500);
         assert_eq!(at(&mut rk, &d, None, Some(0), &[1, 2], 600), a);
     }
 
-    /// L-S45 (E0075): key masks are read a budget of notes per update — the
-    /// first frame of the Onion over every track of a 224M-note project no
-    /// longer reads all of them — and a store whose mask is not complete yet
-    /// lights exactly the same keys (read with every key until then).
+    /// L-S45 (E0075): key masks are read a budget of notes per update — the first frame of the Onion over every track
+    /// of a 224M-note project no longer reads all of them — and a store whose mask is not complete yet lights exactly
+    /// the same keys (read with every key until then).
     #[test]
     fn key_masks_are_read_in_bounded_pieces_and_never_change_the_keys() {
         let mut d = doc();
         // Tracks 0 and 1 over several chunks (4,096 notes each).
         for (t, n, k0) in [(0usize, 10_000u64, 30u8), (1, 9_000, 40)] {
-            let mut v: Vec<NoteRecord> = (0..n)
-                .map(|i| rec(5_000 + i * 3, 2 + i % 5, k0 + (i % 50) as u8, 0))
-                .collect();
+            let mut v: Vec<NoteRecord> =
+                (0..n).map(|i| rec(5_000 + i * 3, 2 + i % 5, k0 + (i % 50) as u8, 0)).collect();
             v.sort_by_key(|r| r.start_tick);
-            d.track_mut(t)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, false)
-                .unwrap();
+            d.track_mut(t).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         }
         assert!(d.tracks()[0].notes.chunk_count() >= 3);
         let mut exact = RollKeys::default();
@@ -1254,10 +1016,7 @@ mod roll_keys_tests {
             let want = at(&mut exact, &d, None, Some(0), &[1, 2], t);
             let got = at(&mut small, &d, None, Some(0), &[1, 2], t);
             assert_eq!(got, want, "update {step} at {t}");
-            dense_keys += got
-                .iter()
-                .filter(|&&(k, ..)| (30..90).contains(&k) && k != 60)
-                .count();
+            dense_keys += got.iter().filter(|&&(k, ..)| (30..90).contains(&k) && k != 60).count();
         }
         assert!(dense_keys > 0, "the multi-chunk tracks light keys");
         // Every mask completed piece by piece, and equals the whole read.
@@ -1268,53 +1027,32 @@ mod roll_keys_tests {
         }
         // One update reads about its budget: a 1-note budget leaves the
         // multi-chunk tracks partial after the first update.
-        let mut one = RollKeys {
-            mask_budget: 1,
-            ..RollKeys::default()
-        };
+        let mut one = RollKeys { mask_budget: 1, ..RollKeys::default() };
         let _ = at(&mut one, &d, None, Some(0), &[1, 2], 9_000);
         assert_eq!(one.masks.len(), 0, "{:?}", one.masks.len());
         assert_eq!(one.partial.len(), 1);
     }
 
-    /// L-S45 measurement: the first keyboard update after the Onion turns
-    /// on for every other track (env PLUMSPIRIT_BENCH_KEYS_TRACKS /
-    /// _NOTES, default 700 × 100,000): every mask at once (before L-S45)
-    /// against the per-update budget, then the updates until every mask is
-    /// complete.
+    /// L-S45 measurement: the first keyboard update after the Onion turns on for every other track (env
+    /// PLUMSPIRIT_BENCH_KEYS_TRACKS / _NOTES, default 700 × 100,000): every mask at once (before L-S45) against the
+    /// per-update budget, then the updates until every mask is complete.
     #[test]
     #[ignore = "measurement: run with --release --ignored --nocapture"]
     fn first_onion_keyboard_update_cost() {
-        let env = |k: &str, d: u64| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d)
-        };
-        let (tracks, per) = (
-            env("PLUMSPIRIT_BENCH_KEYS_TRACKS", 700) as usize,
-            env("PLUMSPIRIT_BENCH_KEYS_NOTES", 100_000),
-        );
+        let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (tracks, per) =
+            (env("PLUMSPIRIT_BENCH_KEYS_TRACKS", 700) as usize, env("PLUMSPIRIT_BENCH_KEYS_NOTES", 100_000));
         let mut d = PlumDocument::new_project("keys".into(), Bpm::DEFAULT, 960);
         for _ in 1..tracks {
             d.add_track().unwrap();
         }
         for t in 0..tracks {
-            let v: Vec<NoteRecord> = (0..per)
-                .map(|i| rec(i * 4 + (t as u64 % 4), 3, (i % 128) as u8, 0))
-                .collect();
-            d.track_mut(t)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, false)
-                .unwrap();
+            let v: Vec<NoteRecord> = (0..per).map(|i| rec(i * 4 + (t as u64 % 4), 3, (i % 128) as u8, 0)).collect();
+            d.track_mut(t).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         }
         let others: Vec<usize> = (1..tracks).collect();
         let tick = per * 2;
-        for (name, budget) in [
-            ("all masks at once", usize::MAX),
-            ("budgeted", MASK_NOTES_PER_UPDATE),
-        ] {
+        for (name, budget) in [("all masks at once", usize::MAX), ("budgeted", MASK_NOTES_PER_UPDATE)] {
             let mut rk = RollKeys::default();
             let _ = at(&mut rk, &d, None, Some(0), &[], tick);
             rk.mask_budget = budget;

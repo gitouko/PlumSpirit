@@ -1,13 +1,10 @@
-//! Shared drawing geometry of the generators (V09-S53, lifted from Lines so
-//! every generator uses one copy; `docs/GENERATORS.md` "Shared drawing"):
-//! points along a path ([`Pt`]), the generation box in note space
-//! ([`BoxG`]), affine maps measured on the grid ([`Aff`]), dashes on the
-//! resolution grid ([`Dash`]), the pieces a changing brush cuts a range into
-//! ([`pieces`]) and brush gradients along a position ([`Grad`]).
+//! Shared drawing geometry of the generators (V09-S53, lifted from Lines so every generator uses one copy;
+//! `docs/GENERATORS.md` "Shared drawing"): points along a path ([`Pt`]), the generation box in note space ([`BoxG`]),
+//! affine maps measured on the grid ([`Aff`]), dashes on the resolution grid ([`Dash`]), the pieces a changing brush
+//! cuts a range into ([`pieces`]) and brush gradients along a position ([`Grad`]).
 //!
-//! Note space: x = ticks, y = pitch rows (row r covers [r, r + 1), its
-//! centre is r + ½). **Grid units**: a resolution step across, a row up —
-//! lengths, angles and offsets "on the grid" are measured in them.
+//! Note space: x = ticks, y = pitch rows (row r covers [r, r + 1), its centre is r + ½). **Grid units**: a resolution
+//! step across, a row up — lengths, angles and offsets "on the grid" are measured in them.
 
 use super::Frame;
 use super::pen::Brush;
@@ -15,27 +12,19 @@ use super::pen::Brush;
 #[path = "draw_geometry.rs"]
 pub mod geometry;
 
-/// The length (grid units) of the pieces a range is cut into when its brush
-/// changes along it (gradients, taper).
+/// The length (grid units) of the pieces a range is cut into when its brush changes along it (gradients, taper).
 pub const UNIT: f64 = 1.0;
 
-/// Most pieces a drawn range is cut into when the brush changes along it:
-/// one per grid unit up to this many, longer pieces beyond — a gradient has
-/// at most a few hundred distinct brushes, so a long range does not cost
-/// its length.
+/// Most pieces a drawn range is cut into when the brush changes along it: one per grid unit up to this many, longer
+/// pieces beyond — a gradient has at most a few hundred distinct brushes, so a long range does not cost its length.
 pub const MAX_PIECES: usize = 1024;
 
 /// How many pieces a drawn range of `len` grid units is cut into.
 pub fn pieces(len: f64) -> usize {
-    if len.is_finite() {
-        ((len / UNIT).ceil() as usize).clamp(1, MAX_PIECES)
-    } else {
-        1
-    }
+    if len.is_finite() { ((len / UNIT).ceil() as usize).clamp(1, MAX_PIECES) } else { 1 }
 }
 
-/// A point of a path: note space and its position `s` along the path
-/// (0 – 1, for the gradients).
+/// A point of a path: note space and its position `s` along the path (0 – 1, for the gradients).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pt {
     pub x: f64,
@@ -45,11 +34,7 @@ pub struct Pt {
 
 impl Pt {
     pub fn lerp(a: Pt, b: Pt, t: f64) -> Pt {
-        Pt {
-            x: a.x + (b.x - a.x) * t,
-            y: a.y + (b.y - a.y) * t,
-            s: a.s + (b.s - a.s) * t,
-        }
+        Pt { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, s: a.s + (b.s - a.s) * t }
     }
 
     /// Whether `o` is the same point (relative tolerance).
@@ -59,8 +44,7 @@ impl Pt {
     }
 }
 
-/// The box in note space: ticks `[x0, x1]`, row centres `y0 … y1`, row
-/// edges `lo … hi`, the grid step (ticks).
+/// The box in note space: ticks `[x0, x1]`, row centres `y0 … y1`, row edges `lo … hi`, the grid step (ticks).
 #[derive(Clone, Copy, Debug)]
 pub struct BoxG {
     pub x0: f64,
@@ -111,21 +95,10 @@ pub struct Aff {
 }
 
 impl Aff {
-    pub const ID: Aff = Aff {
-        a: 1.0,
-        b: 0.0,
-        c: 0.0,
-        d: 1.0,
-        e: 0.0,
-        f: 0.0,
-    };
+    pub const ID: Aff = Aff { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
 
     pub fn translate(dx: f64, dy: f64) -> Aff {
-        Aff {
-            e: dx,
-            f: dy,
-            ..Aff::ID
-        }
+        Aff { e: dx, f: dy, ..Aff::ID }
     }
 
     /// `self`, then `o`.
@@ -140,57 +113,34 @@ impl Aff {
         }
     }
 
-    /// Rotation by `t` radians about `(px, py)`, measured on the grid
-    /// (`step` ticks across = one row up).
+    /// Rotation by `t` radians about `(px, py)`, measured on the grid (`step` ticks across = one row up).
     pub fn rotate(t: f64, px: f64, py: f64, step: f64) -> Aff {
         let (s, c) = t.sin_cos();
-        let r = Aff {
-            a: c,
-            b: -s * step,
-            c: s / step,
-            d: c,
-            e: 0.0,
-            f: 0.0,
-        };
-        Aff::translate(-px, -py)
-            .then(r)
-            .then(Aff::translate(px, py))
+        let r = Aff { a: c, b: -s * step, c: s / step, d: c, e: 0.0, f: 0.0 };
+        Aff::translate(-px, -py).then(r).then(Aff::translate(px, py))
     }
 
     /// A horizontal shear by `t` radians about row coordinate `py`, on the
     /// grid: each row up moves `tan t` steps across.
     pub fn shear(t: f64, py: f64, step: f64) -> Aff {
         let k = t.tan() * step;
-        Aff {
-            b: k,
-            e: -k * py,
-            ..Aff::ID
-        }
+        Aff { b: k, e: -k * py, ..Aff::ID }
     }
 
     #[inline]
     pub fn ap(&self, p: Pt) -> Pt {
-        Pt {
-            x: self.a * p.x + self.b * p.y + self.e,
-            y: self.c * p.x + self.d * p.y + self.f,
-            s: p.s,
-        }
+        Pt { x: self.a * p.x + self.b * p.y + self.e, y: self.c * p.x + self.d * p.y + self.f, s: p.s }
     }
 
     /// The map applied to a point `(x, y)`.
     #[inline]
     pub fn xy(&self, (x, y): (f64, f64)) -> (f64, f64) {
-        (
-            self.a * x + self.b * y + self.e,
-            self.c * x + self.d * y + self.f,
-        )
+        (self.a * x + self.b * y + self.e, self.c * x + self.d * y + self.f)
     }
 }
 
-/// The dashes on the resolution grid: a dash of `on` ticks every `period`
-/// ticks from `x0` (both whole steps, the dash at least one, the gap at
-/// least one — a gap rounding to nothing means no dashes), so consecutive
-/// dashes never merge.
+/// The dashes on the resolution grid: a dash of `on` ticks every `period` ticks from `x0` (both whole steps, the dash
+/// at least one, the gap at least one — a gap rounding to nothing means no dashes), so consecutive dashes never merge.
 #[derive(Clone, Copy, Debug)]
 pub struct Dash {
     pub on: f64,
@@ -199,17 +149,12 @@ pub struct Dash {
 }
 
 impl Dash {
-    /// The dashes of `dash` / `gap` ticks from the frame's start on its
-    /// grid, `None` without a gap.
+    /// The dashes of `dash` / `gap` ticks from the frame's start on its grid, `None` without a gap.
     pub fn on_grid(dash: f64, gap: f64, f: &Frame) -> Option<Dash> {
         let step = f.step as f64;
         let on = (dash / step).round().max(1.0);
         let off = (gap / step).round();
-        (off >= 1.0).then(|| Dash {
-            on: on * step,
-            period: (on + off) * step,
-            x0: f.x(0.0),
-        })
+        (off >= 1.0).then(|| Dash { on: on * step, period: (on + off) * step, x0: f.x(0.0) })
     }
 
     pub fn on_at(&self, x: f64) -> bool {
@@ -217,9 +162,8 @@ impl Dash {
     }
 }
 
-/// Brush gradients along a position `s` (0 = the start, 1 = the end):
-/// gate (fractions; in whole percent, so equal neighbours merge),
-/// velocity, subchannel position — `None` = the base brush's.
+/// Brush gradients along a position `s` (0 = the start, 1 = the end): gate (fractions; in whole percent, so equal
+/// neighbours merge), velocity, subchannel position — `None` = the base brush's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Grad {
     pub gate: Option<(f64, f64)>,
@@ -233,21 +177,15 @@ impl Grad {
         self.gate.is_some() || self.vel.is_some() || self.sub.is_some()
     }
 
-    /// The brush at position `s` (clamped; not finite = 0) with the
-    /// velocity scaled by `k` (a taper; 1 = none).
+    /// The brush at position `s` (clamped; not finite = 0) with the velocity scaled by `k` (a taper; 1 = none).
     pub fn brush(&self, s: f64, base: Brush, k: f64) -> Brush {
         self.brush_each([s; 3], base, k)
     }
 
-    /// [`Grad::brush`] with each gradient at its own position: gate,
-    /// velocity, subchannel.
+    /// [`Grad::brush`] with each gradient at its own position: gate, velocity, subchannel.
     pub fn brush_each(&self, s: [f64; 3], base: Brush, k: f64) -> Brush {
         let at = |s: f64| {
-            if s.is_finite() {
-                s.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
+            if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 }
         };
         let mut b = base;
         if let Some((g0, g1)) = self.gate {
@@ -275,10 +213,7 @@ impl Grad {
 pub fn cubic(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), p3: (f64, f64), t: f64) -> (f64, f64) {
     let u = 1.0 - t;
     let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-    (
-        a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
-        a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
-    )
+    (a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0, a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1)
 }
 
 /// The furthest a flattened curve's chord lies from the curve (grid units).
@@ -294,15 +229,13 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     (b.0 - a.0).hypot(b.1 - a.1)
 }
 
-/// The curve flattened: parameters refined level by level (from 16
-/// segments) where a segment's middle lies more than [`SAG`] from its chord,
-/// at most [`FLAT_CAP`] points.
+/// The curve flattened: parameters refined level by level (from 16 segments) where a segment's middle lies more than
+/// [`SAG`] from its chord, at most [`FLAT_CAP`] points.
 pub fn flatten(curve: &dyn Fn(f64) -> (f64, f64)) -> Vec<(f64, f64)> {
     flatten_t(curve).1
 }
 
-/// [`flatten`] with each point's parameter (V09-S60: the spirograph's
-/// brushes read the pen's angle at each point).
+/// [`flatten`] with each point's parameter (V09-S60: the spirograph's brushes read the pen's angle at each point).
 pub fn flatten_t(curve: &dyn Fn(f64) -> (f64, f64)) -> (Vec<f64>, Vec<(f64, f64)>) {
     let mut ts: Vec<f64> = (0..=16).map(|i| f64::from(i) / 16.0).collect();
     let mut ps: Vec<(f64, f64)> = ts.iter().map(|&t| curve(t)).collect();
@@ -338,9 +271,7 @@ pub fn flatten_t(curve: &dyn Fn(f64) -> (f64, f64)) -> (Vec<f64>, Vec<(f64, f64)
 
 /// A polyline's length (grid units).
 pub fn length(p: &[Pt]) -> f64 {
-    p.windows(2)
-        .map(|w| dist((w[0].x, w[0].y), (w[1].x, w[1].y)))
-        .sum()
+    p.windows(2).map(|w| dist((w[0].x, w[0].y), (w[1].x, w[1].y))).sum()
 }
 
 /// `n + 1` points evenly along the polyline by length (positions kept).
@@ -357,11 +288,7 @@ pub fn resample(p: &[Pt], n: usize) -> Vec<Pt> {
         loop {
             let l = dist((p[i].x, p[i].y), (p[i + 1].x, p[i + 1].y));
             if acc + l >= want || i + 2 >= p.len() {
-                let t = if l > 0.0 {
-                    ((want - acc) / l).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let t = if l > 0.0 { ((want - acc) / l).clamp(0.0, 1.0) } else { 0.0 };
                 out.push(Pt::lerp(p[i], p[i + 1], t));
                 break;
             }
@@ -412,21 +339,12 @@ impl Gb {
     pub fn of(g: &BoxG, angle: f64) -> Gb {
         let u0 = g.x0 / g.step;
         let end = g.x1 / g.step;
-        Gb {
-            u0,
-            u1: (end - (end.abs() * 1e-12).max(1e-6)).max(u0),
-            v0: g.y0,
-            v1: g.y1,
-            rot: angle.sin_cos(),
-        }
+        Gb { u0, u1: (end - (end.abs() * 1e-12).max(1e-6)).max(u0), v0: g.y0, v1: g.y1, rot: angle.sin_cos() }
     }
 
     /// Box shares on the grid.
     pub fn at(&self, (x, y): (f64, f64)) -> (f64, f64) {
-        (
-            self.u0 + (self.u1 - self.u0) * x,
-            self.v0 + (self.v1 - self.v0) * y,
-        )
+        (self.u0 + (self.u1 - self.u0) * x, self.v0 + (self.v1 - self.v0) * y)
     }
 
     /// Turned about the box's centre.
@@ -451,10 +369,6 @@ pub fn positions(pts: &mut [Pt]) {
     }
     let total = cum.last().copied().unwrap_or(0.0);
     for (i, q) in pts.iter_mut().enumerate() {
-        q.s = if total > 0.0 {
-            cum[i] / total
-        } else {
-            i as f64 / (n - 1).max(1) as f64
-        };
+        q.s = if total > 0.0 { cum[i] / total } else { i as f64 / (n - 1).max(1) as f64 };
     }
 }

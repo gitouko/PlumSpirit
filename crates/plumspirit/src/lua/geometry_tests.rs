@@ -2,14 +2,7 @@ use super::*;
 use crate::lua::{Capability, Host, Limits, World};
 
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     h
 }
@@ -96,12 +89,7 @@ fn malformed_columns_limits_native_quota_and_cancellation_refuse_without_retaine
     "#,
     );
     h.lua.set_app_data(NativeBudget::isolated(10));
-    let e = h
-        .run(
-            "quota.lua",
-            "plum.geometry.resample_polyline({x={0,1},y={0,1}},100)",
-        )
-        .unwrap_err();
+    let e = h.run("quota.lua", "plum.geometry.resample_polyline({x={0,1},y={0,1}},100)").unwrap_err();
     assert_eq!(e.category, Category::Budget);
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
@@ -118,18 +106,10 @@ fn malformed_columns_limits_native_quota_and_cancellation_refuse_without_retaine
                 .unwrap(),
         )
         .unwrap();
-    let e = h
-        .run(
-            "cancel.lua",
-            "cancel_geometry();plum.geometry.polyline_length({x={0,1},y={0,1}})",
-        )
-        .unwrap_err();
+    let e = h.run("cancel.lua", "cancel_geometry();plum.geometry.polyline_length({x={0,1},y={0,1}})").unwrap_err();
     assert_eq!(e.category, Category::Canceled);
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
-    run(
-        &h,
-        "assert(plum.geometry.polyline_length({x={0,3},y={0,4}})==5)",
-    );
+    run(&h, "assert(plum.geometry.polyline_length({x={0,3},y={0,4}})==5)");
 }
 
 #[test]
@@ -138,35 +118,18 @@ fn author_written_example_executes_as_one_native_transaction_with_undo_redo() {
     use plumspirit_engine::model::project::KeyRange;
     use plumspirit_engine::model::{Bpm, PlumDocument};
     use std::sync::Arc;
-    for (command, key_range) in [
-        "draw-path",
-        "draw-cubic",
-        "draw-mixed-path",
-        "draw-adaptive-mask",
-        "draw-adaptive-path",
-        "draw-raster-cells",
-    ]
-    .into_iter()
-    .flat_map(|command| [KeyRange::Standard, KeyRange::Extended256].map(|keys| (command, keys)))
+    for (command, key_range) in
+        ["draw-path", "draw-cubic", "draw-mixed-path", "draw-adaptive-mask", "draw-adaptive-path", "draw-raster-cells"]
+            .into_iter()
+            .flat_map(|command| [KeyRange::Standard, KeyRange::Extended256].map(|keys| (command, keys)))
     {
-        let mut doc = Arc::new(PlumDocument::new_project(
-            "Geometry".into(),
-            Bpm::DEFAULT,
-            960,
-        ));
+        let mut doc = Arc::new(PlumDocument::new_project("Geometry".into(), Bpm::DEFAULT, 960));
         Arc::get_mut(&mut doc).unwrap().project_mut().keys = key_range;
         let mut history = History::new(HistoryLimits::default());
         history.reset(true);
         history.observe_ids(&doc);
-        let h = Host::new(
-            Limits::default(),
-            [Capability::ReadProject, Capability::EditNotes],
-        )
-        .unwrap();
-        h.set_world(Some(World::new(
-            Arc::clone(&doc),
-            history.incarnations().snapshot(),
-        )));
+        let h = Host::new(Limits::default(), [Capability::ReadProject, Capability::EditNotes]).unwrap();
+        h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
         h.set_plugin(crate::lua::plugin_api::PluginMeta {
             id: "plumspirit.example.geometry-primitives".into(),
             name: "Geometry Primitives".into(),
@@ -192,17 +155,10 @@ fn author_written_example_executes_as_one_native_transaction_with_undo_redo() {
         let expected = preview.result().export_fingerprint();
         assert_eq!(doc.note_count(), 0, "preview is private for {command}");
         drop(preview);
-        h.set_world(Some(World::new(
-            Arc::clone(&doc),
-            history.incarnations().snapshot(),
-        )));
+        h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
         run(&h, &format!("plum.plugin.__run('{command}',{{}})"));
         let mut c = h.take_commits().unwrap();
-        assert_eq!(
-            c.result().export_fingerprint(),
-            expected,
-            "deterministic replay {command}"
-        );
+        assert_eq!(c.result().export_fingerprint(), expected, "deterministic replay {command}");
         assert_eq!(c.steps.len(), 1);
         assert_eq!(c.result().note_count(), 33);
         c.apply(&mut history, &mut doc).unwrap();

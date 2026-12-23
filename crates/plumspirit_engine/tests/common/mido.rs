@@ -1,9 +1,7 @@
-//! The reader matrix's second standard parser (V09-S23 step 5, V09-0099):
-//! `tools/mido_check.py` reads files with Python's mido (a test tool, never
-//! a PlumSpirit dependency) and prints them in a normalised line form;
-//! [`digest_lines`] prints the independent Rust reader's digest
-//! (`smf_digest`) the same way, so the two parsers can be compared file by
-//! file.
+//! The reader matrix's second standard parser (V09-S23 step 5, V09-0099): `tools/mido_check.py` reads files with
+//! Python's mido (a test tool, never a PlumSpirit dependency) and prints them in a normalised line form;
+//! [`digest_lines`] prints the independent Rust reader's digest (`smf_digest`) the same way, so the two parsers can be
+//! compared file by file.
 #![allow(dead_code)]
 
 use super::smf_digest::Digest;
@@ -15,9 +13,8 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// `d` in the line form of `tools/mido_check.py` (without the `file` line).
-/// SysEx payloads lose a leading `F0` and a trailing `F7`, and `F0` / `F7`
-/// events are not told apart — as mido reads them.
+/// `d` in the line form of `tools/mido_check.py` (without the `file` line). SysEx payloads lose a leading `F0` and a
+/// trailing `F7`, and `F0` / `F7` events are not told apart — as mido reads them.
 pub fn digest_lines(d: &Digest) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "header {} {} {}", d.format, d.division, d.tracks.len());
@@ -70,10 +67,9 @@ pub fn digest_lines(d: &Digest) -> String {
     s
 }
 
-/// Runs `tools/mido_check.py` on `paths`: per path, its lines (without the
-/// `file` line; a refusal is one `error …` line). `None` when Python or
-/// mido is not available — the caller skips, unless
-/// `PLUMSPIRIT_REQUIRE_MIDO=1` (then this panics).
+/// Runs `tools/mido_check.py` on `paths`: per path, its lines (without the `file` line; a refusal is one `error …`
+/// line). `None` when Python or mido is not available — the caller skips, unless `PLUMSPIRIT_REQUIRE_MIDO=1` (then this
+/// panics).
 pub fn mido_lines(paths: &[PathBuf]) -> Option<Vec<String>> {
     mido_lines_with(paths, false)
 }
@@ -86,12 +82,7 @@ pub fn mido_lines_with(paths: &[PathBuf], unpatched: bool) -> Option<Vec<String>
     let flag: &[&str] = if unpatched { &["--unpatched"] } else { &[] };
     let mut out = None;
     for python in ["python3", "python"] {
-        if let Ok(o) = Command::new(python)
-            .arg(&script)
-            .args(flag)
-            .args(paths)
-            .output()
-        {
+        if let Ok(o) = Command::new(python).arg(&script).args(flag).args(paths).output() {
             if o.status.success() {
                 out = Some(o.stdout);
                 break;

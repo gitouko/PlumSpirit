@@ -134,7 +134,7 @@ mod midi_input_laboratory_app {
                     .result
                     .as_ref()
                     .unwrap()
-                    .notes
+                    .preview_notes()
                     .len(),
                 9
             );

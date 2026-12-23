@@ -1,6 +1,5 @@
-//! B1-0026 / B1-0027: script transactions — Tracks / Subtracks / Folders
-//! writes, one Undo step per commit, nothing changed by a failed or open
-//! transaction, confirmation for multi-million-note deletions.
+//! B1-0026 / B1-0027: script transactions — Tracks / Subtracks / Folders writes, one Undo step per commit, nothing
+//! changed by a failed or open transaction, confirmation for multi-million-note deletions.
 
 use super::*;
 use plumspirit_engine::history::{History, HistoryLimits};
@@ -22,11 +21,7 @@ fn project(notes: u64) -> (Arc<PlumDocument>, History) {
     let mut d = PlumDocument::new_project("Song".into(), Bpm::DEFAULT, 960);
     d.add_track().unwrap();
     let recs: Vec<NoteRecord> = (0..notes).map(|k| note(k * 10, 60)).collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     (Arc::new(d), h)
@@ -35,10 +30,7 @@ fn project(notes: u64) -> (Arc<PlumDocument>, History) {
 fn host_for(doc: &Arc<PlumDocument>, h: &mut History, caps: &[Capability]) -> Host {
     h.observe_ids(doc);
     let host = Host::new(Limits::default(), caps.iter().copied()).unwrap();
-    host.set_world(Some(World::new(
-        Arc::clone(doc),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(doc), h.incarnations().snapshot())));
     host
 }
 
@@ -53,14 +45,7 @@ fn a_transaction_edits_tracks_and_folders_as_one_undo_step() {
     let (mut doc, mut h) = project(8);
     let before = doc.fingerprint();
     let shape = |d: &PlumDocument| {
-        (
-            d.tracks()
-                .iter()
-                .map(|t| (t.id(), t.parent()))
-                .collect::<Vec<_>>(),
-            d.project().folders.clone(),
-            names(d),
-        )
+        (d.tracks().iter().map(|t| (t.id(), t.parent())).collect::<Vec<_>>(), d.project().folders.clone(), names(d))
     };
     let before_shape = shape(&doc);
     let host = host_for(&doc, &mut h, &EDIT);
@@ -97,24 +82,15 @@ fn a_transaction_edits_tracks_and_folders_as_one_undo_step() {
         "#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(
-        names(&doc),
-        vec!["Track 1", "Track 2"],
-        "nothing applied yet"
-    );
+    assert_eq!(names(&doc), vec!["Track 1", "Track 2"], "nothing applied yet");
     let mut commits = host.take_commits().expect("one commit");
     assert_eq!(commits.steps.len(), 1);
     assert_eq!(commits.steps[0].label, "Arrange");
     assert!(!commits.needs_confirmation());
     let second = doc.track(1).unwrap().id();
     assert_eq!(commits.apply(&mut h, &mut doc).unwrap(), 1);
-    // Labels number unnamed tracks by position: the moved second track is
-    // now "Track 1".
-    assert_eq!(
-        names(&doc),
-        vec!["Track 1", "Grand", "Bass", "Subtrack 1"],
-        "the commit did what the script saw"
-    );
+    // Labels number unnamed tracks by position: the moved second track is now "Track 1".
+    assert_eq!(names(&doc), vec!["Track 1", "Grand", "Bass", "Subtrack 1"], "the commit did what the script saw");
     assert_eq!(doc.track(0).unwrap().id(), second);
     assert_eq!(h.undo_len(), 1, "one Undo step");
     assert_eq!(h.undo_label(), Some("Arrange"));
@@ -151,24 +127,13 @@ fn a_failed_script_or_an_open_transaction_changes_nothing() {
         )
         .unwrap_err();
     assert_eq!(e.category, Category::Runtime);
-    assert!(
-        host.take_commits().is_none(),
-        "a failed run commits nothing"
-    );
+    assert!(host.take_commits().is_none(), "a failed run commits nothing");
     // Ends with the transaction open: canceled.
-    host.run(
-        "open.lua",
-        "local tx = plum.transaction{} tx:add_track{} return 1",
-    )
-    .unwrap();
+    host.run("open.lua", "local tx = plum.transaction{} tx:add_track{} return 1").unwrap();
     assert!(host.take_commits().is_none());
     // Canceled explicitly; the closed transaction refuses more writes.
-    let e = host
-        .run(
-            "cancel.lua",
-            "local tx = plum.transaction{} tx:add_track{} tx:cancel() tx:add_track{}",
-        )
-        .unwrap_err();
+    let e =
+        host.run("cancel.lua", "local tx = plum.transaction{} tx:add_track{} tx:cancel() tx:add_track{}").unwrap_err();
     assert!(e.message.contains("closed"), "{e}");
     assert!(host.take_commits().is_none());
     // A refused change is a script error at the line that asked for it.
@@ -184,12 +149,7 @@ fn a_failed_script_or_an_open_transaction_changes_nothing() {
     assert_eq!(e.line, Some(3), "{e}");
     assert!(host.take_commits().is_none());
     // One transaction at a time.
-    let e = host
-        .run(
-            "two.lua",
-            "local a = plum.transaction{} local b = plum.transaction{}",
-        )
-        .unwrap_err();
+    let e = host.run("two.lua", "local a = plum.transaction{} local b = plum.transaction{}").unwrap_err();
     assert!(e.message.contains("already open"), "{e}");
 }
 
@@ -197,9 +157,7 @@ fn a_failed_script_or_an_open_transaction_changes_nothing() {
 fn writes_need_the_tracks_edit_capability() {
     let (doc, mut h) = project(1);
     let host = host_for(&doc, &mut h, &[Capability::ReadProject]);
-    let e = host
-        .run("w.lua", "local tx = plum.transaction{} tx:add_track{}")
-        .unwrap_err();
+    let e = host.run("w.lua", "local tx = plum.transaction{} tx:add_track{}").unwrap_err();
     assert_eq!(e.category, Category::Capability, "{e}");
     assert!(e.message.contains("tracks.edit"), "{e}");
 }
@@ -234,11 +192,7 @@ fn two_transactions_in_one_run_are_two_undo_steps() {
 fn a_commit_is_refused_when_the_project_changed_meanwhile() {
     let (doc, mut h) = project(1);
     let host = host_for(&doc, &mut h, &EDIT);
-    host.run(
-        "c.lua",
-        "local tx = plum.transaction{} tx:add_track{} tx:commit()",
-    )
-    .unwrap();
+    host.run("c.lua", "local tx = plum.transaction{} tx:add_track{} tx:commit()").unwrap();
     let mut commits = host.take_commits().unwrap();
     let mut other = Arc::new((*doc).clone());
     let e = commits.apply(&mut h, &mut other).unwrap_err();
@@ -273,11 +227,7 @@ fn deleting_a_million_notes_needs_the_users_confirmation() {
 #[test]
 fn conductor_writes_are_exact_and_need_conductor_edit() {
     let (mut doc, mut h) = project(1);
-    let caps = [
-        Capability::ReadProject,
-        Capability::EditTracks,
-        Capability::EditConductor,
-    ];
+    let caps = [Capability::ReadProject, Capability::EditTracks, Capability::EditConductor];
     let host = host_for(&doc, &mut h, &caps);
     host.run(
         "tempo.lua",
@@ -316,9 +266,7 @@ fn conductor_writes_are_exact_and_need_conductor_edit() {
     assert_eq!(c.markers().len(), 1);
     // Without conductor.edit.
     let host = host_for(&doc, &mut h, &EDIT);
-    let e = host
-        .run("t.lua", "plum.transaction{}:set_tempo(0, 100)")
-        .unwrap_err();
+    let e = host.run("t.lua", "plum.transaction{}:set_tempo(0, 100)").unwrap_err();
     assert_eq!(e.category, Category::Capability, "{e}");
     assert!(e.message.contains("conductor.edit"), "{e}");
 }

@@ -21,43 +21,22 @@ struct LuaMask {
     // charged until collected, including after close or a failed job.
     _handle: Reservation,
 }
-const _: () = assert!(
-    HANDLE_BYTES
-        >= std::mem::size_of::<JobLease>()
-            + std::mem::size_of::<RefCell<Option<StoredMask>>>()
-            + 64
-);
+const _: () =
+    assert!(HANDLE_BYTES >= std::mem::size_of::<JobLease>() + std::mem::size_of::<RefCell<Option<StoredMask>>>() + 64);
 
-fn store(
-    lua: &Lua,
-    job: Arc<JobLease>,
-    mask: StoredMask,
-    handle: Reservation,
-) -> mlua::Result<LuaMask> {
+fn store(lua: &Lua, job: Arc<JobLease>, mask: StoredMask, handle: Reservation) -> mlua::Result<LuaMask> {
     check_scope(lua, &job, "mask")?;
     let data = Rc::new(RefCell::new(Some(mask)));
-    lua.app_data_mut::<ImageSlot>()
-        .ok_or_else(|| bad("No image scope is active."))?
-        .masks
-        .push(Rc::downgrade(&data));
-    Ok(LuaMask {
-        job: Arc::downgrade(&job),
-        data,
-        _handle: handle,
-    })
+    lua.app_data_mut::<ImageSlot>().ok_or_else(|| bad("No image scope is active."))?.masks.push(Rc::downgrade(&data));
+    Ok(LuaMask { job: Arc::downgrade(&job), data, _handle: handle })
 }
 
 fn span_pixels(
-    count: usize,
-    width: u32,
-    spans: &[crate::lua::geometry::RasterSpan],
-    mut check: impl FnMut() -> mlua::Result<()>,
+    count: usize, width: u32, spans: &[crate::lua::geometry::RasterSpan], mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Vec<u8>> {
     check()?;
     let mut pixels = Vec::new();
-    pixels
-        .try_reserve_exact(count)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate this A8 mask."))?;
+    pixels.try_reserve_exact(count).map_err(|_| stop(Category::Memory, "Cannot allocate this A8 mask."))?;
     // Avoid one uninterrupted 16 MiB zero-fill. Each span is at most16384
     // bytes, so checking every span also bounds coverage-fill work.
     while pixels.len() < count {
@@ -88,21 +67,9 @@ pub(super) fn install(lua: &Lua, images: &Table) -> mlua::Result<()> {
             let handle = budget.reserve(HANDLE_BYTES).map_err(|e| e.lua())?;
             let allocation = budget.reserve(count).map_err(|e| e.lua())?;
             let (spans, _scratch) =
-                crate::lua::geometry::mask_spans(lua, &spans, width, height, &mut || {
-                    notes::check_budget(lua)
-                })?;
+                crate::lua::geometry::mask_spans(lua, &spans, width, height, &mut || notes::check_budget(lua))?;
             let pixels = span_pixels(count, width, &spans, || notes::check_budget(lua))?;
-            store(
-                lua,
-                job,
-                StoredMask {
-                    width,
-                    height,
-                    pixels,
-                    _allocation: allocation,
-                },
-                handle,
-            )
+            store(lua, job, StoredMask { width, height, pixels, _allocation: allocation }, handle)
         })?,
     )
 }
@@ -122,31 +89,13 @@ struct Settings {
 }
 impl Settings {
     fn parse(options: &Table) -> mlua::Result<Self> {
-        let name = options
-            .raw_get::<Option<String>>("kind")?
-            .unwrap_or_else(|| "alpha".into());
+        let name = options.raw_get::<Option<String>>("kind")?.unwrap_or_else(|| "alpha".into());
         let allowed: &[&[u8]] = match name.as_str() {
             "alpha" => &[b"kind", b"min", b"max", b"invert"],
-            "luminance" | "brightness" => &[
-                b"kind",
-                b"min",
-                b"max",
-                b"invert",
-                b"alpha_min",
-                b"preserve_alpha",
-            ],
-            "color" => &[
-                b"kind",
-                b"color",
-                b"tolerance",
-                b"invert",
-                b"alpha_min",
-                b"preserve_alpha",
-            ],
+            "luminance" | "brightness" => &[b"kind", b"min", b"max", b"invert", b"alpha_min", b"preserve_alpha"],
+            "color" => &[b"kind", b"color", b"tolerance", b"invert", b"alpha_min", b"preserve_alpha"],
             _ => {
-                return Err(bad(
-                    "Image mask kind must be alpha, luminance, brightness or color.",
-                ));
+                return Err(bad("Image mask kind must be alpha, luminance, brightness or color."));
             }
         };
         ops::keys(options, allowed, "Image mask")?;
@@ -159,9 +108,7 @@ impl Settings {
                 color::unit(options, "tolerance", 0.0)?,
             ),
         };
-        let threshold = if !options.raw_get::<Value>("min")?.is_nil()
-            || !options.raw_get::<Value>("max")?.is_nil()
-        {
+        let threshold = if !options.raw_get::<Value>("min")?.is_nil() || !options.raw_get::<Value>("max")?.is_nil() {
             let low = color::unit(options, "min", 0.0)?;
             let high = color::unit(options, "max", 1.0)?;
             if low > high {
@@ -172,9 +119,7 @@ impl Settings {
             None
         };
         let alpha_min = integer(
-            options
-                .raw_get::<Option<Value>>("alpha_min")?
-                .unwrap_or(Value::Integer(1)),
+            options.raw_get::<Option<Value>>("alpha_min")?.unwrap_or(Value::Integer(1)),
             255,
             "Mask alpha minimum",
         )? as u8;
@@ -183,13 +128,7 @@ impl Settings {
         } else {
             ops::flag(options, "preserve_alpha")?
         };
-        Ok(Self {
-            kind,
-            threshold,
-            invert: ops::flag(options, "invert")?,
-            alpha_min,
-            preserve_alpha,
-        })
+        Ok(Self { kind, threshold, invert: ops::flag(options, "invert")?, alpha_min, preserve_alpha })
     }
 
     fn coverage(&self, p: [u8; 4]) -> u8 {
@@ -207,11 +146,7 @@ impl Settings {
             }
         };
         if let Some((low, high)) = self.threshold {
-            value = if (low..=high).contains(&value) {
-                1.0
-            } else {
-                0.0
-            };
+            value = if (low..=high).contains(&value) { 1.0 } else { 0.0 };
         }
         if self.invert {
             value = 1.0 - value;
@@ -227,11 +162,7 @@ impl Settings {
         (value * 255.0).round().clamp(0.0, 255.0) as u8
     }
 
-    fn pixels(
-        &self,
-        image: &Rgba,
-        mut check: impl FnMut() -> mlua::Result<()>,
-    ) -> mlua::Result<Vec<u8>> {
+    fn pixels(&self, image: &Rgba, mut check: impl FnMut() -> mlua::Result<()>) -> mlua::Result<Vec<u8>> {
         let mut pixels = Vec::new();
         pixels
             .try_reserve_exact(image.px.len())
@@ -259,12 +190,7 @@ pub(super) fn add_image_methods<M: UserDataMethods<LuaImage>>(methods: &mut M) {
             store(
                 lua,
                 job,
-                StoredMask {
-                    width: image.rgba.w,
-                    height: image.rgba.h,
-                    pixels,
-                    _allocation: allocation,
-                },
+                StoredMask { width: image.rgba.w, height: image.rgba.h, pixels, _allocation: allocation },
                 handle,
             )
         })
@@ -272,21 +198,11 @@ pub(super) fn add_image_methods<M: UserDataMethods<LuaImage>>(methods: &mut M) {
 }
 
 impl LuaMask {
-    fn with<T>(
-        &self,
-        lua: &Lua,
-        operation: impl FnOnce(&StoredMask) -> mlua::Result<T>,
-    ) -> mlua::Result<T> {
-        let job = self
-            .job
-            .upgrade()
-            .ok_or_else(|| stop(Category::Expired, "This mask belongs to a finished job."))?;
+    fn with<T>(&self, lua: &Lua, operation: impl FnOnce(&StoredMask) -> mlua::Result<T>) -> mlua::Result<T> {
+        let job = self.job.upgrade().ok_or_else(|| stop(Category::Expired, "This mask belongs to a finished job."))?;
         check_scope(lua, &job, "mask")?;
         let data = self.data.borrow();
-        operation(
-            data.as_ref()
-                .ok_or_else(|| stop(Category::Expired, "This mask is closed."))?,
-        )
+        operation(data.as_ref().ok_or_else(|| stop(Category::Expired, "This mask is closed."))?)
     }
     fn read(&self, lua: &Lua, x: u32, y: u32, w: u32, h: u32) -> mlua::Result<mlua::LuaString> {
         self.with(lua, |mask| {
@@ -295,16 +211,11 @@ impl LuaMask {
                 || u64::from(x) + u64::from(w) > u64::from(mask.width)
                 || u64::from(y) + u64::from(h) > u64::from(mask.height)
             {
-                return Err(bad(
-                    "The mask rectangle must be nonempty and inside the mask.",
-                ));
+                return Err(bad("The mask rectangle must be nonempty and inside the mask."));
             }
             let bytes = u64::from(w) * u64::from(h);
             if bytes > MAX_REGION_BYTES as u64 {
-                return Err(stop(
-                    Category::Budget,
-                    "Mask reads are limited to 1 MiB; request smaller rows or tiles.",
-                ));
+                return Err(stop(Category::Budget, "Mask reads are limited to 1 MiB; request smaller rows or tiles."));
             }
             let budget = lua.app_data_ref::<NativeBudget>().unwrap().clone();
             let _allocation = budget.reserve(bytes as usize).map_err(|e| e.lua())?;
@@ -344,9 +255,9 @@ impl UserData for LuaMask {
             this.with(lua, |mask| {
                 super::note_masks::create(
                     lua,
-                    this.job.upgrade().ok_or_else(|| {
-                        stop(Category::Expired, "This mask belongs to a finished job.")
-                    })?,
+                    this.job
+                        .upgrade()
+                        .ok_or_else(|| stop(Category::Expired, "This mask belongs to a finished job."))?,
                     mask.width,
                     mask.height,
                     &mask.pixels,
@@ -375,33 +286,24 @@ impl UserData for LuaMask {
         });
         methods.add_method("read", |lua, this, options: Table| {
             ops::keys(&options, &[b"x", b"y", b"width", b"height"], "Mask read")?;
-            let (x, y, w, h) = this.with(lua, |mask| {
-                color::rectangle(&options, mask.width, mask.height)
-            })?;
+            let (x, y, w, h) = this.with(lua, |mask| color::rectangle(&options, mask.width, mask.height))?;
             this.read(lua, x, y, w, h)
         });
-        methods.add_method(
-            "row",
-            |lua, this, (y, x, count): (Value, Option<Value>, Option<Value>)| {
-                let (x, y, count) = this.with(lua, |mask| {
-                    let x = integer(x.unwrap_or(Value::Integer(0)), mask.width - 1, "Mask row X")?;
-                    let y = integer(y, mask.height - 1, "Mask row Y")?;
-                    let count = integer(
-                        count.unwrap_or(Value::Integer(i64::from(mask.width - x))),
-                        mask.width - x,
-                        "Mask row count",
-                    )?;
-                    Ok((x, y, count))
-                })?;
-                this.read(lua, x, y, count, 1)
-            },
-        );
+        methods.add_method("row", |lua, this, (y, x, count): (Value, Option<Value>, Option<Value>)| {
+            let (x, y, count) = this.with(lua, |mask| {
+                let x = integer(x.unwrap_or(Value::Integer(0)), mask.width - 1, "Mask row X")?;
+                let y = integer(y, mask.height - 1, "Mask row Y")?;
+                let count = integer(
+                    count.unwrap_or(Value::Integer(i64::from(mask.width - x))),
+                    mask.width - x,
+                    "Mask row count",
+                )?;
+                Ok((x, y, count))
+            })?;
+            this.read(lua, x, y, count, 1)
+        });
         methods.add_method("bounds", |lua, this, threshold: Option<Value>| {
-            let threshold = integer(
-                threshold.unwrap_or(Value::Integer(1)),
-                255,
-                "Mask bounds threshold",
-            )? as u8;
+            let threshold = integer(threshold.unwrap_or(Value::Integer(1)), 255, "Mask bounds threshold")? as u8;
             if threshold == 0 {
                 return Err(bad("Mask bounds threshold must be 1..255."));
             }
@@ -444,9 +346,7 @@ impl UserData for LuaMask {
 }
 
 fn color_pixels(
-    coverage: &[u8],
-    color: [u8; 4],
-    mut check: impl FnMut() -> mlua::Result<()>,
+    coverage: &[u8], color: [u8; 4], mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Vec<[u8; 4]>> {
     check()?;
     let mut pixels = Vec::new();
@@ -470,22 +370,13 @@ mod tests {
     #[test]
     fn mask_sampling_stops_inside_native_work() {
         let image = Rgba::new(256, 256, vec![[255, 255, 255, 255]; 256 * 256]).unwrap();
-        let settings = Settings {
-            kind: Kind::Luminance,
-            threshold: None,
-            invert: false,
-            alpha_min: 1,
-            preserve_alpha: true,
-        };
+        let settings =
+            Settings { kind: Kind::Luminance, threshold: None, invert: false, alpha_min: 1, preserve_alpha: true };
         let mut checks = 0;
         let error = settings
             .pixels(&image, || {
                 checks += 1;
-                if checks == 3 {
-                    Err(stop(Category::Canceled, "controlled native cancellation"))
-                } else {
-                    Ok(())
-                }
+                if checks == 3 { Err(stop(Category::Canceled, "controlled native cancellation")) } else { Ok(()) }
             })
             .unwrap_err();
         assert_eq!(checks, 3);

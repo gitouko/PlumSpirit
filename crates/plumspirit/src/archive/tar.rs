@@ -10,8 +10,7 @@ use std::io::{self, Read};
 /// Longest GNU long name / pax header read.
 const MAX_META: u64 = 1 << 20;
 
-/// Whether a 512-byte block is a tar header (ustar magic or a valid
-/// checksum with a plausible type).
+/// Whether a 512-byte block is a tar header (ustar magic or a valid checksum with a plausible type).
 pub fn looks_like_header(b: &[u8]) -> bool {
     if b.len() < 512 {
         return false;
@@ -20,10 +19,7 @@ pub fn looks_like_header(b: &[u8]) -> bool {
         return checksum_ok(b);
     }
     // Old (v7) headers: a NUL-terminated name, octal fields and a checksum.
-    b[0] != 0
-        && matches!(b[156], 0 | b'0'..=b'7')
-        && checksum_ok(b)
-        && octal(&b[124..136]).is_some()
+    b[0] != 0 && matches!(b[156], 0 | b'0'..=b'7') && checksum_ok(b) && octal(&b[124..136]).is_some()
 }
 
 fn octal(f: &[u8]) -> Option<u64> {
@@ -35,12 +31,7 @@ fn octal(f: &[u8]) -> Option<u64> {
         }
         return Some(v);
     }
-    let s: Vec<u8> = f
-        .iter()
-        .copied()
-        .skip_while(|c| *c == b' ')
-        .take_while(|c| *c != 0 && *c != b' ')
-        .collect();
+    let s: Vec<u8> = f.iter().copied().skip_while(|c| *c == b' ').take_while(|c| *c != 0 && *c != b' ').collect();
     if s.is_empty() {
         return Some(0);
     }
@@ -58,17 +49,8 @@ fn checksum_ok(b: &[u8]) -> bool {
     let Some(want) = octal(&b[148..156]) else {
         return false;
     };
-    let sum: u64 = b[..512]
-        .iter()
-        .enumerate()
-        .map(|(i, &c)| {
-            if (148..156).contains(&i) {
-                32
-            } else {
-                u64::from(c)
-            }
-        })
-        .sum();
+    let sum: u64 =
+        b[..512].iter().enumerate().map(|(i, &c)| if (148..156).contains(&i) { 32 } else { u64::from(c) }).sum();
     sum == want
 }
 
@@ -81,8 +63,7 @@ fn cstr(f: &[u8]) -> String {
 pub struct TarEntry {
     pub name: String,
     pub regular: bool,
-    /// What a skipped entry is, for the note (`None`: a directory or
-    /// metadata, said nothing about).
+    /// What a skipped entry is, for the note (`None`: a directory or metadata, said nothing about).
     pub skipped_kind: Option<&'static str>,
 }
 
@@ -144,13 +125,10 @@ impl<'r> TarReader<'r> {
                 return Ok(None); // end-of-archive marker
             }
             if !checksum_ok(&b) {
-                return Err(ArchiveError::Malformed(format!(
-                    "{what} has a damaged tar header (checksum)."
-                )));
+                return Err(ArchiveError::Malformed(format!("{what} has a damaged tar header (checksum).")));
             }
-            let size = octal(&b[124..136]).ok_or_else(|| {
-                ArchiveError::Malformed(format!("{what} has a damaged tar header (size)."))
-            })?;
+            let size = octal(&b[124..136])
+                .ok_or_else(|| ArchiveError::Malformed(format!("{what} has a damaged tar header (size).")))?;
             let kind = b[156];
             match kind {
                 b'L' => {
@@ -199,18 +177,10 @@ impl<'r> TarReader<'r> {
                 _ => (false, Some("special tar entry")),
             };
             // Links and directories carry no data (their size is not read).
-            let data = if matches!(kind, b'1' | b'2' | b'5') {
-                0
-            } else {
-                size
-            };
+            let data = if matches!(kind, b'1' | b'2' | b'5') { 0 } else { size };
             self.left = data;
             self.pad = (512 - data % 512) % 512;
-            return Ok(Some(TarEntry {
-                name,
-                regular,
-                skipped_kind,
-            }));
+            return Ok(Some(TarEntry { name, regular, skipped_kind }));
         }
     }
 
@@ -222,12 +192,9 @@ impl<'r> TarReader<'r> {
     /// Reads past what is left of the data and its padding.
     pub fn finish_data(&mut self, what: &str) -> Result<(), ArchiveError> {
         let n = self.left + self.pad;
-        let got = io::copy(&mut (&mut self.r).take(n), &mut io::sink())
-            .map_err(|e| unwrap_io(e, what))?;
+        let got = io::copy(&mut (&mut self.r).take(n), &mut io::sink()).map_err(|e| unwrap_io(e, what))?;
         if got < n {
-            return Err(ArchiveError::Malformed(format!(
-                "{what} ends inside a tar entry (damaged or incomplete)."
-            )));
+            return Err(ArchiveError::Malformed(format!("{what} ends inside a tar entry (damaged or incomplete).")));
         }
         self.left = 0;
         self.pad = 0;
@@ -248,15 +215,10 @@ impl Read for Data<'_, '_> {
         if self.t.left == 0 {
             return Ok(0);
         }
-        let want = buf
-            .len()
-            .min(usize::try_from(self.t.left).unwrap_or(usize::MAX));
+        let want = buf.len().min(usize::try_from(self.t.left).unwrap_or(usize::MAX));
         let n = self.t.r.read(&mut buf[..want])?;
         if n == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "the tar entry ends early",
-            ));
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the tar entry ends early"));
         }
         self.t.left -= n as u64;
         Ok(n)

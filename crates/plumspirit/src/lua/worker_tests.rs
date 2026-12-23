@@ -20,11 +20,7 @@ fn project(notes: u64) -> (Arc<PlumDocument>, History) {
             group: 0,
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     (Arc::new(d), h)
@@ -39,28 +35,15 @@ const EDIT: [Capability; 2] = [Capability::ReadProject, Capability::EditNotes];
 
 #[test]
 fn an_instruction_budget_stops_a_script_with_its_own_category() {
-    let h = Host::new(
-        Limits {
-            instructions: Some(1_000_000),
-            ..Limits::default()
-        },
-        [],
-    )
-    .unwrap();
-    let e = h
-        .run("spin.lua", "local n = 0\nwhile true do n = n + 1 end")
-        .unwrap_err();
+    let h = Host::new(Limits { instructions: Some(1_000_000), ..Limits::default() }, []).unwrap();
+    let e = h.run("spin.lua", "local n = 0\nwhile true do n = n + 1 end").unwrap_err();
     assert_eq!(e.category, Category::Budget, "{e}");
     assert_eq!(e.category.name(), "budget");
     assert!(e.message.contains("1000000 instructions"), "{e}");
     assert_eq!(e.line, Some(2));
     // Each run has its own count.
     assert_eq!(
-        h.run(
-            "ok.lua",
-            "local s = 0 for i = 1, 1000 do s = s + i end return s"
-        )
-        .unwrap(),
+        h.run("ok.lua", "local s = 0 for i = 1, 1000 do s = s + i end return s").unwrap(),
         Plain::Integer(500_500)
     );
 }
@@ -68,14 +51,7 @@ fn an_instruction_budget_stops_a_script_with_its_own_category() {
 #[test]
 fn output_notes_are_counted_before_anything_is_built() {
     let (doc, mut h) = project(100);
-    let host = Host::new(
-        Limits {
-            max_output_notes: 150,
-            ..Limits::default()
-        },
-        EDIT,
-    )
-    .unwrap();
+    let host = Host::new(Limits { max_output_notes: 150, ..Limits::default() }, EDIT).unwrap();
     host.set_world(Some(world(&doc, &mut h)));
     // 100 changed + 60 duplicated > 150: refused at the duplicate, before
     // a note is built; the run fails and nothing is committed.
@@ -108,15 +84,9 @@ fn output_notes_are_counted_before_anything_is_built() {
 fn a_script_on_a_worker_never_blocks_the_ui_thread() {
     let (doc, mut h) = project(1000);
     let scripts = Scripts::default();
-    let mut w = ScriptWorker::spawn(
-        Limits {
-            time: Duration::from_secs(60),
-            ..Limits::default()
-        },
-        EDIT.to_vec(),
-        &scripts,
-    )
-    .unwrap();
+    let mut w =
+        ScriptWorker::spawn(Limits { time: Duration::from_secs(60), ..Limits::default() }, EDIT.to_vec(), &scripts)
+            .unwrap();
     // A script that reports progress, then waits to be canceled.
     w.submit(ScriptJob {
         file: "long.lua".into(),
@@ -143,12 +113,8 @@ fn a_script_on_a_worker_never_blocks_the_ui_thread() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(seen, "progress reached the UI thread");
-    let refused = w.submit(ScriptJob {
-        file: "x.lua".into(),
-        source: "return 1".into(),
-        world: None,
-        time_limit: None,
-    });
+    let refused =
+        w.submit(ScriptJob { file: "x.lua".into(), source: "return 1".into(), world: None, time_limit: None });
     assert!(refused.is_err(), "one job at a time");
     // Closing PlumSpirit: the app's registry cancels it.
     assert_eq!(scripts.cancel_all(), 1);
@@ -177,13 +143,8 @@ fn a_script_on_a_worker_never_blocks_the_ui_thread() {
     assert_eq!(commits.apply(&mut h, &mut doc).unwrap(), 1);
     assert_eq!(h.undo_label(), Some("Worker edit"));
     // Dropping a busy worker never waits.
-    w.submit(ScriptJob {
-        file: "spin.lua".into(),
-        source: "while true do end".into(),
-        world: None,
-        time_limit: None,
-    })
-    .unwrap();
+    w.submit(ScriptJob { file: "spin.lua".into(), source: "while true do end".into(), world: None, time_limit: None })
+        .unwrap();
     let t = Instant::now();
     drop(w);
     assert!(t.elapsed() < Duration::from_millis(100));

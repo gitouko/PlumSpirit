@@ -1,6 +1,5 @@
-//! v0.2 stress fixtures (contract §84/§85): native projects of every size and
-//! shape, tempo- and meter-changing MIDI, dense simultaneous notes, velocity-heavy
-//! editing, extreme valid BPM/PPQN and invalid input.
+//! v0.2 stress fixtures (contract §84/§85): native projects of every size and shape, tempo- and meter-changing MIDI,
+//! dense simultaneous notes, velocity-heavy editing, extreme valid BPM/PPQN and invalid input.
 //!
 //! The quick fixtures run with `cargo test`. The heavyweight ones are `#[ignore]`d:
 //!
@@ -12,18 +11,13 @@ mod common;
 
 use common::*;
 use plumspirit_engine::history::{History, HistoryLimits, Operation, Outcome};
-use plumspirit_engine::midi::{
-    export_to_bytes_with, import_bytes, plan_export, validate_exported_bytes,
-};
+use plumspirit_engine::midi::{export_to_bytes_with, import_bytes, plan_export, validate_exported_bytes};
 use plumspirit_engine::model::project::{MAX_BPM_TEXT, MIN_BPM_TEXT};
 use plumspirit_engine::model::timing::{MAX_NATIVE_PPQN, parse_ppqn};
 use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, OnionMode, PlumDocument, TempoFidelity, TempoMap,
-    TrackId,
+    Bpm, NoteAttrs, NoteOffKind, NoteRecord, OnionMode, PlumDocument, TempoFidelity, TempoMap, TrackId,
 };
-use plumspirit_engine::native::{
-    LupControl, load_project, project_from_bytes, project_to_bytes, save_project,
-};
+use plumspirit_engine::native::{LupControl, load_project, project_from_bytes, project_to_bytes, save_project};
 use plumspirit_engine::playback::{PlaybackIndex, Scheduler, SchedulerLimits, SynthSink};
 use plumspirit_engine::view::grid::MeterMap;
 use std::collections::HashMap;
@@ -92,8 +86,7 @@ fn run_to_end(s: &mut Scheduler, p: &mut Probe, max_blocks: usize) -> usize {
 }
 
 // ---------------------------------------------------------------------------------
-// Native projects
-// ---------------------------------------------------------------------------------
+// Native projects ---------------------------------------------------------------------------------
 
 #[test]
 fn empty_project_roundtrips_through_disk() {
@@ -119,21 +112,9 @@ fn many_track_onion_project_roundtrips_and_exports() {
     }
     for t in 0..tracks {
         let recs: Vec<NoteRecord> = (0..200u64)
-            .map(|i| {
-                note(
-                    i * 120,
-                    100,
-                    (t % 100) as u8 + 10,
-                    (i % 127) as u8 + 1,
-                    (t % 16) as u8,
-                )
-            })
+            .map(|i| note(i * 120, 100, (t % 100) as u8 + 10, (i % 127) as u8 + 1, (t % 16) as u8))
             .collect();
-        doc.track_mut(t)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        doc.track_mut(t).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     // Delete one track: its id stays in the onion list (ignored when drawing).
     let deleted = doc.track(7).unwrap().id();
@@ -166,8 +147,7 @@ fn many_track_onion_project_roundtrips_and_exports() {
 }
 
 // ---------------------------------------------------------------------------------
-// Tempo- and meter-changing MIDI
-// ---------------------------------------------------------------------------------
+// Tempo- and meter-changing MIDI ---------------------------------------------------------------------------------
 
 #[test]
 fn tempo_changing_midi_times_every_note_exactly() {
@@ -223,11 +203,7 @@ fn tempo_changing_midi_times_every_note_exactly() {
         num * sr / (u128::from(ppqn) * 1_000_000)
     };
     for tick in (0..240_000u64).step_by(997) {
-        assert_eq!(
-            u128::from(map.frame_at_tick(tick)),
-            exact_frame(tick),
-            "tick {tick}"
-        );
+        assert_eq!(u128::from(map.frame_at_tick(tick)), exact_frame(tick), "tick {tick}");
         assert!(map.tick_at_frame(map.frame_at_tick(tick)) <= tick);
     }
     // The scheduler starts each note in the 64-frame block containing its frame.
@@ -265,9 +241,7 @@ fn time_signature_changes_drive_measure_navigation() {
     let bytes = smf(1, ppqn as u16, &[t0, t1.eot(20_000)]);
     let (doc, _) = import_bytes(&bytes).unwrap();
     let meter = MeterMap::new(doc.division(), &doc.meter_events(1));
-    let expected = [
-        0u64, 1_920, 3_840, 5_280, 6_720, 8_400, 10_080, 12_480, 14_880,
-    ];
+    let expected = [0u64, 1_920, 3_840, 5_280, 6_720, 8_400, 10_080, 12_480, 14_880];
     let mut at = 0;
     for w in expected.windows(2) {
         assert_eq!(meter.next_bar(at), Some(w[1]), "next after {at}");
@@ -282,29 +256,15 @@ fn time_signature_changes_drive_measure_navigation() {
 }
 
 // ---------------------------------------------------------------------------------
-// Playback limits
-// ---------------------------------------------------------------------------------
+// Playback limits ---------------------------------------------------------------------------------
 
 #[test]
 fn dense_simultaneous_notes_degrade_predictably() {
     // 100,000 notes starting at tick 0, every channel and pitch many times over.
     let mut doc = PlumDocument::new_project("Dense".into(), Bpm::DEFAULT, 480);
-    let recs: Vec<NoteRecord> = (0..100_000u64)
-        .map(|i| {
-            note(
-                0,
-                480 + i % 480,
-                (i % 128) as u8,
-                100,
-                ((i / 128) % 16) as u8,
-            )
-        })
-        .collect();
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    let recs: Vec<NoteRecord> =
+        (0..100_000u64).map(|i| note(0, 480 + i % 480, (i % 128) as u8, 100, ((i / 128) % 16) as u8)).collect();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let before = doc.state_fingerprint();
     let idx = Arc::new(PlaybackIndex::build(&doc, 48_000));
     let limits = SchedulerLimits::default();
@@ -320,22 +280,14 @@ fn dense_simultaneous_notes_degrade_predictably() {
     for &(f, ..) in &p.ons {
         *per_block.entry(f).or_default() += 1;
     }
-    assert!(
-        per_block
-            .values()
-            .all(|&n| n <= limits.max_note_ons_per_block)
-    );
+    assert!(per_block.values().all(|&n| n <= limits.max_note_ons_per_block));
     assert_eq!(st.note_ons + st.note_ons_skipped, 100_000);
     assert!(st.note_ons_skipped > 0);
     assert!(st.peak_pending_offs <= limits.max_pending_offs);
     assert_eq!(st.note_offs, st.note_ons);
     assert_eq!(p.stuck(), 0, "every started note was released");
     assert_eq!(s.pending_offs(), 0);
-    assert_eq!(
-        doc.state_fingerprint(),
-        before,
-        "playback never changes the project"
-    );
+    assert_eq!(doc.state_fingerprint(), before, "playback never changes the project");
     println!(
         "dense 100k simultaneous: {} started, {} skipped, peak pending {}, scheduled in {elapsed:?}",
         st.note_ons, st.note_ons_skipped, st.peak_pending_offs
@@ -343,68 +295,30 @@ fn dense_simultaneous_notes_degrade_predictably() {
 }
 
 // ---------------------------------------------------------------------------------
-// Velocity-heavy editing
-// ---------------------------------------------------------------------------------
+// Velocity-heavy editing ---------------------------------------------------------------------------------
 
 fn velocity_journey(n: usize) {
     let mut rng = Rng(42);
     let mut doc = PlumDocument::new_project("Velocities".into(), Bpm::DEFAULT, 960);
-    let recs: Vec<NoteRecord> = (0..n as u64)
-        .map(|i| {
-            note(
-                i * 30,
-                60,
-                (rng.below(128)) as u8,
-                1 + rng.below(127) as u8,
-                0,
-            )
-        })
-        .collect();
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, true)
-        .unwrap();
+    let recs: Vec<NoteRecord> =
+        (0..n as u64).map(|i| note(i * 30, 60, (rng.below(128)) as u8, 1 + rng.below(127) as u8, 0)).collect();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
     let original = doc.fingerprint();
     let mut h = History::new(HistoryLimits::default());
     let t = Instant::now();
-    let out = h
-        .apply(
-            &mut doc,
-            Operation::SetVelocity {
-                track: 0.into(),
-                velocity: 64,
-            },
-        )
-        .unwrap();
+    let out = h.apply(&mut doc, Operation::SetVelocity { track: 0.into(), velocity: 64 }).unwrap();
     let apply = t.elapsed();
     assert!(matches!(out, Outcome::Notes(k) if k == n));
-    assert!(
-        doc.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .all(|v| v.attrs.velocity() == 64)
-    );
+    assert!(doc.track(0).unwrap().notes.iter().all(|v| v.attrs.velocity() == 64));
     let bytes = h.bytes();
     let t = Instant::now();
     h.undo(&mut doc).unwrap();
     let undo = t.elapsed();
-    assert_eq!(
-        doc.fingerprint(),
-        original,
-        "undo restores every velocity exactly"
-    );
+    assert_eq!(doc.fingerprint(), original, "undo restores every velocity exactly");
     let t = Instant::now();
     h.redo(&mut doc).unwrap();
     let redo = t.elapsed();
-    assert!(
-        doc.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .all(|v| v.attrs.velocity() == 64)
-    );
+    assert!(doc.track(0).unwrap().notes.iter().all(|v| v.attrs.velocity() == 64));
     h.undo(&mut doc).unwrap();
     assert_eq!(doc.fingerprint(), original);
     doc.track(0).unwrap().notes.validate().unwrap();
@@ -441,26 +355,16 @@ fn extreme_bpm_and_ppqn_never_overflow() {
     ] {
         let bpm = Bpm::parse(bpm_text).unwrap();
         let mut doc = PlumDocument::new_project("Extreme".into(), bpm, ppqn);
-        // The largest gap a single MIDI delta time can store (larger ones are
-        // bridged with filler events since v0.3).
+        // The largest gap a single MIDI delta time can store (larger ones are bridged with filler events since v0.3).
         let far = 0x0FFF_FFFFu64;
         doc.track_mut(0)
             .unwrap()
             .notes
-            .insert_sorted_batch(
-                &[
-                    note(0, 1, 60, 100, 0),
-                    note(far, u64::from(ppqn), 62, 90, 0),
-                ],
-                false,
-            )
+            .insert_sorted_batch(&[note(0, 1, 60, 100, 0), note(far, u64::from(ppqn), 62, 90, 0)], false)
             .unwrap();
         // Exact in the project file.
         let (back, _) = project_from_bytes(&project_to_bytes(&doc).unwrap()).unwrap();
-        assert_eq!(
-            back.conductor().start_tempo(),
-            plumspirit_engine::model::TempoValue::Bpm(bpm)
-        );
+        assert_eq!(back.conductor().start_tempo(), plumspirit_engine::model::TempoValue::Bpm(bpm));
         assert_eq!(back.state_fingerprint(), doc.state_fingerprint());
         // Timing saturates instead of wrapping.
         let map = TempoMap::for_document(&doc, 48_000);
@@ -495,34 +399,14 @@ fn extreme_bpm_and_ppqn_never_overflow() {
 #[test]
 fn invalid_bpm_and_ppqn_input_is_rejected_with_a_reason() {
     for bad in [
-        "",
-        " ",
-        "0",
-        "0.0",
-        "-120",
-        "abc",
-        "12..5",
-        "1.2.3",
-        "NaN",
-        "inf",
-        "1e13",
-        "1000000000001",
-        "0.0000009",
+        "", " ", "0", "0.0", "-120", "abc", "12..5", "1.2.3", "NaN", "inf", "1e13", "1000000000001", "0.0000009",
         "1234567890.1234567891", // 20 significant digits
     ] {
         let e = Bpm::parse(bad);
         assert!(e.is_err(), "BPM {bad:?} must be rejected");
         assert!(!e.unwrap_err().to_string().is_empty());
     }
-    for ok in [
-        "1",
-        "120",
-        "174.5",
-        "0.000001",
-        "1000000000000",
-        "1e3",
-        " 90 ",
-    ] {
+    for ok in ["1", "120", "174.5", "0.000001", "1000000000000", "1e3", " 90 "] {
         assert!(Bpm::parse(ok).is_ok(), "BPM {ok:?} is valid");
     }
     for bad in ["", "0", "-1", "abc", "1.5", "2147483648", "99999999999"] {
@@ -530,12 +414,7 @@ fn invalid_bpm_and_ppqn_input_is_rejected_with_a_reason() {
         assert!(e.is_err(), "PPQN {bad:?} must be rejected");
         assert!(!e.unwrap_err().is_empty());
     }
-    for (ok, v) in [
-        ("960", 960),
-        ("2147483647", MAX_NATIVE_PPQN),
-        ("1_000", 1_000),
-        ("1", 1),
-    ] {
+    for (ok, v) in [("960", 960), ("2147483647", MAX_NATIVE_PPQN), ("1_000", 1_000), ("1", 1)] {
         assert_eq!(parse_ppqn(ok), Ok(v), "PPQN {ok:?}");
     }
 }

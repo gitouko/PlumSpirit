@@ -15,17 +15,12 @@ pub fn decode(data: &[u8]) -> Result<NoteColorPrefs, String> {
     if data.len() > MAX_BYTES {
         return Err("The preset exceeds 16 KiB.".into());
     }
-    let v: Value =
-        serde_json::from_slice(data).map_err(|_| "The preset is not valid JSON.".to_string())?;
+    let v: Value = serde_json::from_slice(data).map_err(|_| "The preset is not valid JSON.".to_string())?;
     let o = v.as_object().ok_or("The preset must be a JSON object.")?;
-    if o.keys()
-        .any(|k| !["format", "version", "mode", "seed", "count", "colors"].contains(&k.as_str()))
-    {
+    if o.keys().any(|k| !["format", "version", "mode", "seed", "count", "colors"].contains(&k.as_str())) {
         return Err("The preset contains an unsupported field.".into());
     }
-    if o.get("format").and_then(Value::as_str) != Some(FORMAT)
-        || o.get("version").and_then(Value::as_u64) != Some(1)
-    {
+    if o.get("format").and_then(Value::as_str) != Some(FORMAT) || o.get("version").and_then(Value::as_u64) != Some(1) {
         return Err("This is not a supported version 1 Note Color Preset.".into());
     }
     let mode = o
@@ -33,14 +28,8 @@ pub fn decode(data: &[u8]) -> Result<NoteColorPrefs, String> {
         .and_then(Value::as_str)
         .and_then(NoteColorMode::from_key)
         .ok_or("The preset's note color mode is invalid.")?;
-    let seed = o
-        .get("seed")
-        .and_then(Value::as_u64)
-        .ok_or("The preset seed must be an unsigned whole number.")?;
-    let colors = o
-        .get("colors")
-        .and_then(Value::as_array)
-        .ok_or("The preset colors must be an array.")?;
+    let seed = o.get("seed").and_then(Value::as_u64).ok_or("The preset seed must be an unsigned whole number.")?;
+    let colors = o.get("colors").and_then(Value::as_array).ok_or("The preset colors must be an array.")?;
     if colors.len() > 16 || o.get("count").and_then(Value::as_u64) != Some(colors.len() as u64) {
         return Err("The preset count must match its 0 to 16 colors.".into());
     }
@@ -48,13 +37,10 @@ pub fn decode(data: &[u8]) -> Result<NoteColorPrefs, String> {
         .iter()
         .map(|v| {
             if let Some(s) = v.as_str() {
-                return crate::settings::parse_hex_rgb(s)
-                    .ok_or("A preset color is not #RRGGBB.".to_string());
+                return crate::settings::parse_hex_rgb(s).ok_or("A preset color is not #RRGGBB.".to_string());
             }
-            let a = v
-                .as_array()
-                .filter(|a| a.len() == 3)
-                .ok_or("A preset RGB color must have three bytes.".to_string())?;
+            let a =
+                v.as_array().filter(|a| a.len() == 3).ok_or("A preset RGB color must have three bytes.".to_string())?;
             let byte = |i: usize| {
                 a[i].as_u64()
                     .and_then(|n| u8::try_from(n).ok())
@@ -68,22 +54,14 @@ pub fn decode(data: &[u8]) -> Result<NoteColorPrefs, String> {
 pub fn load(path: &Path) -> Result<NoteColorPrefs, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("Could not open the preset: {e}."))?;
     let mut data = Vec::new();
-    f.take((MAX_BYTES + 1) as u64)
-        .read_to_end(&mut data)
-        .map_err(|e| format!("Could not read the preset: {e}."))?;
+    f.take((MAX_BYTES + 1) as u64).read_to_end(&mut data).map_err(|e| format!("Could not read the preset: {e}."))?;
     decode(&data)
 }
 pub fn merge(
-    active: &NoteColorPrefs,
-    imported: &NoteColorPrefs,
-    slots: &[bool; 16],
-    mode_seed: bool,
+    active: &NoteColorPrefs, imported: &NoteColorPrefs, slots: &[bool; 16], mode_seed: bool,
 ) -> NoteColorPrefs {
     let palette = NotePalette::new(active.clone());
-    let source = NotePalette::new(NoteColorPrefs {
-        mode: NoteColorMode::Manual,
-        ..imported.clone()
-    });
+    let source = NotePalette::new(NoteColorPrefs { mode: NoteColorMode::Manual, ..imported.clone() });
     let mut next = active.clone();
     if slots.iter().any(|s| *s) {
         next.manual = (0..16)
@@ -129,11 +107,7 @@ pub fn track_adapter(mode: crate::ui::theme::TrackColorMode, colors: &[[u8; 3]])
 }
 impl Kind {
     fn file_name(self) -> &'static str {
-        if self == Self::Note {
-            "note-colors.json"
-        } else {
-            "track-colors.json"
-        }
+        if self == Self::Note { "note-colors.json" } else { "track-colors.json" }
     }
     fn label(self) -> &'static str {
         if self == Self::Note { "Note" } else { "Track" }
@@ -153,8 +127,8 @@ impl Kind {
         if self == Self::Note {
             return encode(p);
         }
-        let mut v: Value = serde_json::from_slice(&encode(p)?)
-            .map_err(|_| "Could not encode the Track Color Preset.")?;
+        let mut v: Value =
+            serde_json::from_slice(&encode(p)?).map_err(|_| "Could not encode the Track Color Preset.")?;
         v["format"] = json!("plumspirit.track-colors");
         v["mode"] = json!(track_mode(p.mode).key());
         v.as_object_mut().unwrap().remove("seed");
@@ -167,11 +141,9 @@ impl Kind {
         if data.len() > MAX_BYTES {
             return Err("The preset exceeds 16 KiB.".into());
         }
-        let mut v: Value = serde_json::from_slice(data)
-            .map_err(|_| "The preset is not valid JSON.".to_string())?;
+        let mut v: Value = serde_json::from_slice(data).map_err(|_| "The preset is not valid JSON.".to_string())?;
         let o = v.as_object().ok_or("The preset must be a JSON object.")?;
-        if o.keys()
-            .any(|k| !["format", "version", "mode", "count", "colors"].contains(&k.as_str()))
+        if o.keys().any(|k| !["format", "version", "mode", "count", "colors"].contains(&k.as_str()))
             || o.get("format").and_then(Value::as_str) != Some("plumspirit.track-colors")
             || o.get("version").and_then(Value::as_u64) != Some(1)
         {
@@ -185,17 +157,13 @@ impl Kind {
         v["format"] = json!(FORMAT);
         v["mode"] = json!(track_adapter(mode, &[]).mode.key());
         v["seed"] = json!(0);
-        decode(
-            &serde_json::to_vec(&v)
-                .map_err(|_| "Could not decode the Track Color Preset.".to_string())?,
-        )
+        decode(&serde_json::to_vec(&v).map_err(|_| "Could not decode the Track Color Preset.".to_string())?)
     }
     fn load(self, path: &Path) -> Result<NoteColorPrefs, String> {
         if self == Self::Note {
             return load(path);
         }
-        let f =
-            std::fs::File::open(path).map_err(|e| format!("Could not open the preset: {e}."))?;
+        let f = std::fs::File::open(path).map_err(|e| format!("Could not open the preset: {e}."))?;
         let mut bytes = Vec::new();
         f.take((MAX_BYTES + 1) as u64)
             .read_to_end(&mut bytes)
@@ -203,21 +171,15 @@ impl Kind {
         self.decode(&bytes)
     }
     fn merge(
-        self,
-        active: &NoteColorPrefs,
-        imported: &NoteColorPrefs,
-        slots: &[bool; 16],
-        mode_seed: bool,
+        self, active: &NoteColorPrefs, imported: &NoteColorPrefs, slots: &[bool; 16], mode_seed: bool,
     ) -> NoteColorPrefs {
         if self == Self::Note {
             return merge(active, imported, slots, mode_seed);
         }
         let mut next = active.clone();
         if slots.iter().any(|b| *b) {
-            let a = crate::ui::theme::TrackPalette::new(track_mode(active.mode), 0..16)
-                .with_manual(&active.manual);
-            let b = crate::ui::theme::TrackPalette::new(track_mode(imported.mode), 0..16)
-                .with_manual(&imported.manual);
+            let a = crate::ui::theme::TrackPalette::new(track_mode(active.mode), 0..16).with_manual(&active.manual);
+            let b = crate::ui::theme::TrackPalette::new(track_mode(imported.mode), 0..16).with_manual(&imported.manual);
             next.manual = (0..16)
                 .map(|i| {
                     let c = if slots[i] { &b } else { &a };
@@ -237,14 +199,11 @@ impl Kind {
             super::note_colors::preview(ui, &NotePalette::new(p.clone()), dark);
             return;
         }
-        let palette =
-            crate::ui::theme::TrackPalette::new(track_mode(p.mode), 0..24).with_manual(&p.manual);
+        let palette = crate::ui::theme::TrackPalette::new(track_mode(p.mode), 0..24).with_manual(&p.manual);
         ui.horizontal_wrapped(|ui| {
             for i in 0..24 {
-                let (r, resp) =
-                    ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(r, 0.0, palette.color(i, None, dark, 255));
+                let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 0.0, palette.color(i, None, dark, 255));
                 resp.on_hover_text(format!("Track {}", i + 1));
             }
         });
@@ -261,32 +220,17 @@ pub struct PresetUi {
 }
 impl Default for PresetUi {
     fn default() -> Self {
-        Self {
-            path: String::new(),
-            pending: None,
-            replace: true,
-            slots: [true; 16],
-            mode_seed: false,
-            message: None,
-        }
+        Self { path: String::new(), pending: None, replace: true, slots: [true; 16], mode_seed: false, message: None }
     }
 }
 impl PresetUi {
     pub fn draw(
-        &mut self,
-        ui: &mut egui::Ui,
-        active: &NoteColorPrefs,
-        dark: bool,
-        kind: Kind,
+        &mut self, ui: &mut egui::Ui, active: &NoteColorPrefs, dark: bool, kind: Kind,
     ) -> Option<NoteColorPrefs> {
         let mut result = None;
         ui.separator();
         ui.label(egui::RichText::new(format!("{} Color Presets", kind.label())).strong());
-        ui.add(
-            egui::TextEdit::singleline(&mut self.path)
-                .hint_text("Preset file (.json)")
-                .desired_width(280.0),
-        );
+        ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Preset file (.json)").desired_width(280.0));
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Import Preset…")
@@ -319,15 +263,12 @@ impl PresetUi {
                 .clicked()
             {
                 let path = super::files::pick_color_preset(true, kind.file_name()).or_else(|| {
-                    (!super::files::NATIVE_DIALOGS && !self.path.trim().is_empty())
-                        .then(|| self.path.clone().into())
+                    (!super::files::NATIVE_DIALOGS && !self.path.trim().is_empty()).then(|| self.path.clone().into())
                 });
                 if let Some(path) = path {
                     self.path = path.display().to_string();
                     self.message = Some(
-                        match kind
-                            .encode(active)
-                            .and_then(|data| std::fs::write(path, data).map_err(|e| e.to_string()))
+                        match kind.encode(active).and_then(|data| std::fs::write(path, data).map_err(|e| e.to_string()))
                         {
                             Ok(()) => (format!("{} Color Preset saved.", kind.label()), false),
                             Err(e) => (format!("Could not save the preset: {e}."), true),
@@ -337,9 +278,7 @@ impl PresetUi {
             }
             if ui
                 .button(format!("Reset {} Preferences", kind.label()))
-                .on_hover_text(
-                    "Restore this color panel; the other color panel and UI Accent Color are kept.",
-                )
+                .on_hover_text("Restore this color panel; the other color panel and UI Accent Color are kept.")
                 .clicked()
             {
                 result = Some(NoteColorPrefs::default());
@@ -347,22 +286,10 @@ impl PresetUi {
             }
         });
         if let Some(p) = self.pending.clone() {
-            ui.label(format!(
-                "Import preview: {} · {} stored colors",
-                kind.mode_label(&p),
-                p.manual.len()
-            ));
+            ui.label(format!("Import preview: {} · {} stored colors", kind.mode_label(&p), p.manual.len()));
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(
-                    &mut self.replace,
-                    true,
-                    format!("Replace {} Preferences", kind.label()),
-                );
-                ui.radio_value(
-                    &mut self.replace,
-                    false,
-                    "Merge Selected Colors into Manual",
-                );
+                ui.radio_value(&mut self.replace, true, format!("Replace {} Preferences", kind.label()));
+                ui.radio_value(&mut self.replace, false, "Merge Selected Colors into Manual");
             });
             if !self.replace {
                 ui.horizontal_wrapped(|ui| {
@@ -372,18 +299,10 @@ impl PresetUi {
                 });
                 ui.checkbox(
                     &mut self.mode_seed,
-                    if kind == Kind::Note {
-                        "Use Imported Mode and Seed"
-                    } else {
-                        "Use Imported Mode"
-                    },
+                    if kind == Kind::Note { "Use Imported Mode and Seed" } else { "Use Imported Mode" },
                 );
             }
-            let preview = if self.replace {
-                p.clone()
-            } else {
-                kind.merge(active, &p, &self.slots, self.mode_seed)
-            };
+            let preview = if self.replace { p.clone() } else { kind.merge(active, &p, &self.slots, self.mode_seed) };
             kind.preview(ui, &preview, dark);
             ui.horizontal(|ui| {
                 if ui.button("Apply Import").clicked() {
@@ -422,17 +341,9 @@ mod tests {
                 assert!(decode(&bytes).is_err());
             }
         }
-        assert!(
-            Kind::Track
-                .decode(&encode(&NoteColorPrefs::default()).unwrap())
-                .is_err()
-        );
-        let good: Value = serde_json::from_slice(
-            &Kind::Track
-                .encode(&track_adapter(T::Manual, &[[3, 7, 11]]))
-                .unwrap(),
-        )
-        .unwrap();
+        assert!(Kind::Track.decode(&encode(&NoteColorPrefs::default()).unwrap()).is_err());
+        let good: Value =
+            serde_json::from_slice(&Kind::Track.encode(&track_adapter(T::Manual, &[[3, 7, 11]])).unwrap()).unwrap();
         for (k, v) in [
             ("version", json!(99)),
             ("mode", json!("random")),
@@ -444,12 +355,7 @@ mod tests {
         ] {
             let mut bad = good.clone();
             bad[k] = v;
-            assert!(
-                Kind::Track
-                    .decode(&serde_json::to_vec(&bad).unwrap())
-                    .is_err(),
-                "{bad}"
-            );
+            assert!(Kind::Track.decode(&serde_json::to_vec(&bad).unwrap()).is_err(), "{bad}");
         }
         assert!(Kind::Track.decode(&vec![b' '; MAX_BYTES + 1]).is_err());
     }
@@ -465,35 +371,20 @@ mod tests {
         let before = TrackPalette::new(T::Curated, 0..16);
         for i in 0..16 {
             let c = before.color(i, None, true, 255);
-            assert_eq!(
-                p.manual[i as usize],
-                if i == 3 {
-                    [150, 20, 230]
-                } else {
-                    [c.r(), c.g(), c.b()]
-                }
-            );
+            assert_eq!(p.manual[i as usize], if i == 3 { [150, 20, 230] } else { [c.r(), c.g(), c.b()] });
         }
-        assert_eq!(
-            Kind::Track.merge(&active, &imported, &[false; 16], false),
-            active
-        );
+        assert_eq!(Kind::Track.merge(&active, &imported, &[false; 16], false), active);
     }
 
     #[test]
     fn every_note_mode_round_trips_exactly_and_malformed_presets_are_rejected() {
         for mode in NoteColorMode::ALL {
             for n in [0, 3, 16] {
-                let p = NoteColorPrefs {
-                    mode,
-                    seed: u64::MAX,
-                    manual: vec![[2, 40, 210]; n],
-                };
+                let p = NoteColorPrefs { mode, seed: u64::MAX, manual: vec![[2, 40, 210]; n] };
                 assert_eq!(decode(&encode(&p).unwrap()).unwrap(), p);
             }
         }
-        let good: Value =
-            serde_json::from_slice(&encode(&NoteColorPrefs::default()).unwrap()).unwrap();
+        let good: Value = serde_json::from_slice(&encode(&NoteColorPrefs::default()).unwrap()).unwrap();
         for (key, value) in [
             ("version", json!(2)),
             ("format", json!("other")),
@@ -517,53 +408,32 @@ mod tests {
         let mut rgb = good;
         rgb["colors"] = json!([[0, 128, 255]]);
         rgb["count"] = json!(1);
-        assert_eq!(
-            decode(&serde_json::to_vec(&rgb).unwrap()).unwrap().manual,
-            [[0, 128, 255]]
-        );
+        assert_eq!(decode(&serde_json::to_vec(&rgb).unwrap()).unwrap().manual, [[0, 128, 255]]);
     }
     #[test]
     fn merging_changes_only_selected_color_slots_and_requested_mode_seed() {
-        let active = NoteColorPrefs {
-            mode: NoteColorMode::Manual,
-            seed: 71,
-            manual: vec![[20, 80, 140]; 16],
-        };
-        let imported = NoteColorPrefs {
-            mode: NoteColorMode::Rainbow16,
-            seed: 999,
-            manual: vec![[220, 40, 70]; 16],
-        };
+        let active = NoteColorPrefs { mode: NoteColorMode::Manual, seed: 71, manual: vec![[20, 80, 140]; 16] };
+        let imported = NoteColorPrefs { mode: NoteColorMode::Rainbow16, seed: 999, manual: vec![[220, 40, 70]; 16] };
         let mut slots = [false; 16];
         slots[7] = true;
         let m = merge(&active, &imported, &slots, false);
         assert_eq!(m.seed, 71);
         assert_eq!(m.mode, NoteColorMode::Manual);
         for i in 0..16 {
-            assert_eq!(
-                m.manual[i],
-                if i == 7 { [220, 40, 70] } else { [20, 80, 140] }
-            );
+            assert_eq!(m.manual[i], if i == 7 { [220, 40, 70] } else { [20, 80, 140] });
         }
         assert_eq!(merge(&active, &imported, &[false; 16], false), active);
-        assert_eq!(
-            merge(&active, &imported, &[false; 16], true).mode,
-            NoteColorMode::Rainbow16
-        );
+        assert_eq!(merge(&active, &imported, &[false; 16], true).mode, NoteColorMode::Rainbow16);
     }
     #[test]
     fn oversized_files_are_bounded_and_a_preview_does_not_apply_itself() {
-        let path =
-            std::env::temp_dir().join(format!("plumspirit-colors-big-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("plumspirit-colors-big-{}", std::process::id()));
         std::fs::write(&path, vec![b'x'; MAX_BYTES + 100]).unwrap();
         assert!(load(&path).is_err());
         let ctx = egui::Context::default();
         let active = NoteColorPrefs::default();
         let mut state = PresetUi {
-            pending: Some(NoteColorPrefs {
-                mode: NoteColorMode::Rainbow16,
-                ..Default::default()
-            }),
+            pending: Some(NoteColorPrefs { mode: NoteColorMode::Rainbow16, ..Default::default() }),
             ..Default::default()
         };
         let mut applied = None;

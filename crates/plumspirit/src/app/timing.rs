@@ -1,14 +1,11 @@
 //! Select Range, the loop, playback speed and Playing Time.
 //!
-//! * **Select Range** selects by musical position (`Measure:Tick`, `Measure`
-//!   or `Measure:Beat:Tick`, measures 1-based, offsets 0-based, through the
-//!   Conductor's time signatures) over the half-open interval `[From, To)`:
-//!   notes by onset (or, optionally, every note sounding in it) in the chosen
-//!   tracks, or the events of an Event Graph.
+//! * **Select Range** selects by musical position (`Measure:Tick`, `Measure` or `Measure:Beat:Tick`, measures 1-based,
+//!   offsets 0-based, through the Conductor's time signatures) over the half-open interval `[From, To)`: notes by onset
+//!   (or, optionally, every note sounding in it) in the chosen tracks, or the events of an Event Graph.
 //! * **Loop**: `[start, end)` in ticks; transport state saved with the project
 //!   (`.lup`, outside undo). It never moves notes.
-//! * **Speed**: an audition multiplier (user setting), never written to the
-//!   project or the MIDI file.
+//! * **Speed**: an audition multiplier (user setting), never written to the project or the MIDI file.
 //! * **Playing Time**: durations from the Conductor's tempo map (steps and
 //!   ramps), as musical time or at the current playback speed.
 
@@ -20,9 +17,7 @@ use crate::ui::theme::{self, space};
 use egui::RichText;
 use plumspirit_engine::editor::controllers::{self, collect_points, graph_controller};
 use plumspirit_engine::midi::group_digits;
-use plumspirit_engine::model::duration::{
-    TimeBasis, TimeMap, format_duration, parse_minutes_seconds,
-};
+use plumspirit_engine::model::duration::{TimeBasis, TimeMap, format_duration, parse_minutes_seconds};
 use plumspirit_engine::model::tempo::Speed;
 use plumspirit_engine::model::{GraphTarget, LoopConfig, PlumDocument, TrackId};
 use plumspirit_engine::view::grid::MeterMap;
@@ -91,21 +86,14 @@ impl PlumSpiritApp {
             .enumerate()
             .map(|(i, (t, l))| (t.id(), format!("{}  {l}", i + 1)))
             .collect();
-        let active = doc
-            .track(self.active_track())
-            .map_or(TrackId(0), |t| t.id());
+        let active = doc.track(self.active_track()).map_or(TrackId(0), |t| t.id());
         let (from, to) = match (self.time_selection, self.meter_map()) {
             (Some((a, b)), Some(m)) => (m.format_measure_tick(a), m.format_measure_tick(b)),
             (_, Some(m)) if m.is_musical() => ("1:0".into(), "2:0".into()),
             _ => ("0".into(), "1920".into()),
         };
-        let labels = [0, 1].map(|s| {
-            format!(
-                "Event Graph {} ({})",
-                s + 1,
-                controllers::graph_label(self.shown_target(s))
-            )
-        });
+        let labels =
+            [0, 1].map(|s| format!("Event Graph {} ({})", s + 1, controllers::graph_label(self.shown_target(s))));
         let last = tracks.last().map_or(active, |t| t.0);
         let selected_tracks = self.selected_tracks.len();
         let musical = self.meter_map().is_some_and(MeterMap::is_musical);
@@ -133,11 +121,7 @@ impl PlumSpiritApp {
     /// Parses a range position: `M`, `M:T` or `M:B:T` (musical projects) or ticks.
     fn parse_range_position(meter: &MeterMap, text: &str) -> Result<u64, String> {
         let t = text.trim();
-        if meter.is_musical() {
-            meter.parse_position(t)
-        } else {
-            super::dialogs::parse_tick(t, "position")
-        }
+        if meter.is_musical() { meter.parse_position(t) } else { super::dialogs::parse_tick(t, "position") }
     }
 
     /// Apply in Select Range.
@@ -170,9 +154,7 @@ impl PlumSpiritApp {
                 let session = self.session_view().map(|v| v.target);
                 let (c0, c1) = self.range_to_content((t0, t1));
                 let Some(doc) = self.doc_mut() else {
-                    return Err(
-                        "The project is busy; try again when the current job finishes.".into(),
-                    );
+                    return Err("The project is busy; try again when the current job finishes.".into());
                 };
                 let (mut total, mut tracks) = (0usize, 0usize);
                 for &i in &indices {
@@ -226,11 +208,7 @@ impl PlumSpiritApp {
                     ),
                     StatusKind::Info,
                 );
-                self.tasks.finish(
-                    format!("Selected {} event(s)", group_digits(n as u64)),
-                    started,
-                    TaskOutcome::Done,
-                );
+                self.tasks.finish(format!("Selected {} event(s)", group_digits(n as u64)), started, TaskOutcome::Done);
             }
         }
         self.time_selection = Some((t0, t1));
@@ -247,60 +225,36 @@ impl PlumSpiritApp {
         Ok(match d.scope {
             TrackScope::Current => {
                 if self.conductor_selected() {
-                    return Err(
-                        "The Conductor has no notes; select a track or choose another scope."
-                            .into(),
-                    );
+                    return Err("The Conductor has no notes; select a track or choose another scope.".into());
                 }
                 vec![active]
             }
             TrackScope::All => (0..doc.track_count()).collect(),
             TrackScope::Selected => {
-                let mut v: Vec<usize> = self
-                    .selected_tracks
-                    .iter()
-                    .filter_map(|id| doc.index_of(*id))
-                    .collect();
+                let mut v: Vec<usize> = self.selected_tracks.iter().filter_map(|id| doc.index_of(*id)).collect();
                 if !self.conductor_selected() && !v.contains(&active) {
                     v.push(active);
                 }
                 v.sort_unstable();
                 if v.is_empty() {
-                    return Err(
-                        "No tracks are selected (Ctrl+click tracks in the track list).".into(),
-                    );
+                    return Err("No tracks are selected (Ctrl+click tracks in the track list).".into());
                 }
                 v
             }
             TrackScope::Between => {
-                let a = doc
-                    .index_of(d.from_track)
-                    .ok_or("The “From” track no longer exists.")?;
-                let b = doc
-                    .index_of(d.until_track)
-                    .ok_or("The “Until” track no longer exists.")?;
+                let a = doc.index_of(d.from_track).ok_or("The “From” track no longer exists.")?;
+                let b = doc.index_of(d.until_track).ok_or("The “Until” track no longer exists.")?;
                 (a.min(b)..=a.max(b)).collect()
             }
         })
     }
 
     /// Selects graph `slot`'s events with ticks in `[t0, t1)`.
-    fn select_graph_range(
-        &mut self,
-        slot: usize,
-        t0: u64,
-        t1: u64,
-        add: bool,
-    ) -> Result<usize, String> {
+    fn select_graph_range(&mut self, slot: usize, t0: u64, t1: u64, add: bool) -> Result<usize, String> {
         let target = self.shown_target(slot);
         let channel = self.graph_slot(slot).channel;
-        let doc = self
-            .open
-            .as_ref()
-            .map(|o| o.doc.clone())
-            .ok_or("No project is open.")?;
-        // The roll's events and the range on its axis (an opened clip's
-        // content; V09-S11).
+        let doc = self.open.as_ref().map(|o| o.doc.clone()).ok_or("No project is open.")?;
+        // The roll's events and the range on its axis (an opened clip's content; V09-S11).
         let edit = self.edit_target();
         let (c0, c1) = self.range_to_content((t0, t1));
         let view = &mut self.graphs.views[slot];
@@ -330,25 +284,16 @@ impl PlumSpiritApp {
                 n
             }
             GraphTarget::Velocity => {
-                return Err(
-                    "Velocity belongs to the notes: choose “Notes” to select them by range.".into(),
-                );
+                return Err("Velocity belongs to the notes: choose “Notes” to select them by range.".into());
             }
             t => {
                 let kind = graph_controller(t).ok_or("This graph has no events.")?;
                 if self.open.as_ref().is_some_and(|o| o.conductor_selected) {
-                    return Err(
-                        "Select a track first: the graph shows the active track's events.".into(),
-                    );
+                    return Err("Select a track first: the graph shows the active track's events.".into());
                 }
-                let track = plumspirit_engine::editor::note_view(&doc, edit)
-                    .map_err(|_| "No track.".to_owned())?;
+                let track = plumspirit_engine::editor::note_view(&doc, edit).map_err(|_| "No track.".to_owned())?;
                 let pts = collect_points(track.events(), kind, channel);
-                let keys: Vec<usize> = pts
-                    .iter()
-                    .filter(|p| p.tick >= c0 && p.tick < c1)
-                    .map(|p| p.index)
-                    .collect();
+                let keys: Vec<usize> = pts.iter().filter(|p| p.tick >= c0 && p.tick < c1).map(|p| p.index).collect();
                 let n = keys.len();
                 view.bind_controller_revision(
                     crate::piano_roll::render::host_key(track.host()),
@@ -409,16 +354,12 @@ impl PlumSpiritApp {
             d.project_mut().looping.enabled = !cfg.enabled;
         }
         self.sync_loop();
-        self.set_status(
-            if cfg.enabled { "Loop off." } else { "Loop on." },
-            StatusKind::Info,
-        );
+        self.set_status(if cfg.enabled { "Loop off." } else { "Loop on." }, StatusKind::Info);
     }
 
-    /// Loop Selected Time (§083): the loop becomes the time selection (or,
-    /// without one, the span of the selected notes / chapter) and turns on.
-    /// The loop is a copy: changing the time selection afterwards leaves the
-    /// loop where it is until this command runs again.
+    /// Loop Selected Time (§083): the loop becomes the time selection (or, without one, the span of the selected notes
+    /// / chapter) and turns on. The loop is a copy: changing the time selection afterwards leaves the loop where it is
+    /// until this command runs again.
     pub(super) fn loop_to_selection(&mut self) {
         let range = self.selection_span().map(|(r, _)| r);
         match range {
@@ -439,9 +380,8 @@ impl PlumSpiritApp {
         })
     }
 
-    /// Sets (ruler drag, §081) or clears the time selection: the one time
-    /// range that Select Range, Loop Selected Time, tool scopes, Playing Time
-    /// and the range commands read (§082).
+    /// Sets (ruler drag, §081) or clears the time selection: the one time range that Select Range, Loop Selected Time,
+    /// tool scopes, Playing Time and the range commands read (§082).
     pub(super) fn set_time_selection(&mut self, range: Option<(u64, u64)>) {
         self.time_selection = range.filter(|(a, b)| b > a);
         match self.time_selection_text() {
@@ -454,15 +394,11 @@ impl PlumSpiritApp {
     /// their selection (the previous selection of those tracks is replaced).
     pub(super) fn select_in_time_selection(&mut self, indices: &[usize]) {
         let Some((a, b)) = self.time_selection else {
-            self.set_status(
-                "Drag on the ruler to select a time range first.",
-                StatusKind::Warning,
-            );
+            self.set_status("Drag on the ruler to select a time range first.", StatusKind::Warning);
             return;
         };
         let text = self.time_selection_text().unwrap_or_default();
-        // V09-S11: the track with the opened clip selects in the clip's
-        // content, at the selection's content ticks.
+        // V09-S11: the track with the opened clip selects in the clip's content, at the selection's content ticks.
         let session = self.session_view().map(|v| v.target);
         let (ca, cb) = self.range_to_content((a, b));
         let Some(doc) = self.doc_mut() else {
@@ -480,10 +416,7 @@ impl PlumSpiritApp {
             }
         }
         self.set_status(
-            format!(
-                "Selected {} note(s) starting in the time selection {text}.",
-                group_digits(total as u64)
-            ),
+            format!("Selected {} note(s) starting in the time selection {text}.", group_digits(total as u64)),
             StatusKind::Info,
         );
     }
@@ -498,10 +431,7 @@ impl PlumSpiritApp {
             && b.max_end > b.min_start
         {
             // Song time (the opened clip's notes are in content ticks).
-            return Some((
-                (self.to_song(b.min_start), self.to_song(b.max_end)),
-                "span of the selected notes",
-            ));
+            return Some(((self.to_song(b.min_start), self.to_song(b.max_end)), "span of the selected notes"));
         }
         if let Some(id) = self.roll.selected_marker
             && let Some((_, m)) = self.doc().and_then(|d| d.conductor().marker_by_id(id))
@@ -513,10 +443,28 @@ impl PlumSpiritApp {
         None
     }
 
-    /// Keeps the transport's loop equal to the project's.
+    /// Keeps the transport's loop equal to the project's. Without an enabled loop range, Repeat Song (V11-PLY-04) loops
+    /// the whole song: from tick 0 to the end of the content (the same end Go To End uses).
     pub(super) fn sync_loop(&mut self) {
-        let active = self.loop_config().active();
+        let active = repeat_song_range(
+            self.loop_config().active(),
+            self.settings.repeat_song,
+            self.doc().map(|d| d.content_end_tick()),
+        );
         self.transport.set_loop(active);
+    }
+
+    /// Repeat Song on / off (a setting; kept across projects).
+    pub(super) fn toggle_repeat_song(&mut self) {
+        self.settings.repeat_song = !self.settings.repeat_song;
+        self.save_settings();
+        self.sync_loop();
+        let msg = match (self.settings.repeat_song, self.loop_config().active().is_some()) {
+            (true, true) => "Repeat Song on (the Loop range is on and takes precedence).",
+            (true, false) => "Repeat Song on: playback restarts at the song start.",
+            (false, _) => "Repeat Song off.",
+        };
+        self.set_status(msg, StatusKind::Info);
     }
 
     /// Loop requests from the ruler.
@@ -531,10 +479,7 @@ impl PlumSpiritApp {
                     Some(e) => self.set_loop_range(Some((s, e)), false),
                     None => {
                         // No valid end yet: one measure (or 4 beats) from here.
-                        let e = self
-                            .meter_map()
-                            .and_then(|m| m.next_bar(s))
-                            .unwrap_or(s.saturating_add(1920));
+                        let e = self.meter_map().and_then(|m| m.next_bar(s)).unwrap_or(s.saturating_add(1920));
                         self.set_loop_range(Some((s, e)), false);
                     }
                 }
@@ -612,13 +557,7 @@ impl PlumSpiritApp {
             _ => ("—".into(), "—".into()),
         };
         let speed = self.settings.speed;
-        if let Some(Dialog::PlayingTime {
-            lines: l,
-            converted: c,
-            speed: s,
-            ..
-        }) = self.dialog.as_mut()
-        {
+        if let Some(Dialog::PlayingTime { lines: l, converted: c, speed: s, .. }) = self.dialog.as_mut() {
             *l = lines;
             *c = converted;
             *s = speed;
@@ -628,26 +567,12 @@ impl PlumSpiritApp {
     /// Time map for Playing Time (cached per tempo revision and basis).
     pub(super) fn time_map(&mut self, audition: bool) -> Option<std::sync::Arc<TimeMap>> {
         let o = self.open.as_ref()?;
-        let basis = if audition {
-            TimeBasis::Audition(self.settings.speed)
-        } else {
-            TimeBasis::Musical
-        };
-        let key = (
-            o.generation,
-            o.doc.structure_revision(),
-            o.doc.tempo_revision(),
-            basis,
-        );
+        let basis = if audition { TimeBasis::Audition(self.settings.speed) } else { TimeBasis::Musical };
+        let key = (o.generation, o.doc.structure_revision(), o.doc.tempo_revision(), basis);
         if self.time_cache.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.time_cache = Some((
-                key,
-                std::sync::Arc::new(TimeMap::for_document(&o.doc, basis)),
-            ));
+            self.time_cache = Some((key, std::sync::Arc::new(TimeMap::for_document(&o.doc, basis))));
         }
-        self.time_cache
-            .as_ref()
-            .map(|(_, m)| std::sync::Arc::clone(m))
+        self.time_cache.as_ref().map(|(_, m)| std::sync::Arc::clone(m))
     }
 
     /// Lines of the Playing Time dialog (computed from cached timing only).
@@ -675,18 +600,9 @@ impl PlumSpiritApp {
             None => format!("{} ticks", group_digits(b.saturating_sub(a))),
         };
         let mut lines = vec![
-            (
-                "Overall project time".to_owned(),
-                format!("{}  (to {})", format_duration(tm.nanos_at(end)), mb(end)),
-            ),
-            (
-                "Project end".to_owned(),
-                format!("{} · {}", mb(end), span_text(0, end)),
-            ),
-            (
-                "Time to playback marker".to_owned(),
-                format!("{}  ({})", format_duration(tm.nanos_at(pos)), mb(pos)),
-            ),
+            ("Overall project time".to_owned(), format!("{}  (to {})", format_duration(tm.nanos_at(end)), mb(end))),
+            ("Project end".to_owned(), format!("{} · {}", mb(end), span_text(0, end))),
+            ("Time to playback marker".to_owned(), format!("{}  ({})", format_duration(tm.nanos_at(pos)), mb(pos))),
         ];
         match self.selection_span() {
             Some(((a, b), basis)) => lines.push((
@@ -700,10 +616,7 @@ impl PlumSpiritApp {
                     span_text(a, b)
                 ),
             )),
-            None => lines.push((
-                "Selected range".to_owned(),
-                "— (no range, notes or chapter selected)".to_owned(),
-            )),
+            None => lines.push(("Selected range".to_owned(), "— (no range, notes or chapter selected)".to_owned())),
         }
         // Analytics over the time selection (§082): exact counts from the
         // project's analysis index (O(log n)), when it is up to date.
@@ -714,11 +627,7 @@ impl PlumSpiritApp {
             let (n, _) = idx.starts_in(&scope, a.checked_sub(1), b - 1);
             lines.push((
                 "Notes in the time selection".to_owned(),
-                format!(
-                    "{} starting; {} sounding at its start",
-                    group_digits(n),
-                    group_digits(idx.poly(&scope, a))
-                ),
+                format!("{} starting; {} sounding at its start", group_digits(n), group_digits(idx.poly(&scope, a))),
             ));
         }
         let l = self.loop_config();
@@ -753,10 +662,7 @@ impl PlumSpiritApp {
 
 /// Playing Time dialog body.
 pub fn playing_time_ui(
-    ui: &mut egui::Ui,
-    d: &mut TimeDraft,
-    lines: &[(String, String)],
-    speed: Speed,
+    ui: &mut egui::Ui, d: &mut TimeDraft, lines: &[(String, String)], speed: Speed,
     convert: &dyn Fn(&TimeDraft) -> (String, String),
 ) -> Option<u64> {
     let small = |s: &str| RichText::new(s).size(theme::size::SMALL);
@@ -764,69 +670,43 @@ pub fn playing_time_ui(
     ui.horizontal(|ui| {
         ui.label("Show");
         ui.radio_value(&mut d.audition, false, "Musical time (tempo map)");
-        ui.radio_value(
-            &mut d.audition,
-            true,
-            format!("At the current playback speed ({speed}×)"),
-        );
+        ui.radio_value(&mut d.audition, true, format!("At the current playback speed ({speed}×)"));
     });
     ui.add_space(space::MICRO);
-    egui::Grid::new("playing-time")
-        .num_columns(2)
-        .spacing([14.0, 5.0])
-        .striped(true)
-        .show(ui, |ui| {
-            for (k, v) in lines {
-                ui.label(small(k).strong());
-                ui.label(small(v));
-                ui.end_row();
-            }
-        });
+    egui::Grid::new("playing-time").num_columns(2).spacing([14.0, 5.0]).striped(true).show(ui, |ui| {
+        for (k, v) in lines {
+            ui.label(small(k).strong());
+            ui.label(small(v));
+            ui.end_row();
+        }
+    });
     ui.add_space(space::NORMAL);
     ui.separator();
     ui.label(RichText::new("Convert").strong());
     let (to_pos, to_time) = convert(d);
-    egui::Grid::new("playing-time-convert")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("Minutes + seconds");
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.minutes)
-                        .desired_width(50.0)
-                        .hint_text("min"),
-                );
-                ui.label(":");
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.seconds)
-                        .desired_width(70.0)
-                        .hint_text("sec"),
-                );
-                ui.label("→");
-                ui.label(small(&to_pos));
-            });
-            ui.end_row();
-            ui.label("Musical position");
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.position)
-                        .desired_width(128.0)
-                        .hint_text("M:B:T, e.g. 9:1:0"),
-                );
-                ui.label("→");
-                ui.label(small(&to_time));
-            });
-            ui.end_row();
+    egui::Grid::new("playing-time-convert").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        ui.label("Minutes + seconds");
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut d.minutes).desired_width(50.0).hint_text("min"));
+            ui.label(":");
+            ui.add(egui::TextEdit::singleline(&mut d.seconds).desired_width(70.0).hint_text("sec"));
+            ui.label("→");
+            ui.label(small(&to_pos));
         });
+        ui.end_row();
+        ui.label("Musical position");
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut d.position).desired_width(128.0).hint_text("M:B:T, e.g. 9:1:0"));
+            ui.label("→");
+            ui.label(small(&to_time));
+        });
+        ui.end_row();
+    });
     ui.label(
         small("Time → position gives the last tick that has started by that time (rounded down). Times use the tempo map with its steps and ramps.")
             .weak(),
     );
-    if let Some(t) = to_pos
-        .split("tick ")
-        .nth(1)
-        .and_then(|s| s.replace(',', "").trim().parse::<u64>().ok())
+    if let Some(t) = to_pos.split("tick ").nth(1).and_then(|s| s.replace(',', "").trim().parse::<u64>().ok())
         && ui.button("Go to Converted Position").clicked()
     {
         go = Some(t);
@@ -860,11 +740,7 @@ pub fn convert(d: &TimeDraft, tm: &TimeMap, meter: &MeterMap) -> (String, String
             super::dialogs::parse_tick(&d.position, "position")
         };
         match parsed {
-            Ok(t) => format!(
-                "{} (tick {})",
-                format_duration(tm.nanos_at(t)),
-                group_digits(t)
-            ),
+            Ok(t) => format!("{} (tick {})", format_duration(tm.nanos_at(t)), group_digits(t)),
             Err(e) => e,
         }
     };
@@ -950,20 +826,59 @@ pub fn select_range_ui(ui: &mut egui::Ui, d: &mut RangeDraft, musical: bool) -> 
 }
 
 fn track_combo(ui: &mut egui::Ui, id: &str, value: &mut TrackId, tracks: &[(TrackId, String)]) {
-    let current = tracks
-        .iter()
-        .find(|t| t.0 == *value)
-        .map_or_else(String::new, |t| t.1.clone());
-    egui::ComboBox::from_id_salt(id)
-        .width(120.0)
-        .selected_text(current)
-        .show_ui(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(300.0)
-                .show(ui, |ui| {
-                    for (tid, label) in tracks {
-                        ui.selectable_value(value, *tid, label);
-                    }
-                });
+    let current = tracks.iter().find(|t| t.0 == *value).map_or_else(String::new, |t| t.1.clone());
+    egui::ComboBox::from_id_salt(id).width(120.0).selected_text(current).show_ui(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            for (tid, label) in tracks {
+                ui.selectable_value(value, *tid, label);
+            }
         });
+    });
+}
+
+/// The loop the transport should play (V11-PLY-04, decision D24): an enabled loop range wins; otherwise Repeat Song
+/// loops `[0, song end)`; a song with no content does not loop.
+pub(crate) fn repeat_song_range(
+    loop_active: Option<(u64, u64)>, repeat_song: bool, song_end: Option<u64>,
+) -> Option<(u64, u64)> {
+    loop_active.or_else(|| repeat_song.then_some(song_end).flatten().filter(|&e| e > 0).map(|e| (0, e)))
+}
+
+#[cfg(test)]
+mod repeat_song_tests {
+    use super::repeat_song_range;
+
+    #[test]
+    fn the_repeat_command_drives_the_transport_loop_and_yields_to_a_loop_range() {
+        use crate::app::commands::Command;
+        use crate::app::test_support::Harness;
+        use plumspirit_engine::fixtures::{FixtureShape, generate};
+        let doc = generate(FixtureShape::Dense, 200, 480, 7);
+        let end = doc.content_end_tick();
+        assert!(end > 0);
+        let mut h = Harness::new(doc);
+        h.app.settings.repeat_song = false;
+        h.app.sync_loop();
+        assert_eq!(h.app.transport.loop_range(), None);
+        assert!(h.command(Command::ToggleRepeatSong));
+        assert!(h.app.settings.repeat_song);
+        assert_eq!(h.app.transport.loop_range(), Some((0, end)));
+        // an enabled loop range wins (D24), and Repeat Song comes back after it
+        h.app.set_loop_range(Some((480, 960)), true);
+        assert_eq!(h.app.transport.loop_range(), Some((480, 960)));
+        assert!(h.command(Command::ToggleLoop));
+        assert_eq!(h.app.transport.loop_range(), Some((0, end)));
+        assert!(h.command(Command::ToggleRepeatSong));
+        assert_eq!(h.app.transport.loop_range(), None);
+    }
+
+    #[test]
+    fn repeat_song_loops_the_whole_song_unless_a_loop_range_is_on() {
+        assert_eq!(repeat_song_range(None, false, Some(9_600)), None);
+        assert_eq!(repeat_song_range(None, true, Some(9_600)), Some((0, 9_600)));
+        assert_eq!(repeat_song_range(Some((480, 960)), true, Some(9_600)), Some((480, 960)));
+        assert_eq!(repeat_song_range(Some((480, 960)), false, None), Some((480, 960)));
+        assert_eq!(repeat_song_range(None, true, Some(0)), None);
+        assert_eq!(repeat_song_range(None, true, None), None);
+    }
 }

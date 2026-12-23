@@ -26,10 +26,7 @@ fn native_tasks_have_eight_slots_and_stack_accounting_and_failed_admission_relea
     assert_eq!(budget.used(), MAX_TASKS * TASK_BYTES);
     drop(permits);
     assert_eq!((pool.load(Ordering::Acquire), budget.used()), (0, 0));
-    assert!(matches!(
-        Permit::take(&NativeBudget::isolated(1), &pool),
-        Err(Error::Bridge(BridgeError::Budget))
-    ));
+    assert!(matches!(Permit::take(&NativeBudget::isolated(1), &pool), Err(Error::Bridge(BridgeError::Budget))));
     assert_eq!(pool.load(Ordering::Acquire), 0);
 }
 
@@ -52,15 +49,9 @@ fn canceled_wait_never_joins_a_blocked_native_task_or_releases_its_held_reservat
     let lease = lease();
     lease.cancel_from_surface();
     let t = Instant::now();
-    assert!(matches!(
-        wait(&lease, rx),
-        Err(Error::Bridge(BridgeError::Canceled))
-    ));
+    assert!(matches!(wait(&lease, rx), Err(Error::Bridge(BridgeError::Canceled))));
     assert!(t.elapsed() < Duration::from_secs(1));
-    assert_eq!(
-        (pool.load(Ordering::Acquire), budget.used()),
-        (1, TASK_BYTES)
-    );
+    assert_eq!((pool.load(Ordering::Acquire), budget.used()), (1, TASK_BYTES));
     release.send(()).unwrap();
     settled(&budget, 0);
     assert_eq!(pool.load(Ordering::Acquire), 0);
@@ -73,10 +64,7 @@ fn native_result_cannot_cross_expired_lease_and_deadline_does_not_wait_for_nativ
     let rx = launch(Permit::take(&budget, &pool).ok().unwrap(), || Ok(42)).unwrap();
     let expired = lease();
     expired.finish();
-    assert!(matches!(
-        wait(&expired, rx),
-        Err(Error::Bridge(BridgeError::Expired))
-    ));
+    assert!(matches!(wait(&expired, rx), Err(Error::Bridge(BridgeError::Expired))));
     settled(&budget, 0);
     let (release, blocked) = mpsc::sync_channel(1);
     let rx = launch(Permit::take(&budget, &pool).ok().unwrap(), move || {
@@ -85,10 +73,7 @@ fn native_result_cannot_cross_expired_lease_and_deadline_does_not_wait_for_nativ
     })
     .unwrap();
     let expired = JobLease::fixture("test.midi", None, Duration::from_millis(5), true);
-    assert!(matches!(
-        wait(&expired, rx),
-        Err(Error::Bridge(BridgeError::Deadline))
-    ));
+    assert!(matches!(wait(&expired, rx), Err(Error::Bridge(BridgeError::Deadline))));
     assert_eq!(budget.used(), TASK_BYTES);
     release.send(()).unwrap();
     settled(&budget, 0);
@@ -117,10 +102,7 @@ fn bounded_wait_reads_only_available_data_and_cancel_rejects_delivery_without_na
         std::thread::sleep(CHECK);
         l.finish();
     });
-    assert!(matches!(
-        input.read(1, 1000),
-        Err(Error::Bridge(BridgeError::Expired))
-    ));
+    assert!(matches!(input.read(1, 1000), Err(Error::Bridge(BridgeError::Expired))));
     cancel.join().unwrap();
     drop(input);
     assert_eq!(budget.used(), 0);
@@ -155,15 +137,9 @@ fn owner_startup_errors_are_delivered_off_thread_without_opening_a_real_device()
     let root = std::thread::current().id();
     let result = open_with::<backend::WinMm>(lease(), &budget, move || {
         assert_ne!(std::thread::current().id(), root);
-        Err(backend::OpenFailure {
-            reason: backend::Error::DeviceChanged,
-            cleanup: None,
-        })
+        Err(backend::OpenFailure { reason: backend::Error::DeviceChanged, cleanup: None })
     });
-    assert!(matches!(
-        result,
-        Err(Error::Open(backend::Error::DeviceChanged, None))
-    ));
+    assert!(matches!(result, Err(Error::Open(backend::Error::DeviceChanged, None))));
     settled(&budget, 0);
 }
 
@@ -184,10 +160,7 @@ fn native_owner_thread_closes_on_job_expiry_or_reader_drop_and_releases_its_task
         let budget = NativeBudget::isolated(8 * 1024 * 1024);
         let lease = lease();
         let native_budget = budget.clone();
-        let input = open_with(Arc::clone(&lease), &budget, move || {
-            backend::fixture_owner(16, &native_budget)
-        })
-        .unwrap();
+        let input = open_with(Arc::clone(&lease), &budget, move || backend::fixture_owner(16, &native_budget)).unwrap();
         let context = Arc::clone(&input.context);
         assert_eq!(context.capture.status(), native::Status::Open);
         if expire {

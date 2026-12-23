@@ -1,12 +1,9 @@
-//! Paths (V09-S55 step 0, lifted from Lines byte for byte): how a polyline
-//! in frame units (x = ticks, y = pitch rows, `s` = position along it 0 – 1)
-//! becomes notes — **strokes** (the pen's, one brush per piece of at most a
-//! grid unit when the brush changes along the path), **bands** (a
-//! thickness, or the region to the box's bottom / top / mirror line, filled
-//! by scanline per x-monotone run) or **samples** (a note every so many
-//! grid units, a spacing curve, a dot pattern); dashes along time;
-//! gradients and an end taper along `s`. Lines and Arcs / Curves draw their
-//! paths with it (`docs/GENERATORS.md` "Shared drawing").
+//! Paths (V09-S55 step 0, lifted from Lines byte for byte): how a polyline in frame units (x = ticks, y = pitch rows,
+//! `s` = position along it 0 – 1) becomes notes — **strokes** (the pen's, one brush per piece of at most a grid unit
+//! when the brush changes along the path), **bands** (a thickness, or the region to the box's bottom / top / mirror
+//! line, filled by scanline per x-monotone run) or **samples** (a note every so many grid units, a spacing curve, a dot
+//! pattern); dashes along time; gradients and an end taper along `s`. Lines and Arcs / Curves draw their paths with it
+//! (`docs/GENERATORS.md` "Shared drawing").
 
 use super::super::{Curve, TransformError};
 use super::Frame;
@@ -42,23 +39,53 @@ pub struct PathStyle {
     pub dash: Option<(f64, f64)>,
     /// A dot pattern over the samples.
     pub dots: Option<Vec<bool>>,
-    /// The ends tapered: length (fraction of the path at each end), floor
-    /// (fraction).
+    /// The ends tapered: length (fraction of the path at each end), floor (fraction).
     pub taper: Option<(f64, f64)>,
     /// The region to the box's bottom, top or mirror line.
     pub fill: Option<FillTo>,
-    /// Samples kept by a share along the path (curve of `s`), by error
-    /// diffusion: the shares add up sample by sample, and a sample is kept
-    /// each time the sum reaches 1 — of n samples ⌊Σ d⌋ are kept.
+    /// Samples kept by a share along the path (curve of `s`), by error diffusion: the shares add up sample by sample,
+    /// and a sample is kept each time the sum reaches 1 — of n samples ⌊Σ d⌋ are kept.
     pub keep: Option<Curve>,
-    /// The gradients' positions shaped by curves of `s` (gate, velocity,
-    /// subchannel) instead of `s` itself.
+    /// The gradients' positions shaped by curves of `s` (gate, velocity, subchannel) instead of `s` itself.
     pub shape: Option<Box<[Curve; 3]>>,
-    /// The velocity (and a band's half-thickness) scaled by a curve of `s`,
-    /// like the taper.
+    /// The velocity (and a band's half-thickness) scaled by a curve of `s`, like the taper.
     pub modulate: Option<Curve>,
     /// Samples' notes centred on their points (else starting there).
     pub centred: bool,
+    /// v1.4 (parity S05): a glissando run instead of the line.
+    pub gliss: Option<Gliss>,
+    /// v1.4 (parity S01): Spiderweb's wide pen instead of the line.
+    pub wide: Option<WidePen>,
+}
+
+/// v1.4 (parity S01): Spiderweb's wide pen (`notes/pen.py`): Thickness in
+/// keys, the beats per key the band is round at, flat ends, taper (%).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WidePen {
+    pub thick: f64,
+    pub k: f64,
+    pub flat: bool,
+    pub taper: f64,
+}
+
+/// v1.4 (parity S05): Spiderweb's Glissando tool (`notes/gliss.py`) — the line becomes a run of short notes on the
+/// PICKED keys only, in the order the line crosses their rows (an arch goes up and back down), one key per step (`grid`
+/// timing: a fixed step or the halving grid nearest one key per step for the line as drawn) or each note where the line
+/// crosses its key's row (`line` timing); each note a share of its step; copies of the run one picked key above /
+/// below.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gliss {
+    /// Pitch classes picked (C … B).
+    pub picked: [bool; 12],
+    /// The step in ticks; `None`: picked from 1/1, 1/2, 1/4 … (whole notes).
+    pub step: Option<u64>,
+    /// Each note's length as a share of its step (0 … 1].
+    pub len: f64,
+    /// Notes where the line crosses their rows (else one per step).
+    pub on_line: bool,
+    /// Copies one picked key above / below.
+    pub above: u32,
+    pub below: u32,
 }
 
 impl Default for PathStyle {
@@ -77,6 +104,8 @@ impl Default for PathStyle {
             shape: None,
             modulate: None,
             centred: false,
+            gliss: None,
+            wide: None,
         }
     }
 }
@@ -97,8 +126,7 @@ impl PathStyle {
         self.thick > 1.0 || self.fill.is_some()
     }
 
-    /// The taper factor at `s` (1 away from the ends), times the
-    /// modulation's.
+    /// The taper factor at `s` (1 away from the ends), times the modulation's.
     pub fn taper_at(&self, s: f64) -> f64 {
         let k = match self.taper {
             Some((len, floor)) => {
@@ -116,23 +144,14 @@ impl PathStyle {
 
     /// The brush at path position `s` (0 = the start, 1 = the end).
     pub fn brush(&self, s: f64, base: Brush) -> Brush {
-        let s = if s.is_finite() {
-            s.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let s = if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 };
         match &self.shape {
             None => self.grad.brush(s, base, self.taper_at(s)),
-            Some(c) => self.grad.brush_each(
-                [c[0].eval(s), c[1].eval(s), c[2].eval(s)],
-                base,
-                self.taper_at(s),
-            ),
+            Some(c) => self.grad.brush_each([c[0].eval(s), c[1].eval(s), c[2].eval(s)], base, self.taper_at(s)),
         }
     }
 
-    /// Whether the sample at position `s` is kept (`keep`), with `acc`
-    /// the shares summed so far.
+    /// Whether the sample at position `s` is kept (`keep`), with `acc` the shares summed so far.
     fn kept(&self, s: f64, acc: &mut f64) -> bool {
         match &self.keep {
             None => true,
@@ -167,18 +186,12 @@ impl PathStyle {
     /// Half the band's thickness at `s` (rows; at least half a row).
     pub fn half(&self, s: f64) -> f64 {
         let h = self.thick / 2.0;
-        if self.thick > 1.0 {
-            (h * self.taper_at(s)).max(0.5)
-        } else {
-            h
-        }
+        if self.thick > 1.0 { (h * self.taper_at(s)).max(0.5) } else { h }
     }
 
-    /// The band at a point: the rows whose centres lie in `(lo, hi]` —
-    /// returned nudged up by [`BAND_EPS`], so the pen's `[lo, hi)` scan
-    /// gives a one-row band the stroke's row (`floor(y)`) even when `y` is
-    /// a row boundary. Thickness: `y ± half`; c18 adds the region to the
-    /// box's bottom / top edge, or to the mirror line (its own row band
+    /// The band at a point: the rows whose centres lie in `(lo, hi]` — returned nudged up by [`BAND_EPS`], so the pen's
+    /// `[lo, hi)` scan gives a one-row band the stroke's row (`floor(y)`) even when `y` is a row boundary. Thickness:
+    /// `y ± half`; c18 adds the region to the box's bottom / top edge, or to the mirror line (its own row band
     /// included).
     pub fn bounds(&self, p: Pt, g: &BoxG) -> (f64, f64) {
         let h = self.half(p.s);
@@ -218,8 +231,7 @@ impl PathStyle {
         }
     }
 
-    /// The dashes on the frame's grid (c11), `None` when off or without
-    /// gaps.
+    /// The dashes on the frame's grid (c11), `None` when off or without gaps.
     pub fn dash_grid(&self, f: &Frame) -> Option<Dash> {
         let (d, gap) = self.dash?;
         Dash::on_grid(d, gap, f)
@@ -241,11 +253,7 @@ impl PathStyle {
     /// visited (V09-S58: such a curve over a box spanning every tick ran
     /// for more than 12 minutes) — see [`VISIT_CAP`].
     pub fn visits(&self, s: &Stats) -> f64 {
-        if self.keep.is_some() && self.sampled() {
-            s.len / self.min_spacing() + s.lines
-        } else {
-            0.0
-        }
+        if self.keep.is_some() && self.sampled() { s.len / self.min_spacing() + s.lines } else { 0.0 }
     }
 
     pub fn min_spacing(&self) -> f64 {
@@ -256,21 +264,15 @@ impl PathStyle {
         }
     }
 
-    /// Draws path `pts` (frame units; clipped to the box when `clip`; `rows`
-    /// is the pen's clip band) as samples, a band or strokes; `pts` may get
-    /// the points where it crosses a fill level.
+    /// Draws path `pts` (frame units; clipped to the box when `clip`; `rows` is the pen's clip band) as samples, a band
+    /// or strokes; `pts` may get the points where it crosses a fill level.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
-        &self,
-        pts: &mut Vec<Pt>,
-        clip: bool,
-        g: &BoxG,
-        f: &Frame,
-        rows: &Band,
-        pen: &mut dyn Draw,
-        sc: &mut Scratch,
+        &self, pts: &mut Vec<Pt>, clip: bool, g: &BoxG, f: &Frame, rows: &Band, pen: &mut dyn Draw, sc: &mut Scratch,
     ) -> bool {
-        if self.sampled() {
+        if let Some(gl) = &self.gliss {
+            self.draw_gliss(gl, pts, clip, g, f, rows, pen)
+        } else if self.sampled() {
             self.draw_samples(pts, clip, g, f, rows, pen)
         } else if self.banded() {
             if let Some(level) = self.fill_level(g) {
@@ -282,19 +284,11 @@ impl PathStyle {
         }
     }
 
-    /// Stroke mode: the pen's strokes (one brush per piece of at most a
-    /// grid unit — up to [`MAX_PIECES`](super::draw::MAX_PIECES) per range — when the brush changes
-    /// along the line).
+    /// Stroke mode: the pen's strokes (one brush per piece of at most a grid unit — up to
+    /// [`MAX_PIECES`](super::draw::MAX_PIECES) per range — when the brush changes along the line).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_stroke(
-        &self,
-        pts: &[Pt],
-        clip: bool,
-        g: &BoxG,
-        f: &Frame,
-        rows: &Band,
-        pen: &mut dyn Draw,
-        sc: &mut Scratch,
+        &self, pts: &[Pt], clip: bool, g: &BoxG, f: &Frame, rows: &Band, pen: &mut dyn Draw, sc: &mut Scratch,
     ) -> bool {
         let c = self;
         let base = f.brush;
@@ -326,9 +320,7 @@ impl PathStyle {
                     let u1 = t0 + (t1 - t0) * (j + 1) as f64 / k as f64;
                     let (p0, p1) = (Pt::lerp(a, b, u0), Pt::lerp(a, b, u1));
                     let br = c.brush((p0.s + p1.s) / 2.0, base);
-                    let joined = xy
-                        .last()
-                        .is_some_and(|&(x, y)| Pt { x, y, s: 0.0 }.near(p0));
+                    let joined = xy.last().is_some_and(|&(x, y)| Pt { x, y, s: 0.0 }.near(p0));
                     if !joined {
                         if xy.len() > 1 && !pen.stroke_with(xy, brushes) {
                             return false;
@@ -364,20 +356,11 @@ impl PathStyle {
         ok
     }
 
-    /// Band mode: per x-monotone run, the region between its lower and
-    /// upper boundary filled by scanline (one polygon per dash when the
-    /// brush is constant, else one quad per piece); a vertical segment is a
-    /// bar of rows.
+    /// Band mode: per x-monotone run, the region between its lower and upper boundary filled by scanline (one polygon
+    /// per dash when the brush is constant, else one quad per piece); a vertical segment is a bar of rows.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_band(
-        &self,
-        pts: &[Pt],
-        clip: bool,
-        g: &BoxG,
-        f: &Frame,
-        rows: &Band,
-        pen: &mut dyn Draw,
-        sc: &mut Scratch,
+        &self, pts: &[Pt], clip: bool, g: &BoxG, f: &Frame, rows: &Band, pen: &mut dyn Draw, sc: &mut Scratch,
     ) -> bool {
         let base = f.brush;
         let dash = self.dash_grid(f);
@@ -395,10 +378,7 @@ impl PathStyle {
                 continue;
             }
             let mut j = i + 1;
-            while j + 1 < pts.len()
-                && pts[j + 1].x != pts[j].x
-                && (pts[j + 1].x - pts[j].x).signum() == dir
-            {
+            while j + 1 < pts.len() && pts[j + 1].x != pts[j].x && (pts[j + 1].x - pts[j].x).signum() == dir {
                 j += 1;
             }
             if !self.run(&pts[i..=j], clip, g, dash, base, rows, pen, sc) {
@@ -412,15 +392,7 @@ impl PathStyle {
     /// A vertical piece at `a.x` from `a` to `b`: the rows its band covers.
     #[allow(clippy::too_many_arguments)]
     fn bar(
-        &self,
-        a: Pt,
-        b: Pt,
-        clip: bool,
-        g: &BoxG,
-        dash: Option<Dash>,
-        base: Brush,
-        rows: &Band,
-        pen: &mut dyn Draw,
+        &self, a: Pt, b: Pt, clip: bool, g: &BoxG, dash: Option<Dash>, base: Brush, rows: &Band, pen: &mut dyn Draw,
     ) -> bool {
         let c = self;
         if clip && !(g.x0..=g.x1).contains(&a.x) {
@@ -447,30 +419,17 @@ impl PathStyle {
         true
     }
 
-    /// An x-monotone run of the band: its x-intervals worth drawing (inside
-    /// the box when clipped; for a thickness band, where the line comes
-    /// within the band's reach of the drawable rows), cut into dashes.
+    /// An x-monotone run of the band: its x-intervals worth drawing (inside the box when clipped; for a thickness band,
+    /// where the line comes within the band's reach of the drawable rows), cut into dashes.
     #[allow(clippy::too_many_arguments)]
     fn run(
-        &self,
-        run: &[Pt],
-        clip: bool,
-        g: &BoxG,
-        dash: Option<Dash>,
-        base: Brush,
-        rows: &Band,
-        pen: &mut dyn Draw,
+        &self, run: &[Pt], clip: bool, g: &BoxG, dash: Option<Dash>, base: Brush, rows: &Band, pen: &mut dyn Draw,
         sc: &mut Scratch,
     ) -> bool {
         let c = self;
         let inc = run[run.len() - 1].x >= run[0].x;
-        // A fill always reaches the box's rows (inside the band); a
-        // thickness band only near its line.
-        let reach = if c.fill.is_some() {
-            f64::INFINITY
-        } else {
-            c.thick / 2.0 + 1.0
-        };
+        // A fill always reaches the box's rows (inside the band); a thickness band only near its line.
+        let reach = if c.fill.is_some() { f64::INFINITY } else { c.thick / 2.0 + 1.0 };
         let (ylo, yhi) = (rows.lo as f64 - reach, rows.hi as f64 + reach);
         let mut spans = std::mem::take(&mut sc.ranges);
         spans.clear();
@@ -544,30 +503,17 @@ impl PathStyle {
         ok
     }
 
-    /// The band of `run` over ticks `[w0, w1]`: one polygon when the brush
-    /// is constant, else quads of at most a grid unit (up to
-    /// [`MAX_PIECES`](super::draw::MAX_PIECES) per segment).
+    /// The band of `run` over ticks `[w0, w1]`: one polygon when the brush is constant, else quads of at most a grid
+    /// unit (up to [`MAX_PIECES`](super::draw::MAX_PIECES) per segment).
     #[allow(clippy::too_many_arguments)]
     fn window(
-        &self,
-        run: &[Pt],
-        inc: bool,
-        w0: f64,
-        w1: f64,
-        clip: bool,
-        g: &BoxG,
-        base: Brush,
-        pen: &mut dyn Draw,
+        &self, run: &[Pt], inc: bool, w0: f64, w1: f64, clip: bool, g: &BoxG, base: Brush, pen: &mut dyn Draw,
         sc: &mut Scratch,
     ) -> bool {
         let c = self;
         // The run's point at tick x (binary search on the monotone x).
         let at = |x: f64| -> Pt {
-            let k = if inc {
-                run.partition_point(|p| p.x < x)
-            } else {
-                run.partition_point(|p| p.x > x)
-            };
+            let k = if inc { run.partition_point(|p| p.x < x) } else { run.partition_point(|p| p.x > x) };
             if k == 0 {
                 return run[0];
             }
@@ -575,11 +521,7 @@ impl PathStyle {
                 return run[run.len() - 1];
             }
             let (p, q) = (run[k - 1], run[k]);
-            let t = if q.x != p.x {
-                (x - p.x) / (q.x - p.x)
-            } else {
-                0.0
-            };
+            let t = if q.x != p.x { (x - p.x) / (q.x - p.x) } else { 0.0 };
             Pt::lerp(p, q, t.clamp(0.0, 1.0))
         };
         let bounds = |p: Pt| -> (f64, f64) {
@@ -595,15 +537,9 @@ impl PathStyle {
         };
         // The run's points strictly inside the window, from w0 to w1.
         let (i0, i1) = if inc {
-            (
-                run.partition_point(|p| p.x <= w0),
-                run.partition_point(|p| p.x < w1),
-            )
+            (run.partition_point(|p| p.x <= w0), run.partition_point(|p| p.x < w1))
         } else {
-            (
-                run.partition_point(|p| p.x >= w1),
-                run.partition_point(|p| p.x > w0),
-            )
+            (run.partition_point(|p| p.x >= w1), run.partition_point(|p| p.x > w0))
         };
         sc.band.clear();
         sc.band.push(at(w0));
@@ -641,22 +577,93 @@ impl PathStyle {
         true
     }
 
-    /// Sample mode: notes along the path every so many grid units (c06 /
-    /// c07; one unit for c12 alone), dots and rests (c12), dashes (c11:
-    /// each dash restarts the spacing at its start), each note on the row
-    /// under the path — or the rows its band covers. Only the drawable
-    /// rows are walked: a constant spacing skips the rest exactly, a
-    /// spacing graph restarts after it.
+    /// v1.4 (parity S01) Spiderweb's wide pen (`pen.py`, via `spiderweb::pen::band_notes`): one note per key the band
+    /// around the line covers, for as long as it covers it; the width runs across the line as the piano roll shows `k`
+    /// beats per key. Returns each note's start, end, row and brush.
+    pub fn wide_notes(
+        &self, w: &WidePen, pts: &[Pt], clip: bool, g: &BoxG, f: &Frame, rows: &Band,
+    ) -> Vec<(f64, f64, i64, Brush)> {
+        use crate::spiderweb::pen::{Pen as SpwPen, band_notes};
+        // Rows: key r's middle is r + 0.5 (Spiderweb: the key itself).
+        let path: Vec<[f64; 2]> = pts.iter().map(|p| [p.x, p.y - 0.5]).collect();
+        let ppq = f.ppq.clamp(1, u64::from(u32::MAX)) as u32;
+        let spw = SpwPen { flat: w.flat, taper: w.taper, speed: false };
+        let base = f.brush;
+        let (x0, x1) = (
+            pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min),
+            pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max),
+        );
+        let mut out = Vec::new();
+        for [a, b, row] in band_notes(&path, w.thick, w.k, ppq, &spw, None, rows.lo..rows.hi) {
+            let (mut a, mut b) = (a as f64, b as f64);
+            if clip {
+                a = a.max(g.x0);
+                b = b.min(g.x1);
+                if b <= a {
+                    continue;
+                }
+            }
+            let s = if x1 > x0 { ((a - x0) / (x1 - x0)).clamp(0.0, 1.0) } else { 0.0 };
+            out.push((a, b, row, self.brush(s, base)));
+        }
+        out
+    }
+
+    /// v1.4 (parity S05) the glissando run (`gliss.py`): the picked rows in
+    /// the order the path crosses them, then the run's notes.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_samples(
-        &self,
-        pts: &[Pt],
-        clip: bool,
-        g: &BoxG,
-        f: &Frame,
-        rows: &Band,
-        pen: &mut dyn Draw,
+    pub fn draw_gliss(
+        &self, gl: &Gliss, pts: &[Pt], clip: bool, g: &BoxG, f: &Frame, rows: &Band, pen: &mut dyn Draw,
     ) -> bool {
+        let keys = gliss_keys(gl, pts, rows);
+        if keys.is_empty() {
+            return true;
+        }
+        let picked: Vec<i64> = (rows.lo..rows.hi).filter(|r| gl.picked[r.rem_euclid(12) as usize]).collect();
+        let x0 = pts.first().map_or(0.0, |p| p.x).min(pts.last().map_or(0.0, |p| p.x));
+        let x1 = pts.first().map_or(0.0, |p| p.x).max(pts.last().map_or(0.0, |p| p.x));
+        let k = keys.len();
+        // Notes land on the generator's resolution grid: never a finer step.
+        let res = f.step.max(1) as f64;
+        let step = match gl.step {
+            Some(s) => (s.max(1) as f64).max(res),
+            None => auto_step((x1 - x0) / k as f64, f.ppq).max(res),
+        };
+        let base = f.brush;
+        for copy in -(gl.below as i64)..=(gl.above as i64) {
+            for (i, &(x, row)) in keys.iter().enumerate() {
+                // The copy: `copy` picked keys over (left out past the range).
+                let row = if copy == 0 {
+                    Some(row)
+                } else {
+                    picked.iter().position(|&r| r == row).and_then(|j| picked.get((j as i64 + copy) as usize)).copied()
+                };
+                let Some(row) = row else { continue };
+                let (start, room) = if gl.on_line {
+                    let next = keys.get(i + 1).map_or(x + step, |n| n.0);
+                    (x, (next - x).max(1.0))
+                } else {
+                    (x0 + i as f64 * step, step)
+                };
+                if clip && (start < g.x0 || start >= g.x1) {
+                    continue;
+                }
+                let s = if k > 1 { i as f64 / (k - 1) as f64 } else { 0.0 };
+                let len = (room * gl.len).max(1.0);
+                if !pen.note(start, start + len, row, self.brush(s, base)) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Sample mode: notes along the path every so many grid units (c06 / c07; one unit for c12 alone), dots and rests
+    /// (c12), dashes (c11: each dash restarts the spacing at its start), each note on the row under the path — or the
+    /// rows its band covers. Only the drawable rows are walked: a constant spacing skips the rest exactly, a spacing
+    /// graph restarts after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_samples(&self, pts: &[Pt], clip: bool, g: &BoxG, f: &Frame, rows: &Band, pen: &mut dyn Draw) -> bool {
         let c = self;
         if c.dots.as_ref().is_some_and(|d| !d.contains(&true)) {
             return true;
@@ -719,11 +726,7 @@ impl PathStyle {
                     }
                 }
                 while next <= r1 {
-                    let t = if l > 0.0 {
-                        ((next - acc) / l).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
+                    let t = if l > 0.0 { ((next - acc) / l).clamp(0.0, 1.0) } else { 0.0 };
                     let p = Pt::lerp(a, b, t);
                     if !sample(p, pen, &mut idx) {
                         return false;
@@ -745,18 +748,13 @@ impl PathStyle {
         true
     }
 
-    /// The ranges one copy of a path of size `s` is drawn in (a segment is
-    /// one, or ≤ |Δx| / period + 2 dashes; a fill's crossings double the
-    /// segments) and its rows of travel; `rotated` as in [`Self::bound`].
+    /// The ranges one copy of a path of size `s` is drawn in (a segment is one, or ≤ |Δx| / period + 2 dashes; a fill's
+    /// crossings double the segments) and its rows of travel; `rotated` as in [`Self::bound`].
     fn ranges(&self, s: &Stats, rotated: bool, f: &Frame) -> (f64, f64) {
         let c = self;
         let g = BoxG::of(f);
         // A rotated copy's rows and steps are each at most its grid length.
-        let (dy, dx_steps) = if rotated {
-            (s.len, s.len)
-        } else {
-            (s.dy, s.dx / g.step)
-        };
+        let (dy, dx_steps) = if rotated { (s.len, s.len) } else { (s.dy, s.dx / g.step) };
         let segs = s.segs + if c.fill.is_some() { s.segs } else { 0.0 };
         let ranges = segs
             + match c.dash_grid(f) {
@@ -766,11 +764,9 @@ impl PathStyle {
         (ranges, dy)
     }
 
-    /// The work drawing one copy of a path of size `s` costs when its brush
-    /// changes along it, whatever it draws: the pieces its ranges are cut
-    /// into (each at most [`MAX_PIECES`](super::draw::MAX_PIECES)) — for a
-    /// band, times the rows each piece's quad scans; 0 for samples or a
-    /// constant brush. Generators with many points check it against
+    /// The work drawing one copy of a path of size `s` costs when its brush changes along it, whatever it draws: the
+    /// pieces its ranges are cut into (each at most [`MAX_PIECES`](super::draw::MAX_PIECES)) — for a band, times the
+    /// rows each piece's quad scans; 0 for samples or a constant brush. Generators with many points check it against
     /// [`PIECE_CAP`] at build (V09-S60).
     pub fn pieces(&self, s: &Stats, rotated: bool, f: &Frame, clip: &Band) -> f64 {
         if !self.varies() || self.sampled() {
@@ -780,31 +776,35 @@ impl PathStyle {
         let cut = (s.len / UNIT + ranges).min(MAX_PIECES as f64 * ranges);
         if self.banded() {
             let clip_rows = (clip.hi - clip.lo) as f64;
-            let band_h = if self.fill.is_some() {
-                clip_rows
-            } else {
-                self.thick.min(clip_rows)
-            };
+            let band_h = if self.fill.is_some() { clip_rows } else { self.thick.min(clip_rows) };
             cut * (band_h + 2.0)
         } else {
             cut
         }
     }
 
-    /// The analytic bound of one copy of a path of size `s` (see
-    /// `docs/GENERATORS.md` "Lines"); `rotated`: its rows and steps are
-    /// each at most its grid length; `clip`: the pen's clip band.
+    /// The analytic bound of one copy of a path of size `s` (see `docs/GENERATORS.md` "Lines"); `rotated`: its rows and
+    /// steps are each at most its grid length; `clip`: the pen's clip band.
     pub fn bound(&self, s: &Stats, rotated: bool, f: &Frame, clip: &Band) -> f64 {
         let c = self;
+        if let Some(w) = &c.wide {
+            // One note per key the band covers per piece: at most every
+            // row the band reaches, once per segment (fine pieces: 2000).
+            let rows = (clip.hi - clip.lo).max(0) as f64;
+            let reach = (w.thick + 1.0).min(rows + 1.0);
+            return (s.segs + 1.0).min(2001.0) * reach.max(1.0) + rows;
+        }
+        if let Some(gl) = &c.gliss {
+            // A picked row is crossed at most once per segment; each copy
+            // of the run adds as many.
+            let rows = (clip.hi - clip.lo).max(0) as f64;
+            return (s.segs + 1.0) * (rows + 1.0) * f64::from(1 + gl.above + gl.below);
+        }
         let (ranges, dy) = c.ranges(s, rotated, f);
         // Pieces: one per grid unit when the brush varies (+ one per range).
         let pieces = ranges + if c.varies() { s.len + ranges } else { 0.0 };
         let clip_rows = (clip.hi - clip.lo) as f64;
-        let band_h = if c.fill.is_some() {
-            clip_rows
-        } else {
-            c.thick.min(clip_rows)
-        };
+        let band_h = if c.fill.is_some() { clip_rows } else { c.thick.min(clip_rows) };
         if c.sampled() {
             // Restarts (dashes, a spacing graph after undrawable rows) add
             // at most one sample per range.
@@ -819,22 +819,11 @@ impl PathStyle {
         dy + 2.0 * pieces + s.lines
     }
 
-    /// A cheap lower bound of the notes one copy of `paths` (map `m`,
-    /// clipped to the box when `clip`) makes, for the cases whose output
-    /// grows with the path's length (samples, dashes): when it lies wholly
-    /// in the drawable rows `rows` (and in the box when clipped to it),
-    /// every sample (or every dash it fully crosses, halved) draws a note
-    /// there — a dot pattern keeps its share, `keep` at least its least
-    /// share; 0 otherwise.
-    pub fn lower(
-        &self,
-        paths: &[Vec<Pt>],
-        m: &Aff,
-        clip: bool,
-        g: &BoxG,
-        rows: &Band,
-        f: &Frame,
-    ) -> f64 {
+    /// A cheap lower bound of the notes one copy of `paths` (map `m`, clipped to the box when `clip`) makes, for the
+    /// cases whose output grows with the path's length (samples, dashes): when it lies wholly in the drawable rows
+    /// `rows` (and in the box when clipped to it), every sample (or every dash it fully crosses, halved) draws a note
+    /// there — a dot pattern keeps its share, `keep` at least its least share; 0 otherwise.
+    pub fn lower(&self, paths: &[Vec<Pt>], m: &Aff, clip: bool, g: &BoxG, rows: &Band, f: &Frame) -> f64 {
         let c = self;
         let dash = c.dash_grid(f);
         if !(c.sampled() || dash.is_some()) || (c.keep.is_some() && c.dots.is_some()) {
@@ -867,9 +856,7 @@ impl PathStyle {
             if clip && !(x0 >= g.x0 && x1 <= g.x1 && y0 >= g.lo && y1 <= g.hi) {
                 return 0.0;
             }
-            let dashes = dash
-                .map_or(0.0, |d| ((x1 - x0) / d.period).floor() - 1.0)
-                .max(0.0);
+            let dashes = dash.map_or(0.0, |d| ((x1 - x0) / d.period).floor() - 1.0).max(0.0);
             let n = if c.sampled() && dash.is_none() {
                 (len / c.max_spacing()).floor() + 1.0
             } else if c.sampled() {
@@ -881,11 +868,7 @@ impl PathStyle {
             // least ⌊n · least⌋, or bin by bin.
             total += match &c.keep {
                 Some(k) if c.sampled() => {
-                    let binned = if dash.is_none() {
-                        kept_in_bins(k, &along, len, c.max_spacing())
-                    } else {
-                        0.0
-                    };
+                    let binned = if dash.is_none() { kept_in_bins(k, &along, len, c.max_spacing()) } else { 0.0 };
                     (n * least).floor().max(binned)
                 }
                 _ => n,
@@ -899,11 +882,9 @@ impl PathStyle {
     }
 }
 
-/// A lower bound of the samples `keep` keeps on a path of `len` grid units
-/// (`along`: grid length so far and position `s` at each point), sampled at
-/// most `widest` apart: in each of 64 equal stretches of it at least
-/// ⌊stretch / widest⌋ samples, each adding at least the least share over
-/// the stretch's positions — of the sum ⌊Σ⌋ are kept.
+/// A lower bound of the samples `keep` keeps on a path of `len` grid units (`along`: grid length so far and position
+/// `s` at each point), sampled at most `widest` apart: in each of 64 equal stretches of it at least ⌊stretch / widest⌋
+/// samples, each adding at least the least share over the stretch's positions — of the sum ⌊Σ⌋ are kept.
 fn kept_in_bins(keep: &Curve, along: &[(f64, f64)], len: f64, widest: f64) -> f64 {
     const BINS: usize = 64;
     if along.len() < 2 || len.is_nan() || len <= 0.0 || widest.is_nan() || widest <= 0.0 {
@@ -917,18 +898,11 @@ fn kept_in_bins(keep: &Curve, along: &[(f64, f64)], len: f64, widest: f64) -> f6
     let s_at = |l: f64| -> f64 {
         let i = along.partition_point(|a| a.0 < l).clamp(1, along.len() - 1);
         let (a, b) = (along[i - 1], along[i]);
-        if b.0 > a.0 {
-            a.1 + (b.1 - a.1) * ((l - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
-        } else {
-            b.1
-        }
+        if b.0 > a.0 { a.1 + (b.1 - a.1) * ((l - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) } else { b.1 }
     };
     let mut sum = 0.0;
     for k in 0..BINS {
-        let (l0, l1) = (
-            len * k as f64 / BINS as f64,
-            len * (k + 1) as f64 / BINS as f64,
-        );
+        let (l0, l1) = (len * k as f64 / BINS as f64, len * (k + 1) as f64 / BINS as f64);
         let (s0, s1) = (s_at(l0), s_at(l1));
         let (lo, hi) = (s0.min(s1), s0.max(s1));
         // Between the curve's points it is monotone: its least over [lo,
@@ -944,8 +918,7 @@ fn kept_in_bins(keep: &Curve, along: &[(f64, f64)], len: f64, widest: f64) -> f6
     sum.floor()
 }
 
-/// Inserts the points where the path crosses `level` (so a band to that
-/// level has corners there).
+/// Inserts the points where the path crosses `level` (so a band to that level has corners there).
 pub fn insert_crossings(pts: &mut Vec<Pt>, level: f64) {
     let mut i = 0;
     while i + 1 < pts.len() {
@@ -964,12 +937,7 @@ pub fn insert_crossings(pts: &mut Vec<Pt>, level: f64) {
 pub fn clip_t(a: Pt, b: Pt, g: &BoxG) -> Option<(f64, f64)> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let (mut ta, mut tb) = (0.0f64, 1.0f64);
-    for (p, q) in [
-        (-dx, a.x - g.x0),
-        (dx, g.x1 - a.x),
-        (-dy, a.y - g.lo),
-        (dy, g.hi - a.y),
-    ] {
+    for (p, q) in [(-dx, a.x - g.x0), (dx, g.x1 - a.x), (-dy, a.y - g.lo), (dy, g.hi - a.y)] {
         if p == 0.0 {
             if q < 0.0 {
                 return None;
@@ -989,21 +957,13 @@ pub fn clip_t(a: Pt, b: Pt, g: &BoxG) -> Option<(f64, f64)> {
     Some((ta, tb))
 }
 
-/// Calls `f(t0, t1, fresh)` for the ranges of segment `a → b` that are
-/// drawn, in order along it: inside `rows` (the pen's clip band — nothing
-/// outside it is drawn), inside the box when `clip`, and in a dash —
-/// `fresh` when the range begins at a dash's start. Dashes are visited
-/// lazily, each one drawing at least one note, so a long segment costs
+/// Calls `f(t0, t1, fresh)` for the ranges of segment `a → b` that are drawn, in order along it: inside `rows` (the
+/// pen's clip band — nothing outside it is drawn), inside the box when `clip`, and in a dash — `fresh` when the range
+/// begins at a dash's start. Dashes are visited lazily, each one drawing at least one note, so a long segment costs
 /// what it draws; stops (false) as soon as `f` does.
 #[allow(clippy::too_many_arguments)]
 pub fn for_ranges(
-    a: Pt,
-    b: Pt,
-    g: &BoxG,
-    clip: bool,
-    rows: (f64, f64),
-    dash: Option<Dash>,
-    mut f: impl FnMut(f64, f64, bool) -> bool,
+    a: Pt, b: Pt, g: &BoxG, clip: bool, rows: (f64, f64), dash: Option<Dash>, mut f: impl FnMut(f64, f64, bool) -> bool,
 ) -> bool {
     let (mut ta, mut tb) = (0.0f64, 1.0f64);
     if clip {
@@ -1048,9 +1008,8 @@ pub fn for_ranges(
             return true;
         }
         let ws = d.x0 + m * d.period;
-        // Positions this far out no longer advance (or a dash no longer has
-        // a width) in floating point: the rest is not drawn — the same in
-        // both passes.
+        // Positions this far out no longer advance (or a dash no longer has a width) in floating point: the rest is not
+        // drawn — the same in both passes.
         if ws == last || (ws + d.on).partial_cmp(&ws) != Some(Ordering::Greater) {
             return true;
         }
@@ -1076,13 +1035,11 @@ pub struct Scratch {
     pub ranges: Vec<(f64, f64)>,
     pub poly: Vec<(f64, f64)>,
     pub band: Vec<Pt>,
-    /// Points a varying stroke holds before its part goes to the pen
-    /// (`None`: [`STROKE_PART`]).
+    /// Points a varying stroke holds before its part goes to the pen (`None`: [`STROKE_PART`]).
     pub part: Option<usize>,
 }
 
-/// Upper bounds of a materialized path's size (analytic: what a pipeline
-/// can make at most, without building it).
+/// Upper bounds of a materialized path's size (analytic: what a pipeline can make at most, without building it).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
     /// Points, segments, polylines.
@@ -1099,21 +1056,16 @@ pub struct Stats {
 /// the pen ([`Draw::stroke_part`]; ~1.5 MB of points and brushes).
 pub const STROKE_PART: usize = 1 << 16;
 
-/// Most pieces one request's paths with a changing brush may be cut into
-/// ([`PathStyle::pieces`]); beyond, [`too_many_pieces`] refuses it. V09-S60:
-/// a Spirograph curve of 2²¹ points with a gate along it over a box spanning
-/// every tick was cut into ~2·10⁹ pieces — 2 GB of points before the stroke
-/// went in parts, then 277 s of counting; 2²⁴ pieces count in ~1 – 2 s.
+/// Most pieces one request's paths with a changing brush may be cut into ([`PathStyle::pieces`]); beyond,
+/// [`too_many_pieces`] refuses it. V09-S60: a Spirograph curve of 2²¹ points with a gate along it over a box spanning
+/// every tick was cut into ~2·10⁹ pieces — 2 GB of points before the stroke went in parts, then 277 s of counting; 2²⁴
+/// pieces count in ~1 – 2 s.
 pub const PIECE_CAP: f64 = (1u64 << 24) as f64;
 
 /// The sentence refusing `n` pieces.
 pub fn too_many_pieces(n: f64) -> TransformError {
     let say = |v: f64| {
-        if v < 1e19 {
-            group_digits(v as u64)
-        } else {
-            "more than 10 quintillion".into()
-        }
+        if v < 1e19 { group_digits(v as u64) } else { "more than 10 quintillion".into() }
     };
     TransformError::TooLarge(format!(
         "Changing the brush along the curve (its gate, velocity or subchannel) would cut it into {} pieces; at most {} are allowed — use a smaller box, a coarser resolution or fewer points.",
@@ -1129,11 +1081,7 @@ pub const VISIT_CAP: f64 = (1u64 << 26) as f64;
 /// The sentence refusing `n` visits.
 pub fn too_many_visits(n: f64) -> TransformError {
     let say = |v: f64| {
-        if v < 1e19 {
-            group_digits(v as u64)
-        } else {
-            "more than 10 quintillion".into()
-        }
+        if v < 1e19 { group_digits(v as u64) } else { "more than 10 quintillion".into() }
     };
     TransformError::TooLarge(format!(
         "Keeping notes by their shares along the curve would visit {} grid units; at most {} are allowed — use a smaller box, a coarser resolution or a larger least share.",
@@ -1142,14 +1090,71 @@ pub fn too_many_visits(n: f64) -> TransformError {
     ))
 }
 
+/// A figure as polylines in grid space, each with its style and what its brush is made from.
+#[derive(Debug)]
+pub(super) struct Paths<B>(pub Vec<(Vec<Pt>, PathStyle, B)>);
+
+impl<B> Default for Paths<B> {
+    fn default() -> Self {
+        Paths(Vec::new())
+    }
+}
+
+impl<B> Paths<B> {
+    fn setup(f: &Frame) -> (BoxG, Band, Aff) {
+        let g = BoxG::of(f);
+        let m = Aff { a: g.step, ..Aff::ID };
+        (g, f.band(), m)
+    }
+
+    /// Draws every line; false once the pen is full.
+    pub(super) fn draw(&self, f: &Frame, pen: &mut dyn Draw, brush: impl Fn(&B) -> Brush) -> bool {
+        let (g, rows, m) = Self::setup(f);
+        let mut sc = Scratch::default();
+        self.0.iter().all(|(p, st, b)| {
+            let fl = Frame { brush: brush(b), ..f.clone() };
+            let mut pts: Vec<Pt> = p.iter().map(|&q| m.ap(q)).collect();
+            st.draw(&mut pts, false, &g, &fl, &rows, pen, &mut sc)
+        })
+    }
+
+    /// The most notes the lines can make.
+    pub(super) fn bound(&self, f: &Frame) -> u64 {
+        let (g, rows, m) = Self::setup(f);
+        let mut total = 0.0;
+        for (p, st, _) in &self.0 {
+            let q: Vec<Pt> = p.iter().map(|&x| m.ap(x)).collect();
+            total += st.bound(&measure(&q, &g), false, f, &rows) + 1.0;
+        }
+        most_notes(total)
+    }
+
+    /// The notes each line is sure to make, taken together by `join` (added, or the largest where lines overlap and
+    /// their notes merge).
+    pub(super) fn floor(&self, f: &Frame, brush: impl Fn(&B) -> Brush, join: fn(f64, f64) -> f64) -> u64 {
+        let (g, rows, m) = Self::setup(f);
+        let line = |(p, st, b): &(Vec<Pt>, PathStyle, B)| {
+            let fl = Frame { brush: brush(b), ..f.clone() };
+            st.lower(std::slice::from_ref(p), &m, false, &g, &rows, &fl)
+        };
+        least_notes(self.0.iter().map(line).fold(0.0, join))
+    }
+}
+
+/// An upper bound as a count (without an end: the largest).
+pub(super) fn most_notes(n: f64) -> u64 {
+    if n.is_finite() { n.ceil() as u64 } else { u64::MAX }
+}
+
+/// A lower bound as a count (without an end: none is sure).
+pub(super) fn least_notes(n: f64) -> u64 {
+    if n.is_finite() && n < u64::MAX as f64 { n as u64 } else { 0 }
+}
+
 /// The exact size of a (small) polyline.
 pub fn measure(pts: &[Pt], g: &BoxG) -> Stats {
-    let mut s = Stats {
-        pts: pts.len() as f64,
-        segs: pts.len().saturating_sub(1) as f64,
-        lines: 1.0,
-        ..Stats::default()
-    };
+    let mut s =
+        Stats { pts: pts.len() as f64, segs: pts.len().saturating_sub(1) as f64, lines: 1.0, ..Stats::default() };
     for w in pts.windows(2) {
         s.dy += (w[1].y - w[0].y).abs();
         s.dx += (w[1].x - w[0].x).abs();
@@ -1245,10 +1250,7 @@ mod tests {
             self.0.stroke_with(pts, brushes)
         }
         fn stroke_part(&mut self, pts: &[(f64, f64)], brushes: &[Brush]) -> bool {
-            assert!(
-                pts.len() == brushes.len() + 1,
-                "a part's brushes are its segments'"
-            );
+            assert!(pts.len() == brushes.len() + 1, "a part's brushes are its segments'");
             self.1 += 1;
             self.0.stroke_part(pts, brushes)
         }
@@ -1272,11 +1274,7 @@ mod tests {
             snap: 240,
             keys: KeyRange::Standard,
             seed: 0,
-            brush: Brush {
-                vel: 100,
-                gate: 1.0,
-                sub: 0,
-            },
+            brush: Brush { vel: 100, gate: 1.0, sub: 0 },
         };
         let g = BoxG::of(&f);
         let rows = f.band();
@@ -1288,11 +1286,7 @@ mod tests {
             .map(|i| {
                 let s = i as f64 / (n - 1) as f64;
                 let y = 20.0 + 80.0 * ((i as f64 * 0.37).sin() * 0.5 + 0.5);
-                Pt {
-                    x: s * (f.t1 as f64 - 1.0),
-                    y,
-                    s,
-                }
+                Pt { x: s * (f.t1 as f64 - 1.0), y, s }
             })
             .collect();
         for dash in [None, Some((960.0 * 7.0, 960.0))] {
@@ -1303,10 +1297,7 @@ mod tests {
             assert!(st.varies());
             let draw = |part: Option<usize>| {
                 let mut pen = Parts(Pen::new(All::default(), f.step, rows), 0);
-                let mut sc = Scratch {
-                    part,
-                    ..Scratch::default()
-                };
+                let mut sc = Scratch { part, ..Scratch::default() };
                 assert!(st.draw_stroke(&pts, true, &g, &f, &rows, &mut pen, &mut sc));
                 (pen.0.finish().0, pen.1)
             };
@@ -1322,4 +1313,65 @@ mod tests {
             }
         }
     }
+}
+
+/// v1.4 (parity S05): the picked rows of `rows` in the order the path crosses their middles, with where (ticks); one
+/// row twice in a row counts once (`gliss.crossings`).
+pub fn gliss_keys(gl: &Gliss, pts: &[Pt], rows: &Band) -> Vec<(f64, i64)> {
+    let mut out: Vec<(f64, i64)> = Vec::new();
+    let push = |x: f64, r: i64, out: &mut Vec<(f64, i64)>| {
+        if out.last().is_none_or(|l| l.1 != r) {
+            out.push((x, r));
+        }
+    };
+    let pick = |r: i64| r >= rows.lo && r < rows.hi && gl.picked[r.rem_euclid(12) as usize];
+    if pts.len() == 1 {
+        let r = pts[0].y.floor() as i64;
+        if pick(r) {
+            push(pts[0].x, r, &mut out);
+        }
+        return out;
+    }
+    for (n, w) in pts.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let last = n + 2 == pts.len();
+        if a.y == b.y {
+            let r = (a.y - 0.5).round() as i64;
+            if (a.y - (r as f64 + 0.5)).abs() < 1e-9 && pick(r) {
+                push(a.x, r, &mut out);
+            }
+            continue;
+        }
+        let (lo, hi) = (a.y.min(b.y), a.y.max(b.y));
+        let (r0, r1) = ((lo - 0.5).ceil() as i64, (hi - 0.5).floor() as i64);
+        let mut here: Vec<(f64, f64, i64)> = (r0..=r1)
+            .filter(|&r| pick(r))
+            .filter_map(|r| {
+                let yc = r as f64 + 0.5;
+                let t = (yc - a.y) / (b.y - a.y);
+                // The segment's end belongs to the next one (but the path's).
+                (t >= 0.0 && (t < 1.0 || last)).then(|| (t, a.x + t * (b.x - a.x), r))
+            })
+            .collect();
+        here.sort_by(|p, q| p.0.total_cmp(&q.0));
+        for (_, x, r) in here {
+            push(x, r, &mut out);
+        }
+    }
+    out
+}
+
+/// The grid of 1/1, 1/2, 1/4 … (whole notes, at least a tick) nearest
+/// `want` ticks (`gliss.py` "halves": the step nearest one key per step).
+pub fn auto_step(want: f64, ppq: u64) -> f64 {
+    let whole = (4 * ppq.max(1)) as f64;
+    let mut best = whole;
+    let mut g = whole;
+    while g >= 1.0 {
+        if (g.ln() - want.max(1e-9).ln()).abs() < (best.ln() - want.max(1e-9).ln()).abs() {
+            best = g;
+        }
+        g /= 2.0;
+    }
+    best.max(1.0)
 }

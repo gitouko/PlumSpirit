@@ -1,12 +1,12 @@
-//! Freehand strokes made perfect (port of Spiderweb `smooth.py`, MIT © Kanade
-//! Tachibana): a sensitivity 0–100 turns a wobbly stroke into straight lines
-//! and smooth curves, and a loop into a circle / ellipse / square / rectangle /
+//! Freehand strokes made perfect (port of Spiderweb `smooth.py`, MIT © Kanade Tachibana): a sensitivity 0–100 turns a
+//! wobbly stroke into straight lines and smooth curves, and a loop into a circle / ellipse / square / rectangle /
 //! polygon. Python sums are compensated (`np::py_sum`).
 
 use super::curves::{rne, seg_point};
 use super::fit::fit;
 use super::np::{dist, hypot, py_sum};
 use super::paths::P;
+use crate::transform::shared::fast_hash::FastMap;
 use std::f64::consts::PI;
 
 const CORNER: f64 = 40.0 * PI / 180.0;
@@ -52,10 +52,7 @@ pub fn smooth_path(pts: &[P], level: f64, k: f64) -> Vec<P> {
     let gap = dist(q[0], q[q.len() - 1]);
     let mut out = None;
     if gap <= LOOP * size {
-        out = shape_ladder(&q)
-            .into_iter()
-            .find(|(_, dev)| *dev <= tol)
-            .map(|(s, _)| s);
+        out = shape_ladder(&q).into_iter().find(|(_, dev)| *dev <= tol).map(|(s, _)| s);
     }
     let out = out.unwrap_or_else(|| pieces(&q, tol, gap <= tol));
     out.iter().map(|p| [p[0] * k, p[1]]).collect()
@@ -134,10 +131,7 @@ fn shape_ladder(q: &[P]) -> Vec<(Vec<P>, f64)> {
 
 fn mean(pts: &[P]) -> P {
     let n = pts.len() as f64;
-    [
-        py_sum(pts.iter().map(|p| p[0])) / n,
-        py_sum(pts.iter().map(|p| p[1])) / n,
-    ]
+    [py_sum(pts.iter().map(|p| p[0])) / n, py_sum(pts.iter().map(|p| p[1])) / n]
 }
 
 fn circle(r: &[P]) -> Vec<P> {
@@ -163,10 +157,7 @@ fn ellipse(r: &[P]) -> Option<Vec<P>> {
     let (ca, sa) = (angle.cos(), angle.sin());
     let rho = py_sum(r.iter().map(|p| {
         let (x, y) = (p[0], p[1]);
-        hypot(
-            ((x - cx) * ca + (y - cy) * sa) / a,
-            (-(x - cx) * sa + (y - cy) * ca) / b,
-        )
+        hypot(((x - cx) * ca + (y - cy) * sa) / a, (-(x - cx) * sa + (y - cy) * ca) / b)
     })) / n;
     Some(ellipse_points(cx, cy, a * rho, b * rho, angle))
 }
@@ -177,10 +168,7 @@ fn ellipse_points(cx: f64, cy: f64, a: f64, b: f64, angle: f64) -> Vec<P> {
     let pts: Vec<P> = (0..n)
         .map(|i| {
             let t = 2.0 * PI * i as f64 / n as f64;
-            [
-                cx + a * t.cos() * ca - b * t.sin() * sa,
-                cy + a * t.cos() * sa + b * t.sin() * ca,
-            ]
+            [cx + a * t.cos() * ca - b * t.sin() * sa, cy + a * t.cos() * sa + b * t.sin() * ca]
         })
         .collect();
     closed_from_left(pts)
@@ -221,37 +209,21 @@ fn boxed(r: &[P]) -> Option<BoxFit> {
         sides[i].push(if i < 2 { u } else { v });
     }
     let m: Vec<f64> = (0..4)
-        .map(|i| {
-            if sides[i].is_empty() {
-                edges[i]
-            } else {
-                py_sum(sides[i].iter().copied()) / sides[i].len() as f64
-            }
-        })
+        .map(|i| if sides[i].is_empty() { edges[i] } else { py_sum(sides[i].iter().copied()) / sides[i].len() as f64 })
         .collect();
     let (u0, u1, v0, v1) = (m[0], m[1], m[2], m[3]);
     if u1 - u0 < 1e-9 || v1 - v0 < 1e-9 {
         return None;
     }
     let (cu, cv) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
-    Some((
-        [cu * ux - cv * uy, cu * uy + cv * ux],
-        [ux, uy],
-        (u1 - u0) / 2.0,
-        (v1 - v0) / 2.0,
-    ))
+    Some(([cu * ux - cv * uy, cu * uy + cv * ux], [ux, uy], (u1 - u0) / 2.0, (v1 - v0) / 2.0))
 }
 
 fn box_points(c: P, d: P, hw: f64, hh: f64) -> Vec<P> {
     let ([cx, cy], [ux, uy]) = (c, d);
     let pts = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
         .iter()
-        .map(|&(su, sv): &(f64, f64)| {
-            [
-                cx + su * hw * ux - sv * hh * uy,
-                cy + su * hw * uy + sv * hh * ux,
-            ]
-        })
+        .map(|&(su, sv): &(f64, f64)| [cx + su * hw * ux - sv * hh * uy, cy + su * hw * uy + sv * hh * ux])
         .collect();
     closed_from_left(pts)
 }
@@ -268,12 +240,7 @@ fn best_polygon(r: &[P], n: usize) -> Option<Vec<P>> {
     let mut lp2: Vec<P> = lp[i..].to_vec();
     lp2.extend_from_slice(&lp[..i]);
     lp2.push(lp[i]);
-    let (mut lo, mut hi) = (
-        0.0,
-        lp2.iter()
-            .map(|p| dist(lp2[0], *p))
-            .fold(f64::NEG_INFINITY, f64::max),
-    );
+    let (mut lo, mut hi) = (0.0, lp2.iter().map(|p| dist(lp2[0], *p)).fold(f64::NEG_INFINITY, f64::max));
     let mut best: Option<Vec<P>> = None;
     for _ in 0..16 {
         let mid = (lo + hi) / 2.0;
@@ -292,14 +259,8 @@ fn best_polygon(r: &[P], n: usize) -> Option<Vec<P>> {
 }
 
 fn dev(r: &[P], shape: &[P]) -> f64 {
-    let a = r
-        .iter()
-        .map(|p| dist_to_path(*p, shape))
-        .fold(f64::NEG_INFINITY, f64::max);
-    let b = resample(shape, 60)
-        .iter()
-        .map(|p| dist_to_path(*p, r))
-        .fold(f64::NEG_INFINITY, f64::max);
+    let a = r.iter().map(|p| dist_to_path(*p, shape)).fold(f64::NEG_INFINITY, f64::max);
+    let b = resample(shape, 60).iter().map(|p| dist_to_path(*p, r)).fold(f64::NEG_INFINITY, f64::max);
     a.max(b)
 }
 
@@ -331,10 +292,7 @@ fn pieces(q: &[P], tol: f64, closed: bool) -> Vec<P> {
         let mut r2 = r[c..].to_vec();
         r2.extend_from_slice(&r[1..=c]);
         r = r2;
-        corners = corners
-            .iter()
-            .map(|&i| (i as i64 - c as i64).rem_euclid(count as i64) as usize)
-            .collect();
+        corners = corners.iter().map(|&i| (i as i64 - c as i64).rem_euclid(count as i64) as usize).collect();
     }
     let mut cut: Vec<usize> = vec![0];
     cut.extend(&corners);
@@ -346,11 +304,7 @@ fn pieces(q: &[P], tol: f64, closed: bool) -> Vec<P> {
     for w in cut.windows(2) {
         let part = &r[w[0]..=w[1]];
         if part.len() < 3
-            || part
-                .iter()
-                .map(|p| seg_dist(*p, part[0], part[part.len() - 1]))
-                .fold(f64::NEG_INFINITY, f64::max)
-                <= tol
+            || part.iter().map(|p| seg_dist(*p, part[0], part[part.len() - 1])).fold(f64::NEG_INFINITY, f64::max) <= tol
         {
             out.push(part[part.len() - 1]);
             continue;
@@ -361,13 +315,7 @@ fn pieces(q: &[P], tol: f64, closed: bool) -> Vec<P> {
             let seg = &f[i..i + 4];
             let n = rne(path_len(seg) / (step * 4.0).max(tol)).clamp(2.0, 24.0) as usize;
             for k in 1..=n {
-                out.push(seg_point(
-                    seg[0],
-                    seg[1],
-                    seg[2],
-                    seg[3],
-                    k as f64 / n as f64,
-                ));
+                out.push(seg_point(seg[0], seg[1], seg[2], seg[3], k as f64 / n as f64));
             }
             i += 3;
         }
@@ -391,19 +339,9 @@ fn corners(r: &[P], tol: f64, closed: bool) -> Vec<usize> {
     if !closed && 2 * m_u >= n {
         return Vec::new();
     }
-    let idx: Vec<i64> = if closed {
-        (0..n_i).collect()
-    } else {
-        (m..=n_i - m).collect()
-    };
-    let at = |i: i64| -> P {
-        if closed {
-            r[i.rem_euclid(n_i) as usize]
-        } else {
-            r[i as usize]
-        }
-    };
-    let mut turn: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
+    let idx: Vec<i64> = if closed { (0..n_i).collect() } else { (m..=n_i - m).collect() };
+    let at = |i: i64| -> P { if closed { r[i.rem_euclid(n_i) as usize] } else { r[i as usize] } };
+    let mut turn: FastMap<i64, f64> = FastMap::default();
     for &i in &idx {
         turn.insert(i, turn_at(at(i - m), at(i), at(i + m)));
     }
@@ -462,11 +400,7 @@ fn resample(pts: &[P], n: usize) -> Vec<P> {
             j += 1;
         }
         let seg = lens[j + 1] - lens[j];
-        let t = if seg < 1e-12 {
-            0.0
-        } else {
-            (s - lens[j]) / seg
-        };
+        let t = if seg < 1e-12 { 0.0 } else { (s - lens[j]) / seg };
         let (a, b) = (pts[j], pts[j + 1]);
         out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
     }
@@ -476,18 +410,12 @@ fn resample(pts: &[P], n: usize) -> Vec<P> {
 fn seg_dist(p: P, a: P, b: P) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let ll = dx * dx + dy * dy;
-    let t = if ll < 1e-24 {
-        0.0
-    } else {
-        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ll).clamp(0.0, 1.0)
-    };
+    let t = if ll < 1e-24 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ll).clamp(0.0, 1.0) };
     hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
 }
 
 fn dist_to_path(p: P, path: &[P]) -> f64 {
-    path.windows(2)
-        .map(|w| seg_dist(p, w[0], w[1]))
-        .fold(f64::INFINITY, f64::min)
+    path.windows(2).map(|w| seg_dist(p, w[0], w[1])).fold(f64::INFINITY, f64::min)
 }
 
 fn turn_at(a: P, b: P, c: P) -> f64 {
@@ -496,9 +424,7 @@ fn turn_at(a: P, b: P, c: P) -> f64 {
     if l1 < 1e-12 || l2 < 1e-12 {
         return 0.0;
     }
-    ((d1[0] * d2[0] + d1[1] * d2[1]) / (l1 * l2))
-        .clamp(-1.0, 1.0)
-        .acos()
+    ((d1[0] * d2[0] + d1[1] * d2[1]) / (l1 * l2)).clamp(-1.0, 1.0).acos()
 }
 
 fn rdp(pts: &[P], tol: f64) -> Vec<usize> {

@@ -2,62 +2,81 @@
 //!
 //! # Layout
 //!
-//! A [`NoteStore`] owns an ordered list of [`NoteChunk`]s. Each chunk holds a few
-//! thousand notes as parallel primitive arrays (`start: Vec<u64>`, `dur: Vec<u64>`,
-//! `attrs: Vec<NoteAttrs>`) plus a selection bitset. Per note this is 20 bytes of
-//! payload + 1 bit of selection; there are no per-note heap objects.
+//! A [`NoteStore`] owns an ordered list of [`NoteChunk`]s. Each chunk holds a few thousand notes as parallel primitive
+//! arrays (`start: Vec<u64>`, `dur: Vec<u64>`, `attrs: Vec<NoteAttrs>`) plus a selection bitset. Per note this is 20
+//! bytes of payload + 1 bit of selection; there are no per-note heap objects.
 //!
-//! A fourth column, `sub: Vec<u32>` (the note's PlumSpirit subchannel), exists only
-//! in chunks that hold a note outside the main subchannel: an empty column means
-//! "every note is in [`SubchannelId::MAIN`]". Tracks that use one subchannel keep
-//! 20 bytes per note; chunks that mix subchannels cost 24.
+//! A fourth column, `sub: Vec<u32>` (the note's PlumSpirit subchannel), exists only in chunks that hold a note outside
+//! the main subchannel: an empty column means "every note is in [`SubchannelId::MAIN`]". Tracks that use one subchannel
+//! keep 20 bytes per note; chunks that mix subchannels cost 24.
 //!
 //! # Invariants (checked by [`NoteStore::validate`])
 //!
 //! 1. No chunk is empty.
 //! 2. Within a chunk, `start` is non-decreasing.
-//! 3. Across chunks, the last start of chunk `i` is `<=` the first start of chunk `i+1`.
-//!    Notes with equal starts keep their insertion order ("stable"), which the MIDI
-//!    exporter relies on for deterministic same-tick ordering.
+//! 3. Across chunks, the last start of chunk `i` is `<=` the first start of chunk `i+1`. Notes with equal starts keep
+//!    their insertion order ("stable"), which the MIDI exporter relies on for deterministic same-tick ordering.
 //! 4. `start + dur` never overflows `u64`.
 //! 5. `chunk.max_end` / `chunk.max_dur` equal the maxima of the chunk's notes.
 //! 6. `prefix_max_end[i] = max(chunk[0..=i].max_end)` (monotone, used by the range
 //!    query to skip chunks that end before the viewport).
-//! 7. Selection bitset length equals the chunk length and cached selection counts are
-//!    exact.
+//! 7. Selection bitset length equals the chunk length and cached selection counts are exact.
 //!
 //! # Shared chunks (copy-on-write)
 //!
-//! Each chunk's note values are reference counted. [`NoteStore::snapshot`] clones
-//! only the pointers (a few hundred for a million notes), so playback can read an
-//! immutable view of the notes while the user keeps editing: an edit copies just
-//! the chunk it touches (`Arc::make_mut`), never the whole track. Selection bits
-//! are kept outside the shared values, so selecting notes never copies anything.
-//! Without an outstanding snapshot every chunk is uniquely owned and edits happen
-//! in place.
+//! Each chunk's note values are reference counted. [`NoteStore::snapshot`] clones only the pointers (a few hundred for
+//! a million notes), so playback can read an immutable view of the notes while the user keeps editing: an edit copies
+//! just the chunk it touches (`Arc::make_mut`), never the whole track. Selection bits are kept outside the shared
+//! values, so selecting notes never copies anything. Without an outstanding snapshot every chunk is uniquely owned and
+//! edits happen in place.
 //!
 //! # Range query
 //!
-//! [`NoteStore::query`] finds notes with `start <= t1 && end >= t0` without scanning
-//! notes that begin long before the viewport: chunks are excluded via `prefix_max_end`
-//! and `max_end`, and inside a chunk only notes with `start >= t0 - max_dur` can reach
-//! the viewport, so a binary search bounds the scan. Work therefore depends on the
-//! visible range, not on the total note count.
+//! [`NoteStore::query`] finds notes with `start <= t1 && end >= t0` without scanning notes that begin long before the
+//! viewport: chunks are excluded via `prefix_max_end` and `max_end`, and inside a chunk only notes with `start >= t0 -
+//! max_dur` can reach the viewport, so a binary search bounds the scan. Work therefore depends on the visible range,
+//! not on the total note count.
 
 use super::bitset::BitSet;
-use super::note::{NoteAttrs, NoteAttrsError, NoteOffKind, NoteRecord, SubchannelId};
-use super::patch::{CompactRecords, RankSet, RankSetBuilder};
+use super::note::{AsNote, NoteAttrs, NoteAttrsError, NoteOffKind, NoteRecord, SubchannelId};
+use super::patch::{CompactIter, CompactRecords, PART, RankSet, RankSetBuilder};
 use super::sub_column::{SubColumn, SubRef};
 use std::collections::TryReserveError;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-/// Default number of notes per chunk. Chosen by the chunk-size benchmark in
-/// `tests/stress.rs` (see docs/PERFORMANCE.md): large enough that chunk metadata is
-/// tiny compared with note data, small enough that single-note insertion only moves a
-/// few tens of KiB.
+/// Default number of notes per chunk. Chosen by the chunk-size benchmark in `tests/stress.rs` (see
+/// docs/PERFORMANCE.md): large enough that chunk metadata is tiny compared with note data, small enough that
+/// single-note insertion only moves a few tens of KiB.
 pub const DEFAULT_CHUNK_TARGET: usize = 4096;
 const _: () = assert!(DEFAULT_CHUNK_TARGET.is_power_of_two());
+
+// Aligned with one selection word. At most four cached bytes per 64 notes.
+const VELOCITY_BLOCK_SIZE: usize = 64;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct VelocityBlock {
+    sum: u16,
+    max: u8,
+}
+
+/// Exact summary of the onsets starting in one display column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VelocityColumn {
+    pub sum: u64,
+    pub count: u64,
+    pub max: u8,
+    pub selected: bool,
+}
+
+impl VelocityColumn {
+    fn include(&mut self, sum: u16, count: usize, max: u8, selected: bool) {
+        self.sum += u64::from(sum);
+        self.count += count as u64;
+        self.max = self.max.max(max);
+        self.selected |= selected;
+    }
+}
 
 /// Location of a note inside a store. Only valid for the store revision it was
 /// obtained from; any mutation may move notes.
@@ -191,10 +210,7 @@ pub struct QueryStats {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteStoreError {
     /// `start + duration` does not fit in a `u64` tick.
-    EndOverflow {
-        start_tick: u64,
-        duration_ticks: u64,
-    },
+    EndOverflow { start_tick: u64, duration_ticks: u64 },
     /// Batch records were not sorted by start tick.
     UnsortedBatch,
     /// A duration change would make a note negative or overflow.
@@ -206,26 +222,16 @@ pub enum NoteStoreError {
 impl fmt::Display for NoteStoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NoteStoreError::EndOverflow {
-                start_tick,
-                duration_ticks,
-            } => write!(
+            NoteStoreError::EndOverflow { start_tick, duration_ticks } => write!(
                 f,
                 "a note starting at tick {start_tick} with duration {duration_ticks} would end beyond the largest representable tick"
             ),
             NoteStoreError::UnsortedBatch => write!(f, "internal error: batch not sorted"),
             NoteStoreError::DurationOutOfRange => {
-                write!(
-                    f,
-                    "the requested duration change is outside the valid range"
-                )
+                write!(f, "the requested duration change is outside the valid range")
             }
             NoteStoreError::OutOfMemory { bytes } => {
-                write!(
-                    f,
-                    "not enough memory (needed about {} MB)",
-                    bytes / (1024 * 1024) + 1
-                )
+                write!(f, "not enough memory (needed about {} MB)", bytes / (1024 * 1024) + 1)
             }
         }
     }
@@ -246,19 +252,36 @@ pub(crate) struct ChunkData {
     start: Vec<u64>,
     dur: Vec<u64>,
     attrs: Vec<NoteAttrs>,
-    /// Subchannel ids; empty when every note of the chunk is in the main
-    /// subchannel, otherwise exactly one entry per note (1, 2 or 4 bytes each,
-    /// see [`SubColumn`]).
+    /// Subchannel ids; empty when every note of the chunk is in the main subchannel, otherwise exactly one entry per
+    /// note (1, 2 or 4 bytes each, see [`SubColumn`]).
     sub: SubColumn,
     /// Note groups (v0.7); empty when no note of the chunk is grouped, otherwise
     /// one entry per note (same narrow encoding as the subchannel column).
     grp: SubColumn,
     max_end: u64,
     max_dur: u64,
+    velocity_blocks: OnceLock<Box<[VelocityBlock]>>,
 }
 
 /// Read access for the analysis engine (same crate): the columns of one chunk.
 impl ChunkData {
+    fn velocity_blocks(&self) -> &[VelocityBlock] {
+        self.velocity_blocks.get_or_init(|| {
+            self.attrs
+                .chunks(VELOCITY_BLOCK_SIZE)
+                .map(|attrs| {
+                    let mut block = VelocityBlock::default();
+                    for a in attrs {
+                        let velocity = a.velocity();
+                        block.sum += u16::from(velocity);
+                        block.max = block.max.max(velocity);
+                    }
+                    block
+                })
+                .collect()
+        })
+    }
+
     #[inline]
     pub(crate) fn starts(&self) -> &[u64] {
         &self.start
@@ -363,6 +386,63 @@ impl ChunkData {
         }
     }
 
+    /// The next `n` of `notes`, all of them valid; `None` when they are not. `ids` are buffers to use again.
+    fn decode(notes: &mut CompactIter<'_>, n: usize, ids: &mut [Vec<u32>; 2]) -> Option<Self> {
+        let mut c = ChunkData {
+            start: vec![0; n],
+            dur: vec![0; n],
+            attrs: vec![NoteAttrs::default(); n],
+            ..ChunkData::default()
+        };
+        ids.iter_mut().for_each(|v| v.resize(n, 0));
+        let [subs, grps] = ids;
+        let columns = c.start.iter_mut().zip(&mut c.dur).zip(&mut c.attrs);
+        let mut fits = true;
+        for ((((start, dur), attrs), sub), grp) in columns.zip(&mut *subs).zip(&mut *grps) {
+            let r = notes.next()?;
+            (*start, *dur, *attrs) = (r.start_tick, r.duration_ticks, r.attrs);
+            (*sub, *grp) = (r.sub.0, r.group);
+            let end = r.start_tick.checked_add(r.duration_ticks);
+            fits &= end.is_some();
+            c.max_end = c.max_end.max(end.unwrap_or(0));
+            c.max_dur = c.max_dur.max(r.duration_ticks);
+        }
+        c.sub.extend_values(0, n, subs[..n].iter().copied());
+        c.grp.extend_values(0, n, grps[..n].iter().copied());
+        fits.then_some(c)
+    }
+
+    /// Appends the columns of `records` (validated and sorted).
+    fn extend_records<N: AsNote>(&mut self, records: &[N]) {
+        let n = self.start.len();
+        self.start.extend(records.iter().map(N::start));
+        let notes = records.iter().map(N::note);
+        self.dur.extend(notes.clone().map(|r| r.duration_ticks));
+        self.attrs.extend(notes.clone().map(|r| r.attrs));
+        let cap = self.start.capacity().max(n + records.len());
+        self.sub.extend_values(n, cap, notes.clone().map(|r| r.sub.0));
+        self.grp.extend_values(n, cap, notes.map(|r| r.group));
+        for (s, d) in self.start[n..].iter().zip(&self.dur[n..]) {
+            self.max_end = self.max_end.max(s + d);
+            self.max_dur = self.max_dur.max(*d);
+        }
+    }
+
+    /// Appends the columns of the notes `[a, b)` of `from`.
+    fn extend_columns(&mut self, from: &ChunkData, a: usize, b: usize) {
+        let n = self.start.len();
+        let cap = self.start.capacity().max(n + b - a);
+        self.sub.extend_part(n, cap, &from.sub, a, b);
+        self.grp.extend_part(n, cap, &from.grp, a, b);
+        self.start.extend_from_slice(&from.start[a..b]);
+        self.dur.extend_from_slice(&from.dur[a..b]);
+        self.attrs.extend_from_slice(&from.attrs[a..b]);
+        for (s, d) in from.start[a..b].iter().zip(&from.dur[a..b]) {
+            self.max_end = self.max_end.max(s + d);
+            self.max_dur = self.max_dur.max(*d);
+        }
+    }
+
     #[inline]
     fn len(&self) -> usize {
         self.start.len()
@@ -391,12 +471,12 @@ impl ChunkData {
             + self.attrs.capacity() * 4
             + self.sub.heap_bytes()
             + self.grp.heap_bytes()
+            + self.velocity_blocks.get().map_or(0, |blocks| blocks.len() * std::mem::size_of::<VelocityBlock>())
     }
 }
 
-/// One chunk of a store: shared note values plus this store's own selection bits.
-/// Selection lives outside the shared data, so selecting notes never copies notes
-/// even while playback holds a snapshot.
+/// One chunk of a store: shared note values plus this store's own selection bits. Selection lives outside the shared
+/// data, so selecting notes never copies notes even while playback holds a snapshot.
 #[derive(Clone, Debug, Default)]
 struct NoteChunk {
     data: Arc<ChunkData>,
@@ -432,15 +512,11 @@ impl ChunkBuilder {
                 grp: SubColumn::default(),
                 max_end: 0,
                 max_dur: 0,
+                velocity_blocks: OnceLock::new(),
             },
             sel: BitSet::with_capacity(cap),
             selected: 0,
         }
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        self.data.start.len()
     }
 
     #[inline]
@@ -464,14 +540,61 @@ impl ChunkBuilder {
         }
     }
 
-    fn finish(mut self) -> NoteChunk {
-        self.data.compact_sub();
-        NoteChunk {
-            data: Arc::new(self.data),
-            sel: self.sel,
-            selected: self.selected,
+    /// Appends the notes `[a, b)` of a chunk, selected as `sel` says.
+    fn extend_chunk(&mut self, from: &ChunkData, sel: Selected<'_>, a: usize, b: usize) {
+        if b - a < SHORT_RUN {
+            for i in a..b {
+                let on = match sel {
+                    Selected::As(bits) => bits.get(i),
+                    Selected::All(value) => value,
+                };
+                let (sub, grp) = (from.sub_raw(i), from.grp_raw(i));
+                self.push(from.start[i], from.dur[i], from.attrs[i], sub, grp, on);
+            }
+            return;
+        }
+        self.data.extend_columns(from, a, b);
+        match sel {
+            Selected::As(bits) => {
+                self.selected += bits.count_range(a, b);
+                self.sel.extend_range(bits, a, b);
+            }
+            Selected::All(value) => {
+                self.sel.push_n(value, b - a);
+                self.selected += if value { b - a } else { 0 };
+            }
         }
     }
+
+    /// Appends `records` (validated and sorted), all `selected` or none.
+    fn extend_records<N: AsNote>(&mut self, records: &[N], selected: bool) {
+        if records.len() < SHORT_RUN {
+            for r in records.iter().map(N::note) {
+                let (start, dur) = (r.start_tick, r.duration_ticks);
+                self.push(start, dur, r.attrs, r.sub.0, r.group, selected);
+            }
+            return;
+        }
+        self.data.extend_records(records);
+        self.sel.push_n(selected, records.len());
+        self.selected += if selected { records.len() } else { 0 };
+    }
+
+    fn finish(mut self) -> NoteChunk {
+        self.data.compact_sub();
+        NoteChunk { data: Arc::new(self.data), sel: self.sel, selected: self.selected }
+    }
+}
+
+/// Fewer notes than this are appended one by one: column by column costs more.
+const SHORT_RUN: usize = 8;
+
+/// How appended notes are selected.
+#[derive(Clone, Copy)]
+enum Selected<'a> {
+    /// As these bits of their chunk.
+    As(&'a BitSet),
+    All(bool),
 }
 
 impl NoteChunk {
@@ -485,6 +608,7 @@ impl NoteChunk {
                 grp: SubColumn::default(),
                 max_end: 0,
                 max_dur: 0,
+                velocity_blocks: OnceLock::new(),
             }),
             sel: BitSet::with_capacity(cap),
             selected: 0,
@@ -494,7 +618,9 @@ impl NoteChunk {
     /// Mutable note values (copied first if a snapshot shares them).
     #[inline]
     fn data_mut(&mut self) -> &mut ChunkData {
-        Arc::make_mut(&mut self.data)
+        let data = Arc::make_mut(&mut self.data);
+        data.velocity_blocks.take();
+        data
     }
 
     #[inline]
@@ -521,44 +647,7 @@ impl NoteChunk {
     /// Appends unselected notes (already validated and sorted) with one
     /// copy-on-write check for the whole batch (bulk loading).
     fn extend_unselected(&mut self, records: &[NoteRecord]) {
-        let d = Arc::make_mut(&mut self.data);
-        let n0 = d.start.len();
-        d.start.extend(records.iter().map(|r| r.start_tick));
-        d.dur.extend(records.iter().map(|r| r.duration_ticks));
-        d.attrs.extend(records.iter().map(|r| r.attrs));
-        if !d.sub.is_empty() {
-            for r in records {
-                d.sub.push(r.sub.0);
-            }
-        } else if let Some(first) = records.iter().position(|r| r.sub.0 != 0) {
-            d.sub
-                .reserve_exact(d.start.capacity().max(n0 + records.len()));
-            d.sub.resize_zero(n0 + first);
-            for r in &records[first..] {
-                d.sub.push(r.sub.0);
-            }
-        }
-        if !d.grp.is_empty() {
-            for r in records {
-                d.grp.push(r.group);
-            }
-        } else if let Some(first) = records.iter().position(|r| r.group != 0) {
-            d.grp
-                .reserve_exact(d.start.capacity().max(n0 + records.len()));
-            d.grp.resize_zero(n0 + first);
-            for r in &records[first..] {
-                d.grp.push(r.group);
-            }
-        }
-        for r in records {
-            let end = r.start_tick + r.duration_ticks;
-            if end > d.max_end {
-                d.max_end = end;
-            }
-            if r.duration_ticks > d.max_dur {
-                d.max_dur = r.duration_ticks;
-            }
-        }
+        self.data_mut().extend_records(records);
         self.sel.push_zeros(records.len());
     }
 
@@ -576,9 +665,8 @@ impl NoteChunk {
 
     fn insert_at(&mut self, i: usize, rec: NoteRecord, selected: bool) {
         let d = self.data_mut();
-        // Grow in small steps instead of doubling: chunks are bounded in size, so
-        // the extra copies are cheap, and doubling would leave up to 50% unused
-        // capacity in every chunk after scattered edits.
+        // Grow in small steps instead of doubling: chunks are bounded in size, so the extra copies are cheap, and
+        // doubling would leave up to 50% unused capacity in every chunk after scattered edits.
         if d.start.len() == d.start.capacity() {
             let extra = (d.start.len() / 8).max(16);
             d.start.reserve_exact(extra);
@@ -620,14 +708,7 @@ impl NoteChunk {
             let size = base + usize::from(p < extra);
             let mut c = ChunkBuilder::with_capacity(size);
             for i in offset..offset + size {
-                c.push(
-                    self.start[i],
-                    self.dur[i],
-                    self.attrs[i],
-                    self.sub_raw(i),
-                    self.grp_raw(i),
-                    self.sel.get(i),
-                );
+                c.push(self.start[i], self.dur[i], self.attrs[i], self.sub_raw(i), self.grp_raw(i), self.sel.get(i));
             }
             offset += size;
             out.push(c.finish());
@@ -667,6 +748,21 @@ impl NoteChunk {
         self.selected += other.selected;
     }
 
+    /// Removes the selected notes. The kept ones are copied to new columns, so a
+    /// chunk that a snapshot shares is never copied whole first.
+    fn drop_selected(&mut self) {
+        if self.selected == 0 {
+            return;
+        }
+        let mut kept = ChunkBuilder::with_capacity(self.len() - self.selected);
+        if self.selected < self.len() {
+            for (from, n) in self.sel.runs(false) {
+                kept.extend_chunk(&self.data, Selected::All(false), from, from + n);
+            }
+        }
+        *self = kept.finish();
+    }
+
     /// Removes selected notes, pushing them into `out` if provided.
     fn remove_selected_into(&mut self, out: Option<&mut Vec<NoteRecord>>) -> usize {
         if self.selected == 0 {
@@ -674,7 +770,7 @@ impl NoteChunk {
         }
         let n = self.len();
         let sel = std::mem::take(&mut self.sel);
-        let d = Arc::make_mut(&mut self.data);
+        let d = self.data_mut();
         if let Some(o) = out {
             let subs = d.sub.as_ref();
             let grps = d.grp.as_ref();
@@ -733,14 +829,11 @@ impl Default for NoteStore {
     }
 }
 
-/// The next content revision (v0.9 V09-S15): one process-wide sequence, so a
-/// content revision names one state of one store's notes. Per-store counters
-/// started at 0 for every new store, and caches keyed by (track / content
-/// id, content revision) — the clip mini notes, the analysis, subchannel
-/// and render caches — returned a removed store's data for a new store that
-/// got the same id back after an Undo (an undone Paste Repeat's content id
-/// reused by a merge: its mini notes drew the old content). A clone keeps
-/// its revision (the same notes); every new store and every change of note
+/// The next content revision (v0.9 V09-S15): one process-wide sequence, so a content revision names one state of one
+/// store's notes. Per-store counters started at 0 for every new store, and caches keyed by (track / content id, content
+/// revision) — the clip mini notes, the analysis, subchannel and render caches — returned a removed store's data for a
+/// new store that got the same id back after an Undo (an undone Paste Repeat's content id reused by a merge: its mini
+/// notes drew the old content). A clone keeps its revision (the same notes); every new store and every change of note
 /// values takes a fresh one.
 fn fresh_content_revision() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -766,9 +859,8 @@ impl NoteStore {
         }
     }
 
-    /// Merges stores into one, in start order (notes with the same start keep
-    /// the order of `parts`, then their own order). One pass over every note
-    /// (k-way merge), no intermediate list of records; selection is dropped.
+    /// Merges stores into one, in start order (notes with the same start keep the order of `parts`, then their own
+    /// order). One pass over every note (k-way merge), no intermediate list of records; selection is dropped.
     pub fn merge_sorted(parts: &[&NoteStore]) -> Result<NoteStore, NoteStoreError> {
         use std::cmp::Reverse;
         use std::collections::BinaryHeap;
@@ -802,10 +894,7 @@ impl NoteStore {
     }
 
     /// Builds a store from records sorted by start tick (stable order is kept).
-    pub fn from_sorted_records(
-        records: &[NoteRecord],
-        selected: bool,
-    ) -> Result<Self, NoteStoreError> {
+    pub fn from_sorted_records(records: &[NoteRecord], selected: bool) -> Result<Self, NoteStoreError> {
         let mut s = NoteStore::new();
         s.insert_sorted_batch(records, selected)?;
         Ok(s)
@@ -837,26 +926,18 @@ impl NoteStore {
         self.chunks.iter().map(|c| &c.data)
     }
 
-    /// A 64-bit hash of the note values in store order — start, duration,
-    /// attributes and subchannel — that does not depend on how the notes are
-    /// split into chunks (v1.0-beta1 B1-0121, `PlumDocument::export_fingerprint`).
-    /// Selection and note groups are not part of it. The three columns are
-    /// hashed as independent chains (they overlap in the CPU); subchannels
-    /// only as (index, id) pairs of the notes outside the main subchannel.
+    /// A 64-bit hash of the note values in store order — start, duration, attributes and subchannel — that does not
+    /// depend on how the notes are split into chunks (v1.0-beta1 B1-0121, `PlumDocument::export_fingerprint`).
+    /// Selection and note groups are not part of it. The three columns are hashed as independent chains (they overlap
+    /// in the CPU); subchannels only as (index, id) pairs of the notes outside the main subchannel.
     pub fn content_hash(&self) -> u64 {
         use crate::codec::WordHash;
-        let (mut s, mut d, mut a, mut sub) = (
-            WordHash::new(),
-            WordHash::new(),
-            WordHash::new(),
-            WordHash::new(),
-        );
+        let (mut s, mut d, mut a, mut sub) = (WordHash::new(), WordHash::new(), WordHash::new(), WordHash::new());
         let mut base = 0u64;
         for c in self.chunk_data() {
             let (st, du, at) = (c.starts(), c.durs(), c.attrs_col());
             let n = st.len();
-            // Notes pair up by their index in the whole store (each column
-            // hasher has taken one word per note so far).
+            // Notes pair up by their index in the whole store (each column hasher has taken one word per note so far).
             let mut i = 0;
             if base & 1 == 1 && n > 0 {
                 s.word(st[0]);
@@ -891,33 +972,22 @@ impl NoteStore {
         h.finish()
     }
 
-    /// Every chunk that holds selected notes, with its selection bits, in
-    /// order (selection analytics, v0.7).
+    /// Every chunk that holds selected notes, with its selection bits, in order (selection analytics, v0.7).
     pub(crate) fn selected_chunks(&self) -> impl Iterator<Item = (&Arc<ChunkData>, &BitSet)> + '_ {
-        self.chunks
-            .iter()
-            .filter(|c| c.selected > 0)
-            .map(|c| (&c.data, &c.sel))
+        self.chunks.iter().filter(|c| c.selected > 0).map(|c| (&c.data, &c.sel))
     }
 
-    /// Chunks from the first one that holds a note starting after `tick`
-    /// (`None`: from the first chunk), in order.
-    pub(crate) fn chunk_data_after_start(
-        &self,
-        tick: Option<u64>,
-    ) -> impl Iterator<Item = &Arc<ChunkData>> + '_ {
+    /// Chunks from the first one that holds a note starting after `tick` (`None`: from the first chunk), in order.
+    pub(crate) fn chunk_data_after_start(&self, tick: Option<u64>) -> impl Iterator<Item = &Arc<ChunkData>> + '_ {
         let first = match tick {
-            Some(t) => self
-                .chunks
-                .partition_point(|c| c.start.last().is_some_and(|&l| l <= t)),
+            Some(t) => self.chunks.partition_point(|c| c.start.last().is_some_and(|&l| l <= t)),
             None => 0,
         };
         self.chunks[first..].iter().map(|c| &c.data)
     }
 
-    /// The latest end of the notes starting in `[lo, hi)` (`None`: none).
-    /// O(chunks in the window), plus a scan of at most one partial chunk at
-    /// each edge — never per note of whole chunks (v0.9 clip windows).
+    /// The latest end of the notes starting in `[lo, hi)` (`None`: none). O(chunks in the window), plus a scan of at
+    /// most one partial chunk at each edge — never per note of whole chunks (v0.9 clip windows).
     pub fn max_end_of_starts_in(&self, lo: u64, hi: u64) -> Option<u64> {
         if lo >= hi {
             return None;
@@ -933,10 +1003,7 @@ impl NoteStore {
             let end = if a == 0 && b == st.len() {
                 c.chunk_max_end()
             } else {
-                (a..b)
-                    .map(|i| st[i].saturating_add(c.durs()[i]))
-                    .max()
-                    .unwrap_or(0)
+                (a..b).map(|i| st[i].saturating_add(c.durs()[i])).max().unwrap_or(0)
             };
             if a < b {
                 best = Some(best.map_or(end, |x| x.max(end)));
@@ -947,18 +1014,14 @@ impl NoteStore {
 
     /// Chunks from the first one whose running maximum end exceeds `tick`, in
     /// order (every earlier chunk ends at or before `tick`).
-    pub(crate) fn chunk_data_ending_after(
-        &self,
-        tick: u64,
-    ) -> impl Iterator<Item = &Arc<ChunkData>> + '_ {
+    pub(crate) fn chunk_data_ending_after(&self, tick: u64) -> impl Iterator<Item = &Arc<ChunkData>> + '_ {
         let first = self.prefix_max_end.partition_point(|&m| m <= tick);
         self.chunks[first..].iter().map(|c| &c.data)
     }
 
-    /// Changes only when note values change (not on selection changes), and
-    /// is never the same for two different note states in this process
-    /// (`fresh_content_revision`). Playback and the caches use it to know when
-    /// a snapshot is out of date.
+    /// Changes only when note values change (not on selection changes), and is never the same for two different note
+    /// states in this process (`fresh_content_revision`). Playback and the caches use it to know when a snapshot is out
+    /// of date.
     #[inline]
     pub fn content_revision(&self) -> u64 {
         self.content_revision
@@ -990,10 +1053,7 @@ impl NoteStore {
 
     /// Heap copied by the derived snapshot clone. Chunk payloads stay shared;
     /// selection bits, chunk headers and prefix metadata are copied. O(chunks).
-    pub fn snapshot_workspace_bytes<E>(
-        &self,
-        mut check: impl FnMut() -> Result<(), E>,
-    ) -> Result<usize, E> {
+    pub fn snapshot_workspace_bytes<E>(&self, mut check: impl FnMut() -> Result<(), E>) -> Result<usize, E> {
         let mut bytes = self
             .chunks
             .len()
@@ -1021,13 +1081,10 @@ impl NoteStore {
         (i < c.len()).then(|| c.view(i))
     }
 
-    /// Read sorted ranks by walking chunk lengths, without scanning intervening
-    /// notes or allocating an index. Missing/decreasing ranks yield `None`.
-    /// Cost O(chunks traversed + requested ranks); both loops are cancellable.
+    /// Read sorted ranks by walking chunk lengths, without scanning intervening notes or allocating an index.
+    /// Missing/decreasing ranks yield `None`. Cost O(chunks traversed + requested ranks); both loops are cancellable.
     pub fn try_visit_ranks<E>(
-        &self,
-        ranks: impl IntoIterator<Item = usize>,
-        mut check: impl FnMut() -> Result<(), E>,
+        &self, ranks: impl IntoIterator<Item = usize>, mut check: impl FnMut() -> Result<(), E>,
         mut visit: impl FnMut(usize, Option<NoteView>) -> Result<(), E>,
     ) -> Result<(), E> {
         let (mut ci, mut base) = (0usize, 0usize);
@@ -1051,12 +1108,9 @@ impl NoteStore {
                     check()?;
                 }
             }
-            let note = rank.checked_sub(base).and_then(|offset| {
-                self.chunks
-                    .get(ci)
-                    .filter(|c| offset < c.len())
-                    .map(|c| c.view(offset))
-            });
+            let note = rank
+                .checked_sub(base)
+                .and_then(|offset| self.chunks.get(ci).filter(|c| offset < c.len()).map(|c| c.view(offset)));
             visit(rank, note)?;
         }
         Ok(())
@@ -1074,25 +1128,20 @@ impl NoteStore {
         NoteIter::new(&self.chunks)
     }
 
-    /// Iterates the notes whose (MIDI channel, subchannel) satisfy `keep`, in
-    /// stored order. The test reads only the channel and subchannel columns, so
-    /// skipping notes is much cheaper than filtering [`NoteStore::iter`]
-    /// (export writes each layer chunk with one such pass).
+    /// Iterates the notes whose (MIDI channel, subchannel) satisfy `keep`, in stored order. The test reads only the
+    /// channel and subchannel columns, so skipping notes is much cheaper than filtering [`NoteStore::iter`] (export
+    /// writes each layer chunk with one such pass).
     pub fn iter_where<'a, F: Fn(u8, u32) -> bool + Copy + 'a>(
-        &'a self,
-        keep: F,
+        &'a self, keep: F,
     ) -> impl Iterator<Item = NoteView> + 'a {
         self.chunks.iter().flat_map(move |c| {
-            (0..c.len())
-                .filter(move |&i| keep(c.attrs[i].channel(), c.sub_raw(i)))
-                .map(move |i| c.view(i))
+            (0..c.len()).filter(move |&i| keep(c.attrs[i].channel(), c.sub_raw(i))).map(move |i| c.view(i))
         })
     }
 
     /// [`NoteStore::iter_where`] without muted notes (export).
     pub fn iter_where_audible<'a, F: Fn(u8, u32) -> bool + Copy + 'a>(
-        &'a self,
-        keep: F,
+        &'a self, keep: F,
     ) -> impl Iterator<Item = NoteView> + 'a {
         self.chunks.iter().flat_map(move |c| {
             (0..c.len())
@@ -1106,22 +1155,14 @@ impl NoteStore {
 
     /// Iterates notes with their locations.
     pub fn iter_with_loc(&self) -> impl Iterator<Item = (NoteLoc, NoteView)> + '_ {
-        self.chunks.iter().enumerate().flat_map(|(ci, c)| {
-            (0..c.len()).map(move |i| {
-                (
-                    NoteLoc {
-                        chunk: ci as u32,
-                        index: i as u32,
-                    },
-                    c.view(i),
-                )
-            })
-        })
+        self.chunks
+            .iter()
+            .enumerate()
+            .flat_map(|(ci, c)| (0..c.len()).map(move |i| (NoteLoc { chunk: ci as u32, index: i as u32 }, c.view(i))))
     }
 
-    /// B1-0103: a store that replaces one whose revision was `prev` (Change
-    /// PPQN swaps whole stores) continues after it, so a cache keyed on the
-    /// local revision never sees two states under one number.
+    /// B1-0103: a store that replaces one whose revision was `prev` (Change PPQN swaps whole stores) continues after
+    /// it, so a cache keyed on the local revision never sees two states under one number.
     pub(crate) fn continue_revision(&mut self, prev: u64) {
         self.revision = prev.wrapping_add(1).max(self.revision);
     }
@@ -1181,10 +1222,45 @@ impl NoteStore {
         query_chunks(&self.chunks, &self.prefix_max_end, t0, t1, visit)
     }
 
-    /// [`NoteStore::query`]'s notes in stored order until `visit` returns
-    /// `false` (L-S46: a preview that has drawn its budget stops reading — the
-    /// Import Into preview of 224M notes walked every visible note per frame,
-    /// 12.7 s a frame).
+    /// Adds velocities of onsets in the inclusive tick range to display columns.
+    /// `column_at` maps ticks to in-bounds column indexes in nondecreasing order.
+    pub fn velocity_columns(&self, t0: u64, t1: u64, column_at: impl Fn(u64) -> usize, columns: &mut [VelocityColumn]) {
+        if t0 > t1 {
+            return;
+        }
+        let first = self.chunks.partition_point(|c| c.start.last().is_some_and(|&s| s < t0));
+        for c in &self.chunks[first..] {
+            if c.first_start() > t1 {
+                break;
+            }
+            let begin = c.start.partition_point(|&s| s < t0);
+            let end = c.start.partition_point(|&s| s <= t1);
+            if begin == end {
+                continue;
+            }
+            let blocks = c.velocity_blocks();
+            for i in begin / VELOCITY_BLOCK_SIZE..end.div_ceil(VELOCITY_BLOCK_SIZE) {
+                let block_begin = i * VELOCITY_BLOCK_SIZE;
+                let block_end = (block_begin + VELOCITY_BLOCK_SIZE).min(c.len());
+                let a = begin.max(block_begin);
+                let b = end.min(block_end);
+                let column = column_at(c.start[a]);
+                if a == block_begin && b == block_end && column == column_at(c.start[b - 1]) {
+                    let v = blocks[i];
+                    columns[column].include(v.sum, b - a, v.max, c.sel.word_has_bits(i));
+                } else {
+                    for n in a..b {
+                        let v = c.attrs[n].velocity();
+                        columns[column_at(c.start[n])].include(u16::from(v), 1, v, c.sel.get(n));
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`NoteStore::query`]'s notes in stored order until `visit` returns `false` (L-S46: a preview that has drawn its
+    /// budget stops reading — the Import Into preview of 224M notes walked every visible note per frame, 12.7 s a
+    /// frame).
     pub fn query_while<F: FnMut(NoteLoc, NoteView) -> bool>(&self, t0: u64, t1: u64, mut visit: F) {
         let chunks = &self.chunks;
         if chunks.is_empty() || t0 > t1 {
@@ -1197,49 +1273,28 @@ impl NoteStore {
             if c.max_end < t0 {
                 continue;
             }
-            let a = c
-                .start
-                .partition_point(|&s| s < t0.saturating_sub(c.max_dur));
+            let a = c.start.partition_point(|&s| s < t0.saturating_sub(c.max_dur));
             let b = c.start.partition_point(|&s| s <= t1);
             for i in a..b {
                 let (s, d) = (c.start[i], c.dur[i]);
                 if s + d < t0 {
                     continue;
                 }
-                let v = NoteView {
-                    start_tick: s,
-                    duration_ticks: d,
-                    attrs: c.attrs[i],
-                    sub: SubchannelId(c.sub.as_ref().get(i)),
-                    group: c.grp.as_ref().get(i),
-                    selected: ch.sel.get(i),
-                };
-                let loc = NoteLoc {
-                    chunk: ci as u32,
-                    index: i as u32,
-                };
-                if !visit(loc, v) {
+                if !visit(NoteLoc { chunk: ci as u32, index: i as u32 }, ch.view(i)) {
                     return;
                 }
             }
         }
     }
 
-    /// Indexed overlap query with global ranks and fallible bounded checkpoints.
-    /// Unlike calling `rank_of` for each hit, chunk rank bases are walked once.
-    /// `visit = false` stops successfully; errors never continue scanning.
+    /// Indexed overlap query with global ranks and fallible bounded checkpoints. Unlike calling `rank_of` for each hit,
+    /// chunk rank bases are walked once. `visit = false` stops successfully; errors never continue scanning.
     pub fn try_query_ranked<E>(
-        &self,
-        t0: u64,
-        t1: u64,
-        mut check: impl FnMut() -> Result<(), E>,
+        &self, t0: u64, t1: u64, mut check: impl FnMut() -> Result<(), E>,
         mut visit: impl FnMut(usize, NoteView) -> Result<bool, E>,
     ) -> Result<QueryStats, E> {
         check()?;
-        let mut stats = QueryStats {
-            chunks_total: self.chunks.len(),
-            ..Default::default()
-        };
+        let mut stats = QueryStats { chunks_total: self.chunks.len(), ..Default::default() };
         if t0 > t1 {
             return Ok(stats);
         }
@@ -1255,9 +1310,7 @@ impl NoteStore {
             let c = &ch.data;
             if c.max_end >= t0 {
                 stats.chunks_visited += 1;
-                let a = c
-                    .start
-                    .partition_point(|&s| s < t0.saturating_sub(c.max_dur));
+                let a = c.start.partition_point(|&s| s < t0.saturating_sub(c.max_dur));
                 let b = c.start.partition_point(|&s| s <= t1);
                 for i in a..b {
                     if stats.notes_scanned.is_multiple_of(4096) {
@@ -1289,9 +1342,8 @@ impl NoteStore {
         Ok(stats)
     }
 
-    /// [`NoteStore::query`]'s notes in reverse stored order (latest start
-    /// first), until `visit` returns `false` (v1.0-beta1 B1-0145: the
-    /// Player's lit keys stop once every key is decided).
+    /// [`NoteStore::query`]'s notes in reverse stored order (latest start first), until `visit` returns `false`
+    /// (v1.0-beta1 B1-0145: the Player's lit keys stop once every key is decided).
     pub fn query_rev<F: FnMut(NoteLoc, NoteView) -> bool>(&self, t0: u64, t1: u64, mut visit: F) {
         let chunks = &self.chunks;
         if chunks.is_empty() || t0 > t1 {
@@ -1305,37 +1357,22 @@ impl NoteStore {
             if c.max_end < t0 {
                 continue;
             }
-            let a = c
-                .start
-                .partition_point(|&s| s < t0.saturating_sub(c.max_dur));
+            let a = c.start.partition_point(|&s| s < t0.saturating_sub(c.max_dur));
             let b = c.start.partition_point(|&s| s <= t1);
             for i in (a..b).rev() {
                 let (s, d) = (c.start[i], c.dur[i]);
                 if s + d < t0 {
                     continue;
                 }
-                let v = NoteView {
-                    start_tick: s,
-                    duration_ticks: d,
-                    attrs: c.attrs[i],
-                    sub: SubchannelId(c.sub.as_ref().get(i)),
-                    group: c.grp.as_ref().get(i),
-                    selected: ch.sel.get(i),
-                };
-                let loc = NoteLoc {
-                    chunk: ci as u32,
-                    index: i as u32,
-                };
-                if !visit(loc, v) {
+                if !visit(NoteLoc { chunk: ci as u32, index: i as u32 }, ch.view(i)) {
                     return;
                 }
             }
         }
     }
 
-    /// The pitches the store's notes use, as a 256-bit set (`[u64; 4]`, bit
-    /// `p % 64` of word `p / 64`). O(notes), reading only the attribute
-    /// column.
+    /// The pitches the store's notes use, as a 256-bit set (`[u64; 4]`, bit `p % 64` of word `p / 64`). O(notes),
+    /// reading only the attribute column.
     pub fn pitch_mask(&self) -> [u64; 4] {
         let mut m = [0u64; 4];
         for c in &self.chunks {
@@ -1347,17 +1384,11 @@ impl NoteStore {
         m
     }
 
-    /// [`NoteStore::pitch_mask`] in pieces (L-S45: a frame never scans a
-    /// 224M-note project at once): ORs the pitches of whole chunks from chunk
-    /// `from` into `mask` until at least `max_notes` notes were read, and
-    /// returns the next chunk to read (`chunk_count()` when done) and the
-    /// notes read. Calls from 0 to the end give exactly `pitch_mask()`.
-    pub fn pitch_mask_part(
-        &self,
-        mask: &mut [u64; 4],
-        from: usize,
-        max_notes: usize,
-    ) -> (usize, usize) {
+    /// [`NoteStore::pitch_mask`] in pieces (L-S45: a frame never scans a 224M-note project at once): ORs the pitches of
+    /// whole chunks from chunk `from` into `mask` until at least `max_notes` notes were read, and returns the next
+    /// chunk to read (`chunk_count()` when done) and the notes read. Calls from 0 to the end give exactly
+    /// `pitch_mask()`.
+    pub fn pitch_mask_part(&self, mask: &mut [u64; 4], from: usize, max_notes: usize) -> (usize, usize) {
         let mut read = 0usize;
         let mut ci = from;
         while ci < self.chunks.len() && read < max_notes {
@@ -1381,47 +1412,24 @@ impl NoteStore {
     /// [`NoteStore::query`]'s rule limited to the starts `[s0, s1)`. Chunks
     /// are skipped by their own longest note, so one long note costs only its
     /// own chunk.
-    pub fn overlapping<L: Fn(u64) -> u64>(
-        &self,
-        t0: u64,
-        t1: u64,
-        s0: u64,
-        s1: u64,
-        len: L,
-    ) -> Overlapping<'_, L> {
+    pub fn overlapping<L: Fn(u64) -> u64>(&self, t0: u64, t1: u64, s0: u64, s1: u64, len: L) -> Overlapping<'_, L> {
         let t1 = t1.min(s1.saturating_sub(1));
-        let mut it = Overlapping {
-            chunks: &self.chunks,
-            ci: 0,
-            hi: 0,
-            i: 0,
-            end: 0,
-            t0,
-            t1,
-            s0,
-            len,
-        };
+        let mut it = Overlapping { chunks: &self.chunks, ci: 0, hi: 0, i: 0, end: 0, t0, t1, s0, len };
         if self.chunks.is_empty() || s0 >= s1 || s0 > t1 {
             return it;
         }
-        // The longest growth of a length (0 for `|d| d`) bounds how far back a
-        // note can start and still reach `t0`.
+        // The longest growth of a length (0 for `|d| d`) bounds how far back a note can start and still reach `t0`.
         let max_dur = self.max_duration();
         let grow = (it.len)(max_dur).saturating_sub(max_dur);
-        let by_end = self
-            .prefix_max_end
-            .partition_point(|&m| m.saturating_add(grow) < t0);
-        let by_start = self
-            .chunks
-            .partition_point(|c| c.start.last().is_some_and(|&s| s < s0));
+        let by_end = self.prefix_max_end.partition_point(|&m| m.saturating_add(grow) < t0);
+        let by_start = self.chunks.partition_point(|c| c.start.last().is_some_and(|&s| s < s0));
         it.ci = by_end.max(by_start);
         it.hi = self.chunks.partition_point(|c| c.first_start() <= t1);
         it
     }
 
-    /// Upper bound on the number of notes overlapping `[t0, t1]`: per overlapping
-    /// chunk, the notes starting in `[t0 - longest duration, t1]`, found with two
-    /// binary searches (no note is visited). Used to pick the rendering level of
+    /// Upper bound on the number of notes overlapping `[t0, t1]`: per overlapping chunk, the notes starting in `[t0 -
+    /// longest duration, t1]`, found with two binary searches (no note is visited). Used to pick the rendering level of
     /// detail before doing any per-note work.
     pub fn estimate_in_range(&self, t0: u64, t1: u64) -> usize {
         if self.chunks.is_empty() || t0 > t1 {
@@ -1436,8 +1444,7 @@ impl NoteStore {
                     return 0;
                 }
                 let lower = t0.saturating_sub(c.max_dur);
-                // Chunks entirely inside the range (the common case when zoomed out)
-                // need no search.
+                // Chunks entirely inside the range (the common case when zoomed out) need no search.
                 if c.start[0] >= lower && c.start[c.len() - 1] <= t1 {
                     return c.len();
                 }
@@ -1448,16 +1455,12 @@ impl NoteStore {
             .sum()
     }
 
-    /// Chunks overlapping `[t0, t1]` as (first start, latest end, notes) —
-    /// O(chunks), no note visited: the coarsest occupancy picture (v0.8
-    /// dense-view fallback while finer tiles are built).
+    /// Chunks overlapping `[t0, t1]` as (first start, latest end, notes) — O(chunks), no note visited: the coarsest
+    /// occupancy picture (v0.8 dense-view fallback while finer tiles are built).
     pub fn chunk_spans(&self, t0: u64, t1: u64) -> impl Iterator<Item = (u64, u64, usize)> + '_ {
         let hi = self.chunks.partition_point(|c| c.first_start() <= t1);
         let lo = self.prefix_max_end.partition_point(|&m| m < t0).min(hi);
-        self.chunks[lo..hi]
-            .iter()
-            .filter(move |c| c.max_end >= t0)
-            .map(|c| (c.first_start(), c.max_end, c.len()))
+        self.chunks[lo..hi].iter().filter(move |c| c.max_end >= t0).map(|c| (c.first_start(), c.max_end, c.len()))
     }
 
     /// Number of notes overlapping `[t0, t1]` (convenience for tests and LOD decisions).
@@ -1473,6 +1476,24 @@ impl NoteStore {
         if self.selected == 0 {
             return None;
         }
+        const JOB: usize = 32;
+        let threads = crate::par::threads(self.len);
+        let parts = crate::par::map(self.chunks.len().div_ceil(JOB), threads, |j| {
+            let to = self.chunks.len().min((j + 1) * JOB);
+            Self::bounds_of(&self.chunks[j * JOB..to])
+        });
+        parts.into_iter().reduce(|a, b| SelectionBounds {
+            count: a.count + b.count,
+            min_start: a.min_start.min(b.min_start),
+            max_end: a.max_end.max(b.max_end),
+            min_pitch: a.min_pitch.min(b.min_pitch),
+            max_pitch: a.max_pitch.max(b.max_pitch),
+            min_duration: a.min_duration.min(b.min_duration),
+        })
+    }
+
+    /// The bounds of the selected notes of `chunks` (their extremes when none is selected).
+    fn bounds_of(chunks: &[NoteChunk]) -> SelectionBounds {
         let mut b = SelectionBounds {
             count: 0,
             min_start: u64::MAX,
@@ -1481,7 +1502,7 @@ impl NoteStore {
             max_pitch: 0,
             min_duration: u64::MAX,
         };
-        for c in &self.chunks {
+        for c in chunks {
             if c.selected == 0 {
                 continue;
             }
@@ -1491,8 +1512,7 @@ impl NoteStore {
                 // by column, without its bits — the first frame after
                 // selecting 10M notes walked them one bit at a time (97 ms).
                 b.count += st.len();
-                // Starts are sorted; the chunk keeps its notes' largest end
-                // (invariant 5).
+                // Starts are sorted; the chunk keeps its notes' largest end (invariant 5).
                 b.min_start = b.min_start.min(st[0]);
                 b.max_end = b.max_end.max(c.max_end);
                 b.min_duration = du.iter().fold(b.min_duration, |m, &d| m.min(d));
@@ -1514,14 +1534,12 @@ impl NoteStore {
                 b.min_duration = b.min_duration.min(d);
             }
         }
-        Some(b)
+        b
     }
 
-    /// The muted count and the common gate / velocity of the selected notes
-    /// (L-S38: the toolbar's numeric fields after Select All of 10M notes —
-    /// one note-by-note walk was 85 ms of the first frame). Fully selected
-    /// chunks are read by column, and a value stops being compared at its
-    /// first difference.
+    /// The muted count and the common gate / velocity of the selected notes (L-S38: the toolbar's numeric fields after
+    /// Select All of 10M notes — one note-by-note walk was 85 ms of the first frame). Fully selected chunks are read by
+    /// column, and a value stops being compared at its first difference.
     pub fn selection_uniformity(&self) -> SelectionUniformity {
         let mut u = SelectionUniformity::default();
         let (mut gate, mut vel): (Option<Option<u64>>, Option<Option<u8>>) = (None, None);
@@ -1562,6 +1580,26 @@ impl NoteStore {
         u.gate = gate.flatten();
         u.velocity = vel.flatten();
         u
+    }
+
+    /// Visits selected notes in stored order while `f` returns true.
+    pub fn while_selected<F: FnMut(NoteView) -> bool>(&self, mut f: F) {
+        for c in self.chunks.iter().filter(|c| c.selected > 0) {
+            let (subs, grps) = (c.sub.as_ref(), c.grp.as_ref());
+            for i in c.sel.iter_ones() {
+                let more = f(NoteView {
+                    start_tick: c.start[i],
+                    duration_ticks: c.dur[i],
+                    attrs: c.attrs[i],
+                    sub: SubchannelId(subs.get(i)),
+                    group: grps.get(i),
+                    selected: true,
+                });
+                if !more {
+                    return;
+                }
+            }
+        }
     }
 
     /// Visits selected notes in stored order.
@@ -1618,10 +1656,7 @@ impl NoteStore {
 
     fn check_record(rec: &NoteRecord) -> Result<(), NoteStoreError> {
         if rec.end_tick().is_none() {
-            return Err(NoteStoreError::EndOverflow {
-                start_tick: rec.start_tick,
-                duration_ticks: rec.duration_ticks,
-            });
+            return Err(NoteStoreError::EndOverflow { start_tick: rec.start_tick, duration_ticks: rec.duration_ticks });
         }
         Ok(())
     }
@@ -1633,21 +1668,11 @@ impl NoteStore {
         let (ci, idx) = if self.chunks.is_empty() {
             // Grow on demand: an empty track must not reserve a full chunk up front.
             let mut c = NoteChunk::with_capacity(4);
-            c.push(
-                rec.start_tick,
-                rec.duration_ticks,
-                rec.attrs,
-                rec.sub.0,
-                rec.group,
-                selected,
-            );
+            c.push(rec.start_tick, rec.duration_ticks, rec.attrs, rec.sub.0, rec.group, selected);
             self.chunks.push(c);
             (0, 0)
         } else {
-            let ci = self
-                .chunks
-                .partition_point(|c| c.first_start() <= rec.start_tick)
-                .saturating_sub(1);
+            let ci = self.chunks.partition_point(|c| c.first_start() <= rec.start_tick).saturating_sub(1);
             let chunk = &mut self.chunks[ci];
             let idx = chunk.start.partition_point(|&s| s <= rec.start_tick);
             chunk.insert_at(idx, rec, selected);
@@ -1669,21 +1694,15 @@ impl NoteStore {
         };
         self.refresh_index();
         self.bump_content();
-        Ok(NoteLoc {
-            chunk: ci as u32,
-            index: idx as u32,
-        })
+        Ok(NoteLoc { chunk: ci as u32, index: idx as u32 })
     }
 
-    /// Conservative workspace estimate for the same sorted insertion, excluding
-    /// the caller's incoming-record/history buffers. Visits chunk metadata, not all
-    /// notes. Includes touched packed payloads, metadata and selection workspace;
-    /// this is a reservation bound, not a process RSS measurement. `records` must
-    /// be sorted by start, as for [`Self::insert_sorted_batch`].
+    /// Conservative workspace estimate for the same sorted insertion, excluding the caller's incoming-record/history
+    /// buffers. Visits chunk metadata, not all notes. Includes touched packed payloads, metadata and selection
+    /// workspace; this is a reservation bound, not a process RSS measurement. `records` must be sorted by start, as for
+    /// [`Self::insert_sorted_batch`].
     pub fn insertion_workspace_bytes<E>(
-        &self,
-        records: &[NoteRecord],
-        mut check: impl FnMut() -> Result<(), E>,
+        &self, records: &[NoteRecord], mut check: impl FnMut() -> Result<(), E>,
     ) -> Result<usize, E> {
         let mut r = 0;
         let mut touched = 0usize;
@@ -1717,91 +1736,96 @@ impl NoteStore {
 
     /// Inserts many notes sorted by start tick, merging each affected chunk once.
     /// Cost is O(affected chunk sizes + records), with validation before mutation.
-    pub fn insert_sorted_batch(
-        &mut self,
-        records: &[NoteRecord],
-        selected: bool,
-    ) -> Result<(), NoteStoreError> {
-        for w in records.windows(2) {
-            if w[0].start_tick > w[1].start_tick {
-                return Err(NoteStoreError::UnsortedBatch);
-            }
-        }
-        for r in records {
-            Self::check_record(r)?;
-        }
+    pub fn insert_sorted_batch<N: AsNote>(&mut self, records: &[N], selected: bool) -> Result<(), NoteStoreError> {
         if records.is_empty() {
             return Ok(());
         }
         let target = self.chunk_target;
-        let old = std::mem::take(&mut self.chunks);
-        let mut out: Vec<NoteChunk> = Vec::with_capacity(old.len() + records.len() / target + 1);
-        if old.is_empty() {
-            let mut c = ChunkBuilder::with_capacity(records.len().min(target));
-            for r in records {
-                if c.len() == target {
-                    out.push(
-                        std::mem::replace(&mut c, ChunkBuilder::with_capacity(target)).finish(),
-                    );
-                }
-                c.push(
-                    r.start_tick,
-                    r.duration_ticks,
-                    r.attrs,
-                    r.sub.0,
-                    r.group,
-                    selected,
-                );
-            }
-            out.push(c.finish());
+        let threads = crate::par::threads(records.len());
+        // Validated while the new chunks are built, before anything changes.
+        let checked = |from: usize, to: usize| {
+            let prev = from.checked_sub(1).map_or(0, |i| records[i].start());
+            valid_run(prev, &records[from..to]).then(|| &records[from..to])
+        };
+        let built: Option<Vec<Vec<NoteChunk>>> = if self.chunks.is_empty() {
+            crate::par::map(records.len().div_ceil(target), threads, |k| {
+                let (from, to) = (k * target, ((k + 1) * target).min(records.len()));
+                Some(vec![chunk_of(checked(from, to)?, selected)])
+            })
+            .into_iter()
+            .collect()
         } else {
-            let first_starts: Vec<u64> = old.iter().map(|c| c.first_start()).collect();
-            let n_old = old.len();
-            let mut r = 0usize;
-            for (ci, chunk) in old.into_iter().enumerate() {
-                let end_r = if ci + 1 < n_old {
-                    let limit = first_starts[ci + 1];
-                    r + records[r..].partition_point(|x| x.start_tick < limit)
-                } else {
-                    records.len()
-                };
-                if end_r == r {
-                    out.push(chunk);
-                    continue;
+            // The records that go into each chunk: up to the next one's start.
+            let mut from = 0;
+            let ranges: Vec<(usize, usize)> = (1..=self.chunks.len())
+                .map(|next| {
+                    let to = match self.chunks.get(next) {
+                        Some(c) => {
+                            let limit = c.first_start();
+                            from + records[from..].partition_point(|r| r.start() < limit)
+                        }
+                        None => records.len(),
+                    };
+                    (std::mem::replace(&mut from, to), to)
+                })
+                .collect();
+            // A stored note stays before a new one at the same start.
+            let runs = crate::par::map(ranges.len(), threads, |ci| {
+                let (mut first, to) = ranges[ci];
+                let starts = &self.chunks[ci].start[..];
+                let mut runs = Vec::new();
+                let mut at = 0;
+                while first < to {
+                    let next = records[first].start();
+                    at += starts[at..].partition_point(|&s| s <= next);
+                    let len = match starts.get(at) {
+                        Some(&s) => records[first..to].partition_point(|r| r.start() < s),
+                        None => to - first,
+                    }
+                    .max(1);
+                    runs.push(Run { at, first, len });
+                    first += len;
                 }
-                out.extend(merge_chunk_pieces(
-                    &chunk,
-                    &records[r..end_r],
-                    selected,
-                    target,
-                ));
-                r = end_r;
-            }
-            debug_assert_eq!(r, records.len());
-        }
-        self.chunks = out;
+                checked(ranges[ci].0, to).map(|_| runs)
+            });
+            let runs: Option<Vec<Vec<Run>>> = runs.into_iter().collect();
+            runs.and_then(|runs| {
+                let merges: Vec<Option<Merge<'_>>> = (self.chunks.iter().zip(&runs))
+                    .map(|(chunk, runs)| {
+                        (!runs.is_empty()).then_some(Merge { chunk, offset: 0, runs, keep: true, selected })
+                    })
+                    .collect();
+                let built = merge_all(&merges, target, threads, |k| &records[k..], |_| true)?;
+                Some(
+                    built
+                        .into_iter()
+                        .zip(&self.chunks)
+                        .map(|(new, old)| new.unwrap_or_else(|| vec![old.clone()]))
+                        .collect(),
+                )
+            })
+        };
+        let Some(built) = built else {
+            let unsorted = records.windows(2).any(|w| w[0].start() > w[1].start());
+            let bad = records.iter().find_map(|r| Self::check_record(&r.note()).err());
+            return Err(bad.filter(|_| !unsorted).unwrap_or(NoteStoreError::UnsortedBatch));
+        };
+        self.chunks = built.into_iter().flatten().collect();
         self.refresh_index();
         self.bump_content();
         Ok(())
     }
 
-    /// Appends notes that start at or after every stored note (bulk loading of
-    /// native projects). `remaining_hint` is how many notes are still expected
-    /// including `records`; it sizes the last chunk exactly so no slack is left.
+    /// Appends notes that start at or after every stored note (bulk loading of native projects). `remaining_hint` is
+    /// how many notes are still expected including `records`; it sizes the last chunk exactly so no slack is left.
     /// Validation happens before any mutation.
-    pub fn append_sorted(
-        &mut self,
-        records: &[NoteRecord],
-        remaining_hint: usize,
-    ) -> Result<(), NoteStoreError> {
+    pub fn append_sorted(&mut self, records: &[NoteRecord], remaining_hint: usize) -> Result<(), NoteStoreError> {
         if records.is_empty() {
             return Ok(());
         }
         let last = self.chunks.last().and_then(|c| c.start.last().copied());
         if last.is_some_and(|l| l > records[0].start_tick)
-            || records
-                .windows(2)
-                .any(|w| w[0].start_tick > w[1].start_tick)
+            || records.windows(2).any(|w| w[0].start_tick > w[1].start_tick)
         {
             return Err(NoteStoreError::UnsortedBatch);
         }
@@ -1833,12 +1857,9 @@ impl NoteStore {
         if self.selected == 0 {
             return 0;
         }
-        let mut removed = 0;
-        for c in &mut self.chunks {
-            if c.selected > 0 {
-                removed += c.remove_selected_into(None);
-            }
-        }
+        let removed = self.selected;
+        let threads = crate::par::threads(self.len);
+        crate::par::each(self.chunks.iter_mut(), threads, |c| c.drop_selected());
         self.normalize_chunks();
         self.refresh_index();
         self.bump_content();
@@ -1848,12 +1869,9 @@ impl NoteStore {
     /// Removes selected notes and returns them in stored order.
     pub fn extract_selected(&mut self) -> Result<Vec<NoteRecord>, NoteStoreError> {
         let mut out = Vec::new();
-        out.try_reserve_exact(self.selected)
-            .map_err(|_| NoteStoreError::OutOfMemory {
-                bytes: self
-                    .selected
-                    .saturating_mul(std::mem::size_of::<NoteRecord>()),
-            })?;
+        out.try_reserve_exact(self.selected).map_err(|_| NoteStoreError::OutOfMemory {
+            bytes: self.selected.saturating_mul(std::mem::size_of::<NoteRecord>()),
+        })?;
         if self.selected == 0 {
             return Ok(out);
         }
@@ -1868,9 +1886,8 @@ impl NoteStore {
         Ok(out)
     }
 
-    /// Removes the notes at the given locations (used by the importer to drop
-    /// unmatched note-ons). Locations must be from the current revision.
-    /// Clears any existing selection.
+    /// Removes the notes at the given locations (used by the importer to drop unmatched note-ons). Locations must be
+    /// from the current revision. Clears any existing selection.
     pub(crate) fn remove_locs(&mut self, locs: &[NoteLoc]) -> usize {
         if locs.is_empty() {
             return 0;
@@ -1945,9 +1962,8 @@ impl NoteStore {
         }
     }
 
-    /// Selects every note overlapping ticks `[t0, t1]` whose pitch is within
-    /// `[pitch_lo, pitch_hi]`. Uses the same bounded search as [`NoteStore::query`].
-    /// Returns the number of notes newly selected.
+    /// Selects every note overlapping ticks `[t0, t1]` whose pitch is within `[pitch_lo, pitch_hi]`. Uses the same
+    /// bounded search as [`NoteStore::query`]. Returns the number of notes newly selected.
     pub fn select_in_region(&mut self, t0: u64, t1: u64, pitch_lo: u8, pitch_hi: u8) -> usize {
         if self.chunks.is_empty() || t0 > t1 || pitch_lo > pitch_hi {
             return 0;
@@ -1965,11 +1981,7 @@ impl NoteStore {
             let b = c.start.partition_point(|&s| s <= t1);
             for i in a..b {
                 let p = c.attrs[i].pitch();
-                if c.start[i] + c.dur[i] >= t0
-                    && p >= pitch_lo
-                    && p <= pitch_hi
-                    && c.sel.set(i, true)
-                {
+                if c.start[i] + c.dur[i] >= t0 && p >= pitch_lo && p <= pitch_hi && c.sel.set(i, true) {
                     c.selected += 1;
                     newly += 1;
                 }
@@ -1982,11 +1994,9 @@ impl NoteStore {
         newly
     }
 
-    /// Adds to the selection the notes in the half-open tick range `[t0, t1)`:
-    /// by onset (`t0 <= start < t1`), or, when `intersecting`, every note that
-    /// sounds inside it (`start < t1` and `end > t0`; a zero-length note counts
-    /// when it starts inside). Bounded like [`NoteStore::query`]; returns the
-    /// number of notes newly selected.
+    /// Adds to the selection the notes in the half-open tick range `[t0, t1)`: by onset (`t0 <= start < t1`), or, when
+    /// `intersecting`, every note that sounds inside it (`start < t1` and `end > t0`; a zero-length note counts when it
+    /// starts inside). Bounded like [`NoteStore::query`]; returns the number of notes newly selected.
     pub fn select_range(&mut self, t0: u64, t1: u64, intersecting: bool) -> usize {
         if self.chunks.is_empty() || t0 >= t1 {
             return 0;
@@ -1995,8 +2005,7 @@ impl NoteStore {
         let lo = if intersecting {
             self.prefix_max_end.partition_point(|&m| m <= t0)
         } else {
-            self.chunks
-                .partition_point(|c| c.start.last().is_some_and(|&l| l < t0))
+            self.chunks.partition_point(|c| c.start.last().is_some_and(|&l| l < t0))
         };
         let mut newly = 0;
         for ci in lo..hi {
@@ -2008,11 +2017,7 @@ impl NoteStore {
             if len == 0 || (!intersecting && c.start[len - 1] < t0) {
                 continue;
             }
-            let lower = if intersecting {
-                t0.saturating_sub(c.max_dur)
-            } else {
-                t0
-            };
+            let lower = if intersecting { t0.saturating_sub(c.max_dur) } else { t0 };
             let a = c.start.partition_point(|&s| s < lower);
             let b = c.start.partition_point(|&s| s < t1);
             for i in a..b {
@@ -2045,6 +2050,7 @@ impl NoteStore {
             }
             let NoteChunk { data, sel, .. } = c;
             let d = Arc::make_mut(data);
+            d.velocity_blocks.take();
             for i in sel.iter_ones() {
                 d.attrs[i] = f(d.attrs[i]);
             }
@@ -2054,10 +2060,7 @@ impl NoteStore {
 
     /// Like [`NoteStore::map_selected_attrs`], but also passes the note's position
     /// among the selected notes (0, 1, 2, … in stored order).
-    pub fn map_selected_attrs_indexed<F: FnMut(usize, NoteAttrs) -> NoteAttrs>(
-        &mut self,
-        mut f: F,
-    ) {
+    pub fn map_selected_attrs_indexed<F: FnMut(usize, NoteAttrs) -> NoteAttrs>(&mut self, mut f: F) {
         if self.selected == 0 {
             return;
         }
@@ -2068,6 +2071,7 @@ impl NoteStore {
             }
             let NoteChunk { data, sel, .. } = c;
             let d = Arc::make_mut(data);
+            d.velocity_blocks.take();
             for i in sel.iter_ones() {
                 d.attrs[i] = f(k, d.attrs[i]);
                 k += 1;
@@ -2083,11 +2087,7 @@ impl NoteStore {
             return Ok(());
         }
         let apply = |s: u64, d: u64| -> Option<u64> {
-            let nd = if delta >= 0 {
-                d.checked_add(delta as u64)?
-            } else {
-                d.checked_sub(delta.unsigned_abs())?
-            };
+            let nd = if delta >= 0 { d.checked_add(delta as u64)? } else { d.checked_sub(delta.unsigned_abs())? };
             s.checked_add(nd)?;
             Some(nd)
         };
@@ -2120,14 +2120,11 @@ impl NoteStore {
         Ok(())
     }
 
-    /// The durations of the selected notes (stored order) as LEB128 varints, for
-    /// an undo entry.
+    /// The durations of the selected notes (stored order) as LEB128 varints, for an undo entry.
     pub fn selected_durations_encoded(&self) -> Result<Vec<u8>, NoteStoreError> {
         let mut out = Vec::new();
         out.try_reserve(self.selected.saturating_mul(2))
-            .map_err(|_| NoteStoreError::OutOfMemory {
-                bytes: self.selected.saturating_mul(2),
-            })?;
+            .map_err(|_| NoteStoreError::OutOfMemory { bytes: self.selected.saturating_mul(2) })?;
         for c in &self.chunks {
             if c.selected == 0 {
                 continue;
@@ -2140,9 +2137,8 @@ impl NoteStore {
         Ok(out)
     }
 
-    /// Sets the duration of every selected note to `duration`. Validated first:
-    /// fails without changing anything if any note's end would overflow. Returns
-    /// whether anything changed.
+    /// Sets the duration of every selected note to `duration`. Validated first: fails without changing anything if any
+    /// note's end would overflow. Returns whether anything changed.
     pub fn set_selected_durations(&mut self, duration: u64) -> Result<bool, NoteStoreError> {
         if self.selected == 0 {
             return Ok(false);
@@ -2154,10 +2150,7 @@ impl NoteStore {
             }
             for i in c.sel.iter_ones() {
                 if c.start[i].checked_add(duration).is_none() {
-                    return Err(NoteStoreError::EndOverflow {
-                        start_tick: c.start[i],
-                        duration_ticks: duration,
-                    });
+                    return Err(NoteStoreError::EndOverflow { start_tick: c.start[i], duration_ticks: duration });
                 }
                 changes |= c.dur[i] != duration;
             }
@@ -2194,8 +2187,7 @@ impl NoteStore {
                 continue;
             }
             for i in c.sel.iter_ones() {
-                let d = crate::codec::get_uvarint(encoded, &mut pos)
-                    .ok_or(PatchError::CountMismatch)?;
+                let d = crate::codec::get_uvarint(encoded, &mut pos).ok_or(PatchError::CountMismatch)?;
                 if c.start[i].checked_add(d).is_none() {
                     return Err(PatchError::OrderViolation);
                 }
@@ -2223,12 +2215,8 @@ impl NoteStore {
         Ok(())
     }
 
-    /// Removes the notes at `ranks` and returns them, keeping the selection of
-    /// the other notes (the Erase tool).
-    pub fn remove_ranks_keeping_selection(
-        &mut self,
-        ranks: &RankSet,
-    ) -> Result<CompactRecords, PatchError> {
+    /// Removes the notes at `ranks` and returns them, keeping the selection of the other notes (the Erase tool).
+    pub fn remove_ranks_keeping_selection(&mut self, ranks: &RankSet) -> Result<CompactRecords, PatchError> {
         if ranks.end() > self.len {
             return Err(PatchError::RankOutOfRange);
         }
@@ -2260,16 +2248,9 @@ impl NoteStore {
         Ok(removed)
     }
 
-    /// Notes that **start** in `[t0, t1]` (optionally only selected ones, or only
-    /// one channel): their ranks and start ticks, in stored order. Visits only
-    /// the chunks that overlap the range (plus an O(chunks) walk of lengths).
-    pub fn starting_in(
-        &self,
-        t0: u64,
-        t1: u64,
-        selected_only: bool,
-        channel: Option<u8>,
-    ) -> (RankSet, Vec<u64>) {
+    /// Notes that **start** in `[t0, t1]` (optionally only selected ones, or only one channel): their ranks and start
+    /// ticks, in stored order. Visits only the chunks that overlap the range (plus an O(chunks) walk of lengths).
+    pub fn starting_in(&self, t0: u64, t1: u64, selected_only: bool, channel: Option<u8>) -> (RankSet, Vec<u64>) {
         let mut ranks = RankSetBuilder::default();
         let mut starts = Vec::new();
         let mut base = 0usize;
@@ -2316,17 +2297,12 @@ impl NoteStore {
     pub fn assign_subs_by_channel(&mut self, map: &[u32; 16]) {
         let max = map.iter().copied().max().unwrap_or(0);
         for c in &mut self.chunks {
-            let needs =
-                !c.sub.is_empty() || c.attrs.iter().any(|a| map[usize::from(a.channel())] != 0);
+            let needs = !c.sub.is_empty() || c.attrs.iter().any(|a| map[usize::from(a.channel())] != 0);
             if !needs {
                 continue;
             }
             let d = c.data_mut();
-            d.sub = SubColumn::from_values(
-                d.attrs.iter().map(|a| map[usize::from(a.channel())]),
-                d.attrs.len(),
-                max,
-            );
+            d.sub = SubColumn::from_values(d.attrs.iter().map(|a| map[usize::from(a.channel())]), d.attrs.len(), max);
             d.compact_sub();
         }
         self.bump_content();
@@ -2402,46 +2378,34 @@ impl NoteStore {
         out.into_iter().map(SubchannelId).collect()
     }
 
-    /// Exact number of notes that **start** in `[t0, t1]`: two binary searches in
-    /// the boundary chunks, whole lengths in between. O(log chunks + chunks in
-    /// range); no note is visited. (Onion Skin density ranking.)
+    /// Exact number of notes that **start** in `[t0, t1]`: two binary searches in the boundary chunks, whole lengths in
+    /// between. O(log chunks + chunks in range); no note is visited. (Onion Skin density ranking.)
     pub fn count_starting_in(&self, t0: u64, t1: u64) -> usize {
         if t0 > t1 || self.chunks.is_empty() {
             return 0;
         }
         // First chunk whose last start is >= t0.
-        let first = self
-            .chunks
-            .partition_point(|c| c.start.last().is_some_and(|&l| l < t0));
+        let first = self.chunks.partition_point(|c| c.start.last().is_some_and(|&l| l < t0));
         let mut n = 0;
         for c in &self.chunks[first..] {
             if c.first_start() > t1 {
                 break;
             }
-            let a = if c.first_start() >= t0 {
-                0
-            } else {
-                c.start.partition_point(|&s| s < t0)
-            };
-            let b = if c.start.last().is_some_and(|&l| l <= t1) {
-                c.len()
-            } else {
-                c.start.partition_point(|&s| s <= t1)
-            };
+            let a = if c.first_start() >= t0 { 0 } else { c.start.partition_point(|&s| s < t0) };
+            let b =
+                if c.start.last().is_some_and(|&l| l <= t1) { c.len() } else { c.start.partition_point(|&s| s <= t1) };
             n += b - a;
         }
         n
     }
 
-    /// Every (MIDI channel, subchannel) combination used by a note, sorted and
-    /// unique. O(notes); chunks without a subchannel column cost one pass over
-    /// their attributes.
+    /// Every (MIDI channel, subchannel) combination used by a note, sorted and unique. O(notes); chunks without a
+    /// subchannel column cost one pass over their attributes.
     pub fn channel_sub_pairs(&self) -> Vec<(u8, u32)> {
         channel_sub_pairs_of(self.chunks.iter().map(|c| (&**c, 0, c.len())))
     }
 
-    /// Replaces the selection with the notes of subchannel `sub`. Returns how
-    /// many notes are selected.
+    /// Replaces the selection with the notes of subchannel `sub`. Returns how many notes are selected.
     pub fn select_sub(&mut self, sub: SubchannelId) -> usize {
         let mut total = 0;
         for c in &mut self.chunks {
@@ -2470,9 +2434,8 @@ impl NoteStore {
         total
     }
 
-    /// Adds to the selection every note whose group id satisfies `f` (v0.7:
-    /// clicking a grouped note selects its whole group). Chunks without a group
-    /// column are skipped unless `f(0)`. Returns the number of notes added.
+    /// Adds to the selection every note whose group id satisfies `f` (v0.7: clicking a grouped note selects its whole
+    /// group). Chunks without a group column are skipped unless `f(0)`. Returns the number of notes added.
     pub fn select_groups(&mut self, f: impl Fn(u32) -> bool) -> usize {
         let zero = f(0);
         let mut added = 0;
@@ -2502,9 +2465,7 @@ impl NoteStore {
     pub fn selected_subs(&self) -> Result<Vec<u32>, NoteStoreError> {
         let mut out = Vec::new();
         out.try_reserve_exact(self.selected)
-            .map_err(|_| NoteStoreError::OutOfMemory {
-                bytes: self.selected.saturating_mul(4),
-            })?;
+            .map_err(|_| NoteStoreError::OutOfMemory { bytes: self.selected.saturating_mul(4) })?;
         for c in &self.chunks {
             if c.selected > 0 {
                 for i in c.sel.iter_ones() {
@@ -2557,59 +2518,121 @@ impl NoteStore {
 
     // ------------------------------------------------- rank-addressed patches
     //
-    // A note's *rank* is its global position in stored order. Undo/redo records
-    // edits by rank, which is exact (it also restores the relative order of notes
-    // that start on the same tick) and needs no per-note identifiers.
+    // A note's *rank* is its global position in stored order. Undo/redo records edits by rank, which is exact (it also
+    // restores the relative order of notes that start on the same tick) and needs no per-note identifiers.
 
     /// The selected notes and their ranks, in stored order.
     pub fn selected_with_ranks(&self) -> (RankSet, CompactRecords) {
-        self.try_selected_with_ranks()
-            .unwrap_or_else(|_| (RankSet::new(), CompactRecords::new()))
+        self.try_selected_with_ranks().unwrap_or_else(|_| (RankSet::new(), CompactRecords::new()))
     }
 
     /// Like [`NoteStore::selected_with_ranks`], but reports allocation failure.
     pub fn try_selected_with_ranks(&self) -> Result<(RankSet, CompactRecords), NoteStoreError> {
-        let mut ranks = RankSetBuilder::default();
-        let mut recs = CompactRecords::try_with_capacity_notes(self.selected).map_err(|_| {
-            NoteStoreError::OutOfMemory {
-                bytes: self.selected.saturating_mul(7),
-            }
-        })?;
-        let mut offset = 0usize;
+        // Selected notes before each chunk, to find the k-th one.
+        let mut before = Vec::with_capacity(self.chunks.len());
+        let mut n = 0;
         for c in &self.chunks {
-            if c.selected > 0 {
-                let subs = c.sub.as_ref();
-                let grps = c.grp.as_ref();
-                let plain = matches!((subs, grps), (SubRef::Main, SubRef::Main));
-                for i in c.sel.iter_ones() {
-                    ranks.push(offset + i);
-                    let (sub, grp) = if plain {
-                        (0, 0)
-                    } else {
-                        (subs.get(i), grps.get(i))
-                    };
-                    // Stored order is sorted by start, so this cannot fail.
-                    let ok = recs.push_parts(c.start[i], c.dur[i], c.attrs[i], sub, grp);
-                    debug_assert!(ok);
+            before.push(n);
+            n += c.selected;
+        }
+        let place = |k: usize| before.partition_point(|&b| b <= k) - 1;
+        let start = |k: usize| {
+            let ci = place(k);
+            let c = &self.chunks[ci];
+            let mut left = k - before[ci];
+            for (from, len) in c.sel.runs(true) {
+                if left < len {
+                    return c.start[from + left];
+                }
+                left -= len;
+            }
+            0
+        };
+        let recs = CompactRecords::build(n, start, |from, to, w| {
+            let mut ci = place(from);
+            let (mut skip, mut left) = (from - before[ci], to - from);
+            while left > 0 {
+                let c = &self.chunks[ci];
+                let (subs, grps) = (c.sub.as_ref(), c.grp.as_ref());
+                for (first, len) in c.sel.runs(true) {
+                    let from = first + skip.min(len);
+                    skip -= skip.min(len);
+                    let to = (first + len).min(from + left);
+                    left -= to - from;
+                    for i in from..to {
+                        w.push(&NoteRecord {
+                            start_tick: c.start[i],
+                            duration_ticks: c.dur[i],
+                            attrs: c.attrs[i],
+                            sub: SubchannelId(subs.get(i)),
+                            group: grps.get(i),
+                        });
+                    }
+                }
+                ci += 1;
+            }
+        });
+        // Stored order is sorted by start, so only memory can be missing.
+        let recs = recs.ok_or(NoteStoreError::OutOfMemory { bytes: self.selected.saturating_mul(7) })?;
+        Ok((self.selected_ranks(), recs))
+    }
+
+    /// `f` of every note (`all`) or of the selected ones, in stored order, into `out`, which has exactly that many
+    /// places. Large stores are read on several threads; every part of them has its own `S`, given in order with the
+    /// part's length. `finish` sees each part once it is written.
+    pub(crate) fn map_into<T: Send, S: Default + Send>(
+        &self, all: bool, out: &mut [T], f: impl Fn(&mut S, NoteRecord) -> T + Sync,
+        finish: impl Fn(&mut S, &mut [T]) + Sync,
+    ) -> Vec<(S, usize)> {
+        const JOB: usize = 1 << 16;
+        let count = |c: &NoteChunk| if all { c.len() } else { c.selected };
+        let mut jobs: Vec<(&[NoteChunk], &mut [T], S)> = Vec::new();
+        let (mut chunks, mut out) = (&self.chunks[..], out);
+        while !chunks.is_empty() {
+            let (mut take, mut notes) = (0, 0);
+            while take < chunks.len() && notes < JOB {
+                notes += count(&chunks[take]);
+                take += 1;
+            }
+            let (now, later) = chunks.split_at(take);
+            let (to, rest) = std::mem::take(&mut out).split_at_mut(notes);
+            (chunks, out) = (later, rest);
+            jobs.push((now, to, S::default()));
+        }
+        let threads = crate::par::threads(self.len);
+        crate::par::each(jobs.iter_mut(), threads, |(chunks, out, state)| {
+            let mut to = out.iter_mut();
+            for c in chunks.iter().filter(|c| count(c) > 0) {
+                let mut run = |a: usize, b: usize| {
+                    let notes = c.start[a..b].iter().zip(&c.dur[a..b]).zip(&c.attrs[a..b]);
+                    let (subs, grps) = (c.sub.as_ref(), c.grp.as_ref());
+                    for ((i, ((&s, &d), &attrs)), to) in (a..b).zip(notes).zip(to.by_ref()) {
+                        let r = NoteRecord {
+                            start_tick: s,
+                            duration_ticks: d,
+                            attrs,
+                            sub: SubchannelId(subs.get(i)),
+                            group: grps.get(i),
+                        };
+                        *to = f(state, r);
+                    }
+                };
+                if count(c) == c.len() {
+                    run(0, c.len());
+                } else {
+                    c.sel.runs(true).for_each(|(a, n)| run(a, a + n));
                 }
             }
-            offset += c.len();
-        }
-        recs.shrink();
-        Ok((ranks.finish(), recs))
+            finish(state, out);
+        });
+        jobs.into_iter().map(|j| (j.2, j.1.len())).collect()
     }
 
     /// One byte per selected note (in stored order) computed by `f`, e.g. the
     /// pitches or velocities that an undo entry must remember.
-    pub fn selected_attr_bytes<F: Fn(NoteAttrs) -> u8>(
-        &self,
-        f: F,
-    ) -> Result<Vec<u8>, NoteStoreError> {
+    pub fn selected_attr_bytes<F: Fn(NoteAttrs) -> u8>(&self, f: F) -> Result<Vec<u8>, NoteStoreError> {
         let mut out = Vec::new();
-        out.try_reserve_exact(self.selected)
-            .map_err(|_| NoteStoreError::OutOfMemory {
-                bytes: self.selected,
-            })?;
+        out.try_reserve_exact(self.selected).map_err(|_| NoteStoreError::OutOfMemory { bytes: self.selected })?;
         for c in &self.chunks {
             if c.selected > 0 {
                 for i in c.sel.iter_ones() {
@@ -2628,8 +2651,8 @@ impl NoteStore {
             if c.selected == c.len() {
                 ranks.push_run(offset, c.len());
             } else if c.selected > 0 {
-                for i in c.sel.iter_ones() {
-                    ranks.push(offset + i);
+                for (from, n) in c.sel.runs(true) {
+                    ranks.push_run(offset + from, n);
                 }
             }
             offset += c.len();
@@ -2656,11 +2679,7 @@ impl NoteStore {
                 let chunk_end = offset + self.chunks[ci].len();
                 let stop = end.min(chunk_end);
                 let c = &mut self.chunks[ci];
-                for i in (r - offset)..(stop - offset) {
-                    if c.sel.set(i, true) {
-                        c.selected += 1;
-                    }
-                }
+                c.selected += c.sel.set_range(r - offset, stop - offset);
                 r = stop;
             }
         }
@@ -2682,11 +2701,7 @@ impl NoteStore {
     ///
     /// Validated before anything changes: counts must match, positions must fit, and
     /// the result must stay sorted by start tick.
-    pub fn insert_at_ranks(
-        &mut self,
-        ranks: &RankSet,
-        records: &CompactRecords,
-    ) -> Result<(), PatchError> {
+    pub fn insert_at_ranks(&mut self, ranks: &RankSet, records: &CompactRecords) -> Result<(), PatchError> {
         if ranks.len() != records.len() {
             return Err(PatchError::CountMismatch);
         }
@@ -2699,111 +2714,91 @@ impl NoteStore {
             return Ok(());
         }
         let target = self.chunk_target;
-        // (position among existing notes before which the record goes, record)
-        let mut inserts: Vec<(usize, NoteRecord)> = Vec::new();
-        inserts
-            .try_reserve_exact(ranks.len())
-            .map_err(|_| PatchError::Store(NoteStoreError::OutOfMemory { bytes: 0 }))?;
-        for (k, (rank, rec)) in ranks.iter().zip(records.iter()).enumerate() {
-            Self::check_record(&rec).map_err(PatchError::Store)?;
-            inserts.push((rank - k, rec));
-        }
-        if inserts.len() != ranks.len() {
-            return Err(PatchError::CountMismatch);
-        }
-        let mut out: Vec<NoteChunk> = Vec::with_capacity(self.chunks.len() + 1);
-        let mut j = 0usize;
-        if self.chunks.is_empty() {
-            let mut c = ChunkBuilder::with_capacity(inserts.len().min(target));
-            for (_, r) in &inserts {
-                if c.len() == target {
-                    out.push(
-                        std::mem::replace(&mut c, ChunkBuilder::with_capacity(target)).finish(),
-                    );
-                }
-                c.push(
-                    r.start_tick,
-                    r.duration_ticks,
-                    r.attrs,
-                    r.sub.0,
-                    r.group,
-                    true,
-                );
+        let threads = crate::par::threads(total);
+        let damaged = PatchError::CountMismatch;
+        let out: Vec<NoteChunk> = if self.chunks.is_empty() && !PART.is_multiple_of(target) {
+            // Only tests use chunks that do not fill a part of the records.
+            let flat: Vec<NoteRecord> = records.iter().collect();
+            if flat.len() != records.len() || !valid_run(0, &flat) {
+                return Err(damaged);
             }
-            out.push(c.finish());
-            j = inserts.len();
+            flat.chunks(target).map(|c| chunk_of(c, true)).collect()
+        } else if self.chunks.is_empty() {
+            // Every note comes from the records, in their order.
+            let built = crate::par::map(records.part_count(), threads, |p| {
+                let mut notes = records.part(p);
+                let mut left = notes.size_hint().1.unwrap_or(0);
+                let mut out = Vec::with_capacity(left.div_ceil(target));
+                let mut ids = [Vec::new(), Vec::new()];
+                while left > 0 {
+                    let now = left.min(target);
+                    out.push(NoteChunk {
+                        data: Arc::new(ChunkData::decode(&mut notes, now, &mut ids)?),
+                        sel: BitSet::filled(now, true),
+                        selected: now,
+                    });
+                    left -= now;
+                }
+                Some(out)
+            });
+            let built: Option<Vec<Vec<NoteChunk>>> = built.into_iter().collect();
+            built.ok_or(damaged)?.into_iter().flatten().collect()
         } else {
-            let n_chunks = self.chunks.len();
-            let mut offset = 0usize;
-            for (ci, chunk) in self.chunks.iter().enumerate() {
-                let len = chunk.len();
-                let last = ci + 1 == n_chunks;
-                let limit = if last { offset + len } else { offset + len - 1 };
-                let from = j;
-                while j < inserts.len() && inserts[j].0 <= limit {
-                    j += 1;
-                }
-                if from == j {
-                    // Nothing goes into this chunk: share its notes and only
-                    // drop its selection (the inserted notes become the
-                    // selection) instead of rebuilding it (B1-0164).
-                    let mut c = chunk.clone();
-                    if c.selected > 0 {
-                        c.sel.fill(false);
-                        c.selected = 0;
-                    }
-                    out.push(c);
-                    offset += len;
-                    continue;
-                }
-                let mut merged = Pieces::new(len + (j - from), target);
-                let mut k = from;
-                for i in 0..len {
-                    while k < j && inserts[k].0 == offset + i {
-                        let r = inserts[k].1;
-                        merged.push(
-                            r.start_tick,
-                            r.duration_ticks,
-                            r.attrs,
-                            r.sub.0,
-                            r.group,
-                            true,
-                        );
-                        k += 1;
-                    }
-                    merged.push(
-                        chunk.start[i],
-                        chunk.dur[i],
-                        chunk.attrs[i],
-                        chunk.sub_raw(i),
-                        chunk.grp_raw(i),
-                        false,
-                    );
-                }
-                while k < j {
-                    let r = inserts[k].1;
-                    merged.push(
-                        r.start_tick,
-                        r.duration_ticks,
-                        r.attrs,
-                        r.sub.0,
-                        r.group,
-                        true,
-                    );
-                    k += 1;
-                }
-                out.extend(merged.finish());
-                offset += len;
+            let parts = crate::par::map(records.part_count(), threads, |p| {
+                let notes = records.part(p);
+                let n = notes.size_hint().1.unwrap_or(0);
+                let mut v = crate::memory::try_vec(n)?;
+                v.extend(notes);
+                (v.len() == n && valid_run(0, &v)).then_some(v)
+            });
+            let parts: Option<Vec<Vec<NoteRecord>>> = parts.into_iter().collect();
+            let parts = parts.ok_or(damaged)?;
+            let mut runs: Vec<Run> = Vec::new();
+            let mut first = 0;
+            for (rank, len) in ranks.runs() {
+                // In a run of ranks every record goes before the same stored note.
+                let at = rank - first;
+                runs.push(Run { at, first, len });
+                first += len;
             }
-        }
-        if j != inserts.len() {
-            return Err(PatchError::RankOutOfRange);
-        }
+            let mut merges = Vec::with_capacity(self.chunks.len());
+            let (mut offset, mut from) = (0, 0);
+            for (ci, chunk) in self.chunks.iter().enumerate() {
+                let end = offset + chunk.len();
+                let last = ci + 1 == self.chunks.len();
+                let here = runs[from..].partition_point(|r| r.at < end || (last && r.at == end));
+                merges.push((here > 0).then(|| Merge {
+                    chunk,
+                    offset,
+                    runs: &runs[from..from + here],
+                    keep: false,
+                    selected: true,
+                }));
+                from += here;
+                offset = end;
+            }
+            if from != runs.len() {
+                return Err(PatchError::RankOutOfRange);
+            }
+            let built = merge_all(&merges, target, threads, |k| &parts[k / PART][k % PART..], |c| c.start.is_sorted())
+                .ok_or(PatchError::OrderViolation)?;
+            // A chunk nothing goes into shares its notes and only loses its
+            // selection (the inserted notes become the selection).
+            let unselected = |old: &NoteChunk| {
+                let mut c = old.clone();
+                if c.selected > 0 {
+                    c.sel.fill(false);
+                    c.selected = 0;
+                }
+                vec![c]
+            };
+            built.into_iter().zip(&self.chunks).flat_map(|(new, old)| new.unwrap_or_else(|| unselected(old))).collect()
+        };
         // The result must still be sorted by start (a mismatched patch would break
         // the store's invariants); nothing has been modified yet.
         let mut prev = 0u64;
         for c in &out {
-            if c.first_start() < prev || !c.start.is_sorted() {
+            if c.first_start() < prev {
                 return Err(PatchError::OrderViolation);
             }
             prev = *c.start.last().unwrap_or(&prev);
@@ -2863,9 +2858,8 @@ impl NoteStore {
                 if i > 0 && c.start[i - 1] > c.start[i] {
                     return Err(format!("chunk {ci} unsorted at {i}"));
                 }
-                let end = c.start[i]
-                    .checked_add(c.dur[i])
-                    .ok_or_else(|| format!("chunk {ci} note {i} end overflows"))?;
+                let end =
+                    c.start[i].checked_add(c.dur[i]).ok_or_else(|| format!("chunk {ci} note {i} end overflows"))?;
                 max_end = max_end.max(end);
                 max_dur = max_dur.max(c.dur[i]);
                 if NoteAttrs::from_raw(c.attrs[i].raw()).is_none() {
@@ -2877,10 +2871,7 @@ impl NoteStore {
             }
             let sel = c.sel.count_ones();
             if sel != c.selected {
-                return Err(format!(
-                    "chunk {ci} selection count {} != {sel}",
-                    c.selected
-                ));
+                return Err(format!("chunk {ci} selection count {} != {sel}", c.selected));
             }
             pm = pm.max(c.max_end);
             if self.prefix_max_end[ci] != pm {
@@ -2897,103 +2888,125 @@ impl NoteStore {
     }
 }
 
-/// Builds the chunks [`NoteChunk::split_into`] cuts a merged run of `n` notes
-/// into, without building the merged run first (v1.0-beta1 B1-0164: a paste
-/// or redo that appends a million notes copied them twice).
-struct Pieces {
-    base: usize,
-    extra: usize,
-    piece: usize,
-    cur: ChunkBuilder,
-    out: Vec<NoteChunk>,
+/// New records `first..first + len` that go before the stored note `at`.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    at: usize,
+    first: usize,
+    len: usize,
 }
 
-impl Pieces {
-    fn new(n: usize, target: usize) -> Self {
-        let pieces = if n <= target * 2 {
-            1
-        } else {
-            n.div_ceil(target)
-        };
-        let (base, extra) = (n / pieces, n % pieces);
-        Pieces {
-            base,
-            extra,
-            piece: 0,
-            cur: ChunkBuilder::with_capacity(base + usize::from(extra > 0)),
-            out: Vec::with_capacity(pieces),
-        }
-    }
-
-    fn size(&self, p: usize) -> usize {
-        self.base + usize::from(p < self.extra)
-    }
-
-    #[inline]
-    fn push(&mut self, start: u64, dur: u64, attrs: NoteAttrs, sub: u32, grp: u32, sel: bool) {
-        if self.cur.len() == self.size(self.piece) {
-            self.piece += 1;
-            let next = ChunkBuilder::with_capacity(self.size(self.piece));
-            self.out
-                .push(std::mem::replace(&mut self.cur, next).finish());
-        }
-        self.cur.push(start, dur, attrs, sub, grp, sel);
-    }
-
-    fn finish(mut self) -> Vec<NoteChunk> {
-        self.out.push(self.cur.finish());
-        self.out
-    }
-}
-
-/// The chunk's notes merged with `recs` (stable: a stored note before a new
-/// one at the same start), cut as [`NoteChunk::split_into`] would cut the
-/// merged run.
-fn merge_chunk_pieces(
-    chunk: &NoteChunk,
-    recs: &[NoteRecord],
+/// A chunk and the records that go into it. The merged notes are cut as [`NoteChunk::split_into`] would cut them, and
+/// every piece is built on its own, so one chunk that takes ten million notes is still many small jobs.
+struct Merge<'a> {
+    chunk: &'a NoteChunk,
+    /// The stored position of the chunk's first note, as in the runs' `at`.
+    offset: usize,
+    /// In order, their records consecutive; never empty.
+    runs: &'a [Run],
+    /// The stored notes keep their selection (else they lose it).
+    keep: bool,
     selected: bool,
-    target: usize,
-) -> Vec<NoteChunk> {
-    let mut out = Pieces::new(chunk.len() + recs.len(), target);
-    let mut i = 0;
-    let mut j = 0;
-    while i < chunk.len() || j < recs.len() {
-        let take_old = j >= recs.len() || (i < chunk.len() && chunk.start[i] <= recs[j].start_tick);
-        if take_old {
-            out.push(
-                chunk.start[i],
-                chunk.dur[i],
-                chunk.attrs[i],
-                chunk.sub_raw(i),
-                chunk.grp_raw(i),
-                chunk.sel.get(i),
-            );
-            i += 1;
-        } else {
-            let r = recs[j];
-            out.push(
-                r.start_tick,
-                r.duration_ticks,
-                r.attrs,
-                r.sub.0,
-                r.group,
-                selected,
-            );
-            j += 1;
-        }
-    }
-    out.finish()
 }
 
-/// Why a rank-addressed patch could not be applied. Nothing is modified when one of
-/// these is returned.
+impl<'a> Merge<'a> {
+    fn len(&self) -> usize {
+        self.chunk.len() + self.records()
+    }
+
+    fn records(&self) -> usize {
+        let last = self.runs[self.runs.len() - 1];
+        last.first + last.len - self.runs[0].first
+    }
+
+    /// The pieces, as ranges of the merged notes.
+    fn pieces(&self, target: usize) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let n = self.len();
+        let pieces = if n <= target * 2 { 1 } else { n.div_ceil(target) };
+        let (base, extra) = (n / pieces, n % pieces);
+        let at = move |p: usize| p * base + p.min(extra);
+        (0..pieces).map(move |p| (at(p), at(p + 1)))
+    }
+
+    /// The merged notes `from..to`; `records(k)` are records from the k-th on.
+    fn piece<'r, N: AsNote + 'r>(&self, (from, to): (usize, usize), records: impl Fn(usize) -> &'r [N]) -> NoteChunk {
+        let first = self.runs[0].first;
+        // Where run `x` begins among the merged notes.
+        let place = |x: &Run| x.at - self.offset + x.first - first;
+        let sel = if self.keep { Selected::As(&self.chunk.sel) } else { Selected::All(false) };
+        let mut c = ChunkBuilder::with_capacity(to - from);
+        let mut r = self.runs.partition_point(|x| place(x) + x.len <= from);
+        let mut out = from;
+        while out < to {
+            let (next, before) = match self.runs.get(r) {
+                Some(x) => (place(x), x.first - first),
+                None => (self.len(), self.records()),
+            };
+            if out < next {
+                let (i, n) = (out - before, next.min(to) - out);
+                c.extend_chunk(self.chunk, sel, i, i + n);
+                out += n;
+                continue;
+            }
+            let x = self.runs[r];
+            let done = out - next;
+            let have = records(x.first + done);
+            let n = (x.len - done).min(to - out).min(have.len());
+            c.extend_records(&have[..n], self.selected);
+            out += n;
+            r += usize::from(done + n == x.len);
+        }
+        c.finish()
+    }
+}
+
+/// Builds the pieces of every merge on up to `threads` threads; `None` where a
+/// chunk stays as it is. `check` may refuse a piece (then `None` overall).
+fn merge_all<'r, N: AsNote + 'r>(
+    merges: &[Option<Merge<'_>>], target: usize, threads: usize, records: impl Fn(usize) -> &'r [N] + Sync,
+    check: impl Fn(&NoteChunk) -> bool + Sync,
+) -> Option<Vec<Option<Vec<NoteChunk>>>> {
+    let mut jobs = Vec::new();
+    for (m, merge) in merges.iter().enumerate() {
+        if let Some(merge) = merge {
+            jobs.extend(merge.pieces(target).map(|piece| (m, piece)));
+        }
+    }
+    let built = crate::par::map(jobs.len(), threads, |j| {
+        let (m, piece) = jobs[j];
+        let chunk = merges[m].as_ref()?.piece(piece, &records);
+        check(&chunk).then_some(chunk)
+    });
+    let mut out: Vec<Option<Vec<NoteChunk>>> = merges.iter().map(|m| m.is_some().then(Vec::new)).collect();
+    for ((m, _), chunk) in jobs.iter().zip(built) {
+        out[*m].as_mut()?.push(chunk?);
+    }
+    Some(out)
+}
+
+/// Whether `records` are in start order (from `prev` on) and every end is a tick.
+fn valid_run<N: AsNote>(prev: u64, records: &[N]) -> bool {
+    let (mut last, mut ok) = (prev, true);
+    for r in records.iter().map(N::note) {
+        ok &= last <= r.start_tick && r.start_tick.checked_add(r.duration_ticks).is_some();
+        last = r.start_tick;
+    }
+    ok
+}
+
+/// One chunk of exactly these records (validated and sorted).
+fn chunk_of<N: AsNote>(records: &[N], selected: bool) -> NoteChunk {
+    let mut c = ChunkBuilder::with_capacity(records.len());
+    c.extend_records(records, selected);
+    c.finish()
+}
+
+/// Why a rank-addressed patch could not be applied. Nothing is modified when one of these is returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PatchError {
     RankOutOfRange,
     CountMismatch,
-    /// Applying the patch would break the sorted order (the patch does not belong to
-    /// this state of the track).
+    /// Applying the patch would break the sorted order (the patch does not belong to this state of the track).
     OrderViolation,
     Store(NoteStoreError),
 }
@@ -3011,8 +3024,7 @@ impl fmt::Display for PatchError {
 
 impl std::error::Error for PatchError {}
 
-/// Read access shared by store chunks (with selection) and snapshot chunks
-/// (without).
+/// Read access shared by store chunks (with selection) and snapshot chunks (without).
 trait ChunkRead {
     fn data(&self) -> &ChunkData;
     fn is_selected(&self, i: usize) -> bool;
@@ -3042,16 +3054,9 @@ impl ChunkRead for Arc<ChunkData> {
 
 /// Overlap query shared by [`NoteStore`] and [`NoteSnapshot`].
 fn query_chunks<C: ChunkRead, F: FnMut(NoteLoc, NoteView)>(
-    chunks: &[C],
-    prefix_max_end: &[u64],
-    t0: u64,
-    t1: u64,
-    mut visit: F,
+    chunks: &[C], prefix_max_end: &[u64], t0: u64, t1: u64, mut visit: F,
 ) -> QueryStats {
-    let mut stats = QueryStats {
-        chunks_total: chunks.len(),
-        ..QueryStats::default()
-    };
+    let mut stats = QueryStats { chunks_total: chunks.len(), ..QueryStats::default() };
     if chunks.is_empty() || t0 > t1 {
         return stats;
     }
@@ -3073,15 +3078,9 @@ fn query_chunks<C: ChunkRead, F: FnMut(NoteLoc, NoteView)>(
         // loop too (no per-note branch); grouped chunks read it generically.
         let matched = match (c.sub.as_ref(), c.grp.as_ref()) {
             (SubRef::Main, SubRef::Main) => scan_chunk(ch, ci, a, b, t0, |_| 0, |_| 0, &mut visit),
-            (SubRef::W8(v), SubRef::Main) => {
-                scan_chunk(ch, ci, a, b, t0, |i| u32::from(v[i]), |_| 0, &mut visit)
-            }
-            (SubRef::W16(v), SubRef::Main) => {
-                scan_chunk(ch, ci, a, b, t0, |i| u32::from(v[i]), |_| 0, &mut visit)
-            }
-            (SubRef::W32(v), SubRef::Main) => {
-                scan_chunk(ch, ci, a, b, t0, |i| v[i], |_| 0, &mut visit)
-            }
+            (SubRef::W8(v), SubRef::Main) => scan_chunk(ch, ci, a, b, t0, |i| u32::from(v[i]), |_| 0, &mut visit),
+            (SubRef::W16(v), SubRef::Main) => scan_chunk(ch, ci, a, b, t0, |i| u32::from(v[i]), |_| 0, &mut visit),
+            (SubRef::W32(v), SubRef::Main) => scan_chunk(ch, ci, a, b, t0, |i| v[i], |_| 0, &mut visit),
             (s, g) => scan_chunk(ch, ci, a, b, t0, |i| s.get(i), |i| g.get(i), &mut visit),
         };
         stats.notes_matched += matched;
@@ -3092,20 +3091,8 @@ fn query_chunks<C: ChunkRead, F: FnMut(NoteLoc, NoteView)>(
 /// Visits notes `a..b` of one chunk that end at or after `t0`; returns how many.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn scan_chunk<
-    C: ChunkRead,
-    S: Fn(usize) -> u32,
-    G: Fn(usize) -> u32,
-    F: FnMut(NoteLoc, NoteView),
->(
-    ch: &C,
-    ci: usize,
-    a: usize,
-    b: usize,
-    t0: u64,
-    sub: S,
-    grp: G,
-    visit: &mut F,
+fn scan_chunk<C: ChunkRead, S: Fn(usize) -> u32, G: Fn(usize) -> u32, F: FnMut(NoteLoc, NoteView)>(
+    ch: &C, ci: usize, a: usize, b: usize, t0: u64, sub: S, grp: G, visit: &mut F,
 ) -> usize {
     let c = ch.data();
     let (start, dur, attrs) = (&c.start[a..b], &c.dur[a..b], &c.attrs[a..b]);
@@ -3115,10 +3102,7 @@ fn scan_chunk<
             let i = a + k;
             matched += 1;
             visit(
-                NoteLoc {
-                    chunk: ci as u32,
-                    index: i as u32,
-                },
+                NoteLoc { chunk: ci as u32, index: i as u32 },
                 NoteView {
                     start_tick: s,
                     duration_ticks: d,
@@ -3133,12 +3117,9 @@ fn scan_chunk<
     matched
 }
 
-/// The (MIDI channel, subchannel) combinations of the notes `lo..hi` of each
-/// chunk, sorted and unique ([`NoteStore::channel_sub_pairs`],
-/// [`NoteSnapshot::channel_sub_pairs_in`]).
-fn channel_sub_pairs_of<'a>(
-    parts: impl Iterator<Item = (&'a ChunkData, usize, usize)>,
-) -> Vec<(u8, u32)> {
+/// The (MIDI channel, subchannel) combinations of the notes `lo..hi` of each chunk, sorted and unique
+/// ([`NoteStore::channel_sub_pairs`], [`NoteSnapshot::channel_sub_pairs_in`]).
+fn channel_sub_pairs_of<'a>(parts: impl Iterator<Item = (&'a ChunkData, usize, usize)>) -> Vec<(u8, u32)> {
     let mut main = [false; 16];
     // Subchannels below 256 (one-byte columns): a 16 × 256 bit table, no sort.
     let mut small = [0u64; 64];
@@ -3186,14 +3167,11 @@ fn channel_sub_pairs_of<'a>(
     }
     keys.sort_unstable();
     keys.dedup();
-    keys.into_iter()
-        .map(|k| ((k >> 32) as u8, k as u32))
-        .collect()
+    keys.into_iter().map(|k| ((k >> 32) as u8, k as u32)).collect()
 }
 
-/// Read-only, cheaply cloneable view of one track's notes at one moment. Shares
-/// chunk memory with the [`NoteStore`] it came from; used by playback so it never
-/// copies notes and never sees a half-applied edit.
+/// Read-only, cheaply cloneable view of one track's notes at one moment. Shares chunk memory with the [`NoteStore`] it
+/// came from; used by playback so it never copies notes and never sees a half-applied edit.
 #[derive(Clone, Debug, Default)]
 pub struct NoteSnapshot {
     chunks: Vec<Arc<ChunkData>>,
@@ -3231,10 +3209,7 @@ impl NoteSnapshot {
         let ci = self.chunks.partition_point(|c| c.first_start() < tick);
         // Notes starting at `tick` may begin in the previous chunk.
         let ci = ci.saturating_sub(1);
-        let mut pos = SnapshotPos {
-            chunk: ci,
-            index: 0,
-        };
+        let mut pos = SnapshotPos { chunk: ci, index: 0 };
         if let Some(c) = self.chunks.get(ci) {
             pos.index = c.start.partition_point(|&s| s < tick);
             if pos.index == c.len() {
@@ -3257,15 +3232,9 @@ impl NoteSnapshot {
             group: c.grp_raw(pos.index),
         };
         let next = if pos.index + 1 < c.len() {
-            SnapshotPos {
-                chunk: pos.chunk,
-                index: pos.index + 1,
-            }
+            SnapshotPos { chunk: pos.chunk, index: pos.index + 1 }
         } else {
-            SnapshotPos {
-                chunk: pos.chunk + 1,
-                index: 0,
-            }
+            SnapshotPos { chunk: pos.chunk + 1, index: 0 }
         };
         Some((rec, next))
     }
@@ -3274,6 +3243,31 @@ impl NoteSnapshot {
     #[inline]
     pub fn start_at(&self, pos: SnapshotPos) -> Option<u64> {
         self.chunks.get(pos.chunk)?.start.get(pos.index).copied()
+    }
+
+    /// Advances over consecutive notes of one tick while their attributes
+    /// match. Leaves the first different tick or nonmatching note unread.
+    pub(crate) fn skip_starts_at(
+        &self, mut pos: SnapshotPos, tick: u64, end: Option<SnapshotPos>, mut skip: impl FnMut(NoteAttrs) -> bool,
+    ) -> (SnapshotPos, u64) {
+        let mut skipped = 0;
+        while let Some(c) = self.chunks.get(pos.chunk) {
+            let last = end.filter(|e| e.chunk == pos.chunk).map_or(c.len(), |e| e.index);
+            let starts = &c.start[pos.index..last];
+            let attrs = &c.attrs[pos.index..last];
+            if let Some(n) = starts.iter().zip(attrs).position(|(&t, &a)| t != tick || !skip(a)) {
+                pos.index += n;
+                return (pos, skipped + n as u64);
+            }
+            skipped += starts.len() as u64;
+            if let Some(end) = end
+                && end.chunk == pos.chunk
+            {
+                return (end, skipped);
+            }
+            pos = SnapshotPos { chunk: pos.chunk + 1, index: 0 };
+        }
+        (pos, skipped)
     }
 
     /// The positions of the notes starting in `[lo, hi)`: from the first one
@@ -3285,11 +3279,7 @@ impl NoteSnapshot {
     }
 
     /// Each chunk touched by `[a, b)` with its index range.
-    fn parts(
-        &self,
-        a: SnapshotPos,
-        b: SnapshotPos,
-    ) -> impl Iterator<Item = (&ChunkData, usize, usize)> {
+    fn parts(&self, a: SnapshotPos, b: SnapshotPos) -> impl Iterator<Item = (&ChunkData, usize, usize)> {
         let last = b.chunk.min(self.chunks.len());
         let tail = (b.chunk < self.chunks.len() && b.index > 0).then_some(b.chunk);
         (a.chunk..last).chain(tail).filter_map(move |ci| {
@@ -3300,16 +3290,14 @@ impl NoteSnapshot {
         })
     }
 
-    /// Number of notes starting in `[lo, hi)` (muted ones included).
-    /// O(log chunks + chunks in the window).
+    /// Number of notes starting in `[lo, hi)` (muted ones included). O(log chunks + chunks in the window).
     pub fn count_in(&self, lo: u64, hi: u64) -> usize {
         let (a, b) = self.window(lo, hi);
         self.parts(a, b).map(|(_, l, h)| h - l).sum()
     }
 
-    /// Latest end of the notes starting in `[lo, hi)` (muted ones included),
-    /// `None` without such notes. Chunks inside the window use their stored
-    /// maximum; only the two boundary chunks are scanned.
+    /// Latest end of the notes starting in `[lo, hi)` (muted ones included), `None` without such notes. Chunks inside
+    /// the window use their stored maximum; only the two boundary chunks are scanned.
     pub fn max_end_in(&self, lo: u64, hi: u64) -> Option<u64> {
         let (a, b) = self.window(lo, hi);
         self.parts(a, b)
@@ -3341,12 +3329,7 @@ impl NoteSnapshot {
 
     /// True when both views share every chunk (no note changed in between).
     pub fn same_as(&self, other: &NoteSnapshot) -> bool {
-        self.chunks.len() == other.chunks.len()
-            && self
-                .chunks
-                .iter()
-                .zip(&other.chunks)
-                .all(|(a, b)| Arc::ptr_eq(a, b))
+        self.chunks.len() == other.chunks.len() && self.chunks.iter().zip(&other.chunks).all(|(a, b)| Arc::ptr_eq(a, b))
     }
 }
 
@@ -3402,11 +3385,7 @@ impl<const AUDIBLE: bool> Iterator for NoteIter<'_, AUDIBLE> {
                 if AUDIBLE && self.chunk_muted && attrs.muted() {
                     continue;
                 }
-                let (sub, group) = if self.plain {
-                    (0, 0)
-                } else {
-                    (self.sub.get(i), self.grp.get(i))
-                };
+                let (sub, group) = if self.plain { (0, 0) } else { (self.sub.get(i), self.grp.get(i)) };
                 return Some(NoteView {
                     start_tick: self.st[i],
                     duration_ticks: self.du[i],
@@ -3436,9 +3415,8 @@ impl<const AUDIBLE: bool> Iterator for NoteIter<'_, AUDIBLE> {
     }
 }
 
-/// Append-only builder used by the MIDI importer. Notes must be pushed in
-/// non-decreasing start order; durations may be patched later by global index
-/// (a note's duration is only known when its Note Off arrives).
+/// Append-only builder used by the MIDI importer. Notes must be pushed in non-decreasing start order; durations may be
+/// patched later by global index (a note's duration is only known when its Note Off arrives).
 #[derive(Debug)]
 pub struct NoteStoreBuilder {
     chunks: Vec<ChunkData>,
@@ -3455,12 +3433,7 @@ impl Default for NoteStoreBuilder {
 
 impl NoteStoreBuilder {
     pub fn new() -> Self {
-        NoteStoreBuilder {
-            chunks: Vec::new(),
-            target: DEFAULT_CHUNK_TARGET,
-            len: 0,
-            last_start: 0,
-        }
+        NoteStoreBuilder { chunks: Vec::new(), target: DEFAULT_CHUNK_TARGET, len: 0, last_start: 0 }
     }
 
     pub fn len(&self) -> usize {
@@ -3501,38 +3474,20 @@ impl NoteStoreBuilder {
     }
 
     /// Sets the duration of a previously pushed note.
-    pub fn set_duration(
-        &mut self,
-        index: usize,
-        duration_ticks: u64,
-    ) -> Result<(), NoteStoreError> {
+    pub fn set_duration(&mut self, index: usize, duration_ticks: u64) -> Result<(), NoteStoreError> {
         let c = &mut self.chunks[index / DEFAULT_CHUNK_TARGET];
         let i = index % DEFAULT_CHUNK_TARGET;
         if c.start[i].checked_add(duration_ticks).is_none() {
-            return Err(NoteStoreError::EndOverflow {
-                start_tick: c.start[i],
-                duration_ticks,
-            });
+            return Err(NoteStoreError::EndOverflow { start_tick: c.start[i], duration_ticks });
         }
         c.dur[i] = duration_ticks;
         Ok(())
     }
 
-    /// Replaces the attributes of a previously pushed note (the importer fills in the
-    /// note-off velocity and encoding when the termination arrives).
-    pub fn set_attrs(&mut self, index: usize, attrs: NoteAttrs) {
-        self.chunks[index / DEFAULT_CHUNK_TARGET].attrs[index % DEFAULT_CHUNK_TARGET] = attrs;
-    }
-
-    /// Ends a previously pushed note at `end_tick` (not before its start):
-    /// its duration and its note-off velocity / encoding, with one lookup
-    /// (v1.0-beta1 B1-0161, the importer's note-off path).
+    /// Ends a previously pushed note at `end_tick` (not before its start): its duration and its note-off velocity /
+    /// encoding, with one lookup (v1.0-beta1 B1-0161, the importer's note-off path).
     pub fn end_note(
-        &mut self,
-        index: usize,
-        end_tick: u64,
-        off_velocity: u8,
-        off_kind: NoteOffKind,
+        &mut self, index: usize, end_tick: u64, off_velocity: u8, off_kind: NoteOffKind,
     ) -> Result<(), NoteAttrsError> {
         let c = &mut self.chunks[index / DEFAULT_CHUNK_TARGET];
         let i = index % DEFAULT_CHUNK_TARGET;
@@ -3545,10 +3500,6 @@ impl NoteStoreBuilder {
 
     pub fn start_of(&self, index: usize) -> u64 {
         self.chunks[index / DEFAULT_CHUNK_TARGET].start[index % DEFAULT_CHUNK_TARGET]
-    }
-
-    pub fn attrs_of(&self, index: usize) -> NoteAttrs {
-        self.chunks[index / DEFAULT_CHUNK_TARGET].attrs[index % DEFAULT_CHUNK_TARGET]
     }
 
     /// Puts a previously pushed note into subchannel `sub` (native `.lup` loading
@@ -3593,11 +3544,7 @@ impl NoteStoreBuilder {
             chunks: self
                 .chunks
                 .into_iter()
-                .map(|d| NoteChunk {
-                    sel: BitSet::filled(d.len(), false),
-                    data: Arc::new(d),
-                    selected: 0,
-                })
+                .map(|d| NoteChunk { sel: BitSet::filled(d.len(), false), data: Arc::new(d), selected: 0 })
                 .collect(),
             prefix_max_end: Vec::new(),
             len: 0,
@@ -3632,13 +3579,45 @@ mod tests {
     }
 
     fn rec(s: u64, d: u64, p: u8) -> NoteRecord {
-        NoteRecord {
-            start_tick: s,
-            duration_ticks: d,
-            attrs: attrs(p),
-            sub: Default::default(),
-            group: 0,
-        }
+        NoteRecord { start_tick: s, duration_ticks: d, attrs: attrs(p), sub: Default::default(), group: 0 }
+    }
+
+    #[test]
+    fn velocity_columns_match_exact_onsets_after_panning_selection_and_edits() {
+        let mut store = NoteStore::with_chunk_target(128);
+        let records: Vec<_> = (0..543u64)
+            .map(|i| NoteRecord {
+                attrs: attrs(60).with_velocity((i % 127 + 1) as u8).unwrap(),
+                ..rec(i / 17, 100, 60)
+            })
+            .collect();
+        store.insert_sorted_batch(&records, false).unwrap();
+        let check = |store: &NoteStore, t0, t1, pitch| {
+            let column = |tick| ((tick - t0) / pitch) as usize;
+            let mut fast = [VelocityColumn::default(); 48];
+            let mut exact = fast;
+            store.velocity_columns(t0, t1, column, &mut fast);
+            store.query(t0, t1, |_, n| {
+                if n.start_tick >= t0 {
+                    let v = n.attrs.velocity();
+                    exact[column(n.start_tick)].include(u16::from(v), 1, v, n.selected);
+                }
+            });
+            assert_eq!(fast, exact);
+        };
+        check(&store, 0, 40, 12);
+        check(&store, 3, 29, 1);
+        check(&store, 45, 50, 2);
+        store.select_range(11, 12, false);
+        check(&store, 7, 26, 5);
+        let old = store.clone();
+        store.map_selected_attrs(|a| a.with_velocity(127).unwrap());
+        check(&store, 7, 26, 5);
+        store.map_selected_attrs_indexed(|i, a| a.with_velocity(i as u8 + 1).unwrap());
+        check(&store, 7, 26, 5);
+        check(&old, 7, 26, 5);
+        store.remove_selected();
+        check(&store, 7, 26, 5);
     }
 
     #[test]
@@ -3653,26 +3632,17 @@ mod tests {
             })
             .unwrap();
         assert!(bytes > 0 && bytes < store.heap_bytes() / 4);
-        assert!(
-            checks > 0 && checks < 100_000 / 128,
-            "checks follow chunk metadata, not notes"
-        );
+        assert!(checks > 0 && checks < 100_000 / 128, "checks follow chunk metadata, not notes");
         let mut copy = store.clone();
         copy.select_all();
         assert_eq!(store.selected_count(), 0);
         assert_eq!(copy.selected_count(), 100_000);
-        assert_eq!(
-            store.snapshot_workspace_bytes(|| Err("canceled")),
-            Err("canceled")
-        );
+        assert_eq!(store.snapshot_workspace_bytes(|| Err("canceled")), Err("canceled"));
         assert_eq!(store.len(), 100_000);
     }
 
     fn brute(store: &NoteStore, t0: u64, t1: u64) -> Vec<NoteView> {
-        store
-            .iter()
-            .filter(|v| v.start_tick <= t1 && v.end_tick() >= t0)
-            .collect()
+        store.iter().filter(|v| v.start_tick <= t1 && v.end_tick() >= t0).collect()
     }
 
     fn xorshift(seed: &mut u64) -> u64 {
@@ -3682,10 +3652,8 @@ mod tests {
         *seed
     }
 
-    /// L-S38: fully selected chunks are read column by column — the bounds
-    /// and the visit order equal a brute-force walk of the selected notes,
-    /// for every mix of full, partial and empty chunks, with and without a
-    /// subchannel column.
+    /// L-S38: fully selected chunks are read column by column — the bounds and the visit order equal a brute-force walk
+    /// of the selected notes, for every mix of full, partial and empty chunks, with and without a subchannel column.
     #[test]
     fn selection_bounds_and_visits_of_full_chunks_equal_a_brute_force_walk() {
         let mut seed = 0x5EED_u64;
@@ -3695,11 +3663,7 @@ mod tests {
             let recs: Vec<NoteRecord> = (0..700u64)
                 .map(|_| {
                     t += xorshift(&mut seed) % 5;
-                    let mut r = rec(
-                        t,
-                        xorshift(&mut seed) % 900,
-                        (xorshift(&mut seed) % 128) as u8,
-                    );
+                    let mut r = rec(t, xorshift(&mut seed) % 900, (xorshift(&mut seed) % 128) as u8);
                     if round.is_multiple_of(3) && xorshift(&mut seed).is_multiple_of(7) {
                         r.sub = SubchannelId(1 + (xorshift(&mut seed) % 3) as u32);
                     }
@@ -3736,11 +3700,7 @@ mod tests {
                 min_duration: want.iter().map(|v| v.duration_ticks).min().unwrap(),
             });
             assert_eq!(b, brute, "round {round}");
-            let same = |f: &dyn Fn(&NoteView) -> u64| {
-                want.first()
-                    .map(f)
-                    .filter(|x| want.iter().all(|v| f(v) == *x))
-            };
+            let same = |f: &dyn Fn(&NoteView) -> u64| want.first().map(f).filter(|x| want.iter().all(|v| f(v) == *x));
             assert_eq!(
                 st.selection_uniformity(),
                 SelectionUniformity {
@@ -3781,15 +3741,8 @@ mod tests {
             let batch: Vec<NoteRecord> = (0..len)
                 .map(|k| {
                     t += 3;
-                    let sub = if b == 0 {
-                        0
-                    } else {
-                        subs[(k + b) % subs.len()]
-                    };
-                    NoteRecord {
-                        sub: SubchannelId(sub),
-                        ..rec(t, 2 + (k as u64 % 5), 40 + (k % 50) as u8)
-                    }
+                    let sub = if b == 0 { 0 } else { subs[(k + b) % subs.len()] };
+                    NoteRecord { sub: SubchannelId(sub), ..rec(t, 2 + (k as u64 % 5), 40 + (k % 50) as u8) }
                 })
                 .collect();
             st.append_sorted(&batch, batch.len()).unwrap();
@@ -3816,24 +3769,12 @@ mod tests {
     fn count_starting_in_matches_a_scan() {
         let mut st = NoteStore::with_chunk_target(64);
         let a = NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        let recs: Vec<NoteRecord> = (0..5_000u64)
-            .map(|i| NoteRecord::new(i / 3 * 7, 5, a))
-            .collect();
+        let recs: Vec<NoteRecord> = (0..5_000u64).map(|i| NoteRecord::new(i / 3 * 7, 5, a)).collect();
         st.insert_sorted_batch(&recs, false).unwrap();
-        for (t0, t1) in [
-            (0, 0),
-            (0, 10),
-            (7, 7),
-            (100, 5_000),
-            (3_000, 20_000),
-            (11_669, 11_669),
-            (50_000, 60_000),
-            (9, 3),
-        ] {
-            let want = st
-                .iter()
-                .filter(|v| v.start_tick >= t0 && v.start_tick <= t1)
-                .count();
+        for (t0, t1) in
+            [(0, 0), (0, 10), (7, 7), (100, 5_000), (3_000, 20_000), (11_669, 11_669), (50_000, 60_000), (9, 3)]
+        {
+            let want = st.iter().filter(|v| v.start_tick >= t0 && v.start_tick <= t1).count();
             assert_eq!(st.count_starting_in(t0, t1), want, "{t0}..{t1}");
         }
     }
@@ -3841,9 +3782,8 @@ mod tests {
     #[test]
     fn estimate_is_an_upper_bound_that_stays_tight_for_small_windows() {
         let mut seed = 77u64;
-        let recs: Vec<NoteRecord> = (0..100_000u64)
-            .map(|i| rec(i * 10, 5 + xorshift(&mut seed) % 95, (i % 128) as u8))
-            .collect();
+        let recs: Vec<NoteRecord> =
+            (0..100_000u64).map(|i| rec(i * 10, 5 + xorshift(&mut seed) % 95, (i % 128) as u8)).collect();
         let s = NoteStore::from_sorted_records(&recs, false).unwrap();
         for _ in 0..500 {
             let t0 = xorshift(&mut seed) % 1_000_000;
@@ -3868,8 +3808,7 @@ mod tests {
         let mut s = NoteStore::with_chunk_target(16);
         for i in 0..3_000u64 {
             let d = xorshift(&mut seed) % 400;
-            s.insert(rec((i * 37) % 20_000, d, (i % 128) as u8), false)
-                .unwrap();
+            s.insert(rec((i * 37) % 20_000, d, (i % 128) as u8), false).unwrap();
         }
         s.insert(rec(0, 1_000_000, 1), false).unwrap(); // one very long note
         for _ in 0..200 {
@@ -3883,11 +3822,7 @@ mod tests {
                     .iter()
                     .map(|v| {
                         let st = v.start_tick;
-                        if intersecting {
-                            st < t1 && (st >= t0 || v.end_tick() > t0)
-                        } else {
-                            st >= t0 && st < t1
-                        }
+                        if intersecting { st < t1 && (st >= t0 || v.end_tick() > t0) } else { st >= t0 && st < t1 }
                     })
                     .collect();
                 let got: Vec<bool> = a.iter().map(|v| v.selected).collect();
@@ -3914,8 +3849,7 @@ mod tests {
     fn insert_keeps_order_and_ties_stable() {
         let mut s = NoteStore::with_chunk_target(16);
         for i in 0..200u64 {
-            s.insert(rec((i * 7919) % 50, 3, (i % 128) as u8), false)
-                .unwrap();
+            s.insert(rec((i * 7919) % 50, 3, (i % 128) as u8), false).unwrap();
             s.validate().unwrap();
         }
         // Equal starts: later insertions come after earlier ones.
@@ -3951,8 +3885,7 @@ mod tests {
             let mut got = Vec::new();
             s.query(a, b, |_, v| got.push(v));
             assert_eq!(got, brute(&s, a, b), "range {a}..{b}");
-            // v1.0-beta1 B1-0145: the reverse query visits the same notes
-            // backwards and stops when asked.
+            // v1.0-beta1 B1-0145: the reverse query visits the same notes backwards and stops when asked.
             let mut rev = Vec::new();
             s.query_rev(a, b, |_, v| {
                 rev.push(v);
@@ -4006,9 +3939,8 @@ mod tests {
 
     #[test]
     fn overlapping_is_the_brute_force_rule_for_any_start_range_and_growth() {
-        // V09-S17: notes starting in [s0, s1), at or before t1, reaching t0
-        // with their length replaced by len(d), in stored order — with the
-        // stored lengths, gated growth (×2.5) and long notes in the store.
+        // V09-S17: notes starting in [s0, s1), at or before t1, reaching t0 with their length replaced by len(d), in
+        // stored order — with the stored lengths, gated growth (×2.5) and long notes in the store.
         let mut seed = 0x0517u64;
         let mut s = NoteStore::with_chunk_target(32);
         let mut recs = Vec::new();
@@ -4058,12 +3990,7 @@ mod tests {
         let mut q = Vec::new();
         s.query(500, 900, |_, v| q.push(v.record()));
         assert_eq!(all, q);
-        assert!(
-            NoteStore::new()
-                .overlapping(0, 9, 0, 9, |d| d)
-                .next()
-                .is_none()
-        );
+        assert!(NoteStore::new().overlapping(0, 9, 0, 9, |d| d).next().is_none());
     }
 
     #[test]
@@ -4134,15 +4061,9 @@ mod tests {
         let recs = vec![rec(0, 5, 1), rec(10, 1, 2)];
         let mut s = NoteStore::from_sorted_records(&recs, true).unwrap();
         assert!(s.add_selected_duration(-2).is_err());
-        assert_eq!(
-            s.iter().map(|v| v.duration_ticks).collect::<Vec<_>>(),
-            vec![5, 1]
-        );
+        assert_eq!(s.iter().map(|v| v.duration_ticks).collect::<Vec<_>>(), vec![5, 1]);
         s.add_selected_duration(-1).unwrap();
-        assert_eq!(
-            s.iter().map(|v| v.duration_ticks).collect::<Vec<_>>(),
-            vec![4, 0]
-        );
+        assert_eq!(s.iter().map(|v| v.duration_ticks).collect::<Vec<_>>(), vec![4, 0]);
         s.validate().unwrap();
         let mut big = NoteStore::new();
         big.insert(rec(u64::MAX - 10, 5, 1), true).unwrap();
@@ -4170,16 +4091,8 @@ mod tests {
         assert!(s.content_revision() > content);
         let now = s.snapshot();
         assert!(!snap.same_as(&now));
-        let shared = snap
-            .chunks
-            .iter()
-            .filter(|a| now.chunks.iter().any(|b| Arc::ptr_eq(a, b)))
-            .count();
-        assert!(
-            shared >= snap.chunks.len() - 2,
-            "{shared} of {}",
-            snap.chunks.len()
-        );
+        let shared = snap.chunks.iter().filter(|a| now.chunks.iter().any(|b| Arc::ptr_eq(a, b))).count();
+        assert!(shared >= snap.chunks.len() - 2, "{shared} of {}", snap.chunks.len());
         assert_eq!(snap.len(), 50_000);
         assert_eq!(now.len(), 50_001);
         s.validate().unwrap();
@@ -4188,9 +4101,7 @@ mod tests {
     #[test]
     fn rank_patches_round_trip() {
         let mut s = NoteStore::with_chunk_target(64);
-        let recs: Vec<NoteRecord> = (0..5_000u64)
-            .map(|i| rec(i / 4, 1 + i % 5, (i % 90) as u8))
-            .collect();
+        let recs: Vec<NoteRecord> = (0..5_000u64).map(|i| rec(i / 4, 1 + i % 5, (i % 90) as u8)).collect();
         s.insert_sorted_batch(&recs, false).unwrap();
         let before: Vec<NoteRecord> = s.iter().map(|v| v.record()).collect();
         let mut seed = 7u64;
@@ -4213,18 +4124,12 @@ mod tests {
         assert_eq!(s.selected_ranks(), ranks);
         // Mismatched patches are refused without changing anything.
         let fp: Vec<NoteRecord> = s.iter().map(|v| v.record()).collect();
-        assert_eq!(
-            s.insert_at_ranks(&RankSet::all(3), &CompactRecords::new()),
-            Err(PatchError::CountMismatch)
-        );
+        assert_eq!(s.insert_at_ranks(&RankSet::all(3), &CompactRecords::new()), Err(PatchError::CountMismatch));
         let mut bad = CompactRecords::new();
         bad.push(&rec(10_000, 1, 1));
         let mut rb = RankSetBuilder::default();
         rb.push(0);
-        assert_eq!(
-            s.insert_at_ranks(&rb.finish(), &bad),
-            Err(PatchError::OrderViolation)
-        );
+        assert_eq!(s.insert_at_ranks(&rb.finish(), &bad), Err(PatchError::OrderViolation));
         assert_eq!(s.iter().map(|v| v.record()).collect::<Vec<_>>(), fp);
     }
 
@@ -4248,16 +4153,9 @@ mod tests {
         let records: Vec<_> = (0..100_000).map(|i| rec(i * 10, 1, 60)).collect();
         let mut s = NoteStore::with_chunk_target(256);
         s.insert_sorted_batch(&records, false).unwrap();
-        let one = s
-            .insertion_workspace_bytes(&[rec(10, 1, 70)], || Ok::<_, ()>(()))
-            .unwrap();
-        let all = s
-            .insertion_workspace_bytes(&records, || Ok::<_, ()>(()))
-            .unwrap();
-        assert!(
-            one < 1_000_000,
-            "small insert must not budget every existing payload: {one}"
-        );
+        let one = s.insertion_workspace_bytes(&[rec(10, 1, 70)], || Ok::<_, ()>(())).unwrap();
+        let all = s.insertion_workspace_bytes(&records, || Ok::<_, ()>(())).unwrap();
+        assert!(one < 1_000_000, "small insert must not budget every existing payload: {one}");
         assert!(all > one + 3_000_000);
         let fingerprint: Vec<_> = s.iter().map(|n| n.record()).collect();
         let mut checks = 0;
@@ -4268,13 +4166,8 @@ mod tests {
             }),
             Err("canceled")
         );
-        assert_eq!(
-            s.iter().map(|n| n.record()).collect::<Vec<_>>(),
-            fingerprint
-        );
-        let empty = NoteStore::new()
-            .insertion_workspace_bytes(&records, || Ok::<_, ()>(()))
-            .unwrap();
+        assert_eq!(s.iter().map(|n| n.record()).collect::<Vec<_>>(), fingerprint);
+        let empty = NoteStore::new().insertion_workspace_bytes(&records, || Ok::<_, ()>(())).unwrap();
         assert!(empty < all);
     }
 
@@ -4299,22 +4192,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             found,
-            vec![
-                (1, Some(1)),
-                (50_000, Some(50_000)),
-                (99_999, Some(99_999)),
-                (100_000, None),
-                (2, None)
-            ]
+            vec![(1, Some(1)), (50_000, Some(50_000)), (99_999, Some(99_999)), (100_000, None), (2, None)]
         );
-        assert!(
-            checks > 1 && checks < 30,
-            "checks follow chunk metadata, not every intervening note"
-        );
-        assert_eq!(
-            s.try_visit_ranks([99_999], || Err("canceled"), |_, _| Ok(())),
-            Err("canceled")
-        );
+        assert!(checks > 1 && checks < 30, "checks follow chunk metadata, not every intervening note");
+        assert_eq!(s.try_visit_ranks([99_999], || Err("canceled"), |_, _| Ok(())), Err("canceled"));
         assert_eq!(s.len(), 100_000);
     }
 }
@@ -4336,30 +4217,20 @@ mod ranked_query_tests {
     #[test]
     fn controlled_indexed_ranks_match_brute_force_records_and_selection() {
         let mut store = NoteStore::with_chunk_target(128);
-        let records = (0..17000)
-            .map(|i| rec(i * 7 / 3, if i % 131 == 0 { 9000 } else { i % 29 }))
-            .collect::<Vec<_>>();
+        let records = (0..17000).map(|i| rec(i * 7 / 3, if i % 131 == 0 { 9000 } else { i % 29 })).collect::<Vec<_>>();
         store.insert_sorted_batch(&records, false).unwrap();
         let mut ranks = RankSetBuilder::default();
         for r in (0..records.len()).step_by(3) {
             ranks.push(r);
         }
         store.select_ranks(&ranks.finish()).unwrap();
-        for (lo, hi) in [
-            (0, 0),
-            (1, 100),
-            (500, 500),
-            (4000, 6000),
-            (20000, 50000),
-            (u64::MAX / 2, u64::MAX),
-            (u64::MAX, 0),
-        ] {
+        for (lo, hi) in
+            [(0, 0), (1, 100), (500, 500), (4000, 6000), (20000, 50000), (u64::MAX / 2, u64::MAX), (u64::MAX, 0)]
+        {
             let expected = records
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| {
-                    lo <= hi && r.start_tick <= hi && r.start_tick + r.duration_ticks >= lo
-                })
+                .filter(|(_, r)| lo <= hi && r.start_tick <= hi && r.start_tick + r.duration_ticks >= lo)
                 .map(|(i, r)| (i, *r, i % 3 == 0))
                 .collect::<Vec<_>>();
             let mut actual = Vec::new();
@@ -4407,11 +4278,7 @@ mod ranked_query_tests {
             2000,
             || {
                 checks.set(checks.get() + 1);
-                if checks.get() == 4 {
-                    Err("canceled")
-                } else {
-                    Ok(())
-                }
+                if checks.get() == 4 { Err("canceled") } else { Ok(()) }
             },
             |_, _| {
                 visited.set(visited.get() + 1);
@@ -4425,12 +4292,7 @@ mod ranked_query_tests {
         let result = store.try_query_ranked(0, u64::MAX, || Ok(()), |_, _| Err("consumer"));
         assert_eq!(result.unwrap_err(), "consumer");
         let stats = store
-            .try_query_ranked(
-                1000001,
-                u64::MAX,
-                || Ok::<(), ()>(()),
-                |_, _| panic!("all off-range chunks excluded"),
-            )
+            .try_query_ranked(1000001, u64::MAX, || Ok::<(), ()>(()), |_, _| panic!("all off-range chunks excluded"))
             .unwrap();
         assert_eq!(stats.notes_scanned, 0);
         assert_eq!(stats.chunks_visited, 0);

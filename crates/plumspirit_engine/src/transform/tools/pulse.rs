@@ -1,19 +1,12 @@
-//! Pulse Field's v0.9 kernel (V09-S41, `docs/TRANSFORM_ENGINE.md` "Pulse
-//! Field"): the functions declared by id beside the v0.8 kernel (`xfield.rs`
-//! `pulse_build`, untouched — it hands over when a new switch or a Control
-//! Sweep is on), with Control Sweeps per note.
+//! Pulse Field (`docs/TRANSFORM_ENGINE.md` "Pulse Field"), with Control Sweeps per note.
 //!
-//! v0.8's rule per note (its middle (mu, mv) in the selection's box) and
-//! echo copy k: the phase of layer c is θ = 2π·c·pos + ph (pos = mu, or the
-//! radial distance from the box's centre), the pulse w the layers' mean of
-//! the wave, the scale s = 1 + amplitude·w·envelope about the box's centre.
-//! n01 counts the cycles on the song's beats or bars, n12 pulses the inside
-//! of a split radius against the outside, n09 makes the pulse square with a
-//! duty that moves across the selection, n02 replaces the periodic wave by
-//! an envelope fired at every onset of reference notes; n08 adds a growth
-//! per completed cycle, n07 gives time and pitch their own amplitudes and a
-//! phase offset, n05 rounds the pitch displacement to semitones, octaves or
-//! the key's degrees; n03 lets velocity or gate follow the pulse, n06 thins
+//! v0.8's rule per note (its middle (mu, mv) in the selection's box) and echo copy k: the phase of layer c is θ =
+//! 2π·c·pos + ph (pos = mu, or the radial distance from the box's centre), the pulse w the layers' mean of the wave,
+//! the scale s = 1 + amplitude·w·envelope about the box's centre. n01 counts the cycles on the song's beats or bars,
+//! n12 pulses the inside of a split radius against the outside, n09 makes the pulse square with a duty that moves
+//! across the selection, n02 replaces the periodic wave by an envelope fired at every onset of reference notes; n08
+//! adds a growth per completed cycle, n07 gives time and pitch their own amplitudes and a phase offset, n05 rounds the
+//! pitch displacement to semitones, octaves or the key's degrees; n03 lets velocity or gate follow the pulse, n06 thins
 //! the contracted phase, n10 strobes, n11 colours notes by their phase.
 
 use super::super::geom::{Geom, rem1};
@@ -32,10 +25,6 @@ use super::xgeom::{mid_unit, vel_scaled};
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 use std::sync::Arc;
 
-/// The switches of the v0.9 functions (n04 was retired in the design gate).
-pub(super) const NEW: [&str; 11] = [
-    "n01", "n02", "n03", "n05", "n06", "n07", "n08", "n09", "n10", "n11", "n12",
-];
 pub(super) const UNITS: &[&str] = &["Per beat", "Per bar"];
 pub(super) const REFERENCES: &[&str] = &["A track", "A subchannel"];
 pub(super) const TARGETS: &[&str] = &["Velocity", "Gate"];
@@ -97,19 +86,10 @@ impl PCfg {
         } else {
             0
         };
-        let layers: Vec<f64> = if p.adv(7) {
-            p.list("a7.cycles").iter().map(|&c| c as f64).collect()
-        } else {
-            vec![p.float("cycles")]
-        };
-        let phases: Vec<f64> = if p.adv(8) {
-            p.list("a8.phases")
-                .iter()
-                .map(|&d| d as f64 * PI / 180.0)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let layers: Vec<f64> =
+            if p.adv(7) { p.list("a7.cycles").iter().map(|&c| c as f64).collect() } else { vec![p.float("cycles")] };
+        let phases: Vec<f64> =
+            if p.adv(8) { p.list("a8.phases").iter().map(|&d| d as f64 * PI / 180.0).collect() } else { Vec::new() };
         let pc = |k: &str| p.float(k) / 100.0;
         PCfg {
             amp: pc("amp"),
@@ -128,61 +108,23 @@ impl PCfg {
                     p.float("a10.decay") / 100.0,
                 )
             }),
-            tempo: p.flag("n01").then(|| {
-                (
-                    p.choice("n01.unit") == 1,
-                    p.float("n01.cycles").clamp(0.125, 16.0),
-                )
-            }),
-            trigger: p
-                .flag("n02")
-                .then(|| (p.curve("n02.envelope"), p.ticks("n02.decay").max(1) as f64)),
-            dynamics: p
-                .flag("n03")
-                .then(|| (p.choice("n03.target") == 1, pc("n03.depth").clamp(0.0, 1.0))),
+            tempo: p.flag("n01").then(|| (p.choice("n01.unit") == 1, p.float("n01.cycles").clamp(0.125, 16.0))),
+            trigger: p.flag("n02").then(|| (p.curve("n02.envelope"), p.ticks("n02.decay").max(1) as f64)),
+            dynamics: p.flag("n03").then(|| (p.choice("n03.target") == 1, pc("n03.depth").clamp(0.0, 1.0))),
             quant: p.flag("n05").then(|| {
                 let step = p.choice("n05.step").min(2) as u8;
-                let lat =
-                    Lattice::of_scale(&Scale::new(p.choice("n05.key"), p.choice("n05.scale")));
+                let lat = Lattice::of_scale(&Scale::new(p.choice("n05.key"), p.choice("n05.scale")));
                 (step, lat)
             }),
             thin: p.flag("n06").then(|| pc("n06.keep").clamp(0.0, 1.0)),
             ellipse: p.flag("n07").then(|| {
-                (
-                    pc("n07.x").clamp(0.0, 2.0),
-                    pc("n07.y").clamp(0.0, 2.0),
-                    p.float("n07.offset") * PI / 180.0,
-                )
+                (pc("n07.x").clamp(0.0, 2.0), pc("n07.y").clamp(0.0, 2.0), p.float("n07.offset") * PI / 180.0)
             }),
-            ratchet: if p.flag("n08") {
-                pc("n08.growth").clamp(-0.5, 0.5)
-            } else {
-                0.0
-            },
-            duty: p.flag("n09").then(|| {
-                (
-                    pc("n09.start").clamp(0.01, 0.99),
-                    pc("n09.end").clamp(0.01, 0.99),
-                )
-            }),
-            strobe: p.flag("n10").then(|| {
-                (
-                    pc("n10.duty").clamp(0.01, 0.99),
-                    pc("n10.phase").clamp(0.0, 1.0),
-                )
-            }),
-            colours: p.flag("n11").then(|| {
-                (
-                    p.int("n11.bands").clamp(2, 64) as u32,
-                    Arc::new(p.list("n11.palette")),
-                )
-            }),
-            counter: p.flag("n12").then(|| {
-                (
-                    pc("n12.split").clamp(0.01, 1.0),
-                    p.float("n12.phase") * PI / 180.0,
-                )
-            }),
+            ratchet: if p.flag("n08") { pc("n08.growth").clamp(-0.5, 0.5) } else { 0.0 },
+            duty: p.flag("n09").then(|| (pc("n09.start").clamp(0.01, 0.99), pc("n09.end").clamp(0.01, 0.99))),
+            strobe: p.flag("n10").then(|| (pc("n10.duty").clamp(0.01, 0.99), pc("n10.phase").clamp(0.0, 1.0))),
+            colours: p.flag("n11").then(|| (p.int("n11.bands").clamp(2, 64) as u32, Arc::new(p.list("n11.palette")))),
+            counter: p.flag("n12").then(|| (pc("n12.split").clamp(0.01, 1.0), p.float("n12.phase") * PI / 180.0)),
         }
     }
 
@@ -249,33 +191,20 @@ pub(super) fn pulse9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, 
         None => vec![base.clone()],
     };
     // Each echo rasterized; n06 / n10 only remove copies.
-    let per = corners
-        .iter()
-        .map(|c| c.copies() as u64)
-        .max()
-        .unwrap_or(1)
-        .saturating_mul(g.per_note());
+    let per = corners.iter().map(|c| c.copies() as u64).max().unwrap_or(1).saturating_mul(g.per_note());
     Ok(Box::new(Pulse9 {
         base,
         rebuild,
         g,
         ctx: b.ctx.clone(),
         tracks: b.tracks.to_vec(),
-        growth: if per > 1 {
-            Growth::Expand(per)
-        } else {
-            Growth::Map
-        },
+        growth: if per > 1 { Growth::Expand(per) } else { Growth::Map },
     }))
 }
 
-/// n02: reads the reference notes' onsets (layer 0 of `Source::aux`) over
-/// the selection and one decay before it.
+/// n02: reads the reference notes' onsets (layer 0 of `Source::aux`) over the selection and one decay before it.
 pub fn prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
+    doc: &crate::model::PlumDocument, p: &Params, src: &mut Source, limit: usize,
 ) -> Result<(), TransformError> {
     if !p.flag("n02") || src.stats.is_empty() {
         return Ok(());
@@ -365,18 +294,10 @@ impl Pulse9 {
                     return (0.0, 0.0);
                 }
                 let x = (te - onsets[i - 1] as f64) / decay;
-                let w = if (0.0..1.0).contains(&x) {
-                    curve.eval(x)
-                } else {
-                    0.0
-                };
+                let w = if (0.0..1.0).contains(&x) { curve.eval(x) } else { 0.0 };
                 return (w, (i - 1) as f64 + x.min(1.0));
             }
-            let w = c
-                .layers
-                .iter()
-                .map(|&cyc| c.wave(arg(cyc) + ph + off, duty))
-                .sum::<f64>()
+            let w = c.layers.iter().map(|&cyc| c.wave(arg(cyc) + ph + off, duty)).sum::<f64>()
                 / c.layers.len().max(1) as f64;
             (w, (arg(c0) + ph + off) / TAU)
         };
@@ -419,8 +340,7 @@ impl Pulse9 {
         true
     }
 
-    /// n05: the point (x, y) with its pitch displacement from (u, v)
-    /// rounded to whole steps.
+    /// n05: the point (x, y) with its pitch displacement from (u, v) rounded to whole steps.
     #[inline]
     fn quantized(&self, c: &PCfg, u: f64, v: f64, x: f64, y: f64) -> (f64, f64) {
         let Some((step, lat)) = c.quant else {
@@ -444,13 +364,7 @@ impl Pulse9 {
     fn run_all(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         let lv = self.levels(src);
         let onsets: Vec<u64> = if lv.all().iter().any(|c| c.trigger.is_some()) {
-            let mut v: Vec<u64> = src
-                .aux
-                .first()
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .map(|n| n.start)
-                .collect();
+            let mut v: Vec<u64> = src.aux.first().map_or(&[][..], Vec::as_slice).iter().map(|n| n.start).collect();
             v.sort_unstable();
             v.dedup();
             v
@@ -458,7 +372,7 @@ impl Pulse9 {
             Vec::new()
         };
         let g = &self.g;
-        for (i, n) in src.notes.iter().enumerate() {
+        out.each_note(&src.notes, |i, n, out| {
             let c = lv.at(i);
             for k in 0..c.copies() {
                 // V09-0143: the echo (0 = the note itself).
@@ -480,13 +394,8 @@ impl Pulse9 {
                     }
                 }
                 if let Some((bands, palette)) = &c.colours {
-                    let band =
-                        ((rem1(p.psi) * f64::from(*bands)) as i64).min(i64::from(*bands) - 1);
-                    let pos = if palette.is_empty() {
-                        band
-                    } else {
-                        palette[band as usize % palette.len()]
-                    };
+                    let band = ((rem1(p.psi) * f64::from(*bands)) as i64).min(i64::from(*bands) - 1);
+                    let pos = if palette.is_empty() { band } else { palette[band as usize % palette.len()] };
                     (t.sub, t.ch) = sub_at(&self.tracks, n, pos);
                 }
                 let (sx, sy) = (p.sx, p.sy);
@@ -496,11 +405,12 @@ impl Pulse9 {
                     self.quantized(c, u, v, x, y)
                 };
                 if !g.rasterize(&t, &map, &self.tracks, out) {
-                    return out.check();
+                    return out.check().map(|()| false);
                 }
             }
             out.check()?;
-        }
+            Ok(true)
+        })?;
         Ok(())
     }
 }

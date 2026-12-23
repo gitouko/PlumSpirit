@@ -1,7 +1,6 @@
-//! Areas of a custom shape (areas.py): the pieces its lines cut the
-//! drawing into (outline-and-fill loops and fill lines). Each area can get a
-//! colour of its own or be left empty: `sh["areas"] = [[u, v, colour]]`.
-//! Areas are found on a grid of `MAP_CELLS` × `MAP_CELLS` cells.
+//! Areas of a custom shape (areas.py): the pieces its lines cut the drawing into (outline-and-fill loops and fill
+//! lines). Each area can get a colour of its own or be left empty: `sh["areas"] = [[u, v, colour]]`. Areas are found on
+//! a grid of `MAP_CELLS` × `MAP_CELLS` cells.
 
 use super::np::{dist, hypot};
 use super::paths::P;
@@ -16,11 +15,7 @@ pub const REACH: f64 = 3.0;
 /// NumPy's float → int64 cast on x86 (NaN / out of range → `i64::MIN`).
 #[inline]
 pub fn np_i64(x: f64) -> i64 {
-    if x.is_nan() || !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&x) {
-        i64::MIN
-    } else {
-        x as i64
-    }
+    if x.is_nan() || !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&x) { i64::MIN } else { x as i64 }
 }
 
 /// `np.minimum` (NaN wins).
@@ -70,11 +65,7 @@ pub fn clean_areas(areas: Option<&Value>) -> Vec<(f64, f64, i64)> {
 
 pub fn areas_value(a: &[(f64, f64, i64)]) -> Value {
     Value::Arr(
-        a.iter()
-            .map(|(u, v, c)| {
-                Value::Arr(vec![Value::Num(*u), Value::Num(*v), Value::Num(*c as f64)])
-            })
-            .collect(),
+        a.iter().map(|(u, v, c)| Value::Arr(vec![Value::Num(*u), Value::Num(*v), Value::Num(*c as f64)])).collect(),
     )
 }
 
@@ -96,11 +87,7 @@ impl AreaMap {
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         let mut any = false;
-        for p in paths
-            .iter()
-            .map(|p| p.as_slice())
-            .chain(cut_paths.iter().map(Vec::as_slice))
-        {
+        for p in paths.iter().map(|p| p.as_slice()).chain(cut_paths.iter().map(Vec::as_slice)) {
             for q in p {
                 any = true;
                 for d in 0..2 {
@@ -114,19 +101,13 @@ impl AreaMap {
             hi = [0.0; 2];
         }
         let n = MAP_CELLS as f64;
-        let k = [
-            n / npmax(hi[0] - lo[0], 1e-9),
-            n / npmax(hi[1] - lo[1], 1e-9),
-        ];
+        let k = [n / npmax(hi[0] - lo[0], 1e-9), n / npmax(hi[1] - lo[1], 1e-9)];
         let lo = [lo[0] - (REACH + 2.0) / k[0], lo[1] - (REACH + 2.0) / k[1]];
         let w = MAP_CELLS + 2 * (REACH as usize + 2) + 1;
         let h = w;
         for p in &mut cut_paths {
             if p.len() >= 2 && dist(p[0], p[p.len() - 1]) > 1e-9 {
-                let c: Vec<P> = p
-                    .iter()
-                    .map(|q| [(q[0] - lo[0]) * k[0], (q[1] - lo[1]) * k[1]])
-                    .collect();
+                let c: Vec<P> = p.iter().map(|q| [(q[0] - lo[0]) * k[0], (q[1] - lo[1]) * k[1]]).collect();
                 let mut np_ = c.clone();
                 let last = c.len() - 1;
                 for (at, nxt) in [(0, 1), (last, last - 1)] {
@@ -136,18 +117,11 @@ impl AreaMap {
                         np_[at] = [c[at][0] + d[0] / ln * REACH, c[at][1] + d[1] / ln * REACH];
                     }
                 }
-                *p = np_
-                    .iter()
-                    .map(|q| [q[0] / k[0] + lo[0], q[1] / k[1] + lo[1]])
-                    .collect();
+                *p = np_.iter().map(|q| [q[0] / k[0] + lo[0], q[1] / k[1] + lo[1]]).collect();
             }
         }
         let mut wall = vec![false; w * h];
-        let all: Vec<&[P]> = paths
-            .iter()
-            .map(|p| p.as_slice())
-            .chain(cut_paths.iter().map(Vec::as_slice))
-            .collect();
+        let all: Vec<&[P]> = paths.iter().map(|p| p.as_slice()).chain(cut_paths.iter().map(Vec::as_slice)).collect();
         for p in &all {
             if p.len() < 2 {
                 continue;
@@ -176,15 +150,7 @@ impl AreaMap {
                 wall[cy * w + cx] = true;
             }
         }
-        let mut m = AreaMap {
-            k,
-            lo,
-            w,
-            h,
-            labels: Vec::new(),
-            count: 0,
-            spots: Vec::new(),
-        };
+        let mut m = AreaMap { k, lo, w, h, labels: Vec::new(), count: 0, spots: Vec::new() };
         m.label(&wall);
         m
     }
@@ -254,10 +220,8 @@ impl AreaMap {
                 id_of_root[r] = count;
                 count += 1;
                 let (y, s, e) = runs[i];
-                self.spots.push([
-                    ((s + e) as f64 / 2.0) / self.k[0] + self.lo[0],
-                    (y as f64 + 0.5) / self.k[1] + self.lo[1],
-                ]);
+                self.spots
+                    .push([((s + e) as f64 / 2.0) / self.k[0] + self.lo[0], (y as f64 + 0.5) / self.k[1] + self.lo[1]]);
             }
             area[i] = id_of_root[r];
         }
@@ -298,20 +262,9 @@ impl AreaMap {
         // (np.where(f - c < 0.5, -1, 1): NaN compares false → 1)
         let sx: i64 = if fx - (cx as f64) < 0.5 { -1 } else { 1 };
         let sy: i64 = if fy - (cy as f64) < 0.5 { -1 } else { 1 };
-        for (dx, dy) in [
-            (1, 0),
-            (-1, 0),
-            (0, 1),
-            (0, -1),
-            (2, 0),
-            (-2, 0),
-            (0, 2),
-            (0, -2),
-            (1, 1),
-            (-1, 1),
-            (1, -1),
-            (-1, -1),
-        ] {
+        for (dx, dy) in
+            [(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (-1, 1), (1, -1), (-1, -1)]
+        {
             let x = cx.wrapping_add(dx * sx);
             let y = cy.wrapping_add(dy * sy);
             out = self.label_at(x, y).unwrap_or(-1);
@@ -325,6 +278,17 @@ impl AreaMap {
     /// The area around the drawing (touching the map's edge).
     pub fn outside(&self) -> i32 {
         self.labels[0]
+    }
+
+    pub(crate) fn region_sizes(&self) -> Vec<f64> {
+        let mut cells = vec![0u32; self.count];
+        for &label in &self.labels {
+            if label >= 0 {
+                cells[label as usize] += 1;
+            }
+        }
+        let scale = self.k[0] * self.k[1];
+        cells.into_iter().map(|n| f64::from(n) / scale).collect()
     }
 }
 
@@ -354,9 +318,5 @@ pub fn inside_loops(spots: &[P], loops: &[Vec<P>], union: bool) -> Vec<bool> {
             }
         }
     }
-    if union {
-        inside
-    } else {
-        count.iter().map(|c| c % 2 == 1).collect()
-    }
+    if union { inside } else { count.iter().map(|c| c % 2 == 1).collect() }
 }

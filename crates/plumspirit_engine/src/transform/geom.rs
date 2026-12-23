@@ -13,9 +13,8 @@
 //! * `Split` — the centre line is cut into segments, each mapped at its middle;
 //!   consecutive segments on the same row merge (bent notes become staircases).
 //!
-//! **Duplicate / Fill** (§87, §139): when a transformation stretches a note's
-//! row vertically, the rows its mapped top and bottom edges enclose are filled
-//! with copies, so vertical stretching keeps the artwork solid instead of moving
+//! **Duplicate / Fill** (§87, §139): when a transformation stretches a note's row vertically, the rows its mapped top
+//! and bottom edges enclose are filled with copies, so vertical stretching keeps the artwork solid instead of moving
 //! sparse notes apart.
 //!
 //! [`BoxScale`] is the exact (integer, rational) box mapping behind the Piano
@@ -25,6 +24,7 @@ use super::output::Output;
 use super::param::*;
 use super::preflight::{Estimate, Growth};
 use super::{Kernel, PointKernel, Source, SourceStats, SourceTrack, TNote, TransformError};
+use crate::transform::shared::fast_hash::FastMap;
 
 /// The selection's box: ticks `[t0, t1)`, rows `[p0, p1]` (inclusive pitches).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,12 +38,7 @@ pub struct GeomBox {
 impl GeomBox {
     pub fn of(s: &SourceStats) -> GeomBox {
         if s.count == 0 {
-            return GeomBox {
-                t0: 0,
-                t1: 1,
-                p0: 60,
-                p1: 60,
-            };
+            return GeomBox { t0: 0, t1: 1, p0: 60, p1: 60 };
         }
         GeomBox {
             t0: s.min_start,
@@ -66,18 +61,12 @@ impl GeomBox {
 
     #[inline]
     pub fn to_unit(&self, x: f64, y: f64) -> (f64, f64) {
-        (
-            (x - self.t0 as f64) / self.width(),
-            (y - f64::from(self.p0)) / self.rows(),
-        )
+        ((x - self.t0 as f64) / self.width(), (y - f64::from(self.p0)) / self.rows())
     }
 
     #[inline]
     pub fn from_unit(&self, u: f64, v: f64) -> (f64, f64) {
-        (
-            self.t0 as f64 + u * self.width(),
-            f64::from(self.p0) + v * self.rows(),
-        )
+        (self.t0 as f64 + u * self.width(), f64::from(self.p0) + v * self.rows())
     }
 }
 
@@ -95,27 +84,19 @@ pub const MAP_X_CAP: f64 = 79_228_162_514_264_337_593_543_950_336.0;
 /// Largest |row| a mapped point keeps (2⁴⁰ rows; the keyboard has 128 / 256).
 pub const MAP_Y_CAP: f64 = 1_099_511_627_776.0;
 
-pub const RASTERS: &[&str] = &[
-    "Sample the start",
-    "Sample the middle",
-    "Split along the path",
-];
+pub const RASTERS: &[&str] = &["Sample the start", "Sample the middle", "Split along the path"];
 
-/// How Duplicate Notes builds the rows a vertical stretch adds (B1-0115).
-/// Only [`BoxScale`] (Scale Y and the scale handles) reads it; the geometry
-/// tools' rasterizer always fills rows.
+/// How Duplicate Notes builds the rows a vertical stretch adds (B1-0115). Only [`BoxScale`] (Scale Y and the scale
+/// handles) reads it; the geometry tools' rasterizer always fills rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FillMode {
-    /// **Fill added rows**: every target row of the note's stretched row
-    /// cell gets a copy (every `res`-th piano row) — cells are exact, so the
-    /// stretched art is solid and never doubled.
+    /// **Fill added rows**: every target row of the note's stretched row cell gets a copy (every `res`-th piano row) —
+    /// cells are exact, so the stretched art is solid and never doubled.
     #[default]
     Rows,
-    /// **Copy by pitch step**: the note on its scaled row plus `copies`
-    /// copies, each `step` semitones above the last. `copies == 0` is Auto:
-    /// ⌈rows after ÷ rows before⌉ − 1 copies, kept inside the scaled box, so
-    /// every note gets the same thickness (fractional factors overlap the
-    /// next row's copies — what Scale Y's overlap prevention removes).
+    /// **Copy by pitch step**: the note on its scaled row plus `copies` copies, each `step` semitones above the last.
+    /// `copies == 0` is Auto: ⌈rows after ÷ rows before⌉ − 1 copies, kept inside the scaled box, so every note gets the
+    /// same thickness (fractional factors overlap the next row's copies — what Scale Y's overlap prevention removes).
     Step { step: u8, copies: u8 },
 }
 
@@ -142,28 +123,18 @@ pub struct Fill {
 
 impl Default for Fill {
     fn default() -> Self {
-        Fill {
-            res: 1,
-            fade: false,
-            keep_sub: true,
-            merge: true,
-            mode: FillMode::Rows,
-        }
+        Fill { res: 1, fade: false, keep_sub: true, merge: true, mode: FillMode::Rows }
     }
 }
 
 /// What happens to points mapped outside the selection box.
-pub const UNDEFINED: &[&str] = &[
-    "Leave them (pitch range policy below)",
-    "Wrap around the selection box",
-    "Clamp to the selection box",
-];
+pub const UNDEFINED: &[&str] =
+    &["Leave them (pitch range policy below)", "Wrap around the selection box", "Clamp to the selection box"];
 
 pub const FILL_POLICIES: &[&str] = &["Full copies", "Copies fade with distance"];
 pub const OVERLAP_POLICIES: &[&str] = &["Merge overlapping copies", "Keep every copy"];
 
-/// The shared geometry controls (§88) every geometry tool appends to its
-/// parameters (keys `g.*`).
+/// The shared geometry controls (§88) every geometry tool appends to its parameters (keys `g.*`).
 pub fn geom_specs() -> Vec<ParamSpec> {
     vec![
         float(
@@ -242,8 +213,7 @@ pub struct Geom {
     pub bbox: GeomBox,
     /// 0 leave, 1 wrap around the box, 2 clamp to the box.
     pub undefined: u8,
-    /// The keyboard's highest row (127, or 255 in 256-Key Mode): Fill never
-    /// adds rows above it.
+    /// The keyboard's highest row (127, or 255 in 256-Key Mode): Fill never adds rows above it.
     pub top: i64,
 }
 
@@ -287,8 +257,7 @@ impl Geom {
         }
     }
 
-    /// The shared affine part (scale around the pivot, then position), in
-    /// absolute coordinates.
+    /// The shared affine part (scale around the pivot, then position), in absolute coordinates.
     #[inline]
     pub fn affine(&self, x: f64, y: f64) -> (f64, f64) {
         let (u, v) = self.bbox.to_unit(x, y);
@@ -305,10 +274,7 @@ impl Geom {
         let (t0, w) = (b.t0 as f64, b.width());
         let (p0, rows) = (f64::from(b.p0), b.rows());
         match self.undefined {
-            1 => (
-                t0 + (x - t0).rem_euclid(w.max(1.0)),
-                p0 + (y - p0).rem_euclid(rows.max(1.0)),
-            ),
+            1 => (t0 + (x - t0).rem_euclid(w.max(1.0)), p0 + (y - p0).rem_euclid(rows.max(1.0))),
             2 => (x.clamp(t0, t0 + w), y.clamp(p0, p0 + rows - 1e-9)),
             _ => (x, y),
         }
@@ -316,11 +282,7 @@ impl Geom {
 
     /// Output notes growth bound per source note.
     pub fn per_note(&self) -> u64 {
-        let split = if self.raster == Raster::Split {
-            u64::from(self.segments)
-        } else {
-            1
-        };
+        let split = if self.raster == Raster::Split { u64::from(self.segments) } else { 1 };
         let fill = if self.fill.is_some() {
             // Worst case: a note stretched over the whole pitch range (128
             // rows) plus its own row when that lies outside it.
@@ -331,11 +293,9 @@ impl Geom {
         split * fill
     }
 
-    /// An absolute point through the unit-space map `f`, then the shared
-    /// affine part. Always inlined into [`Geom::rasterize`] (V09-S40 step 6:
-    /// left to the optimizer, it was outlined in one build and inlined in
-    /// another — ±4 % instructions on every geometry tool's path between
-    /// builds of unrelated changes).
+    /// An absolute point through the unit-space map `f`, then the shared affine part. Always inlined into
+    /// [`Geom::rasterize`] (V09-S40 step 6: left to the optimizer, it was outlined in one build and inlined in another
+    /// — ±4 % instructions on every geometry tool's path between builds of unrelated changes).
     #[inline(always)]
     fn map_point(&self, f: &dyn Fn(f64, f64) -> (f64, f64), x: f64, y: f64) -> (f64, f64) {
         let b = &self.bbox;
@@ -343,24 +303,16 @@ impl Geom {
         let (u, v) = f(u, v);
         let (x, y) = b.from_unit(u, v);
         let (x, y) = self.affine(x, y);
-        // A map may send a point arbitrarily far (V09-S45: Trails' runaway
-        // feedback); far past every tick (2⁶⁴) and row, the integer work
-        // below (lengths, ends, row offsets in i128 / i64) must not overflow.
-        // The Output drops or clamps such notes by its policies either way.
-        (
-            x.clamp(-MAP_X_CAP, MAP_X_CAP),
-            y.clamp(-MAP_Y_CAP, MAP_Y_CAP),
-        )
+        // A map may send a point arbitrarily far (V09-S45: Trails' runaway feedback); far past every tick (2⁶⁴) and
+        // row, the integer work below (lengths, ends, row offsets in i128 / i64) must not overflow. The Output drops or
+        // clamps such notes by its policies either way.
+        (x.clamp(-MAP_X_CAP, MAP_X_CAP), y.clamp(-MAP_Y_CAP, MAP_Y_CAP))
     }
 
     /// Maps note `n` with the unit-space map `f` (then the shared affine part)
     /// and rasterizes the result into `out`. Returns false once `out` is full.
     pub fn rasterize(
-        &self,
-        n: &TNote,
-        f: &dyn Fn(f64, f64) -> (f64, f64),
-        tracks: &[SourceTrack],
-        out: &mut Output,
+        &self, n: &TNote, f: &dyn Fn(f64, f64) -> (f64, f64), tracks: &[SourceTrack], out: &mut Output,
     ) -> bool {
         let y = f64::from(n.pitch) + 0.5;
         let (xs, xe) = (n.start as f64, n.end() as f64);
@@ -370,11 +322,7 @@ impl Geom {
             Raster::SampleStart | Raster::SampleMid => {
                 let (a, ya) = self.map_point(f, xs, y);
                 let (e, _) = self.map_point(f, xe, y);
-                let row = if self.raster == Raster::SampleStart {
-                    ya
-                } else {
-                    self.map_point(f, (xs + xe) / 2.0, y).1
-                };
+                let row = if self.raster == Raster::SampleStart { ya } else { self.map_point(f, (xs + xe) / 2.0, y).1 };
                 segs.push((a.min(e), a.max(e), row));
             }
             Raster::Split => {
@@ -410,10 +358,7 @@ impl Geom {
                     // onto the same rows — and always the own row (subject to
                     // the boundary policy).
                     let first = ((lo - 0.5).ceil() as i64).max(0);
-                    let last_row = ((hi - 0.5).ceil() as i64)
-                        .saturating_sub(1)
-                        .max(first)
-                        .min(self.top);
+                    let last_row = ((hi - 0.5).ceil() as i64).saturating_sub(1).max(first).min(self.top);
                     let mut ok = true;
                     let mut prev_row: Option<i64> = None;
                     for q in first..=last_row {
@@ -477,16 +422,13 @@ impl Geom {
 
 // ================================================================ Scale Y cleanup
 
-/// B2-F28 (contract §022): the destructive cleanup a Scale Y with "Clean up
-/// Scale Y overlaps" applies to its own results — on a shrink (handles: any
-/// shrink, or any Fill) — in Preview and Apply alike (one kernel). Partners
-/// are only notes of the same selection on the same Track, Subchannel, MIDI
-/// channel and key; other keys, layers and unselected notes are never touched.
-/// Notes already stacked or overlapping in the selection are cleaned like the
-/// ones the scale makes collide (the owner asked for a destructive cleanup;
-/// Undo restores every original). Ties keep the earlier note in source order
-/// (stable sort). No mode ever makes a zero-length note, and a selected
-/// zero-length note goes only as a duplicate or overlap of another note.
+/// B2-F28 (contract §022): the destructive cleanup a Scale Y with "Clean up Scale Y overlaps" applies to its own
+/// results — on a shrink (handles: any shrink, or any Fill) — in Preview and Apply alike (one kernel). Partners are
+/// only notes of the same selection on the same Track, Subchannel, MIDI channel and key; other keys, layers and
+/// unselected notes are never touched. Notes already stacked or overlapping in the selection are cleaned like the ones
+/// the scale makes collide (the owner asked for a destructive cleanup; Undo restores every original). Ties keep the
+/// earlier note in source order (stable sort). No mode ever makes a zero-length note, and a selected zero-length note
+/// goes only as a duplicate or overlap of another note.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScaleYCleanup {
     /// Same start and length on one key and layer (velocity may differ): one
@@ -496,18 +438,14 @@ pub enum ScaleYCleanup {
     /// Equal starts keep the longest note (ties: source order); a note still
     /// sounding at the next attack on its key is cut there.
     TrimEarlier,
-    /// The earliest note stays (ties: the longest, then source order) and
-    /// every note that starts before it ends is removed whole — the beta1
-    /// (B1-0116) result, now applied to the whole selection.
+    /// The earliest note stays (ties: the longest, then source order) and every note that starts before it ends is
+    /// removed whole — the beta1 (B1-0116) result, now applied to the whole selection.
     RemoveOverlapping,
 }
 
 impl ScaleYCleanup {
-    pub const ALL: [ScaleYCleanup; 3] = [
-        ScaleYCleanup::ExactDuplicates,
-        ScaleYCleanup::TrimEarlier,
-        ScaleYCleanup::RemoveOverlapping,
-    ];
+    pub const ALL: [ScaleYCleanup; 3] =
+        [ScaleYCleanup::ExactDuplicates, ScaleYCleanup::TrimEarlier, ScaleYCleanup::RemoveOverlapping];
 
     /// The settings key (`scale_y.cleanup`).
     pub fn key(self) -> &'static str {
@@ -531,9 +469,8 @@ impl ScaleYCleanup {
     }
 }
 
-/// Applies `mode` to `notes` in place (sorted by [`super::output::sort_notes`]
-/// afterwards). O(N log N): one stable sort and one pass, also for a
-/// million-note stack on one key.
+/// Applies `mode` to `notes` in place (sorted by [`super::output::sort_notes`] afterwards). O(N log N): one stable sort
+/// and one pass, also for a million-note stack on one key.
 pub fn clean_scale_y(notes: &mut Vec<TNote>, mode: ScaleYCleanup) -> super::overlap::Report {
     use std::cmp::Reverse;
     let mut report = super::overlap::Report::default();
@@ -592,23 +529,19 @@ pub fn clean_scale_y(notes: &mut Vec<TNote>, mode: ScaleYCleanup) -> super::over
 
 // ================================================================ Box scale
 
-/// Exact box scaling (Piano Roll handles): the selection box `[t0, t1) ×
-/// [p0, p1]` maps onto `[nt0, nt1) × [np0, np1]` with integer rational
-/// arithmetic (round half up): `x' = nt0 + (x − t0)·W'/W`. Rows map by their
-/// lower edge (`row' = np0 + ⌊(p − p0)·R'/R⌋`), so the source box's rows land
-/// exactly on the target box; with [`Fill`] each row fills every target row of
-/// its cell `[⌊(p − p0)·R'/R⌋, ⌊(p + 1 − p0)·R'/R⌋)`; with
-/// [`FillMode::Step`] it gets copies a pitch step apart instead.
+/// Exact box scaling (Piano Roll handles): the selection box `[t0, t1) × [p0, p1]` maps onto `[nt0, nt1) × [np0, np1]`
+/// with integer rational arithmetic (round half up): `x' = nt0 + (x − t0)·W'/W`. Rows map by their lower edge (`row' =
+/// np0 + ⌊(p − p0)·R'/R⌋`), so the source box's rows land exactly on the target box; with [`Fill`] each row fills every
+/// target row of its cell `[⌊(p − p0)·R'/R⌋, ⌊(p + 1 − p0)·R'/R⌋)`; with [`FillMode::Step`] it gets copies a pitch step
+/// apart instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoxScale {
     pub from: GeomBox,
     pub to: GeomBox,
     pub fill: Option<Fill>,
-    /// B2-F28 "Clean up Scale Y overlaps": on a shrink, or with [`Fill`],
-    /// the results are cleaned by [`clean_scale_y`] with [`Self::cleanup`]
-    /// (beta1's B1-0116 spared overlaps the source already had; beta2 cleans
-    /// the whole selection). Off: only the v0.9 §086 shrink cleanup of
-    /// identical results ([`CollapseFilter`]).
+    /// B2-F28 "Clean up Scale Y overlaps": on a shrink, or with [`Fill`], the results are cleaned by [`clean_scale_y`]
+    /// with [`Self::cleanup`] (beta1's B1-0116 spared overlaps the source already had; beta2 cleans the whole
+    /// selection). Off: only the v0.9 §086 shrink cleanup of identical results ([`CollapseFilter`]).
     pub prevent: bool,
     pub cleanup: ScaleYCleanup,
 }
@@ -616,13 +549,7 @@ pub struct BoxScale {
 impl BoxScale {
     /// A scale without Duplicate Notes or overlap prevention.
     pub fn plain(from: GeomBox, to: GeomBox) -> BoxScale {
-        BoxScale {
-            from,
-            to,
-            fill: None,
-            prevent: false,
-            cleanup: ScaleYCleanup::default(),
-        }
+        BoxScale { from, to, fill: None, prevent: false, cleanup: ScaleYCleanup::default() }
     }
 
     #[inline]
@@ -637,10 +564,7 @@ impl BoxScale {
     /// Rows of the source box and of the target box.
     #[inline]
     fn row_counts(&self) -> (i64, i64) {
-        (
-            i64::from(self.from.p1.saturating_sub(self.from.p0)) + 1,
-            i64::from(self.to.p1.saturating_sub(self.to.p0)) + 1,
-        )
+        (i64::from(self.from.p1.saturating_sub(self.from.p0)) + 1, i64::from(self.to.p1.saturating_sub(self.to.p0)) + 1)
     }
 
     /// Target rows `[a, b)` of source row `p` (relative scaling of row edges).
@@ -669,10 +593,7 @@ impl BoxScale {
     pub fn per_note(&self) -> u64 {
         match self.fill {
             None => 1,
-            Some(Fill {
-                mode: FillMode::Step { step, copies },
-                ..
-            }) => self.step_copies(step, copies).1 as u64 + 1,
+            Some(Fill { mode: FillMode::Step { step, copies }, .. }) => self.step_copies(step, copies).1 as u64 + 1,
             Some(f) => {
                 let (r, r2) = self.row_counts();
                 ((r2 as u64).div_ceil(r as u64) / u64::from(f.res.max(1))).max(1) + 1
@@ -680,8 +601,7 @@ impl BoxScale {
         }
     }
 
-    /// Changes the number of rows (the Y extent): what makes overlap
-    /// prevention "Scale Y-specific" on the handles.
+    /// Changes the number of rows (the Y extent): what makes overlap prevention "Scale Y-specific" on the handles.
     pub fn scales_y(&self) -> bool {
         self.row_counts().0 != self.row_counts().1
     }
@@ -704,10 +624,9 @@ impl Kernel for BoxScale {
     }
 
     fn run(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
-        // v0.9 §086: a shrinking axis can collapse different notes onto the
-        // same spot; those new duplicates are removed (sources are sorted by
-        // start and the time map is monotone, so equal results are adjacent).
-        // B1-0116: with overlap prevention, every overlap the scale creates.
+        // v0.9 §086: a shrinking axis can collapse different notes onto the same spot; those new duplicates are removed
+        // (sources are sorted by start and the time map is monotone, so equal results are adjacent). B1-0116: with
+        // overlap prevention, every overlap the scale creates.
         let mut filter = (!self.prevent && self.shrinks()).then(CollapseFilter::default);
         let cleanup = self.prevent && (self.shrinks() || self.fill.is_some());
         let first = out.notes.len();
@@ -743,20 +662,11 @@ impl BoxScale {
             || self.to.p1.saturating_sub(self.to.p0) < self.from.p1 - self.from.p0
     }
 
-    /// One copy (`k` = its distance in rows from the note's own row, 0 the
-    /// note itself): gate inherited, velocity full or fading over `span`
-    /// rows, subchannel kept or stepped once per row.
+    /// One copy (`k` = its distance in rows from the note's own row, 0 the note itself): gate inherited, velocity full
+    /// or fading over `span` rows, subchannel kept or stepped once per row.
     #[allow(clippy::too_many_arguments)]
     fn emit_copy(
-        n: &TNote,
-        fl: &Fill,
-        tracks: &[SourceTrack],
-        s: i128,
-        d: i128,
-        q: i64,
-        k: u64,
-        span: f64,
-        out: &mut Output,
+        n: &TNote, fl: &Fill, tracks: &[SourceTrack], s: i128, d: i128, q: i64, k: u64, span: f64, out: &mut Output,
     ) -> bool {
         let mut t = *n;
         if !fl.keep_sub
@@ -787,12 +697,7 @@ impl BoxScale {
             None => {
                 out.emit(s, d, a, i64::from(n.vel), n);
             }
-            Some(
-                fl @ Fill {
-                    mode: FillMode::Step { step, copies },
-                    ..
-                },
-            ) => {
+            Some(fl @ Fill { mode: FillMode::Step { step, copies }, .. }) => {
                 let (step, count, inside) = self.step_copies(step, copies);
                 let top = i64::from(self.to.p1);
                 for i in 0..=count {
@@ -830,30 +735,23 @@ impl PointKernel for BoxScale {
     }
 
     fn source_window(&self, t0: u64, t1: u64) -> (u64, u64) {
-        // Inverse of the time map (conservative: the whole source box when
-        // the target is degenerate).
+        // Inverse of the time map (conservative: the whole source box when the target is degenerate).
         let w = i128::from(self.from.t1 - self.from.t0).max(1);
         let w2 = i128::from(self.to.t1) - i128::from(self.to.t0);
         if w2 <= 0 {
             return (0, u64::MAX);
         }
-        let inv = |x: u64| -> i128 {
-            i128::from(self.from.t0) + (i128::from(x) - i128::from(self.to.t0)) * w / w2
-        };
+        let inv = |x: u64| -> i128 { i128::from(self.from.t0) + (i128::from(x) - i128::from(self.to.t0)) * w / w2 };
         let a = (inv(t0) - 2).max(0);
         let b = inv(t1) + 2;
-        (
-            u64::try_from(a).unwrap_or(0).min(self.from.t0.min(t0)),
-            u64::try_from(b.max(0)).unwrap_or(u64::MAX),
-        )
+        (u64::try_from(a).unwrap_or(0).min(self.from.t0.min(t0)), u64::try_from(b.max(0)).unwrap_or(u64::MAX))
     }
 }
 
 // ======================================================= Shrink cleanup
 
-/// Where a note sits, for the Scale shrink cleanup (v0.9 §086): track,
-/// subchannel, MIDI channel, pitch, start and end. Velocity, release, group
-/// and mute do not make two notes at one spot different.
+/// Where a note sits, for the Scale shrink cleanup (v0.9 §086): track, subchannel, MIDI channel, pitch, start and end.
+/// Velocity, release, group and mute do not make two notes at one spot different.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NoteSpot {
     pub track: u16,
@@ -889,18 +787,14 @@ impl NoteSpot {
     }
 }
 
-/// The Scale shrink cleanup (v0.9 §086, §259), shared by the scale handles,
-/// Scale X / Y and Scale Y Fill: when a shrinking scale puts results of
-/// **different** source notes on the same [`NoteSpot`], only one of them
-/// stays. Results of source notes that were already identical (an intentional
-/// stacked note) are never removed: in each group of equal results the source
-/// spot with the most results stays (ties: the earliest), the others go.
-/// Overlaps that are not identical are untouched; broader overlap removal is
-/// an explicit tool.
+/// The Scale shrink cleanup (v0.9 §086, §259), shared by the scale handles, Scale X / Y and Scale Y Fill: when a
+/// shrinking scale puts results of **different** source notes on the same [`NoteSpot`], only one of them stays. Results
+/// of source notes that were already identical (an intentional stacked note) are never removed: in each group of equal
+/// results the source spot with the most results stays (ties: the earliest), the others go. Overlaps that are not
+/// identical are untouched; broader overlap removal is an explicit tool.
 ///
-/// Results are pushed in order with their source; results with equal starts
-/// must arrive together (true for a monotone time map over notes sorted by
-/// start — every Scale). Only one group of equal starts is held at a time.
+/// Results are pushed in order with their source; results with equal starts must arrive together (true for a monotone
+/// time map over notes sorted by start — every Scale). Only one group of equal starts is held at a time.
 #[derive(Debug, Default)]
 pub struct CollapseFilter {
     group: Vec<(NoteSpot, NoteSpot, usize)>,
@@ -911,9 +805,8 @@ pub struct CollapseFilter {
 }
 
 impl CollapseFilter {
-    /// Quick test: can two results of this group (same start) be equal?
-    /// Hashes of the rest of the spot, sorted; only a repeated hash needs the
-    /// exact comparison (most groups are chords on different keys).
+    /// Quick test: can two results of this group (same start) be equal? Hashes of the rest of the spot, sorted; only a
+    /// repeated hash needs the exact comparison (most groups are chords on different keys).
     fn may_repeat(g: &[(NoteSpot, NoteSpot, usize)], hashes: &mut Vec<u64>) -> bool {
         hashes.clear();
         hashes.extend(g.iter().map(|e| {
@@ -928,11 +821,7 @@ impl CollapseFilter {
 
     /// Result number `n` (counting from 0 in push order) from `source`.
     pub fn push(&mut self, result: NoteSpot, source: NoteSpot) {
-        if self
-            .group
-            .first()
-            .is_some_and(|g| g.0.start != result.start)
-        {
+        if self.group.first().is_some_and(|g| g.0.start != result.start) {
             self.flush();
         }
         self.group.push((result, source, self.next));
@@ -951,8 +840,7 @@ impl CollapseFilter {
                 }
                 if j - i >= 2 && g[i..j].iter().any(|e| e.1 != g[i].1) {
                     // The source spot with the most results (ties: earliest).
-                    let mut srcs: Vec<(NoteSpot, usize)> =
-                        g[i..j].iter().map(|e| (e.1, e.2)).collect();
+                    let mut srcs: Vec<(NoteSpot, usize)> = g[i..j].iter().map(|e| (e.1, e.2)).collect();
                     srcs.sort_unstable();
                     let (mut best, mut best_n, mut best_first) = (srcs[0].0, 0usize, usize::MAX);
                     let mut a = 0;
@@ -967,8 +855,7 @@ impl CollapseFilter {
                         }
                         a = b;
                     }
-                    self.drop
-                        .extend(g[i..j].iter().filter(|e| e.1 != best).map(|e| e.2));
+                    self.drop.extend(g[i..j].iter().filter(|e| e.1 != best).map(|e| e.2));
                 }
                 i = j;
             }
@@ -983,8 +870,7 @@ impl CollapseFilter {
         self.drop
     }
 
-    /// Removes the collapsed results from `results` (pushed in this order);
-    /// returns how many were removed.
+    /// Removes the collapsed results from `results` (pushed in this order); returns how many were removed.
     pub fn apply<T>(self, results: &mut Vec<T>) -> usize {
         self.apply_from(results, 0)
     }
@@ -995,8 +881,7 @@ impl CollapseFilter {
     }
 }
 
-/// Removes `results[first + i]` for every `i` of `drop` (ascending); returns
-/// how many were removed.
+/// Removes `results[first + i]` for every `i` of `drop` (ascending); returns how many were removed.
 fn drop_indices<T>(results: &mut Vec<T>, first: usize, drop: &[usize]) -> usize {
     if !drop.is_empty() {
         let (mut k, mut i) = (0, 0usize);
@@ -1012,27 +897,21 @@ fn drop_indices<T>(results: &mut Vec<T>, first: usize, drop: &[usize]) -> usize 
 
 // ================================================= Scale Y overlap prevention
 
-/// Scale Y overlap prevention (B1-0116), shared by the scale handles, Scale Y
-/// and its Duplicate Notes modes.
+/// Scale Y overlap prevention (B1-0116), shared by the scale handles, Scale Y and its Duplicate Notes modes.
 ///
-/// Two results **conflict** when they sit on the same track, subchannel,
-/// MIDI channel and pitch and their intervals `[start, end)` overlap, unless
-/// the source already had that overlap: both are the same kind of result
-/// (the same copy distance `rank`, 0 = the scaled note itself) of sources on
-/// one key (same track, subchannel, channel and pitch) — a scale maps time
-/// monotonically, so such an overlap existed before it ran (same-pitch
-/// polyphony, an intentional stack of identical notes; a shrink that makes
-/// two such notes identical is the §086 collapse and still conflicts). Chords
-/// on different keys never conflict. Of two conflicting results the lower
-/// rank stays (scaled notes before generated copies; ties: the one pushed
-/// first); broader overlap removal is the General Note Overlap Prevention.
+/// Two results **conflict** when they sit on the same track, subchannel, MIDI channel and pitch and their intervals
+/// `[start, end)` overlap, unless the source already had that overlap: both are the same kind of result (the same copy
+/// distance `rank`, 0 = the scaled note itself) of sources on one key (same track, subchannel, channel and pitch) — a
+/// scale maps time monotonically, so such an overlap existed before it ran (same-pitch polyphony, an intentional stack
+/// of identical notes; a shrink that makes two such notes identical is the §086 collapse and still conflicts). Chords
+/// on different keys never conflict. Of two conflicting results the lower rank stays (scaled notes before generated
+/// copies; ties: the one pushed first); broader overlap removal is the General Note Overlap Prevention.
 ///
-/// Results are pushed in order. While their starts never decrease (every
-/// scale over notes sorted by start) the filter only holds results that can
-/// still overlap a later one; otherwise it keeps every result (still exact).
+/// Results are pushed in order. While their starts never decrease (every scale over notes sorted by start) the filter
+/// only holds results that can still overlap a later one; otherwise it keeps every result (still exact).
 #[derive(Debug, Default)]
 pub struct OverlapFilter {
-    active: std::collections::HashMap<(u16, u32, u8, u8), Vec<OverlapEntry>>,
+    active: FastMap<(u16, u32, u8, u8), Vec<OverlapEntry>>,
     drop: Vec<usize>,
     next: usize,
     last_start: u64,
@@ -1053,13 +932,10 @@ impl OverlapEntry {
         self.spot.start < r.end.max(r.start + 1) && r.start < self.spot.end.max(self.spot.start + 1)
     }
 
-    /// The overlap of `self` and a result (`spot`, `rank`, `source`) was in
-    /// the source already.
+    /// The overlap of `self` and a result (`spot`, `rank`, `source`) was in the source already.
     fn intentional(&self, spot: &NoteSpot, rank: u64, source: &NoteSpot) -> bool {
         let key = |s: &NoteSpot| (s.track, s.sub, s.ch, s.pitch);
-        self.rank == rank
-            && key(&self.source) == key(source)
-            && (self.spot != *spot || self.source == *source)
+        self.rank == rank && key(&self.source) == key(source) && (self.spot != *spot || self.source == *source)
     }
 }
 
@@ -1082,16 +958,12 @@ impl OverlapFilter {
                 !v.is_empty()
             });
         }
-        let list = self
-            .active
-            .entry((result.track, result.sub, result.ch, result.pitch))
-            .or_default();
+        let list = self.active.entry((result.track, result.sub, result.ch, result.pitch)).or_default();
         if !self.unsorted {
             let now = result.start;
             list.retain(|e| e.spot.end.max(e.spot.start + 1) > now);
         }
-        let conflicts =
-            |e: &OverlapEntry| e.overlaps(&result) && !e.intentional(&result, rank, &source);
+        let conflicts = |e: &OverlapEntry| e.overlaps(&result) && !e.intentional(&result, rank, &source);
         if list.iter().any(|e| conflicts(e) && e.rank <= rank) {
             // An earlier result of the same or a lower rank stays.
             self.drop.push(index);
@@ -1106,12 +978,7 @@ impl OverlapFilter {
             }
             !lose
         });
-        list.push(OverlapEntry {
-            spot: result,
-            source,
-            rank,
-            index,
-        });
+        list.push(OverlapEntry { spot: result, source, rank, index });
     }
 
     /// The results to remove (push numbers, ascending).
@@ -1120,8 +987,7 @@ impl OverlapFilter {
         self.drop
     }
 
-    /// Removes the conflicting results from `results` (pushed in this order);
-    /// returns how many were removed.
+    /// Removes the conflicting results from `results` (pushed in this order); returns how many were removed.
     pub fn apply<T>(self, results: &mut Vec<T>) -> usize {
         self.apply_from(results, 0)
     }
@@ -1145,12 +1011,7 @@ pub enum Corner {
 
 impl Corner {
     /// Quad order: bottom left, bottom right, top right, top left.
-    pub const ALL: [Corner; 4] = [
-        Corner::BottomLeft,
-        Corner::BottomRight,
-        Corner::TopRight,
-        Corner::TopLeft,
-    ];
+    pub const ALL: [Corner; 4] = [Corner::BottomLeft, Corner::BottomRight, Corner::TopRight, Corner::TopLeft];
 
     pub fn is_right(self) -> bool {
         matches!(self, Corner::BottomRight | Corner::TopRight)
@@ -1162,31 +1023,24 @@ impl Corner {
 
     /// The corner in unit coordinates of the box (u = time, v = pitch rows).
     pub fn unit(self) -> (f64, f64) {
-        (
-            if self.is_right() { 1.0 } else { 0.0 },
-            if self.is_top() { 1.0 } else { 0.0 },
-        )
+        (if self.is_right() { 1.0 } else { 0.0 }, if self.is_top() { 1.0 } else { 0.0 })
     }
 }
 
 /// What a direct corner drag does (§084, §085).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WarpKind {
-    /// Ctrl + drag along time: the dragged corner's horizontal edge (the top
-    /// or the bottom of the box) slides in time; the opposite edge's two
-    /// corners stay.
+    /// Ctrl + drag along time: the dragged corner's horizontal edge (the top or the bottom of the box) slides in time;
+    /// the opposite edge's two corners stay.
     SkewX,
-    /// Ctrl + drag along pitch: the dragged corner's vertical edge (the left
-    /// or the right of the box) slides in pitch; the opposite edge's two
-    /// corners stay.
+    /// Ctrl + drag along pitch: the dragged corner's vertical edge (the left or the right of the box) slides in pitch;
+    /// the opposite edge's two corners stay.
     SkewY,
-    /// Ctrl+Shift: only the dragged corner moves (free Perspective); the
-    /// other three stay.
+    /// Ctrl+Shift: only the dragged corner moves (free Perspective); the other three stay.
     Perspective,
-    /// B1-0091 Alt + corner drag: a rotation about the selection box's
-    /// center, as it looks on screen. `dt` = the angle in millidegrees
-    /// (counter-clockwise on screen), `dr` = the ticks one row is tall on
-    /// screen when the drag began, ×1000 (the view's aspect).
+    /// B1-0091 Alt + corner drag: a rotation about the selection box's center, as it looks on screen. `dt` = the angle
+    /// in millidegrees (counter-clockwise on screen), `dr` = the ticks one row is tall on screen when the drag began,
+    /// ×1000 (the view's aspect).
     RotateCenter,
     /// B1-0091: the same about the corner opposite the dragged one.
     RotateCorner,
@@ -1199,13 +1053,11 @@ impl WarpKind {
     }
 }
 
-/// A direct corner gesture on the selection box: `corner` dragged by `dt`
-/// ticks and `dr` pitch rows. The continuous maps are the canonical ones —
-/// Skew's X / Y shear ([`super::tools::geometry`] `skew_x` / `skew_y`, the
-/// pivot on the anchored edge) and Perspective's four-corner homography
-/// (`square_to_quad`) — rasterized by the shared [`Geom::rasterize`], so a
-/// gesture gives exactly the notes of the Skew / Perspective tool with the
-/// equivalent parameters, without their parameter ranges or ‰ grid.
+/// A direct corner gesture on the selection box: `corner` dragged by `dt` ticks and `dr` pitch rows. The continuous
+/// maps are the canonical ones — Skew's X / Y shear ([`super::tools::geometry`] `skew_x` / `skew_y`, the pivot on the
+/// anchored edge) and Perspective's four-corner homography (`square_to_quad`) — rasterized by the shared
+/// [`Geom::rasterize`], so a gesture gives exactly the notes of the Skew / Perspective tool with the equivalent
+/// parameters, without their parameter ranges or ‰ grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CornerWarp {
     pub kind: WarpKind,
@@ -1234,40 +1086,21 @@ impl CornerMap {
     }
 }
 
-/// Largest |angle| a rotation keeps (millidegrees; any whole number of turns
-/// is the same picture).
+/// Largest |angle| a rotation keeps (millidegrees; any whole number of turns is the same picture).
 const MAX_MDEG: i64 = 360_000;
 
 impl CornerWarp {
-    /// B1-0091: a rotation by `degrees` (counter-clockwise on screen) about
-    /// the box's center or the corner opposite `corner`, for a view where one
-    /// row is `ticks_per_row` ticks tall on screen.
-    pub fn rotation(
-        corner: Corner,
-        about_center: bool,
-        degrees: f64,
-        ticks_per_row: f64,
-    ) -> CornerWarp {
+    /// B1-0091: a rotation by `degrees` (counter-clockwise on screen) about the box's center or the corner opposite
+    /// `corner`, for a view where one row is `ticks_per_row` ticks tall on screen.
+    pub fn rotation(corner: Corner, about_center: bool, degrees: f64, ticks_per_row: f64) -> CornerWarp {
         let mdeg = (degrees * 1000.0).round();
-        let mdeg = if mdeg.is_finite() {
-            (mdeg as i64).rem_euclid(MAX_MDEG)
-        } else {
-            0
-        };
+        let mdeg = if mdeg.is_finite() { (mdeg as i64).rem_euclid(MAX_MDEG) } else { 0 };
         let k = (ticks_per_row * 1000.0).round();
         CornerWarp {
-            kind: if about_center {
-                WarpKind::RotateCenter
-            } else {
-                WarpKind::RotateCorner
-            },
+            kind: if about_center { WarpKind::RotateCenter } else { WarpKind::RotateCorner },
             corner,
             dt: mdeg,
-            dr: if k.is_finite() {
-                (k as i64).max(1)
-            } else {
-                1000
-            },
+            dr: if k.is_finite() { (k as i64).max(1) } else { 1000 },
         }
     }
 
@@ -1319,8 +1152,7 @@ impl CornerWarp {
         (pu + (x * cos - y * sin) / a, pv + x * sin + y * cos)
     }
 
-    /// The box's corners after the gesture, in its unit coordinates
-    /// (bottom left, bottom right, top right, top left).
+    /// The box's corners after the gesture, in its unit coordinates (bottom left, bottom right, top right, top left).
     pub fn quad(&self, b: &GeomBox) -> [(f64, f64); 4] {
         let du = self.dt as f64 / b.width();
         let dv = self.dr as f64 / b.rows();
@@ -1338,16 +1170,14 @@ impl CornerWarp {
         })
     }
 
-    /// The corners after the gesture in absolute coordinates (ticks, pitch
-    /// rows; the box's top edge is `p1 + 1`) — the outline the Piano Roll
-    /// draws while dragging.
+    /// The corners after the gesture in absolute coordinates (ticks, pitch rows; the box's top edge is `p1 + 1`) — the
+    /// outline the Piano Roll draws while dragging.
     pub fn corners(&self, b: &GeomBox) -> [(f64, f64); 4] {
         self.quad(b).map(|(u, v)| b.from_unit(u, v))
     }
 
-    /// A usable gesture: the quad stays strictly convex and keeps its
-    /// orientation (a Perspective corner dragged across the diagonal would
-    /// fold the plane). Skews always are.
+    /// A usable gesture: the quad stays strictly convex and keeps its orientation (a Perspective corner dragged across
+    /// the diagonal would fold the plane). Skews always are.
     pub fn valid(&self, b: &GeomBox) -> bool {
         let q = self.quad(b);
         (0..4).all(|i| {
@@ -1364,32 +1194,20 @@ impl CornerWarp {
             // edge): the top edge moves by +k, the bottom edge by −k.
             WarpKind::SkewX => {
                 let k = self.dt as f64 / b.width();
-                if c.is_top() {
-                    CornerMap::SkewX { k, pivot_v: 0.0 }
-                } else {
-                    CornerMap::SkewX {
-                        k: -k,
-                        pivot_v: 1.0,
-                    }
-                }
+                if c.is_top() { CornerMap::SkewX { k, pivot_v: 0.0 } } else { CornerMap::SkewX { k: -k, pivot_v: 1.0 } }
             }
             WarpKind::SkewY => {
                 let a = self.dr as f64 / b.rows();
                 if c.is_right() {
                     CornerMap::SkewY { a, pivot_u: 0.0 }
                 } else {
-                    CornerMap::SkewY {
-                        a: -a,
-                        pivot_u: 1.0,
-                    }
+                    CornerMap::SkewY { a: -a, pivot_u: 1.0 }
                 }
             }
             // A rotation is affine, so the homography of its rotated box is
             // exactly it (and gives the Lazy preview's source window).
             WarpKind::Perspective | WarpKind::RotateCenter | WarpKind::RotateCorner => {
-                CornerMap::Quad {
-                    h: super::tools::geometry::square_to_quad(self.quad(b)),
-                }
+                CornerMap::Quad { h: super::tools::geometry::square_to_quad(self.quad(b)) }
             }
         }
     }
@@ -1399,23 +1217,13 @@ impl CornerWarp {
         self.map(b).apply(u, v)
     }
 
-    /// The kernel previewed while dragging and committed on release (one
-    /// undo step): the selection box `b` (the handles' box), Duplicate / Fill
-    /// when Alt is held, rows up to the project's highest key.
-    pub fn kernel(
-        &self,
-        b: GeomBox,
-        fill: Option<Fill>,
-        keys: crate::model::project::KeyRange,
-    ) -> CornerKernel {
+    /// The kernel previewed while dragging and committed on release (one undo step): the selection box `b` (the
+    /// handles' box), Duplicate / Fill when Alt is held, rows up to the project's highest key.
+    pub fn kernel(&self, b: GeomBox, fill: Option<Fill>, keys: crate::model::project::KeyRange) -> CornerKernel {
         let mut geom = Geom::identity(b);
         geom.fill = fill;
         geom.top = i64::from(keys.max_pitch());
-        CornerKernel {
-            warp: *self,
-            geom,
-            map: self.map(&b),
-        }
+        CornerKernel { warp: *self, geom, map: self.map(&b) }
     }
 }
 
@@ -1463,10 +1271,7 @@ impl PointKernel for CornerKernel {
                 b.from_unit(m.apply(u, v).0, m.apply(u, v).1).1
             };
             let rows = (row(n.start as f64) - row(n.end() as f64)).abs();
-            g.segments = (rows.ceil() as u32)
-                .saturating_mul(2)
-                .saturating_add(1)
-                .clamp(1, 256);
+            g.segments = (rows.ceil() as u32).saturating_mul(2).saturating_add(1).clamp(1, 256);
             g.rasterize(n, &|u, v| m.apply(u, v), &[], out);
             return;
         }
@@ -1478,10 +1283,9 @@ impl PointKernel for CornerKernel {
         // Results round to whole ticks: one tick of slack on each side.
         let pad = |d: u64| (t0.saturating_sub(d), t1.saturating_add(d));
         match self.map {
-            // Points of the box move in time by k·(v − pivot)·W, v in [0, 1]:
-            // between 0 (the anchored edge) and dt. A result starting before
-            // tick 0 is moved to 0 whole, which needs no wider window (its
-            // source starts before −shift ≤ t1 − shift).
+            // Points of the box move in time by k·(v − pivot)·W, v in [0, 1]: between 0 (the anchored edge) and dt. A
+            // result starting before tick 0 is moved to 0 whole, which needs no wider window (its source starts before
+            // −shift ≤ t1 − shift).
             CornerMap::SkewX { k, pivot_v } => {
                 let w = b.width();
                 let (a, e) = (k * (0.0 - pivot_v) * w, k * (1.0 - pivot_v) * w);
@@ -1501,10 +1305,7 @@ impl PointKernel for CornerKernel {
                 // reach left of 0 later than its image.
                 let w = b.width();
                 let quad = self.warp.quad(b);
-                let left = quad
-                    .iter()
-                    .map(|q| b.t0 as f64 + q.0 * w)
-                    .fold(0.0f64, f64::min);
+                let left = quad.iter().map(|q| b.t0 as f64 + q.0 * w).fold(0.0f64, f64::min);
                 let ua = (t0 as f64 - 1.0 + left - b.t0 as f64) / w;
                 let ub = (t1 as f64 + 1.0 - b.t0 as f64) / w;
                 let poly = clip_x(&clip_x(&quad, ua, true), ub, false);
@@ -1529,8 +1330,7 @@ impl PointKernel for CornerKernel {
     }
 }
 
-/// Sutherland–Hodgman: the part of polygon `p` with `x ≥ c` (`keep_right`)
-/// or `x ≤ c`.
+/// Sutherland–Hodgman: the part of polygon `p` with `x ≥ c` (`keep_right`) or `x ≤ c`.
 fn clip_x(p: &[(f64, f64)], c: f64, keep_right: bool) -> Vec<(f64, f64)> {
     let inside = |q: (f64, f64)| if keep_right { q.0 >= c } else { q.0 <= c };
     let mut out = Vec::with_capacity(p.len() + 2);
@@ -1549,11 +1349,7 @@ fn clip_x(p: &[(f64, f64)], c: f64, keep_right: bool) -> Vec<(f64, f64)> {
 
 /// Inverse of a 3 × 3 matrix (row major), `None` when singular.
 fn invert3(m: &[f64; 9]) -> Option<[f64; 9]> {
-    let c = [
-        m[4] * m[8] - m[5] * m[7],
-        m[5] * m[6] - m[3] * m[8],
-        m[3] * m[7] - m[4] * m[6],
-    ];
+    let c = [m[4] * m[8] - m[5] * m[7], m[5] * m[6] - m[3] * m[8], m[3] * m[7] - m[4] * m[6]];
     let det = m[0] * c[0] + m[1] * c[1] + m[2] * c[2];
     if det.abs() < 1e-15 {
         return None;
@@ -1572,14 +1368,11 @@ fn invert3(m: &[f64; 9]) -> Option<[f64; 9]> {
     ])
 }
 
-/// Snaps a dragged box edge to the snap grid (Shift while scaling, §137):
-/// `edge` is rounded to the nearest multiple of `snap` (ticks).
-/// `x.rem_euclid(1.0)`, bit for bit (signed zeros, the rounding to 1.0 of a
-/// tiny negative `x`, NaN / ±inf), without its call to the software `fmod`:
-/// `x − ⌊x⌋` is the same single rounding. v0.8 §256: the Wave tool spent
-/// about half of its full run in `fmod`, and that loop's speed depended on
-/// code placement (+50 % after unrelated code was added). Used by the tools'
-/// per-note periodic shapes.
+/// Snaps a dragged box edge to the snap grid (Shift while scaling, §137): `edge` is rounded to the nearest multiple of
+/// `snap` (ticks). `x.rem_euclid(1.0)`, bit for bit (signed zeros, the rounding to 1.0 of a tiny negative `x`, NaN /
+/// ±inf), without its call to the software `fmod`: `x − ⌊x⌋` is the same single rounding. v0.8 §256: the Wave tool
+/// spent about half of its full run in `fmod`, and that loop's speed depended on code placement (+50 % after unrelated
+/// code was added). Used by the tools' per-note periodic shapes.
 #[inline]
 pub fn rem1(x: f64) -> f64 {
     let r = x - x.floor();
@@ -1635,10 +1428,7 @@ mod tests {
         }
         for v in vals {
             let (a, b) = (rem1(v), v.rem_euclid(1.0));
-            assert!(
-                a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()),
-                "{v:e}: {a:e} vs {b:e}"
-            );
+            assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "{v:e}: {a:e} vs {b:e}");
         }
     }
 
@@ -1646,13 +1436,7 @@ mod tests {
     use crate::transform::Boundary;
 
     fn note(start: u64, dur: u64, pitch: u8) -> TNote {
-        TNote {
-            start,
-            dur,
-            pitch,
-            vel: 100,
-            ..TNote::default()
-        }
+        TNote { start, dur, pitch, vel: 100, ..TNote::default() }
     }
 
     fn run_box(k: &BoxScale, notes: &[TNote]) -> Vec<TNote> {
@@ -1665,40 +1449,20 @@ mod tests {
 
     #[test]
     fn box_scale_is_exact_and_identity_preserves_notes() {
-        let from = GeomBox {
-            t0: 0,
-            t1: 960,
-            p0: 60,
-            p1: 63,
-        };
-        let id = BoxScale {
-            from,
-            to: from,
-            fill: None,
-            prevent: false,
-            cleanup: Default::default(),
-        };
+        let from = GeomBox { t0: 0, t1: 960, p0: 60, p1: 63 };
+        let id = BoxScale { from, to: from, fill: None, prevent: false, cleanup: Default::default() };
         let ns = [note(0, 480, 60), note(480, 480, 63), note(240, 1, 61)];
         let mut want = ns.to_vec();
         want.sort_by_key(|n| (n.start, n.pitch));
         let got = run_box(&id, &ns);
         assert_eq!(
-            got.iter()
-                .map(|n| (n.start, n.dur, n.pitch))
-                .collect::<Vec<_>>(),
-            want.iter()
-                .map(|n| (n.start, n.dur, n.pitch))
-                .collect::<Vec<_>>()
+            got.iter().map(|n| (n.start, n.dur, n.pitch)).collect::<Vec<_>>(),
+            want.iter().map(|n| (n.start, n.dur, n.pitch)).collect::<Vec<_>>()
         );
         // Double width and double height, anchored at the box's start / bottom.
         let k = BoxScale {
             from,
-            to: GeomBox {
-                t0: 0,
-                t1: 1920,
-                p0: 60,
-                p1: 67,
-            },
+            to: GeomBox { t0: 0, t1: 1920, p0: 60, p1: 67 },
             fill: None,
             prevent: false,
             cleanup: Default::default(),
@@ -1706,46 +1470,25 @@ mod tests {
         let g = run_box(&k, &[note(480, 480, 61)]);
         assert_eq!((g[0].start, g[0].dur, g[0].pitch), (960, 960, 62));
         // Fill: the row of 61 covers target rows 62 and 63.
-        let f = BoxScale {
-            fill: Some(Fill::default()),
-            ..k
-        };
+        let f = BoxScale { fill: Some(Fill::default()), ..k };
         let g = run_box(&f, &[note(480, 480, 61)]);
         assert_eq!(g.iter().map(|n| n.pitch).collect::<Vec<_>>(), vec![62, 63]);
         // A 4-row box filled to 12 rows: every target row is covered once.
         let f = BoxScale {
             from,
-            to: GeomBox {
-                t0: 0,
-                t1: 960,
-                p0: 48,
-                p1: 59,
-            },
+            to: GeomBox { t0: 0, t1: 960, p0: 48, p1: 59 },
             fill: Some(Fill::default()),
             prevent: false,
             cleanup: Default::default(),
         };
-        let g = run_box(
-            &f,
-            &[
-                note(0, 10, 60),
-                note(0, 10, 61),
-                note(0, 10, 62),
-                note(0, 10, 63),
-            ],
-        );
+        let g = run_box(&f, &[note(0, 10, 60), note(0, 10, 61), note(0, 10, 62), note(0, 10, 63)]);
         let rows: Vec<u8> = g.iter().map(|n| n.pitch).collect();
         assert_eq!(rows, (48..=59).collect::<Vec<u8>>());
     }
 
     #[test]
     fn rasterization_policies_and_fill_are_deterministic() {
-        let bbox = GeomBox {
-            t0: 0,
-            t1: 1000,
-            p0: 60,
-            p1: 69,
-        };
+        let bbox = GeomBox { t0: 0, t1: 1000, p0: 60, p1: 69 };
         let mut g = Geom::identity(bbox);
         let n = note(0, 1000, 60);
         let id = |u: f64, v: f64| (u, v);
@@ -1761,10 +1504,7 @@ mod tests {
         g.rasterize(&n, &ramp, &[], &mut out);
         let (r, _) = out.finish().unwrap();
         assert!(r.len() > 3);
-        assert!(
-            r.windows(2)
-                .all(|w| w[0].pitch <= w[1].pitch && w[0].end() <= w[1].start + 1)
-        );
+        assert!(r.windows(2).all(|w| w[0].pitch <= w[1].pitch && w[0].end() <= w[1].start + 1));
         // Vertical stretch ×3 with fill: three rows per note.
         g.raster = Raster::SampleMid;
         g.scale = (1.0, 3.0);
@@ -1773,10 +1513,7 @@ mod tests {
         let mut out = Output::new(Boundary::default(), 1000);
         g.rasterize(&note(0, 10, 61), &id, &[], &mut out);
         let (r, _) = out.finish().unwrap();
-        assert_eq!(
-            r.iter().map(|n| n.pitch).collect::<Vec<_>>(),
-            vec![63, 64, 65]
-        );
+        assert_eq!(r.iter().map(|n| n.pitch).collect::<Vec<_>>(), vec![63, 64, 65]);
         assert_eq!(snap_edge(250, 240), 240);
         assert_eq!(snap_edge(-130, 240), -240);
     }

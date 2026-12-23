@@ -89,25 +89,16 @@ impl Browser {
         self.changed(doc);
     }
     fn target(&self) -> plumspirit_engine::editor::NoteTarget {
-        self.content.map_or(
-            plumspirit_engine::editor::NoteTarget::Track(self.track),
-            |content| plumspirit_engine::editor::NoteTarget::Content {
-                host: self.track,
-                content,
-            },
-        )
+        self.content.map_or(plumspirit_engine::editor::NoteTarget::Track(self.track), |content| {
+            plumspirit_engine::editor::NoteTarget::Content { host: self.track, content }
+        })
     }
     fn changed(&mut self, doc: &PlumDocument) {
         self.generation = self.generation.wrapping_add(1);
         self.error = None;
         self.focus = plumspirit_engine::editor::note_view(doc, self.target())
             .ok()
-            .and_then(|v| {
-                v.notes
-                    .iter()
-                    .next()
-                    .map(|n| (n.start_tick, n.attrs.pitch()))
-            });
+            .and_then(|v| v.notes.iter().next().map(|n| (n.start_tick, n.attrs.pitch())));
         self.tick = self.focus.map_or(0, |n| n.0).to_string();
         self.roll.request_reset_view();
     }
@@ -166,42 +157,24 @@ impl Browser {
         };
         ui.horizontal_wrapped(|ui| {
             ui.label("Content tick");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.tick)
-                    .char_limit(20)
-                    .desired_width(170.),
-            );
+            ui.add(egui::TextEdit::singleline(&mut self.tick).char_limit(20).desired_width(170.));
             if ui.button("Go").clicked() {
                 match self.tick.parse::<u64>() {
                     Ok(t) => {
-                        self.focus = Some((
-                            t,
-                            self.roll
-                                .view
-                                .pitch
-                                .y_to_pitch(self.roll.view_height() / 2.)
-                                .unwrap_or(60),
-                        ));
+                        self.focus =
+                            Some((t, self.roll.view.pitch.y_to_pitch(self.roll.view_height() / 2.).unwrap_or(60)));
                         self.error = None;
                     }
                     Err(_) => {
-                        self.error = Some(
-                            "Enter an exact non-negative integer tick up to 18446744073709551615."
-                                .into(),
-                        )
+                        self.error = Some("Enter an exact non-negative integer tick up to 18446744073709551615.".into())
                     }
                 }
             }
             if ui.button("First note").clicked() {
-                self.focus = view
-                    .notes
-                    .iter()
-                    .next()
-                    .map(|n| (n.start_tick, n.attrs.pitch()));
+                self.focus = view.notes.iter().next().map(|n| (n.start_tick, n.attrs.pitch()));
             }
             if ui.button("Reset zoom").clicked() {
-                self.roll.view.time.pixels_per_tick =
-                    crate::piano_roll::viewport::reference_ppt(doc.division());
+                self.roll.view.time.pixels_per_tick = crate::piano_roll::viewport::reference_ppt(doc.division());
                 let _ = self.roll.set_zoom_y_percent(100.);
             }
         });
@@ -209,11 +182,7 @@ impl Browser {
         if let Some(e) = &self.error {
             ui.colored_label(egui::Color32::YELLOW, e);
         }
-        let pal = if dark {
-            &crate::ui::theme::DARK
-        } else {
-            &crate::ui::theme::LIGHT
-        };
+        let pal = if dark { &crate::ui::theme::DARK } else { &crate::ui::theme::LIGHT };
         let input = RollInput {
             doc,
             track_index: self.track,
@@ -247,21 +216,15 @@ impl Browser {
             key_colors: None,
             audition: false,
             key_guide: false,
+            overlap_view: None,
             note_menu: None,
             overlay_controls: [None; 3],
         };
-        let extent = view
-            .notes
-            .max_end()
-            .unwrap_or(0)
-            .max(view.events().last_tick().unwrap_or(0));
-        self.roll
-            .show_staged(ui, input, revision.wrapping_add(self.generation), extent);
+        let extent = view.notes.max_end().unwrap_or(0).max(view.events().last_tick().unwrap_or(0));
+        self.roll.show_staged(ui, input, revision.wrapping_add(self.generation), extent);
         if let Some((tick, key)) = self.focus.take() {
             self.roll.view.time = TimeAxis::new(tick, self.roll.view.time.pixels_per_tick);
-            self.roll
-                .view
-                .center_pitch(f64::from(key), self.roll.view_height());
+            self.roll.view.center_pitch(f64::from(key), self.roll.view_height());
             self.roll.cursor_tick = tick;
             ui.ctx().request_repaint();
         }
@@ -301,81 +264,74 @@ impl Browser {
         }
     }
     fn conductor(&mut self, ui: &mut egui::Ui, doc: &PlumDocument) {
-        ui.label(format!(
-            "{} · {:?} · {:?}",
-            short(&doc.project().name, 80),
-            doc.source_format(),
-            doc.division()
-        ));
+        ui.label(format!("{} · {:?} · {:?}", short(&doc.project().name, 80), doc.source_format(), doc.division()));
         let c = doc.conductor();
-        egui::ScrollArea::vertical()
-            .id_salt("staged-conductor")
-            .max_height(ui.available_height().max(80.))
-            .show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("staged-conductor").max_height(ui.available_height().max(80.)).show(
+            ui,
+            |ui| {
                 for (kind, label, n) in [
                     (0, "Tempo points", c.tempo_points().len()),
                     (1, "Time signatures", c.time_signatures().len()),
                     (2, "Markers / chapters", c.markers().len()),
                     (3, "Master Volume points", c.master_volume().len()),
                 ] {
-                    egui::CollapsingHeader::new(format!("{label} ({n})"))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            let rows = table(ui, kind, n, |ui, i| {
-                                let text = match kind {
-                                    0 => {
-                                        let p = &c.tempo_points()[i];
-                                        format!(
-                                            "id {} · tick {} · {} BPM · {:?}",
-                                            p.id,
-                                            p.tick,
-                                            plumspirit_engine::model::conductor::format_tempo(
-                                                p.value
-                                            ),
-                                            p.interp
-                                        )
-                                    }
-                                    1 => {
-                                        let p = &c.time_signatures()[i];
-                                        format!(
-                                            "id {} · tick {} · {} · clocks {} · 32nds {}",
-                                            p.id,
-                                            p.tick,
-                                            p.label(),
-                                            p.clocks,
-                                            p.thirty_seconds
-                                        )
-                                    }
-                                    2 => {
-                                        let p = &c.markers()[i];
-                                        format!(
-                                            "id {} · start {} · end {:?} · cue {} · {}",
-                                            p.id,
-                                            p.start,
-                                            p.end,
-                                            p.cue,
-                                            short(&p.title, 500)
-                                        )
-                                    }
-                                    _ => {
-                                        let p = &c.master_volume()[i];
-                                        format!("id {} · tick {} · value {}", p.id, p.tick, p.value)
-                                    }
-                                };
-                                line(ui, text);
-                            });
-                            #[cfg(test)]
-                            {
-                                self.rows += rows;
-                            }
-                            let _ = rows;
+                    egui::CollapsingHeader::new(format!("{label} ({n})")).default_open(true).show(ui, |ui| {
+                        let rows = table(ui, kind, n, |ui, i| {
+                            let text = match kind {
+                                0 => {
+                                    let p = &c.tempo_points()[i];
+                                    format!(
+                                        "id {} · tick {} · {} BPM · {:?}",
+                                        p.id,
+                                        p.tick,
+                                        plumspirit_engine::model::conductor::format_tempo(p.value),
+                                        p.interp
+                                    )
+                                }
+                                1 => {
+                                    let p = &c.time_signatures()[i];
+                                    format!(
+                                        "id {} · tick {} · {} · clocks {} · 32nds {}",
+                                        p.id,
+                                        p.tick,
+                                        p.label(),
+                                        p.clocks,
+                                        p.thirty_seconds
+                                    )
+                                }
+                                2 => {
+                                    let p = &c.markers()[i];
+                                    format!(
+                                        "id {} · start {} · end {:?} · cue {} · {}",
+                                        p.id,
+                                        p.start,
+                                        p.end,
+                                        p.cue,
+                                        short(&p.title, 500)
+                                    )
+                                }
+                                _ => {
+                                    let p = &c.master_volume()[i];
+                                    format!("id {} · tick {} · value {}", p.id, p.tick, p.value)
+                                }
+                            };
+                            line(ui, text);
                         });
+                        #[cfg(test)]
+                        {
+                            self.rows += rows;
+                        }
+                        let _ = rows;
+                    });
                 }
-            });
+            },
+        );
     }
     fn attributes(&mut self, ui: &mut egui::Ui, doc: &PlumDocument) {
         let metadata = &doc.project().metadata;
-        ui.label("Plugin-owned native attributes, in namespace/target order. Select a record to inspect its typed value.");
+        ui.label(
+            "Plugin-owned native attributes, in namespace/target order. Select a record to inspect its typed value.",
+        );
         let rows = table_height(ui, "staged-attributes", metadata.len(), 120., |ui, i| {
             if let Some((owner, target, r)) = metadata.records().nth(i)
                 && line(ui, format!("{owner} · {target:?} · version {}", r.version)).clicked()
@@ -395,79 +351,44 @@ impl Browser {
             let mut text = Excerpt::page(8192, current_page * 8192);
             let complete = value(&mut text, &r.value).is_ok();
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        self.attribute_page > 0,
-                        egui::Button::new("Previous value page"),
-                    )
-                    .clicked()
-                {
+                if ui.add_enabled(self.attribute_page > 0, egui::Button::new("Previous value page")).clicked() {
                     self.attribute_page -= 1;
                 }
-                ui.label(format!(
-                    "Value page {} (up to 8192 characters)",
-                    current_page + 1
-                ));
-                if ui
-                    .add_enabled(
-                        !complete && self.attribute_page < 48,
-                        egui::Button::new("Next value page"),
-                    )
-                    .clicked()
+                ui.label(format!("Value page {} (up to 8192 characters)", current_page + 1));
+                if ui.add_enabled(!complete && self.attribute_page < 48, egui::Button::new("Next value page")).clicked()
                 {
                     self.attribute_page += 1;
                 }
             });
-            egui::ScrollArea::vertical()
-                .id_salt("staged-attribute-value")
-                .max_height(180.)
-                .show(ui, |ui| {
-                    ui.monospace(text.text);
-                });
+            egui::ScrollArea::vertical().id_salt("staged-attribute-value").max_height(180.).show(ui, |ui| {
+                ui.monospace(text.text);
+            });
         }
     }
 }
 fn table(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    count: usize,
-    row: impl FnMut(&mut egui::Ui, usize),
+    ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, count: usize, row: impl FnMut(&mut egui::Ui, usize),
 ) -> usize {
     table_height(ui, id, count, 260., row)
 }
 fn table_height(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    count: usize,
-    height: f32,
+    ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, count: usize, height: f32,
     mut row: impl FnMut(&mut egui::Ui, usize),
 ) -> usize {
     let mut visible = 0;
-    egui::ScrollArea::vertical()
-        .id_salt(id)
-        .max_height(height)
-        .show_rows(ui, 22., count, |ui, range| {
-            visible = range.len();
-            for i in range {
-                row(ui, i);
-            }
-        });
+    egui::ScrollArea::vertical().id_salt(id).max_height(height).show_rows(ui, 22., count, |ui, range| {
+        visible = range.len();
+        for i in range {
+            row(ui, i);
+        }
+    });
     visible
 }
 fn line(ui: &mut egui::Ui, text: String) -> egui::Response {
-    ui.add(
-        egui::Label::new(&text)
-            .truncate()
-            .sense(egui::Sense::click()),
-    )
-    .on_hover_text(text)
+    ui.add(egui::Label::new(&text).truncate().sense(egui::Sense::click())).on_hover_text(text)
 }
 fn short(text: &str, n: usize) -> String {
-    let mut s = text
-        .chars()
-        .take(n)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>();
+    let mut s = text.chars().take(n).map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
     if text.chars().nth(n).is_some() {
         s.push('…');
     }
@@ -481,10 +402,7 @@ fn events(ui: &mut egui::Ui, events: &EventStore) -> usize {
             RawKind::Channel { status, data } => {
                 let interpretation = match status & 0xf0 {
                     0xb0 => format!("CC {} = {}", data[0], data[1]),
-                    0xe0 => format!(
-                        "Pitch Bend {}",
-                        i32::from(data[0]) + (i32::from(data[1]) << 7) - 8192
-                    ),
+                    0xe0 => format!("Pitch Bend {}", i32::from(data[0]) + (i32::from(data[1]) << 7) - 8192),
                     0xc0 => format!("Program {}", data[0]),
                     0xd0 => format!("Channel Pressure {}", data[0]),
                     0xa0 => format!("Poly Pressure key {} = {}", data[0], data[1]),
@@ -509,24 +427,12 @@ fn events(ui: &mut egui::Ui, events: &EventStore) -> usize {
             ),
             RawKind::SysEx { payload } | RawKind::SysExEscape { payload } => format!(
                 "{:?} · {} bytes · {:02X?}",
-                if matches!(e.kind, RawKind::SysEx { .. }) {
-                    "SysEx"
-                } else {
-                    "SysEx escape"
-                },
+                if matches!(e.kind, RawKind::SysEx { .. }) { "SysEx" } else { "SysEx escape" },
                 payload.len,
                 &events.payload(payload)[..(payload.len as usize).min(32)]
             ),
         };
-        line(
-            ui,
-            format!(
-                "#{} · tick {} · anchor {} · {data}",
-                i + 1,
-                e.tick,
-                e.anchor
-            ),
-        );
+        line(ui, format!("#{} · tick {} · anchor {} · {data}", i + 1, e.tick, e.anchor));
     })
 }
 struct Excerpt {
@@ -536,17 +442,10 @@ struct Excerpt {
 }
 impl Excerpt {
     fn new(limit: usize) -> Self {
-        Self {
-            text: String::new(),
-            left: limit,
-            skip: 0,
-        }
+        Self { text: String::new(), left: limit, skip: 0 }
     }
     fn page(limit: usize, skip: usize) -> Self {
-        Self {
-            skip,
-            ..Self::new(limit)
-        }
+        Self { skip, ..Self::new(limit) }
     }
 }
 impl Write for Excerpt {
@@ -562,11 +461,7 @@ impl Write for Excerpt {
             self.text.push(c);
             self.left -= 1;
         }
-        if chars.next().is_some() {
-            Err(fmt::Error)
-        } else {
-            Ok(())
-        }
+        if chars.next().is_some() { Err(fmt::Error) } else { Ok(()) }
     }
 }
 fn value(w: &mut Excerpt, v: &Value) -> fmt::Result {

@@ -1,26 +1,22 @@
 //! Pasting generated colour artwork into the project (v0.8 built-in plugin
 //! foundation, contract §027, §031–032, §039–040).
 //!
-//! A generator (Image to MIDI, Spiderweb) produces [`Generated`] notes, each
-//! with a **colour index** (0, 1, 2, … into its palette). A [`PasteSpec`] says
-//! where the colours go:
+//! A generator (Image to MIDI, Spiderweb) produces [`Generated`] notes, each with a **colour index** (0, 1, 2, … into
+//! its palette). A [`PasteSpec`] says where the colours go:
 //!
 //! * **Subtracks** — every colour used becomes a new Subtrack of the
 //!   destination Track (its Onion colour = the source colour);
-//! * **Subchannels** — every colour goes to a logical Subchannel of the
-//!   destination Track: colour `c` → Subchannel id `c + offset` (the signed
-//!   *Subchannel Paste Offset*), created when missing, reused when present;
+//! * **Subchannels** — every colour goes to a logical Subchannel of the destination Track: colour `c` → Subchannel id
+//!   `c + offset` (the signed *Subchannel Paste Offset*), created when missing, reused when present;
 //! * **Existing** — an explicit choice per colour: an existing Track /
 //!   Subtrack, a Subchannel of the destination, or Skip.
 //!
-//! [`plan`] shows the mapping before anything changes (the plugin windows list
-//! it); [`build`] turns it into **one** undo operation. Logical Subchannels are
-//! not MIDI channels: a new Subchannel's MIDI channel comes from the
+//! [`plan`] shows the mapping before anything changes (the plugin windows list it); [`build`] turns it into **one**
+//! undo operation. Logical Subchannels are not MIDI channels: a new Subchannel's MIDI channel comes from the
 //! [`ChannelRule`]; notes take their Subchannel's (or Track's) channel.
 //!
-//! Negative offsets ([`BelowZero`]): a colour whose Subchannel would be below
-//! the first one (id < 0) is refused (the default: Apply explains the smallest
-//! valid offset), clamped onto the first Subchannel, or dropped.
+//! Negative offsets ([`BelowZero`]): a colour whose Subchannel would be below the first one (id < 0) is refused (the
+//! default: Apply explains the smallest valid offset), clamped onto the first Subchannel, or dropped.
 
 use super::TransformError;
 use crate::history::Operation;
@@ -53,10 +49,7 @@ pub struct ColorInfo {
 
 impl ColorInfo {
     pub fn new(rgb: [u8; 3]) -> ColorInfo {
-        ColorInfo {
-            rgb,
-            name: format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]),
-        }
+        ColorInfo { rgb, name: format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]) }
     }
 }
 
@@ -92,11 +85,8 @@ pub enum PasteMode {
     Existing,
 }
 
-pub const PASTE_MODES: &[&str] = &[
-    "Colors → new Subtracks",
-    "Colors → Subchannels of one Track",
-    "Colors → chosen Tracks / Subchannels",
-];
+pub const PASTE_MODES: &[&str] =
+    &["Colors → new Subtracks", "Colors → Subchannels of one Track", "Colors → chosen Tracks / Subchannels"];
 
 /// What happens to colours whose Subchannel id would be below 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,17 +96,13 @@ pub enum BelowZero {
     Drop,
 }
 
-pub const BELOW_ZERO: &[&str] = &[
-    "Refuse (Apply explains the smallest offset)",
-    "Put them on the first Subchannel",
-    "Leave those colors out",
-];
+pub const BELOW_ZERO: &[&str] =
+    &["Refuse (Apply explains the smallest offset)", "Put them on the first Subchannel", "Leave those colors out"];
 
 /// MIDI channel of the notes of a new Subtrack / Subchannel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelRule {
-    /// After the destination's last Subchannel, like Add Subchannel (cycling
-    /// 16 → 1; optionally skipping channel 10).
+    /// After the destination's last Subchannel, like Add Subchannel (cycling 16 → 1; optionally skipping channel 10).
     Next {
         skip_10: bool,
     },
@@ -128,10 +114,7 @@ pub enum ChannelRule {
 }
 
 pub const CHANNEL_RULES: &[&str] = &[
-    "Next channel (like Add Subchannel)",
-    "Color number (color mod 16)",
-    "The Track's channel",
-    "One channel for all",
+    "Next channel (like Add Subchannel)", "Color number (color mod 16)", "The Track's channel", "One channel for all",
 ];
 
 /// One colour's explicit destination (Existing mode).
@@ -221,16 +204,8 @@ pub struct PastePlan {
 impl PastePlan {
     pub fn summary(&self) -> String {
         let g = crate::midi::group_digits;
-        let new_tracks = self
-            .colors
-            .iter()
-            .filter(|c| matches!(c.dest, Dest::NewSubtrack { .. }))
-            .count();
-        let new_subs = self
-            .colors
-            .iter()
-            .filter(|c| matches!(c.dest, Dest::Subchannel { new: true, .. }))
-            .count();
+        let new_tracks = self.colors.iter().filter(|c| matches!(c.dest, Dest::NewSubtrack { .. })).count();
+        let new_subs = self.colors.iter().filter(|c| matches!(c.dest, Dest::Subchannel { new: true, .. })).count();
         let mut s = format!("{} note(s) to paste", g(self.notes));
         if new_tracks > 0 {
             s.push_str(&format!(", {new_tracks} new Subtrack(s)"));
@@ -248,25 +223,17 @@ impl PastePlan {
 
 /// The mapping of `art` for `spec` on `doc` (nothing changes).
 pub fn plan(doc: &PlumDocument, art: &Generated, spec: &PasteSpec) -> PastePlan {
-    let mut out = PastePlan {
-        colors: Vec::new(),
-        notes: 0,
-        skipped: 0,
-        error: None,
-    };
+    let mut out = PastePlan { colors: Vec::new(), notes: 0, skipped: 0, error: None };
     let Some(dest) = doc.track_by_id(spec.dest) else {
         out.error = Some("The destination track no longer exists.".into());
         return out;
     };
     if art.colors.len() > MAX_COLORS {
-        out.error = Some(format!(
-            "The artwork has {} colors; at most {MAX_COLORS} can be pasted at once.",
-            art.colors.len()
-        ));
+        out.error =
+            Some(format!("The artwork has {} colors; at most {MAX_COLORS} can be pasted at once.", art.colors.len()));
         return out;
     }
-    // v0.9 256-Key Mode: artwork above the project's highest key is refused,
-    // never folded onto it.
+    // v0.9 256-Key Mode: artwork above the project's highest key is refused, never folded onto it.
     let keys = doc.project().keys;
     if let Some(n) = art.notes.iter().find(|n| !keys.contains(n.pitch)) {
         out.error = Some(format!(
@@ -276,15 +243,8 @@ pub fn plan(doc: &PlumDocument, art: &Generated, spec: &PasteSpec) -> PastePlan 
         ));
         return out;
     }
-    if let Some(n) = art
-        .notes
-        .iter()
-        .find(|n| n.color as usize >= art.colors.len())
-    {
-        out.error = Some(format!(
-            "Internal error: a note uses color {} outside the palette.",
-            n.color
-        ));
+    if let Some(n) = art.notes.iter().find(|n| n.color as usize >= art.colors.len()) {
+        out.error = Some(format!("Internal error: a note uses color {} outside the palette.", n.color));
         return out;
     }
     let counts = art.counts();
@@ -332,70 +292,41 @@ pub fn plan(doc: &PlumDocument, art: &Generated, spec: &PasteSpec) -> PastePlan 
                 match id {
                     None => Dest::Skipped("below the first Subchannel"),
                     Some(id) if id > MAX_SUB_ID => {
-                        out.error = Some(format!(
-                            "Subchannel ids above {MAX_SUB_ID} are not supported; lower the offset."
-                        ));
+                        out.error =
+                            Some(format!("Subchannel ids above {MAX_SUB_ID} are not supported; lower the offset."));
                         Dest::Skipped("offset too large")
                     }
                     Some(id) => {
                         let sid = SubchannelId(id as u32);
                         match table.get(sid) {
-                            Some(e) => Dest::Subchannel {
-                                id: sid,
-                                channel: e.midi_channel,
-                                new: false,
-                            },
+                            Some(e) => Dest::Subchannel { id: sid, channel: e.midi_channel, new: false },
                             None => {
                                 // Several colours may land on one new id
                                 // (Clamp): one Subchannel, made once.
                                 let made = out.colors.iter().find_map(|p| match p.dest {
-                                    Dest::Subchannel {
-                                        id,
-                                        channel,
-                                        new: true,
-                                    } if id == sid => Some(channel),
+                                    Dest::Subchannel { id, channel, new: true } if id == sid => Some(channel),
                                     _ => None,
                                 });
-                                Dest::Subchannel {
-                                    id: sid,
-                                    channel: made.unwrap_or_else(|| channel_for(c)),
-                                    new: true,
-                                }
+                                Dest::Subchannel { id: sid, channel: made.unwrap_or_else(|| channel_for(c)), new: true }
                             }
                         }
                     }
                 }
             }
-            PasteMode::Existing => match spec
-                .existing
-                .get(c as usize)
-                .copied()
-                .unwrap_or(ExistingDest::Skip)
-            {
+            PasteMode::Existing => match spec.existing.get(c as usize).copied().unwrap_or(ExistingDest::Skip) {
                 ExistingDest::Skip => Dest::Skipped("skipped"),
                 ExistingDest::Track(id) => match doc.track_by_id(id) {
                     Some(t) => {
                         let e = t.subchannels().first();
-                        Dest::Track {
-                            id,
-                            sub: e.id,
-                            channel: e.midi_channel,
-                        }
+                        Dest::Track { id, sub: e.id, channel: e.midi_channel }
                     }
                     None => {
-                        out.error = Some(format!(
-                            "The track chosen for color {} no longer exists.",
-                            info.name
-                        ));
+                        out.error = Some(format!("The track chosen for color {} no longer exists.", info.name));
                         Dest::Skipped("missing track")
                     }
                 },
                 ExistingDest::Subchannel(id) => match table.get(id) {
-                    Some(e) => Dest::Subchannel {
-                        id,
-                        channel: e.midi_channel,
-                        new: false,
-                    },
+                    Some(e) => Dest::Subchannel { id, channel: e.midi_channel, new: false },
                     None => {
                         out.error = Some(format!(
                             "Subchannel {} chosen for color {} is not in the destination track.",
@@ -412,11 +343,7 @@ pub fn plan(doc: &PlumDocument, art: &Generated, spec: &PasteSpec) -> PastePlan 
         } else {
             out.notes += count;
         }
-        out.colors.push(ColorPlan {
-            color: c,
-            notes: count,
-            dest: dest_of,
-        });
+        out.colors.push(ColorPlan { color: c, notes: count, dest: dest_of });
     }
     if !below.is_empty() && out.error.is_none() {
         let need = -i64::from(*below.iter().min().expect("non-empty"));
@@ -431,15 +358,10 @@ pub fn plan(doc: &PlumDocument, art: &Generated, spec: &PasteSpec) -> PastePlan 
     {
         out.error = Some("The artwork would end beyond the last possible tick.".into());
     }
-    if art
-        .notes
-        .iter()
-        .any(|n| n.dur == 0 || n.start.saturating_add(spec.at).checked_add(n.dur).is_none())
+    if art.notes.iter().any(|n| n.dur == 0 || n.start.saturating_add(spec.at).checked_add(n.dur).is_none())
         && out.error.is_none()
     {
-        out.error = Some(
-            "The artwork has notes without length or ending beyond the last possible tick.".into(),
-        );
+        out.error = Some("The artwork has notes without length or ending beyond the last possible tick.".into());
     }
     out
 }
@@ -465,15 +387,10 @@ fn record(n: &ColorNote, at: u64, ch: u8, sub: SubchannelId) -> NoteRecord {
     }
 }
 
-/// The undo operation that pastes `art` as `plan` says (one step). Refuses
-/// with the plan's error, or [`TransformError::Stale`] when the destination
-/// changed since planning.
+/// The undo operation that pastes `art` as `plan` says (one step). Refuses with the plan's error, or
+/// [`TransformError::Stale`] when the destination changed since planning.
 pub fn build(
-    doc: &PlumDocument,
-    art: &Generated,
-    spec: &PasteSpec,
-    plan: &PastePlan,
-    label: &'static str,
+    doc: &PlumDocument, art: &Generated, spec: &PasteSpec, plan: &PastePlan, label: &'static str,
 ) -> Result<Operation, TransformError> {
     if let Some(e) = &plan.error {
         return Err(TransformError::Invalid(e.clone()));
@@ -501,18 +418,11 @@ pub fn build(
     // Notes into the destination's Subchannels (new ones first).
     let mut new_subs: Vec<Subchannel> = Vec::new();
     for p in &plan.colors {
-        if let Dest::Subchannel {
-            id,
-            channel,
-            new: true,
-        } = p.dest
+        if let Dest::Subchannel { id, channel, new: true } = p.dest
             && !new_subs.iter().any(|s| s.id == id)
         {
             let mut s = Subchannel::new(id, channel);
-            s.name = Some(format!(
-                "{} {}",
-                spec.prefix, art.colors[p.color as usize].name
-            ));
+            s.name = Some(format!("{} {}", spec.prefix, art.colors[p.color as usize].name));
             new_subs.push(s);
         }
     }
@@ -534,27 +444,18 @@ pub fn build(
                 }
             }
             Some(Dest::NewSubtrack { channel, .. }) => {
-                subtracks.entry(n.color).or_default().push(record(
-                    n,
-                    at,
-                    *channel,
-                    SubchannelId::MAIN,
-                ));
+                subtracks.entry(n.color).or_default().push(record(n, at, *channel, SubchannelId::MAIN));
             }
             Some(Dest::Skipped(_)) | None => {}
         }
     }
-    let label_ops = |track: TrackId,
-                     base: u64,
-                     mut records: Vec<NoteRecord>,
-                     subs: Vec<Subchannel>|
-     -> Operation {
+    let label_ops = |track: TrackId, base: u64, mut records: Vec<NoteRecord>, subs: Vec<Subchannel>| -> Operation {
         records.sort_by_key(|r| r.start_tick);
         Operation::Prepared {
             edit: crate::editor::PreparedEdit::InsertSelected {
                 host: crate::model::ContentRef::Track(track),
                 base_revision: base,
-                records,
+                records: std::sync::Arc::new(records),
                 subs_track: track,
                 new_subs: subs,
             },
@@ -562,12 +463,7 @@ pub fn build(
         }
     };
     if !dest_records.is_empty() || !new_subs.is_empty() {
-        ops.push(label_ops(
-            spec.dest,
-            dest.notes.revision(),
-            dest_records,
-            new_subs,
-        ));
+        ops.push(label_ops(spec.dest, dest.notes.revision(), dest_records, new_subs));
     }
     for (id, recs) in other {
         let t = doc.track_by_id(id).ok_or(TransformError::Stale)?;
@@ -582,13 +478,11 @@ pub fn build(
             };
             recs.sort_by_key(|r| r.start_tick);
             let mut store = NoteStore::new();
-            store
-                .insert_sorted_batch(&recs, false)
-                .map_err(|e| TransformError::Invalid(e.to_string()))?;
+            store.insert_sorted_batch(&recs, false).map_err(|e| TransformError::Invalid(e.to_string()))?;
             let mut t = Track::named(TrackId(next), name);
-            next = next.checked_add(1).ok_or_else(|| {
-                TransformError::Invalid("The project has too many tracks.".into())
-            })?;
+            next = next
+                .checked_add(1)
+                .ok_or_else(|| TransformError::Invalid("The project has too many tracks.".into()))?;
             t.notes = store;
             t.set_parent(Some(spec.dest));
             t.set_subchannels(SubchannelTable::single(*channel));
@@ -598,11 +492,7 @@ pub fn build(
             t.set_props(props, None);
             tracks.push(t);
         }
-        ops.push(Operation::InsertTracks {
-            index: doc.subtree_end(dest_index),
-            tracks,
-            label,
-        });
+        ops.push(Operation::InsertTracks { index: doc.subtree_end(dest_index), tracks, label });
     }
     Ok(match ops.len() {
         0 => return Err(TransformError::Invalid("There is nothing to paste.".into())),

@@ -1,10 +1,8 @@
-//! V09-S19 (V09-0024, `docs/SELECTION_PEAKS.md`): the peak profile's exact
-//! Peak PPS — the highest PPS at **any** tick and the first tick reaching it
-//! — against a brute force over every tick: an exact integer evaluation of
-//! the canonical definition from the notes, and `AnalysisIndex::metrics`'s
-//! own f64 PPS. Every block holds the maximum over its own tick range, so a
-//! ranged update (V09-0056) keeps blocks that stay valid; updated profiles
-//! answer exactly like fresh builds after chained edits.
+//! V09-S19 (V09-0024, `docs/SELECTION_PEAKS.md`): the peak profile's exact Peak PPS — the highest PPS at **any** tick
+//! and the first tick reaching it — against a brute force over every tick: an exact integer evaluation of the canonical
+//! definition from the notes, and `AnalysisIndex::metrics`'s own f64 PPS. Every block holds the maximum over its own
+//! tick range, so a ranged update (V09-0056) keeps blocks that stay valid; updated profiles answer exactly like fresh
+//! builds after chained edits.
 
 mod common;
 
@@ -51,12 +49,7 @@ impl Brute {
             }
             out
         };
-        Brute {
-            sfx: pre(&starts),
-            efx: pre(&ends),
-            starts,
-            ends,
-        }
+        Brute { sfx: pre(&starts), efx: pre(&ends), starts, ends }
     }
 
     fn of_index(idx: &AnalysisIndex, timing: &Timing) -> Brute {
@@ -92,23 +85,13 @@ impl Brute {
     fn pps(&self, timing: &Timing, w: u64, t: u64) -> Ratio {
         let fx = timing.map().fx_at_tick(t);
         let ka = window_lo(timing, timing.nanos_at(t), w);
-        let inner = Self::weight(&self.starts, &self.sfx, ka, t, fx)
-            - Self::weight(&self.ends, &self.efx, ka, t, fx);
+        let inner = Self::weight(&self.starts, &self.sfx, ka, t, fx) - Self::weight(&self.ends, &self.efx, ka, t, fx);
         match ka {
-            None if fx == 0 => Ratio {
-                num: self.poly(t).max(0) as u128,
-                den: 1,
-            },
-            None => Ratio {
-                num: inner.max(0) as u128,
-                den: fx,
-            },
+            None if fx == 0 => Ratio { num: self.poly(t).max(0) as u128, den: 1 },
+            None => Ratio { num: inner.max(0) as u128, den: fx },
             Some(k) => {
                 let wfx = i128::from(w) << 32;
-                Ratio {
-                    num: (self.poly(k) * wfx + inner).max(0) as u128,
-                    den: wfx as u128,
-                }
+                Ratio { num: (self.poly(k) * wfx + inner).max(0) as u128, den: wfx as u128 }
             }
         }
     }
@@ -116,10 +99,7 @@ impl Brute {
     /// The last tick worth scanning: one window after the last event.
     fn end(&self, timing: &Timing, w: u64) -> u64 {
         let last = self.ends.last().copied().unwrap_or(0);
-        timing
-            .map()
-            .first_tick_at_or_after_frame(timing.nanos_at(last) + w)
-            + 2
+        timing.map().first_tick_at_or_after_frame(timing.nanos_at(last) + w) + 2
     }
 
     /// Highest exact PPS over ticks `a..=b` and the first tick reaching it.
@@ -144,15 +124,8 @@ fn same(a: Ratio, b: Ratio) -> bool {
     !a.exceeds(&b) && !b.exceeds(&a)
 }
 
-/// Every check of one profile against the brute force; returns the ticks
-/// scanned.
-fn check(
-    what: &str,
-    idx: &AnalysisIndex,
-    timing: &Timing,
-    prof: &PeakProfile,
-    f64_too: bool,
-) -> u64 {
+/// Every check of one profile against the brute force; returns the ticks scanned.
+fn check(what: &str, idx: &AnalysisIndex, timing: &Timing, prof: &PeakProfile, f64_too: bool) -> u64 {
     let brute = Brute::of_index(idx, timing);
     let w = prof.window_ns();
     let end = brute.end(timing, w);
@@ -179,11 +152,7 @@ fn check(
             bv.to_f64()
         );
     }
-    assert_eq!(
-        prof.area_ns(),
-        Some(brute.area_ns(timing)),
-        "{what}: Poly Area"
-    );
+    assert_eq!(prof.area_ns(), Some(brute.area_ns(timing)), "{what}: Poly Area");
     if f64_too {
         // The f64 definition (AnalysisIndex::metrics) agrees to rounding.
         let scope = Scope::Project;
@@ -193,14 +162,8 @@ fn check(
         }
         let p = peak.to_f64();
         let at = idx.metrics(&scope, timing, tick, w).pps;
-        assert!(
-            (fmax - p).abs() <= 1e-9 * p.max(1.0),
-            "{what}: every-tick f64 max {fmax} vs {p}"
-        );
-        assert!(
-            (at - p).abs() <= 1e-9 * p.max(1.0),
-            "{what}: metrics at the peak tick {at} vs {p}"
-        );
+        assert!((fmax - p).abs() <= 1e-9 * p.max(1.0), "{what}: every-tick f64 max {fmax} vs {p}");
+        assert!((at - p).abs() <= 1e-9 * p.max(1.0), "{what}: metrics at the peak tick {at} vs {p}");
     }
     end + 1
 }
@@ -212,17 +175,10 @@ fn profile(idx: &AnalysisIndex, timing: &Timing, w: u64) -> PeakProfile {
 fn doc_with(ppqn: u32, bpm: &str, notes: &[(u64, u64)]) -> PlumDocument {
     let mut d = PlumDocument::new_project("t".into(), Bpm::parse(bpm).unwrap(), ppqn);
     d.add_track().unwrap();
-    let mut recs: Vec<_> = notes
-        .iter()
-        .enumerate()
-        .map(|(k, &(s, len))| note(s, len, (40 + k % 60) as u8, 0))
-        .collect();
+    let mut recs: Vec<_> =
+        notes.iter().enumerate().map(|(k, &(s, len))| note(s, len, (40 + k % 60) as u8, 0)).collect();
     recs.sort_by_key(|n| n.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
@@ -230,24 +186,13 @@ fn doc_with(ppqn: u32, bpm: &str, notes: &[(u64, u64)]) -> PlumDocument {
 fn peak_pps_equals_every_tick_on_dense_tempo_songs_with_several_windows() {
     let mut ticks = 0;
     for seed in 1..=24u64 {
-        let mut d = generate(
-            FixtureShape::Dense,
-            150 + 40 * seed as usize,
-            96,
-            seed * 7919,
-        );
+        let mut d = generate(FixtureShape::Dense, 150 + 40 * seed as usize, 96, seed * 7919);
         set_dense_tempo(&mut d, 10 + seed as usize, 48 + seed * 5, seed);
         let idx = AnalysisIndex::for_document(&d);
         let timing = Timing::for_document(&d);
         for w in [1u64, 37_000_000, 250_000_000, SECOND, 3 * SECOND] {
             let prof = profile(&idx, &timing, w);
-            ticks += check(
-                &format!("seed {seed} window {w}"),
-                &idx,
-                &timing,
-                &prof,
-                w == SECOND,
-            );
+            ticks += check(&format!("seed {seed} window {w}"), &idx, &timing, &prof, w == SECOND);
         }
     }
     assert!(ticks > 100_000, "{ticks}");
@@ -257,11 +202,7 @@ fn peak_pps_equals_every_tick_on_dense_tempo_songs_with_several_windows() {
 fn peak_pps_of_known_polyphony_transitions() {
     // 120 BPM, 96 PPQN: one tick = 1/192 s. Window 1 s = 192 ticks.
     // Four notes sounding over ticks [0, 384) (two seconds), then one.
-    let d = doc_with(
-        96,
-        "120",
-        &[(0, 384), (0, 384), (0, 384), (0, 384), (384, 960)],
-    );
+    let d = doc_with(96, "120", &[(0, 384), (0, 384), (0, 384), (0, 384), (384, 960)]);
     let idx = AnalysisIndex::for_document(&d);
     let timing = Timing::for_document(&d);
     let prof = profile(&idx, &timing, SECOND);
@@ -270,9 +211,8 @@ fn peak_pps_of_known_polyphony_transitions() {
     // PPS is 4 from tick 0 (time 0: the poly) and stays 4 until the window
     // reaches past tick 384: the first tick reaching it is 0.
     assert_eq!((peak.to_f64(), tick), (4.0, 0));
-    // A burst: 10 notes of 1/4 s at 1 s, otherwise silence: the area is
-    // 2.5 note·s, so PPS peaks at 2.5 from the burst's end (tick 240) until
-    // the window leaves its start.
+    // A burst: 10 notes of 1/4 s at 1 s, otherwise silence: the area is 2.5 note·s, so PPS peaks at 2.5 from the
+    // burst's end (tick 240) until the window leaves its start.
     let d = doc_with(96, "120", &[(192, 48); 10]);
     let idx = AnalysisIndex::for_document(&d);
     let prof = profile(&idx, &Timing::for_document(&d), SECOND);
@@ -284,41 +224,17 @@ fn peak_pps_of_known_polyphony_transitions() {
 #[test]
 fn peak_pps_edge_cases_zero_lengths_tick_zero_short_songs_and_ties() {
     let cases: Vec<(&str, PlumDocument, u64)> = vec![
-        (
-            "zero lengths only",
-            doc_with(96, "120", &[(10, 0), (10, 0), (50, 0)]),
-            SECOND,
-        ),
+        ("zero lengths only", doc_with(96, "120", &[(10, 0), (10, 0), (50, 0)]), SECOND),
         ("one note at tick 0", doc_with(96, "120", &[(0, 1)]), SECOND),
-        (
-            "shorter than the window",
-            doc_with(960, "90", &[(0, 30), (5, 700), (17, 3), (400, 1)]),
-            10 * SECOND,
-        ),
+        ("shorter than the window", doc_with(960, "90", &[(0, 30), (5, 700), (17, 3), (400, 1)]), 10 * SECOND),
         (
             "a repeating pattern (ties)",
-            doc_with(
-                96,
-                "120",
-                &(0..40u64).map(|k| (k * 48, 24)).collect::<Vec<_>>(),
-            ),
+            doc_with(96, "120", &(0..40u64).map(|k| (k * 48, 24)).collect::<Vec<_>>()),
             SECOND,
         ),
-        (
-            "a long note and a stack",
-            doc_with(96, "77.25", &[(0, 5_000), (900, 10), (900, 10), (900, 10)]),
-            250_000_000,
-        ),
-        (
-            "huge window",
-            doc_with(96, "200", &[(3, 40), (100, 400), (1_000, 1)]),
-            120 * SECOND,
-        ),
-        (
-            "sub-tick window",
-            doc_with(96, "60", &[(3, 40), (4, 1), (40, 2)]),
-            1,
-        ),
+        ("a long note and a stack", doc_with(96, "77.25", &[(0, 5_000), (900, 10), (900, 10), (900, 10)]), 250_000_000),
+        ("huge window", doc_with(96, "200", &[(3, 40), (100, 400), (1_000, 1)]), 120 * SECOND),
+        ("sub-tick window", doc_with(96, "60", &[(3, 40), (4, 1), (40, 2)]), 1),
     ];
     for (what, d, w) in cases {
         let idx = AnalysisIndex::for_document(&d);
@@ -335,14 +251,7 @@ fn peak_pps_edge_cases_zero_lengths_tick_zero_short_songs_and_ties() {
     assert_eq!(profile(&idx, &timing, SECOND).peak_pps(), None);
     let d = doc_with(96, "120", &[(0, 10)]);
     let idx = AnalysisIndex::for_document(&d);
-    let p = PeakProfile::build(
-        &idx,
-        &Scope::Project,
-        &Timing::for_document(&d),
-        SECOND,
-        None,
-    )
-    .unwrap();
+    let p = PeakProfile::build(&idx, &Scope::Project, &Timing::for_document(&d), SECOND, None).unwrap();
     assert_eq!((p.peak_pps(), p.area_ns()), (None, None));
 }
 
@@ -380,35 +289,22 @@ fn peak_poly_and_peak_nps_first_ticks_match_a_sweep() {
                 (bp, bpt) = (p, t);
             }
             let lo = window_lo(&timing, timing.nanos_at(t), SECOND);
-            let n = (Brute::le(&brute.starts, t) - lo.map_or(0, |k| Brute::le(&brute.starts, k)))
-                as u64;
+            let n = (Brute::le(&brute.starts, t) - lo.map_or(0, |k| Brute::le(&brute.starts, k))) as u64;
             if n > bn {
                 (bn, bnt) = (n, t);
             }
         }
-        assert_eq!(
-            prof.peak_poly_first(&idx, &Scope::Project),
-            (bp as u64, bpt),
-            "seed {seed} poly"
-        );
-        assert_eq!(
-            prof.peak_nps_first(&idx, &Scope::Project, &timing),
-            (bn, bnt),
-            "seed {seed} nps"
-        );
+        assert_eq!(prof.peak_poly_first(&idx, &Scope::Project), (bp as u64, bpt), "seed {seed} poly");
+        assert_eq!(prof.peak_nps_first(&idx, &Scope::Project, &timing), (bn, bnt), "seed {seed} nps");
     }
 }
 
 // ---- the ranged update keeps exact PPS blocks (V09-0056) ----
 
-/// Applies `edit`; the previous profile updated by the index's delta must
-/// pass every brute-force check and answer like a fresh build. Returns
-/// whether the ranged path was taken.
+/// Applies `edit`; the previous profile updated by the index's delta must pass every brute-force check and answer like
+/// a fresh build. Returns whether the ranged path was taken.
 fn step(
-    what: &str,
-    d: &mut PlumDocument,
-    state: &mut (AnalysisIndex, PeakProfile),
-    edit: impl FnOnce(&mut PlumDocument),
+    what: &str, d: &mut PlumDocument, state: &mut (AnalysisIndex, PeakProfile), edit: impl FnOnce(&mut PlumDocument),
 ) -> bool {
     edit(d);
     let timing = Timing::for_document(d);
@@ -420,23 +316,13 @@ fn step(
     let (updated, ranged) = match idx.delta_since(&state.0, &scope) {
         Some(delta) => {
             let ranged = !delta.is_empty() && state.1.update_blocks(&delta, &timing) != usize::MAX;
-            (
-                state.1.update(&idx, &scope, &timing, &delta, None).unwrap(),
-                ranged,
-            )
+            (state.1.update(&idx, &scope, &timing, &delta, None).unwrap(), ranged)
         }
         None => (built.clone(), false),
     };
     check(&format!("{what} (updated)"), &idx, &timing, &updated, false);
-    assert_eq!(
-        updated.peak_pps().map(|p| p.1),
-        built.peak_pps().map(|p| p.1),
-        "{what}"
-    );
-    assert!(
-        same(updated.peak_pps().unwrap().0, built.peak_pps().unwrap().0),
-        "{what}"
-    );
+    assert_eq!(updated.peak_pps().map(|p| p.1), built.peak_pps().map(|p| p.1), "{what}");
+    assert!(same(updated.peak_pps().unwrap().0, built.peak_pps().unwrap().0), "{what}");
     assert_eq!(updated.area_ns(), built.area_ns(), "{what}");
     assert_eq!(updated.peak_poly(), built.peak_poly(), "{what}");
     assert_eq!(updated.peak_nps(), built.peak_nps(), "{what}");
@@ -458,15 +344,10 @@ fn edit_rounds(name: &str, d: &mut PlumDocument, w: u64, seed: u64, rounds: usiz
         let what = format!("{name} round {round}");
         let ok = match r(5) {
             0 | 1 => step(&format!("{what}: insert"), d, &mut state, |d| {
-                let mut recs: Vec<_> = (0..1 + r(4))
-                    .map(|_| note(r(last + 200), r(150), (30 + r(60)) as u8, 0))
-                    .collect();
+                let mut recs: Vec<_> =
+                    (0..1 + r(4)).map(|_| note(r(last + 200), r(150), (30 + r(60)) as u8, 0)).collect();
                 recs.sort_by_key(|n| n.start_tick);
-                d.track_mut(t)
-                    .unwrap()
-                    .notes
-                    .insert_sorted_batch(&recs, false)
-                    .unwrap();
+                d.track_mut(t).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
             }),
             2 => step(&format!("{what}: delete a region"), d, &mut state, |d| {
                 let a = r(last);
@@ -514,15 +395,10 @@ fn the_ranged_update_is_exact_around_bursts_on_a_long_song() {
     d.add_track().unwrap();
     let mut r = rng(77);
     for t in 0..2u64 {
-        let mut recs: Vec<_> = (0..6_000u64)
-            .map(|k| note(k * 4 + t * 2 + r(2), 1 + r(200), (20 + r(90)) as u8, 0))
-            .collect();
+        let mut recs: Vec<_> =
+            (0..6_000u64).map(|k| note(k * 4 + t * 2 + r(2), 1 + r(200), (20 + r(90)) as u8, 0)).collect();
         recs.sort_by_key(|n| n.start_tick);
-        d.track_mut(t as usize)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(t as usize).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     let idx = AnalysisIndex::for_document(&d);
     let timing = Timing::for_document(&d);
@@ -536,11 +412,7 @@ fn the_ranged_update_is_exact_around_bursts_on_a_long_song() {
     ] {
         ranged += usize::from(step(what, &mut d, &mut state, |d| {
             let recs: Vec<_> = (0..n).map(|k| note(at, len, (k % 120) as u8, 0)).collect();
-            d.track_mut(1)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(1).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }));
     }
     ranged += usize::from(step("long burst removed", &mut d, &mut state, |d| {
@@ -561,12 +433,9 @@ fn the_ranged_update_is_exact_around_bursts_on_a_long_song() {
 
 // ---- Selection Analytics: instant Peak NPS / PPS (V09-0024) ----
 
-/// The track holding the notes (the generated fixtures keep them in track
-/// 1, the hand-made songs in track 0).
+/// The track holding the notes (the generated fixtures keep them in track 1, the hand-made songs in track 0).
 fn nt(d: &PlumDocument) -> usize {
-    (0..d.track_count())
-        .find(|&i| !d.track(i).unwrap().notes.is_empty())
-        .unwrap_or(0)
+    (0..d.track_count()).find(|&i| !d.track(i).unwrap().notes.is_empty()).unwrap_or(0)
 }
 
 /// The selected notes of track 0 as they play: (start, end) in song ticks.
@@ -591,12 +460,7 @@ fn played(d: &PlumDocument, correction: Option<Correction>, shift: i128) -> (Vec
     (s, e)
 }
 
-fn selection(
-    d: &PlumDocument,
-    correction: Option<Correction>,
-    shift: i128,
-    w: u64,
-) -> SelectionAnalysis {
+fn selection(d: &PlumDocument, correction: Option<Correction>, shift: i128, w: u64) -> SelectionAnalysis {
     let inputs = vec![SelectionInput {
         id: d.track(nt(d)).unwrap().id(),
         notes: d.track(nt(d)).unwrap().notes.clone(),
@@ -606,14 +470,8 @@ fn selection(
     SelectionAnalysis::build_for(&inputs, &Timing::for_document(d), w, None).unwrap()
 }
 
-/// Every peak of `a` against a brute force over every tick of the played
-/// selected notes.
-fn check_selection(
-    what: &str,
-    d: &PlumDocument,
-    a: &SelectionAnalysis,
-    played: (Vec<u64>, Vec<u64>),
-) {
+/// Every peak of `a` against a brute force over every tick of the played selected notes.
+fn check_selection(what: &str, d: &PlumDocument, a: &SelectionAnalysis, played: (Vec<u64>, Vec<u64>)) {
     let timing = Timing::for_document(d);
     let w = a.window_ns;
     check_gates(what, d, a, &played);
@@ -625,16 +483,11 @@ fn check_selection(
     }
     let end = brute.end(&timing, w);
     let (bp, bt) = brute.best(&timing, w, 0, end);
-    assert_eq!(
-        (a.peak_pps, a.peak_pps_tick),
-        (bp.to_f64(), bt),
-        "{what}: Peak PPS"
-    );
+    assert_eq!((a.peak_pps, a.peak_pps_tick), (bp.to_f64(), bt), "{what}: Peak PPS");
     let (mut bn, mut bnt, mut bpoly, mut bpt) = (0u64, 0u64, 0i128, 0u64);
     for t in 0..=end {
         let lo = window_lo(&timing, timing.nanos_at(t), w);
-        let n =
-            (Brute::le(&brute.starts, t) - lo.map_or(0, |k| Brute::le(&brute.starts, k))) as u64;
+        let n = (Brute::le(&brute.starts, t) - lo.map_or(0, |k| Brute::le(&brute.starts, k))) as u64;
         if n > bn {
             (bn, bnt) = (n, t);
         }
@@ -643,21 +496,13 @@ fn check_selection(
         }
     }
     assert_eq!((a.peak_nps, a.peak_nps_tick), (bn, bnt), "{what}: Peak NPS");
-    assert_eq!(
-        (a.peak_poly, a.peak_poly_tick),
-        (bpoly as u64, bpt),
-        "{what}: Peak Poly"
-    );
+    assert_eq!((a.peak_poly, a.peak_poly_tick), (bpoly as u64, bpt), "{what}: Peak Poly");
     assert_eq!(a.area_ns, brute.area_ns(&timing), "{what}: Poly Area");
     assert_eq!(a.first_tick, brute.starts[0], "{what}: first start");
     assert_eq!(a.last_tick, *brute.ends.last().unwrap(), "{what}: last end");
     // The readout at the peak tick shows the same PPS (f64 definition).
     let at = a.at(&timing, a.peak_pps_tick, w).pps;
-    assert!(
-        (at - a.peak_pps).abs() <= 1e-9 * a.peak_pps.max(1.0),
-        "{what}: {at} vs {}",
-        a.peak_pps
-    );
+    assert!((at - a.peak_pps).abs() <= 1e-9 * a.peak_pps.max(1.0), "{what}: {at} vs {}", a.peak_pps);
 }
 
 #[test]
@@ -700,10 +545,7 @@ fn selection_peak_nps_and_pps_equal_every_tick_for_subsets_corrections_and_clip_
                 for w in [250_000_000, 1_000_000_000] {
                     let a = selection(&d, correction, shift, w);
                     nonempty += usize::from(a.counted > 100);
-                    let what = format!(
-                        "seed {seed} corr {} shift {shift} w {w}",
-                        correction.is_some()
-                    );
+                    let what = format!("seed {seed} corr {} shift {shift} w {w}", correction.is_some());
                     check_selection(&what, &d, &a, played(&d, correction, shift));
                     checked += 1;
                 }
@@ -727,9 +569,8 @@ fn selection_peaks_of_known_onsets_and_polyphony_without_playback() {
     assert_eq!((a.peak_nps, a.peak_nps_tick), (75, 5_100));
     assert_eq!((a.peak_poly, a.peak_poly_tick), (75, 5_100));
     check_selection("all", &d, &a, played(&d, None, 0));
-    // Area of the 1 s window over the stack: 40 x 0.5 s + 35 x 0.1 s = 23.5
-    // note·s, reached once every note has ended (tick 5,960) and kept while
-    // the window still holds the first starts.
+    // Area of the 1 s window over the stack: 40 x 0.5 s + 35 x 0.1 s = 23.5 note·s, reached once every note has ended
+    // (tick 5,960) and kept while the window still holds the first starts.
     assert_eq!((a.peak_pps, a.peak_pps_tick), (23.5, 5_960));
     // Deselect the 5,100 stack: the peaks follow the selection alone.
     let s = &mut d.track_mut(nt(&d)).unwrap().notes;
@@ -742,10 +583,7 @@ fn selection_peaks_of_known_onsets_and_polyphony_without_playback() {
     // Nothing selected: empty peaks.
     d.track_mut(nt(&d)).unwrap().notes.clear_selection();
     let a = selection(&d, None, 0, SECOND);
-    assert_eq!(
-        (a.counted, a.peak_nps, a.peak_pps, a.peak_poly),
-        (0, 0, 0.0, 0)
-    );
+    assert_eq!((a.counted, a.peak_nps, a.peak_pps, a.peak_poly), (0, 0, 0.0, 0));
 }
 
 /// B1-0105: the gate range and the short / medium / long counts against a
@@ -753,30 +591,15 @@ fn selection_peaks_of_known_onsets_and_polyphony_without_playback() {
 fn check_gates(what: &str, d: &PlumDocument, a: &SelectionAnalysis, played: &(Vec<u64>, Vec<u64>)) {
     let gates: Vec<u64> = played.0.iter().zip(&played.1).map(|(s, e)| e - s).collect();
     let Some(g) = a.gate else {
-        assert!(
-            gates.is_empty(),
-            "{what}: no gate range for {} notes",
-            gates.len()
-        );
+        assert!(gates.is_empty(), "{what}: no gate range for {} notes", gates.len());
         return;
     };
     assert_eq!(g.min, *gates.iter().min().unwrap(), "{what}: shortest gate");
     assert_eq!(g.max, *gates.iter().max().unwrap(), "{what}: longest gate");
     assert_eq!(g.count, gates.len() as u64, "{what}: gates");
-    assert_eq!(
-        g.sum,
-        gates.iter().map(|&x| u128::from(x)).sum::<u128>(),
-        "{what}: gate sum"
-    );
+    assert_eq!(g.sum, gates.iter().map(|&x| u128::from(x)).sum::<u128>(), "{what}: gate sum");
     let (sl, ll) = gate_limits(d.division().musical_ppqn().unwrap_or(480));
-    for (lo, hi) in [
-        (sl, ll),
-        (0, 0),
-        (1, 1),
-        (g.min, g.max),
-        (g.max + 1, g.max + 1),
-        (5, 3),
-    ] {
+    for (lo, hi) in [(sl, ll), (0, 0), (1, 1), (g.min, g.max), (g.max + 1, g.max + 1), (5, 3)] {
         let c = a.gate_counts(lo, hi);
         let hi = hi.max(lo);
         let short = gates.iter().filter(|&&x| x < lo).count() as u64;
@@ -804,27 +627,16 @@ fn check_gates(what: &str, d: &PlumDocument, a: &SelectionAnalysis, played: &(Ve
 /// PPQN: the range, the classes and the time at a constant 120 BPM.
 #[test]
 fn selection_gate_range_of_known_notes_with_classes_and_time() {
-    let mut d = doc_with(
-        960,
-        "120",
-        &[(0, 1), (0, 1), (10, 7), (20, 240), (40, 960), (100, 3_840)],
-    );
+    let mut d = doc_with(960, "120", &[(0, 1), (0, 1), (10, 7), (20, 240), (40, 960), (100, 3_840)]);
     let t = nt(&d);
     d.track_mut(t).unwrap().notes.select_all();
     let a = selection(&d, None, 0, SECOND);
     let g = a.gate.expect("notes selected");
-    assert_eq!(
-        (g.min, g.max, g.count, g.sum),
-        (1, 3_840, 6, 1 + 1 + 7 + 240 + 960 + 3_840)
-    );
+    assert_eq!((g.min, g.max, g.count, g.sum), (1, 3_840, 6, 1 + 1 + 7 + 240 + 960 + 3_840));
     assert_eq!(gate_limits(960), (240, 960));
     assert_eq!(gate_limits(0), (1, 1));
     let c = a.gate_counts(240, 960);
-    assert_eq!(
-        (c.short, c.medium, c.long),
-        (3, 1, 2),
-        "short < 1/16, long >= 1 beat"
-    );
+    assert_eq!((c.short, c.medium, c.long), (3, 1, 2), "short < 1/16, long >= 1 beat");
     // 120 BPM at 960 PPQN: 1 tick = 520,833.3 ns; 3,840 ticks = 2 s.
     let (lo, hi) = g.nanos.expect("one tempo");
     assert!((520_833..=520_834).contains(&lo), "{lo}");
@@ -863,9 +675,7 @@ fn values(a: &SelectionAnalysis) -> Vec<u128> {
         a.gate.map_or(0, |g| g.max.into()),
         a.gate.map_or(0, |g| g.count.into()),
         a.gate.map_or(0, |g| g.sum),
-        a.gate
-            .and_then(|g| g.nanos)
-            .map_or(u128::MAX, |(l, h)| u128::from(l) << 64 | u128::from(h)),
+        a.gate.and_then(|g| g.nanos).map_or(u128::MAX, |(l, h)| u128::from(l) << 64 | u128::from(h)),
         a.gate_counts(120, 480).short.into(),
         a.gate_counts(120, 480).long.into(),
         a.gate_counts(7, 7).short.into(),
@@ -881,19 +691,12 @@ fn inputs_of(d: &PlumDocument, correction: Option<Correction>, shift: i128) -> V
     }]
 }
 
-/// Applies `edit`, updates `prev` from it and checks that the update equals
-/// a fresh build in every value (and every position metric sampled), and
-/// that its peaks equal the brute force. Returns what the update re-did.
+/// Applies `edit`, updates `prev` from it and checks that the update equals a fresh build in every value (and every
+/// position metric sampled), and that its peaks equal the brute force. Returns what the update re-did.
 #[allow(clippy::too_many_arguments)]
 fn sel_step(
-    what: &str,
-    d: &mut PlumDocument,
-    prev: &mut SelectionAnalysis,
-    correction: Option<Correction>,
-    shift: i128,
-    w: u64,
-    brute: bool,
-    edit: impl FnOnce(&mut PlumDocument),
+    what: &str, d: &mut PlumDocument, prev: &mut SelectionAnalysis, correction: Option<Correction>, shift: i128,
+    w: u64, brute: bool, edit: impl FnOnce(&mut PlumDocument),
 ) -> plumspirit_engine::analysis::selection::UpdateStats {
     edit(d);
     let timing = Timing::for_document(d);
@@ -904,11 +707,7 @@ fn sel_step(
     let last = built.last_tick + 50;
     for k in 0..40u64 {
         let t = last * k / 39;
-        assert_eq!(
-            up.at(&timing, t, w),
-            built.at(&timing, t, w),
-            "{what}: metrics at {t}"
-        );
+        assert_eq!(up.at(&timing, t, w), built.at(&timing, t, w), "{what}: metrics at {t}");
     }
     if brute {
         check_selection(what, d, &up, played(d, correction, shift));
@@ -919,19 +718,12 @@ fn sel_step(
 }
 
 /// A note location of the n-th selected / unselected note of track 0.
-fn nth_note(
-    d: &PlumDocument,
-    selected: bool,
-    n: usize,
-) -> Option<plumspirit_engine::model::note_store::NoteLoc> {
+fn nth_note(d: &PlumDocument, selected: bool, n: usize) -> Option<plumspirit_engine::model::note_store::NoteLoc> {
     let s = &d.track(nt(d)).unwrap().notes;
     let mut k = 0;
     for ci in 0..s.chunk_count() {
         for i in 0.. {
-            let loc = plumspirit_engine::model::note_store::NoteLoc {
-                chunk: ci as u32,
-                index: i,
-            };
+            let loc = plumspirit_engine::model::note_store::NoteLoc { chunk: ci as u32, index: i };
             let Some(v) = s.get(loc) else { break };
             if v.selected == selected {
                 if k == n {
@@ -945,19 +737,11 @@ fn nth_note(
 }
 
 #[test]
-fn the_selection_update_equals_a_fresh_build_after_chained_edits_and_reanalyses_only_what_changed()
-{
+fn the_selection_update_equals_a_fresh_build_after_chained_edits_and_reanalyses_only_what_changed() {
     let mut d = generate(FixtureShape::Dense, 24_000, 96, 4242);
     set_dense_tempo(&mut d, 30, 900, 5);
     let w = SECOND;
-    let last = d
-        .track(nt(&d))
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| n.start_tick)
-        .max()
-        .unwrap();
+    let last = d.track(nt(&d)).unwrap().notes.iter().map(|n| n.start_tick).max().unwrap();
     {
         let s = &mut d.track_mut(nt(&d)).unwrap().notes;
         s.clear_selection();
@@ -976,221 +760,81 @@ fn the_selection_update_equals_a_fresh_build_after_chained_edits_and_reanalyses_
         d.track_mut(nt(d)).unwrap().notes.set_selected(loc, true);
     });
     assert!(!st.full && st.pieces_built == 1, "{st:?}");
-    assert!(
-        st.profile_blocks.is_some() && st.unique_blocks.is_some(),
-        "{st:?}"
-    );
+    assert!(st.profile_blocks.is_some() && st.unique_blocks.is_some(), "{st:?}");
     // Deselect a few notes inside the selection.
-    let st = sel_step(
-        "deselect three notes",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        true,
-        |d| {
-            for n in [100, 900, 1500] {
-                let loc = nth_note(d, true, n).unwrap();
-                d.track_mut(nt(d)).unwrap().notes.set_selected(loc, false);
-            }
-        },
-    );
+    let st = sel_step("deselect three notes", &mut d, &mut a, None, 0, w, true, |d| {
+        for n in [100, 900, 1500] {
+            let loc = nth_note(d, true, n).unwrap();
+            d.track_mut(nt(d)).unwrap().notes.set_selected(loc, false);
+        }
+    });
     assert!(st.pieces_built <= 3 && st.pieces_reused > 0, "{st:?}");
     assert!(st.profile_blocks.is_some(), "{st:?}");
     // Unselected notes drawn into the selected region: the touched chunks
     // are new allocations with the same selected content — nothing to sweep.
-    let st = sel_step(
-        "unselected notes added",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        true,
-        |d| {
-            let mut recs: Vec<_> = (0..5)
-                .map(|k| {
-                    note(
-                        last / 3 + k * 700 + r(50),
-                        30 + r(90),
-                        (30 + r(60)) as u8,
-                        0,
-                    )
-                })
-                .collect();
-            recs.sort_by_key(|n| n.start_tick);
-            d.track_mut(nt(d))
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
-        },
-    );
+    let st = sel_step("unselected notes added", &mut d, &mut a, None, 0, w, true, |d| {
+        let mut recs: Vec<_> =
+            (0..5).map(|k| note(last / 3 + k * 700 + r(50), 30 + r(90), (30 + r(60)) as u8, 0)).collect();
+        recs.sort_by_key(|n| n.start_tick);
+        d.track_mut(nt(d)).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
+    });
     assert_eq!(st.pieces_built, 0, "{st:?}");
-    assert_eq!(
-        (st.profile_blocks, st.unique_blocks),
-        (Some(0), Some(0)),
-        "{st:?}"
-    );
-    // The same, then restored ("undo"): the restored chunks are the old
-    // allocations — reused by key or by content.
+    assert_eq!((st.profile_blocks, st.unique_blocks), (Some(0), Some(0)), "{st:?}");
+    // The same, then restored ("undo"): the restored chunks are the old allocations — reused by key or by content.
     let before = d.track(nt(&d)).unwrap().notes.clone();
-    sel_step(
-        "more unselected notes",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        false,
-        |d| {
-            let recs = vec![note(last / 2, 400, 61, 0), note(last / 2 + 3, 10, 62, 0)];
-            d.track_mut(nt(d))
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
-        },
-    );
+    sel_step("more unselected notes", &mut d, &mut a, None, 0, w, false, |d| {
+        let recs = vec![note(last / 2, 400, 61, 0), note(last / 2 + 3, 10, 62, 0)];
+        d.track_mut(nt(d)).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
+    });
     let st = sel_step("undo", &mut d, &mut a, None, 0, w, true, |d| {
         d.track_mut(nt(d)).unwrap().notes = before;
     });
     assert_eq!(st.pieces_built, 0, "{st:?}");
     // Paste: selected notes inserted (the old selection kept).
-    let st = sel_step(
-        "selected notes pasted",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        true,
-        |d| {
-            let recs: Vec<_> = (0..40u64)
-                .map(|k| note(last * 6 / 10 + k * 3, 200, (40 + k % 30) as u8, 0))
-                .collect();
-            d.track_mut(nt(d))
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, true)
-                .unwrap();
-        },
-    );
+    let st = sel_step("selected notes pasted", &mut d, &mut a, None, 0, w, true, |d| {
+        let recs: Vec<_> = (0..40u64).map(|k| note(last * 6 / 10 + k * 3, 200, (40 + k % 30) as u8, 0)).collect();
+        d.track_mut(nt(d)).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
+    });
     assert!(!st.full && st.pieces_built <= 2, "{st:?}");
     // Unselected notes erased (the Erase tool keeps the others' selection):
     // the selected content is the same — nothing built, nothing swept.
-    let st = sel_step(
-        "unselected notes erased",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        true,
-        |d| {
-            let t = nt(d);
-            let s = &d.track(t).unwrap().notes;
-            let mut b = plumspirit_engine::model::patch::RankSetBuilder::default();
-            for (rank, v) in s.iter().enumerate() {
-                if !v.selected
-                    && v.start_tick > last * 8 / 10
-                    && v.start_tick < last * 8 / 10 + 3_000
-                {
-                    b.push(rank);
-                }
+    let st = sel_step("unselected notes erased", &mut d, &mut a, None, 0, w, true, |d| {
+        let t = nt(d);
+        let s = &d.track(t).unwrap().notes;
+        let mut b = plumspirit_engine::model::patch::RankSetBuilder::default();
+        for (rank, v) in s.iter().enumerate() {
+            if !v.selected && v.start_tick > last * 8 / 10 && v.start_tick < last * 8 / 10 + 3_000 {
+                b.push(rank);
             }
-            let ranks = b.finish();
-            assert!(ranks.len() > 10, "{}", ranks.len());
-            d.track_mut(t)
-                .unwrap()
-                .notes
-                .remove_ranks_keeping_selection(&ranks)
-                .unwrap();
-        },
-    );
+        }
+        let ranks = b.finish();
+        assert!(ranks.len() > 10, "{}", ranks.len());
+        d.track_mut(t).unwrap().notes.remove_ranks_keeping_selection(&ranks).unwrap();
+    });
     assert_eq!(st.pieces_built, 0, "{st:?}");
-    assert_eq!(
-        (st.profile_blocks, st.unique_blocks),
-        (Some(0), Some(0)),
-        "{st:?}"
-    );
+    assert_eq!((st.profile_blocks, st.unique_blocks), (Some(0), Some(0)), "{st:?}");
     // A big paste into one region: only that region's chunks are built.
-    let st = sel_step(
-        "20,000 selected notes pasted in one region",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        true,
-        |d| {
-            let at = last * 4 / 10;
-            let recs: Vec<_> = (0..20_000u64)
-                .map(|k| note(at + k / 8, 10 + k % 90, (30 + k % 60) as u8, 0))
-                .collect();
-            d.track_mut(nt(d))
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, true)
-                .unwrap();
-        },
-    );
-    // Built: the pasted notes plus the chunk(s) receiving them (at most two
-    // chunks of 4,096); every other chunk reused.
+    let st = sel_step("20,000 selected notes pasted in one region", &mut d, &mut a, None, 0, w, true, |d| {
+        let at = last * 4 / 10;
+        let recs: Vec<_> = (0..20_000u64).map(|k| note(at + k / 8, 10 + k % 90, (30 + k % 60) as u8, 0)).collect();
+        d.track_mut(nt(d)).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
+    });
+    // Built: the pasted notes plus the chunk(s) receiving them (at most two chunks of 4,096); every other chunk reused.
     assert!(!st.full && st.notes_built <= 20_000 + 2 * 4_096, "{st:?}");
     assert!(st.pieces_reused >= 3, "{st:?}");
-    assert!(
-        st.profile_blocks.is_some() && st.unique_blocks.is_some(),
-        "{st:?}"
-    );
-    // Transpose the selection: pitches only — the timing profile is kept,
-    // Unique Pitch Poly is swept again.
-    let st = sel_step(
-        "transpose the selection",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        true,
-        |d| {
-            d.track_mut(nt(d))
-                .unwrap()
-                .notes
-                .map_selected_attrs(|x| x.with_pitch((x.pitch() + 7).min(127)).unwrap());
-        },
-    );
+    assert!(st.profile_blocks.is_some() && st.unique_blocks.is_some(), "{st:?}");
+    // Transpose the selection: pitches only — the timing profile is kept, Unique Pitch Poly is swept again.
+    let st = sel_step("transpose the selection", &mut d, &mut a, None, 0, w, true, |d| {
+        d.track_mut(nt(d)).unwrap().notes.map_selected_attrs(|x| x.with_pitch((x.pitch() + 7).min(127)).unwrap());
+    });
     assert_eq!((st.pieces_built, st.profile_blocks), (0, Some(0)), "{st:?}");
     // Durations of every selected note: a change everywhere.
-    sel_step(
-        "durations of the selection",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        w,
-        true,
-        |d| {
-            let _ = d.track_mut(nt(d)).unwrap().notes.set_selected_durations(37);
-        },
-    );
+    sel_step("durations of the selection", &mut d, &mut a, None, 0, w, true, |d| {
+        let _ = d.track_mut(nt(d)).unwrap().notes.set_selected_durations(37);
+    });
     // Another window: only the profile is rebuilt.
-    let st = sel_step(
-        "window 0.5 s",
-        &mut d,
-        &mut a,
-        None,
-        0,
-        500_000_000,
-        true,
-        |_| {},
-    );
-    assert_eq!(
-        (st.pieces_built, st.profile_blocks, st.unique_blocks),
-        (0, None, Some(0)),
-        "{st:?}"
-    );
+    let st = sel_step("window 0.5 s", &mut d, &mut a, None, 0, 500_000_000, true, |_| {});
+    assert_eq!((st.pieces_built, st.profile_blocks, st.unique_blocks), (0, None, Some(0)), "{st:?}");
     // A correction or a shift: other inputs, a full build.
     let c = Some(Correction {
         from_tick: last / 2,
@@ -1200,73 +844,23 @@ fn the_selection_update_equals_a_fresh_build_after_chained_edits_and_reanalyses_
         range: (0, 127),
         top: 127,
     });
-    let st = sel_step(
-        "correction",
-        &mut d,
-        &mut a,
-        c,
-        0,
-        500_000_000,
-        true,
-        |_| {},
-    );
+    let st = sel_step("correction", &mut d, &mut a, c, 0, 500_000_000, true, |_| {});
     assert!(st.full, "{st:?}");
-    let st = sel_step(
-        "corrected: one note deselected",
-        &mut d,
-        &mut a,
-        c,
-        0,
-        500_000_000,
-        true,
-        |d| {
-            let loc = nth_note(d, true, 333).unwrap();
-            d.track_mut(nt(d)).unwrap().notes.set_selected(loc, false);
-        },
-    );
+    let st = sel_step("corrected: one note deselected", &mut d, &mut a, c, 0, 500_000_000, true, |d| {
+        let loc = nth_note(d, true, 333).unwrap();
+        d.track_mut(nt(d)).unwrap().notes.set_selected(loc, false);
+    });
     assert!(!st.full && st.pieces_built <= 2, "{st:?}");
-    let st = sel_step(
-        "clip shift",
-        &mut d,
-        &mut a,
-        c,
-        960,
-        500_000_000,
-        true,
-        |_| {},
-    );
+    let st = sel_step("clip shift", &mut d, &mut a, c, 960, 500_000_000, true, |_| {});
     assert!(st.full, "{st:?}");
-    let st = sel_step(
-        "shifted: a region added",
-        &mut d,
-        &mut a,
-        c,
-        960,
-        500_000_000,
-        true,
-        |d| {
-            d.track_mut(nt(d)).unwrap().notes.select_in_region(
-                last * 8 / 10,
-                last * 8 / 10 + 500,
-                0,
-                127,
-            );
-        },
-    );
+    let st = sel_step("shifted: a region added", &mut d, &mut a, c, 960, 500_000_000, true, |d| {
+        d.track_mut(nt(d)).unwrap().notes.select_in_region(last * 8 / 10, last * 8 / 10 + 500, 0, 127);
+    });
     assert!(!st.full, "{st:?}");
     // Everything deselected, then one note.
-    sel_step(
-        "nothing selected",
-        &mut d,
-        &mut a,
-        c,
-        960,
-        500_000_000,
-        false,
-        |d| {
-            d.track_mut(nt(d)).unwrap().notes.clear_selection();
-        },
-    );
+    sel_step("nothing selected", &mut d, &mut a, c, 960, 500_000_000, false, |d| {
+        d.track_mut(nt(d)).unwrap().notes.clear_selection();
+    });
     sel_step("one note", &mut d, &mut a, c, 960, 500_000_000, true, |d| {
         let loc = nth_note(d, false, 2_000).unwrap();
         d.track_mut(nt(d)).unwrap().notes.set_selected(loc, true);
@@ -1279,66 +873,45 @@ fn random_chained_selection_updates_equal_fresh_builds() {
         let mut d = generate(FixtureShape::Dense, 3_000, 96, seed * 977);
         set_dense_tempo(&mut d, 12, 600, seed);
         let mut r = rng(seed ^ 0xBEEF);
-        let last = d
-            .track(nt(&d))
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.start_tick)
-            .max()
-            .unwrap();
-        d.track_mut(nt(&d))
-            .unwrap()
-            .notes
-            .select_in_region(r(last), last, 0, 127);
+        let last = d.track(nt(&d)).unwrap().notes.iter().map(|n| n.start_tick).max().unwrap();
+        d.track_mut(nt(&d)).unwrap().notes.select_in_region(r(last), last, 0, 127);
         let timing = Timing::for_document(&d);
-        let mut a =
-            SelectionAnalysis::build_for(&inputs_of(&d, None, 0), &timing, SECOND, None).unwrap();
+        let mut a = SelectionAnalysis::build_for(&inputs_of(&d, None, 0), &timing, SECOND, None).unwrap();
         let mut ranged = 0;
         for round in 0..12 {
             let what = format!("seed {seed} round {round}");
             let k = r(6);
-            let st = sel_step(
-                &what,
-                &mut d,
-                &mut a,
-                None,
-                0,
-                SECOND,
-                round % 4 == 0,
-                |d| {
-                    let s = &mut d.track_mut(nt(d)).unwrap().notes;
-                    match k {
-                        0 => {
-                            let t = r(last);
-                            s.select_in_region(t, t + r(300), 0, 127);
-                        }
-                        1 => {
-                            let n = s.selected_count();
-                            if n > 0 {
-                                let loc = nth_note(d, true, r(n as u64) as usize).unwrap();
-                                d.track_mut(nt(d)).unwrap().notes.set_selected(loc, false);
-                            }
-                        }
-                        2 => {
-                            let mut recs: Vec<_> = (0..1 + r(6))
-                                .map(|_| note(r(last + 100), r(200), (20 + r(90)) as u8, 0))
-                                .collect();
-                            recs.sort_by_key(|n| n.start_tick);
-                            s.insert_sorted_batch(&recs, r(2) == 0).unwrap();
-                        }
-                        3 => s.map_selected_attrs(|x| x.with_pitch((x.pitch() + 1) % 120).unwrap()),
-                        4 => {
-                            let t = r(last);
-                            let n = s.select_in_region(t, t + r(200), 0, 127);
-                            if n > 0 {
-                                let _ = s.set_selected_durations(1 + r(150));
-                            }
-                        }
-                        _ => s.select_all(),
+            let st = sel_step(&what, &mut d, &mut a, None, 0, SECOND, round % 4 == 0, |d| {
+                let s = &mut d.track_mut(nt(d)).unwrap().notes;
+                match k {
+                    0 => {
+                        let t = r(last);
+                        s.select_in_region(t, t + r(300), 0, 127);
                     }
-                },
-            );
+                    1 => {
+                        let n = s.selected_count();
+                        if n > 0 {
+                            let loc = nth_note(d, true, r(n as u64) as usize).unwrap();
+                            d.track_mut(nt(d)).unwrap().notes.set_selected(loc, false);
+                        }
+                    }
+                    2 => {
+                        let mut recs: Vec<_> =
+                            (0..1 + r(6)).map(|_| note(r(last + 100), r(200), (20 + r(90)) as u8, 0)).collect();
+                        recs.sort_by_key(|n| n.start_tick);
+                        s.insert_sorted_batch(&recs, r(2) == 0).unwrap();
+                    }
+                    3 => s.map_selected_attrs(|x| x.with_pitch((x.pitch() + 1) % 120).unwrap()),
+                    4 => {
+                        let t = r(last);
+                        let n = s.select_in_region(t, t + r(200), 0, 127);
+                        if n > 0 {
+                            let _ = s.set_selected_durations(1 + r(150));
+                        }
+                    }
+                    _ => s.select_all(),
+                }
+            });
             ranged += usize::from(!st.full && st.profile_blocks.is_some());
         }
         assert!(ranged >= 3, "seed {seed}: {ranged} ranged updates");

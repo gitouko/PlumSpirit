@@ -82,10 +82,7 @@ impl Request {
             None
         };
         let language = if let Some(s) = &self.language {
-            if s.is_empty()
-                || s.len() > 63
-                || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-            {
+            if s.is_empty() || s.len() > 63 || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
                 return Err("Invalid language tag.".into());
             }
             Some(s.parse().map_err(|_| "Invalid language tag.")?)
@@ -112,12 +109,7 @@ impl Request {
                 end: u32::MAX,
             });
         }
-        Ok(Options {
-            direction,
-            script,
-            language,
-            features,
-        })
+        Ok(Options { direction, script, language, features })
     }
     fn header(&self, font_len: usize) -> Result<Vec<u8>, String> {
         self.options()?;
@@ -134,61 +126,35 @@ impl Request {
 }
 fn u32_at(data: &[u8], offset: &mut usize) -> Result<u32, String> {
     let end = offset.checked_add(4).ok_or("Invalid font reply offset.")?;
-    let v = u32::from_le_bytes(
-        data.get(*offset..end)
-            .ok_or("Truncated font reply.")?
-            .try_into()
-            .unwrap(),
-    );
+    let v = u32::from_le_bytes(data.get(*offset..end).ok_or("Truncated font reply.")?.try_into().unwrap());
     *offset = end;
     Ok(v)
 }
 fn read_request(input: &mut impl Read) -> Result<(Request, Vec<u8>), String> {
     let mut magic = [0u8; 8];
-    input
-        .read_exact(&mut magic)
-        .map_err(|_| "Incomplete font request.")?;
+    input.read_exact(&mut magic).map_err(|_| "Incomplete font request.")?;
     if &magic != REQUEST {
         return Err("Invalid font protocol version.".into());
     }
     let mut len = [0u8; 4];
-    input
-        .read_exact(&mut len)
-        .map_err(|_| "Incomplete font request header.")?;
+    input.read_exact(&mut len).map_err(|_| "Incomplete font request header.")?;
     let len = u32::from_le_bytes(len) as usize;
     if len == 0 || len > MAX_HEADER {
         return Err("Invalid font header length.".into());
     }
     let mut header = vec![0; len];
-    input
-        .read_exact(&mut header)
-        .map_err(|_| "Incomplete font header.")?;
-    let json: serde_json::Value =
-        serde_json::from_slice(&header).map_err(|_| "Invalid font header JSON.")?;
+    input.read_exact(&mut header).map_err(|_| "Incomplete font header.")?;
+    let json: serde_json::Value = serde_json::from_slice(&header).map_err(|_| "Invalid font header JSON.")?;
     let o = json.as_object().ok_or("Invalid font header object.")?;
     if o.len() != 9
         || !o.keys().all(|k| {
-            [
-                "version",
-                "font_bytes",
-                "face",
-                "text",
-                "direction",
-                "script",
-                "language",
-                "features",
-                "max_glyphs",
-            ]
-            .contains(&k.as_str())
+            ["version", "font_bytes", "face", "text", "direction", "script", "language", "features", "max_glyphs"]
+                .contains(&k.as_str())
         })
     {
         return Err("Unknown font request fields.".into());
     }
-    let number = |k: &str| {
-        o.get(k)
-            .and_then(|v| v.as_u64())
-            .ok_or_else(|| format!("Invalid font header {k}."))
-    };
+    let number = |k: &str| o.get(k).and_then(|v| v.as_u64()).ok_or_else(|| format!("Invalid font header {k}."));
     if number("version")? != 1 {
         return Err("Unsupported font header version.".into());
     }
@@ -202,18 +168,12 @@ fn read_request(input: &mut impl Read) -> Result<(Request, Vec<u8>), String> {
         _ => Err(format!("Invalid font header {k}.")),
     };
     let mut features = Vec::new();
-    let values = o
-        .get("features")
-        .and_then(|v| v.as_array())
-        .ok_or("Invalid font features.")?;
+    let values = o.get("features").and_then(|v| v.as_array()).ok_or("Invalid font features.")?;
     if values.len() > 16 {
         return Err("Too many font features.".into());
     }
     for v in values {
-        let p = v
-            .as_array()
-            .filter(|p| p.len() == 2)
-            .ok_or("Invalid font feature pair.")?;
+        let p = v.as_array().filter(|p| p.len() == 2).ok_or("Invalid font feature pair.")?;
         features.push((
             p[0].as_str().ok_or("Invalid font feature tag.")?.to_owned(),
             u32::try_from(p[1].as_u64().ok_or("Invalid font feature value.")?)
@@ -222,11 +182,7 @@ fn read_request(input: &mut impl Read) -> Result<(Request, Vec<u8>), String> {
     }
     let request = Request {
         face: u32::try_from(number("face")?).map_err(|_| "Invalid font face.")?,
-        text: o
-            .get("text")
-            .and_then(|v| v.as_str())
-            .ok_or("Invalid font text.")?
-            .to_owned(),
+        text: o.get("text").and_then(|v| v.as_str()).ok_or("Invalid font text.")?.to_owned(),
         direction: optional("direction")?,
         script: optional("script")?,
         language: optional("language")?,
@@ -235,18 +191,11 @@ fn read_request(input: &mut impl Read) -> Result<(Request, Vec<u8>), String> {
     };
     request.options()?;
     let mut font = Vec::new();
-    font.try_reserve_exact(length)
-        .map_err(|_| "Cannot allocate bounded font input.")?;
+    font.try_reserve_exact(length).map_err(|_| "Cannot allocate bounded font input.")?;
     font.resize(length, 0);
-    input
-        .read_exact(&mut font)
-        .map_err(|_| "Incomplete font body.")?;
+    input.read_exact(&mut font).map_err(|_| "Incomplete font body.")?;
     let mut extra = [0u8; 1];
-    if input
-        .read(&mut extra)
-        .map_err(|_| "Cannot finish font request.")?
-        != 0
-    {
+    if input.read(&mut extra).map_err(|_| "Cannot finish font request.")? != 0 {
         return Err("Trailing font request data.".into());
     }
     Ok((request, font))
@@ -261,8 +210,7 @@ fn direction_name(d: Direction) -> &'static str {
 }
 pub(crate) fn shape(request: &Request, font: &[u8]) -> Result<Run, String> {
     let opts = request.options()?;
-    let face = FontRef::from_index(font, request.face)
-        .map_err(|_| "Malformed or unsupported font face.")?;
+    let face = FontRef::from_index(font, request.face).map_err(|_| "Malformed or unsupported font face.")?;
     let metrics = face.metrics(Size::unscaled(), LocationRef::default());
     if metrics.units_per_em == 0 || metrics.glyph_count == 0 {
         return Err("Font has no usable glyph metrics.".into());
@@ -292,10 +240,7 @@ pub(crate) fn shape(request: &Request, font: &[u8]) -> Result<Run, String> {
     let script = buffer.script().tag().to_string();
     let language = buffer.language().map(|l| l.as_str().to_owned());
     let native = ShaperData::new(&face);
-    let shaped = native
-        .shaper(&face)
-        .build()
-        .shape(buffer, ShapeOptions::new().features(&opts.features));
+    let shaped = native.shaper(&face).build().shape(buffer, ShapeOptions::new().features(&opts.features));
     if !shaped.successful() {
         return Err("Native font shaping exhausted its operation or buffer limits; no partial run returned.".into());
     }
@@ -303,9 +248,7 @@ pub(crate) fn shape(request: &Request, font: &[u8]) -> Result<Run, String> {
         return Err("Shaped output exceeds max_glyphs.".into());
     }
     let mut glyphs = Vec::new();
-    glyphs
-        .try_reserve_exact(shaped.len())
-        .map_err(|_| "Cannot allocate bounded shaped output.")?;
+    glyphs.try_reserve_exact(shaped.len()).map_err(|_| "Cannot allocate bounded shaped output.")?;
     for (i, p) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
         if i.glyph_id >= u32::from(metrics.glyph_count)
             || i.cluster as usize >= request.text.len()
@@ -323,18 +266,10 @@ pub(crate) fn shape(request: &Request, font: &[u8]) -> Result<Run, String> {
             unsafe_break: i.unsafe_to_break(),
         });
     }
-    Ok(Run {
-        direction,
-        script,
-        language,
-        glyphs,
-    })
+    Ok(Run { direction, script, language, glyphs })
 }
 fn encode(run: &Run) -> Result<Vec<u8>, String> {
-    if run.glyphs.len() > 4096
-        || run.script.len() != 4
-        || run.language.as_ref().is_some_and(|l| l.len() > 63)
-    {
+    if run.glyphs.len() > 4096 || run.script.len() != 4 || run.language.as_ref().is_some_and(|l| l.len() > 63) {
         return Err("Invalid native reply metadata.".into());
     }
     let dir = match run.direction.as_str() {
@@ -345,8 +280,7 @@ fn encode(run: &Run) -> Result<Vec<u8>, String> {
         _ => return Err("Invalid native direction.".into()),
     };
     let mut out = Vec::new();
-    out.try_reserve_exact(80 + run.glyphs.len() * 28)
-        .map_err(|_| "Cannot allocate font reply.")?;
+    out.try_reserve_exact(80 + run.glyphs.len() * 28).map_err(|_| "Cannot allocate font reply.")?;
     out.extend_from_slice(RESPONSE);
     out.push(dir);
     out.extend_from_slice(run.script.as_bytes());
@@ -358,15 +292,7 @@ fn encode(run: &Run) -> Result<Vec<u8>, String> {
     }
     out.extend_from_slice(&(run.glyphs.len() as u32).to_le_bytes());
     for g in &run.glyphs {
-        for v in [
-            g.id,
-            g.cluster,
-            g.xa as u32,
-            g.ya as u32,
-            g.xo as u32,
-            g.yo as u32,
-            u32::from(g.unsafe_break),
-        ] {
+        for v in [g.id, g.cluster, g.xa as u32, g.ya as u32, g.xo as u32, g.yo as u32, u32::from(g.unsafe_break)] {
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
@@ -385,9 +311,7 @@ fn decode(data: &[u8]) -> Result<Run, String> {
         if n > 1024 || data.len() != pos + n {
             return Err("Invalid native font error reply.".into());
         }
-        return Err(std::str::from_utf8(&data[pos..])
-            .map_err(|_| "Invalid native font error text.")?
-            .to_owned());
+        return Err(std::str::from_utf8(&data[pos..]).map_err(|_| "Invalid native font error text.")?.to_owned());
     }
     if !data.starts_with(RESPONSE) || data.len() < 18 {
         return Err("Invalid native font reply.".into());
@@ -400,9 +324,7 @@ fn decode(data: &[u8]) -> Result<Run, String> {
         _ => return Err("Invalid native font direction.".into()),
     }
     .to_owned();
-    let script = std::str::from_utf8(&data[9..13])
-        .map_err(|_| "Invalid native script.")?
-        .to_owned();
+    let script = std::str::from_utf8(&data[9..13]).map_err(|_| "Invalid native script.")?.to_owned();
     if !script.bytes().all(|c| c.is_ascii_alphabetic()) {
         return Err("Invalid native script tag.".into());
     }
@@ -428,9 +350,7 @@ fn decode(data: &[u8]) -> Result<Run, String> {
         return Err("Invalid native font glyph count or reply length.".into());
     }
     let mut glyphs = Vec::new();
-    glyphs
-        .try_reserve_exact(n)
-        .map_err(|_| "Cannot allocate validated font reply.")?;
+    glyphs.try_reserve_exact(n).map_err(|_| "Cannot allocate validated font reply.")?;
     for _ in 0..n {
         let id = u32_at(data, &mut pos)?;
         let cluster = u32_at(data, &mut pos)?;
@@ -442,22 +362,9 @@ fn decode(data: &[u8]) -> Result<Run, String> {
         if flag > 1 {
             return Err("Invalid native font glyph flags.".into());
         }
-        glyphs.push(Glyph {
-            id,
-            cluster,
-            xa,
-            ya,
-            xo,
-            yo,
-            unsafe_break: flag != 0,
-        });
+        glyphs.push(Glyph { id, cluster, xa, ya, xo, yo, unsafe_break: flag != 0 });
     }
-    Ok(Run {
-        direction,
-        script,
-        language,
-        glyphs,
-    })
+    Ok(Run { direction, script, language, glyphs })
 }
 fn child_main() -> u8 {
     process::prepare_child();
@@ -478,11 +385,7 @@ fn child_main() -> u8 {
             out
         }
     };
-    if std::io::stdout().lock().write_all(&out).is_ok() {
-        0
-    } else {
-        2
-    }
+    if std::io::stdout().lock().write_all(&out).is_ok() { 0 } else { 2 }
 }
 pub(crate) fn entry() -> Option<std::process::ExitCode> {
     let args = std::env::args_os().collect::<Vec<_>>();

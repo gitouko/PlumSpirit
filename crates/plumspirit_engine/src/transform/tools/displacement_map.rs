@@ -1,37 +1,28 @@
-//! Displacement Map (V09-S47, contract §139 – §143): an original MIDI
-//! adaptation of a video displacement map (the parameter accounting is in
-//! `docs/references/v0_9/DISPLACEMENT_MAP.md`). A **map field** moves notes
-//! in **time** (horizontal) and **pitch** (vertical):
+//! Displacement Map (V09-S47, contract §139 – §143): an original MIDI adaptation of a video displacement map (the
+//! parameter accounting is in `docs/references/v0_9/DISPLACEMENT_MAP.md`). A **map field** moves notes in **time**
+//! (horizontal) and **pitch** (vertical):
 //!
-//! * **Sources** (§140): the track below / above, a track number (tracks and
-//!   subtracks alike), **Vice Versa** (the selection is the map and the map
-//!   track's notes move — replaced, or kept with the moved copies added), or
-//!   a **picture file** (§141; decoded by the app into [`Ctx::picture`]).
-//! * **Track maps** (§143): the map notes are rasterised into a field of
-//!   cells (the Map cell ticks × one row) per channel — **density** (how
-//!   much of a cell notes cover), **velocity**, **subchannel** (its place in
-//!   the track's table), **occupancy** — with the coverage kept apart:
-//!   where no note lies the field is at the reference level, so a track map
-//!   moves notes only near its own notes. Pictures give Luma, Red, Green,
-//!   Blue or Alpha per pixel (row 0 at the top = the highest pitch).
-//!   White / Gray / Black are constant channels.
+//! * **Sources** (§140): the track below / above, a track number (tracks and subtracks alike), **Vice Versa** (the
+//!   selection is the map and the map track's notes move — replaced, or kept with the moved copies added), or a
+//!   **picture file** (§141; decoded by the app into [`Ctx::picture`]).
+//! * **Track maps** (§143): the map notes are rasterised into a field of cells (the Map cell ticks × one row) per
+//!   channel — **density** (how much of a cell notes cover), **velocity**, **subchannel** (its place in the track's
+//!   table), **occupancy** — with the coverage kept apart: where no note lies the field is at the reference level, so a
+//!   track map moves notes only near its own notes. Pictures give Luma, Red, Green, Blue or Alpha per pixel (row 0 at
+//!   the top = the highest pitch). White / Gray / Black are constant channels.
 //! * **Preprocessing** (§142): blur (a separable box blur of the field, two
 //!   passes), black / white levels and gamma on the channel value.
-//! * **Displacement**: value v (coverage-blended towards the reference r) →
-//!   d = clamp(2 (v − r), −1, 1) × Maximum × Master — half a unit above the
-//!   reference moves the full maximum; time in ticks, pitch in semitones.
-//!   Each note moves through the shared geometry engine ([`Geom`]): sampled
-//!   at its start or middle, or split along the field (Split raster) so long
-//!   notes bend with it; Fill, pivot / scale / position apply too.
-//! * **Map behaviour**: Auto (a track map at its own ticks and pitches, a
-//!   picture stretched over the notes), Stretch to fit, Centre or Tile (a
-//!   pixel / map cell per Map cell × row); a map offset in time and pitch.
+//! * **Displacement**: value v (coverage-blended towards the reference r) → d = clamp(2 (v − r), −1, 1) × Maximum ×
+//!   Master — half a unit above the reference moves the full maximum; time in ticks, pitch in semitones. Each note
+//!   moves through the shared geometry engine ([`Geom`]): sampled at its start or middle, or split along the field
+//!   (Split raster) so long notes bend with it; Fill, pivot / scale / position apply too.
+//! * **Map behaviour**: Auto (a track map at its own ticks and pitches, a picture stretched over the notes), Stretch to
+//!   fit, Centre or Tile (a pixel / map cell per Map cell × row); a map offset in time and pitch.
 //! * **View Map**: the chosen channel drawn as notes over the selection's
 //!   box (velocity 1 – 127 from the field) instead of the result.
 //!
-//! Fields are bounded ([`MAX_FIELD_CELLS`]: a long track map coarsens its
-//! cell; a large picture is reduced first) and built once per run in
-//! O(notes + cells); each note samples them bilinearly in O(1).
+//! Fields are bounded ([`MAX_FIELD_CELLS`]: a long track map coarsens its cell; a large picture is reduced first) and
+//! built once per run in O(notes + cells); each note samples them bilinearly in O(1).
 
 use std::sync::Arc;
 
@@ -42,26 +33,15 @@ use super::super::param::*;
 use super::super::preflight::{Estimate, Growth};
 use super::super::registry::{BuildCtx, Family, ToolDef, ToolSpec};
 use super::super::sweep::note_places;
-use super::super::{
-    Ctx, Kernel, Limits, Output, Params, Source, SourceStats, SourceTrack, TNote, TrackScope,
-    TransformError,
-};
+use super::super::{Ctx, Kernel, Output, Params, Source, SourceStats, SourceTrack, TNote, TrackScope, TransformError};
 use super::{NOTE_VALUES, boxed, note_value};
 use crate::model::PlumDocument;
 
-pub const DISPLACEMENT_MAP: ToolDef = ToolDef {
-    id: "displacement_map",
-    spec: dmap_spec,
-    build: dmap_build,
-};
+pub const DISPLACEMENT_MAP: ToolDef = ToolDef { id: "displacement_map", spec: dmap_spec, build: dmap_build };
 
 /// The map sources (§140).
-pub const SOURCES: &[&str] = &[
-    "The track below",
-    "The track above",
-    "Track number… (a track or subtrack)",
-    "Picture file",
-];
+pub const SOURCES: &[&str] =
+    &["The track below", "The track above", "Track number… (a track or subtrack)", "Picture file"];
 /// Channels of a track map (§143) and the constant ones.
 pub const TRACK_CHANNELS: &[&str] = &[
     "Density (how much of a cell notes cover)",
@@ -73,9 +53,7 @@ pub const TRACK_CHANNELS: &[&str] = &[
     "Black",
 ];
 /// Channels of a picture map and the constant ones.
-pub const PICTURE_CHANNELS: &[&str] = &[
-    "Luma", "Red", "Green", "Blue", "Alpha", "White", "Gray", "Black",
-];
+pub const PICTURE_CHANNELS: &[&str] = &["Luma", "Red", "Green", "Blue", "Alpha", "White", "Gray", "Black"];
 /// Map behaviours.
 pub const BEHAVIOURS: &[&str] = &[
     "Auto (a track map at its own ticks and pitches, a picture stretched)",
@@ -83,17 +61,12 @@ pub const BEHAVIOURS: &[&str] = &[
     "Center (a pixel or map cell a cell)",
     "Tile (a pixel or map cell a cell)",
 ];
-const VIEWS: &[&str] = &[
-    "The result",
-    "View Map: the time channel",
-    "View Map: the pitch channel",
-];
+const VIEWS: &[&str] = &["The result", "View Map: the time channel", "View Map: the pitch channel"];
 /// Most cells of one map field (2 M: 32 MB of channels).
 pub const MAX_FIELD_CELLS: usize = 2 << 20;
 /// Most cells View Map draws.
 pub const MAX_VIEW_CELLS: u64 = 4 << 20;
-/// What Vice Versa may add before the map track is read (its count is
-/// known only then; `estimate_source` counts it).
+/// What Vice Versa may add before the map track is read (its count is known only then; `estimate_source` counts it).
 const VICE_UNKNOWN: u64 = 50_000_000;
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
@@ -102,52 +75,22 @@ const DISPLACEMENT_MAP_HELP: &[(&str, &str)] = &[
         "source",
         "Where the map comes from: the track below the selected one, the track above, a track by its number, or a picture file.",
     ),
-    (
-        "source.n",
-        "The number of the track (or subtrack) in the track list whose notes make the map.",
-    ),
-    (
-        "picture",
-        "The picture file used as the map, when the map source is Picture File.",
-    ),
-    (
-        "vice",
-        "Turns it around: the selected notes make the map and the map track's notes are moved instead.",
-    ),
-    (
-        "vice.keep",
-        "With Vice Versa, keeps the map track's notes where they are and adds the moved copies.",
-    ),
+    ("source.n", "The number of the track (or subtrack) in the track list whose notes make the map."),
+    ("picture", "The picture file used as the map, when the map source is Picture File."),
+    ("vice", "Turns it around: the selected notes make the map and the map track's notes are moved instead."),
+    ("vice.keep", "With Vice Versa, keeps the map track's notes where they are and adds the moved copies."),
     (
         "behaviour",
         "How the map lies over the notes: Auto (a track at its own place, a picture stretched), stretched to fit, centered, or tiled.",
     ),
-    (
-        "res",
-        "The size of one map cell in time, for track maps that are centered or tiled.",
-    ),
-    (
-        "res.ticks",
-        "The map cell's length in ticks, used when Map Cell is set to Custom Ticks.",
-    ),
+    ("res", "The size of one map cell in time, for track maps that are centered or tiled."),
+    ("res.ticks", "The map cell's length in ticks, used when Map Cell is set to Custom Ticks."),
     ("map.dx", "Moves the map in time, in ticks."),
     ("map.dy", "Moves the map in pitch, in rows."),
-    (
-        "blur",
-        "Softens the map by this many cells (or pixels), so the movement changes more smoothly.",
-    ),
-    (
-        "black",
-        "Map values at or below this level count as black (the darkest).",
-    ),
-    (
-        "white",
-        "Map values at or above this level count as white (the brightest).",
-    ),
-    (
-        "gamma",
-        "Bends the map's middle values: above 1 brightens them, below 1 darkens them.",
-    ),
+    ("blur", "Softens the map by this many cells (or pixels), so the movement changes more smoothly."),
+    ("black", "Map values at or below this level count as black (the darkest)."),
+    ("white", "Map values at or above this level count as white (the brightest)."),
+    ("gamma", "Bends the map's middle values: above 1 brightens them, below 1 darkens them."),
     (
         "h.track",
         "Which part of a track map moves the notes in time: how much notes cover, their velocity, their subchannel, whether any note is there, or a constant white, gray or black.",
@@ -156,14 +99,8 @@ const DISPLACEMENT_MAP_HELP: &[(&str, &str)] = &[
         "h.picture",
         "Which channel of a picture moves the notes in time: brightness, red, green, blue, transparency, or a constant white, gray or black.",
     ),
-    (
-        "h.max",
-        "How far a fully white or black map moves a note in time, in ticks.",
-    ),
-    (
-        "h.ref",
-        "The map level that moves notes in time not at all; brighter moves them later, darker earlier.",
-    ),
+    ("h.max", "How far a fully white or black map moves a note in time, in ticks."),
+    ("h.ref", "The map level that moves notes in time not at all; brighter moves them later, darker earlier."),
     (
         "v.track",
         "Which part of a track map moves the notes in pitch: how much notes cover, their velocity, their subchannel, whether any note is there, or a constant white, gray or black.",
@@ -172,59 +109,23 @@ const DISPLACEMENT_MAP_HELP: &[(&str, &str)] = &[
         "v.picture",
         "Which channel of a picture moves the notes in pitch: brightness, red, green, blue, transparency, or a constant white, gray or black.",
     ),
-    (
-        "v.max",
-        "How far a fully white or black map moves a note in pitch, in semitones.",
-    ),
-    (
-        "v.ref",
-        "The map level that moves notes in pitch not at all; brighter moves them up, darker down.",
-    ),
-    (
-        "master",
-        "Scales the whole movement (negative moves the other way).",
-    ),
-    (
-        "view",
-        "Shows the moved notes, or draws the map itself (its time or its pitch channel) as notes to check it.",
-    ),
+    ("v.max", "How far a fully white or black map moves a note in pitch, in semitones."),
+    ("v.ref", "The map level that moves notes in pitch not at all; brighter moves them up, darker down."),
+    ("master", "Scales the whole movement (negative moves the other way)."),
+    ("view", "Shows the moved notes, or draws the map itself (its time or its pitch channel) as notes to check it."),
 ];
 
 fn dmap_spec() -> ToolSpec {
     let mut p = vec![
         choice("source", "Map source", SOURCES, 0),
         int("source.n", "Map track number", 1, 65_535, 1),
-        text(
-            "picture",
-            "Picture file (PNG, JPEG, BMP, GIF, WebP, TIFF)",
-            4096,
-            "",
-        ),
-        flag(
-            "vice",
-            "Vice Versa (the selection is the map; the map track's notes move)",
-            false,
-        ),
-        flag(
-            "vice.keep",
-            "Vice Versa: keep the map track's notes (add the moved copies)",
-            false,
-        ),
+        text("picture", "Picture file (PNG, JPEG, BMP, GIF, WebP, TIFF)", 4096, ""),
+        flag("vice", "Vice Versa (the selection is the map; the map track's notes move)", false),
+        flag("vice.keep", "Vice Versa: keep the map track's notes (add the moved copies)", false),
         choice("behaviour", "Map behavior", BEHAVIOURS, 0),
-        choice(
-            "res",
-            "Map cell (track maps; Center / Tile)",
-            NOTE_VALUES,
-            10,
-        ),
+        choice("res", "Map cell (track maps; Center / Tile)", NOTE_VALUES, 10),
         ticks("res.ticks", "Custom cell (ticks)", 1, 1 << 24, 120),
-        int(
-            "map.dx",
-            "Map offset in time (ticks)",
-            -(1 << 40),
-            1 << 40,
-            0,
-        ),
+        int("map.dx", "Map offset in time (ticks)", -(1 << 40), 1 << 40, 0),
         int("map.dy", "Map offset in pitch (rows)", -255, 255, 0),
         int("blur", "Map blur (cells or pixels)", 0, 32, 0),
         float("black", "Map black level", 0.0, 100.0, 0.0, "%"),
@@ -232,23 +133,11 @@ fn dmap_spec() -> ToolSpec {
         float("gamma", "Map gamma", 0.1, 10.0, 1.0, ""),
         choice("h.track", "Time channel (track map)", TRACK_CHANNELS, 0),
         choice("h.picture", "Time channel (picture)", PICTURE_CHANNELS, 0),
-        ticks(
-            "h.max",
-            "Maximum time displacement (ticks)",
-            0,
-            1 << 32,
-            480,
-        ),
+        ticks("h.max", "Maximum time displacement (ticks)", 0, 1 << 32, 480),
         float("h.ref", "Time reference level", 0.0, 100.0, 50.0, "%"),
         choice("v.track", "Pitch channel (track map)", TRACK_CHANNELS, 1),
         choice("v.picture", "Pitch channel (picture)", PICTURE_CHANNELS, 0),
-        int(
-            "v.max",
-            "Maximum pitch displacement (semitones)",
-            0,
-            255,
-            12,
-        ),
+        int("v.max", "Maximum pitch displacement (semitones)", 0, 255, 12),
         float("v.ref", "Pitch reference level", 0.0, 100.0, 50.0, "%"),
         float("master", "Master displacement", -400.0, 400.0, 100.0, "%"),
         choice("view", "Show", VIEWS, 0),
@@ -269,18 +158,12 @@ fn dmap_spec() -> ToolSpec {
     }
 }
 
-/// Reads the map track's notes as auxiliary layer 0 (track sources), its
-/// slot as the auxiliary destination (Vice Versa writes there). B2-F16: the
-/// map track as the song shows it (its clips, at their places) on the edited
-/// notes' ticks, counted from the track the edited clip sits on; each map
-/// note keeps the slot of its own clip, so Vice Versa moves and erases it
-/// there.
+/// Reads the map track's notes as auxiliary layer 0 (track sources), its slot as the auxiliary destination (Vice Versa
+/// writes there). B2-F16: the map track as the song shows it (its clips, at their places) on the edited notes' ticks,
+/// counted from the track the edited clip sits on; each map note keeps the slot of its own clip, so Vice Versa moves
+/// and erases it there.
 pub fn prepare(
-    doc: &PlumDocument,
-    scopes: &[TrackScope],
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
+    doc: &PlumDocument, scopes: &[TrackScope], p: &Params, src: &mut Source, limit: usize,
     ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     let source = p.choice("source");
@@ -303,11 +186,7 @@ pub fn prepare(
     let dest = super::super::source::placed_destination(doc, base, shift)
         .ok_or_else(|| TransformError::Invalid("The map track does not exist.".into()))?;
     let layer = src.placed_layer_slots(doc, base, limit, shift)?;
-    let slot = match src
-        .tracks
-        .iter()
-        .position(|t| t.host() == dest.host() && t.frame == dest.frame)
-    {
+    let slot = match src.tracks.iter().position(|t| t.host() == dest.host() && t.frame == dest.frame) {
         Some(s) => s,
         None => {
             src.tracks.push(dest);
@@ -375,16 +254,14 @@ struct Field {
     hc: Vec<f32>,
     vp: Vec<f32>,
     vc: Vec<f32>,
-    /// A track map's own placement: the tick and row of cell (0, 0)'s
-    /// corner and the cell's ticks (pictures: none).
+    /// A track map's own placement: the tick and row of cell (0, 0)'s corner and the cell's ticks (pictures: none).
     native: Option<(f64, f64, f64)>,
     /// Empty cells / rows around a track map's notes (for the blur); the
     /// core in between is what Stretch fits and Tile repeats.
     pad: usize,
 }
 
-/// Where a field lies: tick / row of cell (0, 0)'s corner, a cell's size
-/// (ticks, rows), tiling.
+/// Where a field lies: tick / row of cell (0, 0)'s corner, a cell's size (ticks, rows), tiling.
 #[derive(Clone, Copy, Debug)]
 struct Lay {
     t0: f64,
@@ -392,37 +269,19 @@ struct Lay {
     cw: f64,
     rh: f64,
     tile: bool,
-    /// Outside the field: its edge cells (a stretched picture covers the
-    /// whole box) rather than no coverage.
+    /// Outside the field: its edge cells (a stretched picture covers the whole box) rather than no coverage.
     clamp: bool,
 }
 
 impl Field {
     /// A field covering nothing (constant channels only).
     fn empty() -> Field {
-        Field {
-            cols: 1,
-            rows: 1,
-            hp: vec![0.0],
-            hc: vec![0.0],
-            vp: vec![0.0],
-            vc: vec![0.0],
-            native: None,
-            pad: 0,
-        }
+        Field { cols: 1, rows: 1, hp: vec![0.0], hc: vec![0.0], vp: vec![0.0], vc: vec![0.0], native: None, pad: 0 }
     }
 
-    /// A track map: the notes' rectangles rasterised per row with
-    /// difference arrays (O(notes + cells)), the cell coarsened so the field
-    /// stays under [`MAX_FIELD_CELLS`]. `None` without notes.
-    fn of_notes(
-        notes: &[TNote],
-        tracks: &[SourceTrack],
-        cell: u64,
-        h: Chan,
-        v: Chan,
-        pad: usize,
-    ) -> Option<Field> {
+    /// A track map: the notes' rectangles rasterised per row with difference arrays (O(notes + cells)), the cell
+    /// coarsened so the field stays under [`MAX_FIELD_CELLS`]. `None` without notes.
+    fn of_notes(notes: &[TNote], tracks: &[SourceTrack], cell: u64, h: Chan, v: Chan, pad: usize) -> Option<Field> {
         let a = notes.iter().map(|n| n.start).min()?;
         let b = notes.iter().map(|n| n.end()).max()?.max(a + 1);
         let pmin = notes.iter().map(|n| n.pitch).min()?;
@@ -444,11 +303,7 @@ impl Field {
                     .get(usize::from(t.track))
                     .and_then(|tr| {
                         let i = tr.sub_index(t.sub)?;
-                        Some(if tr.subs.len() > 1 {
-                            i as f64 / (tr.subs.len() - 1) as f64
-                        } else {
-                            0.0
-                        })
+                        Some(if tr.subs.len() > 1 { i as f64 / (tr.subs.len() - 1) as f64 } else { 0.0 })
                     })
                     .unwrap_or(0.0),
                 _ => 1.0,
@@ -461,11 +316,7 @@ impl Field {
             hc: vec![0.0; n],
             vp: vec![0.0; n],
             vc: vec![0.0; n],
-            native: Some((
-                a as f64 - (pad as u64 * cell) as f64,
-                f64::from(pmin) - pad as f64,
-                cell as f64,
-            )),
+            native: Some((a as f64 - (pad as u64 * cell) as f64, f64::from(pmin) - pad as f64, cell as f64)),
             pad,
         };
         let mut by_row: Vec<Vec<usize>> = vec![Vec::new(); rows];
@@ -577,8 +428,7 @@ impl Field {
         f
     }
 
-    /// Separable box blur of radius `k` cells, two passes (edges average
-    /// what lies inside).
+    /// Separable box blur of radius `k` cells, two passes (edges average what lies inside).
     fn blur(&mut self, k: usize) {
         if k == 0 {
             return;
@@ -593,8 +443,7 @@ impl Field {
         }
     }
 
-    /// (hp, hc, vp, vc) at a point in field cells (bilinear between cell
-    /// centres; outside: no coverage unless tiled).
+    /// (hp, hc, vp, vc) at a point in field cells (bilinear between cell centres; outside: no coverage unless tiled).
     fn sample(&self, fx: f64, fy: f64, tile: bool, clamp: bool) -> [f32; 4] {
         let (x, y) = (fx - 0.5, fy - 0.5);
         let (c0, r0) = (x.floor(), y.floor());
@@ -603,19 +452,10 @@ impl Field {
             let (c, r) = if tile {
                 // The core repeats (without the blur's padding).
                 let p = self.pad as i64;
-                let (cc, cr) = (
-                    (self.cols as i64 - 2 * p).max(1),
-                    (self.rows as i64 - 2 * p).max(1),
-                );
-                (
-                    (c as i64 - p).rem_euclid(cc) + p,
-                    (r as i64 - p).rem_euclid(cr) + p,
-                )
+                let (cc, cr) = ((self.cols as i64 - 2 * p).max(1), (self.rows as i64 - 2 * p).max(1));
+                ((c as i64 - p).rem_euclid(cc) + p, (r as i64 - p).rem_euclid(cr) + p)
             } else if clamp {
-                (
-                    (c as i64).clamp(0, self.cols as i64 - 1),
-                    (r as i64).clamp(0, self.rows as i64 - 1),
-                )
+                ((c as i64).clamp(0, self.cols as i64 - 1), (r as i64).clamp(0, self.rows as i64 - 1))
             } else {
                 if c < 0.0 || r < 0.0 || c >= self.cols as f64 || r >= self.rows as f64 {
                     return [0.0; 4];
@@ -625,12 +465,7 @@ impl Field {
             let k = r as usize * self.cols + c as usize;
             [self.hp[k], self.hc[k], self.vp[k], self.vc[k]]
         };
-        let (a, b, c, d) = (
-            get(c0, r0),
-            get(c0 + 1.0, r0),
-            get(c0, r0 + 1.0),
-            get(c0 + 1.0, r0 + 1.0),
-        );
+        let (a, b, c, d) = (get(c0, r0), get(c0 + 1.0, r0), get(c0, r0 + 1.0), get(c0 + 1.0, r0 + 1.0));
         let mut out = [0.0f32; 4];
         for i in 0..4 {
             let lo = a[i] + (b[i] - a[i]) * tx;
@@ -677,13 +512,10 @@ struct Cfg {
 impl Cfg {
     fn levels(&self, raw: f64) -> f64 {
         let span = (self.white - self.black).max(1e-9);
-        ((raw - self.black) / span)
-            .clamp(0.0, 1.0)
-            .powf(1.0 / self.gamma.max(0.01))
+        ((raw - self.black) / span).clamp(0.0, 1.0).powf(1.0 / self.gamma.max(0.01))
     }
 
-    /// A channel's value (premultiplied, coverage) blended towards the
-    /// reference where the map is not covered.
+    /// A channel's value (premultiplied, coverage) blended towards the reference where the map is not covered.
     fn value(&self, ch: Chan, p: f32, c: f32, reference: f64) -> f64 {
         let (raw, cover) = match ch {
             Chan::Const(k) => (k, 1.0),
@@ -718,8 +550,7 @@ impl Dmap {
         let Some(sw) = self.ctx.sweeps.as_deref().filter(|s| !s.is_empty()) else {
             return vec![self.base; notes.len()];
         };
-        // Sweeps are measured on the selection's notes; the map track's notes
-        // (Vice Versa) take the base settings.
+        // Sweeps are measured on the selection's notes; the map track's notes (Vice Versa) take the base settings.
         if map_notes {
             return vec![self.base; notes.len()];
         }
@@ -730,19 +561,11 @@ impl Dmap {
             .zip(&places)
             .map(|(n, &pl)| {
                 let f = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v, n, pl)
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v, n, pl) } else { v }
                 };
                 let pct = |k: &str, v: f64| f(k, v * 100.0) / 100.0;
                 let i = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.int(k, v as i64, n, pl) as f64
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.int(k, v as i64, n, pl) as f64 } else { v }
                 };
                 Cfg {
                     master: pct("master", b.master),
@@ -781,14 +604,7 @@ impl Dmap {
         let picture = f.native.is_none();
         let mut l = match (self.behaviour, picture) {
             // Auto: a track map where its notes are; a picture stretched.
-            (0, false) => Lay {
-                t0: nt0,
-                p0: np0,
-                cw,
-                rh: 1.0,
-                tile: false,
-                clamp: false,
-            },
+            (0, false) => Lay { t0: nt0, p0: np0, cw, rh: 1.0, tile: false, clamp: false },
             // Stretched: a picture covers the box to its edges; a track map
             // (its own box, padded for the blur) keeps its coverage.
             (0 | 1, _) => {
@@ -835,14 +651,7 @@ impl Dmap {
     }
 
     /// Moves `notes` (with `geom` on their box) through the field.
-    fn displace(
-        &self,
-        geom: &Geom,
-        notes: &[TNote],
-        cfgs: &[Cfg],
-        f: Option<&Field>,
-        out: &mut Output,
-    ) -> bool {
+    fn displace(&self, geom: &Geom, notes: &[TNote], cfgs: &[Cfg], f: Option<&Field>, out: &mut Output) -> bool {
         let t = &geom.bbox;
         let (w, rows) = (t.width(), t.rows());
         let empty = Field::empty();
@@ -877,12 +686,7 @@ impl Dmap {
     }
 
     /// View Map: the chosen channel over the box as notes.
-    fn view_map(
-        &self,
-        src: &Source,
-        f: Option<&Field>,
-        out: &mut Output,
-    ) -> Result<(), TransformError> {
+    fn view_map(&self, src: &Source, f: Option<&Field>, out: &mut Output) -> Result<(), TransformError> {
         let Some(tpl) = src.notes.first() else {
             return Ok(());
         };
@@ -899,12 +703,7 @@ impl Dmap {
                 let a = t.t0 + k * cell;
                 let b = (a + cell).min(t.t1);
                 let x = (a as f64 + b as f64) / 2.0;
-                let s = f.sample(
-                    (x - l.t0) / l.cw,
-                    (f64::from(p) + 0.5 - l.p0) / l.rh,
-                    l.tile,
-                    l.clamp,
-                );
+                let s = f.sample((x - l.t0) / l.cw, (f64::from(p) + 0.5 - l.p0) / l.rh, l.tile, l.clamp);
                 let v = if self.view == 1 {
                     c.value(self.h, s[0], s[1], c.href)
                 } else {
@@ -915,13 +714,7 @@ impl Dmap {
                     Some(r) if r.2 == vel => r.1 = b,
                     _ => {
                         if let Some((s0, e0, vl)) = run.take()
-                            && !out.emit(
-                                i128::from(s0),
-                                i128::from(e0 - s0),
-                                i64::from(p),
-                                i64::from(vl),
-                                tpl,
-                            )
+                            && !out.emit(i128::from(s0), i128::from(e0 - s0), i64::from(p), i64::from(vl), tpl)
                         {
                             return out.check();
                         }
@@ -930,13 +723,7 @@ impl Dmap {
                 }
             }
             if let Some((s0, e0, vl)) = run
-                && !out.emit(
-                    i128::from(s0),
-                    i128::from(e0 - s0),
-                    i64::from(p),
-                    i64::from(vl),
-                    tpl,
-                )
+                && !out.emit(i128::from(s0), i128::from(e0 - s0), i64::from(p), i64::from(vl), tpl)
             {
                 return out.check();
             }
@@ -1022,15 +809,9 @@ fn dmap_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
         None
     };
     let (h, v) = if picture.is_some() {
-        (
-            Chan::picture(p.choice("h.picture")),
-            Chan::picture(p.choice("v.picture")),
-        )
+        (Chan::picture(p.choice("h.picture")), Chan::picture(p.choice("v.picture")))
     } else {
-        (
-            Chan::track(p.choice("h.track")),
-            Chan::track(p.choice("v.track")),
-        )
+        (Chan::track(p.choice("h.track")), Chan::track(p.choice("v.track")))
     };
     let pct = |k: &str| p.float(k) / 100.0;
     let g = Geom::from_params(p, b.stats);
@@ -1050,7 +831,7 @@ fn dmap_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
         }
         Growth::Generate(cells)
     } else if vice {
-        Growth::Add(VICE_UNKNOWN.min(Limits::default().max_notes))
+        Growth::Add(VICE_UNKNOWN)
     } else {
         match g.per_note() {
             0 | 1 => Growth::Map,

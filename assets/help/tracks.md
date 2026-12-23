@@ -49,6 +49,10 @@ channel its new notes get, and several may share one.
 
 * The **Subchannel** strip under the track panel shows the current subchannel (new notes go
   there), its MIDI channel, swatches for the first 16 and **+** to add one.
+* The strip and the **Add Track** / **Delete Track** buttons below it can be made smaller:
+  drag the small handle above them down, and the track list (and the Track List beside it)
+  gets the room. Dragged all the way down only the handle stays; double-click it to hide or
+  show them all. The height is remembered.
 * {cmd:Subchannels} lists them all with note counts: edit, select their notes, delete.
 * {cmd:MoveToSubchannel} regroups selected notes; {cmd:PaintCurrentSubchannel} paints them
   with the current one.

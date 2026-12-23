@@ -10,10 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 fn worker(caps: Vec<Capability>) -> ScriptWorker {
     static ID: AtomicU64 = AtomicU64::new(0);
     ScriptWorker::spawn_plugin(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
+        Limits { memory: 8 * 1024 * 1024, ..Default::default() },
         caps,
         &Scripts::default(),
         Some(PluginMeta {
@@ -28,45 +25,21 @@ fn worker(caps: Vec<Capability>) -> ScriptWorker {
     .unwrap()
 }
 fn script(w: &mut ScriptWorker, source: &str) -> ScriptResult {
-    w.submit(ScriptJob {
-        file: "response.lua".into(),
-        source: source.into(),
-        world: None,
-        time_limit: None,
-    })
-    .unwrap();
+    w.submit(ScriptJob { file: "response.lua".into(), source: source.into(), world: None, time_limit: None }).unwrap();
     w.wait(Duration::from_secs(3)).unwrap()
 }
 fn fixture_world() -> (Arc<PlumDocument>, History, World, Delivery) {
-    let doc = Arc::new(PlumDocument::new_project(
-        "Responses".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let doc = Arc::new(PlumDocument::new_project("Responses".into(), Bpm::DEFAULT, 960));
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
-    let info = super::super::handles::ProjectInfo {
-        revision: history.current_state(),
-        ..Default::default()
-    };
+    let info = super::super::handles::ProjectInfo { revision: history.current_state(), ..Default::default() };
     let world = World::new(Arc::clone(&doc), history.incarnations().snapshot()).with_info(info);
-    let stamp = ProjectStamp {
-        serial: world.project_serial(),
-        revision: world.info.revision,
-    };
+    let stamp = ProjectStamp { serial: world.project_serial(), revision: world.info.revision };
     let d = Delivery {
         views: [None, None],
         playback: None,
         id: "observe".into(),
-        event: Event::new(
-            Kind::ContentChanged,
-            stamp,
-            1,
-            Data::Content {
-                previous_revision: 0,
-            },
-        )
-        .unwrap(),
+        event: Event::new(Kind::ContentChanged, stamp, 1, Data::Content { previous_revision: 0 }).unwrap(),
         fence: Fence::live(),
         lifecycle: Fence::live(),
         dropped: 0,
@@ -78,14 +51,8 @@ fn request() -> Request {
     host.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     Request {
         command: "respond".into(),
-        data: Payload::read(
-            &host.lua,
-            host.lua
-                .load("return {key=64,exact=9007199254740993}")
-                .eval()
-                .unwrap(),
-        )
-        .unwrap(),
+        data: Payload::read(&host.lua, host.lua.load("return {key=64,exact=9007199254740993}").eval().unwrap())
+            .unwrap(),
     }
 }
 fn install(w: &mut ScriptWorker, body: &str) {
@@ -116,11 +83,7 @@ fn event_request_and_detached_response_apply_as_one_native_undo_step() {
     w.submit_response(world, d.clone(), request).unwrap();
     let result = w.wait(Duration::from_secs(3)).unwrap();
     assert!(result.result.is_ok(), "{:?}", result.result);
-    assert_eq!(
-        Arc::strong_count(&doc),
-        1,
-        "detached result keeps no live document root"
-    );
+    assert_eq!(Arc::strong_count(&doc), 1, "detached result keeps no live document root");
     let guard = result.response_guard.unwrap();
     assert!(guard.matches(&doc, d.event.stamp));
     let mut commits = result.commits.unwrap();
@@ -128,17 +91,7 @@ fn event_request_and_detached_response_apply_as_one_native_undo_step() {
     commits.bind_response_base(&doc).unwrap();
     commits.apply(&mut history, &mut doc).unwrap();
     assert_eq!(doc.note_count(), 1);
-    assert_eq!(
-        doc.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .next()
-            .unwrap()
-            .attrs
-            .pitch(),
-        64
-    );
+    assert_eq!(doc.track(0).unwrap().notes.iter().next().unwrap().attrs.pitch(), 64);
     history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();
     assert_eq!(doc.note_count(), 0);
     history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap();
@@ -148,10 +101,7 @@ fn event_request_and_detached_response_apply_as_one_native_undo_step() {
 #[test]
 fn detached_calculation_does_not_pin_ui_and_stale_selection_or_revision_is_rejected() {
     let mut w = worker(Capability::ALL.to_vec());
-    install(
-        &mut w,
-        "plum.progress(.5,'calculating');pcall(function() while true do plum.yield() end end);",
-    );
+    install(&mut w, "plum.progress(.5,'calculating');pcall(function() while true do plum.yield() end end);");
     let (mut doc, mut history, world, d) = fixture_world();
     w.submit_response(world, d.clone(), request()).unwrap();
     let start = Instant::now();
@@ -159,33 +109,24 @@ fn detached_calculation_does_not_pin_ui_and_stale_selection_or_revision_is_rejec
         assert!(start.elapsed() < Duration::from_secs(2));
         std::thread::sleep(Duration::from_millis(1));
     }
-    history
-        .apply(
-            Arc::get_mut(&mut doc).expect("Lua work never pins the live root"),
-            Operation::AddTrack,
-        )
-        .unwrap();
+    history.apply(Arc::get_mut(&mut doc).expect("Lua work never pins the live root"), Operation::AddTrack).unwrap();
     d.fence.invalidate();
     w.cancel();
     let result = w.wait(Duration::from_secs(3)).unwrap();
     assert!(result.result.is_err());
     assert!(result.commits.is_none());
-    assert!(!result.response_guard.unwrap().matches(
-        &doc,
-        ProjectStamp {
-            serial: d.event.stamp.serial,
-            revision: history.current_state()
-        }
-    ));
+    assert!(
+        !result
+            .response_guard
+            .unwrap()
+            .matches(&doc, ProjectStamp { serial: d.event.stamp.serial, revision: history.current_state() })
+    );
     let (_, _, world, d) = world_with_note();
     let budget = NativeBudget::isolated(128 * 1024 * 1024);
     let (private, guard) = detach(world, &d, &budget, || Ok(())).unwrap();
     let mut changed = (*private.doc).clone();
     changed.track_mut(0).unwrap().notes.select_all();
-    assert!(
-        !guard.matches(&changed, d.event.stamp),
-        "selection-only changes need no history revision"
-    );
+    assert!(!guard.matches(&changed, d.event.stamp), "selection-only changes need no history revision");
     drop(private);
     drop(guard);
     assert_eq!(budget.used(), 0);
@@ -233,46 +174,17 @@ fn response_authority_is_separate_and_cannot_chain_or_request_ui_project_config(
     w.submit_response(world, d, request()).unwrap();
     let result = w.wait(Duration::from_secs(3)).unwrap();
     assert!(result.result.is_ok(), "{:?}", result.result);
-    assert!(
-        result.commits.is_some() && result.ui.is_none() && result.plugin.project_data.is_none()
-    );
+    assert!(result.commits.is_some() && result.ui.is_none() && result.plugin.project_data.is_none());
     assert!(w.poll_ui_request().is_none());
     let mut denied = worker(vec![Capability::ReadProject, Capability::ObserveProject]);
     install(&mut denied, INSERT);
     let (_, _, world, d) = fixture_world();
     denied.submit_observation(d.clone()).unwrap();
-    assert_eq!(
-        denied
-            .wait(Duration::from_secs(3))
-            .unwrap()
-            .result
-            .unwrap_err()
-            .category,
-        Category::Capability
-    );
+    assert_eq!(denied.wait(Duration::from_secs(3)).unwrap().result.unwrap_err().category, Category::Capability);
     denied.submit_response(world, d, request()).unwrap();
-    assert_eq!(
-        denied
-            .wait(Duration::from_secs(3))
-            .unwrap()
-            .result
-            .unwrap_err()
-            .category,
-        Category::Capability
-    );
-    assert!(
-        script(&mut w, "return plum.plugin.__respond()")
-            .result
-            .is_err()
-    );
-    assert!(
-        script(
-            &mut w,
-            "return plum.plugin.request_transaction{command='respond'}"
-        )
-        .result
-        .is_err()
-    );
+    assert_eq!(denied.wait(Duration::from_secs(3)).unwrap().result.unwrap_err().category, Category::Capability);
+    assert!(script(&mut w, "return plum.plugin.__respond()").result.is_err());
+    assert!(script(&mut w, "return plum.plugin.request_transaction{command='respond'}").result.is_err());
 }
 
 #[test]
@@ -294,22 +206,10 @@ fn failed_multi_commit_explicit_selection_and_excess_operations_publish_no_parti
 fn snapshot_preflight_quota_cancellation_and_lifecycle_are_bounded() {
     let (doc, _, world, d) = fixture_world();
     let budget = NativeBudget::isolated(0);
-    assert_eq!(
-        detach(world.clone(), &d, &budget, || Ok(()))
-            .err()
-            .unwrap()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(detach(world.clone(), &d, &budget, || Ok(())).err().unwrap().category, Category::Budget);
     assert_eq!(budget.used(), 0);
     let budget = NativeBudget::isolated(128 * 1024 * 1024);
-    assert!(
-        detach(world, &d, &budget, || Err(failure(
-            Category::Canceled,
-            "canceled"
-        )))
-        .is_err()
-    );
+    assert!(detach(world, &d, &budget, || Err(failure(Category::Canceled, "canceled"))).is_err());
     assert_eq!(budget.used(), 0);
     assert_eq!(Arc::strong_count(&doc), 1);
     let mut many = (*doc).clone();
@@ -318,13 +218,7 @@ fn snapshot_preflight_quota_cancellation_and_lifecycle_are_bounded() {
     }
     let (_, history, mut world, d) = self::fixture_world();
     world.doc = Arc::new(many);
-    assert_eq!(
-        detach(world, &d, &budget, || Ok(()))
-            .err()
-            .unwrap()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(detach(world, &d, &budget, || Ok(())).err().unwrap().category, Category::Budget);
     drop(history);
     let mut w = worker(Capability::ALL.to_vec());
     install(&mut w, INSERT);
@@ -340,25 +234,13 @@ fn snapshot_preflight_quota_cancellation_and_lifecycle_are_bounded() {
 fn shared_causal_gate_blocks_child_and_history_revisions_without_growing_a_log() {
     let mut gate = Gate::default();
     let now = Instant::now();
-    let stamp = ProjectStamp {
-        serial: 7,
-        revision: 1,
-    };
+    let stamp = ProjectStamp { serial: 7, revision: 1 };
     assert!(gate.request(stamp, now));
     assert!(!gate.request(stamp, now + Duration::from_millis(499)));
-    let child = ProjectStamp {
-        revision: 2,
-        ..stamp
-    };
+    let child = ProjectStamp { revision: 2, ..stamp };
     gate.block(Some(child));
     assert!(!gate.request(child, now + Duration::from_secs(1)));
-    assert!(gate.request(
-        ProjectStamp {
-            revision: 3,
-            ..stamp
-        },
-        now + Duration::from_secs(1)
-    ));
+    assert!(gate.request(ProjectStamp { revision: 3, ..stamp }, now + Duration::from_secs(1)));
     gate.block(Some(stamp));
     assert!(!gate.request(stamp, now + Duration::from_secs(2)));
     gate.clear();
@@ -412,10 +294,7 @@ fn automatic_output_and_mutation_families_have_explicit_bounds() {
     })
     .unwrap();
     let (_, _, world, d) = fixture_world();
-    host.lua.set_app_data(super::super::reactive::Scope {
-        delivery: Some(d),
-        request: Some(request()),
-    });
+    host.lua.set_app_data(super::super::reactive::Scope { delivery: Some(d), request: Some(request()) });
     host.set_world(Some(world));
     host.register("check_response_output", |lua, _| {
         super::super::notes::check_output(lua, 0, MAX_NOTES + 1)?;
@@ -453,10 +332,7 @@ fn automatic_note_iterators_are_native_accounted_bounded_and_eagerly_released() 
     host.lua.set_app_data(budget.clone());
     let (_, _, world, d) = world_with_note();
     host.set_world(Some(world));
-    host.lua.set_app_data(super::super::reactive::Scope {
-        delivery: Some(d),
-        request: Some(request()),
-    });
+    host.lua.set_app_data(super::super::reactive::Scope { delivery: Some(d), request: Some(request()) });
     assert!(
         host.run(
             "cursors.lua",
@@ -468,38 +344,19 @@ fn automatic_note_iterators_are_native_accounted_bounded_and_eagerly_released() 
         )
         .is_ok()
     );
-    assert_eq!(
-        budget.used(),
-        0,
-        "retained Lua closures cannot retain native automatic cursors after the job"
-    );
-    assert!(
-        host.run(
-            "retained.lua",
-            "for _,it in ipairs(held) do assert(it()==nil) end"
-        )
-        .is_ok()
-    );
+    assert_eq!(budget.used(), 0, "retained Lua closures cannot retain native automatic cursors after the job");
+    assert!(host.run("retained.lua", "for _,it in ipairs(held) do assert(it()==nil) end").is_ok());
     assert_eq!(budget.used(), 0);
     // The same snapshot cannot allocate an iterator when the native pool is denied.
     host.lua.set_app_data(NativeBudget::isolated(0));
-    assert!(
-        host.run(
-            "denied.lua",
-            "return plum.project.current():track(1):notes{}:batches(1)"
-        )
-        .is_err()
-    );
+    assert!(host.run("denied.lua", "return plum.project.current():track(1):notes{}:batches(1)").is_err());
 }
 
 #[test]
 fn automatic_responses_preserve_authoritative_native_group_locks() {
     use plumspirit_engine::model::GroupInfo;
     let mut doc = PlumDocument::new_project("Locked response".into(), Bpm::DEFAULT, 960);
-    let id = doc.project_mut().groups.add(GroupInfo {
-        locked: true,
-        ..Default::default()
-    });
+    let id = doc.project_mut().groups.add(GroupInfo { locked: true, ..Default::default() });
     doc.track_mut(0)
         .unwrap()
         .notes
@@ -517,16 +374,9 @@ fn automatic_responses_preserve_authoritative_native_group_locks() {
     let doc = Arc::new(doc);
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
-    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot()).with_info(
-        super::super::handles::ProjectInfo {
-            revision: history.current_state(),
-            ..Default::default()
-        },
-    );
-    let stamp = ProjectStamp {
-        serial: world.project_serial(),
-        revision: world.info.revision,
-    };
+    let world = World::new(Arc::clone(&doc), history.incarnations().snapshot())
+        .with_info(super::super::handles::ProjectInfo { revision: history.current_state(), ..Default::default() });
+    let stamp = ProjectStamp { serial: world.project_serial(), revision: world.info.revision };
     let mut delivery = fixture_world().3;
     delivery.event.stamp = stamp;
     let mut w = worker(Capability::ALL.to_vec());
@@ -538,17 +388,7 @@ fn automatic_responses_preserve_authoritative_native_group_locks() {
     let result = w.wait(Duration::from_secs(3)).unwrap();
     assert!(result.result.is_err());
     assert!(result.commits.is_none());
-    assert_eq!(
-        doc.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .next()
-            .unwrap()
-            .attrs
-            .velocity(),
-        100
-    );
+    assert_eq!(doc.track(0).unwrap().notes.iter().next().unwrap().attrs.velocity(), 100);
 }
 
 #[test]
@@ -573,24 +413,19 @@ fn automatic_mutation_queries_stop_at_the_matched_note_limit_before_applying() {
             group: 0,
         })
         .collect();
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&records, false)
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&records, false).unwrap();
     let doc = Arc::new(doc);
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
-    host.set_world(Some(World::new(
-        Arc::clone(&doc),
-        history.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
     let (_, _, _, d) = fixture_world();
-    host.lua.set_app_data(super::super::reactive::Scope {
-        delivery: Some(d),
-        request: Some(request()),
-    });
-    let error=host.run("query-bound.lua","local tx=plum.transaction{};tx:delete_notes(plum.project.current():track(1):notes{});tx:commit()").unwrap_err();
+    host.lua.set_app_data(super::super::reactive::Scope { delivery: Some(d), request: Some(request()) });
+    let error = host
+        .run(
+            "query-bound.lua",
+            "local tx=plum.transaction{};tx:delete_notes(plum.project.current():track(1):notes{});tx:commit()",
+        )
+        .unwrap_err();
     assert_eq!(error.category, Category::Budget);
     assert!(error.message.contains("mutation query"));
     assert!(host.take_commits().is_none());
@@ -611,21 +446,14 @@ fn automatic_snapshot_preflight_timings_and_conservative_refusal_are_measured() 
                 group: 0,
             })
             .collect();
-        doc.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&records, false)
-            .unwrap();
+        doc.track_mut(0).unwrap().notes.insert_sorted_batch(&records, false).unwrap();
         drop(records);
         let doc = Arc::new(doc);
         let mut history = History::new(HistoryLimits::default());
         history.observe_ids(&doc);
         let world = World::new(Arc::clone(&doc), history.incarnations().snapshot());
         let mut d = fixture_world().3;
-        d.event.stamp = ProjectStamp {
-            serial: world.project_serial(),
-            revision: world.info.revision,
-        };
+        d.event.stamp = ProjectStamp { serial: world.project_serial(), revision: world.info.revision };
         let budget = NativeBudget::isolated(256 * 1024 * 1024);
         let start = Instant::now();
         let result = detach(world, &d, &budget, || Ok(()));

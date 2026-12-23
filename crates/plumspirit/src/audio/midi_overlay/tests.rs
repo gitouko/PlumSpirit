@@ -24,11 +24,7 @@ fn document() -> PlumDocument {
         sub: Default::default(),
         group: 0,
     };
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note], false)
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&[note], false).unwrap();
     doc
 }
 fn life() -> Life {
@@ -43,18 +39,8 @@ fn life() -> Life {
 }
 fn voice(resources: Resources, first: u64, last: u64) -> (PreparedVoice, NativeBudget) {
     let events = [
-        Event {
-            tick: first,
-            status: 0x90,
-            data1: 60,
-            data2: 100,
-        },
-        Event {
-            tick: last,
-            status: 0x80,
-            data1: 60,
-            data2: 0,
-        },
+        Event { tick: first, status: 0x90, data1: 60, data2: 100 },
+        Event { tick: last, status: 0x80, data1: 60, data2: 0 },
     ];
     let p = Prepared::compile(&events, &resources.tempo, || Ok::<(), ()>(())).unwrap();
     let budget = NativeBudget::isolated(64 * 1024 * 1024);
@@ -64,33 +50,17 @@ fn voice(resources: Resources, first: u64, last: u64) -> (PreparedVoice, NativeB
 fn wait_status(status: &AtomicU8, want: Status) {
     let end = Instant::now() + Duration::from_secs(3);
     while Status::decode(status.load(Ordering::Acquire)) != want {
-        assert!(
-            Instant::now() < end,
-            "status {:?}, wanted {want:?}",
-            Status::decode(status.load(Ordering::Acquire))
-        );
+        assert!(Instant::now() < end, "status {:?}, wanted {want:?}", Status::decode(status.load(Ordering::Acquire)));
         std::thread::sleep(Duration::from_millis(2));
     }
 }
 fn engine(index: Arc<PlaybackIndex>, font: Arc<SoundFont>) -> AudioEngine {
     let e = AudioEngine::headless_with(
         48000,
-        SynthConfig {
-            effects: false,
-            limiter: false,
-            gain_db: -20.0,
-            max_voices: 64,
-            ..Default::default()
-        },
+        SynthConfig { effects: false, limiter: false, gain_db: -20.0, max_voices: 64, ..Default::default() },
     );
     assert!(e.send(Command::SetSoundFont(font)));
-    assert!(e.send(Command::Play {
-        index,
-        tick: 0,
-        generation: 1,
-        looping: None,
-        restrike: false
-    }));
+    assert!(e.send(Command::Play { index, tick: 0, generation: 1, looping: None, restrike: false }));
     e
 }
 #[test]
@@ -98,33 +68,20 @@ fn real_native_headless_output_mixes_isolated_voices_without_ending_same_key_son
     let doc = document();
     let index = Arc::new(PlaybackIndex::build(&doc, 48000));
     let font = font();
-    let resources = Resources {
-        tempo: Arc::clone(&index.tempo),
-        font: Arc::clone(&font),
-        sample_rate: 48000,
-    };
+    let resources = Resources { tempo: Arc::clone(&index.tempo), font: Arc::clone(&font), sample_rate: 48000 };
     let (voice, budget) = voice(resources, 480, 960); // .5s on,1s off;1.5s terminal cleanup
     let life = life();
     let state = Arc::clone(&life.status);
     let alive = Arc::clone(&life.alive);
     let song = engine(Arc::clone(&index), Arc::clone(&font));
     let mixed = engine(index, font);
-    assert!(mixed.send(Command::PluginMidi {
-        voice: Box::new(voice),
-        life
-    }));
+    assert!(mixed.send(Command::PluginMidi { voice: Box::new(voice), life }));
     wait_status(&state, Status::Running);
     let baseline = song.pump(96000, &mut (0.0, 0.0));
     let actual = mixed.pump(96000, &mut (0.0, 0.0));
+    assert!(baseline[160000..].iter().any(|x| x.abs() > 0.000001), "song sustains after plugin off");
     assert!(
-        baseline[160000..].iter().any(|x| x.abs() > 0.000001),
-        "song sustains after plugin off"
-    );
-    assert!(
-        baseline[50000..90000]
-            .iter()
-            .zip(&actual[50000..90000])
-            .any(|(a, b)| (a - b).abs() > 0.000001),
+        baseline[50000..90000].iter().zip(&actual[50000..90000]).any(|(a, b)| (a - b).abs() > 0.000001),
         "actual plugin signal is mixed"
     );
     assert_eq!(
@@ -145,23 +102,11 @@ fn native_worker_refuses_late_out_of_range_wrong_map_font_sample_rate_and_preren
     let font = font();
     for case in 0..5 {
         let resources = Resources {
-            tempo: if case == 2 {
-                Arc::new((*index.tempo).clone())
-            } else {
-                Arc::clone(&index.tempo)
-            },
-            font: if case == 3 {
-                self::font()
-            } else {
-                Arc::clone(&font)
-            },
+            tempo: if case == 2 { Arc::new((*index.tempo).clone()) } else { Arc::clone(&index.tempo) },
+            font: if case == 3 { self::font() } else { Arc::clone(&font) },
             sample_rate: 48000,
         };
-        let (voice, budget) = voice(
-            resources,
-            if case == 0 { 1 } else { 480 },
-            if case == 1 { 20000 } else { 960 },
-        );
+        let (voice, budget) = voice(resources, if case == 0 { 1 } else { 480 }, if case == 1 { 20000 } else { 960 });
         let life = life();
         let state = Arc::clone(&life.status);
         let e = if case == 4 {
@@ -171,21 +116,12 @@ fn native_worker_refuses_late_out_of_range_wrong_map_font_sample_rate_and_preren
                 crate::audio::engine::RenderConfig::new(true, 250, 48000),
             );
             e.send(Command::SetSoundFont(Arc::clone(&font)));
-            e.send(Command::Play {
-                index: Arc::clone(&index),
-                tick: 0,
-                generation: 1,
-                looping: None,
-                restrike: false,
-            });
+            e.send(Command::Play { index: Arc::clone(&index), tick: 0, generation: 1, looping: None, restrike: false });
             e
         } else {
             engine(Arc::clone(&index), Arc::clone(&font))
         };
-        e.send(Command::PluginMidi {
-            voice: Box::new(voice),
-            life,
-        });
+        e.send(Command::PluginMidi { voice: Box::new(voice), life });
         wait_status(&state, Status::Refused);
         assert_eq!(budget.used(), 0, "case {case}");
     }
@@ -198,10 +134,7 @@ fn native_worker_refuses_late_out_of_range_wrong_map_font_sample_rate_and_preren
     let life = life();
     let state = Arc::clone(&life.status);
     let e = engine(index, font);
-    e.send(Command::PluginMidi {
-        voice: Box::new(voice),
-        life,
-    });
+    e.send(Command::PluginMidi { voice: Box::new(voice), life });
     wait_status(&state, Status::Refused);
     assert_eq!(budget.used(), 0);
 }
@@ -211,11 +144,7 @@ fn accepted_native_stream_cleans_up_on_lifecycle_epoch_and_transport_changes() {
     let index = Arc::new(PlaybackIndex::build(&doc, 48000));
     let font = font();
     for reason in 0..5 {
-        let resources = Resources {
-            tempo: Arc::clone(&index.tempo),
-            font: Arc::clone(&font),
-            sample_rate: 48000,
-        };
+        let resources = Resources { tempo: Arc::clone(&index.tempo), font: Arc::clone(&font), sample_rate: 48000 };
         let (voice, budget) = voice(resources, 480, 2880);
         let life = life();
         let plugin = Arc::clone(&life.plugin);
@@ -223,10 +152,7 @@ fn accepted_native_stream_cleans_up_on_lifecycle_epoch_and_transport_changes() {
         let alive = Arc::clone(&life.alive);
         let state = Arc::clone(&life.status);
         let e = engine(Arc::clone(&index), Arc::clone(&font));
-        e.send(Command::PluginMidi {
-            voice: Box::new(voice),
-            life,
-        });
+        e.send(Command::PluginMidi { voice: Box::new(voice), life });
         wait_status(&state, Status::Running);
         e.pump(30000, &mut (0.0, 0.0)); // plugin key is held
         match reason {
@@ -258,11 +184,7 @@ fn owned_voice_loop_wrap_and_clock_discontinuity_cancel_without_allocating_outpu
     let index = PlaybackIndex::build(&doc, 48000);
     let font = font();
     for wrapped in [false, true] {
-        let resources = Resources {
-            tempo: Arc::clone(&index.tempo),
-            font: Arc::clone(&font),
-            sample_rate: 48000,
-        };
+        let resources = Resources { tempo: Arc::clone(&index.tempo), font: Arc::clone(&font), sample_rate: 48000 };
         let (pending, budget) = voice(resources, 480, 960);
         let life = life();
         let state = Arc::clone(&life.status);
@@ -277,35 +199,18 @@ fn owned_voice_loop_wrap_and_clock_discontinuity_cancel_without_allocating_outpu
 }
 #[test]
 fn canceled_queued_command_releases_accounting_even_when_never_started() {
-    assert!(
-        size_of::<Command>() <= 128,
-        "plugin output must preserve small native command messages"
-    );
+    assert!(size_of::<Command>() <= 128, "plugin output must preserve small native command messages");
     let doc = document();
     let index = PlaybackIndex::build(&doc, 48000);
     let font = font();
-    let (voice, budget) = voice(
-        Resources {
-            tempo: Arc::clone(&index.tempo),
-            font,
-            sample_rate: 48000,
-        },
-        480,
-        960,
-    );
+    let (voice, budget) = voice(Resources { tempo: Arc::clone(&index.tempo), font, sample_rate: 48000 }, 480, 960);
     let life = life();
     let state = Arc::clone(&life.status);
     let alive = Arc::clone(&life.alive);
-    let queued = Command::PluginMidi {
-        voice: Box::new(voice),
-        life,
-    };
+    let queued = Command::PluginMidi { voice: Box::new(voice), life };
     drop(queued);
     assert_eq!(budget.used(), 0);
-    assert_eq!(
-        Status::decode(state.load(Ordering::Acquire)),
-        Status::Canceled
-    );
+    assert_eq!(Status::decode(state.load(Ordering::Acquire)), Status::Canceled);
     assert!(!alive.load(Ordering::Acquire));
 }
 
@@ -314,15 +219,8 @@ fn externally_revoked_alive_flag_finalizes_status_even_without_another_render_bl
     let doc = document();
     let index = PlaybackIndex::build(&doc, 48000);
     for started in [false, true] {
-        let (prepared, budget) = voice(
-            Resources {
-                tempo: Arc::clone(&index.tempo),
-                font: font(),
-                sample_rate: 48000,
-            },
-            480,
-            960,
-        );
+        let (prepared, budget) =
+            voice(Resources { tempo: Arc::clone(&index.tempo), font: font(), sample_rate: 48000 }, 480, 960);
         let life = life();
         let alive = Arc::clone(&life.alive);
         let state = Arc::clone(&life.status);
@@ -331,17 +229,11 @@ fn externally_revoked_alive_flag_finalizes_status_even_without_another_render_bl
             alive.store(false, Ordering::Release);
             drop(voice);
         } else {
-            let queued = Command::PluginMidi {
-                voice: Box::new(prepared),
-                life,
-            };
+            let queued = Command::PluginMidi { voice: Box::new(prepared), life };
             alive.store(false, Ordering::Release);
             drop(queued);
         }
-        assert_eq!(
-            Status::decode(state.load(Ordering::Acquire)),
-            Status::Canceled
-        );
+        assert_eq!(Status::decode(state.load(Ordering::Acquire)), Status::Canceled);
         assert_eq!(budget.used(), 0);
     }
 }

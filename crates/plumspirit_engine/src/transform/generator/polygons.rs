@@ -1,35 +1,25 @@
-//! Polygons (§156, `gen.polygons`; `docs/GENERATORS.md` "Polygons"): the
-//! regular hexagon inscribed in the generation box's ellipse (a vertex at
-//! the top), its outline one cell wide inside it, and the contract's 25
-//! functions (catalog ids `c01_…` … `c25_…`, switch = id, controls
-//! `<id>.<name>`), drawn by the shared region rasterizer
+//! Polygons (§156, `gen.polygons`; `docs/GENERATORS.md` "Polygons"): the regular hexagon inscribed in the generation
+//! box's ellipse (a vertex at the top), its outline one cell wide inside it, and the contract's 25 functions (catalog
+//! ids `c01_…` … `c25_…`, switch = id, controls `<id>.<name>`), drawn by the shared region rasterizer
 //! (`generator/region.rs`).
 //!
-//! Shapes live in grid space (u = ticks / step, v = rows): a polygon is
-//! built about its centre ("local" coordinates), then mapped and placed.
-//! The pipeline, in this order:
+//! Shapes live in grid space (u = ticks / step, v = rows): a polygon is built about its centre ("local" coordinates),
+//! then mapped and placed. The pipeline, in this order:
 //!
-//! 1. **Vertices** — c01 Side Count, c02 Regular Polygon (equal sides on
-//!    the grid) or c04 Radius, c03 Irregular Polygon (vertices in ‰ of
-//!    the box); c15 Per-Vertex Angle, c14 Per-Vertex Radius, c06 Star /
-//!    Inner-Radius Mode (a vertex between every two at an inner radius),
-//!    c25 seeded vertex moves, c05 Rotation.
-//! 2. **Corners and morph** — c16 Chamfer Corners, c17 Rounded Corners (a
-//!    star's reflex corners stay sharp), c25's morph towards the polygon's
-//!    circle (or ellipse).
+//! 1. **Vertices** — c01 Side Count, c02 Regular Polygon (equal sides on the grid) or c04 Radius, c03 Irregular Polygon
+//!    (vertices in ‰ of the box); c15 Per-Vertex Angle, c14 Per-Vertex Radius, c06 Star / Inner-Radius Mode (a vertex
+//!    between every two at an inner radius), c25 seeded vertex moves, c05 Rotation.
+//! 2. **Corners and morph** — c16 Chamfer Corners, c17 Rounded Corners (a star's reflex corners stay sharp), c25's
+//!    morph towards the polygon's circle (or ellipse).
 //! 3. **Maps** — c23 Perspective (a keystone over the shape), c22 Skew and
 //!    Twist (each point turned by an angle growing with its radius).
-//! 4. **Outline and rings** — c07 places the outline (outside by default
-//!    with the function, centred, or inside as without it), c09 thicker,
-//!    c13 Concentric Polygons inside; a convex shape is offset exactly, any
-//!    other along the rays from its centre (star-shaped rings, scanned
-//!    even–odd).
-//! 5. **Interior** — nothing, or (c08) filled; c10 Radial Spokes, c11
-//!    Triangulated Fill (a fan of triangles, subdivided), c12 Scanline Fill
-//!    drawn where they are (filled: where they are not).
-//! 6. **Brushes** — c18 a subchannel per edge (a list, cycled), c20 every
-//!    Nth cell per edge (a list, cycled), c21 velocity / gate gradients
-//!    along each edge, c19 accented cells round the vertices.
+//! 4. **Outline and rings** — c07 places the outline (outside by default with the function, centred, or inside as
+//!    without it), c09 thicker, c13 Concentric Polygons inside; a convex shape is offset exactly, any other along the
+//!    rays from its centre (star-shaped rings, scanned even–odd).
+//! 5. **Interior** — nothing, or (c08) filled; c10 Radial Spokes, c11 Triangulated Fill (a fan of triangles,
+//!    subdivided), c12 Scanline Fill drawn where they are (filled: where they are not).
+//! 6. **Brushes** — c18 a subchannel per edge (a list, cycled), c20 every Nth cell per edge (a list, cycled), c21
+//!    velocity / gate gradients along each edge, c19 accented cells round the vertices.
 //! 7. **Copies** — c24 tiles the box: the polygon's own tiling (triangles,
 //!    squares, hexagons edge to edge), hexagonal packing or a square grid.
 //!
@@ -39,19 +29,14 @@ use super::super::param::*;
 use super::super::registry::{BuildCtx, ToolDef, ToolSpec};
 use super::super::rng::Rng;
 use super::super::{Curve, Kernel, TransformError};
+use super::Frame;
 use super::draw::Grad;
-use super::pen::Draw;
-use super::region::{CellAccent, CopySpec, GDir, P2, Poly, RingSpec, Role, Scene, Style};
-use super::{Frame, Shapes};
+use super::region::{CellAccent, CopySpec, GDir, OfScene, P2, Poly, RingSpec, Role, Scene, Style};
 use crate::midi::group_digits;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::OnceLock;
 
-pub const POLYGONS: ToolDef = ToolDef {
-    id: "gen.polygons",
-    spec: polygons_spec,
-    build: polygons_build,
-};
+pub const POLYGONS: ToolDef = ToolDef { id: "gen.polygons", spec: polygons_spec, build: polygons_build };
 
 /// The contract's 25 functions (catalog id, name, order).
 pub const FUNCTIONS: &[(&str, &str, u16)] = &[
@@ -75,36 +60,17 @@ pub const FUNCTIONS: &[(&str, &str, u16)] = &[
     ("c18_per_edge_subchannels", "Per-Edge Subchannels", 180),
     ("c19_vertex_accents", "Vertex Accents", 190),
     ("c20_per_edge_density", "Per-Edge Density", 200),
-    (
-        "c21_velocity_gate_edge_gradients",
-        "Velocity/Gate Edge Gradients",
-        210,
-    ),
+    ("c21_velocity_gate_edge_gradients", "Velocity/Gate Edge Gradients", 210),
     ("c22_twist_skew", "Twist / Skew", 220),
     ("c23_perspective", "Perspective", 230),
     ("c24_tessellation_tiling", "Tessellation / Tiling", 240),
-    (
-        "c25_seeded_vertex_perturbation_shape_morph",
-        "Seeded Vertex Perturbation / Shape Morph",
-        250,
-    ),
+    ("c25_seeded_vertex_perturbation_shape_morph", "Seeded Vertex Perturbation / Shape Morph", 250),
 ];
 
-const FIT: &[&str] = &[
-    "Vertices on the box's inscribed circle",
-    "As large as fits the box",
-];
-const PLACEMENT: &[&str] = &[
-    "Outside the shape",
-    "Centered on its edge",
-    "Inside the shape",
-];
+const FIT: &[&str] = &["Vertices on the box's inscribed circle", "As large as fits the box"];
+const PLACEMENT: &[&str] = &["Outside the shape", "Centered on its edge", "Inside the shape"];
 const FAN: &[&str] = &["The first vertex", "The center"];
-const TILES: &[&str] = &[
-    "The polygon's own tiling",
-    "Hexagonal packing",
-    "Square grid",
-];
+const TILES: &[&str] = &["The polygon's own tiling", "Hexagonal packing", "Square grid"];
 
 /// The base's side count.
 pub const BASE_SIDES: u32 = 6;
@@ -123,142 +89,58 @@ const EDGE_SEGS: usize = 64;
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const POLYGONS_HELP: &[(&str, &str)] = &[
-    (
-        "c01_side_count",
-        "Sets how many sides the polygon has instead of six.",
-    ),
-    (
-        "c01_side_count.sides",
-        "How many sides (and corners) the polygon has.",
-    ),
+    ("c01_side_count", "Sets how many sides the polygon has instead of six."),
+    ("c01_side_count.sides", "How many sides (and corners) the polygon has."),
     (
         "c02_regular_polygon",
         "Makes every side and angle equal on the grid instead of stretching the polygon to the box.",
     ),
-    (
-        "c03_irregular_polygon",
-        "Draws a polygon through corners you place instead of a regular one.",
-    ),
-    (
-        "c04_radius",
-        "Sets the polygon's size by its radius instead of fitting it to the box.",
-    ),
+    ("c03_irregular_polygon", "Draws a polygon through corners you place instead of a regular one."),
+    ("c04_radius", "Sets the polygon's size by its radius instead of fitting it to the box."),
     ("c05_rotation", "Turns the polygon about its center."),
     (
         "c06_star_inner_radius_mode",
         "Turns the polygon into a star by adding an inner corner between every two corners.",
     ),
-    (
-        "c07_outline",
-        "Chooses where the outline's cells lie against the shape's edge.",
-    ),
-    (
-        "c08_filled_polygon",
-        "Fills the whole inside of the polygon with notes instead of drawing only its outline.",
-    ),
+    ("c07_outline", "Chooses where the outline's cells lie against the shape's edge."),
+    ("c08_filled_polygon", "Fills the whole inside of the polygon with notes instead of drawing only its outline."),
     ("c09_border_thickness", "Makes the outline thicker."),
-    (
-        "c09_border_thickness.size",
-        "How thick the outline is, in grid units.",
-    ),
-    (
-        "c10_radial_spokes",
-        "Draws lines from the center to the corners.",
-    ),
-    (
-        "c11_triangulated_fill",
-        "Divides the inside into triangles and draws their edges.",
-    ),
-    (
-        "c11_triangulated_fill.from",
-        "Where the triangles fan out from: the first corner or the center.",
-    ),
+    ("c09_border_thickness.size", "How thick the outline is, in grid units."),
+    ("c10_radial_spokes", "Draws lines from the center to the corners."),
+    ("c11_triangulated_fill", "Divides the inside into triangles and draws their edges."),
+    ("c11_triangulated_fill.from", "Where the triangles fan out from: the first corner or the center."),
     (
         "c12_scanline_fill",
         "Fills the inside with whole rows of notes at a spacing (or, with Filled Polygon, cuts them out).",
     ),
-    (
-        "c12_scanline_fill.spacing",
-        "How many rows apart the filled rows are.",
-    ),
-    (
-        "c13_concentric_polygons",
-        "Draws outlines inside the polygon, one inside the other.",
-    ),
-    (
-        "c13_concentric_polygons.count",
-        "How many outlines are drawn inside the polygon.",
-    ),
-    (
-        "c14_per_vertex_radius",
-        "Gives each corner its own distance from the center, set by a curve.",
-    ),
+    ("c12_scanline_fill.spacing", "How many rows apart the filled rows are."),
+    ("c13_concentric_polygons", "Draws outlines inside the polygon, one inside the other."),
+    ("c13_concentric_polygons.count", "How many outlines are drawn inside the polygon."),
+    ("c14_per_vertex_radius", "Gives each corner its own distance from the center, set by a curve."),
     (
         "c15_per_vertex_angle",
         "Turns each corner a little about the center, set by a curve, so the corners are spaced unevenly.",
     ),
-    (
-        "c15_per_vertex_angle.most",
-        "The farthest a corner may turn, as a share of the angle between corners.",
-    ),
+    ("c15_per_vertex_angle.most", "The farthest a corner may turn, as a share of the angle between corners."),
     ("c16_chamfer_corners", "Cuts the corners off at an angle."),
-    (
-        "c16_chamfer_corners.size",
-        "How much of each corner is cut off, in grid units.",
-    ),
+    ("c16_chamfer_corners.size", "How much of each corner is cut off, in grid units."),
     ("c17_rounded_corners", "Rounds off the corners."),
-    (
-        "c18_per_edge_subchannels",
-        "Gives each side of the outline a subchannel (color) from a list.",
-    ),
-    (
-        "c19_vertex_accents",
-        "Accents the notes around each corner with a louder velocity.",
-    ),
-    (
-        "c19_vertex_accents.velocity",
-        "The velocity of the accented notes at the corners.",
-    ),
-    (
-        "c20_per_edge_density",
-        "Draws only every Nth cell along each side, set per side from a list.",
-    ),
+    ("c18_per_edge_subchannels", "Gives each side of the outline a subchannel (color) from a list."),
+    ("c19_vertex_accents", "Accents the notes around each corner with a louder velocity."),
+    ("c19_vertex_accents.velocity", "The velocity of the accented notes at the corners."),
+    ("c20_per_edge_density", "Draws only every Nth cell along each side, set per side from a list."),
     (
         "c21_velocity_gate_edge_gradients",
         "Changes velocity and gate along every side, from its start corner to its end corner.",
     ),
-    (
-        "c21_velocity_gate_edge_gradients.vel_from",
-        "The velocity where each side starts.",
-    ),
-    (
-        "c21_velocity_gate_edge_gradients.vel_to",
-        "The velocity where each side ends.",
-    ),
-    (
-        "c21_velocity_gate_edge_gradients.gate_from",
-        "The gate (share of the cell) where each side starts.",
-    ),
-    (
-        "c22_twist_skew",
-        "Slants the polygon and twists it, bending straight sides into spirals.",
-    ),
-    (
-        "c23_perspective",
-        "Narrows (or widens) the top of the polygon as if it is seen in perspective.",
-    ),
-    (
-        "c24_tessellation_tiling",
-        "Fills the box with copies of the polygon, like tiles.",
-    ),
-    (
-        "c24_tessellation_tiling.radius",
-        "The size of each tile, from its center to its farthest corner, in grid units.",
-    ),
-    (
-        "c24_tessellation_tiling.gap",
-        "The space left between neighboring tiles, in grid units.",
-    ),
+    ("c21_velocity_gate_edge_gradients.vel_from", "The velocity where each side starts."),
+    ("c21_velocity_gate_edge_gradients.vel_to", "The velocity where each side ends."),
+    ("c21_velocity_gate_edge_gradients.gate_from", "The gate (share of the cell) where each side starts."),
+    ("c22_twist_skew", "Slants the polygon and twists it, bending straight sides into spirals."),
+    ("c23_perspective", "Narrows (or widens) the top of the polygon as if it is seen in perspective."),
+    ("c24_tessellation_tiling", "Fills the box with copies of the polygon, like tiles."),
+    ("c24_tessellation_tiling.radius", "The size of each tile, from its center to its farthest corner, in grid units."),
+    ("c24_tessellation_tiling.gap", "The space left between neighboring tiles, in grid units."),
     (
         "c25_seeded_vertex_perturbation_shape_morph",
         "Moves the corners at random (seeded) and can round the polygon toward a circle.",
@@ -506,12 +388,7 @@ struct Cfg {
 impl Cfg {
     fn read(p: &Params) -> Cfg {
         let on = |id: &str| p.flag(id);
-        let mut c = Cfg {
-            sides: BASE_SIDES,
-            placement: 2,
-            thick: 1.0,
-            ..Cfg::default()
-        };
+        let mut c = Cfg { sides: BASE_SIDES, placement: 2, thick: 1.0, ..Cfg::default() };
         if on("c01_side_count") {
             c.sides = p.int("c01_side_count.sides").clamp(3, 64) as u32;
         }
@@ -523,12 +400,7 @@ impl Cfg {
             let pts: Vec<P2> = v
                 .chunks_exact(2)
                 .take(MAX_VERTICES)
-                .map(|q| {
-                    (
-                        q[0].clamp(0, 1000) as f64 / 1000.0,
-                        q[1].clamp(0, 1000) as f64 / 1000.0,
-                    )
-                })
+                .map(|q| (q[0].clamp(0, 1000) as f64 / 1000.0, q[1].clamp(0, 1000) as f64 / 1000.0))
                 .collect();
             c.irregular = Some(pts);
         }
@@ -536,10 +408,7 @@ impl Cfg {
             c.radius = Some(p.float("c04_radius.radius").clamp(1.0, 4096.0));
         }
         if on("c05_rotation") {
-            c.rotate = p
-                .float("c05_rotation.angle")
-                .clamp(-180.0, 180.0)
-                .to_radians();
+            c.rotate = p.float("c05_rotation.angle").clamp(-180.0, 180.0).to_radians();
         }
         if on("c06_star_inner_radius_mode") {
             c.star = Some((p.float("c06_star_inner_radius_mode.inner") / 100.0).clamp(0.05, 0.95));
@@ -561,10 +430,7 @@ impl Cfg {
             ));
         }
         if on("c12_scanline_fill") {
-            c.scan = Some((
-                p.int("c12_scanline_fill.spacing").max(2),
-                p.int("c12_scanline_fill.phase").max(0),
-            ));
+            c.scan = Some((p.int("c12_scanline_fill.spacing").max(2), p.int("c12_scanline_fill.phase").max(0)));
         }
         if on("c13_concentric_polygons") {
             c.nest = Some((
@@ -589,11 +455,7 @@ impl Cfg {
         }
         if on("c18_per_edge_subchannels") {
             let v = p.list("c18_per_edge_subchannels.subs");
-            c.subs = Some(if v.is_empty() {
-                vec![0]
-            } else {
-                v.iter().map(|&s| s.clamp(0, 4095) as u32).collect()
-            });
+            c.subs = Some(if v.is_empty() { vec![0] } else { v.iter().map(|&s| s.clamp(0, 4095) as u32).collect() });
         }
         if on("c19_vertex_accents") {
             c.accent = Some((
@@ -603,11 +465,7 @@ impl Cfg {
         }
         if on("c20_per_edge_density") {
             let v = p.list("c20_per_edge_density.every");
-            c.density = Some(if v.is_empty() {
-                vec![1.0]
-            } else {
-                v.iter().map(|&k| k.clamp(1, 64) as f64).collect()
-            });
+            c.density = Some(if v.is_empty() { vec![1.0] } else { v.iter().map(|&k| k.clamp(1, 64) as f64).collect() });
         }
         if on("c21_velocity_gate_edge_gradients") {
             let k = "c21_velocity_gate_edge_gradients";
@@ -620,12 +478,8 @@ impl Cfg {
         }
         if on("c22_twist_skew") {
             c.twist = Some((
-                p.float("c22_twist_skew.skew")
-                    .clamp(-75.0, 75.0)
-                    .to_radians(),
-                p.float("c22_twist_skew.twist")
-                    .clamp(-720.0, 720.0)
-                    .to_radians(),
+                p.float("c22_twist_skew.skew").clamp(-75.0, 75.0).to_radians(),
+                p.float("c22_twist_skew.twist").clamp(-720.0, 720.0).to_radians(),
             ));
         }
         if on("c23_perspective") {
@@ -669,9 +523,8 @@ impl Cfg {
     }
 }
 
-/// A shape about its centre (local grid units): its vertices (counter-
-/// clockwise, the first at the top for a regular polygon), its circle's
-/// radii (for the morph), and the size it was built at.
+/// A shape about its centre (local grid units): its vertices (counter- clockwise, the first at the top for a regular
+/// polygon), its circle's radii (for the morph), and the size it was built at.
 #[derive(Clone, Debug)]
 struct Local {
     verts: Vec<P2>,
@@ -679,8 +532,7 @@ struct Local {
     ry: f64,
 }
 
-/// One copy of the shape, placed: its outline (sides tagged by edge), its
-/// vertices and edges after the maps, centre.
+/// One copy of the shape, placed: its outline (sides tagged by edge), its vertices and edges after the maps, centre.
 #[derive(Clone, Debug)]
 struct Placed {
     shape: Poly,
@@ -732,8 +584,7 @@ fn area(pts: &[P2]) -> f64 {
         / 2.0
 }
 
-/// Each edge of `poly` (sides kept) cut into pieces of at most one grid
-/// unit, at most [`EDGE_SEGS`] per edge.
+/// Each edge of `poly` (sides kept) cut into pieces of at most one grid unit, at most [`EDGE_SEGS`] per edge.
 fn densify(poly: &Poly) -> Poly {
     let n = poly.pts.len();
     let mut pts = Vec::with_capacity(n * 4);
@@ -741,11 +592,7 @@ fn densify(poly: &Poly) -> Poly {
     for i in 0..n {
         let (a, b) = poly.edge(i);
         let len = (b.0 - a.0).hypot(b.1 - a.1);
-        let k = if len.is_finite() {
-            (len.ceil() as usize).clamp(1, EDGE_SEGS)
-        } else {
-            1
-        };
+        let k = if len.is_finite() { (len.ceil() as usize).clamp(1, EDGE_SEGS) } else { 1 };
         for j in 0..k {
             let t = j as f64 / k as f64;
             pts.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
@@ -776,33 +623,17 @@ struct Polygons {
 
 impl Polygons {
     fn new(cfg: Cfg) -> Polygons {
-        Polygons {
-            cfg,
-            built: OnceLock::new(),
-        }
-    }
-
-    fn built(&self, f: &Frame) -> &(Scene, Style) {
-        self.built.get_or_init(|| match self.copies(f) {
-            Ok(cs) => (self.scene(&cs), self.style(f, &cs)),
-            Err(_) => (Scene::default(), Style::default()),
-        })
+        Polygons { cfg, built: OnceLock::new() }
     }
 
     /// The box in grid space: `[u0, v0, u1, v1]`.
     fn bx(f: &Frame) -> [f64; 4] {
         let step = f.step as f64;
-        [
-            f.t0 as f64 / step,
-            f64::from(f.lo),
-            f.t1 as f64 / step,
-            f64::from(f.hi) + 1.0,
-        ]
+        [f.t0 as f64 / step, f64::from(f.lo), f.t1 as f64 / step, f64::from(f.hi) + 1.0]
     }
 
-    /// The shape about its centre for a box of `w` × `h` grid units (or a
-    /// tile of radius `tile`), with `rng` for the perturbation; and the
-    /// centre's offset from the box's centre (c02's fit).
+    /// The shape about its centre for a box of `w` × `h` grid units (or a tile of radius `tile`), with `rng` for the
+    /// perturbation; and the centre's offset from the box's centre (c02's fit).
     fn local(&self, w: f64, h: f64, tile: Option<f64>, rng: &mut Rng) -> (Local, P2) {
         let c = &self.cfg;
         // The radii the regular vertices lie on.
@@ -822,24 +653,14 @@ impl Polygons {
             Some(v) => {
                 // Box fractions about the centre; with a size (a tile, c04,
                 // c02): in a square, its farthest vertex at that radius.
-                let target = tile
-                    .or(c.radius)
-                    .or((c.regular == Some(0)).then_some(w.min(h) / 2.0));
-                let (sw, sh) = if c.regular.is_some() || target.is_some() {
-                    (w.min(h), w.min(h))
-                } else {
-                    (w, h)
-                };
+                let target = tile.or(c.radius).or((c.regular == Some(0)).then_some(w.min(h) / 2.0));
+                let (sw, sh) = if c.regular.is_some() || target.is_some() { (w.min(h), w.min(h)) } else { (w, h) };
                 stretch = ((sw / 2.0).max(1e-12), (sh / 2.0).max(1e-12));
-                let mut pts: Vec<P2> = v
-                    .iter()
-                    .map(|&(x, y)| ((x - 0.5) * sw, (y - 0.5) * sh))
-                    .collect();
+                let mut pts: Vec<P2> = v.iter().map(|&(x, y)| ((x - 0.5) * sw, (y - 0.5) * sh)).collect();
                 if let Some(r) = target {
                     let far = pts.iter().fold(0.0f64, |a, p| a.max(p.0.hypot(p.1)));
                     if far > 0.0 {
-                        pts.iter_mut()
-                            .for_each(|p| *p = (p.0 * r / far, p.1 * r / far));
+                        pts.iter_mut().for_each(|p| *p = (p.0 * r / far, p.1 * r / far));
                     }
                 }
                 pts
@@ -929,15 +750,9 @@ impl Polygons {
         let (mut rx, mut ry) = (rx, ry);
         if fit_box {
             // As large as fits the box, centred in it.
-            let b = verts.iter().fold(
-                [
-                    f64::INFINITY,
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::NEG_INFINITY,
-                ],
-                |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)],
-            );
+            let b = verts.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| {
+                [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
+            });
             let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
             let s = (w / bw.max(1e-12)).min(h / bh.max(1e-12));
             if s.is_finite() && s > 0.0 {
@@ -957,18 +772,8 @@ impl Polygons {
     /// The maps for shape `l` (c22, c23).
     fn maps(&self, l: &Local) -> Maps2 {
         let c = &self.cfg;
-        let b = l
-            .verts
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |b, p| {
-                (b.0.min(p.1), b.1.max(p.1))
-            });
-        let rmax = l
-            .verts
-            .iter()
-            .fold(0.0f64, |a, p| a.max(p.0.hypot(p.1)))
-            .max(l.rx.max(l.ry))
-            .max(1e-9);
+        let b = l.verts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |b, p| (b.0.min(p.1), b.1.max(p.1)));
+        let rmax = l.verts.iter().fold(0.0f64, |a, p| a.max(p.0.hypot(p.1))).max(l.rx.max(l.ry)).max(1e-9);
         Maps2 {
             persp: c.persp.filter(|_| b.1 > b.0).map(|k| (k, b.0, b.1 - b.0)),
             skew: c.twist.map_or(0.0, |t| t.0),
@@ -976,8 +781,7 @@ impl Polygons {
         }
     }
 
-    /// Shape `l` placed at `centre` (grid space): corners, morph, maps,
-    /// line features.
+    /// Shape `l` placed at `centre` (grid space): corners, morph, maps, line features.
     fn place(&self, l: &Local, centre: P2) -> Placed {
         let c = &self.cfg;
         let n = l.verts.len();
@@ -1023,13 +827,9 @@ impl Polygons {
         }
         if let Some((centred, levels)) = c.tri {
             let fan: Vec<[P2; 3]> = if centred {
-                (0..n)
-                    .map(|i| [(0.0, 0.0), l.verts[i], l.verts[(i + 1) % n]])
-                    .collect()
+                (0..n).map(|i| [(0.0, 0.0), l.verts[i], l.verts[(i + 1) % n]]).collect()
             } else {
-                (1..n.saturating_sub(1))
-                    .map(|i| [l.verts[0], l.verts[i], l.verts[i + 1]])
-                    .collect()
+                (1..n.saturating_sub(1)).map(|i| [l.verts[0], l.verts[i], l.verts[i + 1]]).collect()
             };
             let m = 1u32 << levels;
             let lerp = |a: P2, b: P2, t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
@@ -1047,13 +847,7 @@ impl Polygons {
                 }
             }
         }
-        Placed {
-            shape,
-            verts,
-            centre: at((0.0, 0.0)),
-            lines,
-            radii: (l.rx, l.ry),
-        }
+        Placed { shape, verts, centre: at((0.0, 0.0)), lines, radii: (l.rx, l.ry) }
     }
 
     /// The line segments one copy draws.
@@ -1068,16 +862,14 @@ impl Polygons {
         spokes + tri
     }
 
-    /// The tiles' centres (and whether each is turned half round) for box
-    /// `b`, or the cap's sentence.
+    /// The tiles' centres (and whether each is turned half round) for box `b`, or the cap's sentence.
     fn tiles(&self, b: [f64; 4]) -> Result<Vec<(P2, bool)>, TransformError> {
         let c = &self.cfg;
         let Some((layout, r, gap)) = c.tile else {
             return Ok(vec![(((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0), false)]);
         };
         let n = c.sides as usize;
-        let own =
-            layout == 0 && c.irregular().is_none() && c.star.is_none() && matches!(n, 3 | 4 | 6);
+        let own = layout == 0 && c.irregular().is_none() && c.star.is_none() && matches!(n, 3 | 4 | 6);
         let too_many = |k: u64| {
             TransformError::TooLarge(format!(
                 "Tessellation / Tiling would place {} tiles; at most {} are allowed — use a larger tile radius or gap, or a smaller box.",
@@ -1105,11 +897,7 @@ impl Polygons {
                     };
                     (e(0), e(1), Some((2.0 * a * n0.0, 2.0 * a * n0.1)))
                 }
-                _ => (
-                    (2.0 * a * n0.0, 2.0 * a * n0.1),
-                    (2.0 * a * n1.0, 2.0 * a * n1.1),
-                    None,
-                ),
+                _ => ((2.0 * a * n0.0, 2.0 * a * n0.1), (2.0 * a * n1.0, 2.0 * a * n1.1), None),
             }
         } else {
             let rr = r + gap / 2.0;
@@ -1122,9 +910,7 @@ impl Polygons {
         // The row vector: the most horizontal of t1, t2, t1 − t2.
         let cands = [t1, t2, (t1.0 - t2.0, t1.1 - t2.1)];
         let slope = |t: P2| t.1.abs() / t.0.hypot(t.1).max(1e-300);
-        let i_row = (0..3)
-            .min_by(|&x, &y| slope(cands[x]).total_cmp(&slope(cands[y])))
-            .unwrap_or(0);
+        let i_row = (0..3).min_by(|&x, &y| slope(cands[x]).total_cmp(&slope(cands[y]))).unwrap_or(0);
         let row = cands[i_row];
         let col = if i_row == 0 { t2 } else { t1 };
         let det = row.0 * col.1 - row.1 * col.0;
@@ -1132,11 +918,7 @@ impl Polygons {
         let per_cell = if turned.is_some() { 2.0 } else { 1.0 };
         let est = w * h / det.abs().max(1e-300) * per_cell;
         if !(est.is_finite() && det.abs() > 1e-12) || est > (4 * TILE_CAP) as f64 {
-            return Err(too_many(if est.is_finite() && est < 1e18 {
-                est as u64
-            } else {
-                u64::MAX
-            }));
+            return Err(too_many(if est.is_finite() && est < 1e18 { est as u64 } else { u64::MAX }));
         }
         let origin = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
         let offsets: Vec<(P2, bool)> = match turned {
@@ -1149,9 +931,7 @@ impl Polygons {
         let mut out = Vec::new();
         for &(off, flip) in &offsets {
             let js = corners.iter().map(|&q| jof((q.0 - off.0, q.1 - off.1)));
-            let (jlo, jhi) = js.fold((f64::INFINITY, f64::NEG_INFINITY), |a, j| {
-                (a.0.min(j), a.1.max(j))
-            });
+            let (jlo, jhi) = js.fold((f64::INFINITY, f64::NEG_INFINITY), |a, j| (a.0.min(j), a.1.max(j)));
             let (jlo, jhi) = (jlo.ceil() - 1.0, jhi.floor() + 1.0);
             let mut j = jlo;
             while j <= jhi {
@@ -1201,9 +981,7 @@ impl Polygons {
         let tiles = self.tiles(b)?;
         let mut out = Vec::with_capacity(tiles.len());
         for (k, &(centre, flip)) in tiles.iter().enumerate() {
-            let mut rng = Rng::new(
-                f.seed ^ 0x504F_4C59_3235 ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-            );
+            let mut rng = Rng::new(f.seed ^ 0x504F_4C59_3235 ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let (mut l, shift) = self.local(w, h, c.tile.map(|t| t.1), &mut rng);
             if flip {
                 l.verts.iter_mut().for_each(|p| *p = (-p.0, -p.1));
@@ -1245,8 +1023,7 @@ impl Polygons {
         Ok(())
     }
 
-    /// The scene: per copy its outline band's rings and the concentric
-    /// outlines', its edges, its line features.
+    /// The scene: per copy its outline band's rings and the concentric outlines', its edges, its line features.
     fn scene(&self, copies: &[Placed]) -> Scene {
         let c = &self.cfg;
         let th = c.thick;
@@ -1263,18 +1040,9 @@ impl Polygons {
             let id = k as u16;
             let convex = p.shape.is_convex();
             let off = |d: f64| {
-                if convex {
-                    p.shape.offset(d)
-                } else {
-                    p.shape.polar_offset(p.centre, d)
-                }
+                if convex { p.shape.offset(d) } else { p.shape.polar_offset(p.centre, d) }
             };
-            let ring = |poly: Poly, role: Role| RingSpec {
-                convex: poly.is_convex(),
-                poly,
-                role,
-                copy: id,
-            };
+            let ring = |poly: Poly, role: Role| RingSpec { convex: poly.is_convex(), poly, role, copy: id };
             rings.push(ring(off(a), Role::Outer));
             rings.push(ring(off(a - th), Role::Inner));
             if let Some((n, sp)) = c.nest {
@@ -1308,9 +1076,7 @@ impl Polygons {
                 centre: p.centre,
                 corner: p.verts.first().copied().unwrap_or(p.centre),
                 radii: (p.radii.0, p.radii.1, 0.0),
-                side_segs: (0..nv)
-                    .map(|i| (p.verts[i], p.verts[(i + 1) % nv]))
-                    .collect(),
+                side_segs: (0..nv).map(|i| (p.verts[i], p.verts[(i + 1) % nv])).collect(),
             });
             lines.extend(p.lines.iter().copied());
         }
@@ -1320,36 +1086,18 @@ impl Polygons {
     /// How the scene is drawn: fills, edge brushes, gradients, accents.
     fn style(&self, f: &Frame, copies: &[Placed]) -> Style {
         let c = &self.cfg;
-        let mut st = Style {
-            filled: c.filled,
-            subs: c.subs.clone(),
-            ..Style::default()
-        };
+        let mut st = Style { filled: c.filled, subs: c.subs.clone(), ..Style::default() };
         if let Some((sp, ph)) = c.scan {
             // Counted from the lowest row any copy reaches.
-            let low = copies
-                .iter()
-                .map(|p| p.shape.bbox()[1])
-                .fold(f64::INFINITY, f64::min);
-            let r0 = if low.is_finite() {
-                (low.floor() as i64).saturating_add(ph)
-            } else {
-                i64::from(f.lo)
-            };
+            let low = copies.iter().map(|p| p.shape.bbox()[1]).fold(f64::INFINITY, f64::min);
+            let r0 = if low.is_finite() { (low.floor() as i64).saturating_add(ph) } else { i64::from(f.lo) };
             st.row_stripes.push((r0, sp));
         }
         if let Some(d) = &c.density {
             st.edge_dash = Some((1.0, d.clone(), 0.0));
         }
         if let Some((v0, v1, g0, g1)) = c.grad {
-            st.grads.push((
-                Grad {
-                    vel: Some((v0, v1)),
-                    gate: Some((g0, g1)),
-                    ..Grad::default()
-                },
-                GDir::Edge,
-            ));
+            st.grads.push((Grad { vel: Some((v0, v1)), gate: Some((g0, g1)), ..Grad::default() }, GDir::Edge));
         }
         if let Some((vel, radius)) = c.accent {
             let pts = copies.iter().flat_map(|p| p.verts.iter().copied());
@@ -1363,38 +1111,16 @@ impl Polygons {
 fn seg_dist(p: P2, a: P2, b: P2) -> f64 {
     let d = (b.0 - a.0, b.1 - a.1);
     let l2 = d.0 * d.0 + d.1 * d.1;
-    let t = if l2 > 0.0 {
-        (((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if l2 > 0.0 { (((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / l2).clamp(0.0, 1.0) } else { 0.0 };
     (p.0 - a.0 - t * d.0).hypot(p.1 - a.1 - t * d.1)
 }
 
-impl Shapes for Polygons {
-    fn draw(&self, f: &Frame, pen: &mut dyn Draw) -> bool {
-        let (scene, style) = self.built(f);
-        scene.draw(style, f.brush, f.step as f64, f.band(), pen)
-    }
-
-    fn bound(&self, f: &Frame) -> u64 {
-        let (scene, style) = self.built(f);
-        let b = scene.bound(style, f.band());
-        if b.is_finite() && b < u64::MAX as f64 {
-            b.ceil() as u64
-        } else {
-            u64::MAX
-        }
-    }
-
-    fn floor(&self, f: &Frame) -> u64 {
-        let (scene, style) = self.built(f);
-        let v = scene.floor(style, f.band());
-        if v.is_finite() && v < u64::MAX as f64 {
-            v as u64
-        } else {
-            0
-        }
+impl OfScene for Polygons {
+    fn built(&self, f: &Frame) -> &(Scene, Style) {
+        self.built.get_or_init(|| match self.copies(f) {
+            Ok(cs) => (self.scene(&cs), self.style(f, &cs)),
+            Err(_) => (Scene::default(), Style::default()),
+        })
     }
 }
 
@@ -1409,13 +1135,13 @@ fn polygons_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transform
 mod tests {
     use super::super::super::param::{ParamSet, ParamValue};
     use super::super::super::{Ctx, SourceStats};
+    use super::super::Shapes;
     use super::super::pen::{Counter, Pen};
     use super::*;
 
-    /// The lower bound never passes the count and the cheap bound never
-    /// falls below it, over seeded random settings (functions on with
-    /// probability ⅓, sizes drawn) in small boxes; refused settings are
-    /// refused before anything is built.
+    /// The lower bound never passes the count and the cheap bound never falls below it, over seeded random settings
+    /// (functions on with probability ⅓, sizes drawn) in small boxes; refused settings are refused before anything is
+    /// built.
     #[test]
     fn the_lower_bound_never_passes_the_count_and_the_bound_never_falls_below_it() {
         let spec = polygons_spec();
@@ -1451,31 +1177,14 @@ mod tests {
                 ("c23_perspective.top", 10.0, 300.0),
                 ("c24_tessellation_tiling.radius", 2.0, 12.0),
                 ("c24_tessellation_tiling.gap", 0.0, 3.0),
-                (
-                    "c25_seeded_vertex_perturbation_shape_morph.amount",
-                    0.0,
-                    50.0,
-                ),
-                (
-                    "c25_seeded_vertex_perturbation_shape_morph.morph",
-                    0.0,
-                    100.0,
-                ),
+                ("c25_seeded_vertex_perturbation_shape_morph.amount", 0.0, 50.0),
+                ("c25_seeded_vertex_perturbation_shape_morph.morph", 0.0, 100.0),
             ] {
                 p.set(k, ParamValue::Float(rng.range_f64(lo, hi)));
             }
-            p.set(
-                "c07_outline.placement",
-                ParamValue::Choice(rng.below(3) as u32),
-            );
-            p.set(
-                "c24_tessellation_tiling.layout",
-                ParamValue::Choice(rng.below(3) as u32),
-            );
-            p.set(
-                "c11_triangulated_fill.from",
-                ParamValue::Choice(rng.below(2) as u32),
-            );
+            p.set("c07_outline.placement", ParamValue::Choice(rng.below(3) as u32));
+            p.set("c24_tessellation_tiling.layout", ParamValue::Choice(rng.below(3) as u32));
+            p.set("c11_triangulated_fill.from", ParamValue::Choice(rng.below(2) as u32));
             let params = Params::new(&spec.params, &p);
             let mut c = Ctx::simple(960);
             c.cursor = rng.below(10_000);

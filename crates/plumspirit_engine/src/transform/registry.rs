@@ -14,18 +14,16 @@ pub enum Family {
     Interactive,
     /// Continuous geometry (skew, twirl, wave, clipping mask, …).
     Geometry,
-    /// Iterations (v0.9 §087 / §213, the owner's section): Paint V2 (the
-    /// owner's "Paint Extra") and — v1.0-beta1 B1-0099 — Duplicate V2 (the
-    /// former Paste Repeat (notes), id `paste_repeat_notes`).
+    /// Iterations (v0.9 §087 / §213, the owner's section): Paint V2 (the owner's "Paint Extra") and — v1.0-beta1
+    /// B1-0099 — Duplicate V2 (the former Paste Repeat (notes), id `paste_repeat_notes`).
     Iterations,
     /// The retained experimental tools.
     Experimental,
     /// v0.8 built-in plugins that run as tools (HZ-Chop, SAFOR): no
     /// advanced-function catalogue; credited in `crate::plugins`.
     Plugin,
-    /// v0.9 §088 (V09-S13): Paste Repeat. Since B1-0099 no registered tool
-    /// has this family (Duplicate V2 moved to Iterations); kept for the
-    /// catalog's history and old references.
+    /// v0.9 §088 (V09-S13): Paste Repeat. Since B1-0099 no registered tool has this family (Duplicate V2 moved to
+    /// Iterations); kept for the catalog's history and old references.
     PasteRepeat,
     /// v0.9 §151 (V09-S51): the Note Generators (5 Simple, 5 Advanced —
     /// `transform::generator`), in the Tools menu's Generator section.
@@ -57,21 +55,17 @@ pub struct ToolSpec {
     /// One sentence shown at the top of the window.
     pub summary: &'static str,
     pub params: Vec<ParamSpec>,
-    /// Names of the advanced functions (index 0 = function 1): ten for
-    /// the v0.7 tools, up to [`super::param::ADV_KEYS`]`.len()` (Paint has
-    /// fourteen); none for plugins.
+    /// Names of the advanced functions (index 0 = function 1): ten for the v0.7 tools, up to
+    /// [`super::param::ADV_KEYS`]`.len()` (Paint has fourteen); none for plugins.
     pub advanced: Vec<&'static str>,
-    /// v0.9 (V09-S33, §112, §237): functions declared by stable id — the
-    /// V09-S32 designs `n01 …`. Their switch is the id itself and their
-    /// controls are `<id>.<name>` (declared with `adv` 0: the definition
-    /// numbers them), so inserting, hiding or demoting any function never
-    /// moves another's settings. The definition places them after the frozen
-    /// [`ToolSpec::advanced`] functions and before the mandatory ones.
+    /// v0.9 (V09-S33, §112, §237): functions declared by stable id — the V09-S32 designs `n01 …`. Their switch is the
+    /// id itself and their controls are `<id>.<name>` (declared with `adv` 0: the definition numbers them), so
+    /// inserting, hiding or demoting any function never moves another's settings. The definition places them after the
+    /// frozen [`ToolSpec::advanced`] functions and before the mandatory ones.
     pub functions: Vec<FunctionSpec>,
     /// Whether the tool needs selected notes (generators may not).
     pub needs_selection: bool,
-    /// Whether the source should include the unselected notes around the
-    /// selection (`Source::context`).
+    /// Whether the source should include the unselected notes around the selection (`Source::context`).
     pub context: bool,
 }
 
@@ -83,9 +77,8 @@ pub struct FunctionSpec {
     pub id: &'static str,
     /// Display name (unique in the tool; a rename keeps the id).
     pub name: &'static str,
-    /// Composition slot from the tool catalog (§235: 110–490 core
-    /// behaviour, 500–790 output shaping; unique among the tool's new
-    /// functions).
+    /// Composition slot from the tool catalog (§235: 110–490 core behaviour, 500–790 output shaping; unique among the
+    /// tool's new functions).
     pub order: u16,
 }
 
@@ -119,14 +112,11 @@ impl ToolDef {
     /// v0.9 §098: an eligible tool's mandatory functions (offset drivers,
     /// overlaps, Control Sweep) wrap its kernel when one is switched on.
     ///
-    /// v1.0-beta2 B2-F01: values holding an execution order are checked
-    /// first; an invalid order refuses the build with its sentence (never
-    /// the declared order instead).
+    /// v1.0-beta2 B2-F01: values holding an execution order are checked first; an invalid order refuses the build with
+    /// its sentence (never the declared order instead).
     pub fn kernel(&self, set: &ParamSet, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
         if set.get_raw(super::order::ORDER_KEY).is_some() {
-            super::definition::definition(self)
-                .plan(set)
-                .map_err(TransformError::Invalid)?;
+            super::definition::definition(self).plan(set).map_err(TransformError::Invalid)?;
         }
         let spec = (self.spec)();
         let p = Params::new(&spec.params, set).with_keys(b.ctx.keys);
@@ -146,8 +136,7 @@ pub fn registry() -> &'static [ToolDef] {
     super::tools::ALL
 }
 
-/// The tool with this id (active tools only: a removed tool is not found —
-/// see [`removed_tool`] for its notice).
+/// The tool with this id (active tools only: a removed tool is not found — see [`removed_tool`] for its notice).
 pub fn tool(id: &str) -> Option<&'static ToolDef> {
     // B2-F14: historical visible names resolve to the unchanged stable id.
     let id = match id {
@@ -157,17 +146,15 @@ pub fn tool(id: &str) -> Option<&'static ToolDef> {
     registry().iter().find(|t| t.id == id)
 }
 
-/// A kernel behind a one-click command (v0.9 §117: Mute Notes / Unmute
-/// Notes): run through the platform (Preview, Undo, background jobs) but
-/// never listed, opened or saved as a tool.
+/// A kernel behind a one-click command (v0.9 §117: Mute Notes / Unmute Notes): run through the platform (Preview, Undo,
+/// background jobs) but never listed, opened or saved as a tool.
 pub fn command_tool(id: &str) -> Option<&'static ToolDef> {
     super::tools::COMMANDS.iter().find(|t| t.id == id)
 }
 
-/// Tools removed in v0.9 (§115, §116, §117, §238), by stable id, with the
-/// notice shown when an old preset or setting names one — never run another
-/// tool instead. The same entries as `docs/v0_9/LEGACY_MAP.toml` `[[removed]]`
-/// (a test compares them).
+/// Tools removed in v0.9 (§115, §116, §117, §238) and later (v1.3: Patterns — Generator / Manipulator, retired by the
+/// owner, D13-003), by stable id, with the notice shown when an old preset or setting names one — never run another
+/// tool instead. The same entries as `docs/v0_9/LEGACY_MAP.toml` `[[removed]]` (a test compares them).
 pub const REMOVED_TOOLS: &[(&str, &str)] = &[
     (
         "interpolate",
@@ -237,14 +224,15 @@ pub const REMOVED_TOOLS: &[(&str, &str)] = &[
         "recursive_tile",
         "Recursive Tile was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead.",
     ),
+    (
+        "pattern_tool",
+        "Patterns — Generator / Manipulator was removed in PlumSpirit 1.3 (the owner retired this tool). This preset cannot be applied; no other tool is run instead. Playlist Patterns are not affected.",
+    ),
 ];
 
 /// The notice of a removed tool (`None`: not a removed tool).
 pub fn removed_tool(id: &str) -> Option<&'static str> {
-    REMOVED_TOOLS
-        .iter()
-        .find(|(t, _)| *t == id)
-        .map(|(_, notice)| *notice)
+    REMOVED_TOOLS.iter().find(|(t, _)| *t == id).map(|(_, notice)| *notice)
 }
 
 #[cfg(test)]
@@ -252,9 +240,8 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    /// v0.9 §115–§117, §238: removed tools are gone from the active registry,
-    /// keep their notices (the same as docs/v0_9/LEGACY_MAP.toml), and the
-    /// one-click command kernels are separate from the tools.
+    /// v0.9 §115–§117, §238: removed tools are gone from the active registry, keep their notices (the same as
+    /// docs/v0_9/LEGACY_MAP.toml), and the one-click command kernels are separate from the tools.
     #[test]
     fn removed_tools_are_gone_and_keep_their_notices() {
         for (id, notice) in REMOVED_TOOLS {
@@ -268,20 +255,13 @@ mod tests {
         let ids: HashSet<&str> = registry().iter().map(|t| t.id).collect();
         for c in super::super::tools::COMMANDS {
             assert!(!ids.contains(c.id), "{} is both a tool and a command", c.id);
-            assert!(
-                (c.spec)().advanced.is_empty(),
-                "{}: a command has no advanced functions",
-                c.id
-            );
+            assert!((c.spec)().advanced.is_empty(), "{}: a command has no advanced functions", c.id);
             assert_eq!((c.spec)().id, c.id);
         }
         let mute = command_tool("mute_notes").expect("Mute Notes");
         assert_eq!((mute.spec)().name, "Mute Notes");
         // The notices are the legacy map's, word for word.
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/v0_9/LEGACY_MAP.toml"
-        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/v0_9/LEGACY_MAP.toml");
         let text = std::fs::read_to_string(path).expect("LEGACY_MAP.toml");
         // Table headers start a line; `# [[removed]] …` comments do not count.
         let mut map = Vec::new();
@@ -304,10 +284,7 @@ mod tests {
             };
             map.push((field("tool").unwrap(), field("notice").unwrap()));
         }
-        let ours: Vec<(String, String)> = REMOVED_TOOLS
-            .iter()
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect();
+        let ours: Vec<(String, String)> = REMOVED_TOOLS.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         assert_eq!(map, ours);
     }
 
@@ -321,41 +298,21 @@ mod tests {
             let mut keys = HashSet::new();
             for p in &s.params {
                 assert!(keys.insert(p.key), "{}: duplicate key {}", t.id, p.key);
-                assert!(
-                    usize::from(p.adv) <= s.advanced.len(),
-                    "{}: {}",
-                    t.id,
-                    p.key
-                );
+                assert!(usize::from(p.adv) <= s.advanced.len(), "{}: {}", t.id, p.key);
             }
             if s.family == Family::Plugin {
                 // Plugins have no advanced functions, and are credited.
                 assert!(s.advanced.is_empty(), "{}", t.id);
                 assert!(s.params.iter().all(|p| p.adv == 0), "{}", t.id);
-                assert!(
-                    crate::plugins::for_tool(t.id).is_some(),
-                    "{} uncredited",
-                    t.id
-                );
+                assert!(crate::plugins::for_tool(t.id).is_some(), "{} uncredited", t.id);
                 continue;
             }
-            assert!(
-                s.advanced.len() <= super::super::param::ADV_KEYS.len(),
-                "{}: too many advanced functions",
-                t.id
-            );
+            assert!(s.advanced.len() <= super::super::param::ADV_KEYS.len(), "{}: too many advanced functions", t.id);
             // Every advanced function is named and has its switch.
             for (i, name) in s.advanced.iter().enumerate() {
+                assert!(!name.is_empty(), "{}: advanced function {} unnamed", t.id, i + 1);
                 assert!(
-                    !name.is_empty(),
-                    "{}: advanced function {} unnamed",
-                    t.id,
-                    i + 1
-                );
-                assert!(
-                    s.params.iter().any(
-                        |p| p.key == super::super::param::ADV_KEYS[i] && p.adv == (i + 1) as u8
-                    ),
+                    s.params.iter().any(|p| p.key == super::super::param::ADV_KEYS[i] && p.adv == (i + 1) as u8),
                     "{}: advanced function {} has no switch",
                     t.id,
                     i + 1
@@ -363,19 +320,13 @@ mod tests {
             }
             let mut names = HashSet::new();
             for n in s.advanced.iter().chain(s.functions.iter().map(|f| &f.name)) {
-                assert!(
-                    names.insert(*n),
-                    "{}: advanced function named twice: {n}",
-                    t.id
-                );
+                assert!(names.insert(*n), "{}: advanced function named twice: {n}", t.id);
             }
             // V09-S33: functions declared by id have their switch (the id)
             // and their controls are not numbered by position in the spec.
             for f in &s.functions {
                 assert!(
-                    s.params
-                        .iter()
-                        .any(|p| p.key == f.id && p.kind == super::super::param::ParamKind::Bool),
+                    s.params.iter().any(|p| p.key == f.id && p.kind == super::super::param::ParamKind::Bool),
                     "{}: function {} has no switch",
                     t.id,
                     f.id

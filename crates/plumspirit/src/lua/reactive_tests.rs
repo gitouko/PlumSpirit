@@ -6,40 +6,28 @@ use plumspirit_engine::history::{History, HistoryLimits};
 use plumspirit_engine::model::{Bpm, PlumDocument};
 
 fn stamp(revision: u64) -> ProjectStamp {
-    ProjectStamp {
-        serial: 77,
-        revision,
-    }
+    ProjectStamp { serial: 77, revision }
 }
 fn event(revision: u64) -> Event {
     Event::new(
         Kind::ContentChanged,
         stamp(revision),
         revision,
-        Data::Content {
-            previous_revision: revision.saturating_sub(1),
-        },
+        Data::Content { previous_revision: revision.saturating_sub(1) },
     )
     .unwrap()
 }
 fn decls(count: usize, kinds: Vec<Kind>) -> Decls {
     Decls {
         observers: (0..count)
-            .map(|i| ObserverDecl {
-                id: format!("observe-{i}"),
-                kinds: kinds.clone(),
-                debounce_ms: 100,
-            })
+            .map(|i| ObserverDecl { id: format!("observe-{i}"), kinds: kinds.clone(), debounce_ms: 100 })
             .collect(),
         ..Default::default()
     }
 }
 fn worker(caps: Vec<Capability>) -> ScriptWorker {
     ScriptWorker::spawn_plugin(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Limits::default()
-        },
+        Limits { memory: 8 * 1024 * 1024, ..Limits::default() },
         caps,
         &Scripts::default(),
         Some(PluginMeta {
@@ -55,16 +43,9 @@ fn worker(caps: Vec<Capability>) -> ScriptWorker {
 }
 fn script(worker: &mut ScriptWorker, source: &str) -> ScriptResult {
     worker
-        .submit(ScriptJob {
-            file: "reactive.lua".into(),
-            source: source.into(),
-            world: None,
-            time_limit: None,
-        })
+        .submit(ScriptJob { file: "reactive.lua".into(), source: source.into(), world: None, time_limit: None })
         .unwrap();
-    worker
-        .wait(Duration::from_secs(5))
-        .expect("worker finishes")
+    worker.wait(Duration::from_secs(5)).expect("worker finishes")
 }
 fn delivery(revision: u64) -> Delivery {
     Delivery {
@@ -77,11 +58,7 @@ fn delivery(revision: u64) -> Delivery {
         dropped: 0,
     }
 }
-const CAPS: [Capability; 3] = [
-    Capability::ReadProject,
-    Capability::ObserveProject,
-    Capability::EditNotes,
-];
+const CAPS: [Capability; 3] = [Capability::ReadProject, Capability::ObserveProject, Capability::EditNotes];
 
 #[test]
 fn latest_state_coalescing_preserves_sequence_range_and_has_a_maximum_delay() {
@@ -90,30 +67,13 @@ fn latest_state_coalescing_preserves_sequence_range_and_has_a_maximum_delay() {
     let start = Instant::now();
     let defs = decls(1, vec![Kind::ContentChanged]);
     for n in 1..=4000 {
-        inbox
-            .push(
-                &defs,
-                &event(n),
-                start + Duration::from_millis(n - 1),
-                &budget,
-            )
-            .unwrap();
+        inbox.push(&defs, &event(n), start + Duration::from_millis(n - 1), &budget).unwrap();
     }
     assert_eq!(inbox.len(), 1);
     assert!(budget.used() > 0);
-    let d = inbox
-        .take(start + Duration::from_millis(4000), Some(stamp(4000)))
-        .unwrap();
-    assert_eq!(
-        (d.event.first_sequence, d.event.sequence, d.event.coalesced),
-        (1, 4000, 3999)
-    );
-    assert_eq!(
-        d.event.data,
-        Data::Content {
-            previous_revision: 0
-        }
-    );
+    let d = inbox.take(start + Duration::from_millis(4000), Some(stamp(4000))).unwrap();
+    assert_eq!((d.event.first_sequence, d.event.sequence, d.event.coalesced), (1, 4000, 3999));
+    assert_eq!(d.event.data, Data::Content { previous_revision: 0 });
     inbox.clear();
     assert!(!d.valid());
     assert_eq!(budget.used(), 0);
@@ -127,30 +87,15 @@ fn queue_caps_overflow_stale_revisions_and_native_quota_are_explicit() {
     let budget = NativeBudget::isolated(64 * 1024);
     for kind in [Kind::ContentChanged, Kind::Undo, Kind::Redo] {
         let data = if kind == Kind::ContentChanged {
-            Data::Content {
-                previous_revision: 0,
-            }
+            Data::Content { previous_revision: 0 }
         } else {
-            Data::History {
-                previous_revision: 0,
-            }
+            Data::History { previous_revision: 0 }
         };
-        inbox
-            .push(
-                &defs,
-                &Event::new(kind, stamp(1), 1, data).unwrap(),
-                now,
-                &budget,
-            )
-            .unwrap();
+        inbox.push(&defs, &Event::new(kind, stamp(1), 1, data).unwrap(), now, &budget).unwrap();
     }
     assert_eq!(inbox.len(), MAX_PENDING);
     assert_eq!(inbox.dropped, 32);
-    assert!(
-        inbox
-            .take(now + Duration::from_secs(1), Some(stamp(2)))
-            .is_none()
-    );
+    assert!(inbox.take(now + Duration::from_secs(1), Some(stamp(2))).is_none());
     assert_eq!(inbox.dropped, 96);
     assert_eq!(inbox.len(), 0);
     inbox.clear();
@@ -168,24 +113,12 @@ fn lifecycle_clear_invalidates_inflight_and_close_never_attaches_to_new_project(
     let budget = NativeBudget::isolated(64 * 1024);
     let defs = decls(1, vec![Kind::ContentChanged, Kind::ProjectClosed]);
     inbox.push(&defs, &event(1), now, &budget).unwrap();
-    let d = inbox
-        .take(now + Duration::from_millis(100), Some(stamp(1)))
-        .unwrap();
+    let d = inbox.take(now + Duration::from_millis(100), Some(stamp(1))).unwrap();
     inbox.clear();
     assert!(!d.valid());
     let closed = Event::new(Kind::ProjectClosed, stamp(1), 2, Data::Closed).unwrap();
     inbox.push(&defs, &closed, now, &budget).unwrap();
-    assert!(
-        inbox
-            .take(
-                now + Duration::from_secs(1),
-                Some(ProjectStamp {
-                    serial: 88,
-                    revision: 1
-                })
-            )
-            .is_none()
-    );
+    assert!(inbox.take(now + Duration::from_secs(1), Some(ProjectStamp { serial: 88, revision: 1 })).is_none());
     inbox.push(&defs, &closed, now, &budget).unwrap();
     assert!(inbox.take(now + Duration::from_secs(2), None).is_some());
     inbox.clear();
@@ -261,9 +194,7 @@ fn observer_authority_stays_read_only_even_through_commands_and_phase_spoofing()
     let result = w.wait(Duration::from_secs(3)).unwrap();
     assert!(result.result.is_ok(), "{:?}", result.result);
     assert_eq!(result.output, vec!["sealed observer"]);
-    assert!(
-        result.commits.is_none() && result.ui.is_none() && result.plugin.project_data.is_none()
-    );
+    assert!(result.commits.is_none() && result.ui.is_none() && result.plugin.project_data.is_none());
     // Normal user work retains API01 edit authority after the observer scope ends.
     let mut doc = Arc::new(PlumDocument::new_project("Song".into(), Bpm::DEFAULT, 960));
     let mut h = History::new(HistoryLimits::default());
@@ -278,15 +209,9 @@ fn observer_authority_stays_read_only_even_through_commands_and_phase_spoofing()
 
 #[test]
 fn permission_expiry_cancellation_and_unsubscribe_are_worker_scoped() {
-    for caps in [
-        vec![Capability::ReadProject],
-        vec![Capability::ObserveProject],
-    ] {
+    for caps in [vec![Capability::ReadProject], vec![Capability::ObserveProject]] {
         let mut w = worker(caps);
-        let result = script(
-            &mut w,
-            "plum.plugin.observe{id='observe',events={'undo'},run=function()end}",
-        );
+        let result = script(&mut w, "plum.plugin.observe{id='observe',events={'undo'},run=function()end}");
         assert_eq!(result.result.unwrap_err().category, Category::Capability);
     }
     let mut w = worker(CAPS.to_vec());
@@ -318,10 +243,7 @@ fn permission_expiry_cancellation_and_unsubscribe_are_worker_scoped() {
     fence.invalidate();
     w.cancel();
     let result = w.wait(Duration::from_secs(3)).unwrap();
-    assert!(matches!(
-        result.result.unwrap_err().category,
-        Category::Canceled | Category::Expired
-    ));
+    assert!(matches!(result.result.unwrap_err().category, Category::Canceled | Category::Expired));
     assert!(result.commits.is_none() && result.ui.is_none());
     let result = script(&mut w, "plum.plugin.unobserve('observe');return 'normal'");
     assert_eq!(result.result.unwrap(), Plain::String("normal".into()));
@@ -330,20 +252,10 @@ fn permission_expiry_cancellation_and_unsubscribe_are_worker_scoped() {
 
 fn manager(
     source: &str,
-) -> (
-    super::super::plugins::PluginManager,
-    super::super::plugins::PluginPrefs,
-    std::path::PathBuf,
-) {
+) -> (super::super::plugins::PluginManager, super::super::plugins::PluginPrefs, std::path::PathBuf) {
     use super::super::plugins::{PluginManager, PluginPrefs};
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "plumspirit-observer-manager-{}-{nonce}",
-        std::process::id()
-    ));
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("plumspirit-observer-manager-{}-{nonce}", std::process::id()));
     let src = root.join("src");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(
@@ -367,15 +279,11 @@ fn manager(
     }
     m.set_enabled("test.observe", true, &mut prefs);
     settle(&mut m, &prefs);
-    assert_eq!(
-        m.plugin("test.observe").unwrap().status,
-        super::super::plugins::Status::Ready
-    );
+    assert_eq!(m.plugin("test.observe").unwrap().status, super::super::plugins::Status::Ready);
     (m, prefs, root)
 }
 fn settle(
-    m: &mut super::super::plugins::PluginManager,
-    prefs: &super::super::plugins::PluginPrefs,
+    m: &mut super::super::plugins::PluginManager, prefs: &super::super::plugins::PluginPrefs,
 ) -> Vec<super::super::plugins::PluginEvent> {
     let start = Instant::now();
     let mut events = Vec::new();
@@ -392,32 +300,18 @@ fn cleanup(root: std::path::PathBuf) {
     let resolved = root.canonicalize().unwrap();
     let temp = std::env::temp_dir().canonicalize().unwrap();
     assert_eq!(resolved.parent(), Some(temp.as_path()));
-    assert!(
-        resolved
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("plumspirit-observer-manager-")
-    );
+    assert!(resolved.file_name().unwrap().to_string_lossy().starts_with("plumspirit-observer-manager-"));
     std::fs::remove_dir_all(&resolved).unwrap();
 }
 fn manager_world() -> (Arc<PlumDocument>, super::super::World) {
-    let doc = Arc::new(PlumDocument::new_project(
-        "Observed".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let doc = Arc::new(PlumDocument::new_project("Observed".into(), Bpm::DEFAULT, 960));
     let mut h = History::new(HistoryLimits::default());
     h.observe_ids(&doc);
     let world = super::super::World::new(Arc::clone(&doc), h.incarnations().snapshot());
     (doc, world)
 }
 fn log_has(m: &super::super::plugins::PluginManager, text: &str) -> bool {
-    m.plugin("test.observe")
-        .unwrap()
-        .log
-        .lines()
-        .any(|l| l.text.contains(text))
+    m.plugin("test.observe").unwrap().log.lines().any(|l| l.text.contains(text))
 }
 
 #[test]
@@ -441,45 +335,31 @@ fn manager_delivers_coalesced_events_and_stale_results_never_reach_ui_or_block_e
     settle(&mut m, &prefs);
     m.publish_observation(
         Kind::ContentChanged,
-        ProjectStamp {
-            serial: project,
-            revision: 1,
-        },
-        Data::Content {
-            previous_revision: 0,
-        },
+        ProjectStamp { serial: project, revision: 1 },
+        Data::Content { previous_revision: 0 },
     );
     let start = Instant::now();
-    while m
-        .plugin("test.observe")
-        .unwrap()
-        .progress()
-        .is_none_or(|p| p.fraction != Some(0.5))
-    {
+    while m.plugin("test.observe").unwrap().progress().is_none_or(|p| p.fraction != Some(0.5)) {
         m.poll(&prefs);
         assert!(start.elapsed() < Duration::from_secs(2));
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(
-        Arc::get_mut(&mut doc).is_some(),
-        "metadata observer owns no live document root"
-    );
+    assert!(Arc::get_mut(&mut doc).is_some(), "metadata observer owns no live document root");
     for revision in 2..=20 {
         m.publish_observation(
             Kind::ContentChanged,
-            ProjectStamp {
-                serial: project,
-                revision,
-            },
-            Data::Content {
-                previous_revision: revision - 1,
-            },
+            ProjectStamp { serial: project, revision },
+            Data::Content { previous_revision: revision - 1 },
         );
     }
     let events = settle(&mut m, &prefs);
     assert!(log_has(&m, "fresh 20 count 18"));
     assert!(!log_has(&m, "STALE OUTPUT"));
-    assert!(!events.iter().any(|e|matches!(e,super::super::plugins::PluginEvent::Notice{text,..} if text.contains("STALE NOTICE"))));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e,super::super::plugins::PluginEvent::Notice{text,..} if text.contains("STALE NOTICE")))
+    );
     assert!(events.iter().all(|e| !matches!(
         e,
         super::super::plugins::PluginEvent::Commits { .. }
@@ -509,22 +389,18 @@ fn manager_close_reload_permission_revocation_and_failure_clean_up_subscriptions
     assert!(m.observing());
     m.publish_observation(
         Kind::ContentChanged,
-        ProjectStamp {
-            serial: project,
-            revision: 1,
-        },
-        Data::Content {
-            previous_revision: 0,
-        },
+        ProjectStamp { serial: project, revision: 1 },
+        Data::Content { previous_revision: 0 },
     );
     settle(&mut m, &prefs);
-    assert!(
-        !m.observing(),
-        "a failed handler pauses automatic observation until reload"
-    );
+    assert!(!m.observing(), "a failed handler pauses automatic observation until reload");
     m.run_command("test.observe", "alive", None).unwrap();
     let events = settle(&mut m, &prefs);
-    assert!(events.iter().any(|e|matches!(e,super::super::plugins::PluginEvent::Notice{text,..} if text.contains("command alive"))));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e,super::super::plugins::PluginEvent::Notice{text,..} if text.contains("command alive")))
+    );
     m.reload("test.observe", &prefs);
     // A reloaded lifecycle waits for a fresh world. Supply it explicitly.
     let (_, world) = manager_world();
@@ -580,29 +456,9 @@ fn expired_callback_cannot_unsubscribe_after_catching_cancellation() {
 
 #[test]
 fn surface_events_validate_typed_indices_and_coalesce_independently_with_bounded_metadata() {
+    assert!(Event::new(Kind::SurfaceChanged, stamp(1), 1, Data::Surface { index: 2, view_revision: None }).is_none());
     assert!(
-        Event::new(
-            Kind::SurfaceChanged,
-            stamp(1),
-            1,
-            Data::Surface {
-                index: 2,
-                view_revision: None
-            }
-        )
-        .is_none()
-    );
-    assert!(
-        Event::new(
-            Kind::SurfaceChanged,
-            stamp(1),
-            1,
-            Data::Surface {
-                index: 0,
-                view_revision: Some(0)
-            }
-        )
-        .is_none()
+        Event::new(Kind::SurfaceChanged, stamp(1), 1, Data::Surface { index: 0, view_revision: Some(0) }).is_none()
     );
     let mut inbox = Inbox::default();
     let defs = decls(1, vec![Kind::SurfaceChanged]);
@@ -614,46 +470,20 @@ fn surface_events_validate_typed_indices_and_coalesce_independently_with_bounded
             Kind::SurfaceChanged,
             stamp(1),
             sequence,
-            Data::Surface {
-                index,
-                view_revision: Some(sequence),
-            },
+            Data::Surface { index, view_revision: Some(sequence) },
         )
         .unwrap();
         assert!(!event.transaction_allowed);
-        inbox
-            .push(
-                &defs,
-                &event,
-                now + Duration::from_millis(sequence / 20),
-                &budget,
-            )
-            .unwrap();
+        inbox.push(&defs, &event, now + Duration::from_millis(sequence / 20), &budget).unwrap();
     }
     assert_eq!(inbox.len(), 2);
-    let first = inbox
-        .take(now + Duration::from_secs(1), Some(stamp(1)))
-        .unwrap();
-    let second = inbox
-        .take(now + Duration::from_secs(2), Some(stamp(1)))
-        .unwrap();
+    let first = inbox.take(now + Duration::from_secs(1), Some(stamp(1))).unwrap();
+    let second = inbox.take(now + Duration::from_secs(2), Some(stamp(1))).unwrap();
     assert_eq!(first.event.coalesced, 1999);
     assert_eq!(second.event.coalesced, 1999);
     assert_ne!(first.event.data, second.event.data);
-    assert!(matches!(
-        first.event.data,
-        Data::Surface {
-            index: 1,
-            view_revision: Some(3999)
-        }
-    ));
-    assert!(matches!(
-        second.event.data,
-        Data::Surface {
-            index: 0,
-            view_revision: Some(4000)
-        }
-    ));
+    assert!(matches!(first.event.data, Data::Surface { index: 1, view_revision: Some(3999) }));
+    assert!(matches!(second.event.data, Data::Surface { index: 0, view_revision: Some(4000) }));
     inbox.clear();
     assert_eq!(budget.used(), 0);
 }

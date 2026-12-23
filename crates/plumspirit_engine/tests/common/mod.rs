@@ -100,38 +100,19 @@ pub fn rec(start: u64, dur: u64, pitch: u8) -> NoteRecord {
 }
 
 /// (start, duration, pitch, velocity, channel) of every note in a track.
-pub fn notes_of(
-    doc: &plumspirit_engine::model::PlumDocument,
-    track: usize,
-) -> Vec<(u64, u64, u8, u8, u8)> {
+pub fn notes_of(doc: &plumspirit_engine::model::PlumDocument, track: usize) -> Vec<(u64, u64, u8, u8, u8)> {
     doc.track(track)
         .unwrap()
         .notes
         .iter()
-        .map(|n| {
-            (
-                n.start_tick,
-                n.duration_ticks,
-                n.attrs.pitch(),
-                n.attrs.velocity(),
-                n.attrs.channel(),
-            )
-        })
+        .map(|n| (n.start_tick, n.duration_ticks, n.attrs.pitch(), n.attrs.velocity(), n.attrs.channel()))
         .collect()
 }
 
 /// Canonical note multiset of a track: sorted (start, dur, raw attrs).
-pub fn canonical_notes(
-    doc: &plumspirit_engine::model::PlumDocument,
-    track: usize,
-) -> Vec<(u64, u64, u32)> {
-    let mut v: Vec<(u64, u64, u32)> = doc
-        .track(track)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw()))
-        .collect();
+pub fn canonical_notes(doc: &plumspirit_engine::model::PlumDocument, track: usize) -> Vec<(u64, u64, u32)> {
+    let mut v: Vec<(u64, u64, u32)> =
+        doc.track(track).unwrap().notes.iter().map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw())).collect();
     v.sort_unstable();
     v
 }

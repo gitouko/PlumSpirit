@@ -31,14 +31,7 @@ pub(crate) struct ZEntry {
 }
 
 pub(crate) fn ze(name: &str, data: &[u8], method: u16) -> ZEntry {
-    ZEntry {
-        name: name.into(),
-        data: data.to_vec(),
-        method,
-        flags: 0,
-        symlink: false,
-        bad_crc: false,
-    }
+    ZEntry { name: name.into(), data: data.to_vec(), method, flags: 0, symlink: false, bad_crc: false }
 }
 
 fn deflate(d: &[u8]) -> Vec<u8> {
@@ -109,11 +102,7 @@ pub(crate) fn tar(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
         h[100..108].copy_from_slice(b"0000644\0");
         h[108..116].copy_from_slice(b"0000000\0");
         h[116..124].copy_from_slice(b"0000000\0");
-        let size = if matches!(kind, b'1' | b'2' | b'5') {
-            0
-        } else {
-            data.len()
-        };
+        let size = if matches!(kind, b'1' | b'2' | b'5') { 0 } else { data.len() };
         h[124..136].copy_from_slice(format!("{size:011o}\0").as_bytes());
         h[136..148].copy_from_slice(b"00000000000\0");
         h[156] = *kind;
@@ -142,8 +131,7 @@ pub(crate) fn gz(d: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn xz(d: &[u8]) -> Vec<u8> {
-    let mut w =
-        lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(1)).unwrap();
+    let mut w = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(1)).unwrap();
     w.write_all(d).unwrap();
     w.finish().unwrap()
 }
@@ -196,10 +184,7 @@ fn every_format_is_recognised_by_its_content() {
     assert_eq!(detect(&xz(&m)), Format::Xz);
     assert_eq!(detect(&zst(&m)), Format::Zstd);
     assert_eq!(detect(&tar(&[("a.mid", b'0', &m)])), Format::Tar);
-    assert_eq!(
-        detect(&[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C, 0, 4]),
-        Format::SevenZip
-    );
+    assert_eq!(detect(&[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C, 0, 4]), Format::SevenZip);
     assert_eq!(detect(b"Rar!\x1A\x07\x01\x00"), Format::Rar);
     assert_eq!(detect(b"RIFF\0\0\0\0RMIDdata"), Format::Midi);
     assert_eq!(detect(b"hello world"), Format::Unknown);
@@ -219,14 +204,7 @@ fn zip_gz_xz_zst_and_tar_chains_yield_the_exact_midi_bytes() {
     ]);
     let l = Limits::default();
     let cases: Vec<(&str, Vec<u8>)> = vec![
-        (
-            "pack.zip",
-            zip(&[
-                ze("a.mid", &a, 8),
-                ze("readme.txt", &readme, 0),
-                ze("x/b.mid", &b, 0),
-            ]),
-        ),
+        ("pack.zip", zip(&[ze("a.mid", &a, 8), ze("readme.txt", &readme, 0), ze("x/b.mid", &b, 0)])),
         ("pack.tar", t.clone()),
         ("pack.tar.gz", gz(&t)),
         ("pack.tar.xz", xz(&t)),
@@ -236,42 +214,24 @@ fn zip_gz_xz_zst_and_tar_chains_yield_the_exact_midi_bytes() {
     for (name, bytes) in cases {
         let o = c.open(name, &bytes, &l).unwrap();
         assert_eq!(o.candidates.len(), 2, "{name}: {:?}", paths(&o));
-        let got: Vec<Vec<u8>> = o
-            .candidates
-            .iter()
-            .map(|k| std::fs::read(&k.file).unwrap())
-            .collect();
-        assert_eq!(
-            got,
-            [a.clone(), b.clone()],
-            "{name}: the bytes of each MIDI"
-        );
+        let got: Vec<Vec<u8>> = o.candidates.iter().map(|k| std::fs::read(&k.file).unwrap()).collect();
+        assert_eq!(got, [a.clone(), b.clone()], "{name}: the bytes of each MIDI");
+        assert!(o.candidates.iter().all(|k| k.file.starts_with(o.spool.dir())));
         assert!(
             o.candidates
                 .iter()
-                .all(|k| k.file.starts_with(o.spool.dir()))
+                .all(|k| { plumspirit_engine::midi::import_bytes(&std::fs::read(&k.file).unwrap()).is_ok() })
         );
-        assert!(o.candidates.iter().all(|k| {
-            plumspirit_engine::midi::import_bytes(&std::fs::read(&k.file).unwrap()).is_ok()
-        }));
         if name.starts_with("pack.tar") || name == "pack.tgz" {
             assert!(
-                o.notes
-                    .iter()
-                    .any(|n| n.contains("link.mid") && n.contains("symbolic link")),
+                o.notes.iter().any(|n| n.contains("link.mid") && n.contains("symbolic link")),
                 "{name}: {:?}",
                 o.notes
             );
         }
     }
     let o = c.open("pack.tar.gz", &gz(&t), &l).unwrap();
-    assert_eq!(
-        paths(&o),
-        [
-            "pack.tar.gz › pack.tar › songs/a.mid",
-            "pack.tar.gz › pack.tar › songs/b.midi"
-        ]
-    );
+    assert_eq!(paths(&o), ["pack.tar.gz › pack.tar › songs/a.mid", "pack.tar.gz › pack.tar › songs/b.midi"]);
     // A single compressed MIDI is named after the file.
     let o = c.open("song.mid.xz", &xz(&a), &l).unwrap();
     assert_eq!(paths(&o), ["song.mid.xz › song.mid"]);
@@ -286,10 +246,7 @@ fn nested_archives_and_concatenated_streams_are_followed() {
     let middle = tar(&[("inner.zip", b'0', &inner)]);
     let outer = zip(&[ze("middle.tar.gz", &gz(&middle), 0)]);
     let o = c.open("outer.zip", &outer, &Limits::default()).unwrap();
-    assert_eq!(
-        paths(&o),
-        ["outer.zip › middle.tar.gz › middle.tar › inner.zip › deep/a.mid"]
-    );
+    assert_eq!(paths(&o), ["outer.zip › middle.tar.gz › middle.tar › inner.zip › deep/a.mid"]);
     assert_eq!(std::fs::read(&o.candidates[0].file).unwrap(), a);
     // Concatenated gzip members / zstd frames with a skippable frame.
     let mut two = gz(&a[..40]);
@@ -329,37 +286,25 @@ fn hostile_names_links_encryption_and_methods_are_contained_and_reported() {
     assert_eq!(
         paths(&o),
         [
-            "bad.zip › evil.mid",
-            "bad.zip › Windows/b.mid",
-            "bad.zip › abs/c.mid",
-            "bad.zip › server/share/d.mid",
-            "bad.zip › dup.mid",
-            "bad.zip › dup.mid (2)",
+            "bad.zip › evil.mid", "bad.zip › Windows/b.mid", "bad.zip › abs/c.mid", "bad.zip › server/share/d.mid",
+            "bad.zip › dup.mid", "bad.zip › dup.mid (2)",
         ]
     );
     for k in &o.candidates {
-        assert!(
-            k.file.starts_with(o.spool.dir()),
-            "spooled inside the spool only"
-        );
+        assert!(k.file.starts_with(o.spool.dir()), "spooled inside the spool only");
     }
     let notes = o.notes.join("\n");
     assert!(notes.contains("secret.mid” is encrypted"), "{notes}");
     assert!(notes.contains("link.mid” is a link"), "{notes}");
-    assert!(
-        notes.contains("old.mid” uses a compression method PlumSpirit cannot read (bzip2)"),
-        "{notes}"
-    );
+    assert!(notes.contains("old.mid” uses a compression method PlumSpirit cannot read (bzip2)"), "{notes}");
     assert!(
         notes.contains("inner.rar” is a RAR archive. PlumSpirit cannot open RAR archives")
             && notes.contains("extract it with 7-Zip or WinRAR first"),
         "{notes}"
     );
     // Nothing escaped next to the archive.
-    let names: Vec<String> = std::fs::read_dir(&c.dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    let names: Vec<String> =
+        std::fs::read_dir(&c.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert!(!names.iter().any(|n| n.ends_with(".mid")), "{names:?}");
 }
 
@@ -369,50 +314,26 @@ fn damaged_archives_are_refused_with_a_reason() {
     let a = midi(5, 30);
     let mut bad = ze("a.mid", &a, 8);
     bad.bad_crc = true;
-    let e = c
-        .open("crc.zip", &zip(&[bad]), &Limits::default())
-        .err()
-        .unwrap();
-    assert!(
-        matches!(e, ArchiveError::Malformed(ref m) if m.contains("a.mid") && m.contains("CRC")),
-        "{e:?}"
-    );
+    let e = c.open("crc.zip", &zip(&[bad]), &Limits::default()).err().unwrap();
+    assert!(matches!(e, ArchiveError::Malformed(ref m) if m.contains("a.mid") && m.contains("CRC")), "{e:?}");
     let g = gz(&a);
-    let e = c
-        .open("cut.mid.gz", &g[..g.len() - 9], &Limits::default())
-        .err()
-        .unwrap();
+    let e = c.open("cut.mid.gz", &g[..g.len() - 9], &Limits::default()).err().unwrap();
     assert!(matches!(e, ArchiveError::Malformed(_)), "{e:?}");
     let x = xz(&a);
     let mut flipped = x.clone();
     let mid = flipped.len() / 2;
     flipped[mid] ^= 0x55;
-    let e = c
-        .open("flip.mid.xz", &flipped, &Limits::default())
-        .err()
-        .unwrap();
+    let e = c.open("flip.mid.xz", &flipped, &Limits::default()).err().unwrap();
     assert!(matches!(e, ArchiveError::Malformed(_)), "{e:?}");
     let z = zip(&[ze("a.mid", &a, 0)]);
-    let e = c
-        .open("cut.zip", &z[..z.len() - 30], &Limits::default())
-        .err()
-        .unwrap();
-    assert!(
-        matches!(e, ArchiveError::Malformed(ref m) if m.contains("ZIP")),
-        "{e:?}"
-    );
+    let e = c.open("cut.zip", &z[..z.len() - 30], &Limits::default()).err().unwrap();
+    assert!(matches!(e, ArchiveError::Malformed(ref m) if m.contains("ZIP")), "{e:?}");
     let t = tar(&[("a.mid", b'0', &a)]);
     let mut tb = t.clone();
     tb[10] ^= 1; // name byte: checksum no longer matches
     let e = c.open("bad.tar.gz", &gz(&tb), &Limits::default()).err();
-    assert!(
-        e.is_none() || matches!(e, Some(ArchiveError::Malformed(_))),
-        "{e:?}"
-    );
-    let e = c
-        .open("cut.tar.gz", &gz(&t[..700]), &Limits::default())
-        .err()
-        .unwrap();
+    assert!(e.is_none() || matches!(e, Some(ArchiveError::Malformed(_))), "{e:?}");
+    let e = c.open("cut.tar.gz", &gz(&t[..700]), &Limits::default()).err().unwrap();
     assert!(matches!(e, ArchiveError::Malformed(_)), "{e:?}");
 }
 
@@ -426,82 +347,41 @@ fn limits_stop_bombs_depth_size_entries_and_cancellation() {
         deep = gz(&deep);
     }
     let e = c.open("deep.gz", &deep, &Limits::default()).err().unwrap();
-    assert!(
-        matches!(e, ArchiveError::Limit(ref m) if m.contains("nested")),
-        "{e:?}"
-    );
+    assert!(matches!(e, ArchiveError::Limit(ref m) if m.contains("nested")), "{e:?}");
     // Ratio: 8 MiB of zeros in a few KiB.
     let zeros = vec![0u8; 8 << 20];
-    // Content that looks like a MIDI is decoded to the end (anything else
-    // is left unread after its first bytes).
+    // Content that looks like a MIDI is decoded to the end (anything else is left unread after its first bytes).
     let mut bomb = midi(0, 1);
     bomb.extend_from_slice(&zeros);
-    let tight = Limits {
-        ratio_floor: 1 << 20,
-        max_ratio: 100,
-        ..Limits::default()
-    };
+    let tight = Limits { ratio_floor: 1 << 20, max_ratio: 100, ..Limits::default() };
     let e = c.open("bomb.gz", &gz(&bomb), &tight).err().unwrap();
-    assert!(
-        matches!(e, ArchiveError::Limit(ref m) if m.contains("bomb")),
-        "{e:?}"
-    );
+    assert!(matches!(e, ArchiveError::Limit(ref m) if m.contains("bomb")), "{e:?}");
     // Size per entry and total.
-    let small = Limits {
-        max_entry: 1 << 20,
-        ..Limits::default()
-    };
+    let small = Limits { max_entry: 1 << 20, ..Limits::default() };
     let e = c.open("big.gz", &gz(&bomb), &small).err().unwrap();
-    assert!(
-        matches!(e, ArchiveError::Limit(ref m) if m.contains("decodes to more than")),
-        "{e:?}"
-    );
-    let total = Limits {
-        max_total: 1 << 20,
-        ..Limits::default()
-    };
-    let e = c.open(
-        "big.zip",
-        &zip(&[
-            ze("z1.bin", &zeros[..900_000], 8),
-            ze("z2.bin", &zeros[..900_000], 8),
-        ]),
-        &total,
-    );
+    assert!(matches!(e, ArchiveError::Limit(ref m) if m.contains("decodes to more than")), "{e:?}");
+    let total = Limits { max_total: 1 << 20, ..Limits::default() };
+    let e = c.open("big.zip", &zip(&[ze("z1.bin", &zeros[..900_000], 8), ze("z2.bin", &zeros[..900_000], 8)]), &total);
     // Unknown entries are not decoded beyond their head: no total reached.
     assert!(e.is_ok());
     let e = c
         .open(
             "big.tar.gz",
-            &gz(&tar(&[
-                ("z1.bin", b'0', &zeros[..900_000]),
-                ("z2.bin", b'0', &zeros[..900_000]),
-            ])),
+            &gz(&tar(&[("z1.bin", b'0', &zeros[..900_000]), ("z2.bin", b'0', &zeros[..900_000])])),
             &total,
         )
         .err()
         .unwrap();
-    assert!(
-        matches!(e, ArchiveError::Limit(ref m) if m.contains("in total")),
-        "{e:?}"
-    );
+    assert!(matches!(e, ArchiveError::Limit(ref m) if m.contains("in total")), "{e:?}");
     // Entry count.
     let many: Vec<ZEntry> = (0..50).map(|i| ze(&format!("f{i}.txt"), b"x", 0)).collect();
-    let few = Limits {
-        max_entries: 20,
-        ..Limits::default()
-    };
+    let few = Limits { max_entries: 20, ..Limits::default() };
     let e = c.open("many.zip", &zip(&many), &few).err().unwrap();
-    assert!(
-        matches!(e, ArchiveError::Limit(ref m) if m.contains("entries")),
-        "{e:?}"
-    );
+    assert!(matches!(e, ArchiveError::Limit(ref m) if m.contains("entries")), "{e:?}");
     // Cancellation before anything is decoded.
     let p = c.file("a.tar.xz", &xz(&tar(&[("a.mid", b'0', &a)])));
     let cancel = AtomicBool::new(true);
-    let e = open_archive(&p, &Limits::default(), &cancel, &c.dir)
-        .err()
-        .unwrap();
+    let e = open_archive(&p, &Limits::default(), &cancel, &c.dir).err().unwrap();
     assert_eq!(e, ArchiveError::Cancelled);
 }
 
@@ -509,13 +389,7 @@ fn limits_stop_bombs_depth_size_entries_and_cancellation() {
 fn the_spool_is_removed_with_everything_in_it() {
     let c = Case::new("spool");
     let a = midi(7, 10);
-    let o = c
-        .open(
-            "a.zip",
-            &zip(&[ze("a.mid", &a, 8), ze("b.mid", &a, 0)]),
-            &Limits::default(),
-        )
-        .unwrap();
+    let o = c.open("a.zip", &zip(&[ze("a.mid", &a, 8), ze("b.mid", &a, 0)]), &Limits::default()).unwrap();
     let dir = o.spool.dir().to_path_buf();
     let files: Vec<PathBuf> = o.candidates.iter().map(|k| k.file.clone()).collect();
     assert!(files.iter().all(|f| f.exists()));
@@ -546,14 +420,7 @@ fn quick_info_reads_the_header_and_counts_note_ons() {
     let never = AtomicBool::new(false);
     let a = midi(3, 1234);
     let info = quick_info(&c.file("a.mid", &a), &never);
-    assert_eq!(
-        info,
-        SmfInfo {
-            format: Some(0),
-            tracks: Some(1),
-            notes: Some(1234)
-        }
-    );
+    assert_eq!(info, SmfInfo { format: Some(0), tracks: Some(1), notes: Some(1234) });
     // Format 1, two tracks, running status, velocity-0 note-offs, a
     // program change, sysex, an unknown chunk, inside RIFF RMID.
     let t1 = [0, 0xFF, 0x03, 2, b'h', b'i', 0, 0xFF, 0x2F, 0].to_vec();
@@ -580,34 +447,18 @@ fn quick_info_reads_the_header_and_counts_note_ons() {
     riff.extend_from_slice(&smf);
     for (name, bytes) in [("b.mid", &smf), ("b.rmi", &riff)] {
         let info = quick_info(&c.file(name, bytes), &never);
-        assert_eq!(
-            info,
-            SmfInfo {
-                format: Some(1),
-                tracks: Some(2),
-                notes: Some(3)
-            },
-            "{name}"
-        );
+        assert_eq!(info, SmfInfo { format: Some(1), tracks: Some(2), notes: Some(3) }, "{name}");
     }
-    // A cut file or a chunk length that lies: the header still shows, the
-    // notes are left to the import.
+    // A cut file or a chunk length that lies: the header still shows, the notes are left to the import.
     let cut = quick_info(&c.file("cut.mid", &a[..a.len() - 7]), &never);
-    assert_eq!(
-        (cut.format, cut.tracks, cut.notes),
-        (Some(0), Some(1), None)
-    );
+    assert_eq!((cut.format, cut.tracks, cut.notes), (Some(0), Some(1), None));
     let mut lying = a.clone();
     lying[21] = lying[21].wrapping_add(1); // MTrk length + 1
     assert_eq!(quick_info(&c.file("lie.mid", &lying), &never).notes, None);
-    assert_eq!(
-        quick_info(&c.file("text.mid", b"not a midi"), &never),
-        SmfInfo::default()
-    );
+    assert_eq!(quick_info(&c.file("text.mid", b"not a midi"), &never), SmfInfo::default());
 }
 
-/// L-D04: the MIDI opened from every archive type is the document the
-/// direct file opens to.
+/// L-D04: the MIDI opened from every archive type is the document the direct file opens to.
 #[test]
 fn every_archive_type_opens_to_the_document_of_the_direct_file() {
     payload_digests_match(&midi(9, 3000));
@@ -639,10 +490,7 @@ fn payload_digests_match(m: &[u8]) {
         ("song.tar.xz", xz(&t)),
         ("song.tar.zst", zst(&t)),
         ("solid.7z", sevenz::sz_enc(&[("song.mid", m)], &[], true)),
-        (
-            "nested.7z",
-            sevenz::sz_enc(&[("in.zip", &zip(&[ze("song.mid", m, 8)]))], &[], false),
-        ),
+        ("nested.7z", sevenz::sz_enc(&[("in.zip", &zip(&[ze("song.mid", m, 8)]))], &[], false)),
     ];
     for (name, bytes) in cases {
         let o = c.open(name, &bytes, &Limits::default()).unwrap();

@@ -4,34 +4,24 @@
 //! Level-of-detail ladder (never blank — §107 / §108):
 //! * **L0 / L1** — exact rectangles in one batched mesh (`render::draw_exact`,
 //!   up to [`ENTER_DENSE`] visible notes; hysteresis back at [`LEAVE_DENSE`]).
-//! * **L2 / L3** — colour-aware tiles (`plumspirit_engine::view::tiles`): a
-//!   texel shows the note the exact renderer draws on top there, in the exact
-//!   renderer's colour ([`SourceColors`]), at the opacity of the notes
-//!   covering it (one note: exactly its own), outlined like exact notes
-//!   (v0.9 §026–§029, §175).
-//! * **L4** — a neutral loading placeholder over the chunk spans holding notes
-//!   (O(chunks)), drawn for any tile that is not ready and has no other
-//!   stand-in; never a note colour (§025).
+//! * **L2 / L3** — colour-aware tiles (`plumspirit_engine::view::tiles`): a texel shows the note the exact renderer
+//!   draws on top there, in the exact renderer's colour ([`SourceColors`]), at the opacity of the notes covering it
+//!   (one note: exactly its own), outlined like exact notes (v0.9 §026–§029, §175).
+//! * **L4** — a neutral loading placeholder over the chunk spans holding notes (O(chunks)), drawn for any tile that is
+//!   not ready and has no other stand-in; never a note colour (§025).
 //!
-//! Tiles are built on a background worker (§209) in priority order — visible
-//! tiles from the centre out, then one tile of prefetch on each side — and
-//! cached by (content identity, zoom level, index), so scrolling and
-//! autoscroll reuse every still-visible tile (§111). While a tile is missing
-//! the renderer draws, in order: the same content at another zoom level, the
-//! previous content of the same view (the family before, then the last family
-//! drawn complete: last valid frame, §109), or L4 — tick range by tick range,
-//! so whatever a stand-in does not reach gets the next one (B1-0151). A
-//! content identity ("family") changes with the notes' revision, colours and
-//! options; the worker drops builds of families no longer shown (generation
-//! check, §110). At most [`UPLOADS_PER_FRAME`] tiles are uploaded per frame
-//! (§208); the cache is bounded by [`BUDGET_BYTES`] with least-recently-used
-//! eviction (§214).
+//! Tiles are built on a background worker (§209) in priority order — visible tiles from the centre out, then one tile
+//! of prefetch on each side — and cached by (content identity, zoom level, index), so scrolling and autoscroll reuse
+//! every still-visible tile (§111). While a tile is missing the renderer draws, in order: the same content at another
+//! zoom level, the previous content of the same view (the family before, then the last family drawn complete: last
+//! valid frame, §109), or L4 — tick range by tick range, so whatever a stand-in does not reach gets the next one
+//! (B1-0151). A content identity ("family") changes with the notes' revision, colours and options; the worker drops
+//! builds of families no longer shown (generation check, §110). At most [`UPLOADS_PER_FRAME`] tiles are uploaded per
+//! frame (§208); the cache is bounded by [`BUDGET_BYTES`] with least-recently-used eviction (§214).
 
 use egui::{Color32, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 use plumspirit_engine::model::{NoteStore, NoteView};
-use plumspirit_engine::view::tiles::{
-    self, Reading, Scratch, SourcePlace, TileColors, TileOptions, TileOut, Winner,
-};
+use plumspirit_engine::view::tiles::{self, Reading, Scratch, SourcePlace, TileColors, TileOptions, TileOut, Winner};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -45,8 +35,7 @@ pub const ENTER_DENSE: usize = plumspirit_engine::view::lod::EXACT_RENDER_LIMIT;
 pub const LEAVE_DENSE: usize = ENTER_DENSE * 3 / 4;
 /// Tile textures kept (GPU memory), least recently used evicted first.
 pub const BUDGET_BYTES: usize = 48 << 20;
-/// v0.8 §258: the tile cache on PCs with at most [`LOW_RAM_BYTES`] of RAM
-/// (rebuilding a tile is cheap; RAM is not).
+/// v0.8 §258: the tile cache on PCs with at most [`LOW_RAM_BYTES`] of RAM (rebuilding a tile is cheap; RAM is not).
 pub const LOW_END_BUDGET_BYTES: usize = 24 << 20;
 pub const LOW_RAM_BYTES: u64 = 3 << 30;
 
@@ -60,9 +49,8 @@ pub fn budget_for(total_ram: Option<u64>) -> usize {
 /// Tiles uploaded per frame at most.
 pub const UPLOADS_PER_FRAME: usize = 8;
 
-/// B1-0151: a view that has not moved (zoom level, Onion order range) for
-/// this long is at rest. While the zoom moves, tiles are built at an anchor
-/// level that follows the shown level only after it rests this long …
+/// B1-0151: a view that has not moved (zoom level, Onion order range) for this long is at rest. While the zoom moves,
+/// tiles are built at an anchor level that follows the shown level only after it rests this long …
 pub const VIEW_REST: std::time::Duration = std::time::Duration::from_millis(150);
 /// … or strays further than this many levels (one octave of scale) from it.
 pub const ANCHOR_LEVELS: i32 = tiles::LEVELS_PER_OCTAVE as i32;
@@ -77,11 +65,9 @@ struct Anchor {
     since: std::time::Instant,
 }
 
-/// B1-0151: tile workers for a PC with `cores` hardware threads — half of
-/// them, one to four: a dense view entering new ticks (pans, zooms, the
-/// Onion re-ranked) builds its tiles in parallel while the UI thread, the
-/// synthesizer and the playback scheduler keep the other half.
-/// `PLUMSPIRIT_TILE_WORKERS` overrides it (measurements).
+/// B1-0151: tile workers for a PC with `cores` hardware threads — half of them, one to four: a dense view entering new
+/// ticks (pans, zooms, the Onion re-ranked) builds its tiles in parallel while the UI thread, the synthesizer and the
+/// playback scheduler keep the other half. `PLUMSPIRIT_TILE_WORKERS` overrides it (measurements).
 pub fn tile_workers(cores: usize) -> usize {
     std::env::var("PLUMSPIRIT_TILE_WORKERS")
         .ok()
@@ -89,10 +75,9 @@ pub fn tile_workers(cores: usize) -> usize {
         .unwrap_or(cores / 2)
         .clamp(1, 4)
 }
-/// B1-0059 (Settings → Performance → Rendering Quality): visible notes up
-/// to which exact rectangles are drawn — Fast / Balanced (the default, the
-/// engine's [`ENTER_DENSE`]) / Detailed. Leaving the dense levels happens at
-/// three quarters of it (hysteresis).
+/// B1-0059 (Settings → Performance → Rendering Quality): visible notes up to which exact rectangles are drawn — Fast /
+/// Balanced (the default, the engine's [`ENTER_DENSE`]) / Detailed. Leaving the dense levels happens at three quarters
+/// of it (hysteresis).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RenderQuality {
     Fast,
@@ -102,11 +87,7 @@ pub enum RenderQuality {
 }
 
 impl RenderQuality {
-    pub const ALL: [RenderQuality; 3] = [
-        RenderQuality::Fast,
-        RenderQuality::Balanced,
-        RenderQuality::Detailed,
-    ];
+    pub const ALL: [RenderQuality; 3] = [RenderQuality::Fast, RenderQuality::Balanced, RenderQuality::Detailed];
 
     /// Visible notes drawn as exact rectangles at most.
     pub fn exact_limit(self) -> usize {
@@ -134,19 +115,16 @@ impl RenderQuality {
 /// B1-0059: tiles built beyond the view by default — this many before it and
 /// one more after it (the direction playback and reading go).
 pub const DEFAULT_PREFETCH_TILES: u8 = 1;
-/// L-G01: the whole song of the Piano Roll's and the Onion's family is
-/// built in the background in at most this many tiles of a coarse level
-/// (2 MB at 128 keys), after the visible and prefetch tiles: a stand-in for
-/// any place a pan or a jump reaches before its own tiles are ready, so the
-/// L4 band shows only until the overview exists.
+/// L-G01: the whole song of the Piano Roll's and the Onion's family is built in the background in at most this many
+/// tiles of a coarse level (2 MB at 128 keys), after the visible and prefetch tiles: a stand-in for any place a pan or
+/// a jump reaches before its own tiles are ready, so the L4 band shows only until the overview exists.
 pub const OVERVIEW_TILES: f64 = 16.0;
 /// An overview only for views at least this many levels finer (an octave).
 const OVERVIEW_MIN_LEVELS: i32 = tiles::LEVELS_PER_OCTAVE as i32;
 
-/// L-G01: a newly shown Onion family whose tiles have no stand-in keeps
-/// the last valid frame (no ghosts there) this long before the L4 band
-/// shows that they are still being built — most finish sooner, so the
-/// Onion appears whole instead of as translucent slabs first.
+/// L-G01: a newly shown Onion family whose tiles have no stand-in keeps the last valid frame (no ghosts there) this
+/// long before the L4 band shows that they are still being built — most finish sooner, so the Onion appears whole
+/// instead of as translucent slabs first.
 pub const ONION_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The most prefetch tiles a setting may ask for.
@@ -154,19 +132,16 @@ pub const MAX_PREFETCH_TILES: u8 = 8;
 /// Tile cache budgets a setting may ask for, in MB (0 = automatic).
 pub const MIN_CACHE_MB: u32 = 8;
 pub const MAX_CACHE_MB: u32 = 2048;
-/// The L4 placeholder: a neutral translucent band over the time spans whose
-/// tiles are still being built. It is a loading indication — deliberately
-/// not a note colour, so it can never pass for notes at a reduced opacity
-/// (v0.9 §025: ghost / track opacity is only ever the chosen one).
+/// The L4 placeholder: a neutral translucent band over the time spans whose tiles are still being built. It is a
+/// loading indication — deliberately not a note colour, so it can never pass for notes at a reduced opacity (v0.9 §025:
+/// ghost / track opacity is only ever the chosen one).
 const PLACEHOLDER: Color32 = Color32::from_rgba_premultiplied(35, 35, 35, 70);
 /// Most chunk spans merged into placeholder bands per tile.
 const PLACEHOLDER_SPANS: usize = 4096;
 
-/// The users of the subsystem: the Piano Roll's active track and Onion
-/// Skin (one family each at a time), the Track List's clips (v0.9
-/// V09-S09: any number of families — one per content window shown) and the
-/// MIDI Player (v0.9 V09-S17: one family — the exported file's notes,
-/// `docs/PLAYER.md` P6).
+/// The users of the subsystem: the Piano Roll's active track and Onion Skin (one family each at a time), the Track
+/// List's clips (v0.9 V09-S09: any number of families — one per content window shown) and the MIDI Player (v0.9
+/// V09-S17: one family — the exported file's notes, `docs/PLAYER.md` P6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Track = 0,
@@ -182,11 +157,9 @@ const ROLES: usize = 4;
 /// texel rows (the roll: its pitch rows; a clip: its body).
 type Place<'a> = &'a dyn Fn(f64, f64, usize) -> Rect;
 
-/// The MIDI Player's rainfall (v0.9 V09-S17, `docs/PLAYER.md` P6): time runs
-/// up the screen and every key is its own column. Each tile is one mesh of
-/// one quad per key column (per segment between bends): the tile's U axis
-/// along screen y, V fixed at the centre of the key's texel row, so
-/// neighbouring rows never bleed into a column.
+/// The MIDI Player's rainfall (v0.9 V09-S17, `docs/PLAYER.md` P6): time runs up the screen and every key is its own
+/// column. Each tile is one mesh of one quad per key column (per segment between bends): the tile's U axis along screen
+/// y, V fixed at the centre of the key's texel row, so neighbouring rows never bleed into a column.
 pub struct Columns<'a> {
     /// (texel row, x0, x1) of every column in drawing order — white keys,
     /// then the narrower black keys over them — insets applied.
@@ -198,33 +171,27 @@ pub struct Columns<'a> {
     pub bends: &'a [f64],
     /// The rainfall's area (L4 bands span its width).
     pub clip: Rect,
-    /// v1.0-beta1 (B1-0143, Player only): each column shades from its full
-    /// colour on the left to `1 − shade` of it on the right (PFA's note
-    /// body, primary → dark); 0 = flat. The Piano Roll never draws columns.
+    /// v1.0-beta1 (B1-0143, Player only): each column shades from its full colour on the left to `1 − shade` of it on
+    /// the right (PFA's note body, primary → dark); 0 = flat. The Piano Roll never draws columns.
     pub shade: f32,
 }
 
-/// How a role's dense tiles are drawn row by row in the roll (v1.0-beta2
-/// B2-D02): the exact renderer's row geometry — `gap` points left empty under
-/// each row, `inset` above it (opaque Onion ghosts), and, with `borders`, a
-/// 1-point top and bottom border on every note from the tile's border
-/// colours ([`tiles::TileOut::borders`]), between every two rows whatever
-/// their track or subchannel. The default (all off) draws a tile as one
-/// image (the clips, short rows).
+/// How a role's dense tiles are drawn row by row in the roll (v1.0-beta2 B2-D02): the exact renderer's row geometry —
+/// `gap` points left empty under each row, `inset` above it (opaque Onion ghosts), and, with `borders`, a 1-point top
+/// and bottom border on every note from the tile's border colours ([`tiles::TileOut::borders`]), between every two rows
+/// whatever their track or subchannel. The default (all off) draws a tile as one image (the clips, short rows).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RowStyle {
     pub gap: f32,
     pub inset: f32,
     pub borders: bool,
-    /// The roll's pitch grid: each row's edges where the exact renderer puts
-    /// them (`hit_test::row_span`, on the physical pixel grid), so at any UI
-    /// scale both renderers cover the same pixels. `None`: rows evenly
-    /// through the tile's rectangle.
+    /// The roll's pitch grid: each row's edges where the exact renderer puts them (`hit_test::row_span`, on the
+    /// physical pixel grid), so at any UI scale both renderers cover the same pixels. `None`: rows evenly through the
+    /// tile's rectangle.
     pub grid: Option<RowGrid>,
 }
 
-/// The note area's top, pitch axis and physical pixels per point
-/// ([`RowStyle::grid`]).
+/// The note area's top, pitch axis and physical pixels per point ([`RowStyle::grid`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowGrid {
     pub notes_top: f32,
@@ -233,34 +200,21 @@ pub struct RowGrid {
 }
 
 impl RowStyle {
-    /// The exact renderer's rules for rows `row_height` points tall: the gap
-    /// from 6 pt, the inset (`inset_from`: the row height from which it
-    /// applies, `None`: never), borders on notes at least `min_note` points
-    /// tall (4 for the active track, 3 for the Onion; `None`: no borders).
+    /// The exact renderer's rules for rows `row_height` points tall: the gap from 6 pt, the inset (`inset_from`: the
+    /// row height from which it applies, `None`: never), borders on notes at least `min_note` points tall (4 for the
+    /// active track, 3 for the Onion; `None`: no borders).
     pub fn for_rows(row_height: f64, inset_from: Option<f64>, min_note: Option<f64>) -> RowStyle {
         let gap = if row_height >= 6.0 { 1.0 } else { 0.0 };
         let inset = match inset_from {
             Some(h) if row_height >= h => 1.0,
             _ => 0.0,
         };
-        RowStyle {
-            gap,
-            inset,
-            borders: min_note.is_some_and(|m| row_height - f64::from(gap + inset) >= m),
-            grid: None,
-        }
+        RowStyle { gap, inset, borders: min_note.is_some_and(|m| row_height - f64::from(gap + inset) >= m), grid: None }
     }
 
     /// The same rows on the roll's pitch grid of `g`.
     pub fn on(self, g: &Geometry) -> RowStyle {
-        RowStyle {
-            grid: Some(RowGrid {
-                notes_top: g.notes.top(),
-                axis: g.view.pitch,
-                ppp: g.ppp,
-            }),
-            ..self
-        }
+        RowStyle { grid: Some(RowGrid { notes_top: g.notes.top(), axis: g.view.pitch, ppp: g.ppp }), ..self }
     }
 
     fn is_plain(self) -> bool {
@@ -271,20 +225,17 @@ impl RowStyle {
 /// Where a role's tiles land on screen.
 #[derive(Clone, Copy)]
 enum Layout<'a> {
-    /// Time along x, pitch rows up the rectangle (the roll, the clips), drawn
-    /// with the role's [`RowStyle`].
+    /// Time along x, pitch rows up the rectangle (the roll, the clips), drawn with the role's [`RowStyle`].
     Rect(Place<'a>, RowStyle),
     /// The Player's key columns.
     Columns(&'a Columns<'a>),
 }
 
-/// What one clip asks of the tile service in a frame (v0.9 V09-S09,
-/// `docs/TRACK_LIST.md` "Mini notes").
+/// What one clip asks of the tile service in a frame (v0.9 V09-S09, `docs/TRACK_LIST.md` "Mini notes").
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClipTiles {
     pub family: FamilyId,
-    /// The family this clip showed before (its content changed): its tiles
-    /// stand in while the new ones are built.
+    /// The family this clip showed before (its content changed): its tiles stand in while the new ones are built.
     pub previous: Option<FamilyId>,
     /// Tile level (`tiles::level_for` of the physical pixels per tick).
     pub level: i32,
@@ -298,48 +249,35 @@ pub struct ClipTiles {
     pub body: Rect,
 }
 
-/// Outline darkness of [`Tint::Played`] notes: the border is the fill ×
-/// 0.2, the value `docs/references/v0_9/KIVA.md` measured (`docs/PLAYER.md`
-/// P7).
+/// Outline darkness of [`Tint::Played`] notes: the border is the fill × 0.2, the value `docs/references/v0_9/KIVA.md`
+/// measured (`docs/PLAYER.md` P7).
 pub const PLAYED_OUTLINE_DARKNESS: u8 = 90;
 
 /// How one source's notes are coloured.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tint {
-    /// The active track: subchannel colours of the note palette
-    /// (`theme::NotePalette::entry`).
-    Subchannels {
-        dark: bool,
-        palette: Arc<crate::ui::theme::NotePalette>,
-    },
+    /// The active track: subchannel colours of the note palette (`theme::NotePalette::entry`).
+    Subchannels { dark: bool, palette: Arc<crate::ui::theme::NotePalette> },
     /// A ghost track: its tint per subchannel (`theme::ghost_tints`, turned
     /// by the palette's hue offsets) at an opacity.
-    Ghost {
-        base: [u8; 3],
-        alpha: u8,
-        palette: Arc<crate::ui::theme::NotePalette>,
-    },
+    Ghost { base: [u8; 3], alpha: u8, palette: Arc<crate::ui::theme::NotePalette> },
     /// Everything one colour (the dimmed context view).
     Flat([u8; 4]),
-    /// The MIDI Player (v0.9 V09-S17, `docs/PLAYER.md` P7): every source's
-    /// notes in the identity colour of their (exported track, subchannel),
-    /// with the tiles' own border (`outline_shade` at the outline
-    /// darkness). One entry serves every source of a family.
+    /// The MIDI Player (v0.9 V09-S17, `docs/PLAYER.md` P7): every source's notes in the identity colour of their
+    /// (exported track, subchannel), with the tiles' own border (`outline_shade` at the outline darkness). One entry
+    /// serves every source of a family.
     Played(Arc<PlayedColors>),
 }
 
-/// The MIDI Player's note colours (`docs/PLAYER.md` P7): track `t`'s
-/// subchannel `s` takes palette id `base(t) + s mod count(t)` — every track
-/// its own colours, as Kiva colours track × channel, while the palette
-/// (Random by Seed / Manual) stays the one resolver — at full saturation:
-/// the palette's velocity-127 fill, opaque, never shaded by velocity.
-/// Colours are computed on first use and cached by palette id (at most
-/// [`PlayedColors::TABLE`] ids; beyond, computed when met).
+/// The MIDI Player's note colours (`docs/PLAYER.md` P7): track `t`'s subchannel `s` takes palette id `base(t) + s mod
+/// count(t)` — every track its own colours, as Kiva colours track × channel, while the palette (Random by Seed /
+/// Manual) stays the one resolver — at full saturation: the palette's velocity-127 fill, opaque, never shaded by
+/// velocity. Colours are computed on first use and cached by palette id (at most [`PlayedColors::TABLE`] ids; beyond,
+/// computed when met).
 pub struct PlayedColors {
     palette: Arc<crate::ui::theme::NotePalette>,
     dark: bool,
-    /// (palette id of subchannel 0, subchannel count) of each source's
-    /// track.
+    /// (palette id of subchannel 0, subchannel count) of each source's track.
     bases: Vec<(u32, u32)>,
     table: Box<[std::sync::OnceLock<[u8; 3]>]>,
 }
@@ -348,23 +286,9 @@ impl PlayedColors {
     /// Palette ids cached at most.
     pub const TABLE: u32 = 1 << 16;
 
-    pub fn new(
-        palette: Arc<crate::ui::theme::NotePalette>,
-        dark: bool,
-        bases: Vec<(u32, u32)>,
-    ) -> PlayedColors {
-        let ids = bases
-            .iter()
-            .map(|&(b, n)| b.saturating_add(n))
-            .max()
-            .unwrap_or(0)
-            .min(Self::TABLE);
-        PlayedColors {
-            palette,
-            dark,
-            bases,
-            table: (0..ids).map(|_| std::sync::OnceLock::new()).collect(),
-        }
+    pub fn new(palette: Arc<crate::ui::theme::NotePalette>, dark: bool, bases: Vec<(u32, u32)>) -> PlayedColors {
+        let ids = bases.iter().map(|&(b, n)| b.saturating_add(n)).max().unwrap_or(0).min(Self::TABLE);
+        PlayedColors { palette, dark, bases, table: (0..ids).map(|_| std::sync::OnceLock::new()).collect() }
     }
 
     /// The palette id of subchannel `sub` of source `source`'s track.
@@ -402,14 +326,11 @@ impl std::fmt::Debug for PlayedColors {
 /// Equal when every note gets the same colour (the cache aside).
 impl PartialEq for PlayedColors {
     fn eq(&self, other: &Self) -> bool {
-        self.palette.key() == other.palette.key()
-            && self.dark == other.dark
-            && self.bases == other.bases
+        self.palette.key() == other.palette.key() && self.dark == other.dark && self.bases == other.bases
     }
 }
 
-/// One note colour level: the exact renderer's fill, selected fill and
-/// border (unmultiplied RGBA / RGB).
+/// One note colour level: the exact renderer's fill, selected fill and border (unmultiplied RGBA / RGB).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Swatch {
     pub fill: [u8; 4],
@@ -433,16 +354,18 @@ type SwatchTable = Box<[std::sync::OnceLock<Box<[Swatch]>>]>;
 #[derive(Debug)]
 pub struct SourceColors {
     tint: Tint,
-    /// Allocated on the first note coloured (L-G05: 15,000 Onion sources
-    /// allocated 64 slots each up front — 23 MB and 13 ms at activation —
-    /// though most draw few subchannels and many none in view).
+    original_ghost: Option<(bool, [u8; 4])>,
+    /// Allocated on the first note coloured (L-G05: 15,000 Onion sources allocated 64 slots each up front — 23 MB and
+    /// 13 ms at activation — though most draw few subchannels and many none in view).
     table: std::sync::OnceLock<SwatchTable>,
     slots: usize,
 }
 
 impl Clone for SourceColors {
     fn clone(&self) -> Self {
-        SourceColors::new(self.tint.clone())
+        let mut source = SourceColors::new(self.tint.clone());
+        source.original_ghost = self.original_ghost;
+        source
     }
 }
 
@@ -456,11 +379,12 @@ impl SourceColors {
             Tint::Played(_) => 0,
             _ => 64,
         };
-        SourceColors {
-            tint,
-            table: std::sync::OnceLock::new(),
-            slots,
-        }
+        SourceColors { tint, original_ghost: None, table: std::sync::OnceLock::new(), slots }
+    }
+
+    pub fn with_original_ghost(mut self, ghost: Option<(bool, [u8; 4])>) -> Self {
+        self.original_ghost = ghost;
+        self
     }
 
     /// Colour levels per subchannel: velocities, or velocity bands.
@@ -481,8 +405,7 @@ impl SourceColors {
         }
     }
 
-    /// The canonical colours (`theme::note_entry`, `theme::ghost_tint`: the
-    /// exact renderer's) of `sub` at `level`.
+    /// The canonical colours (`theme::note_entry`, `theme::ghost_tint`: the exact renderer's) of `sub` at `level`.
     fn compute(tint: &Tint, sub: u32, level: usize) -> Swatch {
         use crate::ui::theme::ghost_tint;
         let rgba = |c: Color32| c.to_srgba_unmultiplied();
@@ -493,25 +416,12 @@ impl SourceColors {
                     fill: rgba(e.fill),
                     selected: rgba(e.selected_fill),
                     border: [e.border.r(), e.border.g(), e.border.b()],
-                    selected_border: [
-                        e.selected_border.r(),
-                        e.selected_border.g(),
-                        e.selected_border.b(),
-                    ],
+                    selected_border: [e.selected_border.r(), e.selected_border.g(), e.selected_border.b()],
                     selected_muted: rgba(e.selected_muted_fill),
                 }
             }
-            Tint::Ghost {
-                base,
-                alpha,
-                palette,
-            } => {
-                let c = ghost_tint(
-                    palette,
-                    Color32::from_rgb(base[0], base[1], base[2]),
-                    sub,
-                    level,
-                );
+            Tint::Ghost { base, alpha, palette } => {
+                let c = ghost_tint(palette, Color32::from_rgb(base[0], base[1], base[2]), sub, level);
                 let fill = [c.r(), c.g(), c.b(), *alpha];
                 Swatch {
                     fill,
@@ -530,15 +440,8 @@ impl SourceColors {
             },
             Tint::Played(pc) => {
                 let fill = pc.fill(0, sub);
-                let border =
-                    tiles::outline_shade([fill[0], fill[1], fill[2]], PLAYED_OUTLINE_DARKNESS);
-                Swatch {
-                    fill,
-                    selected: fill,
-                    border,
-                    selected_border: border,
-                    selected_muted: fill,
-                }
+                let border = tiles::outline_shade([fill[0], fill[1], fill[2]], PLAYED_OUTLINE_DARKNESS);
+                Swatch { fill, selected: fill, border, selected_border: border, selected_muted: fill }
             }
         }
     }
@@ -549,17 +452,11 @@ impl SourceColors {
         if sub as usize >= self.slots {
             return Self::compute(&self.tint, sub, level);
         }
-        let table = self.table.get_or_init(|| {
-            (0..self.slots)
-                .map(|_| std::sync::OnceLock::new())
-                .collect()
-        });
+        let table = self.table.get_or_init(|| (0..self.slots).map(|_| std::sync::OnceLock::new()).collect());
         match table.get(sub as usize) {
-            Some(row) => row.get_or_init(|| {
-                (0..self.levels())
-                    .map(|l| Self::compute(&self.tint, sub, l))
-                    .collect()
-            })[level],
+            Some(row) => {
+                row.get_or_init(|| (0..self.levels()).map(|l| Self::compute(&self.tint, sub, l)).collect())[level]
+            }
             None => Self::compute(&self.tint, sub, level),
         }
     }
@@ -569,8 +466,7 @@ impl SourceColors {
 #[derive(Clone, Debug)]
 pub struct Colors {
     pub sources: Vec<SourceColors>,
-    /// Selected notes are drawn selected (active track); `false`: like the
-    /// others.
+    /// Selected notes are drawn selected (active track); `false`: like the others.
     pub selection: bool,
     /// Fill of muted notes (the exact renderer's hollow ghost fill); `None`:
     /// their own colour with the opacity factor `muted`.
@@ -597,15 +493,16 @@ impl TileColors for Colors {
             // A played reading has no selection and no muted notes.
             return (pc.fill(source, note.sub.0), false);
         }
+        if let Some((all, ghost)) = s.original_ghost
+            && (all || note.selected)
+        {
+            return (ghost, false);
+        }
         let sw = s.get(note.sub.0, note.attrs.velocity());
         let muted = note.attrs.muted();
         if note.selected && self.selection {
             // The exact renderer's selected (muted) fill (`exact_paint`).
-            let c = if muted {
-                sw.selected_muted
-            } else {
-                sw.selected
-            };
+            let c = if muted { sw.selected_muted } else { sw.selected };
             return (c, true);
         }
         if muted {
@@ -620,11 +517,11 @@ impl TileColors for Colors {
     }
 
     fn rank(&self, source: usize) -> u16 {
-        if self.ranked {
-            source.min(usize::from(u16::MAX)) as u16
-        } else {
-            0
-        }
+        if self.ranked { source.min(usize::from(u16::MAX)) as u16 } else { 0 }
+    }
+
+    fn has_border(&self, winner: &Winner) -> bool {
+        self.source(winner.source).and_then(|s| s.original_ghost).is_none_or(|(_, ghost)| winner.rgba != ghost)
     }
 
     fn border(&self, w: &Winner) -> Option<[u8; 3]> {
@@ -632,11 +529,7 @@ impl TileColors for Colors {
         matches!(s.tint, Tint::Subchannels { .. }).then(|| {
             let sw = s.get(w.sub, w.velocity);
             // `w.selected` only when this family draws the selection.
-            if w.selected {
-                sw.selected_border
-            } else {
-                sw.border
-            }
+            if w.selected { sw.selected_border } else { sw.border }
         })
     }
 }
@@ -647,10 +540,9 @@ pub struct Family {
     /// v0.9 V09-S11: where each store is drawn (the Onion's clip
     /// placements); empty — or a missing entry — draws a store where it is.
     pub places: Vec<SourcePlace>,
-    /// v0.9 V09-S17: how each store is read (the MIDI Player:
-    /// `Reading::Played` with the track's correction, `docs/PLAYER.md` P3);
-    /// empty — or a missing entry — draws what is stored. The family id
-    /// must cover the readings (corrections by value).
+    /// v0.9 V09-S17: how each store is read (the MIDI Player: `Reading::Played` with the track's correction,
+    /// `docs/PLAYER.md` P3); empty — or a missing entry — draws what is stored. The family id must cover the readings
+    /// (corrections by value).
     pub readings: Vec<Reading>,
     pub colors: Colors,
     pub opt: TileOptions,
@@ -668,30 +560,22 @@ impl Family {
             .filter_map(|i| {
                 let e = self.stores[i].max_end()?;
                 let pl = self.place(i);
-                Some(if pl.is_identity() {
-                    e
-                } else {
-                    tiles::shifted(e, pl.shift)
-                })
+                Some(if pl.is_identity() { e } else { tiles::shifted(e, pl.shift) })
             })
             .max()
             .unwrap_or(0)
     }
 }
 
-/// L-S49: store clones a new family can share with the families of its role
-/// still held ([`DenseRenderer::store_pool`]), by (content revision,
-/// length): a content revision names one state of one store's notes, so a
-/// clone with the same one holds the same notes. The Onion of 1,431 tracks
-/// cloned every store (each chunk's selection bits allocated) whenever its
-/// opacity, outlines, colours or one source changed: 35-59 ms on the
-/// owner's PC at 562M notes.
+/// L-S49: store clones a new family can share with the families of its role still held ([`DenseRenderer::store_pool`]),
+/// by (content revision, length): a content revision names one state of one store's notes, so a clone with the same one
+/// holds the same notes. The Onion of 1,431 tracks cloned every store (each chunk's selection bits allocated) whenever
+/// its opacity, outlines, colours or one source changed: 35-59 ms on the owner's PC at 562M notes.
 #[derive(Default)]
 pub struct StorePool(HashMap<(u64, usize), Arc<NoteStore>>);
 
 impl StorePool {
-    /// `store`'s notes as a family source: a held clone of the same content,
-    /// else a new clone.
+    /// `store`'s notes as a family source: a held clone of the same content, else a new clone.
     pub fn share(&self, store: &NoteStore) -> Arc<NoteStore> {
         match self.0.get(&(store.content_revision(), store.len())) {
             Some(s) => Arc::clone(s),
@@ -708,8 +592,7 @@ pub fn share_store(pool: Option<&StorePool>, store: &NoteStore) -> Arc<NoteStore
     }
 }
 
-/// Content identity of a family (store identities and revisions, colours,
-/// options) — computed by the caller.
+/// Content identity of a family (store identities and revisions, colours, options) — computed by the caller.
 pub type FamilyId = u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -742,16 +625,13 @@ struct Shared {
     quit: AtomicBool,
     /// Family shown per role (builds of other families are dropped).
     wanted: [AtomicU64; ROLES],
-    /// The clip families shown by the last Track List frame (clip builds of
-    /// other families are dropped).
+    /// The clip families shown by the last Track List frame (clip builds of other families are dropped).
     clips: Mutex<HashSet<FamilyId>>,
-    /// L-G05: the UI the workers wake when a tile is done — the UI no longer
-    /// redraws every frame while tiles build (with 15,000 Onion tracks each
-    /// of those frames cost 37 – 100 ms: the "freeze"); it redraws when
-    /// there is something new to show.
+    /// L-G05: the UI the workers wake when a tile is done — the UI no longer redraws every frame while tiles build
+    /// (with 15,000 Onion tracks each of those frames cost 37 – 100 ms: the "freeze"); it redraws when there is
+    /// something new to show.
     wake: Mutex<Option<egui::Context>>,
-    /// Queued jobs that are not overview tiles (L-G01: an overview build
-    /// stops for them).
+    /// Queued jobs that are not overview tiles (L-G01: an overview build stops for them).
     urgent: std::sync::atomic::AtomicUsize,
 }
 
@@ -788,21 +668,18 @@ pub struct DenseStats {
     pub cache_bytes: usize,
     pub generation: u64,
     pub last_build_micros: u64,
-    /// Identity of the drawn picture: the content hashes of the ready tiles
-    /// in drawing order (0 while anything stands in). Constant while paused
-    /// (v0.9 §031); shown in the developer overlay.
+    /// Identity of the drawn picture: the content hashes of the ready tiles in drawing order (0 while anything stands
+    /// in). Constant while paused (v0.9 §031); shown in the developer overlay.
     pub picture: u64,
-    /// B1-0151: share of the visible ticks under the placeholder band (no
-    /// tile or stand-in there yet), 0 – 1.
+    /// B1-0151: share of the visible ticks under the placeholder band (no tile or stand-in there yet), 0 – 1.
     pub placeholder: f32,
     /// B2-D02: pitch rows drawn with 1-point top / bottom borders this frame.
     pub bordered_rows: usize,
     /// L-G01: visible tiles of a newly shown Onion still within
     /// [`ONION_GRACE`]: nothing is drawn there yet (the last valid frame).
     pub held: usize,
-    /// L-S48: this frame's parts (µs): a new family's sources made and the
-    /// families released, finished tiles taken (textures), the visible tiles
-    /// and stand-ins drawn, jobs queued and the cache trimmed.
+    /// L-S48: this frame's parts (µs): a new family's sources made and the families released, finished tiles taken
+    /// (textures), the visible tiles and stand-ins drawn, jobs queued and the cache trimmed.
     pub make_micros: u64,
     pub receive_micros: u64,
     pub draw_micros: u64,
@@ -825,9 +702,8 @@ pub struct DenseRenderer {
     generation: u64,
     current: [Option<FamilyId>; ROLES],
     previous: [Option<FamilyId>; ROLES],
-    /// B1-0151: the last family each role drew complete (every visible
-    /// tile ready) — the last valid frame, which stands in even after the
-    /// family changed twice before its successor's tiles were ready.
+    /// B1-0151: the last family each role drew complete (every visible tile ready) — the last valid frame, which stands
+    /// in even after the family changed twice before its successor's tiles were ready.
     complete: [Option<FamilyId>; ROLES],
     anchor: [Option<Anchor>; ROLES],
     /// L-G01: each role's overview level this frame (`None`: none).
@@ -871,11 +747,21 @@ impl Default for DenseRenderer {
 
 impl Drop for DenseRenderer {
     fn drop(&mut self) {
-        self.shared.quit.store(true, Ordering::SeqCst);
-        self.shared.cv.notify_all();
+        self.shared.stop();
         for w in self.workers.drain(..) {
             let _ = w.join();
         }
+    }
+}
+
+impl Shared {
+    /// Tells the workers to end. The queue is locked meanwhile: a worker between its last look at `quit` and its wait
+    /// would miss the call and sleep for ever, and whoever joins it with it.
+    fn stop(&self) {
+        let queue = self.queue.lock();
+        self.quit.store(true, Ordering::SeqCst);
+        drop(queue);
+        self.cv.notify_all();
     }
 }
 
@@ -891,9 +777,7 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>) {
                     return;
                 }
                 if let Some(j) = q.pop_front() {
-                    shared
-                        .urgent
-                        .store(q.iter().filter(|j| !j.low).count(), Ordering::SeqCst);
+                    shared.urgent.store(q.iter().filter(|j| !j.low).count(), Ordering::SeqCst);
                     break j;
                 }
                 q = match shared.cv.wait(q) {
@@ -920,25 +804,13 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>) {
             None
         } else {
             tiles::build_tile_read(
-                &stores,
-                &job.family.places,
-                &job.family.readings,
-                &job.family.colors,
-                job.key.level,
-                job.key.index,
-                job.family.opt,
-                &mut scratch,
-                &cancelled,
+                &stores, &job.family.places, &job.family.readings, &job.family.colors, job.key.level, job.key.index,
+                job.family.opt, &mut scratch, &cancelled,
             )
         };
         let micros = started.elapsed().as_micros() as u64;
         let hash = out.as_ref().map_or(0, TileOut::hash);
-        let done = Done {
-            key: job.key,
-            out,
-            micros,
-            hash,
-        };
+        let done = Done { key: job.key, out, micros, hash };
         if tx.send(done).is_err() {
             return;
         }
@@ -949,12 +821,10 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>) {
 }
 
 impl DenseRenderer {
-    /// B1-0170: at exit — tells the workers to stop and leaves the tiles to
-    /// the system instead of freeing them (no join: a worker finishing a
-    /// tile never holds the window open).
+    /// B1-0170: at exit — tells the workers to stop and leaves the tiles to the system instead of freeing them (no
+    /// join: a worker finishing a tile never holds the window open).
     pub fn abandon(self) {
-        self.shared.quit.store(true, Ordering::SeqCst);
-        self.shared.cv.notify_all();
+        self.shared.stop();
         std::mem::forget(self);
     }
 
@@ -996,16 +866,8 @@ impl DenseRenderer {
             bordered_rows: 0,
             stats: [DenseStats::default(); ROLES],
             // Tests (sync) use the fixed normal budget.
-            budget: if sync {
-                BUDGET_BYTES
-            } else {
-                budget_for(crate::platform::total_memory_bytes())
-            },
-            auto_budget: if sync {
-                BUDGET_BYTES
-            } else {
-                budget_for(crate::platform::total_memory_bytes())
-            },
+            budget: if sync { BUDGET_BYTES } else { budget_for(crate::platform::total_memory_bytes()) },
+            auto_budget: if sync { BUDGET_BYTES } else { budget_for(crate::platform::total_memory_bytes()) },
             prefetch: usize::from(DEFAULT_PREFETCH_TILES),
             enter: ENTER_DENSE,
             clip_live: HashSet::new(),
@@ -1023,10 +885,7 @@ impl DenseRenderer {
         for n in 0..tile_workers(cores) {
             let shared = Arc::clone(&self.shared);
             let tx = self.tx.clone();
-            match std::thread::Builder::new()
-                .name(format!("plumspirit-tiles-{n}"))
-                .spawn(move || worker(shared, tx))
-            {
+            match std::thread::Builder::new().name(format!("plumspirit-tiles-{n}")).spawn(move || worker(shared, tx)) {
                 Ok(h) => self.workers.push(h),
                 Err(e) => {
                     log::warn!("tile worker {n} could not start ({e})");
@@ -1064,11 +923,9 @@ impl DenseRenderer {
         self.frame += 1;
     }
 
-    /// L-S49: the store clones of `role`'s families still held (shown,
-    /// shown before, last complete), by note content, for a new `family` of
-    /// that role to share instead of cloning every store again — `None`
-    /// when `family` is not new (its sources are not made). Only for roles
-    /// whose tiles draw no selection: a clone keeps the selection bits it
+    /// L-S49: the store clones of `role`'s families still held (shown, shown before, last complete), by note content,
+    /// for a new `family` of that role to share instead of cloning every store again — `None` when `family` is not new
+    /// (its sources are not made). Only for roles whose tiles draw no selection: a clone keeps the selection bits it
     /// was made with (the Onion).
     pub fn store_pool(&self, role: Role, family: FamilyId) -> Option<StorePool> {
         let r = role as usize;
@@ -1076,15 +933,10 @@ impl DenseRenderer {
             return None;
         }
         let mut pool = StorePool::default();
-        for f in [self.current[r], self.previous[r], self.complete[r]]
-            .into_iter()
-            .flatten()
-        {
+        for f in [self.current[r], self.previous[r], self.complete[r]].into_iter().flatten() {
             if let Some(fam) = self.families.get(&f) {
                 for s in &fam.stores {
-                    pool.0
-                        .entry((s.content_revision(), s.len()))
-                        .or_insert_with(|| Arc::clone(s));
+                    pool.0.entry((s.content_revision(), s.len())).or_insert_with(|| Arc::clone(s));
                 }
             }
         }
@@ -1094,23 +946,14 @@ impl DenseRenderer {
     /// The sources of the family `role` shows (tests).
     #[cfg(test)]
     pub(crate) fn current_stores(&self, role: Role) -> Vec<Arc<NoteStore>> {
-        self.current[role as usize]
-            .and_then(|f| self.families.get(&f))
-            .map(|f| f.stores.clone())
-            .unwrap_or_default()
+        self.current[role as usize].and_then(|f| self.families.get(&f)).map(|f| f.stores.clone()).unwrap_or_default()
     }
 
-    /// Draws `role`'s notes as tiles for the current view. `family` is the
-    /// content identity; `make` builds its sources only when it is new.
-    /// Returns true while tiles are still being built (the workers wake the UI
-    /// when one is done; L-G05).
+    /// Draws `role`'s notes as tiles for the current view. `family` is the content identity; `make` builds its sources
+    /// only when it is new. Returns true while tiles are still being built (the workers wake the UI when one is done;
+    /// L-G05).
     pub fn draw(
-        &mut self,
-        p: &Painter,
-        ctx: &egui::Context,
-        g: &Geometry,
-        role: Role,
-        family: FamilyId,
+        &mut self, p: &Painter, ctx: &egui::Context, g: &Geometry, role: Role, family: FamilyId,
         make: impl FnOnce() -> Family,
     ) -> bool {
         let place: Place<'_> = &|a, b, rows| Self::rect_of(g, a, b, rows);
@@ -1131,64 +974,34 @@ impl DenseRenderer {
         )
     }
 
-    /// Draws the MIDI Player's rainfall (v0.9 V09-S17, `docs/PLAYER.md` P6)
-    /// of `family` over ticks `[t0, t1]` at tile `level`, in `cols`'
-    /// columns — the roll's machinery: ready tiles, else a stand-in (another
-    /// level, the previous family), else the neutral L4 band; never blank.
-    /// Returns true while tiles are still being built (the workers wake the UI
-    /// when one is done; L-G05).
+    /// Draws the MIDI Player's rainfall (v0.9 V09-S17, `docs/PLAYER.md` P6) of `family` over ticks `[t0, t1]` at tile
+    /// `level`, in `cols`' columns — the roll's machinery: ready tiles, else a stand-in (another level, the previous
+    /// family), else the neutral L4 band; never blank. Returns true while tiles are still being built (the workers wake
+    /// the UI when one is done; L-G05).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_rainfall(
-        &mut self,
-        p: &Painter,
-        ctx: &egui::Context,
-        family: FamilyId,
-        make: impl FnOnce() -> Family,
-        cols: &Columns<'_>,
-        (t0, t1): (u64, u64),
-        level: i32,
+        &mut self, p: &Painter, ctx: &egui::Context, family: FamilyId, make: impl FnOnce() -> Family,
+        cols: &Columns<'_>, (t0, t1): (u64, u64), level: i32,
     ) -> bool {
         let y = cols.y;
         let clip = cols.clip;
-        let place: Place<'_> =
-            &|a, b, _rows| Rect::from_x_y_ranges(clip.x_range(), y(b).min(y(a))..=y(a).max(y(b)));
-        self.draw_view(
-            p,
-            ctx,
-            Role::Player,
-            family,
-            make,
-            level,
-            (t0, t1),
-            Layout::Columns(cols),
-            (place, clip),
-        )
+        let place: Place<'_> = &|a, b, _rows| Rect::from_x_y_ranges(clip.x_range(), y(b).min(y(a))..=y(a).max(y(b)));
+        self.draw_view(p, ctx, Role::Player, family, make, level, (t0, t1), Layout::Columns(cols), (place, clip))
     }
 
-    /// One role's tiles of `family` at `level` over ticks `[t0, t1]` (the
-    /// roll and the Player): stand-ins first, ready tiles over them, then
-    /// the missing tiles requested centre-out with one tile of prefetch on
-    /// each side. `coarse`: where the L4 band goes and its clip.
+    /// One role's tiles of `family` at `level` over ticks `[t0, t1]` (the roll and the Player): stand-ins first, ready
+    /// tiles over them, then the missing tiles requested centre-out with one tile of prefetch on each side. `coarse`:
+    /// where the L4 band goes and its clip.
     #[allow(clippy::too_many_arguments)]
     fn draw_view(
-        &mut self,
-        p: &Painter,
-        ctx: &egui::Context,
-        role: Role,
-        family: FamilyId,
-        make: impl FnOnce() -> Family,
-        level: i32,
-        (t0, t1): (u64, u64),
-        layout: Layout<'_>,
-        coarse: (Place<'_>, Rect),
+        &mut self, p: &Painter, ctx: &egui::Context, role: Role, family: FamilyId, make: impl FnOnce() -> Family,
+        level: i32, (t0, t1): (u64, u64), layout: Layout<'_>, coarse: (Place<'_>, Rect),
     ) -> bool {
         self.ensure_worker();
         let r = role as usize;
         let t_make = std::time::Instant::now();
         if self.current[r] != Some(family) {
-            self.families
-                .entry(family)
-                .or_insert_with(|| Arc::new(make()));
+            self.families.entry(family).or_insert_with(|| Arc::new(make()));
             if self.current[r].is_some() {
                 self.previous[r] = self.current[r];
             }
@@ -1233,8 +1046,7 @@ impl DenseRenderer {
             ..Default::default()
         };
         let span = tiles::tile_span(level);
-        // The Player draws only the window (the playhead up); the roll draws
-        // whole tiles.
+        // The Player draws only the window (the playhead up); the roll draws whole tiles.
         let part = match layout {
             Layout::Rect(..) => None,
             Layout::Columns(_) => Some((t0 as f64, t1 as f64)),
@@ -1254,11 +1066,7 @@ impl DenseRenderer {
             .filter(|left| !left.is_zero());
         for i in i0..=i1 {
             st.visible_tiles += 1;
-            let key = TileKey {
-                family,
-                level,
-                index: i,
-            };
+            let key = TileKey { family, level, index: i };
             if self.tiles.contains_key(&key) {
                 ready_draws.push(key);
                 st.ready += 1;
@@ -1303,19 +1111,12 @@ impl DenseRenderer {
             self.complete[r] = Some(family);
         }
         st.placeholder = (placeholder / (t1.saturating_sub(t0).max(1)) as f64).min(1.0) as f32;
-        // B1-0151: a smooth zoom changes the shown level every few frames;
-        // building each level in turn rescans the same notes and finishes
-        // none (on Hypernova most of the view stayed under the placeholder
-        // while zooming out). Tiles are built at an anchor level that
-        // follows the shown one only when the zoom rests or strays an
-        // octave; until then its tiles stand in, scaled. Inline builds
-        // (tests) never lag, so they build the shown level.
+        // B1-0151: a smooth zoom changes the shown level every few frames; building each level in turn rescans the same
+        // notes and finishes none (on Hypernova most of the view stayed under the placeholder while zooming out). Tiles
+        // are built at an anchor level that follows the shown one only when the zoom rests or strays an octave; until
+        // then its tiles stand in, scaled. Inline builds (tests) never lag, so they build the shown level.
         let now = std::time::Instant::now();
-        let a = self.anchor[r].get_or_insert(Anchor {
-            level,
-            shown: level,
-            since: now,
-        });
+        let a = self.anchor[r].get_or_insert(Anchor { level, shown: level, since: now });
         if a.shown != level {
             a.shown = level;
             a.since = now;
@@ -1325,16 +1126,11 @@ impl DenseRenderer {
             a.level = level;
         }
         let build = a.level;
-        // While the zoom moves, only ticks no tile of this content reaches
-        // at any nearby level are built (the newly uncovered edges); the
-        // rest is rebuilt at the shown level once the zoom rests.
+        // While the zoom moves, only ticks no tile of this content reaches at any nearby level are built (the newly
+        // uncovered edges); the rest is rebuilt at the shown level once the zoom rests.
         let moving = !self.sync && !resting;
         let anchored = build != level;
-        let (b0, b1) = if anchored {
-            tiles::tile_range(build, t0, t1)
-        } else {
-            (i0, i1)
-        };
+        let (b0, b1) = if anchored { tiles::tile_range(build, t0, t1) } else { (i0, i1) };
         let mid = (b0 + b1) / 2;
         let mut order: Vec<i64> = (b0..=b1).collect();
         order.sort_by_key(|&i| ((i - mid).abs(), i));
@@ -1343,11 +1139,7 @@ impl DenseRenderer {
         let after = if p == 0 { 0 } else { p + 1 };
         let ahead = (b0 - p..b0).chain(b1 + 1..=b1 + after).filter(|&i| i >= 0);
         for (n, i) in order.iter().copied().chain(ahead).enumerate() {
-            let key = TileKey {
-                family,
-                level: build,
-                index: i,
-            };
+            let key = TileKey { family, level: build, index: i };
             if moving && !self.tiles.contains_key(&key) {
                 let s = tiles::tile_start(build, i);
                 let (mut a, mut b) = (s, s + tiles::tile_span(build));
@@ -1357,12 +1149,7 @@ impl DenseRenderer {
                 }
                 let fams = [Some(family), None, None];
                 let extra = self.overview[r];
-                if b <= a
-                    || self
-                        .draw_stand_in(None, fams, build, extra, a, b)
-                        .1
-                        .is_empty()
-                {
+                if b <= a || self.draw_stand_in(None, fams, build, extra, a, b).1.is_empty() {
                     continue;
                 }
             }
@@ -1373,11 +1160,7 @@ impl DenseRenderer {
         if let Some((ov, end)) = overview {
             let n = (end as f64 / tiles::tile_span(ov)).floor() as i64;
             for i in 0..=n {
-                let key = TileKey {
-                    family,
-                    level: ov,
-                    index: i,
-                };
+                let key = TileKey { family, level: ov, index: i };
                 match self.tiles.get_mut(&key) {
                     Some(e) => e.last_used = self.frame,
                     None => wanted.push(key),
@@ -1386,8 +1169,7 @@ impl DenseRenderer {
         }
         st.draw_micros = t_draw.elapsed().as_micros() as u64;
         let t_request = std::time::Instant::now();
-        let wanted: Vec<(TileKey, Arc<Family>)> =
-            wanted.into_iter().map(|k| (k, Arc::clone(&fam))).collect();
+        let wanted: Vec<(TileKey, Arc<Family>)> = wanted.into_iter().map(|k| (k, Arc::clone(&fam))).collect();
         self.request(&wanted, low_from, role, ctx);
         self.evict();
         st.request_micros = t_request.elapsed().as_micros() as u64;
@@ -1402,18 +1184,16 @@ impl DenseRenderer {
         st.last_build_micros = self.stats[r].last_build_micros;
         st.bordered_rows = self.bordered_rows;
         self.stats[r] = st;
-        // A moving zoom: draw again once it rests, when the shown level's
-        // own tiles are requested (nothing else may repaint: the tiles it
-        // wanted can all be covered by other levels).
+        // A moving zoom: draw again once it rests, when the shown level's own tiles are requested (nothing else may
+        // repaint: the tiles it wanted can all be covered by other levels).
         if moving {
             ctx.request_repaint_after(VIEW_REST);
         }
         !self.pending.is_empty()
     }
 
-    /// Families still shown: every role's current and previous family and
-    /// the clip families of the last Track List frame. The others are
-    /// released (their tiles age out of the cache).
+    /// Families still shown: every role's current and previous family and the clip families of the last Track List
+    /// frame. The others are released (their tiles age out of the cache).
     fn retain_families(&mut self) {
         let live: HashSet<FamilyId> = self
             .current
@@ -1424,22 +1204,15 @@ impl DenseRenderer {
             .copied()
             .chain(self.clip_live.iter().copied())
             .collect();
-        // L-S48: a family no role shows may hold the last references to
-        // notes the document no longer has (an Import Into undone and then
-        // replaced: 224M notes, ~4 GB; the frame that dropped it here took
-        // 694 ms on the owner's PC). Large ones are freed on a thread of
-        // their own.
-        let gone: Vec<Arc<Family>> = self
-            .families
-            .extract_if(|k, _| !live.contains(k))
-            .map(|(_, f)| f)
-            .collect();
+        // L-S48: a family no role shows may hold the last references to notes the document no longer has (an Import
+        // Into undone and then replaced: 224M notes, ~4 GB; the frame that dropped it here took 694 ms on the owner's
+        // PC). Large ones are freed on a thread of their own.
+        let gone: Vec<Arc<Family>> = self.families.extract_if(|k, _| !live.contains(k)).map(|(_, f)| f).collect();
         self.ends.retain(|k, _| live.contains(k));
         release_families(gone);
     }
 
-    /// Starts a Track List frame (v0.9 V09-S09): takes finished tiles and
-    /// forgets which clip families were shown.
+    /// Starts a Track List frame (v0.9 V09-S09): takes finished tiles and forgets which clip families were shown.
     pub fn begin_clips(&mut self, ctx: &egui::Context) {
         self.frame += 1;
         self.ensure_worker();
@@ -1453,18 +1226,12 @@ impl DenseRenderer {
         };
     }
 
-    /// Draws one clip's mini-note tiles (`c.family`, built by `make` when it
-    /// is new) over its visible content range: ready tiles, else a stand-in
-    /// (the family at another level, or `c.previous`), else the neutral
-    /// chunk-span band — never blank. The tiles it lacks are requested at
-    /// [`DenseRenderer::end_clips`]. `p` should be clipped to the clip.
-    /// Returns true when every visible tile was ready.
+    /// Draws one clip's mini-note tiles (`c.family`, built by `make` when it is new) over its visible content range:
+    /// ready tiles, else a stand-in (the family at another level, or `c.previous`), else the neutral chunk-span band —
+    /// never blank. The tiles it lacks are requested at [`DenseRenderer::end_clips`]. `p` should be clipped to the
+    /// clip. Returns true when every visible tile was ready.
     pub fn draw_clip(&mut self, p: &Painter, c: &ClipTiles, make: impl FnOnce() -> Family) -> bool {
-        let fam = Arc::clone(
-            self.families
-                .entry(c.family)
-                .or_insert_with(|| Arc::new(make())),
-        );
+        let fam = Arc::clone(self.families.entry(c.family).or_insert_with(|| Arc::new(make())));
         self.clip_live.insert(c.family);
         let (c0, c1) = c.range;
         if c1 <= c0 {
@@ -1472,9 +1239,8 @@ impl DenseRenderer {
         }
         let x = |t: f64| c.x0 + ((t - c.origin) * c.ppt) as f32;
         let body = c.body;
-        let place: Place<'_> = &|a, b, _rows| {
-            Rect::from_min_max(Pos2::new(x(a), body.top()), Pos2::new(x(b), body.bottom()))
-        };
+        let place: Place<'_> =
+            &|a, b, _rows| Rect::from_min_max(Pos2::new(x(a), body.top()), Pos2::new(x(b), body.bottom()));
         let level = c.level;
         let span = tiles::tile_span(level);
         let (i0, i1) = tiles::tile_range(level, c0, c1.saturating_sub(1));
@@ -1484,11 +1250,7 @@ impl DenseRenderer {
         let st = &mut self.stats[Role::Clip as usize];
         for i in i0..=i1 {
             st.visible_tiles += 1;
-            let key = TileKey {
-                family: c.family,
-                level,
-                index: i,
-            };
+            let key = TileKey { family: c.family, level, index: i };
             if self.tiles.contains_key(&key) {
                 ready.push(key);
                 continue;
@@ -1498,48 +1260,31 @@ impl DenseRenderer {
         }
         // Back to front: stand-ins, then ready tiles.
         for i in i0..=i1 {
-            let key = TileKey {
-                family: c.family,
-                level,
-                index: i,
-            };
+            let key = TileKey { family: c.family, level, index: i };
             if ready.contains(&key) {
                 continue;
             }
             let s = tiles::tile_start(level, i);
             let (a, b) = (s.max(a_all), (s + span).min(b_all));
             let fams = [Some(c.family), c.previous, None];
-            let (drew, gaps) = self.draw_stand_in(
-                Some((p, Layout::Rect(place, RowStyle::default()))),
-                fams,
-                level,
-                None,
-                a,
-                b,
-            );
+            let (drew, gaps) =
+                self.draw_stand_in(Some((p, Layout::Rect(place, RowStyle::default()))), fams, level, None, a, b);
             Self::draw_coarse(p, place, body, &fam, &gaps);
             let st = &mut self.stats[Role::Clip as usize];
             st.stand_ins += usize::from(drew);
             st.coarse += usize::from(!gaps.is_empty());
         }
         for key in &ready {
-            self.draw_tile(
-                p,
-                Layout::Rect(place, RowStyle::default()),
-                key,
-                level,
-                Some((a_all, b_all)),
-            );
+            self.draw_tile(p, Layout::Rect(place, RowStyle::default()), key, level, Some((a_all, b_all)));
             self.stats[Role::Clip as usize].ready += 1;
         }
         complete
     }
 
-    /// Ends a Track List frame: requests the missing tiles of the clips drawn
-    /// (in drawing order, after the queued roll jobs of other roles), drops
-    /// queued clip builds no clip wants any more, releases the families no
-    /// longer shown and keeps the cache within its budget. Returns true while
-    /// tiles are being built (the workers wake the UI when one is done).
+    /// Ends a Track List frame: requests the missing tiles of the clips drawn (in drawing order, after the queued roll
+    /// jobs of other roles), drops queued clip builds no clip wants any more, releases the families no longer shown and
+    /// keeps the cache within its budget. Returns true while tiles are being built (the workers wake the UI when one is
+    /// done).
     pub fn end_clips(&mut self, ctx: &egui::Context) -> bool {
         if let Ok(mut c) = self.shared.clips.lock() {
             c.clone_from(&self.clip_live);
@@ -1555,8 +1300,7 @@ impl DenseRenderer {
         !self.pending.is_empty()
     }
 
-    /// Screen rectangle of ticks `[a, b)` over `rows` pitch rows from pitch 0
-    /// up (128, or 256 in 256-Key Mode).
+    /// Screen rectangle of ticks `[a, b)` over `rows` pitch rows from pitch 0 up (128, or 256 in 256-Key Mode).
     fn rect_of(g: &Geometry, a: f64, b: f64, rows: usize) -> Rect {
         let v = g.view.time;
         let x = |t: f64| g.notes.left() + ((t - v.origin_tick as f64) * v.pixels_per_tick) as f32;
@@ -1566,16 +1310,8 @@ impl DenseRenderer {
         Rect::from_min_max(Pos2::new(x(a), top), Pos2::new(x(b), bottom))
     }
 
-    /// Draws tile `key` (of `level`), optionally only its part over ticks
-    /// `[a, b)`.
-    fn draw_tile(
-        &mut self,
-        p: &Painter,
-        layout: Layout<'_>,
-        key: &TileKey,
-        level: i32,
-        part: Option<(f64, f64)>,
-    ) {
+    /// Draws tile `key` (of `level`), optionally only its part over ticks `[a, b)`.
+    fn draw_tile(&mut self, p: &Painter, layout: Layout<'_>, key: &TileKey, level: i32, part: Option<(f64, f64)>) {
         let Some(e) = self.tiles.get_mut(key) else {
             return;
         };
@@ -1603,26 +1339,12 @@ impl DenseRenderer {
         let u0 = ((a - s) / span) as f32;
         let u1 = ((b - s) / span) as f32;
         if style.is_plain() {
-            p.image(
-                e.tex.id(),
-                rect,
-                Rect::from_min_max(Pos2::new(u0, 0.0), Pos2::new(u1, 1.0)),
-                Color32::WHITE,
-            );
+            p.image(e.tex.id(), rect, Rect::from_min_max(Pos2::new(u0, 0.0), Pos2::new(u1, 1.0)), Color32::WHITE);
             return;
         }
         let borders = e.borders.as_ref().map(TextureHandle::id);
-        for (k, m) in row_meshes(
-            e.tex.id(),
-            borders,
-            e.rows,
-            rect,
-            (u0, u1),
-            style,
-            p.clip_rect(),
-        )
-        .into_iter()
-        .enumerate()
+        for (k, m) in
+            row_meshes(e.tex.id(), borders, e.rows, rect, (u0, u1), style, p.clip_rect()).into_iter().enumerate()
         {
             if k == 1 {
                 self.bordered_rows += m.vertices.len() / 8;
@@ -1631,17 +1353,11 @@ impl DenseRenderer {
         }
     }
 
-    /// One tile's part over ticks `[a, b)` in the Player's key columns: one
-    /// mesh, one quad per column and segment between bends; a quad samples
-    /// its key's texel row at the row's centre along the tile's time axis
-    /// (`s`, `span`: the tile's start and span in ticks).
+    /// One tile's part over ticks `[a, b)` in the Player's key columns: one mesh, one quad per column and segment
+    /// between bends; a quad samples its key's texel row at the row's centre along the tile's time axis (`s`, `span`:
+    /// the tile's start and span in ticks).
     fn paint_columns(
-        p: &Painter,
-        tex: egui::TextureId,
-        rows: usize,
-        (s, span): (f64, f64),
-        (a, b): (f64, f64),
-        c: &Columns<'_>,
+        p: &Painter, tex: egui::TextureId, rows: usize, (s, span): (f64, f64), (a, b): (f64, f64), c: &Columns<'_>,
     ) {
         let lo = c.bends.partition_point(|&t| t <= a);
         let hi = c.bends.partition_point(|&t| t < b);
@@ -1656,12 +1372,7 @@ impl DenseRenderer {
             .filter(|w| w[1] > w[0])
             .map(|w| {
                 let (ya, yb) = ((c.y)(w[0]), (c.y)(w[1]));
-                (
-                    ya,
-                    yb,
-                    ((w[0] - s) / span) as f32,
-                    ((w[1] - s) / span) as f32,
-                )
+                (ya, yb, ((w[0] - s) / span) as f32, ((w[1] - s) / span) as f32)
             })
             .filter(|&(ya, yb, ..)| ya.is_finite() && yb.is_finite() && ya >= top && yb <= bottom)
             .collect();
@@ -1693,8 +1404,7 @@ impl DenseRenderer {
                 mesh.vertices.push(vertex(x1, yb, ub, v, r));
                 mesh.vertices.push(vertex(x1, ya, ua, v, r));
                 mesh.vertices.push(vertex(x0, ya, ua, v, l));
-                mesh.indices
-                    .extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
+                mesh.indices.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
             }
         }
         p.add(egui::Shape::mesh(mesh));
@@ -1711,20 +1421,14 @@ impl DenseRenderer {
     /// With `paint` `None` nothing is drawn: the gaps say whether stand-ins
     /// would cover the range.
     fn draw_stand_in(
-        &mut self,
-        paint: Option<(&Painter, Layout<'_>)>,
-        fams: [Option<FamilyId>; 3],
-        level: i32,
-        overview: Option<i32>,
-        a: f64,
-        b: f64,
+        &mut self, paint: Option<(&Painter, Layout<'_>)>, fams: [Option<FamilyId>; 3], level: i32,
+        overview: Option<i32>, a: f64, b: f64,
     ) -> (bool, Vec<(f64, f64)>) {
-        // Nearest levels first; coarser before finer at the same distance —
-        // up to four octaves either way, so the tiles of where a smooth zoom
-        // started stand in for where it is (B1-0151).
+        // Nearest levels first; coarser before finer at the same distance — up to four octaves either way, so the tiles
+        // of where a smooth zoom started stand in for where it is (B1-0151).
         const NEAR: [i32; 32] = [
-            -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 8, -9, 9, -10, 10, -11, 11, -12,
-            12, -13, 13, -14, 14, -15, 15, -16, 16,
+            -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 8, -9, 9, -10, 10, -11, 11, -12, 12, -13, 13, -14, 14,
+            -15, 15, -16, 16,
         ];
         // Slivers below a millionth of the tile are float noise, not gaps.
         let eps = tiles::tile_span(level) * 1e-6;
@@ -1757,11 +1461,7 @@ impl DenseRenderer {
                     }
                     let mut at = ga;
                     for j in j0..=j1 {
-                        let k = TileKey {
-                            family: f,
-                            level: l,
-                            index: j,
-                        };
+                        let k = TileKey { family: f, level: l, index: j };
                         let s0 = tiles::tile_start(l, j);
                         let (s0, s1) = (s0.max(ga), (s0 + ts).min(gb));
                         if s1 <= s0 || !self.tiles.contains_key(&k) {
@@ -1786,14 +1486,11 @@ impl DenseRenderer {
         (drew, gaps)
     }
 
-    /// L4: the placeholder over the time spans in each gap `[a, b)` (in
-    /// ascending order) where any store's chunks hold notes (merged across
-    /// stores, bounded; looked up once for all the gaps).
+    /// L4: the placeholder over the time spans in each gap `[a, b)` (in ascending order) where any store's chunks hold
+    /// notes (merged across stores, bounded; looked up once for all the gaps).
     fn draw_coarse(p: &Painter, place: Place<'_>, clip: Rect, fam: &Family, gaps: &[(f64, f64)]) {
-        let (Some(a), Some(b)) = (
-            gaps.iter().map(|g| g.0).reduce(f64::min),
-            gaps.iter().map(|g| g.1).reduce(f64::max),
-        ) else {
+        let (Some(a), Some(b)) = (gaps.iter().map(|g| g.0).reduce(f64::min), gaps.iter().map(|g| g.1).reduce(f64::max))
+        else {
             return;
         };
         let (ta, tb) = (a.max(0.0) as u64, b.max(0.0).ceil() as u64);
@@ -1830,11 +1527,8 @@ impl DenseRenderer {
         for &(a, b) in gaps {
             let from = merged.partition_point(|m| (m.1 as f64) < a);
             for &(s0, s1) in merged[from..].iter().take_while(|m| (m.0 as f64) < b) {
-                let r = place(
-                    (s0 as f64).max(a),
-                    (s1 as f64).min(b).max((s0 as f64).max(a) + 1.0),
-                    fam.opt.keys.keys(),
-                );
+                let r =
+                    place((s0 as f64).max(a), (s1 as f64).min(b).max((s0 as f64).max(a) + 1.0), fam.opt.keys.keys());
                 if r.width().is_finite() {
                     p.rect_filled(r.intersect(clip), 0.0, PLACEHOLDER);
                 }
@@ -1842,26 +1536,13 @@ impl DenseRenderer {
         }
     }
 
-    /// Queues the wanted tiles that are neither ready nor pending (visible
-    /// first; from `low_from` on overview tiles, behind every other role's
-    /// tiles too — L-G01); drops queued jobs no longer wanted.
-    fn request(
-        &mut self,
-        wanted: &[(TileKey, Arc<Family>)],
-        low_from: usize,
-        role: Role,
-        ctx: &egui::Context,
-    ) {
-        let low: HashSet<TileKey> = wanted[low_from.min(wanted.len())..]
-            .iter()
-            .map(|(k, _)| *k)
-            .collect();
+    /// Queues the wanted tiles that are neither ready nor pending (visible first; from `low_from` on overview tiles,
+    /// behind every other role's tiles too — L-G01); drops queued jobs no longer wanted.
+    fn request(&mut self, wanted: &[(TileKey, Arc<Family>)], low_from: usize, role: Role, ctx: &egui::Context) {
+        let low: HashSet<TileKey> = wanted[low_from.min(wanted.len())..].iter().map(|(k, _)| *k).collect();
         let mut seen: HashSet<TileKey> = HashSet::new();
-        let missing: Vec<(TileKey, Arc<Family>)> = wanted
-            .iter()
-            .filter(|(k, _)| !self.tiles.contains_key(k) && seen.insert(*k))
-            .cloned()
-            .collect();
+        let missing: Vec<(TileKey, Arc<Family>)> =
+            wanted.iter().filter(|(k, _)| !self.tiles.contains_key(k) && seen.insert(*k)).cloned().collect();
         if self.sync {
             for (k, fam) in missing {
                 let stores: Vec<&NoteStore> = fam.stores.iter().map(|s| s.as_ref()).collect();
@@ -1879,15 +1560,7 @@ impl DenseRenderer {
                 );
                 let micros = started.elapsed().as_micros() as u64;
                 let hash = out.as_ref().map_or(0, TileOut::hash);
-                self.store(
-                    ctx,
-                    Done {
-                        key: k,
-                        out,
-                        micros,
-                        hash,
-                    },
-                );
+                self.store(ctx, Done { key: k, out, micros, hash });
             }
             return;
         }
@@ -1895,11 +1568,9 @@ impl DenseRenderer {
             return;
         };
         let keep: HashSet<TileKey> = missing.iter().map(|(k, _)| *k).collect();
-        // This role's jobs for tiles no longer wanted leave the queue
-        // (in-flight ones finish or cancel themselves). The other role's
-        // jobs stay: both roles request every frame, and dropping each
-        // other's work starved one of them into endless stand-ins (v0.9
-        // §182).
+        // This role's jobs for tiles no longer wanted leave the queue (in-flight ones finish or cancel themselves). The
+        // other role's jobs stay: both roles request every frame, and dropping each other's work starved one of them
+        // into endless stand-ins (v0.9 §182).
         q.retain(|j| {
             let k = j.role != role || keep.contains(&j.key);
             if !k {
@@ -1914,33 +1585,21 @@ impl DenseRenderer {
                 continue;
             }
             if self.pending.insert(*k) {
-                fresh.push_back(Job {
-                    key: *k,
-                    family: Arc::clone(fam),
-                    role,
-                    low: low.contains(k),
-                });
+                fresh.push_back(Job { key: *k, family: Arc::clone(fam), role, low: low.contains(k) });
             }
         }
         // Wanted order first: rebuild the queue as [missing order].
         let mut all: Vec<Job> = q.drain(..).chain(fresh).collect();
-        let pos: HashMap<TileKey, usize> = missing
-            .iter()
-            .enumerate()
-            .map(|(i, (k, _))| (*k, i))
-            .collect();
+        let pos: HashMap<TileKey, usize> = missing.iter().enumerate().map(|(i, (k, _))| (*k, i)).collect();
         all.sort_by_key(|j| (j.low, pos.get(&j.key).copied().unwrap_or(usize::MAX)));
         q.extend(all);
-        self.shared
-            .urgent
-            .store(q.iter().filter(|j| !j.low).count(), Ordering::SeqCst);
+        self.shared.urgent.store(q.iter().filter(|j| !j.low).count(), Ordering::SeqCst);
         drop(q);
         self.shared.cv.notify_all();
     }
 
-    /// Takes finished tiles from the worker (at most [`UPLOADS_PER_FRAME`];
-    /// more waiting: another frame is asked for — the workers wake the UI
-    /// for each tile they finish).
+    /// Takes finished tiles from the worker (at most [`UPLOADS_PER_FRAME`]; more waiting: another frame is asked for —
+    /// the workers wake the UI for each tile they finish).
     fn receive(&mut self, ctx: &egui::Context) {
         if let Ok(mut w) = self.shared.wake.lock()
             && w.as_ref() != Some(ctx)
@@ -1984,11 +1643,7 @@ impl DenseRenderer {
             minification: egui::TextureFilter::Linear,
             ..TextureOptions::NEAREST
         };
-        let tex = ctx.load_texture(
-            format!("tile-{:x}-{}-{}", d.key.family, d.key.level, d.key.index),
-            image,
-            opts,
-        );
+        let tex = ctx.load_texture(format!("tile-{:x}-{}-{}", d.key.family, d.key.level, d.key.index), image, opts);
         let borders = (!out.borders.is_empty()).then(|| {
             let bytes: Vec<u8> = out.borders.iter().flatten().copied().collect();
             ctx.load_texture(
@@ -1998,32 +1653,17 @@ impl DenseRenderer {
             )
         });
         self.max_count.insert(d.key, out.max_count);
-        self.tiles.insert(
-            d.key,
-            Entry {
-                tex,
-                borders,
-                last_used: self.frame,
-                occupied,
-                hash: d.hash,
-                rows: out.rows,
-            },
-        );
+        self.tiles.insert(d.key, Entry { tex, borders, last_used: self.frame, occupied, hash: d.hash, rows: out.rows });
     }
 
-    /// Least recently used tiles leave beyond the budget (never one drawn
-    /// this frame).
+    /// Least recently used tiles leave beyond the budget (never one drawn this frame).
     fn evict(&mut self) {
         let mut total: usize = self.tiles.values().map(Entry::bytes).sum();
         if total <= self.budget {
             return;
         }
-        let mut by_age: Vec<(u64, TileKey)> = self
-            .tiles
-            .iter()
-            .filter(|(_, e)| e.last_used < self.frame)
-            .map(|(k, e)| (e.last_used, *k))
-            .collect();
+        let mut by_age: Vec<(u64, TileKey)> =
+            self.tiles.iter().filter(|(_, e)| e.last_used < self.frame).map(|(k, e)| (e.last_used, *k)).collect();
         by_age.sort_unstable_by_key(|x| (x.0, x.1.level, x.1.index, x.1.family));
         for (_, k) in by_age {
             if total <= self.budget {
@@ -2041,11 +1681,8 @@ impl DenseRenderer {
     /// smaller budget takes effect at the next draw (least recently used
     /// tiles leave first). Cheap: called every frame.
     pub fn configure(&mut self, cache_mb: u32, prefetch: u8) {
-        self.budget = if cache_mb == 0 {
-            self.auto_budget
-        } else {
-            (cache_mb.clamp(MIN_CACHE_MB, MAX_CACHE_MB) as usize) << 20
-        };
+        self.budget =
+            if cache_mb == 0 { self.auto_budget } else { (cache_mb.clamp(MIN_CACHE_MB, MAX_CACHE_MB) as usize) << 20 };
         self.prefetch = usize::from(prefetch.min(MAX_PREFETCH_TILES));
     }
 
@@ -2065,16 +1702,11 @@ impl DenseRenderer {
         self.budget
     }
 
-    /// The built tiles of `family`: (level, index, content hash), sorted
-    /// (tests).
+    /// The built tiles of `family`: (level, index, content hash), sorted (tests).
     #[cfg(test)]
     pub fn tile_hashes(&self, family: FamilyId) -> Vec<(i32, i64, u64)> {
-        let mut v: Vec<(i32, i64, u64)> = self
-            .tiles
-            .iter()
-            .filter(|(k, _)| k.family == family)
-            .map(|(k, e)| (k.level, k.index, e.hash))
-            .collect();
+        let mut v: Vec<(i32, i64, u64)> =
+            self.tiles.iter().filter(|(k, _)| k.family == family).map(|(k, e)| (k.level, k.index, e.hash)).collect();
         v.sort_unstable();
         v
     }
@@ -2092,26 +1724,17 @@ impl DenseRenderer {
     }
 }
 
-/// B2-D02: a tile's visible rows as the exact renderer draws notes: one fill
-/// quad per pitch row (its texel row; `style.gap` below and `style.inset`
-/// above left empty) and, with `style.borders` and a border texture, a
-/// 1-point line at the top and the bottom of each row sampled from the
-/// border colours (transparent where no note is bordered). Only rows meeting
-/// `clip` are emitted (with `style.grid`, each row's edges are the exact
-/// renderer's). Returns (fills, borders) meshes.
+/// B2-D02: a tile's visible rows as the exact renderer draws notes: one fill quad per pitch row (its texel row;
+/// `style.gap` below and `style.inset` above left empty) and, with `style.borders` and a border texture, a 1-point line
+/// at the top and the bottom of each row sampled from the border colours (transparent where no note is bordered). Only
+/// rows meeting `clip` are emitted (with `style.grid`, each row's edges are the exact renderer's). Returns (fills,
+/// borders) meshes.
 pub fn row_meshes(
-    tex: egui::TextureId,
-    borders: Option<egui::TextureId>,
-    rows: usize,
-    rect: Rect,
-    (u0, u1): (f32, f32),
-    style: RowStyle,
-    clip: Rect,
+    tex: egui::TextureId, borders: Option<egui::TextureId>, rows: usize, rect: Rect, (u0, u1): (f32, f32),
+    style: RowStyle, clip: Rect,
 ) -> Vec<egui::Mesh> {
     let mut fill = egui::Mesh::with_texture(tex);
-    let mut edge = borders
-        .filter(|_| style.borders)
-        .map(egui::Mesh::with_texture);
+    let mut edge = borders.filter(|_| style.borders).map(egui::Mesh::with_texture);
     if rows > 0 && rect.height() > 0.0 {
         let row_h = rect.height() / rows as f32;
         let lo = ((clip.top() - rect.top()) / row_h).floor().max(0.0) as usize;
@@ -2121,9 +1744,7 @@ pub fn row_meshes(
         let grid = style.grid.filter(|g| usize::from(g.axis.top) + 1 == rows);
         for r in lo..hi {
             let (top, bottom) = match grid {
-                Some(g) => {
-                    super::hit_test::row_span(g.notes_top, &g.axis, g.ppp, (rows - 1 - r) as u8)
-                }
+                Some(g) => super::hit_test::row_span(g.notes_top, &g.axis, g.ppp, (rows - 1 - r) as u8),
                 None => {
                     let top = rect.top() + r as f32 * row_h;
                     (top, top + row_h)
@@ -2145,16 +1766,8 @@ pub fn row_meshes(
                 // The row's centre: nearest sampling never reads a neighbour.
                 let vc = (r as f32 + 0.5) / n;
                 let uv = Rect::from_min_max(Pos2::new(u0, vc), Pos2::new(u1, vc));
-                m.add_rect_with_uv(
-                    Rect::from_x_y_ranges(rect.x_range(), y0..=y0 + 1.0),
-                    uv,
-                    Color32::WHITE,
-                );
-                m.add_rect_with_uv(
-                    Rect::from_x_y_ranges(rect.x_range(), y1 - 1.0..=y1),
-                    uv,
-                    Color32::WHITE,
-                );
+                m.add_rect_with_uv(Rect::from_x_y_ranges(rect.x_range(), y0..=y0 + 1.0), uv, Color32::WHITE);
+                m.add_rect_with_uv(Rect::from_x_y_ranges(rect.x_range(), y1 - 1.0..=y1), uv, Color32::WHITE);
             }
         }
     }
@@ -2170,18 +1783,12 @@ const RELEASE_FAMILY_NOTES: usize = 4 << 20;
 /// Frees released families: large ones (their stores may be the last owners
 /// of millions of notes) on a short-lived thread, never in the frame.
 fn release_families(gone: Vec<Arc<Family>>) {
-    let notes: usize = gone
-        .iter()
-        .flat_map(|f| f.stores.iter())
-        .map(|s| s.len())
-        .sum();
+    let notes: usize = gone.iter().flat_map(|f| f.stores.iter()).map(|s| s.len()).sum();
     if notes < RELEASE_FAMILY_NOTES {
         return;
     }
     // If no thread can start, the closure (and the families) is dropped here.
-    let _ = std::thread::Builder::new()
-        .name("plumspirit-tiles-free".into())
-        .spawn(move || drop(gone));
+    let _ = std::thread::Builder::new().name("plumspirit-tiles-free".into()).spawn(move || drop(gone));
 }
 
 /// FNV-1a helper for family identities.
@@ -2198,64 +1805,59 @@ pub fn hash_words(words: impl IntoIterator<Item = u64>) -> u64 {
 mod tests {
     use super::*;
 
-    /// B2-D02 (S05): on the roll's grid every dense row has exactly the
-    /// exact renderer's edges at 100 – 200 % and any row height or scroll —
-    /// `hit_test::note_rect` minus the gap, plus the Onion inset, with
-    /// 1-point lines inside them — so both renderers cover the same pixels
-    /// (unsnapped rows put the 150 % lines one pixel off).
+    /// A renderer dropped while its workers are about to wait for work ends them; the call to stop is not missed.
+    #[test]
+    fn dropping_the_renderer_never_waits_for_a_sleeping_worker() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for i in 0..30_000u32 {
+                let mut r = DenseRenderer::new(false);
+                r.worker_allowed = true;
+                r.ensure_worker();
+                // Meets the workers at different points of their start.
+                (0..i % 512).for_each(|_| std::hint::spin_loop());
+                drop(r);
+            }
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(120)).expect("a worker was never woken");
+    }
+
+    /// B2-D02 (S05): on the roll's grid every dense row has exactly the exact renderer's edges at 100 – 200 % and any
+    /// row height or scroll — `hit_test::note_rect` minus the gap, plus the Onion inset, with 1-point lines inside them
+    /// — so both renderers cover the same pixels (unsnapped rows put the 150 % lines one pixel off).
     #[test]
     fn grid_rows_share_the_exact_renderers_pixel_edges_at_every_scale() {
         use super::super::viewport::RollView;
         use plumspirit_engine::view::{PitchAxis, TimeAxis};
         let (tex, btex) = (egui::TextureId::Managed(7), egui::TextureId::Managed(8));
         // 128 keys and 256-Key Mode.
-        for (keys_top, rows) in [
-            (plumspirit_engine::model::note::MAX_PITCH, 128usize),
-            (255, 256),
-        ] {
+        for (keys_top, rows) in [(plumspirit_engine::model::note::MAX_PITCH, 128usize), (255, 256)] {
             for ppp in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
                 for (rh, scroll) in [(12.0, 27.0), (12.0, 27.37), (7.3, 40.5), (5.0, 3.21)] {
                     let view = RollView {
                         time: TimeAxis::new(0, 1.0),
-                        pitch: PitchAxis {
-                            scroll_rows: scroll,
-                            row_height: rh,
-                            top: keys_top,
-                        },
+                        pitch: PitchAxis { scroll_rows: scroll, row_height: rh, top: keys_top },
                     };
-                    let g = Geometry::new(
-                        Rect::from_min_size(egui::pos2(13.0, 7.0), egui::vec2(1280.0, 700.0)),
-                        view,
-                        ppp,
-                    );
+                    let g =
+                        Geometry::new(Rect::from_min_size(egui::pos2(13.0, 7.0), egui::vec2(1280.0, 700.0)), view, ppp);
                     for (inset_from, min_note) in [(None, Some(4.0)), (Some(5.0), Some(3.0))] {
                         let style = RowStyle::for_rows(rh, inset_from, min_note).on(&g);
                         let rect = DenseRenderer::rect_of(&g, 0.0, 256.0, rows);
                         let m = row_meshes(tex, Some(btex), rows, rect, (0.0, 1.0), style, g.notes);
-                        let fills: Vec<(f32, f32)> = m[0]
-                            .vertices
-                            .chunks(4)
-                            .map(|v| (v[0].pos.y, v[3].pos.y))
-                            .collect();
-                        let first = ((g.notes.top() - rect.top()) / rect.height() * rows as f32)
-                            .floor()
-                            .max(0.0) as usize;
+                        let fills: Vec<(f32, f32)> =
+                            m[0].vertices.chunks(4).map(|v| (v[0].pos.y, v[3].pos.y)).collect();
+                        let first =
+                            ((g.notes.top() - rect.top()) / rect.height() * rows as f32).floor().max(0.0) as usize;
                         for (i, &(y0, y1)) in fills.iter().enumerate() {
                             let pitch = (rows - 1 - first - i) as u8;
                             let r = super::super::hit_test::note_rect(&g, 0, 100, pitch);
                             let want = (r.min.y + style.inset, r.max.y - style.gap);
-                            assert_eq!(
-                                (y0, y1),
-                                want,
-                                "{ppp} ppp, {rh} pt, scroll {scroll}, pitch {pitch}"
-                            );
+                            assert_eq!((y0, y1), want, "{ppp} ppp, {rh} pt, scroll {scroll}, pitch {pitch}");
                         }
                         if style.borders {
-                            let lines: Vec<(f32, f32)> = m[1]
-                                .vertices
-                                .chunks(4)
-                                .map(|v| (v[0].pos.y, v[3].pos.y))
-                                .collect();
+                            let lines: Vec<(f32, f32)> =
+                                m[1].vertices.chunks(4).map(|v| (v[0].pos.y, v[3].pos.y)).collect();
                             for (k, &(y0, y1)) in fills.iter().enumerate() {
                                 assert_eq!(lines[2 * k], (y0, y0 + 1.0));
                                 assert_eq!(lines[2 * k + 1], (y1 - 1.0, y1));
@@ -2267,10 +1869,9 @@ mod tests {
         }
     }
 
-    /// B2-D02: a dense tile's rows have the exact renderer's geometry — a
-    /// 1-point gap under rows from 6 pt, the opaque Onion's inset, 1-point
-    /// top / bottom borders sampled at the row's own texel row — and only the
-    /// rows meeting the clip are emitted; short rows stay one plain image.
+    /// B2-D02: a dense tile's rows have the exact renderer's geometry — a 1-point gap under rows from 6 pt, the opaque
+    /// Onion's inset, 1-point top / bottom borders sampled at the row's own texel row — and only the rows meeting the
+    /// clip are emitted; short rows stay one plain image.
     #[test]
     fn row_meshes_draw_the_exact_renderers_row_geometry() {
         use egui::{Rect, pos2, vec2};
@@ -2281,24 +1882,11 @@ mod tests {
         let quads = |m: &egui::Mesh| -> Vec<(Rect, Rect)> {
             m.vertices
                 .chunks(4)
-                .map(|v| {
-                    (
-                        Rect::from_two_pos(v[0].pos, v[3].pos),
-                        Rect::from_two_pos(v[0].uv, v[3].uv),
-                    )
-                })
+                .map(|v| (Rect::from_two_pos(v[0].pos, v[3].pos), Rect::from_two_pos(v[0].uv, v[3].uv)))
                 .collect()
         };
         let style = RowStyle::for_rows(8.0, None, Some(4.0));
-        assert_eq!(
-            style,
-            RowStyle {
-                gap: 1.0,
-                inset: 0.0,
-                borders: true,
-                grid: None,
-            }
-        );
+        assert_eq!(style, RowStyle { gap: 1.0, inset: 0.0, borders: true, grid: None });
         let m = row_meshes(tex, Some(btex), 128, rect, (0.25, 0.75), style, clip);
         assert_eq!((m.len(), m[0].texture_id, m[1].texture_id), (2, tex, btex));
         let (fills, edges) = (quads(&m[0]), quads(&m[1]));
@@ -2306,27 +1894,14 @@ mod tests {
         for (i, (f, uv)) in fills.iter().enumerate() {
             let r = 10 + i;
             let top = 50.0 + 8.0 * r as f32;
-            assert_eq!(
-                (f.top(), f.bottom(), f.left(), f.right()),
-                (top, top + 7.0, 100.0, 356.0)
-            );
-            assert_eq!(
-                (uv.top(), uv.bottom()),
-                (r as f32 / 128.0, (r + 1) as f32 / 128.0)
-            );
+            assert_eq!((f.top(), f.bottom(), f.left(), f.right()), (top, top + 7.0, 100.0, 356.0));
+            assert_eq!((uv.top(), uv.bottom()), (r as f32 / 128.0, (r + 1) as f32 / 128.0));
             assert_eq!((uv.left(), uv.right()), (0.25, 0.75));
             let (t, tuv) = edges[2 * i];
             let (b, buv) = edges[2 * i + 1];
-            assert_eq!(
-                (t.top(), t.height(), b.bottom(), b.height()),
-                (top, 1.0, top + 7.0, 1.0)
-            );
+            assert_eq!((t.top(), t.height(), b.bottom(), b.height()), (top, 1.0, top + 7.0, 1.0));
             let vc = (r as f32 + 0.5) / 128.0;
-            assert_eq!(
-                (tuv.top(), tuv.bottom(), buv.top()),
-                (vc, vc, vc),
-                "the row's own texels"
-            );
+            assert_eq!((tuv.top(), tuv.bottom(), buv.top()), (vc, vc, vc), "the row's own texels");
         }
         // 5-pt rows: borders without a gap; opaque Onion at 6 pt: inset too.
         let s5 = RowStyle::for_rows(5.0, None, Some(4.0));
@@ -2336,23 +1911,12 @@ mod tests {
         assert_eq!((f.len(), f[3].0.top(), f[3].0.bottom()), (128, 15.0, 20.0));
         assert_eq!(quads(&m[1]).len(), 256);
         let o6 = RowStyle::for_rows(6.0, Some(5.0), Some(3.0));
-        assert_eq!(
-            o6,
-            RowStyle {
-                gap: 1.0,
-                inset: 1.0,
-                borders: true,
-                grid: None,
-            }
-        );
+        assert_eq!(o6, RowStyle { gap: 1.0, inset: 1.0, borders: true, grid: None });
         let rect6 = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 128.0 * 6.0));
         let f = quads(&row_meshes(tex, Some(btex), 128, rect6, (0.0, 1.0), o6, rect6)[0]);
         assert_eq!((f[2].0.top(), f[2].0.bottom()), (13.0, 17.0));
         // No border texture (or borders off): fills only.
-        assert_eq!(
-            row_meshes(tex, None, 128, rect, (0.0, 1.0), style, clip).len(),
-            1
-        );
+        assert_eq!(row_meshes(tex, None, 128, rect, (0.0, 1.0), style, clip).len(), 1);
         // 3-pt track rows: no borders, no gap — the plain image path.
         assert!(RowStyle::for_rows(3.0, None, Some(4.0)).is_plain());
     }
@@ -2372,8 +1936,7 @@ mod tests {
             .map(|_| NoteRecord {
                 start_tick: next() % span,
                 duration_ticks: 30 + next() % 300,
-                attrs: NoteAttrs::new((next() % 128) as u8, 100, 0, 0, NoteOffKind::NoteOff)
-                    .unwrap(),
+                attrs: NoteAttrs::new((next() % 128) as u8, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
                 sub: SubchannelId((next() % 4) as u32),
                 group: 0,
             })
@@ -2386,11 +1949,7 @@ mod tests {
         let full = Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 700.0));
         let view = RollView {
             time: TimeAxis::new(0, 1100.0 / span as f64),
-            pitch: PitchAxis {
-                scroll_rows: 0.0,
-                row_height: 5.0,
-                top: plumspirit_engine::model::note::MAX_PITCH,
-            },
+            pitch: PitchAxis { scroll_rows: 0.0, row_height: 5.0, top: plumspirit_engine::model::note::MAX_PITCH },
         };
         Geometry::new(full, view, 1.0)
     }
@@ -2401,10 +1960,7 @@ mod tests {
             places: Vec::new(),
             readings: Vec::new(),
             colors: Colors {
-                sources: vec![SourceColors::new(Tint::Subchannels {
-                    dark: true,
-                    palette: Default::default(),
-                })],
+                sources: vec![SourceColors::new(Tint::Subchannels { dark: true, palette: Default::default() })],
                 selection: true,
                 muted_fill: None,
                 muted: 90,
@@ -2414,14 +1970,9 @@ mod tests {
         }
     }
 
-    /// One frame: draws `s` as family `fam`; returns (shapes painted, stats,
-    /// textures drawn).
+    /// One frame: draws `s` as family `fam`; returns (shapes painted, stats, textures drawn).
     fn frame(
-        ctx: &egui::Context,
-        d: &mut DenseRenderer,
-        g: &Geometry,
-        s: &NoteStore,
-        fam: FamilyId,
+        ctx: &egui::Context, d: &mut DenseRenderer, g: &Geometry, s: &NoteStore, fam: FamilyId,
     ) -> (usize, DenseStats, Vec<egui::TextureId>) {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let p = ui.ctx().layer_painter(egui::LayerId::background());
@@ -2449,8 +2000,7 @@ mod tests {
         // §025: L4 must not show notes at a hidden reduced opacity. Many
         // sources: one band per merged span, all in the neutral placeholder.
         let span = 960 * 4 * 64;
-        let stores: Vec<Arc<NoteStore>> =
-            (0..50).map(|k| Arc::new(store(20_000, span, k))).collect();
+        let stores: Vec<Arc<NoteStore>> = (0..50).map(|k| Arc::new(store(20_000, span, k))).collect();
         let fam = Family {
             stores,
             places: Vec::new(),
@@ -2458,11 +2008,7 @@ mod tests {
             colors: Colors {
                 sources: (0..50)
                     .map(|_| {
-                        SourceColors::new(Tint::Ghost {
-                            base: [200, 40, 40],
-                            alpha: 255,
-                            palette: Default::default(),
-                        })
+                        SourceColors::new(Tint::Ghost { base: [200, 40, 40], alpha: 255, palette: Default::default() })
                     })
                     .collect(),
                 selection: false,
@@ -2526,20 +2072,12 @@ mod tests {
     fn geometry_at(origin: u64, ticks: f64) -> Geometry {
         let mut g = geometry(1);
         g.view.time = TimeAxis::new(origin, 1100.0 / ticks);
-        Geometry::new(
-            Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 700.0)),
-            g.view,
-            1.0,
-        )
+        Geometry::new(Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 700.0)), g.view, 1.0)
     }
 
     /// One frame of `s` as family `fam`, its whole output.
     fn frame_output(
-        ctx: &egui::Context,
-        d: &mut DenseRenderer,
-        g: &Geometry,
-        s: &NoteStore,
-        fam: FamilyId,
+        ctx: &egui::Context, d: &mut DenseRenderer, g: &Geometry, s: &NoteStore, fam: FamilyId,
     ) -> egui::FullOutput {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let p = ui.ctx().layer_painter(egui::LayerId::background());
@@ -2558,9 +2096,7 @@ mod tests {
             .iter()
             .filter_map(|c| match &c.shape {
                 egui::Shape::Mesh(m) if !m.vertices.is_empty() => {
-                    Some(m.vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| {
-                        (a.min(v.pos.x), b.max(v.pos.x))
-                    }))
+                    Some(m.vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.pos.x), b.max(v.pos.x))))
                 }
                 egui::Shape::Rect(r) => Some((r.rect.min.x, r.rect.max.x)),
                 _ => None,
@@ -2575,11 +2111,9 @@ mod tests {
         gap + (area.right() - at).max(0.0)
     }
 
-    /// B1-0151 (owner, Hypernova: regions stayed blank on very dense notes
-    /// while zooming / scrolling): while a zoomed-out level's tiles build,
-    /// the old level's tiles stand in where they reach and the placeholder
-    /// band covers the rest of each tile — no column of a dense view is
-    /// left empty.
+    /// B1-0151 (owner, Hypernova: regions stayed blank on very dense notes while zooming / scrolling): while a
+    /// zoomed-out level's tiles build, the old level's tiles stand in where they reach and the placeholder band covers
+    /// the rest of each tile — no column of a dense view is left empty.
     #[test]
     fn a_zoomed_out_dense_view_is_covered_end_to_end_while_its_tiles_build() {
         let span = 960 * 4 * 64;
@@ -2603,16 +2137,12 @@ mod tests {
             let st = d.stats[0];
             assert!(st.ready < st.visible_tiles, "{st:?}");
             let gap = uncovered(&out, g.notes);
-            assert!(
-                gap < 0.5,
-                "zoom ×{factor}, pan {pan}: {gap} pt of the view left empty ({st:?})"
-            );
+            assert!(gap < 0.5, "zoom ×{factor}, pan {pan}: {gap} pt of the view left empty ({st:?})");
         }
     }
 
-    /// B1-0151: a family replaced again before its tiles were ready (the
-    /// Onion re-ranked by Dense First while panning) — the last family drawn
-    /// complete still stands in, not only the half-built one in between.
+    /// B1-0151: a family replaced again before its tiles were ready (the Onion re-ranked by Dense First while panning)
+    /// — the last family drawn complete still stands in, not only the half-built one in between.
     #[test]
     fn the_last_complete_family_stands_in_after_quick_family_changes() {
         let span = 960 * 4 * 64;
@@ -2627,18 +2157,13 @@ mod tests {
         d.worker_allowed = false;
         for fam in [8, 9, 10, 9] {
             let st = frame(&ctx, &mut d, &g, &s, fam).1;
-            assert_eq!(
-                (st.stand_ins, st.coarse),
-                (st.visible_tiles, 0),
-                "family {fam}: {st:?}"
-            );
+            assert_eq!((st.stand_ins, st.coarse), (st.visible_tiles, 0), "family {fam}: {st:?}");
         }
     }
 
-    /// B1-0151: a moving zoom builds at its anchor level (the shown level
-    /// changes again a few frames later, its builds would be wasted); once
-    /// the zoom rests for [`VIEW_REST`] — or strays beyond an octave — the
-    /// shown level's own tiles are built.
+    /// B1-0151: a moving zoom builds at its anchor level (the shown level changes again a few frames later, its builds
+    /// would be wasted); once the zoom rests for [`VIEW_REST`] — or strays beyond an octave — the shown level's own
+    /// tiles are built.
     #[test]
     fn a_moving_zoom_builds_its_anchor_level_until_it_rests() {
         let span = 960 * 4 * 64;
@@ -2648,14 +2173,7 @@ mod tests {
         d.worker_allowed = false;
         // (The view's own tiles: the overview — L-G01 — queues behind them.)
         let queued = |d: &DenseRenderer| -> HashSet<i32> {
-            d.shared
-                .queue
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|j| !j.low)
-                .map(|j| j.key.level)
-                .collect()
+            d.shared.queue.lock().unwrap().iter().filter(|j| !j.low).map(|j| j.key.level).collect()
         };
         let wide = span as f64 / 8.0;
         frame(&ctx, &mut d, &geometry_at(span / 4, wide), &s, 7);
@@ -2668,23 +2186,15 @@ mod tests {
             assert_eq!(queued(&d), HashSet::from([start]), "step {k}");
         }
         std::thread::sleep(VIEW_REST + std::time::Duration::from_millis(30));
-        frame(
-            &ctx,
-            &mut d,
-            &geometry_at(span / 4, wide * 1.2f64.powi(3)),
-            &s,
-            7,
-        );
+        frame(&ctx, &mut d, &geometry_at(span / 4, wide * 1.2f64.powi(3)), &s, 7);
         assert_eq!(queued(&d), HashSet::from([d.stats[0].level]));
         // More than an octave away: the anchor follows at once.
         frame(&ctx, &mut d, &geometry_at(span / 4, wide * 6.0), &s, 7);
         assert_eq!(queued(&d), HashSet::from([d.stats[0].level]));
     }
 
-    /// L-G05: while tiles build nothing redraws every frame (with 15,000
-    /// Onion tracks each such frame cost 37 – 100 ms: the freeze); a worker
-    /// that finishes a tile wakes the UI, and once every tile is in, nothing
-    /// asks for a frame.
+    /// L-G05: while tiles build nothing redraws every frame (with 15,000 Onion tracks each such frame cost 37 – 100 ms:
+    /// the freeze); a worker that finishes a tile wakes the UI, and once every tile is in, nothing asks for a frame.
     #[test]
     fn a_finished_tile_wakes_the_ui_and_nothing_redraws_while_it_builds() {
         let span = 960 * 4 * 64;
@@ -2705,19 +2215,13 @@ mod tests {
         let (_, st, _) = frame(&ctx, &mut d, &g, &s, 9);
         assert!(st.ready < st.visible_tiles, "{st:?}");
         assert!(!d.shared.queue.lock().unwrap().is_empty());
-        assert!(
-            !ctx.has_requested_repaint(),
-            "no frame is asked for while tiles build"
-        );
+        assert!(!ctx.has_requested_repaint(), "no frame is asked for while tiles build");
         // A worker: its first finished tile asks for a frame by itself.
         d.worker_allowed = true;
         frame(&ctx, &mut d, &g, &s, 9);
         let t = std::time::Instant::now();
         while !ctx.has_requested_repaint() {
-            assert!(
-                t.elapsed() < std::time::Duration::from_secs(20),
-                "never woken"
-            );
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "never woken");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         // Frames only when woken, until every tile (prefetch included) is in.
@@ -2730,11 +2234,7 @@ mod tests {
             if idle && d.stats[0].ready == d.stats[0].visible_tiles {
                 break;
             }
-            assert!(
-                t.elapsed() < std::time::Duration::from_secs(60),
-                "{:?}",
-                d.stats[0]
-            );
+            assert!(t.elapsed() < std::time::Duration::from_secs(60), "{:?}", d.stats[0]);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         // (A worker's wake can land just after its tile was taken.)
@@ -2746,12 +2246,7 @@ mod tests {
 
     /// One frame drawing `s` as `role`'s family `fam`; returns its stats.
     fn role_frame(
-        ctx: &egui::Context,
-        d: &mut DenseRenderer,
-        g: &Geometry,
-        s: &NoteStore,
-        role: Role,
-        fam: FamilyId,
+        ctx: &egui::Context, d: &mut DenseRenderer, g: &Geometry, s: &NoteStore, role: Role, fam: FamilyId,
     ) -> DenseStats {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let p = ui.ctx().layer_painter(egui::LayerId::background());
@@ -2762,12 +2257,10 @@ mod tests {
         d.stats[role as usize]
     }
 
-    /// L-G01 ("lazily build the whole onion and roll in the background"):
-    /// once the visible and prefetch tiles are in, the whole song is built
-    /// at a coarse level (at most [`OVERVIEW_TILES`] tiles, kept); a jump
-    /// to a place never shown then draws that overview, scaled, while the
-    /// place's own tiles build — never the L4 band. The overview queues
-    /// behind every role's own tiles.
+    /// L-G01 ("lazily build the whole onion and roll in the background"): once the visible and prefetch tiles are in,
+    /// the whole song is built at a coarse level (at most [`OVERVIEW_TILES`] tiles, kept); a jump to a place never
+    /// shown then draws that overview, scaled, while the place's own tiles build — never the L4 band. The overview
+    /// queues behind every role's own tiles.
     #[test]
     fn a_jump_after_the_overview_is_built_shows_it_instead_of_the_loading_band() {
         let span = 960 * 4 * 256;
@@ -2790,14 +2283,7 @@ mod tests {
         let n = (d.ends[&5] as f64 / tiles::tile_span(ov)).floor() as i64 + 1;
         assert!(n as f64 <= OVERVIEW_TILES + 1.0, "{n}");
         for i in 0..n {
-            assert!(
-                d.tiles.contains_key(&TileKey {
-                    family: 5,
-                    level: ov,
-                    index: i
-                }),
-                "{i}"
-            );
+            assert!(d.tiles.contains_key(&TileKey { family: 5, level: ov, index: i }), "{i}");
         }
         // A jump to where nothing was built, no worker to build it yet.
         for at in [span * 3 / 4, span / 2, span - (view as u64)] {
@@ -2809,11 +2295,7 @@ mod tests {
             assert_eq!(st.stand_ins + st.ready, st.visible_tiles, "{at}: {st:?}");
             // The overview stays (used every frame).
             for i in 0..n {
-                assert!(d.tiles.contains_key(&TileKey {
-                    family: 5,
-                    level: ov,
-                    index: i
-                }));
+                assert!(d.tiles.contains_key(&TileKey { family: 5, level: ov, index: i }));
             }
         }
         // Behind other tiles: a new family's view tiles queue first.
@@ -2828,9 +2310,8 @@ mod tests {
         assert_eq!(d.shared.urgent.load(Ordering::SeqCst), first_low);
     }
 
-    /// L-G01: a newly shown Onion keeps the last valid frame (nothing there
-    /// yet) for [`ONION_GRACE`] where no stand-in exists, then shows the L4
-    /// band — the truthful "still building" — if its tiles are not in.
+    /// L-G01: a newly shown Onion keeps the last valid frame (nothing there yet) for [`ONION_GRACE`] where no stand-in
+    /// exists, then shows the L4 band — the truthful "still building" — if its tiles are not in.
     #[test]
     fn a_new_onion_keeps_the_last_valid_frame_briefly_then_shows_it_is_loading() {
         let span = 960 * 4 * 64;
@@ -2840,26 +2321,18 @@ mod tests {
         d.worker_allowed = false;
         let g = geometry(span);
         let st = role_frame(&ctx, &mut d, &g, &s, Role::Onion, 3);
-        assert!(
-            st.held > 0 && st.coarse == 0 && st.placeholder == 0.0,
-            "{st:?}"
-        );
+        assert!(st.held > 0 && st.coarse == 0 && st.placeholder == 0.0, "{st:?}");
         assert!(ctx.has_requested_repaint(), "a frame when the grace ends");
         std::thread::sleep(ONION_GRACE + std::time::Duration::from_millis(20));
         let st = role_frame(&ctx, &mut d, &g, &s, Role::Onion, 3);
-        assert!(
-            st.held == 0 && st.coarse > 0 && st.placeholder > 0.0,
-            "{st:?}"
-        );
+        assert!(st.held == 0 && st.coarse > 0 && st.placeholder > 0.0, "{st:?}");
         // The active track is never held (never blank, §107).
         let st = role_frame(&ctx, &mut d, &g, &s, Role::Track, 4);
         assert!(st.held == 0 && st.coarse > 0, "{st:?}");
     }
 
-    /// B1-0151: while the zoom moves, ticks that tiles of another level
-    /// already cover are not rebuilt (only newly uncovered ones are); the
-    /// renderer asks for a frame after [`VIEW_REST`], which builds the shown
-    /// level everywhere.
+    /// B1-0151: while the zoom moves, ticks that tiles of another level already cover are not rebuilt (only newly
+    /// uncovered ones are); the renderer asks for a frame after [`VIEW_REST`], which builds the shown level everywhere.
     #[test]
     fn a_moving_zoom_rebuilds_covered_ticks_only_once_it_rests() {
         let span = 960 * 4 * 64;
@@ -2877,15 +2350,7 @@ mod tests {
         let st = d.stats[0];
         assert_eq!((st.stand_ins, st.coarse), (st.visible_tiles, 0), "{st:?}");
         // (The view's own tiles: the overview — L-G01 — queues behind them.)
-        let own = |d: &DenseRenderer| {
-            d.shared
-                .queue
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|j| !j.low)
-                .count()
-        };
+        let own = |d: &DenseRenderer| d.shared.queue.lock().unwrap().iter().filter(|j| !j.low).count();
         assert_eq!(own(&d), 0);
         assert!(ctx.has_requested_repaint(), "a frame once the zoom rests");
         std::thread::sleep(VIEW_REST + std::time::Duration::from_millis(30));
@@ -2894,17 +2359,12 @@ mod tests {
         assert_eq!(own(&d), st.visible_tiles + 2);
     }
 
-    /// One frame's logical picture (v0.9 §031 / §176): every shape in paint
-    /// order — tiles by their content key (texture ids differ between
-    /// renderers), with vertex positions, uvs and colours; rects with their
-    /// fill — hashed.
+    /// One frame's logical picture (v0.9 §031 / §176): every shape in paint order — tiles by their content key (texture
+    /// ids differ between renderers), with vertex positions, uvs and colours; rects with their fill — hashed.
     fn logical_frame(d: &DenseRenderer, out: &egui::FullOutput) -> u64 {
         use std::hash::{Hash, Hasher};
-        let by_tex: HashMap<egui::TextureId, (TileKey, u64)> = d
-            .tiles
-            .iter()
-            .map(|(k, e)| (e.tex.id(), (*k, e.hash)))
-            .collect();
+        let by_tex: HashMap<egui::TextureId, (TileKey, u64)> =
+            d.tiles.iter().map(|(k, e)| (e.tex.id(), (*k, e.hash))).collect();
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for c in &out.shapes {
             match &c.shape {
@@ -2932,11 +2392,7 @@ mod tests {
     /// A Track + Onion dense scene drawn as the Piano Roll does (Onion
     /// behind): the frame's logical hash and both roles' stats.
     fn scene_frame(
-        ctx: &egui::Context,
-        d: &mut DenseRenderer,
-        g: &Geometry,
-        track: &NoteStore,
-        ghosts: &[NoteStore],
+        ctx: &egui::Context, d: &mut DenseRenderer, g: &Geometry, track: &NoteStore, ghosts: &[NoteStore],
     ) -> (u64, [DenseStats; 2]) {
         let onion = || Family {
             stores: ghosts.iter().map(|s| Arc::new(s.clone())).collect(),
@@ -2957,10 +2413,7 @@ mod tests {
                 muted: 255,
                 ranked: true,
             },
-            opt: TileOptions {
-                outline: Some(tiles::Outline::new(255, 80)),
-                ..TileOptions::default()
-            },
+            opt: TileOptions { outline: Some(tiles::Outline::new(255, 80)), ..TileOptions::default() },
         };
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let p = ui.ctx().layer_painter(egui::LayerId::background());
@@ -2975,18 +2428,11 @@ mod tests {
     }
 
     fn settle_scene(
-        ctx: &egui::Context,
-        d: &mut DenseRenderer,
-        g: &Geometry,
-        track: &NoteStore,
-        ghosts: &[NoteStore],
+        ctx: &egui::Context, d: &mut DenseRenderer, g: &Geometry, track: &NoteStore, ghosts: &[NoteStore],
     ) -> u64 {
         for _ in 0..5000 {
             let (h, st) = scene_frame(ctx, d, g, track, ghosts);
-            if st
-                .iter()
-                .all(|s| s.ready == s.visible_tiles && s.pending == 0)
-            {
+            if st.iter().all(|s| s.ready == s.visible_tiles && s.pending == 0) {
                 return h;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -2994,8 +2440,7 @@ mod tests {
         panic!("the scene never settled: {:?}", d.stats);
     }
 
-    /// `n` notes in ticks `[from, to)` (a Hypernova-like burst) plus `sparse`
-    /// notes over `[0, span)`.
+    /// `n` notes in ticks `[from, to)` (a Hypernova-like burst) plus `sparse` notes over `[0, span)`.
     fn burst(n: usize, (from, to): (u64, u64), sparse: usize, span: u64, salt: u64) -> NoteStore {
         let mut s = 0x2545_F491_4F6C_DD1Du64 ^ salt;
         let mut next = move || {
@@ -3006,14 +2451,9 @@ mod tests {
         };
         let mut v: Vec<NoteRecord> = (0..n + sparse)
             .map(|k| NoteRecord {
-                start_tick: if k < n {
-                    from + next() % (to - from)
-                } else {
-                    next() % span
-                },
+                start_tick: if k < n { from + next() % (to - from) } else { next() % span },
                 duration_ticks: 1 + next() % 120,
-                attrs: NoteAttrs::new((next() % 128) as u8, 100, 0, 0, NoteOffKind::NoteOff)
-                    .unwrap(),
+                attrs: NoteAttrs::new((next() % 128) as u8, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
                 sub: SubchannelId((next() % 4) as u32),
                 group: 0,
             })
@@ -3022,19 +2462,16 @@ mod tests {
         NoteStore::from_sorted_records(&v, false).unwrap()
     }
 
-    /// v1.0-beta1 B1-0151 (PLAYTEST_ISSUES row 6): a dense burst entering
-    /// the view while panning a bar at a time renders at every step — every
-    /// visible tile of both roles becomes ready, with the pixels of the
-    /// absolute tick window (the inline build), notes entering from earlier
-    /// ticks included.
+    /// v1.0-beta1 B1-0151 (PLAYTEST_ISSUES row 6): a dense burst entering the view while panning a bar at a time
+    /// renders at every step — every visible tile of both roles becomes ready, with the pixels of the absolute tick
+    /// window (the inline build), notes entering from earlier ticks included.
     #[test]
     fn a_dense_burst_entering_the_view_renders_at_every_pan_step() {
         let bar = 960 * 4;
         let span = bar * 64;
         let track = burst(400_000, (20 * bar, 24 * bar), 20_000, span, 1);
-        let ghosts: Vec<NoteStore> = (0..6)
-            .map(|k| burst(150_000, (20 * bar, 24 * bar), 10_000, span, 10 + k))
-            .collect();
+        let ghosts: Vec<NoteStore> =
+            (0..6).map(|k| burst(150_000, (20 * bar, 24 * bar), 10_000, span, 10 + k)).collect();
         let ctx = egui::Context::default();
         let mut g = geometry(span);
         // Two bars across the 1,100 px roll.
@@ -3048,28 +2485,20 @@ mod tests {
             let waited = t.elapsed();
             settle_scene(&ctx, &mut sync, &g, &track, &ghosts);
             for fam in [31, 32] {
-                let want: HashMap<(i32, i64), u64> = sync
-                    .tile_hashes(fam)
-                    .into_iter()
-                    .map(|(l, i, h)| ((l, i), h))
-                    .collect();
+                let want: HashMap<(i32, i64), u64> =
+                    sync.tile_hashes(fam).into_iter().map(|(l, i, h)| ((l, i), h)).collect();
                 for (l, i, h) in worker.tile_hashes(fam) {
                     if let Some(&w) = want.get(&(l, i)) {
                         assert_eq!(h, w, "step {step}: family {fam} tile {l}/{i}");
                     }
                 }
             }
-            assert!(
-                waited < std::time::Duration::from_secs(30),
-                "step {step}: {waited:?}"
-            );
+            assert!(waited < std::time::Duration::from_secs(30), "step {step}: {waited:?}");
         }
     }
 
-    /// v0.9 §031 / §176 / §262: a fixed scene gives one logical picture —
-    /// the same over 1,000 paused frames, the same whether tiles were built
-    /// inline or on the worker (any arrival order), and again after panning
-    /// away and back.
+    /// v0.9 §031 / §176 / §262: a fixed scene gives one logical picture — the same over 1,000 paused frames, the same
+    /// whether tiles were built inline or on the worker (any arrival order), and again after panning away and back.
     #[test]
     fn a_fixed_scene_has_one_picture_whatever_the_tile_arrival_order() {
         let span = 960 * 4 * 64;
@@ -3099,11 +2528,10 @@ mod tests {
         assert_eq!(settle_scene(&ctx, &mut worker, &g, &track, &ghosts), a);
     }
 
-    /// L-G06 (L-S28, after Wave G): at a zoom where the background overview
-    /// and the Onion grace apply, a fixed scene still has one picture — the
-    /// worker's (overview on) equals the inline build's, paused frames never
-    /// change — and a jump to an unbuilt place shows the overview (never the
-    /// L4 band) before settling on the same picture the inline build gives.
+    /// L-G06 (L-S28, after Wave G): at a zoom where the background overview and the Onion grace apply, a fixed scene
+    /// still has one picture — the worker's (overview on) equals the inline build's, paused frames never change — and a
+    /// jump to an unbuilt place shows the overview (never the L4 band) before settling on the same picture the inline
+    /// build gives.
     #[test]
     fn the_overview_keeps_one_picture_and_jumps_never_show_the_loading_band() {
         let span = 960 * 4 * 256;
@@ -3125,22 +2553,15 @@ mod tests {
         }
         let far = geometry_at(span * 3 / 4, view);
         let (_, st) = scene_frame(&ctx, &mut worker, &far, &track, &ghosts);
-        assert!(
-            st.iter().all(|s| s.coarse == 0 && s.held == 0),
-            "the overview stands in: {st:?}"
-        );
+        assert!(st.iter().all(|s| s.coarse == 0 && s.held == 0), "the overview stands in: {st:?}");
         assert!(st.iter().any(|s| s.stand_ins > 0), "{st:?}");
         let settled = settle_scene(&ctx, &mut worker, &far, &track, &ghosts);
-        assert_eq!(
-            settled,
-            settle_scene(&ctx, &mut sync, &far, &track, &ghosts)
-        );
+        assert_eq!(settled, settle_scene(&ctx, &mut sync, &far, &track, &ghosts));
     }
 
-    /// v0.9 §182 / §031: with the active track and the Onion both dense,
-    /// each role's per-frame request must not drop the other role's queued
-    /// tiles — or one of them never finishes and keeps flickering through
-    /// stand-ins while paused. Both settle, then every frame is identical.
+    /// v0.9 §182 / §031: with the active track and the Onion both dense, each role's per-frame request must not drop
+    /// the other role's queued tiles — or one of them never finishes and keeps flickering through stand-ins while
+    /// paused. Both settle, then every frame is identical.
     #[test]
     fn track_and_onion_tiles_both_finish_and_paused_frames_are_identical() {
         let span = 960 * 4 * 64;
@@ -3179,20 +2600,13 @@ mod tests {
                 d.draw(&p, ui.ctx(), &g, Role::Track, 22, || family_of(&track));
             });
             out.textures_delta.clear();
-            let shapes: Vec<String> = out
-                .shapes
-                .iter()
-                .map(|c| format!("{:?}", c.shape))
-                .collect();
+            let shapes: Vec<String> = out.shapes.iter().map(|c| format!("{:?}", c.shape)).collect();
             (d.stats, shapes)
         };
         let mut frames = None;
         for f in 0..3000 {
             let (st, _) = run(&mut d);
-            if st
-                .iter()
-                .all(|s| s.ready == s.visible_tiles && s.pending == 0)
-            {
+            if st.iter().all(|s| s.ready == s.visible_tiles && s.pending == 0) {
                 frames = Some(f);
                 break;
             }
@@ -3203,10 +2617,7 @@ mod tests {
         let (_, first) = run(&mut d);
         for _ in 0..200 {
             let (st, shapes) = run(&mut d);
-            assert!(
-                st.iter()
-                    .all(|s| s.ready == s.visible_tiles && s.pending == 0)
-            );
+            assert!(st.iter().all(|s| s.ready == s.visible_tiles && s.pending == 0));
             assert_eq!(shapes, first, "paused frames are identical");
         }
     }
@@ -3225,8 +2636,7 @@ mod tests {
         d.settle(&ctx);
         let (_, st, _) = frame(&ctx, &mut d, &g, &a, 11);
         assert_eq!(st.ready, st.visible_tiles);
-        // New content (an edit): the old tiles stand in until the new ones
-        // arrive — never coarse, never blank.
+        // New content (an edit): the old tiles stand in until the new ones arrive — never coarse, never blank.
         let (shapes, st, _) = frame(&ctx, &mut d, &g, &b, 12);
         assert!(shapes > 0);
         assert_eq!(st.coarse, 0, "{st:?}");
@@ -3238,16 +2648,12 @@ mod tests {
         let mut g2 = g;
         g2.view.time.origin_tick += span / 2;
         let (_, st2, _) = frame(&ctx, &mut d, &g2, &b, 12);
-        assert!(
-            st2.ready > 0 && st2.ready < st2.visible_tiles + 1,
-            "{st2:?}"
-        );
+        assert!(st2.ready > 0 && st2.ready < st2.visible_tiles + 1, "{st2:?}");
     }
 
-    /// v1.0-beta1 B1-0152 (contract §022-A): after the view settles, the
-    /// first frame after a one-pixel scroll, a zoom within the level, a zoom
-    /// by one level in or out, a window widened by up to the prefetched tiles
-    /// or an edit shows real tiles only — ready or a stand-in of another level
+    /// v1.0-beta1 B1-0152 (contract §022-A): after the view settles, the first frame after a one-pixel scroll, a zoom
+    /// within the level, a zoom by one level in or out, a window widened by up to the prefetched tiles or an edit shows
+    /// real tiles only — ready or a stand-in of another level
     /// / the previous content, never the L4 placeholder — so no change
     /// flickers through missing notes.
     #[test]
@@ -3260,11 +2666,7 @@ mod tests {
             let full = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 700.0));
             let view = RollView {
                 time: TimeAxis::new(origin, ppt),
-                pitch: PitchAxis {
-                    scroll_rows: 0.0,
-                    row_height: 5.0,
-                    top: plumspirit_engine::model::note::MAX_PITCH,
-                },
+                pitch: PitchAxis { scroll_rows: 0.0, row_height: 5.0, top: plumspirit_engine::model::note::MAX_PITCH },
             };
             Geometry::new(full, view, 1.0)
         };
@@ -3286,33 +2688,21 @@ mod tests {
         settle(&mut d, &base, &a, 21);
         // A tile is 256 texels: at this zoom the prefetch (one tile left,
         // two right) covers a window up to two tiles wider.
-        let tile_px =
-            (tiles::TILE_COLS as f64 / tiles::level_ppt(tiles::level_for(ppt)) * ppt) as f32;
+        let tile_px = (tiles::TILE_COLS as f64 / tiles::level_ppt(tiles::level_for(ppt)) * ppt) as f32;
         let level = |f: f64| tiles::level_for(ppt * f) - tiles::level_for(ppt);
         let cases: Vec<(&str, Geometry)> = vec![
-            (
-                "scroll one pixel",
-                at(1200.0, ppt, origin + (1.0 / ppt).ceil() as u64),
-            ),
+            ("scroll one pixel", at(1200.0, ppt, origin + (1.0 / ppt).ceil() as u64)),
             ("zoom within the level", at(1200.0, ppt * 1.05, origin)),
             ("zoom in one level", at(1200.0, ppt * 1.19, origin)),
             ("zoom out one level", at(1200.0, ppt / 1.19, origin)),
-            (
-                "widen by the prefetch",
-                at(1200.0 + tile_px * 1.5, ppt, origin),
-            ),
+            ("widen by the prefetch", at(1200.0 + tile_px * 1.5, ppt, origin)),
         ];
         assert_eq!(level(1.05), 0);
         assert_eq!(level(1.19).abs(), 1);
         for (what, g) in &cases {
             let t = std::time::Instant::now();
             let (shapes, st, _) = frame(&ctx, &mut d, g, &a, 21);
-            println!(
-                "{what}: first frame {:?} ({} ready, {} stand-ins)",
-                t.elapsed(),
-                st.ready,
-                st.stand_ins
-            );
+            println!("{what}: first frame {:?} ({} ready, {} stand-ins)", t.elapsed(), st.ready, st.stand_ins);
             assert!(shapes > 0, "{what}");
             assert_eq!(st.coarse, 0, "{what}: {st:?}");
             assert_eq!(st.ready + st.stand_ins, st.visible_tiles, "{what}: {st:?}");
@@ -3321,11 +2711,7 @@ mod tests {
         // An edit: the previous content stands in.
         let t = std::time::Instant::now();
         let (_, st, _) = frame(&ctx, &mut d, &base, &b, 22);
-        println!(
-            "edit: first frame {:?} ({} stand-ins)",
-            t.elapsed(),
-            st.stand_ins
-        );
+        println!("edit: first frame {:?} ({} stand-ins)", t.elapsed(), st.stand_ins);
         assert_eq!(st.coarse, 0, "edit: {st:?}");
         assert_eq!(st.ready + st.stand_ins, st.visible_tiles, "edit: {st:?}");
     }
@@ -3335,19 +2721,10 @@ mod tests {
         let mut d = DenseRenderer::new(true);
         assert!(!d.wants_dense(Role::Track, ENTER_DENSE));
         assert!(d.wants_dense(Role::Track, ENTER_DENSE + 1));
-        assert!(
-            d.wants_dense(Role::Track, LEAVE_DENSE + 1),
-            "stays dense above the lower bound"
-        );
+        assert!(d.wants_dense(Role::Track, LEAVE_DENSE + 1), "stays dense above the lower bound");
         assert!(!d.wants_dense(Role::Track, LEAVE_DENSE));
-        assert!(
-            !d.wants_dense(Role::Track, ENTER_DENSE - 1),
-            "stays exact below the upper bound"
-        );
-        assert!(
-            !d.wants_dense(Role::Onion, ENTER_DENSE),
-            "roles are independent"
-        );
+        assert!(!d.wants_dense(Role::Track, ENTER_DENSE - 1), "stays exact below the upper bound");
+        assert!(!d.wants_dense(Role::Onion, ENTER_DENSE), "roles are independent");
     }
 
     #[test]
@@ -3394,22 +2771,15 @@ mod tests {
         }
     }
 
-    /// L-G01 / L-G05 baseline (L-S25): the Onion Skin of many tracks
-    /// (default 139 × 100,000 notes over 40 bars at 1,920 PPQN: the local
-    /// density of the 95M-note `evans speedblack` video) at a 4-bar view, real worker threads, a
-    /// frame every 16 ms. Prints, for activation, a hand pan (a tenth of the
-    /// view a frame) and a jump: frames until every visible tile is ready,
-    /// frames that showed the L4 placeholder (the "slab") and its mean share
-    /// of the view. Env: PLUMSPIRIT_BENCH_ONION_TRACKS / _NOTES / _BARS.
+    /// L-G01 / L-G05 baseline (L-S25): the Onion Skin of many tracks (default 139 × 100,000 notes over 40 bars at 1,920
+    /// PPQN: the local density of the 95M-note `evans speedblack` video) at a 4-bar view, real worker threads, a frame
+    /// every 16 ms. Prints, for activation, a hand pan (a tenth of the view a frame) and a jump: frames until every
+    /// visible tile is ready, frames that showed the L4 placeholder (the "slab") and its mean share of the view. Env:
+    /// PLUMSPIRIT_BENCH_ONION_TRACKS / _NOTES / _BARS.
     #[test]
     #[ignore = "measurement (release): cargo test --release -p plumspirit onion_pan_never_shows_unfinished_tiles -- --ignored --nocapture"]
     fn onion_pan_never_shows_unfinished_tiles() {
-        let env = |k: &str, d: usize| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d)
-        };
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         let tracks = env("PLUMSPIRIT_BENCH_ONION_TRACKS", 139);
         let per = env("PLUMSPIRIT_BENCH_ONION_NOTES", 100_000);
         // The video's density: 95M notes over ~300 bars is ~1.3M notes in a
@@ -3417,9 +2787,7 @@ mod tests {
         let bars = env("PLUMSPIRIT_BENCH_ONION_BARS", 40) as u64;
         let span = 1920 * 4 * bars;
         let t = std::time::Instant::now();
-        let stores: Vec<Arc<NoteStore>> = (0..tracks)
-            .map(|k| Arc::new(store(per, span, k as u64)))
-            .collect();
+        let stores: Vec<Arc<NoteStore>> = (0..tracks).map(|k| Arc::new(store(per, span, k as u64))).collect();
         println!(
             "onion: {tracks} tracks x {per} notes ({} M) over {bars} bars built in {:?}",
             tracks * per / 1_000_000,
@@ -3468,10 +2836,7 @@ mod tests {
                 let share: f32 = sts.iter().map(|s| s.placeholder).sum::<f32>() / sts.len() as f32;
                 let stand = sts.iter().filter(|s| s.stand_ins > 0).count();
                 let held = sts.iter().filter(|s| s.held > 0).count();
-                let ready = sts
-                    .iter()
-                    .position(|s| s.ready == s.visible_tiles)
-                    .map_or(-1, |n| n as i64 + 1);
+                let ready = sts.iter().position(|s| s.ready == s.visible_tiles).map_or(-1, |n| n as i64 + 1);
                 println!(
                     "  {name}: {} frames in {t:?}; first all-ready frame {ready}; L4 slab in {slab} frames (mean share {:.1} %), stand-ins in {stand}, held (grace) in {held}",
                     sts.len(),
@@ -3502,10 +2867,7 @@ mod tests {
                 run(&g, &mut d);
             }
             println!("  background work done after {:?} more", t.elapsed());
-            for (name, step, frames) in [
-                ("pan 1/10 view a frame", 10.0, 60),
-                ("pan 1/3 view a frame", 3.0, 30),
-            ] {
+            for (name, step, frames) in [("pan 1/10 view a frame", 10.0, 60), ("pan 1/3 view a frame", 3.0, 30)] {
                 let t = std::time::Instant::now();
                 let mut sts = Vec::new();
                 for _ in 0..frames {
@@ -3517,10 +2879,7 @@ mod tests {
                 }
                 report(name, &sts, t.elapsed());
             }
-            for (k, at) in [span * 4 / 5, span / 2, span * 7 / 10]
-                .into_iter()
-                .enumerate()
-            {
+            for (k, at) in [span * 4 / 5, span / 2, span * 7 / 10].into_iter().enumerate() {
                 g.view.time.origin_tick = at;
                 let (sts, t) = until_ready(&g, &mut d, &mut run);
                 report(&format!("jump {}", k + 1), &sts, t);
@@ -3573,18 +2932,10 @@ mod tests {
         let (n0, lo0, hi0) = indices(0);
         let (n1, lo1, hi1) = indices(DEFAULT_PREFETCH_TILES);
         let (n3, lo3, hi3) = indices(3);
-        assert_eq!(
-            (lo1, hi1),
-            (lo0 - 1, hi0 + 2),
-            "the default: one before, two after"
-        );
+        assert_eq!((lo1, hi1), (lo0 - 1, hi0 + 2), "the default: one before, two after");
         assert_eq!((lo3, hi3), (lo0 - 3, hi0 + 4));
         assert_eq!((n1, n3), (n0 + 3, n0 + 7));
-        assert_eq!(
-            indices(200).1,
-            lo0 - i64::from(MAX_PREFETCH_TILES),
-            "capped"
-        );
+        assert_eq!(indices(200).1, lo0 - i64::from(MAX_PREFETCH_TILES), "capped");
         // Budget: a small one holds fewer tiles; 0 is the automatic one.
         let mut d = DenseRenderer::new(true);
         d.configure(MIN_CACHE_MB, 1);
@@ -3596,11 +2947,7 @@ mod tests {
             assert!(d.tiles.len() * tiles::TILE_BYTES <= d.budget() + 64 * tiles::TILE_BYTES);
         }
         d.configure(0, 1);
-        assert_eq!(
-            d.budget(),
-            BUDGET_BYTES,
-            "automatic (tests: the normal budget)"
-        );
+        assert_eq!(d.budget(), BUDGET_BYTES, "automatic (tests: the normal budget)");
         d.configure(1, 1);
         assert_eq!(d.budget(), (MIN_CACHE_MB as usize) << 20, "clamped");
     }
@@ -3613,11 +2960,7 @@ mod tests {
         assert_eq!(budget_for(None), BUDGET_BYTES);
     }
     /// One Track List frame drawing `clips` (each with its family maker).
-    fn clip_frame(
-        ctx: &egui::Context,
-        d: &mut DenseRenderer,
-        clips: &[(ClipTiles, &NoteStore)],
-    ) -> (Vec<bool>, bool) {
+    fn clip_frame(ctx: &egui::Context, d: &mut DenseRenderer, clips: &[(ClipTiles, &NoteStore)]) -> (Vec<bool>, bool) {
         let mut complete = Vec::new();
         let mut pending = false;
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -3633,8 +2976,7 @@ mod tests {
         (complete, pending)
     }
 
-    /// A clip family: the content's notes folded onto 24 rows, the notes
-    /// starting in `[0, span)`.
+    /// A clip family: the content's notes folded onto 24 rows, the notes starting in `[0, span)`.
     fn clip_family(s: &NoteStore) -> Family {
         let mut f = family_of(s);
         f.opt = TileOptions {
@@ -3659,9 +3001,8 @@ mod tests {
         }
     }
 
-    /// V09-S09 (§046, §273): a clip's tiles are built once and reused when the
-    /// clip moves (same family, another place) — nothing is rebuilt — and two
-    /// clips of one family (linked copies) share them.
+    /// V09-S09 (§046, §273): a clip's tiles are built once and reused when the clip moves (same family, another place)
+    /// — nothing is rebuilt — and two clips of one family (linked copies) share them.
     #[test]
     fn clip_tiles_are_built_once_and_shared_when_clips_move_or_repeat() {
         let span = 960 * 4 * 16;
@@ -3669,19 +3010,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut d = DenseRenderer::new(true);
         let (done, pending) = clip_frame(&ctx, &mut d, &[(clip_at(5, 10.0, span), &s)]);
-        assert_eq!(
-            (done, pending),
-            (vec![false], false),
-            "built inline at the frame's end"
-        );
+        assert_eq!((done, pending), (vec![false], false), "built inline at the frame's end");
         let built = d.built;
         assert!(built >= 3, "{built}");
         // Moved, and a linked copy beside it: every tile ready, none rebuilt.
-        let (done, _) = clip_frame(
-            &ctx,
-            &mut d,
-            &[(clip_at(5, 300.0, span), &s), (clip_at(5, 900.0, span), &s)],
-        );
+        let (done, _) = clip_frame(&ctx, &mut d, &[(clip_at(5, 300.0, span), &s), (clip_at(5, 900.0, span), &s)]);
         assert_eq!(done, vec![true, true]);
         assert_eq!(d.built, built);
         let st = d.stats[Role::Clip as usize];
@@ -3689,10 +3022,9 @@ mod tests {
         assert_eq!(st.ready, st.visible_tiles);
     }
 
-    /// V09-S09 (§045 never blank, §207): while a clip's tiles are queued it
-    /// shows the neutral chunk-span band; a clip that is no longer drawn
-    /// loses its queued builds; a changed content shows its previous
-    /// family's tiles until the new ones arrive.
+    /// V09-S09 (§045 never blank, §207): while a clip's tiles are queued it shows the neutral chunk-span band; a clip
+    /// that is no longer drawn loses its queued builds; a changed content shows its previous family's tiles until the
+    /// new ones arrive.
     #[test]
     fn clips_are_never_blank_and_unwanted_clip_builds_leave_the_queue() {
         let span = 960 * 4 * 16;
@@ -3712,8 +3044,7 @@ mod tests {
         assert!(done.is_empty() && !pending);
         assert_eq!(d.shared.queue.lock().unwrap().len(), 0);
         assert!(d.shared.clips.lock().unwrap().is_empty());
-        // Family 9 built (inline), then the content changes (family 10):
-        // family 9's tiles stand in, nothing coarse.
+        // Family 9 built (inline), then the content changes (family 10): family 9's tiles stand in, nothing coarse.
         d.sync = true;
         clip_frame(&ctx, &mut d, &[(clip_at(9, 10.0, span), &s)]);
         d.sync = false;

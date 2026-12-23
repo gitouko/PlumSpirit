@@ -1,11 +1,9 @@
 //! Declarative tool parameters.
 //!
-//! Every tool describes its controls as a list of [`ParamSpec`]s. The app renders
-//! them generically (one modeless window for every tool), presets store them as
-//! key/value text, and kernels read them through a [`ParamSet`] whose accessors
-//! fall back to the spec's default and clamp to the spec's range — so a preset
-//! from a newer version, a hand-edited file or a missing key can never produce an
-//! out-of-range value.
+//! Every tool describes its controls as a list of [`ParamSpec`]s. The app renders them generically (one modeless window
+//! for every tool), presets store them as key/value text, and kernels read them through a [`ParamSet`] whose accessors
+//! fall back to the spec's default and clamp to the spec's range — so a preset from a newer version, a hand-edited file
+//! or a missing key can never produce an out-of-range value.
 
 use crate::model::project::KeyRange;
 use std::borrow::Cow;
@@ -63,22 +61,19 @@ pub struct ParamSpec {
     /// How the range follows the project's key range (v0.9 256-Key Mode,
     /// §058; [`ParamSpec::range_in`], [`ParamSpec::default_in`]).
     pub keyed: Keyed,
-    /// B1-0113: a curve whose kernel maps its value into a range and clamps
-    /// the result itself may overshoot 0 – 1 ([`Curve::overshoot`]); for
-    /// every other curve [`Params::curve`] drops the overshoot.
+    /// B1-0113: a curve whose kernel maps its value into a range and clamps the result itself may overshoot 0 – 1
+    /// ([`Curve::overshoot`]); for every other curve [`Params::curve`] drops the overshoot.
     pub overshoot: bool,
 }
 
-/// How a parameter declared for the standard 0–127 keyboard reads in a
-/// 256-Key Mode project.
+/// How a parameter declared for the standard 0–127 keyboard reads in a 256-Key Mode project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Keyed {
     /// The same in every key range.
     #[default]
     No,
-    /// Keys or semitones: a bound or default of ±127 (the top key, the whole
-    /// keyboard's span) stands for ± the project's top key (±255); every
-    /// other value is the same. Pitch parameters are keyed this way.
+    /// Keys or semitones: a bound or default of ±127 (the top key, the whole keyboard's span) stands for ± the
+    /// project's top key (±255); every other value is the same. Pitch parameters are keyed this way.
     Keys,
     /// An octave register: a positive upper / negative lower bound reaches
     /// as many octaves further as the added keys hold (10 for 256 keys).
@@ -88,8 +83,7 @@ pub enum Keyed {
 /// The standard top key ([`crate::model::note::MAX_PITCH`]) as a parameter value.
 const TOP: i64 = crate::model::note::MAX_PITCH as i64;
 
-/// A [`Keyed::Keys`] bound / value in the key range `keys`: ±127 becomes ±
-/// its top key.
+/// A [`Keyed::Keys`] bound / value in the key range `keys`: ±127 becomes ± its top key.
 fn keyed_value(v: i64, keys: KeyRange) -> i64 {
     let top = i64::from(keys.max_pitch());
     match v {
@@ -116,9 +110,8 @@ pub enum ParamValue {
     Text(String),
 }
 
-/// What a curve gives outside its first / last point (v0.9 §105). Every
-/// point of a curve is free (§104), so the domain [0, 1] may extend past the
-/// points on either side.
+/// What a curve gives outside its first / last point (v0.9 §105). Every point of a curve is free (§104), so the domain
+/// [0, 1] may extend past the points on either side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Outside {
     /// The nearest end point's value (the default; what v0.8 did).
@@ -133,12 +126,7 @@ pub enum Outside {
 }
 
 impl Outside {
-    pub const ALL: [Outside; 4] = [
-        Outside::Clamp,
-        Outside::Extend,
-        Outside::Repeat,
-        Outside::Reflect,
-    ];
+    pub const ALL: [Outside; 4] = [Outside::Clamp, Outside::Extend, Outside::Repeat, Outside::Reflect];
 
     /// Shown in the editor.
     pub fn name(self) -> &'static str {
@@ -165,27 +153,23 @@ impl Outside {
     }
 }
 
-/// Piecewise curve through points in [0,1]² (v0.9 §103–§108). Every point is
-/// free: nothing pins the first / last point to x = 0 / 1; outside the points
-/// [`Curve::outside`] decides. [`Curve::smoothness`] (0–1, shown as 0–100 %)
-/// blends straight segments (0) with the monotone cubic (Fritsch–Carlson, 1);
-/// it changes the path between the points and never moves one.
+/// Piecewise curve through points in [0,1]² (v0.9 §103–§108). Every point is free: nothing pins the first / last point
+/// to x = 0 / 1; outside the points [`Curve::outside`] decides. [`Curve::smoothness`] (0–1, shown as 0–100 %) blends
+/// straight segments (0) with the monotone cubic (Fritsch–Carlson, 1); it changes the path between the points and never
+/// moves one.
 ///
-/// v1.0-beta1 (§017): each point may have its own smoothness
-/// ([`Curve::local`]: Not Smooth = a corner, Smooth, or a degree between),
-/// and the graph may overshoot its nominal 0 – 1 range by
-/// [`Curve::overshoot`] (y in `−o … 1 + o`; only for parameters that allow
-/// it, [`ParamSpec::overshoot`]).
+/// v1.0-beta1 (§017): each point may have its own smoothness ([`Curve::local`]: Not Smooth = a corner, Smooth, or a
+/// degree between), and the graph may overshoot its nominal 0 – 1 range by [`Curve::overshoot`] (y in `−o … 1 + o`;
+/// only for parameters that allow it, [`ParamSpec::overshoot`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Curve {
     pub points: Vec<(f64, f64)>,
     /// 0 = straight segments, 1 = the monotone cubic (v0.8's "Smooth").
     pub smoothness: f64,
     pub outside: Outside,
-    /// B1-0112: each point's own smoothness, parallel to `points` (missing
-    /// entries follow [`Curve::smoothness`]): `None` = the graph's,
-    /// `Some(0.0)` = Not Smooth (a corner), `Some(1.0)` = Smooth, between a
-    /// local degree. Empty for every v0.9 curve.
+    /// B1-0112: each point's own smoothness, parallel to `points` (missing entries follow [`Curve::smoothness`]):
+    /// `None` = the graph's, `Some(0.0)` = Not Smooth (a corner), `Some(1.0)` = Smooth, between a local degree. Empty
+    /// for every v0.9 curve.
     pub local: Vec<Option<f64>>,
     /// B1-0113: how far the graph may go beyond its nominal 0 – 1 range, as
     /// a share of it (0 = off, at most [`MAX_OVERSHOOT`]).
@@ -195,20 +179,13 @@ pub struct Curve {
 /// Most points a curve may have (presets are validated against it).
 pub const MAX_CURVE_POINTS: usize = 64;
 
-/// The largest overshoot (B1-0113): the graph may reach −2 … 3, five times
-/// its nominal range.
+/// The largest overshoot (B1-0113): the graph may reach −2 … 3, five times its nominal range.
 pub const MAX_OVERSHOOT: f64 = 2.0;
 
 impl Curve {
     /// Straight segments through `points`, clamped outside them.
     pub fn new(points: Vec<(f64, f64)>) -> Curve {
-        Curve {
-            points,
-            smoothness: 0.0,
-            outside: Outside::Clamp,
-            local: Vec::new(),
-            overshoot: 0.0,
-        }
+        Curve { points, smoothness: 0.0, outside: Outside::Clamp, local: Vec::new(), overshoot: 0.0 }
     }
 
     /// The monotone cubic (Smoothness 100 %) through `points`.
@@ -244,11 +221,7 @@ impl Curve {
     /// Point `i`'s smoothness: its own, or the graph's.
     #[inline]
     pub fn local_at(&self, i: usize) -> f64 {
-        self.local
-            .get(i)
-            .copied()
-            .flatten()
-            .unwrap_or(self.smoothness)
+        self.local.get(i).copied().flatten().unwrap_or(self.smoothness)
     }
 
     /// Whether any point has its own smoothness.
@@ -257,20 +230,14 @@ impl Curve {
         self.local.iter().any(Option::is_some)
     }
 
-    /// The values the graph may take: 0 – 1, or `−o … 1 + o` with an
-    /// overshoot `o` (B1-0113).
+    /// The values the graph may take: 0 – 1, or `−o … 1 + o` with an overshoot `o` (B1-0113).
     #[inline]
     pub fn y_range(&self) -> (f64, f64) {
-        let o = if self.overshoot.is_finite() {
-            self.overshoot.clamp(0.0, MAX_OVERSHOOT)
-        } else {
-            0.0
-        };
+        let o = if self.overshoot.is_finite() { self.overshoot.clamp(0.0, MAX_OVERSHOOT) } else { 0.0 };
         (-o, 1.0 + o)
     }
 
-    /// The curve without overshoot: points pinned into 0 – 1 (what a
-    /// parameter that does not allow overshoot reads).
+    /// The curve without overshoot: points pinned into 0 – 1 (what a parameter that does not allow overshoot reads).
     pub fn without_overshoot(&self) -> Curve {
         let mut c = self.clone();
         c.overshoot = 0.0;
@@ -295,29 +262,16 @@ impl Curve {
         Curve::new(vec![(0.0, a), (1.0, b)])
     }
 
-    /// Sorted, clamped to [0,1] (y to the overshoot range), at least two
-    /// points, at most [`MAX_CURVE_POINTS`]; NaN replaced by 0 (points and
-    /// smoothness); each point keeps its own smoothness (B1-0112). The
-    /// points stay where they are: the ends are not moved to x = 0 / 1.
+    /// Sorted, clamped to [0,1] (y to the overshoot range), at least two points, at most [`MAX_CURVE_POINTS`]; NaN
+    /// replaced by 0 (points and smoothness); each point keeps its own smoothness (B1-0112). The points stay where they
+    /// are: the ends are not moved to x = 0 / 1.
     pub fn sanitized(&self) -> Curve {
         let fix = |v: f64| {
-            if v.is_finite() {
-                v.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
+            if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
         };
-        let over = if self.overshoot.is_finite() {
-            self.overshoot.clamp(0.0, MAX_OVERSHOOT)
-        } else {
-            0.0
-        };
+        let over = if self.overshoot.is_finite() { self.overshoot.clamp(0.0, MAX_OVERSHOOT) } else { 0.0 };
         let fixy = |v: f64| {
-            if v.is_finite() {
-                v.clamp(-over, 1.0 + over)
-            } else {
-                0.0
-            }
+            if v.is_finite() { v.clamp(-over, 1.0 + over) } else { 0.0 }
         };
         let mut p: Vec<((f64, f64), Option<f64>)> = self
             .points
@@ -326,16 +280,7 @@ impl Curve {
             .enumerate()
             .map(|(i, &(x, y))| {
                 let l = self.local.get(i).copied().flatten();
-                (
-                    (fix(x), fixy(y)),
-                    l.map(|s| {
-                        if s.is_finite() {
-                            s.clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        }
-                    }),
-                )
+                ((fix(x), fixy(y)), l.map(|s| if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 }))
             })
             .collect();
         p.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
@@ -349,13 +294,11 @@ impl Curve {
             base.local = p.iter().map(|q| q.1).collect();
         }
         base.overshoot = over;
-        base.with_smoothness(fix(self.smoothness))
-            .with_outside(self.outside)
+        base.with_smoothness(fix(self.smoothness)).with_outside(self.outside)
     }
 
-    /// Value at `x`: on the points exactly their y; between them the path
-    /// [`Curve::smoothness`] selects; outside them [`Curve::outside`].
-    /// Allocation-free, O(log points).
+    /// Value at `x`: on the points exactly their y; between them the path [`Curve::smoothness`] selects; outside them
+    /// [`Curve::outside`]. Allocation-free, O(log points).
     #[inline]
     pub fn eval(&self, x: f64) -> f64 {
         let p = &self.points;
@@ -444,13 +387,11 @@ impl Curve {
         y0 + (y1 - y0) * t
     }
 
-    /// B1-0112: segment `i` at `t` (0 – 1) with each end's own smoothness:
-    /// the Hermite segment whose end tangents are `sec + s·(m − sec)` (the
-    /// secant `sec`, the monotone tangent `m`, the point's smoothness `s`).
-    /// A point at 0 is a corner (both segments leave it along their own
-    /// secants); with every point at the graph's smoothness this is the same
-    /// path as the global blend. Monotone between the points, so it stays
-    /// between their values and never moves one.
+    /// B1-0112: segment `i` at `t` (0 – 1) with each end's own smoothness: the Hermite segment whose end tangents are
+    /// `sec + s·(m − sec)` (the secant `sec`, the monotone tangent `m`, the point's smoothness `s`). A point at 0 is a
+    /// corner (both segments leave it along their own secants); with every point at the graph's smoothness this is the
+    /// same path as the global blend. Monotone between the points, so it stays between their values and never moves
+    /// one.
     #[inline(never)]
     fn eval_local(&self, i: usize, t: f64) -> f64 {
         let p = &self.points;
@@ -460,16 +401,8 @@ impl Curve {
         let lin = y0 + (y1 - y0) * t;
         let (s0, s1) = (self.local_at(i), self.local_at(i + 1));
         let (s0, s1) = (
-            if s0.is_finite() {
-                s0.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-            if s1.is_finite() {
-                s1.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
+            if s0.is_finite() { s0.clamp(0.0, 1.0) } else { 0.0 },
+            if s1.is_finite() { s1.clamp(0.0, 1.0) } else { 0.0 },
         );
         if p.len() < 3 || (s0 <= 0.0 && s1 <= 0.0) {
             return lin;
@@ -494,16 +427,8 @@ impl Curve {
         if span <= 0.0 {
             return x0;
         }
-        let u = (x - x0).rem_euclid(if self.outside == Outside::Reflect {
-            2.0 * span
-        } else {
-            span
-        });
-        if u > span {
-            x0 + (2.0 * span - u)
-        } else {
-            x0 + u
-        }
+        let u = (x - x0).rem_euclid(if self.outside == Outside::Reflect { 2.0 * span } else { span });
+        if u > span { x0 + (2.0 * span - u) } else { x0 + u }
     }
 
     fn slope(&self, i: usize) -> f64 {
@@ -530,11 +455,9 @@ impl Curve {
         }
     }
 
-    /// Text form: `s[@outside][^o];x,y[,m];x,y[,m]…`, full precision. `s` is the
-    /// smoothness 0–1 (v0.8's smooth flag `0` / `1` reads as 0 / 100 %);
-    /// `@outside` is written only when it is not Clamp, `^o` only with an
-    /// overshoot (B1-0113) and `,m` only for a point with its own smoothness
-    /// (B1-0112), so v0.8 / v0.9 curves keep their text.
+    /// Text form: `s[@outside][^o];x,y[,m];x,y[,m]…`, full precision. `s` is the smoothness 0–1 (v0.8's smooth flag `0`
+    /// / `1` reads as 0 / 100 %); `@outside` is written only when it is not Clamp, `^o` only with an overshoot
+    /// (B1-0113) and `,m` only for a point with its own smoothness (B1-0112), so v0.8 / v0.9 curves keep their text.
     pub fn to_text(&self) -> String {
         let s = self.smoothness;
         let mut t = if s <= 0.0 || !s.is_finite() {
@@ -555,11 +478,7 @@ impl Curve {
             // Preserve legacy bytes when six decimals were already lossless.
             let number = |n: f64| {
                 let old = format!("{n:.6}");
-                if old.parse::<f64>().is_ok_and(|v| v.to_bits() == n.to_bits()) {
-                    old
-                } else {
-                    n.to_string()
-                }
+                if old.parse::<f64>().is_ok_and(|v| v.to_bits() == n.to_bits()) { old } else { n.to_string() }
             };
             t.push_str(&format!(";{},{}", number(*x), number(*y)));
             if let Some(m) = self.local.get(i).copied().flatten() {
@@ -611,20 +530,13 @@ impl Curve {
                 Some(m) => Some(m.trim().parse().ok()?),
                 None => None,
             };
-            if f.next().is_some()
-                || !x.is_finite()
-                || !y.is_finite()
-                || m.is_some_and(|m| !(0.0..=1.0).contains(&m))
-            {
+            if f.next().is_some() || !x.is_finite() || !y.is_finite() || m.is_some_and(|m| !(0.0..=1.0).contains(&m)) {
                 return None;
             }
             points.push((x, y));
             local.push(m);
         }
-        let mut c = Curve::new(points)
-            .with_smoothness(smoothness)
-            .with_outside(outside)
-            .with_overshoot(overshoot);
+        let mut c = Curve::new(points).with_smoothness(smoothness).with_outside(outside).with_overshoot(overshoot);
         c.local = local;
         Some(c.sanitized())
     }
@@ -639,11 +551,7 @@ impl ParamValue {
             ParamValue::Bool(b) => (if *b { "1" } else { "0" }).into(),
             ParamValue::Choice(c) => c.to_string(),
             ParamValue::Curve(c) => c.to_text(),
-            ParamValue::List(l) => l
-                .iter()
-                .map(|v| v.to_string())
-                .collect::<Vec<_>>()
-                .join(","),
+            ParamValue::List(l) => l.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","),
             ParamValue::Text(t) => t.replace(['\n', '\r'], " "),
         }
     }
@@ -652,9 +560,7 @@ impl ParamValue {
     pub fn parse(kind: &ParamKind, text: &str) -> Option<ParamValue> {
         let t = text.trim();
         let v = match kind {
-            ParamKind::Int { .. } | ParamKind::Ticks { .. } | ParamKind::Pitch => {
-                ParamValue::Int(t.parse().ok()?)
-            }
+            ParamKind::Int { .. } | ParamKind::Ticks { .. } | ParamKind::Pitch => ParamValue::Int(t.parse().ok()?),
             ParamKind::Seed => ParamValue::Int(t.parse::<u64>().ok()? as i64),
             ParamKind::Float { .. } => {
                 let f: f64 = t.parse().ok()?;
@@ -726,8 +632,7 @@ impl ParamSet {
     pub fn defaults_in(specs: &[ParamSpec], keys: KeyRange) -> ParamSet {
         let mut p = ParamSet::new();
         for s in specs {
-            p.values
-                .insert(s.key.to_string(), s.default_in(keys).into_owned());
+            p.values.insert(s.key.to_string(), s.default_in(keys).into_owned());
         }
         p
     }
@@ -781,11 +686,7 @@ pub struct Params<'a> {
 
 impl<'a> Params<'a> {
     pub fn new(specs: &'a [ParamSpec], set: &'a ParamSet) -> Self {
-        Params {
-            specs,
-            set,
-            keys: KeyRange::Standard,
-        }
+        Params { specs, set, keys: KeyRange::Standard }
     }
 
     /// The same values read in a project of key range `keys`.
@@ -822,9 +723,7 @@ impl<'a> Params<'a> {
             return raw;
         };
         match (&spec.kind, spec.range_in(self.keys)) {
-            (ParamKind::Ticks { min, max }, _) => {
-                raw.clamp(*min as i64, (*max).min(i64::MAX as u64) as i64)
-            }
+            (ParamKind::Ticks { min, max }, _) => raw.clamp(*min as i64, (*max).min(i64::MAX as u64) as i64),
             (_, Some((min, max))) => raw.clamp(min, max),
             _ => raw,
         }
@@ -877,32 +776,19 @@ impl<'a> Params<'a> {
             Some(ParamValue::Curve(c)) => c.sanitized(),
             _ => Curve::identity(),
         };
-        if c.overshoot > 0.0 && !self.spec(key).is_some_and(|s| s.overshoot) {
-            c.without_overshoot()
-        } else {
-            c
-        }
+        if c.overshoot > 0.0 && !self.spec(key).is_some_and(|s| s.overshoot) { c.without_overshoot() } else { c }
     }
 
     pub fn list(&self, key: &str) -> Vec<i64> {
         let (min, max, max_len) = match self.spec(key) {
-            Some(
-                s @ ParamSpec {
-                    kind: ParamKind::List { max_len, .. },
-                    ..
-                },
-            ) => {
+            Some(s @ ParamSpec { kind: ParamKind::List { max_len, .. }, .. }) => {
                 let (min, max) = s.range_in(self.keys).unwrap_or((i64::MIN, i64::MAX));
                 (min, max, *max_len)
             }
             _ => (i64::MIN, i64::MAX, 4096),
         };
         match self.value(key).as_deref() {
-            Some(ParamValue::List(l)) => l
-                .iter()
-                .take(max_len)
-                .map(|v| (*v).clamp(min, max))
-                .collect(),
+            Some(ParamValue::List(l)) => l.iter().take(max_len).map(|v| (*v).clamp(min, max)).collect(),
             _ => Vec::new(),
         }
     }
@@ -921,24 +807,15 @@ impl<'a> Params<'a> {
     }
 }
 
-/// Keys of the "advanced function enabled" switches (v0.7 tools use the
-/// first ten; v0.8 Paint uses fourteen).
-pub const ADV_KEYS: [&str; 16] = [
-    "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15",
-    "a16",
-];
+/// Keys of the "advanced function enabled" switches (v0.7 tools use the first ten; v0.8 Paint uses fourteen).
+pub const ADV_KEYS: [&str; 16] =
+    ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16"];
 
 // ------------------------------------------------------------ spec builders
 //
 // Short constructors keep the ~60 tool definitions readable.
 
-pub const fn int(
-    key: &'static str,
-    label: &'static str,
-    min: i64,
-    max: i64,
-    def: i64,
-) -> ParamSpec {
+pub const fn int(key: &'static str, label: &'static str, min: i64, max: i64, def: i64) -> ParamSpec {
     ParamSpec {
         key,
         label,
@@ -952,12 +829,7 @@ pub const fn int(
 }
 
 pub const fn float(
-    key: &'static str,
-    label: &'static str,
-    min: f64,
-    max: f64,
-    def: f64,
-    unit: &'static str,
+    key: &'static str, label: &'static str, min: f64, max: f64, def: f64, unit: &'static str,
 ) -> ParamSpec {
     ParamSpec {
         key,
@@ -984,12 +856,7 @@ pub const fn flag(key: &'static str, label: &'static str, def: bool) -> ParamSpe
     }
 }
 
-pub const fn choice(
-    key: &'static str,
-    label: &'static str,
-    options: &'static [&'static str],
-    def: u32,
-) -> ParamSpec {
+pub const fn choice(key: &'static str, label: &'static str, options: &'static [&'static str], def: u32) -> ParamSpec {
     ParamSpec {
         key,
         label,
@@ -1002,13 +869,7 @@ pub const fn choice(
     }
 }
 
-pub const fn ticks(
-    key: &'static str,
-    label: &'static str,
-    min: u64,
-    max: u64,
-    def: i64,
-) -> ParamSpec {
+pub const fn ticks(key: &'static str, label: &'static str, min: u64, max: u64, def: i64) -> ParamSpec {
     ParamSpec {
         key,
         label,
@@ -1034,17 +895,13 @@ pub const fn pitch(key: &'static str, label: &'static str, def: i64) -> ParamSpe
     }
 }
 
-/// A help text built at run time (Control Sweep targets, B1-0066) as a
-/// `&'static str`: each distinct text is stored once for the program's life
-/// (a few hundred at most), so building specs again never grows memory.
+/// A help text built at run time (Control Sweep targets, B1-0066) as a `&'static str`: each distinct text is stored
+/// once for the program's life (a few hundred at most), so building specs again never grows memory.
 pub fn intern(text: String) -> &'static str {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
     static TEXTS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
-    let mut set = TEXTS
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut set = TEXTS.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&t) = set.get(text.as_str()) {
         return t;
     }
@@ -1079,14 +936,7 @@ pub fn curve(key: &'static str, label: &'static str, def: Curve) -> ParamSpec {
     }
 }
 
-pub fn list(
-    key: &'static str,
-    label: &'static str,
-    min: i64,
-    max: i64,
-    max_len: usize,
-    def: &[i64],
-) -> ParamSpec {
+pub fn list(key: &'static str, label: &'static str, min: i64, max: i64, max_len: usize, def: &[i64]) -> ParamSpec {
     ParamSpec {
         key,
         label,
@@ -1126,10 +976,9 @@ pub fn adv_switch(n: u8, label: &'static str) -> ParamSpec {
     }
 }
 
-/// B1-0066: gives each listed control of a tool's parameter list its help
-/// text (the tooltip): `(key, sentence)` pairs written next to the tool's
-/// spec. A key that names no control is a stale table (debug builds and
-/// the tests that build every spec panic on it).
+/// B1-0066: gives each listed control of a tool's parameter list its help text (the tooltip): `(key, sentence)` pairs
+/// written next to the tool's spec. A key that names no control is a stale table (debug builds and the tests that build
+/// every spec panic on it).
 pub fn with_help(params: &mut [ParamSpec], table: &[(&str, &'static str)]) {
     for &(key, h) in table {
         match params.iter_mut().find(|p| p.key == key) {
@@ -1166,8 +1015,7 @@ impl ParamSpec {
         self
     }
 
-    /// Marks the value as an octave register of the standard keyboard
-    /// ([`Keyed::Octaves`]).
+    /// Marks the value as an octave register of the standard keyboard ([`Keyed::Octaves`]).
     pub fn keyed_octaves(mut self) -> ParamSpec {
         self.keyed = Keyed::Octaves;
         self
@@ -1186,10 +1034,7 @@ impl ParamSpec {
             Keyed::Keys => (keyed_value(min, keys), keyed_value(max, keys)),
             Keyed::Octaves => {
                 let k = added_octaves(keys);
-                (
-                    if min < 0 { min - k } else { min },
-                    if max > 0 { max + k } else { max },
-                )
+                (if min < 0 { min - k } else { min }, if max > 0 { max + k } else { max })
             }
         })
     }
@@ -1202,9 +1047,7 @@ impl ParamSpec {
         }
         match &self.default {
             ParamValue::Int(v) => Cow::Owned(ParamValue::Int(keyed_value(*v, keys))),
-            ParamValue::List(l) => Cow::Owned(ParamValue::List(
-                l.iter().map(|&v| keyed_value(v, keys)).collect(),
-            )),
+            ParamValue::List(l) => Cow::Owned(ParamValue::List(l.iter().map(|&v| keyed_value(v, keys)).collect())),
             v => Cow::Borrowed(v),
         }
     }
@@ -1232,11 +1075,7 @@ mod tests {
 
     #[test]
     fn accessors_fall_back_to_defaults_and_clamp() {
-        let specs = vec![
-            int("n", "N", 1, 8, 3),
-            float("f", "F", -1.0, 1.0, 0.5, ""),
-            choice("c", "C", &["a", "b"], 1),
-        ];
+        let specs = vec![int("n", "N", 1, 8, 3), float("f", "F", -1.0, 1.0, 0.5, ""), choice("c", "C", &["a", "b"], 1)];
         let mut set = ParamSet::new();
         let p = Params::new(&specs, &set);
         assert_eq!(p.int("n"), 3);
@@ -1252,36 +1091,10 @@ mod tests {
 
     #[test]
     fn values_parse_only_when_valid() {
-        assert_eq!(
-            ParamValue::parse(&ParamKind::Choice(&["a", "b"]), "1"),
-            Some(ParamValue::Choice(1))
-        );
-        assert_eq!(
-            ParamValue::parse(&ParamKind::Choice(&["a", "b"]), "2"),
-            None
-        );
-        assert_eq!(
-            ParamValue::parse(
-                &ParamKind::Float {
-                    min: 0.0,
-                    max: 1.0,
-                    unit: ""
-                },
-                "inf"
-            ),
-            None
-        );
-        assert_eq!(
-            ParamValue::parse(
-                &ParamKind::List {
-                    min: 0,
-                    max: 9,
-                    max_len: 2
-                },
-                "1,2,3"
-            ),
-            None
-        );
+        assert_eq!(ParamValue::parse(&ParamKind::Choice(&["a", "b"]), "1"), Some(ParamValue::Choice(1)));
+        assert_eq!(ParamValue::parse(&ParamKind::Choice(&["a", "b"]), "2"), None);
+        assert_eq!(ParamValue::parse(&ParamKind::Float { min: 0.0, max: 1.0, unit: "" }, "inf"), None);
+        assert_eq!(ParamValue::parse(&ParamKind::List { min: 0, max: 9, max_len: 2 }, "1,2,3"), None);
         assert_eq!(parse_list("0, 4 7", 8), Some(vec![0, 4, 7]));
     }
 
@@ -1329,11 +1142,7 @@ mod tests {
                 return slope(n - 2);
             }
             let (a, b) = (slope(i - 1), slope(i));
-            if a * b <= 0.0 {
-                0.0
-            } else {
-                2.0 * a * b / (a + b)
-            }
+            if a * b <= 0.0 { 0.0 } else { 2.0 * a * b / (a + b) }
         };
         let (m0, m1) = (tangent(i), tangent(i + 1));
         let (t2, t3) = (t * t, t * t * t);
@@ -1366,11 +1175,7 @@ mod tests {
                 );
                 assert_eq!(c.outside, Outside::Clamp, "{}.{}", t.id, p.key);
                 let s = c.sanitized();
-                assert_eq!(
-                    s.points, c.points,
-                    "{}.{}: sanitizing moved a point",
-                    t.id, p.key
-                );
+                assert_eq!(s.points, c.points, "{}.{}: sanitizing moved a point", t.id, p.key);
                 let smooth = c.smoothness == 1.0;
                 for x in xs().chain(c.points.iter().map(|q| q.0)) {
                     assert_eq!(
@@ -1431,53 +1236,30 @@ mod tests {
         assert!((ext.eval(0.15) - (0.2 - 0.16)).abs() < 1e-12);
         assert_eq!(ext.eval(0.0), 0.0);
         assert!((ext.eval(1.0) - (0.4 - 0.2)).abs() < 1e-12);
-        assert_eq!(
-            Curve::new(vec![(0.2, 0.9), (0.4, 1.0)])
-                .with_outside(Outside::Extend)
-                .eval(1.0),
-            1.0
-        );
+        assert_eq!(Curve::new(vec![(0.2, 0.9), (0.4, 1.0)]).with_outside(Outside::Extend).eval(1.0), 1.0);
         let rep = c(Outside::Repeat);
         let refl = c(Outside::Reflect);
-        // The span is 0.5; x = 0.75 itself is the last point, so the repeat
-        // starts just past it.
+        // The span is 0.5; x = 0.75 itself is the last point, so the repeat starts just past it.
         for k in 1..50 {
             let d = k as f64 / 100.0;
             let inside = 0.25 + d;
             for period in [-2.0, -1.0, 1.0, 2.0] {
                 let x = inside + period * 0.5;
-                assert!(
-                    (rep.eval(x) - rep.eval(inside)).abs() < 1e-12,
-                    "repeat at {x}"
-                );
+                assert!((rep.eval(x) - rep.eval(inside)).abs() < 1e-12, "repeat at {x}");
             }
-            assert!(
-                (refl.eval(0.25 - d) - refl.eval(0.25 + d)).abs() < 1e-12,
-                "reflect left {d}"
-            );
-            assert!(
-                (refl.eval(0.75 + d) - refl.eval(0.75 - d)).abs() < 1e-12,
-                "reflect right {d}"
-            );
-            assert!(
-                (refl.eval(0.75 + 0.5 + d) - refl.eval(0.25 + d)).abs() < 1e-12,
-                "reflect twice {d}"
-            );
+            assert!((refl.eval(0.25 - d) - refl.eval(0.25 + d)).abs() < 1e-12, "reflect left {d}");
+            assert!((refl.eval(0.75 + d) - refl.eval(0.75 - d)).abs() < 1e-12, "reflect right {d}");
+            assert!((refl.eval(0.75 + 0.5 + d) - refl.eval(0.25 + d)).abs() < 1e-12, "reflect twice {d}");
         }
         assert_eq!(rep.eval(0.75), 0.4);
         assert_eq!(rep.eval(0.25), 0.2);
-        // Repeat jumps back to the first value one span past the end; Reflect
-        // is continuous there.
+        // Repeat jumps back to the first value one span past the end; Reflect is continuous there.
         assert!((rep.eval(0.75 + 1e-9) - 0.2).abs() < 1e-6);
         assert!((refl.eval(0.75 + 1e-9) - 0.4).abs() < 1e-6);
         // Inside the points every policy is the same curve.
         for x in xs().filter(|x| (0.25..=0.75).contains(x)) {
             for o in Outside::ALL {
-                assert_eq!(
-                    c(o).eval(x).to_bits(),
-                    clamp.eval(x).to_bits(),
-                    "{o:?} at {x}"
-                );
+                assert_eq!(c(o).eval(x).to_bits(), clamp.eval(x).to_bits(), "{o:?} at {x}");
             }
         }
         // Text keeps the policy; unknown policies are refused.
@@ -1522,10 +1304,7 @@ mod tests {
         let t = s50.to_text();
         assert!(t.starts_with("0.5;"), "{t}");
         assert_eq!(Curve::from_text(&t).unwrap(), s50);
-        assert_eq!(
-            Curve::from_text("1;0,0;0.5,0.2;1,1").unwrap().smoothness,
-            1.0
-        );
+        assert_eq!(Curve::from_text("1;0,0;0.5,0.2;1,1").unwrap().smoothness, 1.0);
         assert_eq!(Curve::from_text("0;0,0;1,1").unwrap().smoothness, 0.0);
         assert!(Curve::from_text("1.5;0,0;1,1").is_none());
         assert!(Curve::from_text("-0.1;0,0;1,1").is_none());
@@ -1535,10 +1314,9 @@ mod tests {
         assert_eq!(nan.sanitized().smoothness, 0.0);
     }
 
-    /// B1-0112 (§017): each point's own smoothness. Every point at the
-    /// graph's smoothness gives the global path at 0 / 50 / 100 %; a point at
-    /// 0 is a corner; mixed points stay monotone through their values; the
-    /// points never move; the text keeps each point's value.
+    /// B1-0112 (§017): each point's own smoothness. Every point at the graph's smoothness gives the global path at 0 /
+    /// 50 / 100 %; a point at 0 is a corner; mixed points stay monotone through their values; the points never move;
+    /// the text keeps each point's value.
     #[test]
     fn per_point_smoothness_makes_corners_and_keeps_the_points() {
         let pts = vec![(0.0, 0.0), (0.2, 0.7), (0.6, 0.8), (1.0, 1.0)];
@@ -1552,9 +1330,7 @@ mod tests {
         }
         // Smooth graph, point 2 Not Smooth: a corner there (the slopes
         // either side are its secants), the other segments still curve.
-        let c = Curve::new(pts.clone())
-            .with_smoothness(1.0)
-            .with_local(1, Some(0.0));
+        let c = Curve::new(pts.clone()).with_smoothness(1.0).with_local(1, Some(0.0));
         let d = 1e-6;
         let left = (c.eval(0.2) - c.eval(0.2 - d)) / d;
         let right = (c.eval(0.2 + d) - c.eval(0.2)) / d;
@@ -1563,17 +1339,10 @@ mod tests {
         let smooth = Curve::new(pts.clone()).with_smoothness(1.0);
         // The segment not touching the corner is the smooth graph's, curved.
         assert!((c.eval(0.8) - smooth.eval(0.8)).abs() < 1e-12);
-        assert!(
-            (c.eval(0.8) - 0.9).abs() > 1e-4,
-            "the far segment still curves"
-        );
+        assert!((c.eval(0.8) - 0.9).abs() > 1e-4, "the far segment still curves");
         // Straight graph, point 3 Smooth: only its two segments curve.
         let c2 = Curve::new(pts.clone()).with_local(2, Some(1.0));
-        assert_eq!(
-            c2.eval(0.1),
-            0.35,
-            "a segment between straight points stays straight"
-        );
+        assert_eq!(c2.eval(0.1), 0.35, "a segment between straight points stays straight");
         assert!((c2.eval(0.4) - 0.75).abs() > 1e-4);
         for c in [&c, &c2] {
             let mut prev = -1.0;
@@ -1588,10 +1357,7 @@ mod tests {
             let t = c.to_text();
             assert_eq!(Curve::from_text(&t).unwrap(), c.sanitized(), "{t}");
         }
-        assert_eq!(
-            c.to_text(),
-            "1;0.000000,0.000000;0.200000,0.700000,0;0.600000,0.800000;1.000000,1.000000"
-        );
+        assert_eq!(c.to_text(), "1;0.000000,0.000000;0.200000,0.700000,0;0.600000,0.800000;1.000000,1.000000");
         // The local values travel with their points through sorting.
         let mut shuffled = Curve::new(vec![(1.0, 1.0), (0.0, 0.0), (0.5, 0.2)]);
         shuffled.local = vec![Some(1.0), None, Some(0.25)];
@@ -1611,14 +1377,11 @@ mod tests {
         assert_eq!(nan.sanitized().local, vec![Some(0.0), Some(1.0)]);
     }
 
-    /// B1-0113: overshoot widens the values the graph may take; text round
-    /// trips; v0.9 texts are unchanged; parameters that do not allow it read
-    /// the curve pinned into 0 – 1.
+    /// B1-0113: overshoot widens the values the graph may take; text round trips; v0.9 texts are unchanged; parameters
+    /// that do not allow it read the curve pinned into 0 – 1.
     #[test]
     fn overshoot_widens_the_range_only_where_the_parameter_allows_it() {
-        let c = Curve::new(vec![(0.0, -0.4), (0.5, 1.3), (1.0, 0.2)])
-            .with_smoothness(0.5)
-            .with_overshoot(0.5);
+        let c = Curve::new(vec![(0.0, -0.4), (0.5, 1.3), (1.0, 0.2)]).with_smoothness(0.5).with_overshoot(0.5);
         assert_eq!(c.y_range(), (-0.5, 1.5));
         let c = c.sanitized();
         assert_eq!(c.points[0].1, -0.4);
@@ -1629,15 +1392,11 @@ mod tests {
             assert!((-0.5..=1.5).contains(&y), "{x}: {y}");
         }
         // Extend continues past 1 within the overshoot range.
-        let e = Curve::new(vec![(0.2, 0.8), (0.4, 1.2)])
-            .with_overshoot(0.5)
-            .with_outside(Outside::Extend);
+        let e = Curve::new(vec![(0.2, 0.8), (0.4, 1.2)]).with_overshoot(0.5).with_outside(Outside::Extend);
         assert!((e.eval(0.5) - 1.4).abs() < 1e-12);
         assert_eq!(e.eval(1.0), 1.5, "clamped at the effective range");
         // Extreme: the largest overshoot; beyond it is pinned.
-        let x = Curve::new(vec![(0.0, -9.0), (1.0, 9.0)])
-            .with_overshoot(9.0)
-            .sanitized();
+        let x = Curve::new(vec![(0.0, -9.0), (1.0, 9.0)]).with_overshoot(9.0).sanitized();
         assert_eq!(x.overshoot, MAX_OVERSHOOT);
         assert_eq!(x.points, vec![(0.0, -2.0), (1.0, 3.0)]);
         // Text: `^o`, round trip; v0.9 texts read and print unchanged.
@@ -1660,15 +1419,10 @@ mod tests {
         assert!(Curve::from_text("0^-1;0,0;1,1").is_none());
         assert!(Curve::from_text("0^x;0,0;1,1").is_none());
         // Without overshoot a y beyond 0 – 1 is pinned (as in v0.9).
-        assert_eq!(
-            Curve::from_text("0;0,-0.5;1,1.5").unwrap().points,
-            vec![(0.0, 0.0), (1.0, 1.0)]
-        );
+        assert_eq!(Curve::from_text("0;0,-0.5;1,1.5").unwrap().points, vec![(0.0, 0.0), (1.0, 1.0)]);
         // Params: only a parameter declared `.overshoot()` sees it.
-        let specs = vec![
-            curve("plain", "Plain", Curve::identity()),
-            curve("wide", "Wide", Curve::identity()).overshoot(),
-        ];
+        let specs =
+            vec![curve("plain", "Plain", Curve::identity()), curve("wide", "Wide", Curve::identity()).overshoot()];
         let mut set = ParamSet::new();
         set.set("plain", ParamValue::Curve(c.clone()));
         set.set("wide", ParamValue::Curve(c.clone()));

@@ -18,10 +18,7 @@ impl Scope {
             .app_data_ref::<crate::lua::plugin_api::PluginSlot>()
             .is_some_and(|s| s.meta.id == self.plugin && s.meta.root == self.root);
         if !same {
-            return Err(stop(
-                Category::Expired,
-                "This asset belongs to another plugin package; open it again.",
-            ));
+            return Err(stop(Category::Expired, "This asset belongs to another plugin package; open it again."));
         }
         Ok(())
     }
@@ -30,16 +27,11 @@ fn single_link(file: &File) -> mlua::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-        };
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
         let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
         // SAFETY: own live borrowed file handle and correctly sized output storage.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
-            return Err(io_error(
-                "Identify package asset",
-                std::io::Error::last_os_error(),
-            ));
+            return Err(io_error("Identify package asset", std::io::Error::last_os_error()));
         }
         if unsafe { info.assume_init() }.nNumberOfLinks != 1 {
             return Err(bad("Package assets must not be hard links."));
@@ -48,19 +40,12 @@ fn single_link(file: &File) -> mlua::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if file
-            .metadata()
-            .map_err(|e| io_error("Identify package asset", e))?
-            .nlink()
-            != 1
-        {
+        if file.metadata().map_err(|e| io_error("Identify package asset", e))?.nlink() != 1 {
             return Err(bad("Package assets must not be hard links."));
         }
     }
     #[cfg(not(any(windows, unix)))]
-    return Err(bad(
-        "Package asset identity checks are unavailable on this platform.",
-    ));
+    return Err(bad("Package asset identity checks are unavailable on this platform."));
     Ok(())
 }
 fn open(lua: &Lua, path: Value) -> mlua::Result<LuaFile> {
@@ -81,10 +66,7 @@ fn open(lua: &Lua, path: Value) -> mlua::Result<LuaFile> {
         return Err(bad("A package asset needs a relative UTF-8 path string."));
     };
     if path.as_bytes().len() > MAX_PATH_BYTES {
-        return Err(stop(
-            Category::Budget,
-            "Package asset path exceeds1024bytes.",
-        ));
+        return Err(stop(Category::Budget, "Package asset path exceeds1024bytes."));
     }
     let rel = crate::lua::package::safe_relative(&path.to_str()?).map_err(bad)?;
     let native = job.native.reserve(METADATA_BYTES).map_err(|e| e.lua())?;
@@ -102,11 +84,7 @@ fn open(lua: &Lua, path: Value) -> mlua::Result<LuaFile> {
     }
     job.lease.check().map_err(|e| e.lua())?;
     crate::lua::notes::check_budget(lua)?;
-    file.asset = Some(Rc::new(Scope {
-        plugin,
-        root,
-        _native: native,
-    }));
+    file.asset = Some(Rc::new(Scope { plugin, root, _native: native }));
     Ok(file)
 }
 pub(super) fn install(lua: &Lua, plugin: &Table) -> mlua::Result<()> {

@@ -34,8 +34,7 @@ impl Rng {
     }
 }
 
-/// Builds a two-track Format 1 document (conductor track + note track) with
-/// `notes` notes.
+/// Builds a two-track Format 1 document (conductor track + note track) with `notes` notes.
 pub fn generate(shape: FixtureShape, notes: usize, ppqn: u32, seed: u64) -> PlumDocument {
     let mut rng = Rng(seed | 1);
     let ppq = u64::from(ppqn.max(1));
@@ -50,19 +49,12 @@ pub fn generate(shape: FixtureShape, notes: usize, ppqn: u32, seed: u64) -> Plum
                 (t, 1 + rng.below(ppq))
             }
             FixtureShape::ExtremeDensity => (rng.below(ppq * 4), 1 + rng.below(ppq / 2 + 1)),
-            FixtureShape::LongSparse => (
-                i as u64 * 200_000_000 + rng.below(1000),
-                1 + rng.below(ppq * 8),
-            ),
+            FixtureShape::LongSparse => (i as u64 * 200_000_000 + rng.below(1000), 1 + rng.below(ppq * 8)),
         };
         let pitch = (21 + rng.below(88)) as u8;
         let vel = (1 + rng.below(127)) as u8;
         let ch = (i % 16) as u8;
-        let kind = if i % 3 == 0 {
-            NoteOffKind::NoteOff
-        } else {
-            NoteOffKind::NoteOnZero
-        };
+        let kind = if i % 3 == 0 { NoteOffKind::NoteOff } else { NoteOffKind::NoteOnZero };
         let attrs = NoteAttrs::new(pitch, vel, ch, 0, kind).expect("valid by construction");
         recs.push(NoteRecord::new(start, dur, attrs));
     }
@@ -73,48 +65,25 @@ pub fn generate(shape: FixtureShape, notes: usize, ppqn: u32, seed: u64) -> Plum
     let mut conductor = EventStore::new();
     let push_meta = |store: &mut EventStore, tick: u64, ty: u8, payload: &[u8]| {
         let r = store.store_payload(payload).expect("small payload");
-        store
-            .push(RawEvent {
-                tick,
-                anchor: 0,
-                kind: RawKind::Meta {
-                    meta_type: ty,
-                    payload: r,
-                },
-            })
-            .expect("sorted");
+        store.push(RawEvent { tick, anchor: 0, kind: RawKind::Meta { meta_type: ty, payload: r } }).expect("sorted");
     };
     push_meta(&mut conductor, 0, meta::TRACK_NAME, b"Conductor");
     push_meta(&mut conductor, 0, meta::TIME_SIGNATURE, &[4, 2, 24, 8]);
     push_meta(&mut conductor, 0, meta::TEMPO, &[0x07, 0xA1, 0x20]);
     let mut lead = EventStore::new();
     push_meta(&mut lead, 0, meta::TRACK_NAME, b"Notes");
-    lead.push(RawEvent {
-        tick: 0,
-        anchor: 0,
-        kind: RawKind::Channel {
-            status: 0xC0,
-            data: [0, 0],
-        },
-    })
-    .expect("sorted");
+    lead.push(RawEvent { tick: 0, anchor: 0, kind: RawKind::Channel { status: 0xC0, data: [0, 0] } }).expect("sorted");
     let tracks = vec![
         Track::from_parts(TrackId(0), NoteStore::new(), conductor, Some(0)),
         Track::from_parts(TrackId(1), notes_store, lead, None),
     ];
-    PlumDocument::from_parts(
-        SmfFormat::Parallel,
-        Division::ppqn(ppqn),
-        tracks,
-        Vec::new(),
-    )
+    PlumDocument::from_parts(SmfFormat::Parallel, Division::ppqn(ppqn), tracks, Vec::new())
 }
 
 // ------------------------------------------------------------ v0.3 fixtures
 
-/// Replaces the Conductor's tempo map with `points` points `spacing` ticks apart
-/// (the first at tick 0), between 40 and 400 BPM, alternating linear ramps and
-/// steps. Deterministic for a given `seed`.
+/// Replaces the Conductor's tempo map with `points` points `spacing` ticks apart (the first at tick 0), between 40 and
+/// 400 BPM, alternating linear ramps and steps. Deterministic for a given `seed`.
 pub fn set_dense_tempo(doc: &mut PlumDocument, points: usize, spacing: u64, seed: u64) {
     use crate::model::Bpm;
     use crate::model::conductor::{Conductor, Interp, TempoPoint};
@@ -131,24 +100,15 @@ pub fn set_dense_tempo(doc: &mut PlumDocument, points: usize, spacing: u64, seed
                 id,
                 tick: i as u64 * spacing.max(1),
                 value: TempoValue::Bpm(Bpm::parse(&bpm.to_string()).expect("valid BPM")),
-                interp: if i % 2 == 0 {
-                    Interp::Linear
-                } else {
-                    Interp::Step
-                },
+                interp: if i % 2 == 0 { Interp::Linear } else { Interp::Step },
                 implicit: false,
                 origin: None,
             }
         })
         .collect();
-    let conductor = Conductor::from_parts(
-        c.scope(),
-        tempo,
-        c.time_signatures().to_vec(),
-        c.markers().to_vec(),
-        next_id,
-    )
-    .expect("valid tempo map");
+    let conductor =
+        Conductor::from_parts(c.scope(), tempo, c.time_signatures().to_vec(), c.markers().to_vec(), next_id)
+            .expect("valid tempo map");
     *doc.conductor_mut() = conductor;
 }
 
@@ -175,27 +135,15 @@ pub fn set_many_markers(doc: &mut PlumDocument, count: usize, spacing: u64) {
             }
         })
         .collect();
-    let conductor = Conductor::from_parts(
-        c.scope(),
-        c.tempo_points().to_vec(),
-        c.time_signatures().to_vec(),
-        markers,
-        next_id,
-    )
-    .expect("valid markers");
+    let conductor =
+        Conductor::from_parts(c.scope(), c.tempo_points().to_vec(), c.time_signatures().to_vec(), markers, next_id)
+            .expect("valid markers");
     *doc.conductor_mut() = conductor;
 }
 
-/// Appends `count` controller events to track `track_index`, `spacing` ticks
-/// apart after the track's last event: pitch bend and pan (CC 10) on channel 1,
-/// alternating, with seeded values. At most one event of a kind per tick.
-pub fn add_dense_controllers(
-    doc: &mut PlumDocument,
-    track_index: usize,
-    count: usize,
-    spacing: u64,
-    seed: u64,
-) {
+/// Appends `count` controller events to track `track_index`, `spacing` ticks apart after the track's last event: pitch
+/// bend and pan (CC 10) on channel 1, alternating, with seeded values. At most one event of a kind per tick.
+pub fn add_dense_controllers(doc: &mut PlumDocument, track_index: usize, count: usize, spacing: u64, seed: u64) {
     let mut rng = Rng(seed | 1);
     let Some(track) = doc.track_mut(track_index) else {
         return;
@@ -205,24 +153,11 @@ pub fn add_dense_controllers(
         let tick = start + i as u64 * spacing.max(1);
         let kind = if i % 2 == 0 {
             let v = rng.below(16384) as u16;
-            RawKind::Channel {
-                status: 0xE0,
-                data: [(v & 0x7F) as u8, (v >> 7) as u8],
-            }
+            RawKind::Channel { status: 0xE0, data: [(v & 0x7F) as u8, (v >> 7) as u8] }
         } else {
-            RawKind::Channel {
-                status: 0xB0,
-                data: [10, rng.below(128) as u8],
-            }
+            RawKind::Channel { status: 0xB0, data: [10, rng.below(128) as u8] }
         };
-        track
-            .events
-            .push(RawEvent {
-                tick,
-                anchor: 0,
-                kind,
-            })
-            .expect("sorted by construction");
+        track.events.push(RawEvent { tick, anchor: 0, kind }).expect("sorted by construction");
     }
     track.bump_events_revision();
 }

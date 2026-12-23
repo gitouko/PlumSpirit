@@ -24,10 +24,7 @@ pub(crate) fn parse_primitives(lua: &Lua, table: Table) -> mlua::Result<Primitiv
     let mut parser = Parser::new(lua);
     let items = parser.primitives(table)?;
     parser.check()?;
-    Ok(PrimitiveList {
-        items,
-        _allocation: allocation,
-    })
+    Ok(PrimitiveList { items, _allocation: allocation })
 }
 pub struct Snapshot {
     pub revision: u64,
@@ -57,41 +54,17 @@ pub enum Kind {
     Column(Vec<Node>),
     Row(Vec<Node>),
     Group(Vec<Node>),
-    Tabs {
-        children: Vec<Node>,
-        selected: usize,
-    },
+    Tabs { children: Vec<Node>, selected: usize },
     Label,
     Button,
     Toggle(bool),
     Color([u8; 4]),
-    Tree {
-        items: Vec<TreeItem>,
-        selected: String,
-        height: f32,
-    },
-    Number {
-        value: f64,
-        min: f64,
-        max: f64,
-        step: f64,
-        slider: bool,
-    },
+    Tree { items: Vec<TreeItem>, selected: String, height: f32 },
+    Number { value: f64, min: f64, max: f64, step: f64, slider: bool },
     Text(String),
-    Choice {
-        choices: Vec<String>,
-        selected: usize,
-    },
-    List {
-        choices: Vec<String>,
-        selected: usize,
-        height: f32,
-    },
-    Canvas {
-        height: f32,
-        interactive: bool,
-        primitives: Vec<Primitive>,
-    },
+    Choice { choices: Vec<String>, selected: usize },
+    List { choices: Vec<String>, selected: usize, height: f32 },
+    Canvas { height: f32, interactive: bool, primitives: Vec<Primitive> },
 }
 pub enum Primitive {
     Gradient {
@@ -142,8 +115,7 @@ pub(crate) fn fields(t: &Table, allowed: &[&str]) -> mlua::Result<()> {
     }
     for p in t.clone().pairs::<Value, Value>() {
         let (k, _) = p?;
-        if !matches!(k,Value::String(ref s) if s.as_bytes().len()<=16 && allowed.contains(&s.to_str()?.as_ref()))
-        {
+        if !matches!(k,Value::String(ref s) if s.as_bytes().len()<=16 && allowed.contains(&s.to_str()?.as_ref())) {
             return Err(bad("Unknown UI descriptor field."));
         }
     }
@@ -179,9 +151,7 @@ fn selection(t: &Table, n: usize) -> mlua::Result<usize> {
     match t.raw_get::<Value>("value")? {
         Value::Nil => Ok(0),
         Value::Integer(i) if i >= 1 && i as usize <= n => Ok(i as usize - 1),
-        _ => Err(bad(
-            "UI selection value must be an in-range1-based integer.",
-        )),
+        _ => Err(bad("UI selection value must be an in-range1-based integer.")),
     }
 }
 fn array(t: &Table, max: usize) -> mlua::Result<usize> {
@@ -216,15 +186,7 @@ struct Parser<'a> {
 }
 impl Parser<'_> {
     fn new(lua: &Lua) -> Parser<'_> {
-        Parser {
-            lua,
-            ids: BTreeSet::new(),
-            primitives: 0,
-            points: 0,
-            text: 0,
-            options: 0,
-            tree_items: 0,
-        }
+        Parser { lua, ids: BTreeSet::new(), primitives: 0, points: 0, text: 0, options: 0, tree_items: 0 }
     }
     fn check(&self) -> mlua::Result<()> {
         notes::check_budget(self.lua)
@@ -244,10 +206,7 @@ impl Parser<'_> {
         }
         self.options += n;
         if self.options > MAX_OPTIONS {
-            return Err(stop(
-                Category::Budget,
-                "UI snapshot exceeds32768selection options.",
-            ));
+            return Err(stop(Category::Budget, "UI snapshot exceeds32768selection options."));
         }
         let mut values = Vec::with_capacity(n);
         for i in 1..=n {
@@ -258,12 +217,7 @@ impl Parser<'_> {
         }
         Ok(values)
     }
-    fn tree(
-        &mut self,
-        t: Table,
-        depth: usize,
-        ids: &mut BTreeSet<String>,
-    ) -> mlua::Result<Vec<TreeItem>> {
+    fn tree(&mut self, t: Table, depth: usize, ids: &mut BTreeSet<String>) -> mlua::Result<Vec<TreeItem>> {
         let n = array(&t, MAX_TREE_ITEMS)?;
         if depth > 8 && n != 0 {
             return Err(stop(Category::Budget, "UI tree exceeds depth8."));
@@ -276,20 +230,13 @@ impl Parser<'_> {
         for i in 1..=n {
             self.check()?;
             let t = t.raw_get::<Table>(i)?;
-            fields(
-                &t,
-                &["id", "label", "tooltip", "enabled", "expanded", "children"],
-            )?;
+            fields(&t, &["id", "label", "tooltip", "enabled", "expanded", "children"])?;
             let id = string(t.raw_get("id")?, None, 64)?;
             if id.is_empty()
-                || !id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
                 || !ids.insert(id.clone())
             {
-                return Err(bad(
-                    "Tree items need unique local ASCII ids of at most64bytes.",
-                ));
+                return Err(bad("Tree items need unique local ASCII ids of at most64bytes."));
             }
             let label = self.text(t.raw_get("label")?, None, 256)?;
             if label.is_empty() {
@@ -312,18 +259,12 @@ impl Parser<'_> {
         Ok(items)
     }
     fn point(&self, t: &Table, x: &str, y: &str) -> mlua::Result<[f64; 2]> {
-        Ok([
-            number(t.raw_get(x)?, None, -16., 16.)?,
-            number(t.raw_get(y)?, None, -16., 16.)?,
-        ])
+        Ok([number(t.raw_get(x)?, None, -16., 16.)?, number(t.raw_get(y)?, None, -16., 16.)?])
     }
     fn cost(&mut self, n: usize) -> mlua::Result<()> {
         self.points += n;
         if self.points > MAX_POINTS {
-            return Err(stop(
-                Category::Budget,
-                "Canvas exceeds8192point-cost units.",
-            ));
+            return Err(stop(Category::Budget, "Canvas exceeds8192point-cost units."));
         }
         Ok(())
     }
@@ -351,10 +292,7 @@ impl Parser<'_> {
         let n = array(&t, MAX_PRIMITIVES)?;
         self.primitives += n;
         if self.primitives > MAX_PRIMITIVES {
-            return Err(stop(
-                Category::Budget,
-                "UI snapshot exceeds2048canvas primitives.",
-            ));
+            return Err(stop(Category::Budget, "UI snapshot exceeds2048canvas primitives."));
         }
         let mut result = Vec::with_capacity(n);
         for i in 1..=n {
@@ -362,43 +300,23 @@ impl Parser<'_> {
             let p = t.raw_get::<Table>(i)?;
             let kind = string(p.raw_get("kind")?, None, 16)?;
             let raw_color = p.raw_get("color")?;
-            let color = if kind == "image" && matches!(raw_color, Value::Nil) {
-                [255; 4]
-            } else {
-                self.color(raw_color)?
-            };
+            let color =
+                if kind == "image" && matches!(raw_color, Value::Nil) { [255; 4] } else { self.color(raw_color)? };
             let width = number(p.raw_get("width")?, Some(1.), 0.25, 16.)? as f32;
             result.push(match kind.as_str() {
                 "gradient" => {
                     fields(
                         &p,
-                        &[
-                            "kind",
-                            "x1",
-                            "y1",
-                            "x2",
-                            "y2",
-                            "top_left",
-                            "top_right",
-                            "bottom_left",
-                            "bottom_right",
-                        ],
+                        &["kind", "x1", "y1", "x2", "y2", "top_left", "top_right", "bottom_left", "bottom_right"],
                     )?;
                     self.cost(4)?;
                     let min = self.point(&p, "x1", "y1")?;
                     let max = self.point(&p, "x2", "y2")?;
                     if min[0] >= max[0] || min[1] >= max[1] {
-                        return Err(bad(
-                            "Gradient rectangle must have positive width and height.",
-                        ));
+                        return Err(bad("Gradient rectangle must have positive width and height."));
                     }
                     let mut colors = [[0; 4]; 4];
-                    for (out, key) in colors.iter_mut().zip([
-                        "top_left",
-                        "top_right",
-                        "bottom_left",
-                        "bottom_right",
-                    ]) {
+                    for (out, key) in colors.iter_mut().zip(["top_left", "top_right", "bottom_left", "bottom_right"]) {
                         let v = p.raw_get::<Value>(key)?;
                         if matches!(v, Value::Nil) {
                             return Err(bad("Gradient needs four explicit RGBA corner colors."));
@@ -408,32 +326,16 @@ impl Parser<'_> {
                     Primitive::Gradient { min, max, colors }
                 }
                 "image" => {
-                    fields(
-                        &p,
-                        &[
-                            "kind", "image", "x1", "y1", "x2", "y2", "u1", "v1", "u2", "v2",
-                            "color",
-                        ],
-                    )?;
+                    fields(&p, &["kind", "image", "x1", "y1", "x2", "y2", "u1", "v1", "u2", "v2", "color"])?;
                     self.cost(4)?;
                     let min = self.point(&p, "x1", "y1")?;
                     let max = self.point(&p, "x2", "y2")?;
-                    let uv_min = [
-                        number(p.raw_get("u1")?, Some(0.), 0., 1.)?,
-                        number(p.raw_get("v1")?, Some(0.), 0., 1.)?,
-                    ];
-                    let uv_max = [
-                        number(p.raw_get("u2")?, Some(1.), 0., 1.)?,
-                        number(p.raw_get("v2")?, Some(1.), 0., 1.)?,
-                    ];
-                    if min[0] >= max[0]
-                        || min[1] >= max[1]
-                        || uv_min[0] >= uv_max[0]
-                        || uv_min[1] >= uv_max[1]
-                    {
-                        return Err(bad(
-                            "Canvas image and UV rectangles must have positive width and height.",
-                        ));
+                    let uv_min =
+                        [number(p.raw_get("u1")?, Some(0.), 0., 1.)?, number(p.raw_get("v1")?, Some(0.), 0., 1.)?];
+                    let uv_max =
+                        [number(p.raw_get("u2")?, Some(1.), 0., 1.)?, number(p.raw_get("v2")?, Some(1.), 0., 1.)?];
+                    if min[0] >= max[0] || min[1] >= max[1] || uv_min[0] >= uv_max[0] || uv_min[1] >= uv_max[1] {
+                        return Err(bad("Canvas image and UV rectangles must have positive width and height."));
                     }
                     Primitive::Image {
                         resource: images::reference(self.lua, p.raw_get("image")?)?,
@@ -460,9 +362,7 @@ impl Parser<'_> {
                     let y = p.raw_get::<Table>("y")?;
                     let n = array(&x, MAX_POINTS)?;
                     if n < 2 || array(&y, MAX_POINTS)? != n {
-                        return Err(bad(
-                            "Canvas polyline needs equal dense x/y columns with at least2points.",
-                        ));
+                        return Err(bad("Canvas polyline needs equal dense x/y columns with at least2points."));
                     }
                     self.cost(n)?;
                     let mut points = Vec::with_capacity(n);
@@ -470,35 +370,18 @@ impl Parser<'_> {
                         if j.is_multiple_of(64) {
                             self.check()?;
                         }
-                        points.push([
-                            number(x.raw_get(j)?, None, -16., 16.)?,
-                            number(y.raw_get(j)?, None, -16., 16.)?,
-                        ]);
+                        points.push([number(x.raw_get(j)?, None, -16., 16.)?, number(y.raw_get(j)?, None, -16., 16.)?]);
                     }
-                    Primitive::Line {
-                        points,
-                        color,
-                        width,
-                        closed: boolean(p.raw_get("closed")?, false)?,
-                    }
+                    Primitive::Line { points, color, width, closed: boolean(p.raw_get("closed")?, false)? }
                 }
                 "rect" => {
-                    fields(
-                        &p,
-                        &["kind", "x1", "y1", "x2", "y2", "color", "width", "fill"],
-                    )?;
+                    fields(&p, &["kind", "x1", "y1", "x2", "y2", "color", "width", "fill"])?;
                     self.cost(4)?;
                     let (min, max) = (self.point(&p, "x1", "y1")?, self.point(&p, "x2", "y2")?);
                     if min[0] > max[0] || min[1] > max[1] {
                         return Err(bad("Canvas rectangle minima must not exceed maxima."));
                     }
-                    Primitive::Rect {
-                        min,
-                        max,
-                        color,
-                        width,
-                        fill: boolean(p.raw_get("fill")?, false)?,
-                    }
+                    Primitive::Rect { min, max, color, width, fill: boolean(p.raw_get("fill")?, false)? }
                 }
                 "circle" => {
                     fields(&p, &["kind", "x", "y", "radius", "color", "width", "fill"])?;
@@ -515,11 +398,7 @@ impl Parser<'_> {
                     fields(&p, &["kind", "x", "y", "text", "color"])?;
                     let text = self.text(p.raw_get("text")?, None, 256)?;
                     self.cost(text.chars().count() * 4)?;
-                    Primitive::Text {
-                        point: self.point(&p, "x", "y")?,
-                        text,
-                        color,
-                    }
+                    Primitive::Text { point: self.point(&p, "x", "y")?, text, color }
                 }
                 _ => return Err(bad("Unknown canvas primitive kind.")),
             });
@@ -536,14 +415,10 @@ impl Parser<'_> {
         }
         let id = string(t.raw_get("id")?, None, 64)?;
         if id.is_empty()
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
             || !self.ids.insert(id.clone())
         {
-            return Err(bad(
-                "UI nodes need unique nonempty ASCII ids of at most64bytes.",
-            ));
+            return Err(bad("UI nodes need unique nonempty ASCII ids of at most64bytes."));
         }
         let name = string(t.raw_get("kind")?, None, 16)?;
         let label = self.text(t.raw_get("label")?, Some(""), 4096)?;
@@ -566,19 +441,13 @@ impl Parser<'_> {
                     "group" => Kind::Group(nodes),
                     "tabs" => {
                         allowed.push("value");
-                        if nodes.iter().any(|n| {
-                            !matches!(n.kind, Kind::Group(_))
-                                || n.label.is_empty()
-                                || n.label.len() > 256
-                        }) {
-                            return Err(bad(
-                                "Every tab must be a group with a nonempty label of at most256UTF8bytes.",
-                            ));
+                        if nodes
+                            .iter()
+                            .any(|n| !matches!(n.kind, Kind::Group(_)) || n.label.is_empty() || n.label.len() > 256)
+                        {
+                            return Err(bad("Every tab must be a group with a nonempty label of at most256UTF8bytes."));
                         }
-                        Kind::Tabs {
-                            selected: selection(&t, n)?,
-                            children: nodes,
-                        }
+                        Kind::Tabs { selected: selection(&t, n)?, children: nodes }
                     }
                     _ => Kind::Column(nodes),
                 }
@@ -592,11 +461,7 @@ impl Parser<'_> {
             "color" => {
                 allowed.push("value");
                 let value = t.raw_get::<Value>("value")?;
-                Kind::Color(if matches!(value, Value::Nil) {
-                    [255; 4]
-                } else {
-                    self.color(value)?
-                })
+                Kind::Color(if matches!(value, Value::Nil) { [255; 4] } else { self.color(value)? })
             }
             "tree" => {
                 allowed.extend(["items", "value", "height"]);
@@ -606,11 +471,7 @@ impl Parser<'_> {
                 if !selected.is_empty() && !ids.contains(&selected) {
                     return Err(bad("Tree selection must be an existing item id or empty."));
                 }
-                Kind::Tree {
-                    items,
-                    selected,
-                    height: number(t.raw_get("height")?, Some(200.), 64., 1024.)? as f32,
-                }
+                Kind::Tree { items, selected, height: number(t.raw_get("height")?, Some(200.), 64., 1024.)? as f32 }
             }
             "number" | "slider" => {
                 allowed.extend(["value", "min", "max", "step"]);
@@ -618,13 +479,7 @@ impl Parser<'_> {
                 let max = number(t.raw_get("max")?, Some(1.), min, 1e12)?;
                 let value = number(t.raw_get("value")?, Some(min), min, max)?;
                 let step = number(t.raw_get("step")?, Some(0.01), 1e-12, 1e12)?;
-                Kind::Number {
-                    value,
-                    min,
-                    max,
-                    step,
-                    slider: name == "slider",
-                }
+                Kind::Number { value, min, max, step, slider: name == "slider" }
             }
             "text" => {
                 allowed.push("value");
@@ -658,13 +513,7 @@ impl Parser<'_> {
         };
         fields(&t, &allowed)?;
         let enabled = boolean(t.raw_get("enabled")?, true)?;
-        Ok(Node {
-            enabled,
-            id,
-            label,
-            tip,
-            kind,
-        })
+        Ok(Node { enabled, id, label, tip, kind })
     }
 }
 pub(super) fn parse(lua: &Lua, t: Table) -> mlua::Result<Snapshot> {
@@ -681,13 +530,5 @@ pub(super) fn parse(lua: &Lua, t: Table) -> mlua::Result<Snapshot> {
     let height = number(t.raw_get("height")?, Some(480.), 160., 1536.)? as f32;
     let root = parser.node(t.raw_get("content")?, 1)?;
     parser.check()?;
-    Ok(Snapshot {
-        revision: 0,
-        title,
-        width,
-        height,
-        root,
-        text_bytes: parser.text,
-        _allocation: allocation,
-    })
+    Ok(Snapshot { revision: 0, title, width, height, root, text_bytes: parser.text, _allocation: allocation })
 }

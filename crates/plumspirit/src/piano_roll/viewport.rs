@@ -1,31 +1,24 @@
-//! Piano-roll view state (scroll and zoom). Separate from the document: panning and
-//! zooming never modify notes.
+//! Piano-roll view state (scroll and zoom). Separate from the document: panning and zooming never modify notes.
 //!
 //! # Zoom X / Zoom Y
 //!
-//! Zoom is shown and typed as a percentage of a fixed reference, so the same
-//! number always means the same size:
+//! Zoom is shown and typed as a percentage of a fixed reference, so the same number always means the same size:
 //!
-//! * **Zoom X 100 %** = [`REFERENCE_POINTS_PER_QUARTER`] (32) points per quarter
-//!   note, which is about eight 4/4 bars on a 1,100-point wide roll (the v0.2
-//!   opening view). SMPTE files: 100 points per second. Files without timing:
-//!   32 points per 480 ticks.
-//! * **Zoom Y 100 %** = [`DEFAULT_ROW_HEIGHT`] (12) points per semitone (the v0.2
-//!   row height).
+//! * **Zoom X 100 %** = [`REFERENCE_POINTS_PER_QUARTER`] (32) points per quarter note, which is about eight 4/4 bars on
+//!   a 1,100-point wide roll (the v0.2 opening view). SMPTE files: 100 points per second. Files without timing: 32
+//!   points per 480 ticks.
+//! * **Zoom Y 100 %** = [`DEFAULT_ROW_HEIGHT`] (12) points per semitone (the v0.2 row height).
 //!
-//! Any positive value is accepted as long as it gives a usable view: Zoom X
-//! between the engine's smallest and largest pixels-per-tick, Zoom Y between
-//! [`MIN_ROW_HEIGHT`] and [`MAX_ROW_HEIGHT`] points per row.
+//! Any positive value is accepted as long as it gives a usable view: Zoom X between the engine's smallest and largest
+//! pixels-per-tick, Zoom Y between [`MIN_ROW_HEIGHT`] and [`MAX_ROW_HEIGHT`] points per row.
 //!
-//! Typed values zoom around the playhead / edit position when it is on screen,
-//! otherwise around the centre of the view (Y: around the centre row). The
-//! mouse wheel zooms around the pointer.
+//! Typed values zoom around the playhead / edit position when it is on screen, otherwise around the centre of the view
+//! (Y: around the centre row). The mouse wheel zooms around the pointer.
 
 use plumspirit_engine::model::PlumDocument;
 use plumspirit_engine::model::timing::{Division, TimingKind};
 use plumspirit_engine::view::{
-    MAX_PIXELS_PER_TICK, MAX_ROW_HEIGHT, MIN_PIXELS_PER_TICK, MIN_ROW_HEIGHT, PitchAxis, TimeAxis,
-    clamp_zoom,
+    MAX_PIXELS_PER_TICK, MAX_ROW_HEIGHT, MIN_PIXELS_PER_TICK, MIN_ROW_HEIGHT, PitchAxis, TimeAxis, clamp_zoom,
 };
 /// Exact geometry/context of an authorized, actually drawn native note surface.
 /// Contains no document ownership, pointer events or note buffers.
@@ -46,12 +39,7 @@ impl ViewFrame {
     pub fn matches(&self, doc: &PlumDocument) -> bool {
         self.document == std::ptr::from_ref(doc) as usize
             && self.revisions
-                == [
-                    doc.structure_revision(),
-                    doc.analysis_revision(),
-                    doc.layout_revision(),
-                    doc.tempo_revision(),
-                ]
+                == [doc.structure_revision(), doc.analysis_revision(), doc.layout_revision(), doc.tempo_revision()]
             && self.view.pitch.top == doc.project().keys.max_pitch()
     }
 }
@@ -67,10 +55,7 @@ pub fn reference_ppt(division: Division) -> f64 {
     match division.kind() {
         TimingKind::Ppqn(0) => REFERENCE_POINTS_PER_QUARTER / 480.0,
         TimingKind::Ppqn(p) => REFERENCE_POINTS_PER_QUARTER / f64::from(p),
-        TimingKind::Smpte {
-            frames_per_second,
-            ticks_per_frame,
-        } => {
+        TimingKind::Smpte { frames_per_second, ticks_per_frame } => {
             let fps = match frames_per_second {
                 29 => 29.97,
                 0 => 25.0,
@@ -81,20 +66,15 @@ pub fn reference_ppt(division: Division) -> f64 {
     }
 }
 
-/// Zoom X percent → pixels per tick. B1-0090: any finite positive request is
-/// accepted; beyond the precision limits ([`MIN_PIXELS_PER_TICK`] /
-/// [`MAX_PIXELS_PER_TICK`]) it is clamped to them (the readout then shows
-/// the zoom in effect). Errors only for values that are not a positive number.
+/// Zoom X percent → pixels per tick. B1-0090: any finite positive request is accepted; beyond the precision limits
+/// ([`MIN_PIXELS_PER_TICK`] / [`MAX_PIXELS_PER_TICK`]) it is clamped to them (the readout then shows the zoom in
+/// effect). Errors only for values that are not a positive number.
 pub fn zoom_x_from_percent(percent: f64, division: Division) -> Result<f64, String> {
     if !percent.is_finite() || percent <= 0.0 {
         return Err("Zoom X must be a positive number of percent.".into());
     }
     let ppt = percent / 100.0 * reference_ppt(division);
-    Ok(if ppt.is_finite() {
-        ppt.clamp(MIN_PIXELS_PER_TICK, MAX_PIXELS_PER_TICK)
-    } else {
-        MAX_PIXELS_PER_TICK
-    })
+    Ok(if ppt.is_finite() { ppt.clamp(MIN_PIXELS_PER_TICK, MAX_PIXELS_PER_TICK) } else { MAX_PIXELS_PER_TICK })
 }
 
 /// Zoom Y percent → row height. B1-0090: like Zoom X, any finite positive
@@ -104,11 +84,7 @@ pub fn zoom_y_from_percent(percent: f64) -> Result<f64, String> {
         return Err("Zoom Y must be a positive number of percent.".into());
     }
     let rh = percent / 100.0 * DEFAULT_ROW_HEIGHT;
-    Ok(if rh.is_finite() {
-        rh.clamp(MIN_ROW_HEIGHT, MAX_ROW_HEIGHT)
-    } else {
-        MAX_ROW_HEIGHT
-    })
+    Ok(if rh.is_finite() { rh.clamp(MIN_ROW_HEIGHT, MAX_ROW_HEIGHT) } else { MAX_ROW_HEIGHT })
 }
 
 /// Parses a typed zoom: "150", "150%", "1.5e2 %". Only plain positive numbers.
@@ -120,20 +96,14 @@ pub fn parse_percent(input: &str) -> Result<f64, String> {
         return Err("Enter a zoom in percent, for example 100.".into());
     }
     // Only digits, one dot and an exponent: no "inf", "nan" or hex.
-    let ok = t
-        .bytes()
-        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
+    let ok = t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
     match t.parse::<f64>() {
         Ok(v) if ok && v.is_finite() => Ok(v),
-        _ => Err(format!(
-            "\"{}\" is not a number of percent.",
-            input.trim().chars().take(40).collect::<String>()
-        )),
+        _ => Err(format!("\"{}\" is not a number of percent.", input.trim().chars().take(40).collect::<String>())),
     }
 }
 
-/// A zoom readout: whole percent normally, more digits when small, so a real
-/// zoom never reads "0%".
+/// A zoom readout: whole percent normally, more digits when small, so a real zoom never reads "0%".
 pub fn format_percent(p: f64) -> String {
     if !p.is_finite() || p <= 0.0 {
         return "—".to_owned();
@@ -157,14 +127,12 @@ pub enum FollowStyle {
     /// When the playhead passes the follow position, the view turns a page so
     /// the playhead is at 10 % (or the follow position, if that is smaller).
     Page,
-    /// Once the playhead reaches the follow position it stays there and the
-    /// view scrolls continuously.
+    /// Once the playhead reaches the follow position it stays there and the view scrolls continuously.
     Smooth,
 }
 
-/// Default follow position (v0.5): the centre of the piano roll. The user sets
-/// 0–100 % in Follow settings; it is a fraction of the current width, so zoom
-/// and window size changes simply recompute where it is.
+/// Default follow position (v0.5): the centre of the piano roll. The user sets 0–100 % in Follow settings; it is a
+/// fraction of the current width, so zoom and window size changes simply recompute where it is.
 pub const FOLLOW_THRESHOLD: f64 = 0.50;
 /// Where the playhead lands after a page turn or a reveal (context before it).
 pub const FOLLOW_LEAD_IN: f64 = 0.10;
@@ -174,16 +142,10 @@ pub const END_PADDING: f64 = 0.90;
 /// inside the right edge, so its line stays drawn.
 pub const RIGHT_EDGE_MARGIN: f64 = 2.0;
 
-/// The origin that keeps `playhead` in view (see [`FollowStyle`]), or `None` to
-/// leave the view as it is. `end` is the last tick of the song: the view does not
-/// scroll so far that the end sits left of [`END_PADDING`] of the width.
+/// The origin that keeps `playhead` in view (see [`FollowStyle`]), or `None` to leave the view as it is. `end` is the
+/// last tick of the song: the view does not scroll so far that the end sits left of [`END_PADDING`] of the width.
 pub fn follow_origin(
-    time: &TimeAxis,
-    width: f64,
-    playhead: u64,
-    end: u64,
-    style: FollowStyle,
-    anchor: f64,
+    time: &TimeAxis, width: f64, playhead: u64, end: u64, style: FollowStyle, anchor: f64,
 ) -> Option<u64> {
     if width.is_nan() || width <= 0.0 || !time.pixels_per_tick.is_finite() {
         return None;
@@ -200,14 +162,11 @@ pub fn follow_origin(
         let d = (visible * frac).min(u64::MAX as f64) as u64;
         playhead.saturating_sub(d)
     };
-    let max_origin = end
-        .max(playhead)
-        .saturating_sub((visible * END_PADDING).min(u64::MAX as f64) as u64);
+    let max_origin = end.max(playhead).saturating_sub((visible * END_PADDING).min(u64::MAX as f64) as u64);
     let x = time.tick_to_x(playhead);
-    // Behind the view (a zoom, a resize, a loop back): reveal it near the
-    // left edge. Past the right edge: a page turns there; Smooth keeps the
-    // playhead at its position (L-F07: at 100 % the playhead reaches the
-    // edge every frame — that is following, not a jump; seeks use `reveal`).
+    // Behind the view (a zoom, a resize, a loop back): reveal it near the left edge. Past the right edge: a page turns
+    // there; Smooth keeps the playhead at its position (L-F07: at 100 % the playhead reaches the edge every frame —
+    // that is following, not a jump; seeks use `reveal`).
     if x < 0.0 || (x > width && style == FollowStyle::Page) {
         let o = back(FOLLOW_LEAD_IN).min(max_origin);
         return (o != time.origin_tick).then_some(o);
@@ -244,27 +203,16 @@ impl Default for RollView {
 }
 
 impl RollView {
-    /// Initial view for a document: Zoom X and Y at `zoom` percent (100 % /
-    /// 100 % unless Settings say otherwise, B1-0059) from the start of the
-    /// song, vertically centered on the notes of the active track (or middle C
-    /// for an empty track). Out-of-range zooms are clamped to the roll's limits.
-    pub fn initial(
-        doc: &PlumDocument,
-        track: usize,
-        zoom: (f64, f64),
-        _width: f64,
-        height: f64,
-    ) -> Self {
+    /// Initial view for a document: Zoom X and Y at `zoom` percent (100 % / 100 % unless Settings say otherwise,
+    /// B1-0059) from the start of the song, vertically centered on the notes of the active track (or middle C for an
+    /// empty track). Out-of-range zooms are clamped to the roll's limits.
+    pub fn initial(doc: &PlumDocument, track: usize, zoom: (f64, f64), _width: f64, height: f64) -> Self {
         let pct = |p: f64| if p.is_finite() && p > 0.0 { p } else { 100.0 } / 100.0;
         let ppt = clamp_zoom(reference_ppt(doc.division()) * pct(zoom.0));
         let row_height = (DEFAULT_ROW_HEIGHT * pct(zoom.1)).clamp(MIN_ROW_HEIGHT, MAX_ROW_HEIGHT);
         let mut v = RollView {
             time: TimeAxis::new(0, ppt),
-            pitch: PitchAxis {
-                scroll_rows: 0.0,
-                row_height,
-                top: doc.project().keys.max_pitch(),
-            },
+            pitch: PitchAxis { scroll_rows: 0.0, row_height, top: doc.project().keys.max_pitch() },
         };
         v.center_pitch(Self::focus_pitch(doc, track), height);
         v
@@ -282,18 +230,13 @@ impl RollView {
         let mut hi = 0u8;
         let mut n = 0;
         let span = doc.division().musical_ppqn().unwrap_or(480) * 16;
-        t.notes
-            .query_while(first, first.saturating_add(span), |_, v| {
-                lo = lo.min(v.attrs.pitch());
-                hi = hi.max(v.attrs.pitch());
-                n += 1;
-                n < 5000
-            });
-        if n == 0 {
-            60.0
-        } else {
-            (f64::from(lo) + f64::from(hi)) / 2.0
-        }
+        t.notes.query_while(first, first.saturating_add(span), |_, v| {
+            lo = lo.min(v.attrs.pitch());
+            hi = hi.max(v.attrs.pitch());
+            n += 1;
+            n < 5000
+        });
+        if n == 0 { 60.0 } else { (f64::from(lo) + f64::from(hi)) / 2.0 }
     }
 
     pub fn center_pitch(&mut self, pitch: f64, height: f64) {
@@ -302,9 +245,8 @@ impl RollView {
         self.pitch.clamp_scroll(height);
     }
 
-    /// Follows the project's key range (v0.9 256-Key Mode on / off): the
-    /// rows become `top + 1` and the pitch at the top of the view stays
-    /// there (clamped into the new range when it no longer exists).
+    /// Follows the project's key range (v0.9 256-Key Mode on / off): the rows become `top + 1` and the pitch at the top
+    /// of the view stays there (clamped into the new range when it no longer exists).
     pub fn set_top(&mut self, top: u8, height: f64) {
         if self.pitch.top == top {
             return;
@@ -320,9 +262,8 @@ impl RollView {
         (width * 0.9 / span.max(1) as f64).max(MIN_PIXELS_PER_TICK)
     }
 
-    /// Zooms time around `anchor_x`. Zooming in is limited by the engine's maximum
-    /// zoom; zooming out stops once `span` ticks fit the width, unless the view is
-    /// already further out (then it never jumps inwards).
+    /// Zooms time around `anchor_x`. Zooming in is limited by the engine's maximum zoom; zooming out stops once `span`
+    /// ticks fit the width, unless the view is already further out (then it never jumps inwards).
     pub fn zoom_time(&mut self, anchor_x: f64, factor: f64, span: u64, width: f64) {
         if !factor.is_finite() || factor <= 0.0 {
             return;
@@ -342,16 +283,14 @@ impl RollView {
         }
     }
 
-    /// The one Y-zoom kernel (v0.8 §155): the typed percentage
-    /// ([`Self::set_zoom_y`]), the Y-Zoom − / + buttons and Ctrl+Shift+wheel
-    /// ([`wheel_factor`]) all scale the row height through here.
+    /// The one Y-zoom kernel (v0.8 §155): the typed percentage ([`Self::set_zoom_y`]), the Y-Zoom − / + buttons and
+    /// Ctrl+Shift+wheel ([`wheel_factor`]) all scale the row height through here.
     pub fn zoom_pitch(&mut self, anchor_y: f64, factor: f64, height: f64) {
         self.zoom_pitch_floor(anchor_y, factor, height, MIN_ROW_HEIGHT);
     }
 
-    /// [`Self::zoom_pitch`] that stops zooming out at `floor` points per row
-    /// (B1-0087: the row height at which every key fills the height, unless
-    /// Y Zoom Beyond the Keys is on).
+    /// [`Self::zoom_pitch`] that stops zooming out at `floor` points per row (B1-0087: the row height at which every
+    /// key fills the height, unless Y Zoom Beyond the Keys is on).
     pub fn zoom_pitch_floor(&mut self, anchor_y: f64, factor: f64, height: f64, floor: f64) {
         if !factor.is_finite() || factor <= 0.0 {
             return;
@@ -415,13 +354,10 @@ impl RollView {
 /// further right), but at least 16 beats so empty documents zoom sensibly.
 pub fn zoom_span(doc: &PlumDocument, cursor_tick: u64) -> u64 {
     let beat = doc.division().musical_ppqn().map_or(480, u64::from);
-    doc.content_end_tick()
-        .max(cursor_tick)
-        .max(beat.saturating_mul(16))
+    doc.content_end_tick().max(cursor_tick).max(beat.saturating_mul(16))
 }
 
-/// Zoom factor of a wheel movement of `delta` points (Ctrl+wheel = X,
-/// Ctrl+Shift+wheel = Y).
+/// Zoom factor of a wheel movement of `delta` points (Ctrl+wheel = X, Ctrl+Shift+wheel = Y).
 pub fn wheel_factor(delta: f64) -> f64 {
     1.004f64.powf(delta)
 }
@@ -516,10 +452,7 @@ mod tests {
     fn zooming_keeps_huge_positions_exact() {
         let d = Division::ppqn(960);
         let far = u64::MAX / 2 + 12_345;
-        let mut v = RollView {
-            time: TimeAxis::new(far, reference_ppt(d)),
-            ..RollView::default()
-        };
+        let mut v = RollView { time: TimeAxis::new(far, reference_ppt(d)), ..RollView::default() };
         let anchor = v.time.tick_to_x(far + 9_600);
         v.set_zoom_x(anchor, zoom_x_from_percent(400.0, d).unwrap());
         assert_eq!(v.time.x_to_tick(v.time.tick_to_x(far + 9_600)), far + 9_600);
@@ -534,68 +467,34 @@ mod tests {
         for (pct, at) in [(0.0, 0u64), (0.25, 250), (0.50, 500), (0.75, 750)] {
             // At the position: nothing moves; just past it: the view follows so
             // the playhead stays at the position (smooth).
-            assert_eq!(
-                follow_origin(&t, 1000.0, at, end, FollowStyle::Smooth, pct),
-                None
-            );
-            assert_eq!(
-                follow_origin(&t, 1000.0, at + 10, end, FollowStyle::Smooth, pct),
-                Some(10),
-                "{pct}"
-            );
+            assert_eq!(follow_origin(&t, 1000.0, at, end, FollowStyle::Smooth, pct), None);
+            assert_eq!(follow_origin(&t, 1000.0, at + 10, end, FollowStyle::Smooth, pct), Some(10), "{pct}");
         }
-        // 100 %: the playhead reaches the right edge (2 points inside it)
-        // and stays there — L-F07: it used to be revealed near the left edge,
-        // a page turn every time.
-        assert_eq!(
-            follow_origin(&t, 1000.0, 998, end, FollowStyle::Smooth, 1.0),
-            None
-        );
-        assert_eq!(
-            follow_origin(&t, 1000.0, 1_001, end, FollowStyle::Smooth, 1.0),
-            Some(3)
-        );
+        // 100 %: the playhead reaches the right edge (2 points inside it) and stays there — L-F07: it used to be
+        // revealed near the left edge, a page turn every time.
+        assert_eq!(follow_origin(&t, 1000.0, 998, end, FollowStyle::Smooth, 1.0), None);
+        assert_eq!(follow_origin(&t, 1000.0, 1_001, end, FollowStyle::Smooth, 1.0), Some(3));
         // The default is the centre.
         assert_eq!(FOLLOW_THRESHOLD, 0.5);
         // Zoom / resize: the same percentage of a new width.
         let t = TimeAxis::new(0, 0.5); // 2000 ticks visible in 1000 px
-        assert_eq!(
-            follow_origin(&t, 1000.0, 1_010, end, FollowStyle::Smooth, 0.5),
-            Some(10)
-        );
-        assert_eq!(
-            follow_origin(&t, 500.0, 510, end, FollowStyle::Smooth, 0.5),
-            Some(10)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 1_010, end, FollowStyle::Smooth, 0.5), Some(10));
+        assert_eq!(follow_origin(&t, 500.0, 510, end, FollowStyle::Smooth, 0.5), Some(10));
         // Smooth following never jitters backwards around the threshold.
         let t = TimeAxis::new(10, 1.0);
-        assert_eq!(
-            follow_origin(&t, 1000.0, 509, end, FollowStyle::Smooth, 0.5),
-            None
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 509, end, FollowStyle::Smooth, 0.5), None);
         // Page turns land at 10 % (or at the position when it is smaller).
         let t = TimeAxis::new(0, 1.0);
-        assert_eq!(
-            follow_origin(&t, 1000.0, 510, end, FollowStyle::Page, 0.5),
-            Some(410)
-        );
-        assert_eq!(
-            follow_origin(&t, 1000.0, 60, end, FollowStyle::Page, 0.05),
-            Some(10)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 510, end, FollowStyle::Page, 0.5), Some(410));
+        assert_eq!(follow_origin(&t, 1000.0, 60, end, FollowStyle::Page, 0.05), Some(10));
         // Invalid input falls back to the default instead of misbehaving.
-        assert_eq!(
-            follow_origin(&t, 1000.0, 510, end, FollowStyle::Smooth, f64::NAN),
-            Some(10)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 510, end, FollowStyle::Smooth, f64::NAN), Some(10));
     }
 
-    /// L-F07 (Flopp: "smooth follow is broken at follow position 100%"):
-    /// frame by frame playback at 0 / 25 / 50 / 75 / 100 % across widths and
-    /// zooms (as the UI scale changes them): once the playhead reaches its
-    /// position it stays there (within one tick's width) — never a jump, never
-    /// backwards — until the song's end stops the view; at 100 % it stays
-    /// just inside the right edge, visible.
+    /// L-F07 (Flopp: "smooth follow is broken at follow position 100%"): frame by frame playback at 0 / 25 / 50 / 75 /
+    /// 100 % across widths and zooms (as the UI scale changes them): once the playhead reaches its position it stays
+    /// there (within one tick's width) — never a jump, never backwards — until the song's end stops the view; at 100 %
+    /// it stays just inside the right edge, visible.
     #[test]
     fn smooth_follow_keeps_the_playhead_at_its_position_at_every_percentage() {
         for width in [300.0f64, 731.0, 1000.0, 1920.0] {
@@ -610,30 +509,19 @@ mod tests {
                     let mut playhead = 0u64;
                     while playhead < end / 2 {
                         playhead += step;
-                        if let Some(o) =
-                            follow_origin(&t, width, playhead, end, FollowStyle::Smooth, pct)
-                        {
+                        if let Some(o) = follow_origin(&t, width, playhead, end, FollowStyle::Smooth, pct) {
                             t.origin_tick = o;
                         }
-                        assert!(
-                            t.origin_tick >= last_origin,
-                            "{width} {ppt} {pct}: backwards"
-                        );
+                        assert!(t.origin_tick >= last_origin, "{width} {ppt} {pct}: backwards");
                         last_origin = t.origin_tick;
                         let x = t.tick_to_x(playhead);
-                        assert!(
-                            (0.0..=width).contains(&x),
-                            "{width} {ppt} {pct}: the playhead left the view (x {x})"
-                        );
+                        assert!((0.0..=width).contains(&x), "{width} {ppt} {pct}: the playhead left the view (x {x})");
                         // A tick is the finest step the view can take.
                         if x >= want - ppt - 1e-9 {
                             reached = true;
                         }
                         if reached {
-                            assert!(
-                                (x - want).abs() <= ppt.max(1.0) + 1e-6,
-                                "{width} {ppt} {pct}: x {x}, want {want}"
-                            );
+                            assert!((x - want).abs() <= ppt.max(1.0) + 1e-6, "{width} {ppt} {pct}: x {x}, want {want}");
                         }
                     }
                     assert!(reached, "{width} {ppt} {pct}");
@@ -648,58 +536,28 @@ mod tests {
         let t = TimeAxis::new(0, 1.0);
         let end = 10_000;
         // Before 75 %: nothing moves (no jump every frame).
-        assert_eq!(
-            follow_origin(&t, 1000.0, 740, end, FollowStyle::Page, 0.75),
-            None
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 740, end, FollowStyle::Page, 0.75), None);
         // Past 75 %: a page turn puts the playhead at 10 %.
-        assert_eq!(
-            follow_origin(&t, 1000.0, 760, end, FollowStyle::Page, 0.75),
-            Some(660)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 760, end, FollowStyle::Page, 0.75), Some(660));
         // Smooth: the playhead stays at 75 %.
-        assert_eq!(
-            follow_origin(&t, 1000.0, 760, end, FollowStyle::Smooth, 0.75),
-            Some(10)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 760, end, FollowStyle::Smooth, 0.75), Some(10));
         // Near the end the song end stays at 90 % of the width at most.
         let t = TimeAxis::new(8_900, 1.0);
-        assert_eq!(
-            follow_origin(&t, 1000.0, 9_700, end, FollowStyle::Page, 0.75),
-            Some(9_100)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 9_700, end, FollowStyle::Page, 0.75), Some(9_100));
         let t = TimeAxis::new(9_100, 1.0);
-        assert_eq!(
-            follow_origin(&t, 1000.0, 9_900, end, FollowStyle::Page, 0.75),
-            None
-        );
-        assert_eq!(
-            follow_origin(&t, 1000.0, 10_000, end, FollowStyle::Smooth, 0.75),
-            None
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 9_900, end, FollowStyle::Page, 0.75), None);
+        assert_eq!(follow_origin(&t, 1000.0, 10_000, end, FollowStyle::Smooth, 0.75), None);
         // Out of view (seek backwards or forwards): revealed at 10 %.
         let t = TimeAxis::new(5_000, 1.0);
-        assert_eq!(
-            follow_origin(&t, 1000.0, 100, end, FollowStyle::Page, 0.75),
-            Some(0)
-        );
-        assert_eq!(
-            follow_origin(&t, 1000.0, 7_000, end, FollowStyle::Page, 0.75),
-            Some(6_900)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 100, end, FollowStyle::Page, 0.75), Some(0));
+        assert_eq!(follow_origin(&t, 1000.0, 7_000, end, FollowStyle::Page, 0.75), Some(6_900));
         // Any zoom: 0.001 px per tick (1,000,000 ticks visible).
         let t = TimeAxis::new(0, 0.001);
-        assert_eq!(
-            follow_origin(&t, 1000.0, 800_000, 100_000_000, FollowStyle::Page, 0.75),
-            Some(700_000)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, 800_000, 100_000_000, FollowStyle::Page, 0.75), Some(700_000));
         // Huge ticks.
         let base = u64::MAX - 10_000_000;
         let t = TimeAxis::new(base, 1.0);
-        assert_eq!(
-            follow_origin(&t, 1000.0, base + 800, u64::MAX, FollowStyle::Page, 0.75),
-            Some(base + 700)
-        );
+        assert_eq!(follow_origin(&t, 1000.0, base + 800, u64::MAX, FollowStyle::Page, 0.75), Some(base + 700));
         // A page turn repeated along a whole song always keeps the playhead visible.
         let mut t = TimeAxis::new(0, 0.37);
         let w = 777.0;
@@ -729,10 +587,7 @@ mod tests {
 
     #[test]
     fn zooming_out_fully_shows_the_whole_song() {
-        let mut v = RollView {
-            time: TimeAxis::new(90_000, 0.1),
-            ..RollView::default()
-        };
+        let mut v = RollView { time: TimeAxis::new(90_000, 0.1), ..RollView::default() };
         let span = 100_000;
         for _ in 0..60 {
             v.zoom_time(500.0, 0.8, span, 1000.0);

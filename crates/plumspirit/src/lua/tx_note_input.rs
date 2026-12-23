@@ -131,33 +131,18 @@ impl Metadata {
         let off_kind = match input.value("off_kind")? {
             Value::Nil => None,
             Value::String(s) if s.as_bytes().as_ref() == b"note_off" => Some(NoteOffKind::NoteOff),
-            Value::String(s) if s.as_bytes().as_ref() == b"note_on_zero" => {
-                Some(NoteOffKind::NoteOnZero)
-            }
+            Value::String(s) if s.as_bytes().as_ref() == b"note_on_zero" => Some(NoteOffKind::NoteOnZero),
             _ => return Err(runtime("off_kind must be note_off or note_on_zero.")),
         };
         let off_velocity = input
             .raw_integer("off_velocity")?
-            .map(|v| {
-                u8::try_from(v)
-                    .ok()
-                    .filter(|v| *v <= 127)
-                    .ok_or_else(|| runtime("off_velocity must be 0 - 127."))
-            })
+            .map(|v| u8::try_from(v).ok().filter(|v| *v <= 127).ok_or_else(|| runtime("off_velocity must be 0 - 127.")))
             .transpose()?;
         let group = input
             .raw_integer("group")?
-            .map(|v| {
-                u32::try_from(v)
-                    .map_err(|_| runtime("group must be a group ID from 0 through 4294967295."))
-            })
+            .map(|v| u32::try_from(v).map_err(|_| runtime("group must be a group ID from 0 through 4294967295.")))
             .transpose()?;
-        Ok(Self {
-            muted,
-            off_kind,
-            off_velocity,
-            group,
-        })
+        Ok(Self { muted, off_kind, off_velocity, group })
     }
     pub(super) fn apply(&self, mut r: NoteRecord) -> mlua::Result<NoteRecord> {
         let kind = self.off_kind.unwrap_or(r.attrs.off_kind());

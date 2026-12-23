@@ -1,5 +1,4 @@
-//! B1-0031 / B1-0032: the Selection API and the Timing / Math / Analysis
-//! API.
+//! B1-0031 / B1-0032: the Selection API and the Timing / Math / Analysis API.
 
 use super::handles::ProjectInfo;
 use super::*;
@@ -17,9 +16,8 @@ fn note(start: u64, dur: u64, pitch: u8) -> NoteRecord {
     }
 }
 
-/// 120 BPM, 4/4, 960 PPQN; track 1: four quarter notes on key 60 at beats
-/// 1 - 4, then a chord of 3 notes at bar 2 and one note overlapping the
-/// key-60 note before it.
+/// 120 BPM, 4/4, 960 PPQN; track 1: four quarter notes on key 60 at beats 1 - 4, then a chord of 3 notes at bar 2 and
+/// one note overlapping the key-60 note before it.
 fn project() -> (Arc<PlumDocument>, History) {
     let mut d = PlumDocument::new_project("Song".into(), Bpm::DEFAULT, 960);
     d.add_track().unwrap();
@@ -34,11 +32,7 @@ fn project() -> (Arc<PlumDocument>, History) {
         note(4000, 480, 60),
     ];
     recs.sort_by_key(|r| r.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     (Arc::new(d), h)
@@ -46,14 +40,8 @@ fn project() -> (Arc<PlumDocument>, History) {
 
 fn host_for(doc: &Arc<PlumDocument>, h: &mut History, info: ProjectInfo) -> Host {
     h.observe_ids(doc);
-    let host = Host::new(
-        Limits::default(),
-        [Capability::ReadProject, Capability::EditNotes],
-    )
-    .unwrap();
-    host.set_world(Some(
-        World::new(Arc::clone(doc), h.incarnations().snapshot()).with_info(info),
-    ));
+    let host = Host::new(Limits::default(), [Capability::ReadProject, Capability::EditNotes]).unwrap();
+    host.set_world(Some(World::new(Arc::clone(doc), h.incarnations().snapshot()).with_info(info)));
     host
 }
 
@@ -150,10 +138,7 @@ fn note_selection_is_set_in_a_transaction_without_an_undo_step() {
     assert_eq!(doc.export_fingerprint(), before, "the music is unchanged");
     // Clearing it.
     let host = host_for(&doc, &mut h, ProjectInfo::default());
-    run(
-        &host,
-        "local tx = plum.transaction{} tx:clear_selection(plum.project.current():track(1)) tx:commit()",
-    );
+    run(&host, "local tx = plum.transaction{} tx:clear_selection(plum.project.current():track(1)) tx:commit()");
     let mut commits = host.take_commits().unwrap();
     commits.apply(&mut h, &mut doc).unwrap();
     assert_eq!(doc.track(0).unwrap().notes.selected_count(), 0);
@@ -194,7 +179,6 @@ fn ui_selection_requests_are_read_back_and_handed_to_the_app() {
     assert_eq!(ui.time, Some(Some((1920, 3840))));
     assert_eq!(ui.clips, None);
     // A failed run asks for nothing.
-    host.run("f.lua", "plum.selection.set_time(0, 1) error('no')")
-        .unwrap_err();
+    host.run("f.lua", "plum.selection.set_time(0, 1) error('no')").unwrap_err();
     assert!(host.take_ui_selection().is_none());
 }

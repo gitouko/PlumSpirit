@@ -30,10 +30,7 @@ impl Cubic {
         let (x, y) = draw::cubic(self.p[0], self.p[1], self.p[2], self.p[3], t);
         // A Bézier lies inside its control hull. Limit floating-point drift at
         // the input bounds so results remain composable with geometry columns.
-        (
-            x.clamp(self.bounds[0], self.bounds[2]),
-            y.clamp(self.bounds[1], self.bounds[3]),
-        )
+        (x.clamp(self.bounds[0], self.bounds[2]), y.clamp(self.bounds[1], self.bounds[3]))
     }
 }
 fn reserve(lua: &Lua, bytes: usize) -> mlua::Result<Reservation> {
@@ -57,44 +54,27 @@ fn steps(v: Value, default: Option<usize>) -> mlua::Result<usize> {
     match (v, default) {
         (Value::Nil, Some(n)) => Ok(n),
         (Value::Integer(n), _) if n >= 1 && n < MAX_POINTS as i64 => Ok(n as usize),
-        _ => Err(stop(
-            Category::Budget,
-            "Curve steps must be an integer1–4095.",
-        )),
+        _ => Err(stop(Category::Budget, "Curve steps must be an integer1–4095.")),
     }
 }
 fn control(lua: &Lua, t: &Table, output: usize) -> mlua::Result<(Cubic, Reservation)> {
     keys(t, &["x", "y", "count"])?;
     if t.raw_get::<Table>("x")?.raw_len() != 4 || t.raw_get::<Table>("y")?.raw_len() != 4 {
-        return Err(bad(
-            "A cubic needs exactly four control points in x/y columns.",
-        ));
+        return Err(bad("A cubic needs exactly four control points in x/y columns."));
     }
     let (p, native) = points(lua, t, output)?;
-    Ok((
-        Cubic::new([
-            (p[0].x, p[0].y),
-            (p[1].x, p[1].y),
-            (p[2].x, p[2].y),
-            (p[3].x, p[3].y),
-        ]),
-        native,
-    ))
+    Ok((Cubic::new([(p[0].x, p[0].y), (p[1].x, p[1].y), (p[2].x, p[2].y), (p[3].x, p[3].y)]), native))
 }
 fn buffer(count: usize) -> mlua::Result<Vec<Pt>> {
     let mut p = Vec::new();
-    p.try_reserve_exact(count)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded curve output."))?;
+    p.try_reserve_exact(count).map_err(|_| stop(Category::Memory, "Cannot allocate bounded curve output."))?;
     Ok(p)
 }
 fn push(p: &mut Vec<Pt>, (x, y): Point) {
     p.push(Pt { x, y, s: 0.0 });
 }
 fn append_cubic(
-    p: &mut Vec<Pt>,
-    c: Cubic,
-    steps: usize,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    p: &mut Vec<Pt>, c: Cubic, steps: usize, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<()> {
     for i in 1..=steps {
         if p.len().is_multiple_of(64) {
@@ -105,10 +85,7 @@ fn append_cubic(
     check()
 }
 fn sample_uniform_controlled(
-    lua: &Lua,
-    t: &Table,
-    steps: usize,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, t: &Table, steps: usize, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let (c, _native) = control(lua, t, steps + 1)?;
@@ -133,12 +110,7 @@ struct ParsedPath {
     count: usize,
     _input: Reservation,
 }
-fn read_path(
-    lua: &Lua,
-    path: &Table,
-    curve_steps: usize,
-    max_points: usize,
-) -> mlua::Result<ParsedPath> {
+fn read_path(lua: &Lua, path: &Table, curve_steps: usize, max_points: usize) -> mlua::Result<ParsedPath> {
     super::super::notes::check_budget(lua)?;
     keys(path, &["start", "segments", "closed"])?;
     let start = path.raw_get::<Table>("start")?;
@@ -157,9 +129,7 @@ fn read_path(
     array(lua, &segments, n)?;
     let _input = reserve(lua, n * std::mem::size_of::<Segment>() + 1024)?;
     let mut parsed = Vec::new();
-    parsed
-        .try_reserve_exact(n)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded path input."))?;
+    parsed.try_reserve_exact(n).map_err(|_| stop(Category::Memory, "Cannot allocate bounded path input."))?;
     let (mut count, mut last) = (1usize, start);
     for i in 1..=n {
         if i % 64 == 0 {
@@ -190,33 +160,16 @@ fn read_path(
         count = count
             .checked_add(cost)
             .filter(|&c| c <= max_points)
-            .ok_or_else(|| {
-                stop(
-                    Category::Budget,
-                    "Path output exceeds max_points (at most4096); split the path.",
-                )
-            })?;
+            .ok_or_else(|| stop(Category::Budget, "Path output exceeds max_points (at most4096); split the path."))?;
         parsed.push(segment);
     }
     let close = closed && last != start;
     if close {
-        count = count
-            .checked_add(1)
-            .filter(|&c| c <= max_points)
-            .ok_or_else(|| {
-                stop(
-                    Category::Budget,
-                    "Closing the path exceeds max_points (at most4096 output points).",
-                )
-            })?;
+        count = count.checked_add(1).filter(|&c| c <= max_points).ok_or_else(|| {
+            stop(Category::Budget, "Closing the path exceeds max_points (at most4096 output points).")
+        })?;
     }
-    Ok(ParsedPath {
-        start,
-        segments: parsed,
-        close,
-        count,
-        _input,
-    })
+    Ok(ParsedPath { start, segments: parsed, close, count, _input })
 }
 fn sample_path(lua: &Lua, path: Table, opts: Option<Table>) -> mlua::Result<Table> {
     let curve_steps = if let Some(opts) = opts {
@@ -225,13 +178,7 @@ fn sample_path(lua: &Lua, path: Table, opts: Option<Table>) -> mlua::Result<Tabl
     } else {
         32
     };
-    let ParsedPath {
-        start,
-        segments: parsed,
-        close,
-        count,
-        _input,
-    } = read_path(lua, &path, curve_steps, MAX_POINTS)?;
+    let ParsedPath { start, segments: parsed, close, count, _input } = read_path(lua, &path, curve_steps, MAX_POINTS)?;
     let _output = reserve(lua, count * std::mem::size_of::<Pt>() + 1024)?;
     let mut out = buffer(count)?;
     push(&mut out, start);
@@ -246,12 +193,9 @@ fn sample_path(lua: &Lua, path: Table, opts: Option<Table>) -> mlua::Result<Tabl
                 current = end;
             }
             Segment::Cubic(a, b, end) => {
-                append_cubic(
-                    &mut out,
-                    Cubic::new([current, a, b, end]),
-                    curve_steps,
-                    || super::super::notes::check_budget(lua),
-                )?;
+                append_cubic(&mut out, Cubic::new([current, a, b, end]), curve_steps, || {
+                    super::super::notes::check_budget(lua)
+                })?;
                 current = end;
             }
         }
@@ -280,10 +224,7 @@ pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
             super::super::notes::check_budget(lua)?;
             let n = parameters.raw_len();
             if n == 0 || n > MAX_POINTS {
-                return Err(stop(
-                    Category::Budget,
-                    "Cubic evaluation needs1–4096 parameters.",
-                ));
+                return Err(stop(Category::Budget, "Cubic evaluation needs1–4096 parameters."));
             }
             array(lua, &parameters, n)?;
             let (c, _native) = control(lua, &t, n)?;
@@ -306,9 +247,7 @@ pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
     )?;
     g.set(
         "sample_path",
-        lua.create_function(|lua, (path, opts): (Table, Option<Table>)| {
-            sample_path(lua, path, opts)
-        })?,
+        lua.create_function(|lua, (path, opts): (Table, Option<Table>)| sample_path(lua, path, opts))?,
     )?;
     Ok(())
 }

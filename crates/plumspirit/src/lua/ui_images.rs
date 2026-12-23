@@ -20,11 +20,7 @@ struct ImageOwner {
 }
 enum Lifetime {
     Job(Weak<JobLease>),
-    Project {
-        owner: Arc<ImageOwner>,
-        project: u64,
-        epoch: u64,
-    },
+    Project { owner: Arc<ImageOwner>, project: u64, epoch: u64 },
 }
 impl Lifetime {
     fn job(&self) -> Option<Arc<JobLease>> {
@@ -36,11 +32,7 @@ impl Lifetime {
     fn active(&self) -> bool {
         match self {
             Self::Job(_) => self.job().is_some_and(|job| job.check().is_ok()),
-            Self::Project {
-                owner,
-                project,
-                epoch,
-            } => {
+            Self::Project { owner, project, epoch } => {
                 owner.active.load(Ordering::Acquire)
                     && *epoch != u64::MAX
                     && owner.project.load(Ordering::Acquire) == *project
@@ -89,14 +81,11 @@ pub(crate) fn set_run_epoch(lua: &Lua, epoch: u64) {
     }
 }
 pub(crate) fn retained_run_epoch(lua: &Lua) -> Option<u64> {
-    lua.app_data_ref::<RetainedSlot>()
-        .filter(|slot| slot.run_active())
-        .map(|slot| slot.run_epoch)
+    lua.app_data_ref::<RetainedSlot>().filter(|slot| slot.run_active()).map(|slot| slot.run_epoch)
 }
 impl RetainedSlot {
     fn run_active(&self) -> bool {
-        self.run_epoch != u64::MAX
-            && self.run_epoch == self.owner.release_epoch.load(Ordering::Acquire)
+        self.run_epoch != u64::MAX && self.run_epoch == self.owner.release_epoch.load(Ordering::Acquire)
     }
     fn release(&mut self) {
         self.owner.active.store(false, Ordering::Release);
@@ -108,10 +97,7 @@ impl RetainedSlot {
         self.attempts = 0;
     }
     fn prune(&mut self) {
-        self.resources.retain(|r| {
-            r.upgrade()
-                .is_some_and(|r| r.data.lock().is_ok_and(|d| d.is_some()))
-        });
+        self.resources.retain(|r| r.upgrade().is_some_and(|r| r.data.lock().is_ok_and(|d| d.is_some())));
     }
 }
 impl Drop for RetainedSlot {
@@ -125,16 +111,12 @@ pub(crate) fn release_retained(lua: &Lua) {
     }
 }
 pub(crate) fn begin_retained_run(lua: &Lua) {
-    let project = lua
-        .app_data_ref::<Session>()
-        .and_then(|s| s.lease.as_ref().and_then(|l| l.project.map(|p| p.serial)));
+    let project =
+        lua.app_data_ref::<Session>().and_then(|s| s.lease.as_ref().and_then(|l| l.project.map(|p| p.serial)));
     if let Some(mut slot) = lua.app_data_mut::<RetainedSlot>() {
         slot.created.clear();
         slot.attempts = 0;
-        slot.run_epoch = slot
-            .next_run_epoch
-            .take()
-            .unwrap_or_else(|| slot.owner.release_epoch.load(Ordering::Acquire));
+        slot.run_epoch = slot.next_run_epoch.take().unwrap_or_else(|| slot.owner.release_epoch.load(Ordering::Acquire));
         if !slot.run_active() {
             return;
         }
@@ -150,11 +132,8 @@ pub(crate) fn begin_retained_run(lua: &Lua) {
     }
 }
 pub(crate) fn end_retained_run(lua: &Lua, ok: bool) {
-    let ok = ok
-        && lua
-            .app_data_ref::<Session>()
-            .and_then(|s| s.lease.clone())
-            .is_some_and(|lease| lease.check().is_ok());
+    let ok =
+        ok && lua.app_data_ref::<Session>().and_then(|s| s.lease.clone()).is_some_and(|lease| lease.check().is_ok());
     if let Some(mut slot) = lua.app_data_mut::<RetainedSlot>() {
         let ok = ok && slot.run_active();
         for resource in slot.created.drain(..).filter_map(|r| r.upgrade()) {
@@ -166,10 +145,7 @@ pub(crate) fn end_retained_run(lua: &Lua, ok: bool) {
     }
 }
 fn require_image(lua: &Lua) -> mlua::Result<()> {
-    let granted = lua
-        .app_data_ref::<super::super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let granted = lua.app_data_ref::<super::super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     if granted.contains(&Capability::UiPanels) || granted.contains(&Capability::UiOverlay) {
         Ok(())
     } else {
@@ -229,12 +205,7 @@ impl Resource {
             }
             let limit = ctx.input(|i| i.max_texture_side);
             if self.width > limit || self.height > limit {
-                let _ = self.fault.compare_exchange(
-                    0,
-                    IMAGE_LIMIT,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
+                let _ = self.fault.compare_exchange(0, IMAGE_LIMIT, Ordering::AcqRel, Ordering::Acquire);
                 if let Some(lease) = self.lifetime.job() {
                     lease.cancel_from_surface();
                 }
@@ -244,27 +215,17 @@ impl Resource {
             data.texture = Some(ctx.load_texture(
                 format!("plum-lua-image-{}", self.id),
                 Arc::clone(&data.pixels.image),
-                if self.nearest {
-                    TextureOptions::NEAREST
-                } else {
-                    TextureOptions::LINEAR
-                },
+                if self.nearest { TextureOptions::NEAREST } else { TextureOptions::LINEAR },
             ));
             #[cfg(test)]
             self.uploads.fetch_add(1, Ordering::Relaxed);
         }
-        Some(Prepared {
-            texture: data.texture.as_ref()?.clone(),
-            _pixels: Arc::clone(&data.pixels),
-        })
+        Some(Prepared { texture: data.texture.as_ref()?.clone(), _pixels: Arc::clone(&data.pixels) })
     }
     fn check(&self, lua: &Lua) -> mlua::Result<Arc<JobLease>> {
         require_image(lua)?;
         notes::check_budget(lua)?;
-        let lease = lua
-            .app_data_ref::<Session>()
-            .and_then(|s| s.lease.clone())
-            .ok_or_else(|| error(EXPIRED))?;
+        let lease = lua.app_data_ref::<Session>().and_then(|s| s.lease.clone()).ok_or_else(|| error(EXPIRED))?;
         match &self.lifetime {
             Lifetime::Job(job) => {
                 if !job.upgrade().is_some_and(|job| Arc::ptr_eq(&job, &lease)) {
@@ -272,16 +233,12 @@ impl Resource {
                 }
             }
             Lifetime::Project { owner, project, .. } => {
-                let granted = lua
-                    .app_data_ref::<super::super::handles::Granted>()
-                    .map(|g| Arc::clone(&g.0))
-                    .unwrap_or_default();
+                let granted =
+                    lua.app_data_ref::<super::super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
                 Host::require(&granted, Capability::UiOverlay)?;
                 if !self.lifetime.active()
                     || lease.project.is_none_or(|p| p.serial != *project)
-                    || !lua
-                        .app_data_ref::<RetainedSlot>()
-                        .is_some_and(|slot| Arc::ptr_eq(&slot.owner, owner))
+                    || !lua.app_data_ref::<RetainedSlot>().is_some_and(|slot| Arc::ptr_eq(&slot.owner, owner))
                 {
                     return Err(error(EXPIRED));
                 }
@@ -321,17 +278,11 @@ impl UserData for UiImage {
 }
 pub(super) fn reference(lua: &Lua, value: Value) -> mlua::Result<Arc<Resource>> {
     let Value::UserData(u) = value else {
-        return Err(stop(
-            Category::Runtime,
-            "Canvas image needs an opaque UI image resource.",
-        ));
+        return Err(stop(Category::Runtime, "Canvas image needs an opaque UI image resource."));
     };
-    let image = u.borrow::<UiImage>().map_err(|_| {
-        stop(
-            Category::Runtime,
-            "Canvas image needs a UI image resource made by plum.ui.image.",
-        )
-    })?;
+    let image = u
+        .borrow::<UiImage>()
+        .map_err(|_| stop(Category::Runtime, "Canvas image needs a UI image resource made by plum.ui.image."))?;
     image.0.check(lua)?;
     Ok(Arc::clone(&image.0))
 }
@@ -370,16 +321,10 @@ impl Resource {
 fn create(lua: &Lua, (source, options): (AnyUserData, Option<Table>)) -> mlua::Result<UiImage> {
     require_image(lua)?;
     notes::check_budget(lua)?;
-    let lease = lua
-        .app_data_ref::<Session>()
-        .and_then(|s| s.lease.clone())
-        .ok_or_else(|| error(EXPIRED))?;
+    let lease = lua.app_data_ref::<Session>().and_then(|s| s.lease.clone()).ok_or_else(|| error(EXPIRED))?;
     lease.check().map_err(|e| e.lua())?;
     if !lease.user_invoked() {
-        return Err(stop(
-            Category::Capability,
-            "UI images require an explicitly invoked plugin command or tool.",
-        ));
+        return Err(stop(Category::Capability, "UI images require an explicitly invoked plugin command or tool."));
     }
     let (side, nearest) = if let Some(t) = options {
         schema::fields(&t, &["max_side", "filter"])?;
@@ -387,10 +332,7 @@ fn create(lua: &Lua, (source, options): (AnyUserData, Option<Table>)) -> mlua::R
             Value::Nil => 512,
             Value::Integer(n) if (1..=MAX_SIDE as i64).contains(&n) => n as usize,
             _ => {
-                return Err(stop(
-                    Category::Runtime,
-                    "UI image max_side must be an integer1–1024.",
-                ));
+                return Err(stop(Category::Runtime, "UI image max_side must be an integer1–1024."));
             }
         };
         let nearest = match t.raw_get::<Value>("filter")? {
@@ -398,10 +340,7 @@ fn create(lua: &Lua, (source, options): (AnyUserData, Option<Table>)) -> mlua::R
             Value::String(s) if s.as_bytes().as_ref() == b"linear" => false,
             Value::String(s) if s.as_bytes().as_ref() == b"nearest" => true,
             _ => {
-                return Err(stop(
-                    Category::Runtime,
-                    "UI image filter must be 'nearest' or 'linear'.",
-                ));
+                return Err(stop(Category::Runtime, "UI image filter must be 'nearest' or 'linear'."));
             }
         };
         (side, nearest)
@@ -410,40 +349,24 @@ fn create(lua: &Lua, (source, options): (AnyUserData, Option<Table>)) -> mlua::R
     };
     let source = source
         .borrow::<super::super::images::LuaImage>()
-        .map_err(|_| {
-            stop(
-                Category::Runtime,
-                "UI image source must be an existing Image resource.",
-            )
-        })?;
+        .map_err(|_| stop(Category::Runtime, "UI image source must be an existing Image resource."))?;
     source.with_pixels(lua, |source| {
         let largest = (source.w as usize).max(source.h as usize);
         let dimensions = if largest <= side {
             [source.w as usize, source.h as usize]
         } else {
-            [
-                (source.w as usize * side / largest).max(1),
-                (source.h as usize * side / largest).max(1),
-            ]
+            [(source.w as usize * side / largest).max(1), (source.h as usize * side / largest).max(1)]
         };
         let count = dimensions[0] * dimensions[1];
         {
             let mut slot = lua.app_data_mut::<Slot>().ok_or_else(|| error(EXPIRED))?;
-            if slot.images.len() >= MAX_IMAGES
-                || slot.image_pixels.saturating_add(count) > MAX_JOB_PIXELS
-            {
-                return Err(stop(
-                    Category::Budget,
-                    "UI image job exceeds16resources or4,194,304converted pixels.",
-                ));
+            if slot.images.len() >= MAX_IMAGES || slot.image_pixels.saturating_add(count) > MAX_JOB_PIXELS {
+                return Err(stop(Category::Budget, "UI image job exceeds16resources or4,194,304converted pixels."));
             }
             // Charge attempts before native work, including failed/canceled conversions.
             slot.image_pixels += count;
         }
-        let budget = lua
-            .app_data_ref::<NativeBudget>()
-            .ok_or_else(|| error(EXPIRED))?
-            .clone();
+        let budget = lua.app_data_ref::<NativeBudget>().ok_or_else(|| error(EXPIRED))?.clone();
         let metadata = budget.reserve(METADATA_BYTES).map_err(|e| e.lua())?;
         let mut allocation = None;
         let mut fault = None;
@@ -467,26 +390,13 @@ fn create(lua: &Lua, (source, options): (AnyUserData, Option<Table>)) -> mlua::R
         if let Some(e) = fault {
             return Err(e.lua());
         }
-        let rgba = rgba.map_err(|e| {
-            stop(
-                if e.starts_with("memory:") {
-                    Category::Memory
-                } else {
-                    Category::Runtime
-                },
-                e,
-            )
-        })?;
+        let rgba =
+            rgba.map_err(|e| stop(if e.starts_with("memory:") { Category::Memory } else { Category::Runtime }, e))?;
         let mut pixels = Vec::new();
-        pixels
-            .try_reserve_exact(count)
-            .map_err(|_| stop(Category::Memory, "Cannot allocate UI image pixels."))?;
+        pixels.try_reserve_exact(count).map_err(|_| stop(Category::Memory, "Cannot allocate UI image pixels."))?;
         for row in rgba.px.chunks(dimensions[0]) {
             notes::check_budget(lua)?;
-            pixels.extend(
-                row.iter()
-                    .map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])),
-            );
+            pixels.extend(row.iter().map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])));
         }
         drop(rgba);
         let mut allocation = allocation.ok_or_else(|| error(OVERFLOW))?;
@@ -516,10 +426,7 @@ fn create(lua: &Lua, (source, options): (AnyUserData, Option<Table>)) -> mlua::R
             #[cfg(test)]
             uploads: AtomicUsize::new(0),
         });
-        lua.app_data_mut::<Slot>()
-            .unwrap()
-            .images
-            .push(Arc::downgrade(&resource));
+        lua.app_data_mut::<Slot>().unwrap().images.push(Arc::downgrade(&resource));
         Ok(UiImage(resource))
     })
 }
@@ -541,17 +448,11 @@ pub(super) fn install(lua: &Lua, t: &Table) -> mlua::Result<()> {
 
 fn retain(lua: &Lua, source: AnyUserData) -> mlua::Result<UiImage> {
     super::super::reactive::check_read(lua)?;
-    let granted = lua
-        .app_data_ref::<super::super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let granted = lua.app_data_ref::<super::super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&granted, Capability::UiOverlay)?;
-    let source = source.borrow::<UiImage>().map_err(|_| {
-        stop(
-            Category::Runtime,
-            "Retain an opaque UI image made by plum.ui.image.",
-        )
-    })?;
+    let source = source
+        .borrow::<UiImage>()
+        .map_err(|_| stop(Category::Runtime, "Retain an opaque UI image made by plum.ui.image."))?;
     let lease = source.0.check(lua)?;
     if !lease.user_invoked() {
         return Err(stop(
@@ -559,12 +460,10 @@ fn retain(lua: &Lua, source: AnyUserData) -> mlua::Result<UiImage> {
             "Retaining UI images requires an explicitly invoked plugin command or tool.",
         ));
     }
-    let project = lease.project.map(|p| p.serial).ok_or_else(|| {
-        stop(
-            Category::Runtime,
-            "Retained UI images require an open project.",
-        )
-    })?;
+    let project = lease
+        .project
+        .map(|p| p.serial)
+        .ok_or_else(|| stop(Category::Runtime, "Retained UI images require an open project."))?;
     let (pixels, texture) = source
         .0
         .data
@@ -573,9 +472,7 @@ fn retain(lua: &Lua, source: AnyUserData) -> mlua::Result<UiImage> {
         .as_ref()
         .map(|d| (Arc::clone(&d.pixels), d.texture.clone()))
         .ok_or_else(|| error(EXPIRED))?;
-    let mut slot = lua
-        .app_data_mut::<RetainedSlot>()
-        .ok_or_else(|| error(EXPIRED))?;
+    let mut slot = lua.app_data_mut::<RetainedSlot>().ok_or_else(|| error(EXPIRED))?;
     if slot.project != Some(project) {
         return Err(error(EXPIRED));
     }
@@ -583,10 +480,7 @@ fn retain(lua: &Lua, source: AnyUserData) -> mlua::Result<UiImage> {
         return Err(error(EXPIRED));
     }
     if slot.attempts >= MAX_IMAGES {
-        return Err(stop(
-            Category::Budget,
-            "At most16UI image retention attempts are allowed per job.",
-        ));
+        return Err(stop(Category::Budget, "At most16UI image retention attempts are allowed per job."));
     }
     slot.attempts += 1;
     slot.prune();
@@ -620,11 +514,7 @@ fn retain(lua: &Lua, source: AnyUserData) -> mlua::Result<UiImage> {
     lease.check().map_err(|e| e.lua())?;
     let resource = Arc::new(Resource {
         id,
-        lifetime: Lifetime::Project {
-            owner: Arc::clone(&slot.owner),
-            project,
-            epoch: slot.run_epoch,
-        },
+        lifetime: Lifetime::Project { owner: Arc::clone(&slot.owner), project, epoch: slot.run_epoch },
         fault: Arc::new(AtomicU8::new(0)),
         width: source.0.width,
         height: source.0.height,

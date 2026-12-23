@@ -37,10 +37,7 @@ pub struct Inventory {
 }
 impl Inventory {
     pub fn retained_bytes(&self) -> usize {
-        self.roots
-            .iter()
-            .map(|p| p.as_os_str().len() * 2 + 128)
-            .sum::<usize>()
+        self.roots.iter().map(|p| p.as_os_str().len() * 2 + 128).sum::<usize>()
             + self
                 .faces
                 .iter()
@@ -48,14 +45,8 @@ impl Inventory {
                     f.path.as_os_str().len() * 2
                         + f.names.family.capacity()
                         + f.names.subfamily.capacity()
-                        + f.names
-                            .typographic_family
-                            .as_ref()
-                            .map_or(0, String::capacity)
-                        + f.names
-                            .typographic_subfamily
-                            .as_ref()
-                            .map_or(0, String::capacity)
+                        + f.names.typographic_family.as_ref().map_or(0, String::capacity)
+                        + f.names.typographic_subfamily.as_ref().map_or(0, String::capacity)
                         + 512
                 })
                 .sum::<usize>()
@@ -139,10 +130,7 @@ fn directory(reader: &mut (impl NameReader + ?Sized), index: u32) -> Option<u64>
         if index >= be32(&h, 8)? {
             return None;
         }
-        Some(u64::from(be32(
-            &reader.read_at(12 + u64::from(index) * 4, 4)?,
-            0,
-        )?))
+        Some(u64::from(be32(&reader.read_at(12 + u64::from(index) * 4, 4)?, 0)?))
     } else if index == 0 {
         Some(0)
     } else {
@@ -161,9 +149,7 @@ fn properties(reader: &mut impl NameReader, index: u32) -> (u16, bool) {
             let length = be32(r, 12)?;
             if &r[..4] == b"OS/2" && length >= 64 {
                 if let Some(os) = reader.read_at(offset, 64) {
-                    weight = be16(&os, 4)
-                        .filter(|n| (1..=1000).contains(n))
-                        .unwrap_or(400);
+                    weight = be16(&os, 4).filter(|n| (1..=1000).contains(n)).unwrap_or(400);
                     italic |= be16(&os, 62).unwrap_or(0) & 1 != 0;
                 }
             } else if &r[..4] == b"head"
@@ -218,10 +204,7 @@ fn open_scoped(expected: &Path, roots: &[PathBuf]) -> Result<File, ()> {
                 0,
             )
         } as usize;
-        if n == 0
-            || n >= name.len()
-            || std::ffi::OsString::from_wide(&name[..n]) != path.as_os_str()
-        {
+        if n == 0 || n >= name.len() || std::ffi::OsString::from_wide(&name[..n]) != path.as_os_str() {
             return Err(());
         }
     }
@@ -243,30 +226,11 @@ fn open_scoped(expected: &Path, roots: &[PathBuf]) -> Result<File, ()> {
     Ok(file)
 }
 pub fn host_roots() -> Vec<PathBuf> {
-    override_dirs()
-        .into_iter()
-        .chain(system_font_dirs())
-        .take(16)
-        .collect()
+    override_dirs().into_iter().chain(system_font_dirs()).take(16).collect()
 }
-pub fn collect(
-    roots: Vec<PathBuf>,
-    query: &str,
-    cap: usize,
-    check: &mut dyn FnMut() -> bool,
-) -> Result<Inventory, ()> {
-    let mut control = Control {
-        check,
-        stopped: false,
-        limited: false,
-        truncated: false,
-        bytes: 0,
-        decoded: 0,
-    };
-    let mut result = Inventory {
-        page: 1,
-        ..Inventory::default()
-    };
+pub fn collect(roots: Vec<PathBuf>, query: &str, cap: usize, check: &mut dyn FnMut() -> bool) -> Result<Inventory, ()> {
+    let mut control = Control { check, stopped: false, limited: false, truncated: false, bytes: 0, decoded: 0 };
+    let mut result = Inventory { page: 1, ..Inventory::default() };
     for root in roots.into_iter().take(16) {
         if !control.proceed() {
             return Err(());
@@ -288,11 +252,7 @@ pub fn collect(
             "",
             &mut files,
             &mut entries,
-            ScanLimits {
-                files: MAX_FILES,
-                path_bytes: MAX_PATH,
-                no_links: true,
-            },
+            ScanLimits { files: MAX_FILES, path_bytes: MAX_PATH, no_links: true },
             &mut || control.proceed(),
         ) {
             control.truncated = true;
@@ -328,15 +288,9 @@ pub fn collect(
             continue;
         }
         result.files += 1;
-        let mut reader = Reader {
-            file: &mut file,
-            control: &mut control,
-        };
+        let mut reader = Reader { file: &mut file, control: &mut control };
         for names in read_faces_with(&mut reader) {
-            if !format!("{} {}", names.effective_family(), names.effective_style())
-                .to_lowercase()
-                .contains(&query)
-            {
+            if !format!("{} {}", names.effective_family(), names.effective_style()).to_lowercase().contains(&query) {
                 continue;
             }
             if result.faces.len() == cap {

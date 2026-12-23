@@ -1,28 +1,23 @@
 //! Compact encodings for reversible note edits.
 //!
-//! Undo/redo never copies a track. A note edit is remembered as *which positions*
-//! changed (a [`RankSet`]: global positions in the track's stored order) and, where
-//! needed, the note values themselves (a [`CompactRecords`] list). Both are
-//! variable-length encoded:
+//! Undo/redo never copies a track. A note edit is remembered as *which positions* changed (a [`RankSet`]: global
+//! positions in the track's stored order) and, where needed, the note values themselves (a [`CompactRecords`] list).
+//! Both are variable-length encoded:
 //!
-//! * `RankSet` stores runs of consecutive positions as `(gap, length)` varint pairs,
-//!   so "every note" or a contiguous selection costs a few bytes regardless of size,
-//!   and a scattered selection about two bytes per note.
-//! * `CompactRecords` stores notes sorted by start as varint start deltas, varint
-//!   durations and the packed 4-byte attributes: typically 6–9 bytes per note
-//!   instead of the 20 bytes of a [`NoteRecord`]. A note outside the main
-//!   subchannel sets bit 31 of the attribute word (always zero in real
-//!   attributes) and appends its subchannel id as a varint, so main-subchannel
-//!   notes cost nothing extra.
+//! * `RankSet` stores runs of consecutive positions as `(gap, length)` varint pairs, so "every note" or a contiguous
+//!   selection costs a few bytes regardless of size, and a scattered selection about two bytes per note.
+//! * `CompactRecords` stores notes sorted by start as varint start deltas, varint durations and the packed 4-byte
+//!   attributes: typically 6–9 bytes per note instead of the 20 bytes of a [`NoteRecord`]. A note outside the main
+//!   subchannel sets bit 31 of the attribute word (always zero in real attributes) and appends its subchannel id as a
+//!   varint, so main-subchannel notes cost nothing extra.
 
-use super::note::{NoteAttrs, NoteRecord, SubchannelId};
-use crate::codec::{get_uvarint, put_uvarint};
+use super::note::{AsNote, NoteAttrs, NoteRecord, SubchannelId};
+use crate::codec::{get_uvarint, put_uvarint, put_uvarint_at};
 
 /// Bit 31 of a stored attribute word: a subchannel id (varint) follows. Real
 /// attribute words never set it (bits 26–31 are reserved and zero).
 pub const SUB_FOLLOWS: u32 = 1 << 31;
-/// Set in the attribute word when a group id (varint) follows (after the
-/// subchannel varint, if any). v0.7.
+/// Set in the attribute word when a group id (varint) follows (after the subchannel varint, if any). v0.7.
 pub const GROUP_FOLLOWS: u32 = 1 << 30;
 
 /// A strictly increasing set of note positions (ranks) within one track.
@@ -45,8 +40,7 @@ impl RankSet {
         &self.data
     }
 
-    /// Rebuilds a set from [`RankSet::raw`] bytes, validating them (checked
-    /// arithmetic; `None` for damaged data).
+    /// Rebuilds a set from [`RankSet::raw`] bytes, validating them (checked arithmetic; `None` for damaged data).
     pub(crate) fn from_raw(data: Vec<u8>) -> Option<RankSet> {
         let (mut pos, mut next, mut count) = (0usize, 0usize, 0usize);
         while pos < data.len() {
@@ -56,11 +50,7 @@ impl RankSet {
             next = start.checked_add(len)?;
             count = count.checked_add(len)?;
         }
-        Some(RankSet {
-            data,
-            count,
-            end: next,
-        })
+        Some(RankSet { data, count, end: next })
     }
 
     /// All positions `0..n`.
@@ -92,11 +82,7 @@ impl RankSet {
 
     /// Runs as `(first position, length)`, in increasing order.
     pub fn runs(&self) -> RankRuns<'_> {
-        RankRuns {
-            data: &self.data,
-            pos: 0,
-            next_start: 0,
-        }
+        RankRuns { data: &self.data, pos: 0, next_start: 0 }
     }
 
     /// Every position, in increasing order.
@@ -145,10 +131,7 @@ impl RankSetBuilder {
         if self.run_len > 0 && rank == self.run_start + self.run_len {
             self.run_len += 1;
         } else {
-            debug_assert!(
-                self.run_len == 0 || rank > self.run_start + self.run_len,
-                "ranks must increase"
-            );
+            debug_assert!(self.run_len == 0 || rank > self.run_start + self.run_len, "ranks must increase");
             self.flush();
             self.run_start = rank;
             self.run_len = 1;
@@ -183,20 +166,104 @@ impl RankSetBuilder {
     pub fn finish(mut self) -> RankSet {
         self.flush();
         self.data.shrink_to_fit();
-        RankSet {
-            data: self.data,
-            count: self.count,
-            end: self.prev_end,
-        }
+        RankSet { data: self.data, count: self.count, end: self.prev_end }
     }
 }
 
-/// Notes sorted by start tick, compactly encoded.
+/// Notes per part of [`CompactRecords`] (a multiple of the note store's chunk).
+pub(crate) const PART: usize = 1 << 16;
+/// Most bytes one note takes: two 64-bit and two 32-bit varints and the word.
+const NOTE_MAX: usize = 10 + 10 + 4 + 5 + 5;
+/// Room [`put_note`] needs: its last value is written as eight bytes.
+const NOTE_ROOM: usize = NOTE_MAX + 8;
+
+/// Some of the notes of a [`CompactRecords`], decodable on their own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Part {
+    data: Vec<u8>,
+    /// The start of the note before the part's first (0 for the first part).
+    base: u64,
+}
+
+/// Notes sorted by start tick, compactly encoded. They are kept in parts of [`PART`] notes, so large edits are encoded
+/// and decoded on several threads; the parts' bytes one after another are one plain encoding.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompactRecords {
-    data: Vec<u8>,
+    parts: Vec<Part>,
     count: usize,
     last_start: u64,
+}
+
+/// Writes one note after a note at `prev` to `b[at..]`, which has [`NOTE_ROOM`]; returns where it ends.
+#[inline(always)]
+fn put_note(b: &mut [u8], at: usize, prev: u64, r: &NoteRecord) -> usize {
+    let mut at = put_uvarint_at(b, at, r.start_tick - prev);
+    at = put_uvarint_at(b, at, r.duration_ticks);
+    let mut word = r.attrs.raw();
+    if r.sub.0 != 0 {
+        word |= SUB_FOLLOWS;
+    }
+    if r.group != 0 {
+        word |= GROUP_FOLLOWS;
+    }
+    b[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    at += 4;
+    if r.sub.0 != 0 {
+        at = put_uvarint_at(b, at, u64::from(r.sub.0));
+    }
+    if r.group != 0 {
+        at = put_uvarint_at(b, at, u64::from(r.group));
+    }
+    at
+}
+
+/// The note at `pos` of `data` (after a note at `prev`).
+#[inline(always)]
+fn get_note(data: &[u8], pos: &mut usize, prev: u64) -> Option<NoteRecord> {
+    let delta = get_uvarint(data, pos)?;
+    let dur = get_uvarint(data, pos)?;
+    let raw = data.get(*pos..*pos + 4)?;
+    *pos += 4;
+    let word = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    let attrs = NoteAttrs::from_raw(word & !(SUB_FOLLOWS | GROUP_FOLLOWS))?;
+    let sub = if word & SUB_FOLLOWS != 0 {
+        SubchannelId(u32::try_from(get_uvarint(data, pos)?).ok()?)
+    } else {
+        SubchannelId::MAIN
+    };
+    let group = if word & GROUP_FOLLOWS != 0 { u32::try_from(get_uvarint(data, pos)?).ok()? } else { 0 };
+    Some(NoteRecord { start_tick: prev.checked_add(delta)?, duration_ticks: dur, attrs, sub, group })
+}
+
+/// What encodes one part: the notes in order, gathered in a small block.
+pub(crate) struct PartWriter<'a> {
+    out: &'a mut Vec<u8>,
+    block: [u8; 4096],
+    at: usize,
+    last: u64,
+    count: usize,
+    sorted: bool,
+}
+
+impl PartWriter<'_> {
+    #[inline(always)]
+    pub(crate) fn push(&mut self, r: &NoteRecord) {
+        if r.start_tick < self.last {
+            self.sorted = false;
+            return;
+        }
+        if self.at + NOTE_ROOM > self.block.len() {
+            self.flush();
+        }
+        self.at = put_note(&mut self.block, self.at, self.last, r);
+        self.last = r.start_tick;
+        self.count += 1;
+    }
+
+    fn flush(&mut self) {
+        self.out.extend_from_slice(&self.block[..self.at]);
+        self.at = 0;
+    }
 }
 
 impl CompactRecords {
@@ -204,111 +271,106 @@ impl CompactRecords {
         CompactRecords::default()
     }
 
-    /// The encoded notes and their count (history journal).
-    pub(crate) fn raw(&self) -> (&[u8], usize) {
-        (&self.data, self.count)
+    /// The bytes of the plain encoding, in order (history journal).
+    pub(crate) fn raw(&self) -> impl Iterator<Item = &[u8]> + '_ {
+        self.parts.iter().map(|p| &p.data[..])
     }
 
-    /// Rebuilds records from [`CompactRecords::raw`], validating every note
-    /// (`None` for damaged data).
-    pub(crate) fn from_raw(data: Vec<u8>, count: usize) -> Option<CompactRecords> {
-        let mut r = CompactRecords {
-            data,
-            count,
-            last_start: 0,
-        };
-        let mut it = r.iter();
-        let mut last = 0u64;
-        for _ in 0..count {
-            last = it.next()?.start_tick;
-        }
-        if it.pos != r.data.len() {
-            return None;
-        }
-        r.last_start = last;
-        Some(r)
-    }
-
-    pub fn with_capacity_notes(n: usize) -> Self {
-        CompactRecords {
-            data: Vec::with_capacity(n.saturating_mul(7)),
-            count: 0,
-            last_start: 0,
-        }
-    }
-
-    /// Like [`CompactRecords::with_capacity_notes`], but reports allocation failure
-    /// instead of aborting.
-    pub fn try_with_capacity_notes(n: usize) -> Result<Self, std::collections::TryReserveError> {
-        let mut data = Vec::new();
-        data.try_reserve(n.saturating_mul(7))?;
-        Ok(CompactRecords {
-            data,
-            count: 0,
-            last_start: 0,
-        })
-    }
-
-    /// Encodes records sorted by start; `None` if they are not sorted or memory is
-    /// short.
-    pub fn try_from_sorted(records: &[NoteRecord]) -> Option<Self> {
-        let mut c = CompactRecords::try_with_capacity_notes(records.len()).ok()?;
-        for r in records {
-            if !c.push(r) {
-                return None;
+    /// Rebuilds records from their plain encoding, validating every note (`None` for damaged data).
+    pub(crate) fn from_raw(data: &[u8], count: usize) -> Option<CompactRecords> {
+        let mut parts = Vec::new();
+        let (mut pos, mut last, mut left) = (0, 0, count);
+        while left > 0 {
+            let (from, base) = (pos, last);
+            for _ in 0..left.min(PART) {
+                last = get_note(data, &mut pos, last)?.start_tick;
             }
+            left -= left.min(PART);
+            parts.push(Part { data: data[from..pos].to_vec(), base });
         }
-        c.shrink();
-        Some(c)
+        (pos == data.len()).then_some(CompactRecords { parts, count, last_start: last })
     }
 
-    /// Appends a note. Starts must be non-decreasing; returns `false` (and adds
-    /// nothing) otherwise.
+    /// `n` notes encoded part by part on several threads: `write(from, to)` pushes the notes `from..to` and `start(k)`
+    /// is the start of note `k`. `None` if they are not sorted or fewer than announced.
+    pub(crate) fn build(
+        n: usize, start: impl Fn(usize) -> u64 + Sync, write: impl Fn(usize, usize, &mut PartWriter<'_>) + Sync,
+    ) -> Option<Self> {
+        let parts = crate::par::map(n.div_ceil(PART), crate::par::threads(n), |p| {
+            let (from, to) = (p * PART, ((p + 1) * PART).min(n));
+            let base = if from == 0 { 0 } else { start(from - 1) };
+            // Typical notes take seven bytes; the exact size is kept.
+            let mut out = Vec::new();
+            out.try_reserve((to - from) * 9).ok()?;
+            let mut w = PartWriter { out: &mut out, block: [0; 4096], at: 0, last: base, count: 0, sorted: true };
+            write(from, to, &mut w);
+            w.flush();
+            let ok = w.sorted && w.count == to - from;
+            let last = w.last;
+            out.shrink_to_fit();
+            ok.then_some((Part { data: out, base }, last))
+        });
+        let mut last_start = 0;
+        let mut kept = Vec::with_capacity(parts.len());
+        for part in parts {
+            let (part, last) = part?;
+            last_start = last;
+            kept.push(part);
+        }
+        Some(CompactRecords { parts: kept, count: n, last_start })
+    }
+
+    /// Encodes records sorted by start; `None` if they are not sorted or memory is short.
+    pub fn try_from_sorted<N: AsNote>(records: &[N]) -> Option<Self> {
+        CompactRecords::build(
+            records.len(),
+            |k| records[k].start(),
+            |from, to, w| records[from..to].iter().for_each(|r| w.push(&r.note())),
+        )
+    }
+
+    /// Appends a note. Starts must be non-decreasing; returns `false` (and adds nothing) otherwise.
     #[inline]
     pub fn push(&mut self, r: &NoteRecord) -> bool {
-        let NoteRecord {
-            start_tick,
-            duration_ticks,
-            attrs,
-            sub,
-            group,
-        } = *r;
-        self.push_parts(start_tick, duration_ticks, attrs, sub.0, group)
-    }
-
-    /// [`CompactRecords::push`] from the note's columns (no record built).
-    #[inline(always)]
-    pub fn push_parts(
-        &mut self,
-        start: u64,
-        dur: u64,
-        attrs: NoteAttrs,
-        sub: u32,
-        group: u32,
-    ) -> bool {
-        if start < self.last_start {
+        if r.start_tick < self.last_start {
             return false;
         }
-        let d = &mut self.data;
-        put_uvarint(d, start - self.last_start);
-        put_uvarint(d, dur);
-        let mut word = attrs.raw();
-        if sub != 0 {
-            word |= SUB_FOLLOWS;
+        if self.count.is_multiple_of(PART) {
+            self.parts.push(Part { data: Vec::new(), base: self.last_start });
         }
-        if group != 0 {
-            word |= GROUP_FOLLOWS;
-        }
-        d.extend_from_slice(&word.to_le_bytes());
-        if sub != 0 {
-            put_uvarint(d, u64::from(sub));
-        }
-        if group != 0 {
-            put_uvarint(d, u64::from(group));
-        }
-        self.last_start = start;
+        let part = self.parts.last_mut().expect("a started part");
+        let mut b = [0; NOTE_ROOM];
+        let len = put_note(&mut b, 0, self.last_start, r);
+        part.data.extend_from_slice(&b[..len]);
+        self.last_start = r.start_tick;
         self.count += 1;
         true
+    }
+
+    /// [`CompactRecords::push`] that also returns `false` when memory is short.
+    pub(crate) fn try_push(&mut self, r: &NoteRecord) -> bool {
+        let room = self
+            .parts
+            .last_mut()
+            .is_none_or(|p| p.data.capacity() - p.data.len() >= NOTE_MAX || p.data.try_reserve(NOTE_MAX).is_ok());
+        room && self.push(r)
+    }
+
+    /// Every note changed by `f`, which keeps their order and turns a start `t`
+    /// into `start(t)`. `None` if a note cannot be changed so.
+    pub(crate) fn mapped(
+        &self, start: impl Fn(u64) -> Option<u64> + Sync, f: impl Fn(NoteRecord) -> Option<NoteRecord> + Sync,
+    ) -> Option<Self> {
+        CompactRecords::build(
+            self.count,
+            |k| start(self.parts[(k + 1) / PART].base).unwrap_or(u64::MAX),
+            |from, _, w| {
+                for r in self.part(from / PART) {
+                    let Some(r) = f(r) else { return };
+                    w.push(&r);
+                }
+            },
+        )
     }
 
     #[inline]
@@ -322,25 +384,45 @@ impl CompactRecords {
     }
 
     pub fn shrink(&mut self) {
-        self.data.shrink_to_fit();
+        for p in &mut self.parts {
+            p.data.shrink_to_fit();
+        }
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.data.capacity()
+        let parts = self.parts.capacity() * std::mem::size_of::<Part>();
+        parts + self.parts.iter().map(|p| p.data.capacity()).sum::<usize>()
     }
 
     pub fn iter(&self) -> CompactIter<'_> {
+        self.iter_part(0, self.count)
+    }
+
+    /// How many parts [`CompactRecords::part`] has.
+    pub(crate) fn part_count(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// The notes of part `p`: number `p * PART` on, [`PART`] of them (fewer in the last part).
+    pub(crate) fn part(&self, p: usize) -> CompactIter<'_> {
+        self.iter_part(p, (self.count - p * PART).min(PART))
+    }
+
+    fn iter_part(&self, p: usize, remaining: usize) -> CompactIter<'_> {
+        let rest = &self.parts[p.min(self.parts.len())..];
         CompactIter {
-            data: &self.data,
+            data: rest.first().map_or(&[], |p| &p.data),
+            rest: rest.get(1..).unwrap_or_default(),
             pos: 0,
-            start: 0,
-            remaining: self.count,
+            start: rest.first().map_or(0, |p| p.base),
+            remaining,
         }
     }
 }
 
 pub struct CompactIter<'a> {
     data: &'a [u8],
+    rest: &'a [Part],
     pos: usize,
     start: u64,
     remaining: usize,
@@ -349,35 +431,19 @@ pub struct CompactIter<'a> {
 impl Iterator for CompactIter<'_> {
     type Item = NoteRecord;
 
+    #[inline]
     fn next(&mut self) -> Option<NoteRecord> {
         if self.remaining == 0 {
             return None;
         }
-        let delta = get_uvarint(self.data, &mut self.pos)?;
-        let dur = get_uvarint(self.data, &mut self.pos)?;
-        let raw = self.data.get(self.pos..self.pos + 4)?;
-        self.pos += 4;
-        let word = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-        let attrs = NoteAttrs::from_raw(word & !(SUB_FOLLOWS | GROUP_FOLLOWS))?;
-        let sub = if word & SUB_FOLLOWS != 0 {
-            SubchannelId(u32::try_from(get_uvarint(self.data, &mut self.pos)?).ok()?)
-        } else {
-            SubchannelId::MAIN
-        };
-        let group = if word & GROUP_FOLLOWS != 0 {
-            u32::try_from(get_uvarint(self.data, &mut self.pos)?).ok()?
-        } else {
-            0
-        };
-        self.start = self.start.checked_add(delta)?;
+        if self.pos == self.data.len() {
+            let (next, rest) = self.rest.split_first()?;
+            (self.data, self.rest, self.pos, self.start) = (&next.data, rest, 0, next.base);
+        }
+        let r = get_note(self.data, &mut self.pos, self.start)?;
+        self.start = r.start_tick;
         self.remaining -= 1;
-        Some(NoteRecord {
-            start_tick: self.start,
-            duration_ticks: dur,
-            attrs,
-            sub,
-            group,
-        })
+        Some(r)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -385,11 +451,10 @@ impl Iterator for CompactIter<'_> {
     }
 }
 
-/// A reversible change to an ordered list: items removed from it (indices in the
-/// list *before* the change, ascending) and items inserted (indices in the list
-/// *after* the change, ascending). Applying and reverting are exact inverses and
-/// verify that the list is in the expected state, so a patch can never be applied
-/// to the wrong list. Cost is O(list length + patch size).
+/// A reversible change to an ordered list: items removed from it (indices in the list *before* the change, ascending)
+/// and items inserted (indices in the list *after* the change, ascending). Applying and reverting are exact inverses
+/// and verify that the list is in the expected state, so a patch can never be applied to the wrong list. Cost is O(list
+/// length + patch size).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListPatch<T> {
     removed: Vec<(usize, T)>,
@@ -398,10 +463,7 @@ pub struct ListPatch<T> {
 
 impl<T> Default for ListPatch<T> {
     fn default() -> Self {
-        ListPatch {
-            removed: Vec::new(),
-            inserted: Vec::new(),
-        }
+        ListPatch { removed: Vec::new(), inserted: Vec::new() }
     }
 }
 
@@ -436,18 +498,14 @@ impl<T: Clone + PartialEq> ListPatch<T> {
 
     /// Every item the patch holds (removed and inserted).
     pub fn items(&self) -> impl Iterator<Item = &T> + '_ {
-        self.removed
-            .iter()
-            .chain(self.inserted.iter())
-            .map(|(_, t)| t)
+        self.removed.iter().chain(self.inserted.iter()).map(|(_, t)| t)
     }
 
     pub fn heap_bytes(&self) -> usize {
         (self.removed.capacity() + self.inserted.capacity()) * std::mem::size_of::<(usize, T)>()
     }
 
-    /// Before → after. Returns false (leaving `list` unchanged) when `list` is not
-    /// in the patch's "before" state.
+    /// Before → after. Returns false (leaving `list` unchanged) when `list` is not in the patch's "before" state.
     pub fn apply(&self, list: &mut Vec<T>) -> bool {
         transform(list, &self.removed, &self.inserted)
     }
@@ -462,11 +520,7 @@ fn strictly_ascending<T>(v: &[(usize, T)]) -> bool {
     v.windows(2).all(|w| w[0].0 < w[1].0)
 }
 
-fn transform<T: Clone + PartialEq>(
-    list: &mut Vec<T>,
-    take: &[(usize, T)],
-    put: &[(usize, T)],
-) -> bool {
+fn transform<T: Clone + PartialEq>(list: &mut Vec<T>, take: &[(usize, T)], put: &[(usize, T)]) -> bool {
     if !strictly_ascending(take) || !strictly_ascending(put) {
         return false;
     }
@@ -524,14 +578,8 @@ mod tests {
         let s = b.finish();
         assert_eq!(s.len(), 8);
         assert_eq!(s.end(), 1_000_001);
-        assert_eq!(
-            s.runs().collect::<Vec<_>>(),
-            vec![(0, 3), (5, 1), (9, 3), (1_000_000, 1)]
-        );
-        assert_eq!(
-            s.iter().collect::<Vec<_>>(),
-            vec![0, 1, 2, 5, 9, 10, 11, 1_000_000]
-        );
+        assert_eq!(s.runs().collect::<Vec<_>>(), vec![(0, 3), (5, 1), (9, 3), (1_000_000, 1)]);
+        assert_eq!(s.iter().collect::<Vec<_>>(), vec![0, 1, 2, 5, 9, 10, 11, 1_000_000]);
         let all = RankSet::all(5_000_000);
         assert_eq!(all.len(), 5_000_000);
         assert!(all.heap_bytes() < 16, "{}", all.heap_bytes());
@@ -543,13 +591,7 @@ mod tests {
     fn compact_records_roundtrip() {
         let a = |p, v, c| NoteAttrs::new(p, v, c, 64, NoteOffKind::NoteOff).unwrap();
         let recs = vec![
-            NoteRecord {
-                start_tick: 0,
-                duration_ticks: 0,
-                attrs: a(0, 1, 0),
-                sub: Default::default(),
-                group: 0,
-            },
+            NoteRecord { start_tick: 0, duration_ticks: 0, attrs: a(0, 1, 0), sub: Default::default(), group: 0 },
             NoteRecord {
                 start_tick: 0,
                 duration_ticks: u64::MAX,
@@ -580,10 +622,7 @@ mod tests {
         for (removed, inserted) in [
             (vec![3usize], vec![(3usize, 1000u32)]),
             (vec![0, 1, 50, 99], vec![(0, 7), (60, 8)]),
-            (
-                (0..40).map(|i| i * 2).collect::<Vec<_>>(),
-                (0..20).map(|i| (i * 3, 5000 + i as u32)).collect(),
-            ),
+            ((0..40).map(|i| i * 2).collect::<Vec<_>>(), (0..20).map(|i| (i * 3, 5000 + i as u32)).collect()),
             (vec![], vec![(100, 1)]),
         ] {
             let mut p = ListPatch::new();

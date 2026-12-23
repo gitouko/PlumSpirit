@@ -5,15 +5,8 @@ use std::rc::Rc;
 const SPEC: &str = "{title='Fixture',content={id='root',kind='column',children={{id='name',kind='text',label='Name',value='original'},{id='toggle',kind='toggle',value=true},{id='canvas',kind='canvas',primitives={{kind='line',x1=0,y1=0,x2=1,y2=1}}}}}}";
 pub(super) fn host(grant: bool, interactive: bool) -> (Host, Receiver<Arc<Shared>>) {
     let h = Host::new(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            ..Default::default()
-        },
-        if grant {
-            vec![Capability::UiPanels]
-        } else {
-            vec![]
-        },
+        Limits { memory: 16 * 1024 * 1024, ..Default::default() },
+        if grant { vec![Capability::UiPanels] } else { vec![] },
     )
     .unwrap();
     h.lua.set_app_data(NativeBudget::isolated(32 * 1024 * 1024));
@@ -33,11 +26,7 @@ pub(super) fn clear(h: &Host) {
     h.lua.gc_collect().unwrap();
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
 }
-pub(super) fn driver(
-    h: &Host,
-    rx: Receiver<Arc<Shared>>,
-    f: impl Fn(&Arc<Shared>) -> mlua::Result<()> + 'static,
-) {
+pub(super) fn driver(h: &Host, rx: Receiver<Arc<Shared>>, f: impl Fn(&Arc<Shared>) -> mlua::Result<()> + 'static) {
     let rx = Rc::new(rx);
     h.lua
         .globals()
@@ -55,42 +44,23 @@ pub(super) fn driver(
         .unwrap();
 }
 fn event(kind: &'static str, id: &str) -> Event {
-    Event {
-        kind,
-        id: id.into(),
-        value: InputValue::None,
-        pointer: None,
-        revision: 1,
-        sequence: 0,
-    }
+    Event { kind, id: id.into(), value: InputValue::None, pointer: None, revision: 1, sequence: 0 }
 }
 #[test]
 fn panel_permission_user_invocation_and_plain_schema_limits_fail_without_effects() {
     let (h, _) = host(false, true);
-    assert_eq!(
-        h.run("denied.lua", &format!("plum.ui.open_panel({SPEC})"))
-            .unwrap_err()
-            .category,
-        Category::Capability
-    );
+    assert_eq!(h.run("denied.lua", &format!("plum.ui.open_panel({SPEC})")).unwrap_err().category, Category::Capability);
     clear(&h);
     let (h, _) = host(true, false);
     assert_eq!(
-        h.run("lifecycle.lua", &format!("plum.ui.open_panel({SPEC})"))
-            .unwrap_err()
-            .category,
+        h.run("lifecycle.lua", &format!("plum.ui.open_panel({SPEC})")).unwrap_err().category,
         Category::Capability
     );
     clear(&h);
     let (h, _) = host(true, true);
     h.lua
         .globals()
-        .set(
-            "validate",
-            h.lua
-                .create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true))
-                .unwrap(),
-        )
+        .set("validate", h.lua.create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true)).unwrap())
         .unwrap();
     run(
         &h,
@@ -155,7 +125,15 @@ fn bounded_queue_overflow_survives_pcall_and_drops_the_entire_job() {
         }
         Ok(())
     });
-    assert_eq!(h.run("overflow.lua",&format!("local p=plum.ui.open_panel({SPEC});drive(p);pcall(function()p:next_event()end);return 'caught'")).unwrap_err().category,Category::Budget);
+    assert_eq!(
+        h.run(
+            "overflow.lua",
+            &format!("local p=plum.ui.open_panel({SPEC});drive(p);pcall(function()p:next_event()end);return 'caught'")
+        )
+        .unwrap_err()
+        .category,
+        Category::Budget
+    );
     clear(&h);
 }
 #[test]
@@ -165,27 +143,12 @@ fn surface_cancel_cannot_be_caught_to_publish_previously_staged_commits() {
         model::{Bpm, PlumDocument},
     };
     let (h, rx) = host(true, true);
-    let caps = Arc::new(
-        [
-            Capability::UiPanels,
-            Capability::ReadProject,
-            Capability::EditNotes,
-        ]
-        .into_iter()
-        .collect(),
-    );
+    let caps = Arc::new([Capability::UiPanels, Capability::ReadProject, Capability::EditNotes].into_iter().collect());
     h.lua.set_app_data(super::super::handles::Granted(caps));
-    let document = Arc::new(PlumDocument::new_project(
-        "Cancel".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let document = Arc::new(PlumDocument::new_project("Cancel".into(), Bpm::DEFAULT, 960));
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&document);
-    h.set_world(Some(super::super::World::new(
-        Arc::clone(&document),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(super::super::World::new(Arc::clone(&document), history.incarnations().snapshot())));
     driver(&h, rx, |s| {
         s.fail(CANCELED);
         Ok(())
@@ -193,10 +156,7 @@ fn surface_cancel_cannot_be_caught_to_publish_previously_staged_commits() {
     let script = format!(
         "local tx=plum.transaction{{label='Pending'}};tx:insert_notes(plum.project.current():track(1),{{{{start=0,gate=120,key=60}}}});tx:commit();local p=plum.ui.open_panel({SPEC});drive(p);assert(not pcall(function()p:next_event()end));return true"
     );
-    assert_eq!(
-        h.run("cancel-commit.lua", &script).unwrap_err().category,
-        Category::Canceled
-    );
+    assert_eq!(h.run("cancel-commit.lua", &script).unwrap_err().category, Category::Canceled);
     assert!(h.take_commits().is_none());
     assert_eq!(document.note_count(), 0);
     clear(&h);
@@ -218,10 +178,7 @@ fn worker_wait_wakes_with_typed_data_then_eagerly_expires_retained_panels() {
     );
     handle.join().unwrap();
     h.lua.gc_collect().unwrap();
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
     run(
         &h,
         "assert(not pcall(function()saved:info()end));assert(not pcall(function()saved:update{content={id='x',kind='label'}}end));assert(not saved:close());saved=nil",
@@ -232,32 +189,20 @@ fn worker_wait_wakes_with_typed_data_then_eagerly_expires_retained_panels() {
 fn programmatic_close_allows_apply_and_native_quota_failure_does_not_open_a_surface() {
     let (h, rx) = host(true, true);
     driver(&h, rx, |_| Ok(()));
-    run(
-        &h,
-        &format!("local p=plum.ui.open_panel({SPEC});drive(p);p:close()"),
-    );
+    run(&h, &format!("local p=plum.ui.open_panel({SPEC});drive(p);p:close()"));
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(4096));
     h.lua.app_data_mut::<Session>().unwrap().interactive = true;
-    assert_eq!(
-        h.run("quota.lua", &format!("plum.ui.open_panel({SPEC})"))
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(h.run("quota.lua", &format!("plum.ui.open_panel({SPEC})")).unwrap_err().category, Category::Budget);
     clear(&h);
 }
 
 pub(crate) fn native_panel(
-    spec: &str,
-    body: impl Fn(&Arc<Shared>) -> mlua::Result<()> + 'static,
+    spec: &str, body: impl Fn(&Arc<Shared>) -> mlua::Result<()> + 'static,
 ) -> Result<crate::lua::Plain, crate::lua::ScriptError> {
     let (h, rx) = host(true, true);
     driver(&h, rx, body);
-    let result = h.run(
-        "native-egui.lua",
-        &format!("local p=plum.ui.open_panel({spec});drive(p);p:close()"),
-    );
+    let result = h.run("native-egui.lua", &format!("local p=plum.ui.open_panel({spec});drive(p);p:close()"));
     h.lua.gc_collect().unwrap();
     result
 }
@@ -266,12 +211,7 @@ fn tabs_and_lists_validate_plain_shapes_values_and_total_option_memory() {
     let (h, _) = host(true, true);
     h.lua
         .globals()
-        .set(
-            "validate",
-            h.lua
-                .create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true))
-                .unwrap(),
-        )
+        .set("validate", h.lua.create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true)).unwrap())
         .unwrap();
     run(
         &h,
@@ -337,12 +277,9 @@ fn list_event_boundary_delivers_512_to_lua_and_rejects_513() {
         Ok(())
     });
     assert_eq!(
-        h.run(
-            "bad-list-event.lua",
-            &format!("local p=plum.ui.open_panel({SPEC});drive(p);p:next_event(0)")
-        )
-        .unwrap_err()
-        .category,
+        h.run("bad-list-event.lua", &format!("local p=plum.ui.open_panel({SPEC});drive(p);p:next_event(0)"))
+            .unwrap_err()
+            .category,
         Category::Budget
     );
     clear(&h);

@@ -1,33 +1,24 @@
-//! Notes of the same channel and key that overlap in one exported chunk
-//! (v0.9 V09-S23 step 4, V09-0102, contract §172; the policy and what each
-//! reader gets: `docs/EXPORT_CERTIFICATION.md`).
+//! Notes of the same channel and key that overlap in one exported chunk (v0.9 V09-S23 step 4, V09-0102, contract §172;
+//! the policy and what each reader gets: `docs/EXPORT_CERTIFICATION.md`).
 //!
-//! A MIDI Note Off names a channel and a key, not a note. When notes of the
-//! same channel and key overlap in one track chunk, the reader decides which
-//! open note each ending closes: PlumSpirit's import (and the validation
-//! after every export) ends the **oldest** open note first; Kiva ends the
-//! **newest** (`docs/references/v0_9/KIVA.md`).
+//! A MIDI Note Off names a channel and a key, not a note. When notes of the same channel and key overlap in one track
+//! chunk, the reader decides which open note each ending closes: PlumSpirit's import (and the validation after every
+//! export) ends the **oldest** open note first; Kiva ends the **newest** (`docs/references/v0_9/KIVA.md`).
 //!
 //! # The export order (deterministic)
 //!
-//! * Notes are written by start tick. Endings at a tick come before the
-//!   starts at that tick — a note that ends where the next one begins never
-//!   overlaps it — and endings at one tick in the order their notes started
-//!   (`midi::export` module docs).
-//! * At one tick the notes keep the project's order, except that notes of
-//!   the same channel and key are written **shortest first**
-//!   ([`NoteWriteOrder`]). Simultaneous Note Ons can be written in any order,
-//!   and this one lets a reader that ends the oldest note first give each of
-//!   them its own length, velocity and ending.
+//! * Notes are written by start tick. Endings at a tick come before the starts at that tick — a note that ends where
+//!   the next one begins never overlaps it — and endings at one tick in the order their notes started (`midi::export`
+//!   module docs).
+//! * At one tick the notes keep the project's order, except that notes of the same channel and key are written
+//!   **shortest first** ([`NoteWriteOrder`]). Simultaneous Note Ons can be written in any order, and this one lets a
+//!   reader that ends the oldest note first give each of them its own length, velocity and ending.
 //!
-//! With this order such a reader rebuilds every note of a channel and key
-//! exactly unless one of them starts after another and ends before it
-//! (*nested*): a Standard MIDI file cannot express that for this reader, and
-//! no order of the events changes it. A reader that ends the newest note
-//! first rebuilds nested notes exactly and pairs *staggered* ones (a note
-//! that starts inside another and ends after it) differently. No order
-//! serves both rules; the file holds exactly the Note On and Note Off events
-//! written, and [`SameKeyOverlaps`] counts the notes readers may pair
+//! With this order such a reader rebuilds every note of a channel and key exactly unless one of them starts after
+//! another and ends before it (*nested*): a Standard MIDI file cannot express that for this reader, and no order of the
+//! events changes it. A reader that ends the newest note first rebuilds nested notes exactly and pairs *staggered* ones
+//! (a note that starts inside another and ends after it) differently. No order serves both rules; the file holds
+//! exactly the Note On and Note Off events written, and [`SameKeyOverlaps`] counts the notes readers may pair
 //! differently, for the disclosure ([`same_key_disclosure`]).
 
 use super::error::group_digits;
@@ -43,13 +34,11 @@ fn key_index(a: NoteAttrs) -> usize {
 /// readers may pair differently: see the module docs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SameKeyOverlaps {
-    /// Notes that start while a note of the same channel and key that
-    /// started earlier is still sounding (notes that start together are not
-    /// counted: every reader rebuilds the same lengths for them).
+    /// Notes that start while a note of the same channel and key that started earlier is still sounding (notes that
+    /// start together are not counted: every reader rebuilds the same lengths for them).
     pub starts_inside: u64,
-    /// Of those, the notes that also end before such a note ends (nested).
-    /// When a chunk has any, a reader that ends the oldest open note first —
-    /// PlumSpirit's import — pairs some of its notes differently.
+    /// Of those, the notes that also end before such a note ends (nested). When a chunk has any, a reader that ends the
+    /// oldest open note first — PlumSpirit's import — pairs some of its notes differently.
     pub nested: u64,
 }
 
@@ -72,27 +61,23 @@ struct KeyState {
     /// The last tick at which several notes started on this channel and key
     /// (set by [`NoteWriteOrder::count_together`]; a lone note leaves it).
     tick: u64,
-    /// For `tick`: the latest end of the notes that started before it, the
-    /// latest end of its notes seen so far, and whether two of them came
-    /// longer first.
+    /// For `tick`: the latest end of the notes that started before it, the latest end of its notes seen so far, and
+    /// whether two of them came longer first.
     before: u64,
     at_tick: u64,
     out_of_order: bool,
 }
 
-/// A [`KeyState`] per channel and key (keys above 127 only reach the
-/// experimental 256-key file). A channel's 256 entries are allocated on its
-/// first note: a chunk usually uses one or two channels, so a chunk costs
-/// kilobytes, not a full 16 × 256 table.
+/// A [`KeyState`] per channel and key (keys above 127 only reach the experimental 256-key file). A channel's 256
+/// entries are allocated on its first note: a chunk usually uses one or two channels, so a chunk costs kilobytes, not a
+/// full 16 × 256 table.
 struct KeyTable {
     channels: [Option<Box<[KeyState; 256]>>; 16],
 }
 
 impl KeyTable {
     fn new() -> Self {
-        KeyTable {
-            channels: Default::default(),
-        }
+        KeyTable { channels: Default::default() }
     }
 
     #[inline]
@@ -109,18 +94,14 @@ fn new_channel() -> Box<[KeyState; 256]> {
     Box::new([KeyState::default(); 256])
 }
 
-/// A chunk's notes (sorted by start) in the order their Note Ons are
-/// written, counting [`SameKeyOverlaps`] on the way when asked to
-/// ([`NoteWriteOrder::counting`]). O(1) extra work per note: a tick's notes
-/// are buffered only when more than one starts there, and only the notes of
-/// a channel and key found out of order (longer first) are sorted. Memory: a
-/// 10 KB table per channel used, and the largest group of notes that start
-/// together.
+/// A chunk's notes (sorted by start) in the order their Note Ons are written, counting [`SameKeyOverlaps`] on the way
+/// when asked to ([`NoteWriteOrder::counting`]). O(1) extra work per note: a tick's notes are buffered only when more
+/// than one starts there, and only the notes of a channel and key found out of order (longer first) are sorted. Memory:
+/// a 10 KB table per channel used, and the largest group of notes that start together.
 pub struct NoteWriteOrder<'a> {
     notes: Box<dyn Iterator<Item = NoteView> + 'a>,
     next: Option<NoteView>,
-    /// Notes of the current tick (when it has several), in write order;
-    /// already counted.
+    /// Notes of the current tick (when it has several), in write order; already counted.
     batch: Vec<NoteView>,
     at: usize,
     keys: KeyTable,
@@ -147,9 +128,8 @@ impl<'a> NoteWriteOrder<'a> {
         }
     }
 
-    /// Also counts [`SameKeyOverlaps`] (the writer and the snapshot's report
-    /// do; a reader of the events, such as the validation, need not). Call
-    /// before the first note is taken.
+    /// Also counts [`SameKeyOverlaps`] (the writer and the snapshot's report do; a reader of the events, such as the
+    /// validation, need not). Call before the first note is taken.
     pub fn counting(mut self) -> Self {
         self.counting = true;
         self
@@ -170,10 +150,8 @@ impl<'a> NoteWriteOrder<'a> {
         }
     }
 
-    /// Counts `n`, the only note starting at its tick. Notes arrive by start
-    /// tick, so every note seen before started earlier and `all` is all it
-    /// needs (`tick` and `before` belong to
-    /// [`NoteWriteOrder::count_together`]).
+    /// Counts `n`, the only note starting at its tick. Notes arrive by start tick, so every note seen before started
+    /// earlier and `all` is all it needs (`tick` and `before` belong to [`NoteWriteOrder::count_together`]).
     #[inline]
     fn count(&mut self, n: &NoteView) {
         let s = self.keys.get(n.attrs);
@@ -192,9 +170,8 @@ impl<'a> NoteWriteOrder<'a> {
         }
     }
 
-    /// Counts the batch — several notes starting at tick `t` (the count does
-    /// not depend on their order). Returns true when two notes of one
-    /// channel and key came longer first.
+    /// Counts the batch — several notes starting at tick `t` (the count does not depend on their order). Returns true
+    /// when two notes of one channel and key came longer first.
     fn count_together(&mut self, t: u64) -> bool {
         let mut inside = 0u64;
         let mut nested = 0u64;
@@ -220,8 +197,7 @@ impl<'a> NoteWriteOrder<'a> {
                 s.at_tick = end;
             }
         }
-        // (Without counting, `all` is not kept for lone notes and these
-        // counts mean nothing: they are dropped.)
+        // (Without counting, `all` is not kept for lone notes and these counts mean nothing: they are dropped.)
         if self.counting {
             self.overlaps.starts_inside += inside;
             self.overlaps.nested += nested;
@@ -229,9 +205,8 @@ impl<'a> NoteWriteOrder<'a> {
         out_of_order
     }
 
-    /// Buffers and counts the notes starting at the tick of `first` and
-    /// `second` (the first two), puts them in write order and returns the
-    /// first.
+    /// Buffers and counts the notes starting at the tick of `first` and `second` (the first two), puts them in write
+    /// order and returns the first.
     #[inline(never)]
     fn gather(&mut self, first: NoteView, second: NoteView) -> NoteView {
         let t = first.start_tick;
@@ -251,9 +226,8 @@ impl<'a> NoteWriteOrder<'a> {
         self.batch[0]
     }
 
-    /// Reorders the notes of each channel and key found out of order among
-    /// the places they hold in the batch, shortest first (equal lengths keep
-    /// their order); every other note stays where it is.
+    /// Reorders the notes of each channel and key found out of order among the places they hold in the batch, shortest
+    /// first (equal lengths keep their order); every other note stays where it is.
     #[cold]
     fn shortest_first(&mut self) {
         self.places.clear();
@@ -301,17 +275,9 @@ impl Iterator for NoteWriteOrder<'_> {
 /// "1, 3 and 7" (1-based), at most eight numbers and a count of the rest.
 fn track_list(tracks: &[usize]) -> String {
     const SHOWN: usize = 8;
-    let names: Vec<String> = tracks
-        .iter()
-        .take(SHOWN)
-        .map(|t| (t + 1).to_string())
-        .collect();
+    let names: Vec<String> = tracks.iter().take(SHOWN).map(|t| (t + 1).to_string()).collect();
     if tracks.len() > SHOWN {
-        return format!(
-            "{} and {} more",
-            names.join(", "),
-            group_digits((tracks.len() - SHOWN) as u64)
-        );
+        return format!("{} and {} more", names.join(", "), group_digits((tracks.len() - SHOWN) as u64));
     }
     match names.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
@@ -319,23 +285,14 @@ fn track_list(tracks: &[usize]) -> String {
     }
 }
 
-/// The disclosure for a file whose chunks hold notes that start inside a
-/// note of the same channel and key (`None` when none does). `tracks`:
-/// document track and its overlaps ([`WriteStats::same_key`]);
-/// `reopen_differently`: the document tracks PlumSpirit's import pairs
-/// differently (the validation's finding after an export, or the tracks with
-/// nested notes before one).
+/// The disclosure for a file whose chunks hold notes that start inside a note of the same channel and key (`None` when
+/// none does). `tracks`: document track and its overlaps ([`WriteStats::same_key`]); `reopen_differently`: the document
+/// tracks PlumSpirit's import pairs differently (the validation's finding after an export, or the tracks with nested
+/// notes before one).
 ///
 /// [`WriteStats::same_key`]: super::export::WriteStats::same_key
-pub fn same_key_disclosure(
-    tracks: &[(usize, SameKeyOverlaps)],
-    reopen_differently: &[usize],
-) -> Option<String> {
-    let with: Vec<usize> = tracks
-        .iter()
-        .filter(|(_, o)| o.any())
-        .map(|&(t, _)| t)
-        .collect();
+pub fn same_key_disclosure(tracks: &[(usize, SameKeyOverlaps)], reopen_differently: &[usize]) -> Option<String> {
+    let with: Vec<usize> = tracks.iter().filter(|(_, o)| o.any()).map(|&(t, _)| t).collect();
     if with.is_empty() {
         return None;
     }
@@ -351,27 +308,16 @@ pub fn same_key_disclosure(
         track_list(&with),
     );
     if total.nested > 0 {
-        s.push_str(&format!(
-            " {} of them end before the note they start inside.",
-            group_digits(total.nested)
-        ));
+        s.push_str(&format!(" {} of them end before the note they start inside.", group_digits(total.nested)));
     }
     if reopen_differently.is_empty() {
         s.push_str(" PlumSpirit reopens every note exactly.");
     } else {
         s.push_str(&format!(
             " When the file is reopened, PlumSpirit pairs some notes of {} {} differently, so their lengths change{}.",
-            if reopen_differently.len() == 1 {
-                "track"
-            } else {
-                "tracks"
-            },
+            if reopen_differently.len() == 1 { "track" } else { "tracks" },
             track_list(reopen_differently),
-            if reopen_differently.len() < with.len() {
-                "; the other tracks reopen exactly"
-            } else {
-                ""
-            }
+            if reopen_differently.len() < with.len() { "; the other tracks reopen exactly" } else { "" }
         ));
     }
     Some(s)
@@ -396,17 +342,7 @@ mod tests {
 
     fn run(notes: Vec<NoteView>) -> (Vec<(u64, u64, u8, u8)>, SameKeyOverlaps) {
         let mut o = NoteWriteOrder::new(Box::new(notes.into_iter())).counting();
-        let v = o
-            .by_ref()
-            .map(|n| {
-                (
-                    n.start_tick,
-                    n.duration_ticks,
-                    n.attrs.pitch(),
-                    n.attrs.velocity(),
-                )
-            })
-            .collect();
+        let v = o.by_ref().map(|n| (n.start_tick, n.duration_ticks, n.attrs.pitch(), n.attrs.velocity())).collect();
         (v, o.overlaps())
     }
 
@@ -435,38 +371,17 @@ mod tests {
                 (5, 1, 60, 7),
             ]
         );
-        // The note at 5 starts inside the 50- and 100-tick notes and ends
-        // before them.
-        assert_eq!(
-            o,
-            SameKeyOverlaps {
-                starts_inside: 1,
-                nested: 1
-            }
-        );
+        // The note at 5 starts inside the 50- and 100-tick notes and ends before them.
+        assert_eq!(o, SameKeyOverlaps { starts_inside: 1, nested: 1 });
     }
 
     #[test]
     fn an_order_that_is_already_right_is_kept_exactly() {
-        let notes = vec![
-            note(0, 10, 60, 1),
-            note(0, 10, 60, 2),
-            note(0, 20, 60, 3),
-            note(0, 5, 61, 4),
-            note(3, 1, 61, 5),
-        ];
+        let notes =
+            vec![note(0, 10, 60, 1), note(0, 10, 60, 2), note(0, 20, 60, 3), note(0, 5, 61, 4), note(3, 1, 61, 5)];
         let (v, _) = run(notes.clone());
-        let expected: Vec<_> = notes
-            .iter()
-            .map(|n| {
-                (
-                    n.start_tick,
-                    n.duration_ticks,
-                    n.attrs.pitch(),
-                    n.attrs.velocity(),
-                )
-            })
-            .collect();
+        let expected: Vec<_> =
+            notes.iter().map(|n| (n.start_tick, n.duration_ticks, n.attrs.pitch(), n.attrs.velocity())).collect();
         assert_eq!(v, expected);
     }
 
@@ -487,21 +402,12 @@ mod tests {
         let (_, o) = run(vec![note(0, 100, 60, 1), note(0, 30, 60, 2)]);
         assert!(!o.any());
         // Touching notes and other keys: not counted.
-        let (_, o) = run(vec![
-            note(0, 100, 60, 1),
-            note(50, 100, 61, 2),
-            note(100, 5, 60, 3),
-        ]);
+        let (_, o) = run(vec![note(0, 100, 60, 1), note(50, 100, 61, 2), note(100, 5, 60, 3)]);
         assert!(!o.any());
-        // A zero-length note inside a longer one is nested; at its start or
-        // its end it is not.
+        // A zero-length note inside a longer one is nested; at its start or its end it is not.
         let (_, o) = run(vec![note(0, 100, 60, 1), note(40, 0, 60, 2)]);
         assert_eq!((o.starts_inside, o.nested), (1, 1));
-        let (_, o) = run(vec![
-            note(0, 100, 60, 1),
-            note(0, 0, 60, 2),
-            note(100, 0, 60, 3),
-        ]);
+        let (_, o) = run(vec![note(0, 100, 60, 1), note(0, 0, 60, 2), note(100, 0, 60, 3)]);
         assert!(!o.any());
         // Other channels are other keys.
         let mut b = note(50, 10, 60, 2);
@@ -523,20 +429,14 @@ mod tests {
 
     #[test]
     fn the_disclosure_names_the_tracks_and_what_reopens_differently() {
-        let o = |i: u64, n: u64| SameKeyOverlaps {
-            starts_inside: i,
-            nested: n,
-        };
+        let o = |i: u64, n: u64| SameKeyOverlaps { starts_inside: i, nested: n };
         assert_eq!(same_key_disclosure(&[], &[]), None);
         assert_eq!(same_key_disclosure(&[(0, o(0, 0))], &[]), None);
         let s = same_key_disclosure(&[(0, o(3, 0))], &[]).unwrap();
         assert!(s.starts_with("3 note(s) in track 1 start while"), "{s}");
         assert!(s.ends_with("PlumSpirit reopens every note exactly."), "{s}");
         let s = same_key_disclosure(&[(0, o(1_200, 2)), (4, o(1, 0))], &[0]).unwrap();
-        assert!(
-            s.starts_with("1,201 note(s) in tracks 1 and 5 start"),
-            "{s}"
-        );
+        assert!(s.starts_with("1,201 note(s) in tracks 1 and 5 start"), "{s}");
         assert!(s.contains(" 2 of them end before"), "{s}");
         assert!(
             s.ends_with(
@@ -547,10 +447,7 @@ mod tests {
         let many: Vec<(usize, SameKeyOverlaps)> = (0..12).map(|t| (t, o(1, 1))).collect();
         let all: Vec<usize> = (0..12).collect();
         let s = same_key_disclosure(&many, &all).unwrap();
-        assert!(
-            s.contains("tracks 1, 2, 3, 4, 5, 6, 7, 8 and 4 more"),
-            "{s}"
-        );
+        assert!(s.contains("tracks 1, 2, 3, 4, 5, 6, 7, 8 and 4 more"), "{s}");
         assert!(s.ends_with("so their lengths change."), "{s}");
     }
 }

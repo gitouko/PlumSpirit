@@ -1,16 +1,13 @@
-//! Semantic parameter editors for tool windows (v0.8 §182–§188): bars for
-//! ordered values, an interval grid, rhythm cells, per-entry menus, colour
-//! swatches for subchannels, a point canvas (paths, polygons, wells, magnets,
-//! free nodes), the four-corner projective quad, a box, a 2D lattice, a mesh,
-//! an octave of pitch-class keys, pitch ranges, track lists, positions on a
-//! ruler, number sets, pairs, a colour — and the curve editor. Which one a
-//! parameter gets is `plumspirit_engine::transform::editors::editor`. Comma
-//! text stays reachable as "Edit Raw Values" (`raw` in the tool window).
+//! Semantic parameter editors for tool windows (v0.8 §182–§188): bars for ordered values, an interval grid, rhythm
+//! cells, per-entry menus, colour swatches for subchannels, a point canvas (paths, polygons, wells, magnets, free
+//! nodes), the four-corner projective quad, a box, a 2D lattice, a mesh, an octave of pitch-class keys, pitch ranges,
+//! track lists, positions on a ruler, number sets, pairs, a colour — and the curve editor. Which one a parameter gets
+//! is `plumspirit_engine::transform::editors::editor`. Comma text stays reachable as "Edit Raw Values" (`raw` in the
+//! tool window).
 //!
-//! Interaction rules (all editors): a press acts at its press origin, hit
-//! radii are in screen points ([`model::HIT`]), the editor takes keyboard
-//! focus on a press so Delete removes the selected point / entry instead of
-//! notes, and every change is returned at once (live Preview).
+//! Interaction rules (all editors): a press acts at its press origin, hit radii are in screen points ([`model::HIT`]),
+//! the editor takes keyboard focus on a press so Delete removes the selected point / entry instead of notes, and every
+//! change is returned at once (live Preview).
 
 pub mod model;
 
@@ -27,8 +24,7 @@ pub struct EditorCtx<'a> {
     pub sub_colors: &'a [Color32],
     /// Track labels ("1 · Piano"), in project order.
     pub tracks: &'a [String],
-    /// The project's key range (v0.9: pitch editors span 0–255 in 256-Key
-    /// Mode).
+    /// The project's key range (v0.9: pitch editors span 0–255 in 256-Key Mode).
     pub keys: plumspirit_engine::model::project::KeyRange,
 }
 
@@ -39,8 +35,7 @@ struct State {
     dragging: Option<usize>,
     last: Option<usize>,
     paint: Option<bool>,
-    /// Press origin of a point grab and whether it passed the drag
-    /// threshold ([`model::DRAG_THRESHOLD`]).
+    /// Press origin of a point grab and whether it passed the drag threshold ([`model::DRAG_THRESHOLD`]).
     origin: Option<(f32, f32)>,
     armed: bool,
 }
@@ -105,14 +100,7 @@ fn pointer(ui: &Ui, resp: &Response) -> Ptr {
 }
 
 fn map_of(r: Rect, x: (f64, f64), y: (f64, f64)) -> Map {
-    Map {
-        left: r.left(),
-        top: r.top(),
-        right: r.right(),
-        bottom: r.bottom(),
-        x,
-        y,
-    }
+    Map { left: r.left(), top: r.top(), right: r.right(), bottom: r.bottom(), x, y }
 }
 
 fn pos(m: &Map, x: f64, y: f64) -> Pos2 {
@@ -134,13 +122,11 @@ fn canvas(ui: &mut Ui, size: Vec2) -> (Rect, Response, egui::Painter) {
     (rect, resp, painter)
 }
 
-/// A plot with draggable points (v0.8, Wave Q fix): the pointer is sensed
-/// over the whole allocated area while values map into it inset by the hit
-/// radius, so a point drawn on the plot's border — a value at an end of its
-/// range — can be grabbed anywhere within [`model::HIT`] of its centre (with
-/// [`canvas`] its outer half lay outside the sensed area and a press on the
-/// point's centre did nothing). Returns the plot rectangle (map values into
-/// it), the response over the whole area and a painter for both.
+/// A plot with draggable points (v0.8, Wave Q fix): the pointer is sensed over the whole allocated area while values
+/// map into it inset by the hit radius, so a point drawn on the plot's border — a value at an end of its range — can be
+/// grabbed anywhere within [`model::HIT`] of its centre (with [`canvas`] its outer half lay outside the sensed area and
+/// a press on the point's centre did nothing). Returns the plot rectangle (map values into it), the response over the
+/// whole area and a painter for both.
 fn point_canvas(ui: &mut Ui, size: Vec2) -> (Rect, Response, egui::Painter) {
     let (outer, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let rect = outer.shrink(model::HIT);
@@ -157,15 +143,7 @@ fn point_canvas(ui: &mut Ui, size: Vec2) -> (Rect, Response, egui::Painter) {
 }
 
 fn grid_stroke(ui: &Ui) -> Stroke {
-    Stroke::new(
-        1.0,
-        ui.visuals()
-            .widgets
-            .noninteractive
-            .bg_stroke
-            .color
-            .gamma_multiply(0.55),
-    )
+    Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.55))
 }
 
 fn accent(ui: &Ui) -> Color32 {
@@ -176,61 +154,23 @@ fn width(ui: &Ui) -> f32 {
     ui.available_width().clamp(200.0, 340.0)
 }
 
-/// Draws the editor for list parameter values `cur`; returns the new list
-/// when it changed this frame.
+/// Draws the editor for list parameter values `cur`; returns the new list when it changed this frame.
 #[allow(clippy::too_many_arguments)]
 pub fn list_editor(
-    ui: &mut Ui,
-    id: egui::Id,
-    editor: Editor,
-    cur: &[i64],
-    min: i64,
-    max: i64,
-    max_len: usize,
-    ctx: &EditorCtx,
+    ui: &mut Ui, id: egui::Id, editor: Editor, cur: &[i64], min: i64, max: i64, max_len: usize, ctx: &EditorCtx,
 ) -> Option<Vec<i64>> {
     let mut v = cur.to_vec();
     let changed = match editor {
         Editor::Sequence(l) => bars(ui, id, &mut v, min, max, max_len, l, BarKind::Plain, ctx),
-        Editor::Intervals(l) => bars(
-            ui,
-            id,
-            &mut v,
-            min,
-            max,
-            max_len,
-            l,
-            BarKind::Intervals,
-            ctx,
-        ),
-        Editor::Bezier => bars(
-            ui,
-            id,
-            &mut v,
-            min,
-            max,
-            4,
-            Labels::Index,
-            BarKind::Bezier,
-            ctx,
-        ),
-        Editor::Subchannels { set: false } => bars(
-            ui,
-            id,
-            &mut v,
-            min,
-            max,
-            max_len,
-            Labels::Index,
-            BarKind::Palette,
-            ctx,
-        ),
+        Editor::Intervals(l) => bars(ui, id, &mut v, min, max, max_len, l, BarKind::Intervals, ctx),
+        Editor::Bezier => bars(ui, id, &mut v, min, max, 4, Labels::Index, BarKind::Bezier, ctx),
+        Editor::Subchannels { set: false } => {
+            bars(ui, id, &mut v, min, max, max_len, Labels::Index, BarKind::Palette, ctx)
+        }
         Editor::Subchannels { set: true } => sub_set(ui, &mut v, max, max_len, ctx),
         Editor::Steps(l) => steps(ui, id, &mut v, max_len, l),
         Editor::Choices(c, l) => choices(ui, id, &mut v, c, max_len, l),
-        Editor::Points { per, shape } => {
-            points(ui, id, &mut v, usize::from(per), shape, min, max, max_len)
-        }
+        Editor::Points { per, shape } => points(ui, id, &mut v, usize::from(per), shape, min, max, max_len),
         Editor::PitchPoint => pitch_point(ui, id, &mut v, ctx.keys.max_pitch()),
         Editor::Quad { offsets } => quad(ui, id, &mut v, offsets, min, max),
         Editor::Rect => rect_editor(ui, id, &mut v, min, max),
@@ -263,14 +203,7 @@ enum BarKind {
 /// small, otherwise the values with headroom (dragging past the top grows it).
 fn bar_view(vals: &[i64], min: i64, max: i64, kind: BarKind, subs: usize) -> (i64, i64) {
     if kind == BarKind::Palette {
-        let top = vals
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(0)
-            .max(subs as i64 - 1)
-            .max(3)
-            + 2;
+        let top = vals.iter().copied().max().unwrap_or(0).max(subs as i64 - 1).max(3) + 2;
         return (min.max(0), top.min(max));
     }
     if max - min <= 400 {
@@ -279,43 +212,25 @@ fn bar_view(vals: &[i64], min: i64, max: i64, kind: BarKind, subs: usize) -> (i6
     let lo = vals.iter().copied().min().unwrap_or(0).min(0);
     let hi = vals.iter().copied().max().unwrap_or(0).max(0);
     let pad = ((hi - lo) / 2).max(8);
-    (
-        (lo - if lo < 0 { pad } else { 0 }).max(min),
-        (hi + pad).min(max),
-    )
+    ((lo - if lo < 0 { pad } else { 0 }).max(min), (hi + pad).min(max))
 }
 
-const INTERVALS: [&str; 12] = [
-    "unison", "m2", "M2", "m3", "M3", "P4", "tritone", "P5", "m6", "M6", "m7", "M7",
-];
+const INTERVALS: [&str; 12] = ["unison", "m2", "M2", "m3", "M3", "P4", "tritone", "P5", "m6", "M6", "m7", "M7"];
 
 fn interval_name(v: i64) -> String {
     let o = v.abs() / 12;
     let n = INTERVALS[(v.abs() % 12) as usize];
     let sign = if v < 0 { "−" } else { "+" };
-    if o == 0 {
-        format!("{sign}{} ({n})", v.abs())
-    } else {
-        format!("{sign}{} ({n} + {o} oct)", v.abs())
-    }
+    if o == 0 { format!("{sign}{} ({n})", v.abs()) } else { format!("{sign}{} ({n} + {o} oct)", v.abs()) }
 }
 
 fn entry_color(ctx: &EditorCtx, pos: i64) -> Option<Color32> {
-    usize::try_from(pos)
-        .ok()
-        .and_then(|p| ctx.sub_colors.get(p).copied())
+    usize::try_from(pos).ok().and_then(|p| ctx.sub_colors.get(p).copied())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn bars(
-    ui: &mut Ui,
-    id: egui::Id,
-    v: &mut Vec<i64>,
-    min: i64,
-    max: i64,
-    max_len: usize,
-    labels: Labels,
-    kind: BarKind,
+    ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, min: i64, max: i64, max_len: usize, labels: Labels, kind: BarKind,
     ctx: &EditorCtx,
 ) -> bool {
     let mut st = load(ui, id);
@@ -368,16 +283,47 @@ fn bars(
         let base = 0i64.clamp(lo, hi) as f64;
         let hover = resp.hover_pos();
         let mut tip = None;
+        // v1.2 (contract §030): thousands of entries (Claw's stages) are drawn as one min … max column per pixel
+        // instead of a rectangle per entry, so a frame costs O(entries) once and paints O(width).
+        if w < 2.0 {
+            let cols = rect.width().max(1.0) as usize;
+            let fill = accent(ui).gamma_multiply(0.6);
+            for c in 0..cols {
+                let a = c * n / cols;
+                let z = ((c + 1) * n / cols).max(a + 1).min(n);
+                let (mut mn, mut mx) = (i64::MAX, i64::MIN);
+                for &val in &b.vals[a..z] {
+                    mn = mn.min(val);
+                    mx = mx.max(val);
+                }
+                let y0 = pos(&m, 0.0, (mn.max(lo).min(hi) as f64).min(base)).y;
+                let y1 = pos(&m, 0.0, (mx.max(lo).min(hi) as f64).max(base)).y;
+                let x = rect.left() + c as f32;
+                p.line_segment([Pos2::new(x, y0.min(y1)), Pos2::new(x, y0.max(y1))], Stroke::new(1.0, fill));
+            }
+            if let Some(i) = b.selected.filter(|&i| i < n) {
+                let x = rect.left() + rect.width() * (i as f32 + 0.5) / n as f32;
+                p.line_segment(
+                    [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                    Stroke::new(1.5, ui.visuals().text_color()),
+                );
+            }
+            if let Some(h) = hover {
+                let i = (((h.x - rect.left()) / rect.width()) * n as f32).floor().clamp(0.0, (n - 1) as f32) as usize;
+                if let Some(val) = b.vals.get(i) {
+                    tip = Some(format!("{}: {val}", labels.label(i)));
+                }
+            }
+        }
         for (i, &val) in b.vals.iter().enumerate() {
+            if w < 2.0 {
+                break;
+            }
             let x0 = rect.left() + w * i as f32;
             let r = Rect::from_x_y_ranges(
                 (x0 + 1.0)..=(x0 + w - 1.0).max(x0 + 1.5),
-                pos(&m, 0.0, val.max(lo).min(hi) as f64)
-                    .y
-                    .min(pos(&m, 0.0, base).y)
-                    ..=pos(&m, 0.0, val.max(lo).min(hi) as f64)
-                        .y
-                        .max(pos(&m, 0.0, base).y),
+                pos(&m, 0.0, val.max(lo).min(hi) as f64).y.min(pos(&m, 0.0, base).y)
+                    ..=pos(&m, 0.0, val.max(lo).min(hi) as f64).y.max(pos(&m, 0.0, base).y),
             );
             let fill = match kind {
                 BarKind::Palette => entry_color(ctx, val).unwrap_or(accent(ui).gamma_multiply(0.6)),
@@ -426,17 +372,11 @@ fn bars(
                 .map(|k| {
                     let t = k as f64 / 40.0;
                     let u = 1.0 - t;
-                    let y = u * u * u * c[0]
-                        + 3.0 * u * u * t * c[1]
-                        + 3.0 * u * t * t * c[2]
-                        + t * t * t * c[3];
+                    let y = u * u * u * c[0] + 3.0 * u * u * t * c[1] + 3.0 * u * t * t * c[2] + t * t * t * c[3];
                     Pos2::new(rect.left() + rect.width() * t as f32, pos(&m, 0.0, y).y)
                 })
                 .collect();
-            p.add(egui::Shape::line(
-                pts,
-                Stroke::new(1.5, ui.visuals().text_color()),
-            ));
+            p.add(egui::Shape::line(pts, Stroke::new(1.5, ui.visuals().text_color())));
         }
         let resp = match tip {
             Some(t) => resp.on_hover_text(t),
@@ -445,27 +385,22 @@ fn bars(
         let _ = resp;
         ui.horizontal(|ui| {
             if kind != BarKind::Bezier {
-                if ui
-                    .small_button("−")
-                    .on_hover_text("Remove the last entry")
-                    .clicked()
-                    && b.vals.len() > 1
-                {
+                if ui.small_button("−").on_hover_text("Remove the last entry").clicked() && b.vals.len() > 1 {
                     changed |= b.pop();
                 }
                 if ui.small_button("+").on_hover_text("Add an entry").clicked() {
                     let last = b.vals.last().copied().unwrap_or(0);
-                    let nv = if kind == BarKind::Palette {
-                        last + 1
-                    } else {
-                        last
-                    };
+                    let nv = if kind == BarKind::Palette { last + 1 } else { last };
                     changed |= b.push(nv);
                 }
                 ui.label(
-                    egui::RichText::new(format!("{} entries", b.vals.len()))
-                        .weak()
-                        .small(),
+                    egui::RichText::new(if max_len > 64 {
+                        format!("{} of up to {max_len} entries", b.vals.len())
+                    } else {
+                        format!("{} entries", b.vals.len())
+                    })
+                    .weak()
+                    .small(),
                 );
             }
             if let Some(i) = b.selected.filter(|&i| i < b.vals.len()) {
@@ -473,23 +408,106 @@ fn bars(
                 let mut x = b.vals[i];
                 let disp = if kind == BarKind::Palette { 1 } else { 0 };
                 let mut shown = x + disp;
-                if ui
-                    .add(
-                        crate::ui::stepper::Stepper::new(&mut shown)
-                            .range((min + disp)..=(max + disp)),
-                    )
-                    .changed()
-                {
+                if ui.add(crate::ui::stepper::Stepper::new(&mut shown).range((min + disp)..=(max + disp))).changed() {
                     x = shown - disp;
                     changed |= b.set_selected(x);
                 }
             }
         });
+        if labels == Labels::Stage || max_len > 64 {
+            changed |= list_tools(ui, &mut b, max_len);
+        }
         st.selected = b.selected;
         st.last = b.last;
         *v = b.vals;
     });
     store(ui, id, st);
+    changed
+}
+
+/// v1.2 (contract §030): editing tools for long lists (Claw's stages) — insert / duplicate / move the selected entry,
+/// set the count, copy and paste the whole list (the copy also goes to the system clipboard as comma-separated text,
+/// which the Raw view accepts).
+fn list_tools(ui: &mut Ui, b: &mut Bars, max_len: usize) -> bool {
+    let clip_id = egui::Id::new("v12-list-clipboard");
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        let sel = b.selected.filter(|&i| i < b.vals.len());
+        let room = b.vals.len() < max_len;
+        if ui
+            .add_enabled(room, egui::Button::new("Insert").small())
+            .on_hover_text("Insert an entry before the selected one (at the end when none is selected)")
+            .clicked()
+        {
+            let at = sel.unwrap_or(b.vals.len());
+            let v = sel.map_or(0, |i| b.vals[i]);
+            b.vals.insert(at, v);
+            b.selected = Some(at);
+            changed = true;
+        }
+        if ui
+            .add_enabled(room && sel.is_some(), egui::Button::new("Duplicate").small())
+            .on_hover_text("Copy the selected entry right after it")
+            .clicked()
+            && let Some(i) = sel
+        {
+            b.vals.insert(i + 1, b.vals[i]);
+            b.selected = Some(i + 1);
+            changed = true;
+        }
+        if ui
+            .add_enabled(sel.is_some_and(|i| i > 0), egui::Button::new("◀").small())
+            .on_hover_text("Move the selected entry one place earlier")
+            .clicked()
+            && let Some(i) = sel
+        {
+            b.vals.swap(i, i - 1);
+            b.selected = Some(i - 1);
+            changed = true;
+        }
+        if ui
+            .add_enabled(sel.is_some_and(|i| i + 1 < b.vals.len()), egui::Button::new("▶").small())
+            .on_hover_text("Move the selected entry one place later")
+            .clicked()
+            && let Some(i) = sel
+        {
+            b.vals.swap(i, i + 1);
+            b.selected = Some(i + 1);
+            changed = true;
+        }
+        let mut count = b.vals.len();
+        ui.label("Count");
+        if ui
+            .add(egui::DragValue::new(&mut count).range(1..=max_len).speed(1.0))
+            .on_hover_text("Set the number of entries: new ones repeat the last entry")
+            .changed()
+        {
+            let last = b.vals.last().copied().unwrap_or(0);
+            b.vals.resize(count.clamp(1, max_len), last);
+            b.selected = b.selected.filter(|&i| i < b.vals.len());
+            changed = true;
+        }
+        if ui.small_button("Copy").on_hover_text("Copy the whole list").clicked() {
+            let text = b.vals.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",");
+            ui.ctx().copy_text(text);
+            let vals = b.vals.clone();
+            ui.data_mut(|d| d.insert_temp(clip_id, vals));
+        }
+        let clip: Option<Vec<i64>> = ui.data(|d| d.get_temp(clip_id));
+        if ui
+            .add_enabled(clip.is_some(), egui::Button::new("Paste").small())
+            .on_hover_text("Replace the list with the copied one (clamped to this list's range and length)")
+            .clicked()
+            && let Some(c) = clip
+        {
+            let vals: Vec<i64> = c.iter().take(max_len).map(|v| (*v).clamp(b.min, b.max)).collect();
+            if !vals.is_empty() {
+                b.vals = vals;
+                b.selected = None;
+                changed = true;
+            }
+        }
+    });
     changed
 }
 
@@ -503,10 +521,7 @@ fn steps(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, max_len: usize, labels: La
         let cw = (width(ui) / n as f32).clamp(10.0, 26.0);
         let (rect, resp, p) = canvas(ui, Vec2::new(cw * n as f32, 26.0));
         let m = map_of(rect, (0.0, 1.0), (0.0, 1.0));
-        let mut c = Cells {
-            on: v.iter().map(|&x| x != 0).collect(),
-            paint: st.paint,
-        };
+        let mut c = Cells { on: v.iter().map(|&x| x != 0).collect(), paint: st.paint };
         let ev = pointer(ui, &resp);
         if let Some(o) = ev.press {
             changed |= c.press(&m, o.x);
@@ -527,13 +542,10 @@ fn steps(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, max_len: usize, labels: La
                 p.rect_stroke(r, 0.0, grid_stroke(ui), egui::StrokeKind::Inside);
             }
         }
-        let hov = resp.hover_pos().and_then(|h| c.index_at(&m, h.x)).map(|i| {
-            format!(
-                "{}: {}",
-                labels.label(i),
-                if c.on[i] { "on" } else { "off" }
-            )
-        });
+        let hov = resp
+            .hover_pos()
+            .and_then(|h| c.index_at(&m, h.x))
+            .map(|i| format!("{}: {}", labels.label(i), if c.on[i] { "on" } else { "off" }));
         resp.on_hover_text(hov.unwrap_or_else(|| "Click to switch a cell · drag to paint".into()));
         ui.horizontal(|ui| {
             if ui.small_button("−").clicked() && c.on.len() > 1 {
@@ -544,11 +556,7 @@ fn steps(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, max_len: usize, labels: La
                 c.on.push(false);
                 changed = true;
             }
-            ui.label(
-                egui::RichText::new(format!("{} cells", c.on.len()))
-                    .weak()
-                    .small(),
-            );
+            ui.label(egui::RichText::new(format!("{} cells", c.on.len())).weak().small());
         });
         st.paint = c.paint;
         *v = c.on.iter().map(|&b| i64::from(b)).collect();
@@ -557,14 +565,7 @@ fn steps(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, max_len: usize, labels: La
     changed
 }
 
-fn choices(
-    ui: &mut Ui,
-    id: egui::Id,
-    v: &mut Vec<i64>,
-    names: &[&str],
-    max_len: usize,
-    labels: Labels,
-) -> bool {
+fn choices(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, names: &[&str], max_len: usize, labels: Labels) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
         ui.horizontal_wrapped(|ui| {
@@ -573,23 +574,16 @@ fn choices(
                 let mut c = (*x).clamp(0, names.len() as i64 - 1) as usize;
                 let before = c;
                 ui.label(egui::RichText::new(labels.label(i)).weak().small());
-                egui::ComboBox::from_id_salt(id.with(i))
-                    .selected_text(names[c])
-                    .width(88.0)
-                    .show_ui(ui, |ui| {
-                        for (k, n) in names.iter().enumerate() {
-                            ui.selectable_value(&mut c, k, *n);
-                        }
-                    });
+                egui::ComboBox::from_id_salt(id.with(i)).selected_text(names[c]).width(88.0).show_ui(ui, |ui| {
+                    for (k, n) in names.iter().enumerate() {
+                        ui.selectable_value(&mut c, k, *n);
+                    }
+                });
                 if c != before {
                     *x = c as i64;
                     changed = true;
                 }
-                if ui
-                    .small_button("×")
-                    .on_hover_text("Remove this entry")
-                    .clicked()
-                {
+                if ui.small_button("×").on_hover_text("Remove this entry").clicked() {
                     remove = Some(i);
                 }
             }
@@ -609,22 +603,14 @@ fn choices(
 /// A set of subchannel positions as swatches (sorted, unique).
 fn sub_set(ui: &mut Ui, v: &mut Vec<i64>, max: i64, max_len: usize, ctx: &EditorCtx) -> bool {
     let mut changed = false;
-    let shown = (v.iter().copied().max().unwrap_or(0) + 2)
-        .max(ctx.sub_colors.len() as i64)
-        .max(4)
-        .min(max + 1)
-        .min(64);
+    let shown = (v.iter().copied().max().unwrap_or(0) + 2).max(ctx.sub_colors.len() as i64).max(4).min(max + 1).min(64);
     ui.horizontal_wrapped(|ui| {
         for pos in 0..shown {
             let on = v.contains(&pos);
             let col = entry_color(ctx, pos).unwrap_or(ui.visuals().widgets.inactive.bg_fill);
             let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
             let p = ui.painter();
-            p.rect_filled(
-                r.shrink(2.0),
-                0.0,
-                if on { col } else { col.gamma_multiply(0.25) },
-            );
+            p.rect_filled(r.shrink(2.0), 0.0, if on { col } else { col.gamma_multiply(0.25) });
             if on {
                 p.rect_stroke(
                     r.shrink(1.0),
@@ -641,11 +627,7 @@ fn sub_set(ui: &mut Ui, v: &mut Vec<i64>, max: i64, max_len: usize, ctx: &Editor
                 ui.visuals().strong_text_color(),
             );
             if resp
-                .on_hover_text(format!(
-                    "Subchannel {} ({})",
-                    pos + 1,
-                    if on { "included" } else { "not included" }
-                ))
+                .on_hover_text(format!("Subchannel {} ({})", pos + 1, if on { "included" } else { "not included" }))
                 .clicked()
             {
                 if on {
@@ -663,8 +645,7 @@ fn sub_set(ui: &mut Ui, v: &mut Vec<i64>, max: i64, max_len: usize, ctx: &Editor
 
 // ------------------------------------------------------------------ points
 
-/// The value box shown for point lists: the parameter range clipped to a
-/// margin around the selection box (0 … 1000 ‰).
+/// The value box shown for point lists: the parameter range clipped to a margin around the selection box (0 … 1000 ‰).
 fn point_view(min: i64, max: i64) -> (f64, f64) {
     ((min as f64).max(-600.0), (max as f64).min(1600.0))
 }
@@ -673,12 +654,7 @@ fn draw_box(ui: &Ui, p: &egui::Painter, m: &Map) {
     let a = pos(m, 0.0, 0.0);
     let b = pos(m, 1000.0, 1000.0);
     let r = Rect::from_two_pos(a, b);
-    p.rect_stroke(
-        r,
-        0.0,
-        Stroke::new(1.0, ui.visuals().weak_text_color()),
-        egui::StrokeKind::Middle,
-    );
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Middle);
     let g = grid_stroke(ui);
     for k in 1..4 {
         let t = k as f64 * 250.0;
@@ -688,17 +664,8 @@ fn draw_box(ui: &Ui, p: &egui::Painter, m: &Map) {
 }
 
 fn handle(ui: &Ui, p: &egui::Painter, at: Pos2, selected: bool, label: Option<&str>) {
-    let c = if selected {
-        accent(ui)
-    } else {
-        Color32::TRANSPARENT
-    };
-    p.circle(
-        at,
-        if selected { 5.0 } else { 4.0 },
-        c,
-        Stroke::new(1.3, ui.visuals().text_color()),
-    );
+    let c = if selected { accent(ui) } else { Color32::TRANSPARENT };
+    p.circle(at, if selected { 5.0 } else { 4.0 }, c, Stroke::new(1.3, ui.visuals().text_color()));
     if let Some(l) = label {
         p.text(
             at + Vec2::new(6.0, -6.0),
@@ -738,9 +705,8 @@ fn drive(ui: &Ui, resp: &Response, m: &Map, pts: &mut Points, st: &mut State) ->
     if ev.delete {
         changed |= pts.delete_selected();
     }
-    // Keyboard focus follows the selection: Delete then removes the point,
-    // never notes; with nothing selected the app's shortcuts work again. A
-    // field that holds the focus (typing a point's x / y) keeps it.
+    // Keyboard focus follows the selection: Delete then removes the point, never notes; with nothing selected the app's
+    // shortcuts work again. A field that holds the focus (typing a point's x / y) keeps it.
     if pts.selected.is_some() {
         if !resp.has_focus() && ui.memory(|m| m.focused().is_none()) {
             resp.request_focus();
@@ -757,14 +723,7 @@ fn drive(ui: &Ui, resp: &Response, m: &Map, pts: &mut Points, st: &mut State) ->
 
 #[allow(clippy::too_many_arguments)]
 fn points(
-    ui: &mut Ui,
-    id: egui::Id,
-    v: &mut Vec<i64>,
-    per: usize,
-    shape: Shape,
-    min: i64,
-    max: i64,
-    max_len: usize,
+    ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, per: usize, shape: Shape, min: i64, max: i64, max_len: usize,
 ) -> bool {
     let mut st = load(ui, id);
     let mut changed = false;
@@ -847,12 +806,7 @@ fn pitch_point(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, top: u8) -> bool {
             let y = pos(&m, 0.0, f64::from(o * 12)).y;
             p.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], g);
         }
-        let mut pts = Points::new(
-            vec![(v[0] as f64, v[1] as f64)],
-            Order::Free,
-            (0.0, 1000.0),
-            (0.0, topf),
-        );
+        let mut pts = Points::new(vec![(v[0] as f64, v[1] as f64)], Order::Free, (0.0, 1000.0), (0.0, topf));
         pts.fixed = true;
         if drive(ui, &resp, &m, &mut pts, &mut st) {
             v[0] = pts.pts[0].0.round() as i64;
@@ -863,17 +817,13 @@ fn pitch_point(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, top: u8) -> bool {
         resp.on_hover_text("Drag the pivot: across = time (‰ of the selection), up = pitch");
         ui.horizontal(|ui| {
             ui.label("x ‰");
-            changed |= ui
-                .add(crate::ui::stepper::Stepper::new(&mut v[0]).range(0..=1000))
-                .changed();
+            changed |= ui.add(crate::ui::stepper::Stepper::new(&mut v[0]).range(0..=1000)).changed();
             ui.label("pitch");
             changed |= ui
                 .add(
                     crate::ui::stepper::Stepper::new(&mut v[1])
                         .range(0..=i64::from(top))
-                        .custom_formatter(|n, _| {
-                            plumspirit_engine::model::note::pitch_name(n.clamp(0.0, topf) as u8)
-                        }),
+                        .custom_formatter(|n, _| plumspirit_engine::model::note::pitch_name(n.clamp(0.0, topf) as u8)),
                 )
                 .changed();
         });
@@ -885,8 +835,7 @@ fn pitch_point(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, top: u8) -> bool {
 const CORNERS: [&str; 4] = ["BL", "BR", "TR", "TL"];
 const BOX: [(f64, f64); 4] = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0)];
 
-/// The four-corner projective editor (§187): drag BL / BR / TR / TL, or
-/// type them.
+/// The four-corner projective editor (§187): drag BL / BR / TR / TL, or type them.
 fn quad(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, offsets: bool, min: i64, max: i64) -> bool {
     let mut st = load(ui, id);
     let mut changed = false;
@@ -899,11 +848,7 @@ fn quad(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, offsets: bool, min: i64, ma
         let abs: Vec<(f64, f64)> = (0..4)
             .map(|k| {
                 let (x, y) = (v[k * 2] as f64, v[k * 2 + 1] as f64);
-                if offsets {
-                    (BOX[k].0 + x, BOX[k].1 + y)
-                } else {
-                    (x, y)
-                }
+                if offsets { (BOX[k].0 + x, BOX[k].1 + y) } else { (x, y) }
             })
             .collect();
         let (lo, hi) = (min as f64, max as f64);
@@ -918,47 +863,30 @@ fn quad(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, offsets: bool, min: i64, ma
         if drive(ui, &resp, &m, &mut pts, &mut st) {
             for k in 0..4 {
                 let (x, y) = pts.pts[k];
-                let (x, y) = if offsets {
-                    (x - BOX[k].0, y - BOX[k].1)
-                } else {
-                    (x, y)
-                };
+                let (x, y) = if offsets { (x - BOX[k].0, y - BOX[k].1) } else { (x, y) };
                 v[k * 2] = (x.round() as i64).clamp(min, max);
                 v[k * 2 + 1] = (y.round() as i64).clamp(min, max);
             }
             changed = true;
         }
         let sp: Vec<Pos2> = pts.pts.iter().map(|&(x, y)| pos(&m, x, y)).collect();
-        p.add(egui::Shape::convex_polygon(
-            sp.clone(),
-            accent(ui).gamma_multiply(0.18),
-            Stroke::new(1.5, accent(ui)),
-        ));
+        p.add(egui::Shape::convex_polygon(sp.clone(), accent(ui).gamma_multiply(0.18), Stroke::new(1.5, accent(ui))));
         for (k, &q) in sp.iter().enumerate() {
             handle(ui, &p, q, pts.selected == Some(k), Some(CORNERS[k]));
         }
         resp.on_hover_text("Drag a corner (BL, BR, TR, TL) · the frame is the selection");
-        egui::Grid::new(id.with("n"))
-            .num_columns(5)
-            .spacing([4.0, 2.0])
-            .show(ui, |ui| {
-                for k in 0..4 {
-                    ui.label(CORNERS[k]);
-                    for e in 0..2 {
-                        ui.label(egui::RichText::new(if e == 0 { "x" } else { "y" }).weak());
-                        if ui
-                            .add(
-                                crate::ui::stepper::Stepper::new(&mut v[k * 2 + e])
-                                    .range(min..=max),
-                            )
-                            .changed()
-                        {
-                            changed = true;
-                        }
+        egui::Grid::new(id.with("n")).num_columns(5).spacing([4.0, 2.0]).show(ui, |ui| {
+            for k in 0..4 {
+                ui.label(CORNERS[k]);
+                for e in 0..2 {
+                    ui.label(egui::RichText::new(if e == 0 { "x" } else { "y" }).weak());
+                    if ui.add(crate::ui::stepper::Stepper::new(&mut v[k * 2 + e]).range(min..=max)).changed() {
+                        changed = true;
                     }
-                    ui.end_row();
                 }
-            });
+                ui.end_row();
+            }
+        });
     });
     store(ui, id, st);
     changed
@@ -987,38 +915,15 @@ fn rect_editor(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, min: i64, max: i64) 
             v[3] = pts.pts[1].1.round() as i64;
             changed = true;
         }
-        let r = Rect::from_two_pos(
-            pos(&m, v[0] as f64, v[1] as f64),
-            pos(&m, v[2] as f64, v[3] as f64),
-        );
-        p.rect(
-            r,
-            0.0,
-            accent(ui).gamma_multiply(0.18),
-            Stroke::new(1.5, accent(ui)),
-            egui::StrokeKind::Middle,
-        );
-        handle(
-            ui,
-            &p,
-            pos(&m, v[0] as f64, v[1] as f64),
-            st.selected == Some(0),
-            Some("1"),
-        );
-        handle(
-            ui,
-            &p,
-            pos(&m, v[2] as f64, v[3] as f64),
-            st.selected == Some(1),
-            Some("2"),
-        );
+        let r = Rect::from_two_pos(pos(&m, v[0] as f64, v[1] as f64), pos(&m, v[2] as f64, v[3] as f64));
+        p.rect(r, 0.0, accent(ui).gamma_multiply(0.18), Stroke::new(1.5, accent(ui)), egui::StrokeKind::Middle);
+        handle(ui, &p, pos(&m, v[0] as f64, v[1] as f64), st.selected == Some(0), Some("1"));
+        handle(ui, &p, pos(&m, v[2] as f64, v[3] as f64), st.selected == Some(1), Some("2"));
         resp.on_hover_text("Drag the two corners of the box (‰ of the selection)");
         ui.horizontal(|ui| {
             for (k, n) in ["x0", "y0", "x1", "y1"].iter().enumerate() {
                 ui.label(egui::RichText::new(*n).weak());
-                changed |= ui
-                    .add(crate::ui::stepper::Stepper::new(&mut v[k]).range(min..=max))
-                    .changed();
+                changed |= ui.add(crate::ui::stepper::Stepper::new(&mut v[k]).range(min..=max)).changed();
             }
         });
     });
@@ -1034,19 +939,15 @@ fn mesh(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, min: i64, max: i64) -> bool
     v.resize(s * s * 2, 0);
     let base = |k: usize| -> (f64, f64) {
         let (i, j) = (k % s, k / s);
-        (
-            i as f64 * 1000.0 / (s - 1) as f64,
-            j as f64 * 1000.0 / (s - 1) as f64,
-        )
+        (i as f64 * 1000.0 / (s - 1) as f64, j as f64 * 1000.0 / (s - 1) as f64)
     };
     ui.vertical(|ui| {
         let w = width(ui).min(240.0);
         let (rect, resp, p) = canvas(ui, Vec2::new(w, w * 0.75));
         let m = map_of(rect, (-400.0, 1400.0), (-400.0, 1400.0));
         draw_box(ui, &p, &m);
-        let abs: Vec<(f64, f64)> = (0..s * s)
-            .map(|k| (base(k).0 + v[k * 2] as f64, base(k).1 + v[k * 2 + 1] as f64))
-            .collect();
+        let abs: Vec<(f64, f64)> =
+            (0..s * s).map(|k| (base(k).0 + v[k * 2] as f64, base(k).1 + v[k * 2 + 1] as f64)).collect();
         let mut pts = Points::new(abs, Order::Free, (-1000.0, 2000.0), (-1000.0, 2000.0));
         pts.fixed = true;
         if drive(ui, &resp, &m, &mut pts, &mut st) {
@@ -1075,17 +976,10 @@ fn mesh(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, min: i64, max: i64) -> bool
         resp.on_hover_text("Drag mesh nodes (offsets in ‰ of the selection)");
         if let Some(k) = st.selected.filter(|&k| k < s * s) {
             ui.horizontal(|ui| {
-                ui.label(format!(
-                    "Node {} (row {}, column {})",
-                    k + 1,
-                    k / s + 1,
-                    k % s + 1
-                ));
+                ui.label(format!("Node {} (row {}, column {})", k + 1, k / s + 1, k % s + 1));
                 for e in 0..2 {
                     ui.label(egui::RichText::new(if e == 0 { "dx" } else { "dy" }).weak());
-                    changed |= ui
-                        .add(crate::ui::stepper::Stepper::new(&mut v[k * 2 + e]).range(min..=max))
-                        .changed();
+                    changed |= ui.add(crate::ui::stepper::Stepper::new(&mut v[k * 2 + e]).range(min..=max)).changed();
                 }
             });
         }
@@ -1096,15 +990,7 @@ fn mesh(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, min: i64, max: i64) -> bool
 
 /// Values on a square grid (bottom row first): press a cell to select it and
 /// drag up / down to change it (angles: drag toward the direction).
-fn lattice(
-    ui: &mut Ui,
-    id: egui::Id,
-    v: &mut Vec<i64>,
-    angle: bool,
-    min: i64,
-    max: i64,
-    max_len: usize,
-) -> bool {
+fn lattice(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, angle: bool, min: i64, max: i64, max_len: usize) -> bool {
     let mut st = load(ui, id);
     let mut changed = false;
     let s = ((v.len() as f64).sqrt() as usize).max(1);
@@ -1123,10 +1009,7 @@ fn lattice(
         };
         let center = |k: usize| -> Pos2 {
             let (i, j) = (k % s, k / s);
-            Pos2::new(
-                rect.left() + cell * (i as f32 + 0.5),
-                rect.bottom() - cell * (j as f32 + 0.5),
-            )
+            Pos2::new(rect.left() + cell * (i as f32 + 0.5), rect.bottom() - cell * (j as f32 + 0.5))
         };
         let ev = pointer(ui, &resp);
         if let Some(o) = ev.press {
@@ -1137,8 +1020,7 @@ fn lattice(
             let nv = if angle {
                 let d = q - center(k);
                 if d.length() > 4.0 {
-                    (f64::from(-d.y).atan2(f64::from(d.x)).to_degrees().round() as i64)
-                        .clamp(min, max)
+                    (f64::from(-d.y).atan2(f64::from(d.x)).to_degrees().round() as i64).clamp(min, max)
                 } else {
                     v[k]
                 }
@@ -1161,10 +1043,7 @@ fn lattice(
         if ev.released {
             st.dragging = None;
         }
-        let (lo, hi) = (
-            v.iter().copied().min().unwrap_or(0).min(0),
-            v.iter().copied().max().unwrap_or(1).max(1),
-        );
+        let (lo, hi) = (v.iter().copied().min().unwrap_or(0).min(0), v.iter().copied().max().unwrap_or(1).max(1));
         for (k, &val) in v.iter().enumerate() {
             let c = center(k);
             let r = Rect::from_center_size(c, Vec2::splat(cell - 2.0));
@@ -1190,12 +1069,7 @@ fn lattice(
                 }
             }
             if st.selected == Some(k) {
-                p.rect_stroke(
-                    r,
-                    0.0,
-                    Stroke::new(1.6, ui.visuals().text_color()),
-                    egui::StrokeKind::Outside,
-                );
+                p.rect_stroke(r, 0.0, Stroke::new(1.6, ui.visuals().text_color()), egui::StrokeKind::Outside);
             }
         }
         resp.on_hover_text(if angle {
@@ -1208,13 +1082,7 @@ fn lattice(
             ui.label("Grid");
             let suffix = format!(" × {s}");
             let top = ((max_len as f64).sqrt() as usize).max(1);
-            if ui
-                .add(
-                    crate::ui::stepper::Stepper::new(&mut side_n)
-                        .range(1..=top)
-                        .suffix(suffix),
-                )
-                .changed()
+            if ui.add(crate::ui::stepper::Stepper::new(&mut side_n).range(1..=top).suffix(suffix)).changed()
                 && side_n != s
             {
                 // Resample (nearest) to the new side.
@@ -1232,9 +1100,7 @@ fn lattice(
             }
             if let Some(k) = st.selected.filter(|&k| k < v.len()) {
                 ui.label(format!("Cell row {}, column {}", k / s + 1, k % s + 1));
-                changed |= ui
-                    .add(crate::ui::stepper::Stepper::new(&mut v[k]).range(min..=max))
-                    .changed();
+                changed |= ui.add(crate::ui::stepper::Stepper::new(&mut v[k]).range(min..=max)).changed();
             }
         });
     });
@@ -1244,12 +1110,8 @@ fn lattice(
 
 // ------------------------------------------------------------------ pitch
 
-const PC: [&str; 12] = [
-    "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
-];
-const BLACK: [bool; 12] = [
-    false, true, false, true, false, false, true, false, true, false, true, false,
-];
+const PC: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+const BLACK: [bool; 12] = [false, true, false, true, false, false, true, false, true, false, true, false];
 
 fn pitch_classes(ui: &mut Ui, v: &mut Vec<i64>) -> bool {
     let mut changed = false;
@@ -1258,11 +1120,7 @@ fn pitch_classes(ui: &mut Ui, v: &mut Vec<i64>) -> bool {
         for pc in 0..12i64 {
             let on = v.contains(&pc);
             let (r, resp) = ui.allocate_exact_size(Vec2::new(20.0, 30.0), Sense::click());
-            let base = if BLACK[pc as usize] {
-                Color32::from_gray(40)
-            } else {
-                Color32::from_gray(225)
-            };
+            let base = if BLACK[pc as usize] { Color32::from_gray(40) } else { Color32::from_gray(225) };
             let p = ui.painter();
             p.rect_filled(r, 0.0, base);
             if on {
@@ -1273,20 +1131,9 @@ fn pitch_classes(ui: &mut Ui, v: &mut Vec<i64>) -> bool {
                 egui::Align2::CENTER_BOTTOM,
                 PC[pc as usize],
                 egui::FontId::proportional(8.5),
-                if BLACK[pc as usize] || on {
-                    Color32::WHITE
-                } else {
-                    Color32::BLACK
-                },
+                if BLACK[pc as usize] || on { Color32::WHITE } else { Color32::BLACK },
             );
-            if resp
-                .on_hover_text(format!(
-                    "{} ({})",
-                    PC[pc as usize],
-                    if on { "on" } else { "off" }
-                ))
-                .clicked()
-            {
+            if resp.on_hover_text(format!("{} ({})", PC[pc as usize], if on { "on" } else { "off" })).clicked() {
                 if on {
                     v.retain(|&x| x != pc);
                 } else {
@@ -1312,14 +1159,11 @@ fn pc_map(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, max_len: usize) -> bool {
                 for e in 0..2 {
                     let mut c = v[k * 2 + e].clamp(0, 11) as usize;
                     let before = c;
-                    egui::ComboBox::from_id_salt(id.with((k, e)))
-                        .selected_text(PC[c])
-                        .width(46.0)
-                        .show_ui(ui, |ui| {
-                            for (i, n) in PC.iter().enumerate() {
-                                ui.selectable_value(&mut c, i, *n);
-                            }
-                        });
+                    egui::ComboBox::from_id_salt(id.with((k, e))).selected_text(PC[c]).width(46.0).show_ui(ui, |ui| {
+                        for (i, n) in PC.iter().enumerate() {
+                            ui.selectable_value(&mut c, i, *n);
+                        }
+                    });
                     if c != before {
                         v[k * 2 + e] = c as i64;
                         changed = true;
@@ -1348,14 +1192,7 @@ fn pc_map(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, max_len: usize) -> bool {
 /// (low, high) pitch pairs as vertical ranges: drag the nearer end.
 #[allow(clippy::too_many_arguments)]
 fn ranges(
-    ui: &mut Ui,
-    id: egui::Id,
-    v: &mut Vec<i64>,
-    min: i64,
-    max: i64,
-    max_len: usize,
-    labels: Labels,
-    ctx: &EditorCtx,
+    ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, min: i64, max: i64, max_len: usize, labels: Labels, ctx: &EditorCtx,
 ) -> bool {
     let mut st = load(ui, id);
     let mut changed = false;
@@ -1366,10 +1203,7 @@ fn ranges(
         let n = (v.len() / 2).max(1);
         let lo = (v.iter().copied().min().unwrap_or(48) - 6).clamp(min, max) as f64;
         let hi = (v.iter().copied().max().unwrap_or(72) + 6).clamp(min, max) as f64;
-        let (rect, resp, p) = canvas(
-            ui,
-            Vec2::new(width(ui).min(36.0 * n as f32 + 8.0).max(120.0), 110.0),
-        );
+        let (rect, resp, p) = canvas(ui, Vec2::new(width(ui).min(36.0 * n as f32 + 8.0).max(120.0), 110.0));
         let m = map_of(rect, (0.0, n as f64), (lo, hi));
         let w = rect.width() / n as f32;
         let ev = pointer(ui, &resp);
@@ -1391,21 +1225,11 @@ fn ranges(
             st.dragging = None;
         }
         for k in 0..v.len() / 2 {
-            let (a, b) = (
-                v[k * 2].min(v[k * 2 + 1]) as f64,
-                v[k * 2].max(v[k * 2 + 1]) as f64,
-            );
+            let (a, b) = (v[k * 2].min(v[k * 2 + 1]) as f64, v[k * 2].max(v[k * 2 + 1]) as f64);
             let x0 = rect.left() + w * k as f32;
-            let r = Rect::from_x_y_ranges(
-                (x0 + 4.0)..=(x0 + w - 4.0),
-                pos(&m, 0.0, b).y..=pos(&m, 0.0, a).y,
-            );
-            let fill = if labels == Labels::Subchannel {
-                entry_color(ctx, k as i64)
-            } else {
-                None
-            }
-            .unwrap_or(accent(ui).gamma_multiply(0.6));
+            let r = Rect::from_x_y_ranges((x0 + 4.0)..=(x0 + w - 4.0), pos(&m, 0.0, b).y..=pos(&m, 0.0, a).y);
+            let fill = if labels == Labels::Subchannel { entry_color(ctx, k as i64) } else { None }
+                .unwrap_or(accent(ui).gamma_multiply(0.6));
             p.rect_filled(r, 0.0, fill);
             if st.selected == Some(k) {
                 p.rect_stroke(
@@ -1423,10 +1247,7 @@ fn ranges(
                 changed = true;
             }
             if ui.small_button("+").clicked() && v.len() + 2 <= max_len {
-                let (a, b) = (
-                    v.get(v.len().wrapping_sub(2)).copied().unwrap_or(48),
-                    v.last().copied().unwrap_or(72),
-                );
+                let (a, b) = (v.get(v.len().wrapping_sub(2)).copied().unwrap_or(48), v.last().copied().unwrap_or(72));
                 v.extend([a, b]);
                 changed = true;
             }
@@ -1434,15 +1255,13 @@ fn ranges(
                 ui.label(labels.label(k));
                 for e in 0..2 {
                     changed |= ui
-                        .add(
-                            crate::ui::stepper::Stepper::new(&mut v[k * 2 + e])
-                                .range(min..=max)
-                                .custom_formatter(|n, _| {
-                                    plumspirit_engine::model::note::pitch_name(
-                                        n.clamp(0.0, f64::from(ctx.keys.max_pitch())) as u8,
-                                    )
-                                }),
-                        )
+                        .add(crate::ui::stepper::Stepper::new(&mut v[k * 2 + e]).range(min..=max).custom_formatter(
+                            |n, _| {
+                                plumspirit_engine::model::note::pitch_name(
+                                    n.clamp(0.0, f64::from(ctx.keys.max_pitch())) as u8,
+                                )
+                            },
+                        ))
                         .changed();
                 }
             }
@@ -1477,17 +1296,8 @@ fn tracks(ui: &mut Ui, v: &mut Vec<i64>, ctx: &EditorCtx) -> bool {
     changed
 }
 
-/// Positions on a ruler (ascending): drag markers, double-click to add,
-/// right-click / Delete to remove.
-fn positions(
-    ui: &mut Ui,
-    id: egui::Id,
-    v: &mut Vec<i64>,
-    unit: Unit,
-    min: i64,
-    max: i64,
-    max_len: usize,
-) -> bool {
+/// Positions on a ruler (ascending): drag markers, double-click to add, right-click / Delete to remove.
+fn positions(ui: &mut Ui, id: egui::Id, v: &mut Vec<i64>, unit: Unit, min: i64, max: i64, max_len: usize) -> bool {
     let mut st = load(ui, id);
     let mut changed = false;
     let vmax = v.iter().copied().max().unwrap_or(0);
@@ -1496,11 +1306,7 @@ fn positions(
         // The parameter's range (0–255 for a keyed pitch in 256-Key Mode).
         Unit::Pitch => (0, max.clamp(0, 255), 12),
         Unit::Beat48 => (0, (vmax + vmax / 4).max(192).min(max), 48),
-        Unit::Ticks => (
-            0,
-            (vmax + vmax / 4).max(3840).min(max),
-            (vmax.max(3840) / 8).max(1),
-        ),
+        Unit::Ticks => (0, (vmax + vmax / 4).max(3840).min(max), (vmax.max(3840) / 8).max(1)),
     };
     let (lo, hi) = (lo.max(min), hi.max(lo + 1));
     ui.vertical(|ui| {
@@ -1532,10 +1338,7 @@ fn positions(
         for (k, &x) in v.iter().enumerate() {
             let q = pos(&m, x as f64, 0.5);
             p.line_segment(
-                [
-                    Pos2::new(q.x, rect.top() + 3.0),
-                    Pos2::new(q.x, rect.bottom() - 3.0),
-                ],
+                [Pos2::new(q.x, rect.top() + 3.0), Pos2::new(q.x, rect.bottom() - 3.0)],
                 Stroke::new(2.0, accent(ui)),
             );
             handle(ui, &p, q, st.selected == Some(k), None);
@@ -1552,19 +1355,12 @@ fn positions(
         ui.horizontal(|ui| {
             if let Some(k) = st.selected.filter(|&k| k < v.len()) {
                 ui.label(format!("Marker {}", k + 1));
-                if ui
-                    .add(crate::ui::stepper::Stepper::new(&mut v[k]).range(min..=max))
-                    .changed()
-                {
+                if ui.add(crate::ui::stepper::Stepper::new(&mut v[k]).range(min..=max)).changed() {
                     v.sort_unstable();
                     changed = true;
                 }
             } else {
-                ui.label(
-                    egui::RichText::new(format!("{} markers", v.len()))
-                        .weak()
-                        .small(),
-                );
+                ui.label(egui::RichText::new(format!("{} markers", v.len())).weak().small());
             }
         });
     });
@@ -1592,14 +1388,7 @@ fn number_set(ui: &mut Ui, v: &mut Vec<i64>, min: i64, max: i64) -> bool {
     changed
 }
 
-fn index_pairs(
-    ui: &mut Ui,
-    _id: egui::Id,
-    v: &mut Vec<i64>,
-    min: i64,
-    max: i64,
-    max_len: usize,
-) -> bool {
+fn index_pairs(ui: &mut Ui, _id: egui::Id, v: &mut Vec<i64>, min: i64, max: i64, max_len: usize) -> bool {
     let mut changed = false;
     if v.len() % 2 == 1 {
         v.pop();
@@ -1608,13 +1397,9 @@ fn index_pairs(
         let mut remove = None;
         for k in 0..v.len() / 2 {
             ui.horizontal(|ui| {
-                changed |= ui
-                    .add(crate::ui::stepper::Stepper::new(&mut v[k * 2]).range(min..=max))
-                    .changed();
+                changed |= ui.add(crate::ui::stepper::Stepper::new(&mut v[k * 2]).range(min..=max)).changed();
                 ui.label("↔");
-                changed |= ui
-                    .add(crate::ui::stepper::Stepper::new(&mut v[k * 2 + 1]).range(min..=max))
-                    .changed();
+                changed |= ui.add(crate::ui::stepper::Stepper::new(&mut v[k * 2 + 1]).range(min..=max)).changed();
                 if ui.small_button("×").clicked() {
                     remove = Some(k);
                 }
@@ -1634,11 +1419,7 @@ fn index_pairs(
 
 fn rgb(ui: &mut Ui, v: &mut Vec<i64>) -> bool {
     v.resize(3, 0);
-    let mut c = [
-        v[0].clamp(0, 255) as u8,
-        v[1].clamp(0, 255) as u8,
-        v[2].clamp(0, 255) as u8,
-    ];
+    let mut c = [v[0].clamp(0, 255) as u8, v[1].clamp(0, 255) as u8, v[2].clamp(0, 255) as u8];
     if ui.color_edit_button_srgb(&mut c).changed() {
         *v = c.iter().map(|&x| i64::from(x)).collect();
         return true;
@@ -1648,72 +1429,43 @@ fn rgb(ui: &mut Ui, v: &mut Vec<i64>) -> bool {
 
 // ------------------------------------------------------------------ curve
 
-/// The curve editor (v0.8 §183, v0.9 §103–§108): select, drag past a small
-/// threshold, numeric X / Y for every point, add (double click or "+",
-/// anywhere — before the first point or after the last makes a new end),
-/// delete (right-click, Delete or "−", the ends too, down to two points),
-/// Duplicate, Reset, Shift snaps to 0.05, Smoothness 0–100 % and what the
-/// curve does outside its points. No point is pinned. Returns the new curve
-/// when it changed.
+/// The curve editor (v0.8 §183, v0.9 §103–§108): select, drag past a small threshold, numeric X / Y for every point,
+/// add (double click or "+", anywhere — before the first point or after the last makes a new end), delete (right-click,
+/// Delete or "−", the ends too, down to two points), Duplicate, Reset, Shift snaps to 0.05, Smoothness 0–100 % and what
+/// the curve does outside its points. No point is pinned. Returns the new curve when it changed.
 #[cfg(test)]
 pub fn curve_editor(ui: &mut Ui, id: egui::Id, c: &Curve, default: &Curve) -> Option<Curve> {
     curve_editor_opts(ui, id, c, default, true, false)
 }
 
-/// [`curve_editor`] for a graph that may overshoot its nominal 0 – 1 range
-/// (B1-0113, `ParamSpec::overshoot`): an Overshoot control, the plot widened
-/// to the effective range with the nominal band marked.
-pub fn curve_editor_overshoot(
-    ui: &mut Ui,
-    id: egui::Id,
-    c: &Curve,
-    default: &Curve,
-    overshoot: bool,
-) -> Option<Curve> {
+/// [`curve_editor`] for a graph that may overshoot its nominal 0 – 1 range (B1-0113, `ParamSpec::overshoot`): an
+/// Overshoot control, the plot widened to the effective range with the nominal band marked.
+pub fn curve_editor_overshoot(ui: &mut Ui, id: egui::Id, c: &Curve, default: &Curve, overshoot: bool) -> Option<Curve> {
     curve_editor_opts(ui, id, c, default, true, overshoot)
 }
 
 /// Size of the curve editor's plot area (points).
 pub const CURVE_CANVAS: Vec2 = Vec2::new(260.0, 110.0);
 
-/// [`curve_editor`]; `full` false for straight, clamped curves (Spiderweb's
-/// velocity envelope evaluates its points that way): no Smoothness or
-/// outside policy controls.
-pub fn curve_editor_with(
-    ui: &mut Ui,
-    id: egui::Id,
-    c: &Curve,
-    default: &Curve,
-    full: bool,
-) -> Option<Curve> {
+/// [`curve_editor`]; `full` false for straight, clamped curves (Spiderweb's velocity envelope evaluates its points that
+/// way): no Smoothness or outside policy controls.
+pub fn curve_editor_with(ui: &mut Ui, id: egui::Id, c: &Curve, default: &Curve, full: bool) -> Option<Curve> {
     curve_editor_opts(ui, id, c, default, full, false)
 }
 
-/// B1-0112: each point's own smoothness after the points changed: a point
-/// that kept its exact place keeps its value, a new one follows the graph;
-/// a drag (same count) keeps every value with its index.
-fn realign_local(
-    old: &[(f64, f64)],
-    local: &[Option<f64>],
-    new: &[(f64, f64)],
-) -> Vec<Option<f64>> {
+/// B1-0112: each point's own smoothness after the points changed: a point that kept its exact place keeps its value, a
+/// new one follows the graph; a drag (same count) keeps every value with its index.
+fn realign_local(old: &[(f64, f64)], local: &[Option<f64>], new: &[(f64, f64)]) -> Vec<Option<f64>> {
     if local.iter().all(Option::is_none) {
         return Vec::new();
     }
     if old.len() == new.len() {
         return local.to_vec();
     }
-    new.iter()
-        .map(|q| {
-            old.iter()
-                .position(|o| o == q)
-                .and_then(|i| local.get(i).copied().flatten())
-        })
-        .collect()
+    new.iter().map(|q| old.iter().position(|o| o == q).and_then(|i| local.get(i).copied().flatten())).collect()
 }
 
-/// The point smoothing choices (B1-0112): the graph's, Smooth, Not Smooth,
-/// a custom degree.
+/// The point smoothing choices (B1-0112): the graph's, Smooth, Not Smooth, a custom degree.
 const POINT_SMOOTHING: [&str; 4] = ["Graph", "Smooth", "Not smooth", "Custom"];
 
 fn point_smoothing_choice(v: Option<f64>) -> usize {
@@ -1728,12 +1480,7 @@ fn point_smoothing_choice(v: Option<f64>) -> usize {
 /// The curve editor with every option: `full` (Smoothness, Outside and the
 /// per-point smoothing) and `overshoot` (B1-0113, the Overshoot control).
 pub fn curve_editor_opts(
-    ui: &mut Ui,
-    id: egui::Id,
-    c: &Curve,
-    default: &Curve,
-    full: bool,
-    overshoot: bool,
+    ui: &mut Ui, id: egui::Id, c: &Curve, default: &Curve, full: bool, overshoot: bool,
 ) -> Option<Curve> {
     let mut st = load(ui, id);
     let mut curve = c.clone();
@@ -1744,8 +1491,7 @@ pub fn curve_editor_opts(
     ui.vertical(|ui| {
         let size = Vec2::new(width(ui).min(CURVE_CANVAS.x), CURVE_CANVAS.y);
         let (rect, resp, p) = point_canvas(ui, size);
-        // B1-0113: the drawing bounds — the nominal 0 – 1, widened to the
-        // effective range while the graph overshoots.
+        // B1-0113: the drawing bounds — the nominal 0 – 1, widened to the effective range while the graph overshoots.
         let (ylo, yhi) = curve.y_range();
         let m = map_of(rect, (0.0, 1.0), (ylo, yhi));
         remember(ui, id, "plot", &resp.clone().with_new_rect(rect));
@@ -2047,8 +1793,7 @@ fn draw_curve(ui: &Ui, p: &egui::Painter, m: &Map, c: &Curve) {
 mod tests {
     use super::*;
 
-    /// Runs `f` inside a central panel for each frame's events; returns what
-    /// the last frame returned.
+    /// Runs `f` inside a central panel for each frame's events; returns what the last frame returned.
     fn frames<T>(events: Vec<Vec<egui::Event>>, mut f: impl FnMut(&mut Ui) -> T) -> Vec<T> {
         let ctx = egui::Context::default();
         let mut out = Vec::new();
@@ -2098,22 +1843,12 @@ mod tests {
         });
         rect = rect.union(Rect::from_min_size(probe[0].min, Vec2::new(260.0, 110.0)));
         let w = rect.width().min(260.0);
-        let m = map_of(
-            Rect::from_min_size(rect.min, Vec2::new(w, 110.0)).shrink(model::HIT),
-            (0.0, 1.0),
-            (0.0, 1.0),
-        );
+        let m = map_of(Rect::from_min_size(rect.min, Vec2::new(w, 110.0)).shrink(model::HIT), (0.0, 1.0), (0.0, 1.0));
         let a = pos(&m, 0.5, 0.5);
         let b = pos(&m, 0.75, 0.25);
         let mid = a + (b - a) * 0.5;
         let results = frames(
-            vec![
-                vec![moved(a)],
-                vec![button(a, true)],
-                vec![moved(mid)],
-                vec![moved(b)],
-                vec![button(b, false)],
-            ],
+            vec![vec![moved(a)], vec![button(a, true)], vec![moved(mid)], vec![moved(b)], vec![button(b, false)]],
             |ui| {
                 if let Some(c) = curve_editor(ui, id, &cur, &start) {
                     cur = c;
@@ -2123,20 +1858,15 @@ mod tests {
         );
         let end = results.last().unwrap();
         let (x, y) = end.points[1];
-        assert!(
-            (x - 0.75).abs() < 0.02 && (y - 0.25).abs() < 0.02,
-            "{:?}",
-            end.points
-        );
+        assert!((x - 0.75).abs() < 0.02 && (y - 0.25).abs() < 0.02, "{:?}", end.points);
         assert_eq!(end.points[0], (0.0, 0.0));
         assert_eq!(end.points[2], (1.0, 1.0));
     }
 
     #[test]
     fn a_point_on_the_plot_border_is_grabbed_at_its_centre_and_just_outside() {
-        // Wave Q: a value at the end of its range is drawn on the plot's
-        // border; a press on its centre, or outside the border within the hit
-        // radius, must grab it (before, only its inner half could be grabbed).
+        // Wave Q: a value at the end of its range is drawn on the plot's border; a press on its centre, or outside the
+        // border within the hit radius, must grab it (before, only its inner half could be grabbed).
         let start = Curve::new(vec![(0.0, 0.0), (0.5, 1.0), (1.0, 1.0)]);
         for dy in [0.0f32, -(model::HIT - 2.0)] {
             let id = egui::Id::new(("edge-test", dy as i32));
@@ -2184,24 +1914,11 @@ mod tests {
         let mut v: Vec<i64> = vec![0, 0, 1000, 0, 800, 1000, 200, 1000];
         let probe = frames(vec![vec![]], |ui| {
             let r = ui.cursor();
-            let _ = list_editor(
-                ui,
-                id,
-                Editor::Quad { offsets: false },
-                &v,
-                -2000,
-                3000,
-                8,
-                &EditorCtx::default(),
-            );
+            let _ = list_editor(ui, id, Editor::Quad { offsets: false }, &v, -2000, 3000, 8, &EditorCtx::default());
             r
         });
         let w = 240.0f32.min(340.0);
-        let m = map_of(
-            Rect::from_min_size(probe[0].min, Vec2::new(w, w * 0.75)),
-            (-500.0, 1500.0),
-            (-500.0, 1500.0),
-        );
+        let m = map_of(Rect::from_min_size(probe[0].min, Vec2::new(w, w * 0.75)), (-500.0, 1500.0), (-500.0, 1500.0));
         let a = pos(&m, 0.0, 0.0);
         let b = pos(&m, 200.0, 100.0);
         let res = frames(
@@ -2213,26 +1930,16 @@ mod tests {
                 vec![button(b, false)],
             ],
             |ui| {
-                if let Some(n) = list_editor(
-                    ui,
-                    id,
-                    Editor::Quad { offsets: false },
-                    &v,
-                    -2000,
-                    3000,
-                    8,
-                    &EditorCtx::default(),
-                ) {
+                if let Some(n) =
+                    list_editor(ui, id, Editor::Quad { offsets: false }, &v, -2000, 3000, 8, &EditorCtx::default())
+                {
                     v = n;
                 }
                 v.clone()
             },
         );
         let end = res.last().unwrap();
-        assert!(
-            (end[0] - 200).abs() <= 10 && (end[1] - 100).abs() <= 10,
-            "{end:?}"
-        );
+        assert!((end[0] - 200).abs() <= 10 && (end[1] - 100).abs() <= 10, "{end:?}");
         assert_eq!(&end[2..], &[1000, 0, 800, 1000, 200, 1000]);
     }
 
@@ -2301,18 +2008,12 @@ mod tests {
         }
 
         fn at(&self, x: f64, y: f64) -> Pos2 {
-            let m = map_of(
-                self.rect("plot").expect("plot drawn"),
-                (0.0, 1.0),
-                self.cur.y_range(),
-            );
+            let m = map_of(self.rect("plot").expect("plot drawn"), (0.0, 1.0), self.cur.y_range());
             pos(&m, x, y)
         }
 
         fn state(&self) -> State {
-            self.ctx
-                .data(|d| d.get_temp::<State>(self.id))
-                .unwrap_or_default()
+            self.ctx.data(|d| d.get_temp::<State>(self.id)).unwrap_or_default()
         }
 
         fn press(&mut self, p: Pos2) {
@@ -2353,21 +2054,13 @@ mod tests {
         }
 
         fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
-            let e = |pressed| egui::Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers,
-            };
+            let e = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
             self.frame(vec![e(true), e(false)]);
         }
 
         /// Clicks a DragValue (text mode), replaces its text, presses Enter.
         fn type_into(&mut self, what: &'static str, text: &str) {
-            let r = self
-                .rect(what)
-                .unwrap_or_else(|| panic!("{what} not drawn"));
+            let r = self.rect(what).unwrap_or_else(|| panic!("{what} not drawn"));
             self.click(r.center());
             self.key(egui::Key::A, egui::Modifiers::COMMAND);
             self.frame(vec![egui::Event::Text(text.into())]);
@@ -2396,11 +2089,7 @@ mod tests {
             // A plain click selects.
             r.click(a);
             assert_eq!(r.state().selected, Some(1), "{ppp}");
-            assert_eq!(
-                (r.cur.clone(), r.changes),
-                (three(), 0),
-                "{ppp}: a click moved it"
-            );
+            assert_eq!((r.cur.clone(), r.changes), (three(), 0), "{ppp}: a click moved it");
             // Jitter under the threshold (2 points) is not a drag.
             r.drag(a, a + Vec2::new(2.0, -1.0), 2);
             assert_eq!(r.cur, three(), "{ppp}: jitter moved the point");
@@ -2412,10 +2101,7 @@ mod tests {
             assert!(r.state().dragging.is_none() && !r.state().armed);
             let after = r.cur.clone();
             r.frame(vec![moved(r.at(0.3, 0.9))]);
-            assert_eq!(
-                r.cur, after,
-                "{ppp}: moving after release changed the curve"
-            );
+            assert_eq!(r.cur, after, "{ppp}: moving after release changed the curve");
         }
     }
 
@@ -2439,11 +2125,7 @@ mod tests {
             // An end cannot pass its neighbour.
             let (a, b) = (r.at(r.cur.points[0].0, r.cur.points[0].1), r.at(0.95, 0.3));
             r.drag(a, b, 4);
-            assert!(
-                r.cur.points[0].0 < r.cur.points[1].0,
-                "{ppp}: {:?}",
-                r.cur.points
-            );
+            assert!(r.cur.points[0].0 < r.cur.points[1].0, "{ppp}: {:?}", r.cur.points);
         }
     }
 
@@ -2496,29 +2178,16 @@ mod tests {
 
     #[test]
     fn typed_coordinates_smoothness_and_the_outside_policy_change_only_what_they_name() {
-        // v0.9 §106 / §107 / §252: numeric x / y (an end's x too),
-        // Smoothness %, the Outside choice — at every scale.
+        // v0.9 §106 / §107 / §252: numeric x / y (an end's x too), Smoothness %, the Outside choice — at every scale.
         for ppp in SCALES {
             let mut r = Rig::new(ppp, three());
             r.click(r.at(0.0, 0.0));
             assert_eq!(r.state().selected, Some(0));
             r.type_into("x", "0.15");
-            assert!(
-                r.near(0, 0.15, 0.0, 1e-9),
-                "{ppp}: x typed: {:?}",
-                r.cur.points
-            );
+            assert!(r.near(0, 0.15, 0.0, 1e-9), "{ppp}: x typed: {:?}", r.cur.points);
             r.type_into("y", "0.4");
-            assert!(
-                r.near(0, 0.15, 0.4, 1e-9),
-                "{ppp}: y typed: {:?}",
-                r.cur.points
-            );
-            assert_eq!(
-                r.state().selected,
-                Some(0),
-                "{ppp}: typing kept the selection"
-            );
+            assert!(r.near(0, 0.15, 0.4, 1e-9), "{ppp}: y typed: {:?}", r.cur.points);
+            assert_eq!(r.state().selected, Some(0), "{ppp}: typing kept the selection");
             let pts = r.cur.points.clone();
             // Smoothness: the path changes, the points do not.
             let mid = r.cur.eval(0.3);
@@ -2539,10 +2208,9 @@ mod tests {
         }
     }
 
-    /// B1-0112 / B1-0113 (§017): a selected point's own smoothing (Not
-    /// Smooth, Custom, back to the graph's) never moves it and follows it
-    /// through an added point; Overshoot widens the range the point can be
-    /// typed or dragged into, only where the parameter allows it.
+    /// B1-0112 / B1-0113 (§017): a selected point's own smoothing (Not Smooth, Custom, back to the graph's) never moves
+    /// it and follows it through an added point; Overshoot widens the range the point can be typed or dragged into,
+    /// only where the parameter allows it.
     #[test]
     fn each_point_gets_its_own_smoothing_and_allowed_graphs_overshoot() {
         for ppp in [1.0, 1.5] {
@@ -2580,11 +2248,7 @@ mod tests {
             assert_eq!(r.cur.y_range(), (-0.5, 1.5));
             r.type_into("y", "1.4");
             let i = r.state().selected.unwrap();
-            assert!(
-                (r.cur.points[i].1 - 1.4).abs() < 1e-9,
-                "{ppp}: {:?}",
-                r.cur.points
-            );
+            assert!((r.cur.points[i].1 - 1.4).abs() < 1e-9, "{ppp}: {:?}", r.cur.points);
             // Dragging below 0 reaches the effective range's bottom.
             let at = r.at(r.cur.points[i].0, 1.4);
             let to = r.at(r.cur.points[i].0, -0.45);
@@ -2598,10 +2262,7 @@ mod tests {
         assert!(r.rect("overshoot").is_none());
         r.click(r.at(0.5, 0.5));
         r.type_into("y", "1.4");
-        assert_eq!(
-            r.cur.points[1].1, 0.5,
-            "out-of-domain typed values do not silently clamp"
-        );
+        assert_eq!(r.cur.points[1].1, 0.5, "out-of-domain typed values do not silently clamp");
     }
 
     #[test]

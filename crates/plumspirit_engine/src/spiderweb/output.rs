@@ -1,7 +1,6 @@
-//! A Spiderweb board's shapes → notes for PlumSpirit: every shape's notes
-//! (claw, strum, colours), the 15-colour cap, channels (As drawn / Single /
-//! Multi), then [`Generated`] notes whose colour is the channel slot, ready
-//! for `transform::paste`. Preflight estimates come before anything is made.
+//! A Spiderweb board's shapes → notes for PlumSpirit: every shape's notes (claw, strum, colours), the 15-colour cap,
+//! channels (As drawn / Single / Multi), then [`Generated`] notes whose colour is the channel slot, ready for
+//! `transform::paste`. Preflight estimates come before anything is made.
 
 use super::custom::Custom;
 use super::engine::{self, ChannelMode, Note4, Note6, Split};
@@ -31,8 +30,7 @@ pub const SLOT_COLORS: [[u8; 3]; 15] = [
     [0x8f, 0xb8, 0xd6],
 ];
 
-/// Bytes per generated note while making and pasting (per-shape rows,
-/// rendered rows, colour notes, records).
+/// Bytes per generated note while making and pasting (per-shape rows, rendered rows, colour notes, records).
 pub const TEMP_BYTES_PER_NOTE: u64 = 32 + 48 + 24 + 24;
 
 /// How the board's notes become channels.
@@ -44,25 +42,26 @@ pub struct Channels {
 
 impl Default for Channels {
     fn default() -> Self {
-        Channels {
-            mode: ChannelMode::Auto,
-            split: Split::Key,
-        }
+        Channels { mode: ChannelMode::Auto, split: Split::Key }
     }
 }
 
 /// Every shape's notes, tracks and whether its tracks stay apart.
 pub type Lists = (Vec<Vec<Note4>>, Vec<Option<Vec<i64>>>, Vec<bool>);
 
-/// Every shape's notes, tracks and "apart" (the oracle's flow), or None
-/// when cancelled.
+/// Every shape's notes, tracks and "apart" (the oracle's flow), or None when cancelled or when memory is missing
+/// ([`crate::memory::take_shortage`] then has the sentence).
 pub fn shape_lists(shapes: &[Value], ppq: u32, keys: i64, cancel: &AtomicBool) -> Option<Lists> {
     let (mut lists, mut tracks, mut apart) = (Vec::new(), Vec::new(), Vec::new());
+    crate::memory::take_shortage();
     for sh in shapes {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         let (n, t) = notes_tracks(sh, ppq, keys);
+        if crate::memory::is_short() {
+            return None;
+        }
         let wanted = match &t {
             Some(t) if !sh.has("notes") => {
                 let mut ids = t.clone();
@@ -72,11 +71,7 @@ pub fn shape_lists(shapes: &[Value], ppq: u32, keys: i64, cancel: &AtomicBool) -
             }
             _ => 0,
         };
-        let t = if wanted > COLOURS {
-            t.map(|t| capped_colours(&t))
-        } else {
-            t
-        };
+        let t = if wanted > COLOURS { t.map(|t| capped_colours(&t)) } else { t };
         lists.push(n);
         tracks.push(t);
         apart.push(tracks_apart(sh));
@@ -85,13 +80,9 @@ pub fn shape_lists(shapes: &[Value], ppq: u32, keys: i64, cancel: &AtomicBool) -
 }
 
 /// The board rendered: `(start, end, pitch, velocity, slot, owner)` and the
-/// number of slots used (None: cancelled).
+/// number of slots used (None: as [`shape_lists`]).
 pub fn render_board(
-    shapes: &[Value],
-    ppq: u32,
-    keys: i64,
-    ch: Channels,
-    cancel: &AtomicBool,
+    shapes: &[Value], ppq: u32, keys: i64, ch: Channels, cancel: &AtomicBool,
 ) -> Option<(Vec<Note6>, usize)> {
     let (lists, tracks, apart) = shape_lists(shapes, ppq, keys, cancel)?;
     if cancel.load(Ordering::Relaxed) {
@@ -111,21 +102,11 @@ pub fn render_board(
     Some((notes, slots))
 }
 
-/// Rendered notes → colour notes (colour = channel slot), relative to the
-/// earliest note when `from_zero` (else to tick 0); notes outside the board's
-/// `keys` rows (0..keys, as given to [`render_board`]) make nothing. Returns
-/// the artwork and the tick it starts at.
-pub fn to_generated(
-    rendered: &[Note6],
-    slots: usize,
-    from_zero: bool,
-    keys: i64,
-) -> (Generated, i64) {
-    let t0 = if from_zero {
-        rendered.iter().map(|n| n[0]).min().unwrap_or(0)
-    } else {
-        0
-    };
+/// Rendered notes → colour notes (colour = channel slot), relative to the earliest note when `from_zero` (else to tick
+/// 0); notes outside the board's `keys` rows (0..keys, as given to [`render_board`]) make nothing. Returns the artwork
+/// and the tick it starts at.
+pub fn to_generated(rendered: &[Note6], slots: usize, from_zero: bool, keys: i64) -> (Generated, i64) {
+    let t0 = if from_zero { rendered.iter().map(|n| n[0]).min().unwrap_or(0) } else { 0 };
     let mut notes: Vec<ColorNote> = rendered
         .iter()
         .filter(|n| n[1] > n[0] && (0..keys.min(256)).contains(&n[2]))
@@ -180,32 +161,21 @@ pub fn estimate_notes(sh: &Value, ppq: u32) -> u64 {
         let k_lo = pts.iter().map(|p| pitch_of(p[1])).min().unwrap_or(0);
         let k_hi = pts.iter().map(|p| pitch_of(p[1])).max().unwrap_or(0);
         let period = super::getf(c, "period", 1.0).max(1e-6);
-        let periods = if hi > lo {
-            ((hi - lo) / period).ceil() as u64 + 2
-        } else {
-            2
-        };
-        n = n.saturating_add(
-            periods
-                .saturating_mul(2)
-                .saturating_mul((k_hi - k_lo + 1).max(1) as u64),
-        );
+        let periods = if hi > lo { ((hi - lo) / period).ceil() as u64 + 2 } else { 2 };
+        n = n.saturating_add(periods.saturating_mul(2).saturating_mul((k_hi - k_lo + 1).max(1) as u64));
     }
-    // a strum's "chop" cuts held notes where others start (at most 5,000,000 pieces)
+    // a strum's "chop" cuts held notes where others start
     if let Some(st) = sh.get("strum").filter(|c| c.truthy())
         && st.get("chop").is_some_and(Value::truthy)
     {
-        n = n.saturating_add(n.saturating_mul(n).min(5_000_000));
+        n = n.saturating_add(n.saturating_mul(n));
     }
     n
 }
 
 /// The preflight estimate of making these shapes.
 pub fn estimate(shapes: &[Value], ppq: u32) -> Estimate {
-    let notes = shapes
-        .iter()
-        .map(|s| estimate_notes(s, ppq))
-        .fold(0u64, u64::saturating_add);
+    let notes = shapes.iter().map(|s| estimate_notes(s, ppq)).fold(0u64, u64::saturating_add);
     let mut e = Estimate::for_notes(0, notes);
     e.temp_bytes = notes.saturating_mul(TEMP_BYTES_PER_NOTE);
     e

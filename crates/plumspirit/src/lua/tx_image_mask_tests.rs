@@ -10,21 +10,9 @@ fn unscaled_gate_changes_keep_exact_native_integer_values() {
     };
     let unchanged = Changes::default().apply(&original, 127).unwrap().unwrap();
     assert_eq!(unchanged, original);
-    let add = Changes {
-        gate_add: 1,
-        ..Default::default()
-    }
-    .apply(&original, 127)
-    .unwrap()
-    .unwrap();
+    let add = Changes { gate_add: 1, ..Default::default() }.apply(&original, 127).unwrap().unwrap();
     assert_eq!({ add.duration_ticks }, 9007199254740994);
-    let set = Changes {
-        gate: Some(i64::MAX as u64),
-        ..Default::default()
-    }
-    .apply(&original, 127)
-    .unwrap()
-    .unwrap();
+    let set = Changes { gate: Some(i64::MAX as u64), ..Default::default() }.apply(&original, 127).unwrap().unwrap();
     assert_eq!({ set.duration_ticks }, i64::MAX as u64);
 }
 
@@ -35,59 +23,29 @@ use plumspirit_engine::model::{Bpm, project::KeyRange};
 fn fixture(keys: u16, limits: Limits) -> (Host, Arc<PlumDocument>, History, NativeBudget) {
     let mut doc = PlumDocument::new_project("Mask edits".into(), Bpm::DEFAULT, 960);
     doc.add_track().unwrap();
-    doc.project_mut().keys = if keys == 256 {
-        KeyRange::Extended256
-    } else {
-        KeyRange::Standard
-    };
+    doc.project_mut().keys = if keys == 256 { KeyRange::Extended256 } else { KeyRange::Standard };
     let first = if keys == 256 { 200 } else { 60 };
     let records = (0..3)
         .map(|i| NoteRecord {
             start_tick: i * 4,
             duration_ticks: 4,
-            attrs: NoteAttrs::new_wide(
-                first + i as u8,
-                80 + i as u8 * 10,
-                0,
-                0,
-                NoteOffKind::NoteOff,
-            )
-            .unwrap(),
+            attrs: NoteAttrs::new_wide(first + i as u8, 80 + i as u8 * 10, 0, 0, NoteOffKind::NoteOff).unwrap(),
             sub: SubchannelId::MAIN,
             group: 0,
         })
         .collect::<Vec<_>>();
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&records, false)
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&records, false).unwrap();
     let mut selected = RankSetBuilder::default();
     selected.push(2);
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .select_ranks(&selected.finish())
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.select_ranks(&selected.finish()).unwrap();
     let doc = Arc::new(doc);
     let mut history = History::new(HistoryLimits::default());
     history.reset(false);
     history.observe_ids(&doc);
-    let h = Host::new(
-        limits,
-        [
-            Capability::ReadProject,
-            Capability::EditNotes,
-            Capability::EditTracks,
-        ],
-    )
-    .unwrap();
+    let h = Host::new(limits, [Capability::ReadProject, Capability::EditNotes, Capability::EditTracks]).unwrap();
     let budget = NativeBudget::isolated(256 * 1024 * 1024);
     h.lua.set_app_data(budget.clone());
-    h.set_world(Some(World::new(
-        Arc::clone(&doc),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
     (h, doc, history, budget)
 }
 const SETUP: &str = "local t=plum.project.current():track(1);local image=plum.images.from_rgba(2,1,string.char(0,0,0,255,0,0,0,0));local mask=image:mask{kind='alpha'};local sampler=mask:note_sampler{start_tick=0,end_tick=12,first_key=0,last_key=255,sample='start'};image:close();mask:close();";
@@ -99,11 +57,8 @@ fn masked_musical_actions_have_identical_preview_apply_and_single_undo_redo_both
             for action in ["delete", "duplicate", "modify"] {
                 let (h, mut doc, mut history, budget) = fixture(keys, Limits::default());
                 let original = doc.export_fingerprint();
-                let changes = if action == "delete" {
-                    ""
-                } else {
-                    ",changes={shift=2,transpose=1,velocity=72,gate_add=1}"
-                };
+                let changes =
+                    if action == "delete" { "" } else { ",changes={shift=2,transpose=1,velocity=72,gate_add=1}" };
                 let source = format!(
                     "{setup}local tx=plum.transaction{{label='Masked edit'}};assert(tx:mask_notes(t:notes(),sampler,{{action='{action}'{changes}}})==2);tx:commit()"
                 );
@@ -120,10 +75,7 @@ fn masked_musical_actions_have_identical_preview_apply_and_single_undo_redo_both
                 assert_eq!(preview.result().note_count(), count);
                 assert_eq!(doc.export_fingerprint(), original);
                 drop(preview);
-                h.set_world(Some(World::new(
-                    Arc::clone(&doc),
-                    history.incarnations().snapshot(),
-                )));
+                h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
                 h.run("mask-apply.lua", &source).unwrap();
                 let mut commits = h.take_commits().unwrap();
                 assert_eq!(commits.result().export_fingerprint(), expected);
@@ -132,16 +84,10 @@ fn masked_musical_actions_have_identical_preview_apply_and_single_undo_redo_both
                 commits.apply(&mut history, &mut doc).unwrap();
                 drop(commits);
                 assert_eq!(doc.note_count(), count);
-                history
-                    .undo(Arc::get_mut(&mut doc).unwrap())
-                    .unwrap()
-                    .unwrap();
+                history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
                 assert_eq!(doc.export_fingerprint(), original);
                 assert!(!history.can_undo());
-                history
-                    .redo(Arc::get_mut(&mut doc).unwrap())
-                    .unwrap()
-                    .unwrap();
+                history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
                 assert_eq!(doc.export_fingerprint(), expected);
                 h.lua.gc_collect().unwrap();
                 assert_eq!(budget.used(), 0);
@@ -209,22 +155,13 @@ fn masked_post_mutation_cancellation_discards_whole_transaction_even_when_caught
         .set(
             "cancel_after_first",
             h.lua
-                .create_function(
-                    move |lua,
-                          (tx, query, sampler, options): (
-                        AnyUserData,
-                        Value,
-                        AnyUserData,
-                        Table,
-                    )| {
-                        let tx = tx.borrow::<LuaTx>()?;
-                        let result = edit_controlled(lua, &tx, query, sampler, options, || {
-                            cancel.store(true, Ordering::Release)
-                        });
-                        cancel.store(false, Ordering::Release);
-                        result
-                    },
-                )
+                .create_function(move |lua, (tx, query, sampler, options): (AnyUserData, Value, AnyUserData, Table)| {
+                    let tx = tx.borrow::<LuaTx>()?;
+                    let result =
+                        edit_controlled(lua, &tx, query, sampler, options, || cancel.store(true, Ordering::Release));
+                    cancel.store(false, Ordering::Release);
+                    result
+                })
                 .unwrap(),
         )
         .unwrap();
@@ -243,48 +180,22 @@ fn extreme_modifiers_do_not_overflow_native_arithmetic() {
         sub: SubchannelId::MAIN,
         group: 0,
     };
-    assert!(
-        Changes {
-            transpose: i32::MAX,
-            ..Default::default()
-        }
+    assert!(Changes { transpose: i32::MAX, ..Default::default() }.apply(&r, 127).is_err());
+    let v = Changes { velocity_scale: Some(f64::MAX), velocity_add: i32::MAX, ..Default::default() }
         .apply(&r, 127)
-        .is_err()
-    );
-    let v = Changes {
-        velocity_scale: Some(f64::MAX),
-        velocity_add: i32::MAX,
-        ..Default::default()
-    }
-    .apply(&r, 127)
-    .unwrap()
-    .unwrap();
+        .unwrap()
+        .unwrap();
     assert_eq!(v.attrs.velocity(), 127);
-    assert!(
-        Changes {
-            gate_scale: Some(f64::MAX),
-            gate_add: 1,
-            ..Default::default()
-        }
-        .apply(&r, 127)
-        .is_err()
-    );
+    assert!(Changes { gate_scale: Some(f64::MAX), gate_add: 1, ..Default::default() }.apply(&r, 127).is_err());
 }
 
 #[test]
 fn source_ancestor_and_destination_group_locks_refuse_before_mutation() {
     for destination in [false, true] {
         let (h, doc, _, _) = fixture(128, Limits::default());
-        let prepare = if destination {
-            ""
-        } else {
-            "tx:modify_notes(t:notes{start_tick=0,end_tick=1},{group=child:id()})"
-        };
-        let changes = if destination {
-            "{group=child:id()}"
-        } else {
-            "{velocity=72}"
-        };
+        let prepare =
+            if destination { "" } else { "tx:modify_notes(t:notes{start_tick=0,end_tick=1},{group=child:id()})" };
+        let changes = if destination { "{group=child:id()}" } else { "{velocity=72}" };
         h.run("masked-group-lock.lua",&format!("{SETUP}local tx=plum.transaction{{}};local parent=tx:create_group{{name='Parent'}};local child=tx:create_group{{name='Child',parent=parent}};{prepare};tx:edit_group(parent,{{locked=true}});assert(not pcall(function()tx:mask_notes(t:notes(),sampler,{{action='modify',changes={changes}}})end));assert(tx:is_open() and t:notes():count()==3);tx:cancel()")).unwrap();
         assert!(h.take_commits().is_none());
         assert_eq!(doc.note_count(), 3);
@@ -317,10 +228,7 @@ fn masked_native_refusal_preserves_transaction_and_output_budget_cannot_be_bypas
             "hold_native",
             h.lua
                 .create_function(move |_, ()| {
-                    *sink.borrow_mut() = Some(
-                        pool.reserve(256 * 1024 * 1024 - pool.used() - 16)
-                            .map_err(|e| e.lua())?,
-                    );
+                    *sink.borrow_mut() = Some(pool.reserve(256 * 1024 * 1024 - pool.used() - 16).map_err(|e| e.lua())?);
                     Ok(())
                 })
                 .unwrap(),
@@ -342,13 +250,7 @@ fn masked_native_refusal_preserves_transaction_and_output_budget_cannot_be_bypas
     h.run("masked-native-budget.lua",&format!("{SETUP}local tx=plum.transaction{{}};hold_native();local ok=pcall(function()tx:mask_notes(t:notes(),sampler,{{action='delete'}})end);release_native();assert(not ok and tx:is_open() and t:notes():count()==3);assert(tx:mask_notes(t:notes(),sampler,{{action='delete'}})==2);tx:cancel()")).unwrap();
     assert!(h.take_commits().is_none());
     assert_eq!(doc.note_count(), 3);
-    let (h, _, _, _) = fixture(
-        128,
-        Limits {
-            max_output_notes: 1,
-            ..Default::default()
-        },
-    );
+    let (h, _, _, _) = fixture(128, Limits { max_output_notes: 1, ..Default::default() });
     h.run("masked-output-budget.lua",&format!("{SETUP}local tx=plum.transaction{{}};assert(not pcall(function()tx:mask_notes(t:notes(),sampler,{{action='duplicate'}})end));assert(tx:is_open() and t:notes():count()==3);tx:cancel()")).unwrap();
 }
 #[test]
@@ -361,11 +263,7 @@ fn native_mask_modification_preserves_large_gates_and_note_metadata_without_scal
 fn one_million_native_mask_deletions_fit_eight_mib_vm_and_keep_confirmation_gate() {
     let (h, mut doc, mut history, budget) = fixture(
         128,
-        Limits {
-            memory: 8 * 1024 * 1024,
-            time: std::time::Duration::from_secs(60),
-            ..Default::default()
-        },
+        Limits { memory: 8 * 1024 * 1024, time: std::time::Duration::from_secs(60), ..Default::default() },
     );
     h.set_world(None);
     let notes = &mut Arc::get_mut(&mut doc).unwrap().track_mut(0).unwrap().notes;
@@ -382,10 +280,7 @@ fn one_million_native_mask_deletions_fit_eight_mib_vm_and_keep_confirmation_gate
     notes.insert_sorted_batch(&records, false).unwrap();
     drop(records);
     history.observe_ids(&doc);
-    h.set_world(Some(World::new(
-        Arc::clone(&doc),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
     h.run("million-masked-delete.lua","local t=plum.project.current():track(1);local i=plum.images.from_rgba(1,1,string.char(0,0,0,255));local m=i:mask{kind='alpha'};local s=m:note_sampler{end_tick=1000000,first_key=60,last_key=60};local tx=plum.transaction{};assert(tx:mask_notes(t:notes(),s,{action='delete'})==1000000 and t:notes():count()==0);tx:commit()").unwrap();
     let commits = h.take_commits().unwrap();
     assert_eq!(commits.result().note_count(), 0);
@@ -400,20 +295,30 @@ fn one_million_native_mask_deletions_fit_eight_mib_vm_and_keep_confirmation_gate
 #[test]
 fn native_insert_refusal_after_mask_erase_discards_the_whole_transaction() {
     let (h, doc, _, _) = fixture(128, Limits::default());
-    h.lua.globals().set("refuse_after_erase",h.lua.create_function(|lua,(tx,query,sampler,options):(AnyUserData,Value,AnyUserData,Table)|{let tx=tx.borrow::<LuaTx>()?;edit_controlled(lua,&tx,query,sampler,options,||{let mut slot=lua.app_data_mut::<TxSlot>().unwrap();slot.open.as_mut().unwrap().history=History::new(HistoryLimits{max_bytes:0,max_entries:0});})}).unwrap()).unwrap();
+    h.lua
+        .globals()
+        .set(
+            "refuse_after_erase",
+            h.lua
+                .create_function(|lua, (tx, query, sampler, options): (AnyUserData, Value, AnyUserData, Table)| {
+                    let tx = tx.borrow::<LuaTx>()?;
+                    edit_controlled(lua, &tx, query, sampler, options, || {
+                        let mut slot = lua.app_data_mut::<TxSlot>().unwrap();
+                        let mut history = History::new(HistoryLimits { max_bytes: 0, max_entries: 0 });
+                        history.set_step_room(Some(0));
+                        slot.open.as_mut().unwrap().history = history;
+                    })
+                })
+                .unwrap(),
+        )
+        .unwrap();
     h.run("refused-after-mask-erase.lua",&format!("{SETUP}local tx=plum.transaction{{}};tx:insert_notes(t,{{{{start=100,gate=1,key=70}}}});assert(not pcall(refuse_after_erase,tx,t:notes(),sampler,{{action='modify',changes={{velocity=72}}}}));assert(not tx:is_open() and t:notes():count()==3);assert(not pcall(function()tx:commit()end))")).unwrap();
     assert!(h.take_commits().is_none());
     assert_eq!(doc.note_count(), 3);
 }
 #[test]
 fn outside_drop_counts_deletion_and_creation_by_native_result_and_requires_edit_authority() {
-    let (h, _, _, _) = fixture(
-        128,
-        Limits {
-            max_output_notes: 0,
-            ..Default::default()
-        },
-    );
+    let (h, _, _, _) = fixture(128, Limits { max_output_notes: 0, ..Default::default() });
     h.run("masked-drop.lua",&format!("{SETUP}local tx=plum.transaction{{}};assert(tx:mask_notes(t:notes(),sampler,{{action='duplicate',changes={{transpose=200,outside='drop'}}}})==2);assert(t:notes():count()==3);assert(tx:mask_notes(t:notes(),sampler,{{action='modify',changes={{transpose=200,outside='drop'}}}})==2);assert(t:notes():count()==1);tx:commit()")).unwrap();
     let commits = h.take_commits().unwrap();
     assert_eq!(commits.removed_notes(), 2);
@@ -421,23 +326,21 @@ fn outside_drop_counts_deletion_and_creation_by_native_result_and_requires_edit_
     let (_, doc, history, _) = fixture(128, Limits::default());
     let restricted = Host::new(Limits::default(), [Capability::ReadProject]).unwrap();
     restricted.set_world(Some(World::new(doc, history.incarnations().snapshot())));
-    let err=restricted.run("masked-denied.lua",&format!("{SETUP}local tx=plum.transaction{{}};return tx:mask_notes(t:notes(),sampler,{{action='delete'}})")).unwrap_err();
+    let err = restricted
+        .run(
+            "masked-denied.lua",
+            &format!(
+                "{SETUP}local tx=plum.transaction{{}};return tx:mask_notes(t:notes(),sampler,{{action='delete'}})"
+            ),
+        )
+        .unwrap_err();
     assert_eq!(err.category, Category::Capability);
 }
 #[test]
 fn published_native_mask_transaction_example_executes() {
     let (h, doc, _, _) = fixture(128, Limits::default());
     let original = doc.export_fingerprint();
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Native mask-conditioned note transactions (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("## Native mask-conditioned note transactions (API 0.2)", 1);
     h.run("published-mask-transactions.lua", source).unwrap();
     let commits = h.take_commits().unwrap();
     assert_ne!(commits.result().export_fingerprint(), original);

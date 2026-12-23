@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(2 * 1024 * 1024));
     h
 }
@@ -107,10 +100,7 @@ fn raster_bounds_work_spans_malformed_inputs_and_native_preflight_fail_atomicall
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(2048));
     let e = h
-        .run(
-            "quota.lua",
-            "plum.geometry.rasterize_polygon({x={0,4,4,0},y={0,0,4,4}},{columns=4,rows=4})",
-        )
+        .run("quota.lua", "plum.geometry.rasterize_polygon({x={0,4,4,0},y={0,0,4,4}},{columns=4,rows=4})")
         .unwrap_err();
     assert_eq!(e.category, Category::Budget);
     clear(&h);
@@ -143,20 +133,10 @@ fn cancellation_reaches_native_empty_scanlines_and_long_stroke_row_loops() {
                     .unwrap(),
             )
             .unwrap();
-        let script = if fill {
-            "controlled({x={1,1,1},y={0,4096,4096}})"
-        } else {
-            "controlled({x={1,1},y={0,4096}})"
-        };
-        assert_eq!(
-            h.run("cancel.lua", script).unwrap_err().category,
-            Category::Canceled
-        );
+        let script = if fill { "controlled({x={1,1,1},y={0,4096,4096}})" } else { "controlled({x={1,1},y={0,4096}})" };
+        assert_eq!(h.run("cancel.lua", script).unwrap_err().category, Category::Canceled);
         clear(&h);
-        run(
-            &h,
-            "assert(plum.geometry.rasterize_polyline({x={0},y={0}},{columns=1,rows=1}).cell_count==1)",
-        );
+        run(&h, "assert(plum.geometry.rasterize_polyline({x={0},y={0}},{columns=1,rows=1}).cell_count==1)");
         clear(&h);
     }
 }
@@ -220,12 +200,9 @@ fn region_total_input_work_output_limits_and_private_native_quota_are_bounded() 
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(4096));
     assert_eq!(
-        h.run(
-            "region-quota.lua",
-            "plum.geometry.rasterize_region({{x={0,4,4,0},y={0,0,4,4}}},{columns=4,rows=4})"
-        )
-        .unwrap_err()
-        .category,
+        h.run("region-quota.lua", "plum.geometry.rasterize_region({{x={0,4,4,0},y={0,0,4,4}}},{columns=4,rows=4})")
+            .unwrap_err()
+            .category,
         Category::Budget
     );
     clear(&h);
@@ -255,19 +232,13 @@ fn region_cancel_during_empty_scan_rows_discards_and_releases_then_host_reuses()
         )
         .unwrap();
     assert_eq!(
-        h.run(
-            "region-cancel.lua",
-            "controlled_region({{x={1,1,1},y={0,4096,4096}}},{columns=4,rows=4096})"
-        )
-        .unwrap_err()
-        .category,
+        h.run("region-cancel.lua", "controlled_region({{x={1,1,1},y={0,4096,4096}}},{columns=4,rows=4096})")
+            .unwrap_err()
+            .category,
         Category::Canceled
     );
     clear(&h);
-    run(
-        &h,
-        "assert(plum.geometry.rasterize_region({{x={0,4,4,0},y={0,0,4,4}}},{columns=4,rows=4}).cell_count==16)",
-    );
+    run(&h, "assert(plum.geometry.rasterize_region({{x={0,4,4,0},y={0,0,4,4}}},{columns=4,rows=4}).cell_count==16)");
     clear(&h);
 }
 

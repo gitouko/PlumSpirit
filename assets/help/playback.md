@@ -59,7 +59,8 @@ Playback → **Audio Settings…** (also Settings → Playback & External MIDI �
 * **Event processing (playback only)** — not destructive: these change only what is sent to
   the synthesizer and the MIDI outputs while playing, never the project, the saved file, the
   exported MIDI, the MIDI Player or the Inspector. In this order: **1** only the 88 piano keys
-  (21 – 108; the drum channel keeps every key); **2** ignore notes whose velocity is in a range
+  (21 – 108; the drum channel keeps every key). **Minimum velocity** skips Note Ons below the
+  chosen value. Zero turns the floor off. **2** ignores notes whose velocity is in a range
   (both ends included — for example 1 to 10 leaves out the quietest ghost notes); **3** every
   note lasts a set number of seconds; **4** every Note Off comes a set number of seconds later.
   A note that is not sent never gets a Note Off, so nothing sticks. While 3 or 4 is on a key

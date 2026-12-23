@@ -1,12 +1,9 @@
-//! The per-chunk subchannel column of the note store, stored as narrow as its
-//! largest value allows (v0.5).
+//! The per-chunk subchannel column of the note store, stored as narrow as its largest value allows (v0.5).
 //!
-//! Most tracks never need it (every note in the main subchannel: there is no
-//! column and it costs nothing). A track imported with several MIDI channels gets
-//! one subchannel per channel (ids 0–15): one byte per note instead of four. Up
-//! to 65,535 subchannels per track cost two bytes per note; only ids above that
-//! use four. The column widens automatically when a larger id is stored and never
-//! narrows by itself (it is rebuilt narrow when a chunk is rebuilt).
+//! Most tracks never need it (every note in the main subchannel: there is no column and it costs nothing). A track
+//! imported with several MIDI channels gets one subchannel per channel (ids 0–15): one byte per note instead of four.
+//! Up to 65,535 subchannels per track cost two bytes per note; only ids above that use four. The column widens
+//! automatically when a larger id is stored and never narrows by itself (it is rebuilt narrow when a chunk is rebuilt).
 //!
 //! Invariant kept by the note store: a column is either absent ([`Col::Main`] or
 //! an empty vector) or holds exactly one entry per note of its chunk.
@@ -95,8 +92,7 @@ impl SubColumn {
         }
     }
 
-    /// Value of note `i`: 0 without a column (the column, when present, holds
-    /// every note of the chunk).
+    /// Value of note `i`: 0 without a column (the column, when present, holds every note of the chunk).
     #[inline]
     pub(crate) fn get(&self, i: usize) -> u32 {
         match &self.0 {
@@ -214,8 +210,7 @@ impl SubColumn {
         }
     }
 
-    /// Keeps the entries whose index passes `keep` (in order); one tight loop
-    /// per width.
+    /// Keeps the entries whose index passes `keep` (in order); one tight loop per width.
     pub(crate) fn retain_indices(&mut self, keep: impl Fn(usize) -> bool) {
         fn go<T: Copy>(v: &mut Vec<T>, keep: impl Fn(usize) -> bool) {
             let mut w = 0;
@@ -249,6 +244,53 @@ impl SubColumn {
         }
     }
 
+    /// Appends `more` values to the column of a chunk that holds `n` notes and
+    /// room for `cap`; without a column one is made only for a value above 0.
+    pub(crate) fn extend_values(&mut self, n: usize, cap: usize, more: impl ExactSizeIterator<Item = u32> + Clone) {
+        // The bits any value uses decide the width once for all of them.
+        let bits = more.clone().fold(0, |a, x| a | x);
+        if self.is_empty() {
+            if bits == 0 {
+                return;
+            }
+            self.0 = match width_of(bits) {
+                1 => Col::W8(Vec::with_capacity(cap)),
+                2 => Col::W16(Vec::with_capacity(cap)),
+                _ => Col::W32(Vec::with_capacity(cap)),
+            };
+            self.resize_zero(n);
+        } else if width_of(bits) > self.width() {
+            self.widen_for(bits);
+        }
+        match &mut self.0 {
+            Col::Main => {}
+            Col::W8(v) => v.extend(more.map(|x| x as u8)),
+            Col::W16(v) => v.extend(more.map(|x| x as u16)),
+            Col::W32(v) => v.extend(more),
+        }
+    }
+
+    /// Appends the entries `[a, b)` of `other` for a chunk that holds `n` notes
+    /// and room for `cap` (either column may be absent: subchannel 0).
+    pub(crate) fn extend_part(&mut self, n: usize, cap: usize, other: &SubColumn, a: usize, b: usize) {
+        if other.is_empty() {
+            if !self.is_empty() {
+                self.resize_zero(n + b - a);
+            }
+            return;
+        }
+        if self.is_empty() {
+            self.reserve_exact(cap);
+            self.resize_zero(n);
+        }
+        match (&mut self.0, &other.0) {
+            (Col::W8(x), Col::W8(y)) => x.extend_from_slice(&y[a..b]),
+            (Col::W16(x), Col::W16(y)) => x.extend_from_slice(&y[a..b]),
+            (Col::W32(x), Col::W32(y)) => x.extend_from_slice(&y[a..b]),
+            _ => (a..b).for_each(|i| self.push(other.get(i))),
+        }
+    }
+
     /// Appends every entry of `other`.
     pub(crate) fn extend_from(&mut self, other: &SubColumn) {
         let max = other.iter().max().unwrap_or(0);
@@ -275,10 +317,7 @@ impl SubColumn {
             Col::W16(v) => (&[], v, &[]),
             Col::W32(v) => (&[], &[], v),
         };
-        a.iter()
-            .map(|&x| u32::from(x))
-            .chain(b.iter().map(|&x| u32::from(x)))
-            .chain(c.iter().copied())
+        a.iter().map(|&x| u32::from(x)).chain(b.iter().map(|&x| u32::from(x))).chain(c.iter().copied())
     }
 
     /// Whether every entry is 0 (the column can be dropped).
@@ -301,13 +340,8 @@ impl SubColumn {
         }
     }
 
-    /// Builds a column of `len` values, none above `max` (the width is chosen
-    /// once from `max`).
-    pub(crate) fn from_values(
-        values: impl Iterator<Item = u32>,
-        len: usize,
-        max: u32,
-    ) -> SubColumn {
+    /// Builds a column of `len` values, none above `max` (the width is chosen once from `max`).
+    pub(crate) fn from_values(values: impl Iterator<Item = u32>, len: usize, max: u32) -> SubColumn {
         SubColumn(match width_of(max) {
             1 => {
                 let mut v = Vec::with_capacity(len);
@@ -364,10 +398,7 @@ mod tests {
         assert!(d.is_empty() && d.width() == 1);
         let e = SubColumn::from_values([0u32, 0, 0].into_iter(), 3, 0);
         assert!(e.all_zero());
-        assert_eq!(
-            SubColumn::from_values([1u32, 300].into_iter(), 2, 300).width(),
-            2
-        );
+        assert_eq!(SubColumn::from_values([1u32, 300].into_iter(), 2, 300).width(), 2);
         let mut f = SubColumn::default();
         f.resize_zero(4);
         assert_eq!((f.len(), f.get(3)), (4, 0));

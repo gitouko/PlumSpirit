@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(8 * 1024 * 1024));
     h
 }
@@ -94,146 +87,29 @@ fn native_preflight_and_mid_sweep_cancel_do_not_publish_partial_results() {
     let error=h.run("budget.lua","return plum.geometry.raster_boolean({row={0},first={0},last={1}},{row={},first={},last={}},{columns=4,rows=1},'union')").unwrap_err();
     assert_eq!(error.category, Category::Budget);
     clear(&h);
-    let a = (0..8192)
-        .map(|i| Span {
-            row: 0,
-            first: i * 4,
-            last: i * 4 + 2,
-        })
-        .collect::<Vec<_>>();
-    let b = (0..8192)
-        .map(|i| Span {
-            row: 0,
-            first: i * 4 + 1,
-            last: i * 4 + 3,
-        })
-        .collect::<Vec<_>>();
+    let a = (0..8192).map(|i| Span { row: 0, first: i * 4, last: i * 4 + 2 }).collect::<Vec<_>>();
+    let b = (0..8192).map(|i| Span { row: 0, first: i * 4 + 1, last: i * 4 + 3 }).collect::<Vec<_>>();
     let mut out = Vec::with_capacity(16384);
     let calls = Cell::new(0);
     let result = sweep(&a, &b, Op::Xor, &mut out, 16384, || {
         calls.set(calls.get() + 1);
-        if calls.get() == 5 {
-            Err(stop(
-                Category::Canceled,
-                "Controlled raster Boolean cancellation.",
-            ))
-        } else {
-            Ok(())
-        }
+        if calls.get() == 5 { Err(stop(Category::Canceled, "Controlled raster Boolean cancellation.")) } else { Ok(()) }
     });
     assert!(result.is_err());
     assert_eq!(calls.get(), 5);
     assert!(!out.is_empty() && out.len() < 16384);
-    assert_eq!(
-        a[0],
-        Span {
-            row: 0,
-            first: 0,
-            last: 2
-        }
-    );
+    assert_eq!(a[0], Span { row: 0, first: 0, last: 2 });
     assert_eq!(b.len(), 8192);
 }
 #[test]
 fn actual_vm_output_allocation_failure_leaves_inputs_usable_for_retry() {
     let h = host();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     h.run("vm-boolean.lua","local a={row={},first={},last={}};local b={row={},first={},last={}};for i=1,8192 do a.row[i]=0;a.first[i]=(i-1)*4;a.last[i]=(i-1)*4+2;b.row[i]=0;b.first[i]=(i-1)*4+1;b.last[i]=(i-1)*4+3 end;local grid={columns=32768,rows=1,max_spans=65536};limit_vm();local ok=pcall(plum.geometry.raster_boolean,a,b,grid,'xor');restore_vm();assert(not ok and #a.row==8192 and b.last[8192]==32767);local result=plum.geometry.raster_boolean(a,b,grid,'xor');assert(result.count==16384 and result.cell_count==16384)").unwrap();
     clear(&h);
 }
 
 #[test]
 fn published_boolean_artwork_has_deterministic_preview_apply_one_undo_redo_both_modes() {
-    use crate::lua::{Capability, World};
-    use plumspirit_engine::{
-        history::{History, HistoryLimits},
-        model::{Bpm, PlumDocument, project::KeyRange},
-    };
-    use std::sync::Arc;
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Boolean raster composition (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
-    for keys in [KeyRange::Standard, KeyRange::Extended256] {
-        let mut d = PlumDocument::new_project("Boolean example".into(), Bpm::DEFAULT, 960);
-        d.project_mut().keys = keys;
-        let mut doc = Arc::new(d);
-        let mut history = History::new(HistoryLimits::default());
-        history.reset(false);
-        history.observe_ids(&doc);
-        let h = Host::new(
-            Limits {
-                memory: 8 * 1024 * 1024,
-                ..Default::default()
-            },
-            [Capability::ReadProject, Capability::EditNotes],
-        )
-        .unwrap();
-        h.lua.set_app_data(NativeBudget::isolated(8 * 1024 * 1024));
-        let bind = |h: &Host, doc: &Arc<PlumDocument>, history: &History| {
-            h.set_world(Some(World::new(
-                Arc::clone(doc),
-                history.incarnations().snapshot(),
-            )))
-        };
-        bind(&h, &doc, &history);
-        h.run("published-boolean-preview.lua", source).unwrap();
-        let preview = h.take_commits().unwrap();
-        assert_eq!(preview.result().note_count(), 12);
-        let expected = preview.result().export_fingerprint();
-        assert_eq!(doc.note_count(), 0);
-        drop(preview);
-        bind(&h, &doc, &history);
-        h.run("published-boolean-apply.lua", source).unwrap();
-        let mut commits = h.take_commits().unwrap();
-        assert_eq!(commits.result().export_fingerprint(), expected);
-        assert_eq!(commits.steps[0].operations, 1);
-        h.set_world(None);
-        commits.apply(&mut history, &mut doc).unwrap();
-        drop(commits);
-        assert_eq!(doc.note_count(), 12);
-        history
-            .undo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.note_count(), 0);
-        assert!(!history.can_undo());
-        history
-            .redo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.export_fingerprint(), expected);
-        clear(&h);
-    }
+    crate::lua::test_support::published_example("## Boolean raster composition (API 0.2)", "Boolean", |n| n == 12);
 }

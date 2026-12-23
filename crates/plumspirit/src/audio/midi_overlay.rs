@@ -22,9 +22,7 @@ pub struct Resources {
 }
 impl std::fmt::Debug for Resources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MidiResources")
-            .field("sample_rate", &self.sample_rate)
-            .finish_non_exhaustive()
+        f.debug_struct("MidiResources").field("sample_rate", &self.sample_rate).finish_non_exhaustive()
     }
 }
 #[repr(u8)]
@@ -69,10 +67,7 @@ pub struct Life {
 }
 impl Life {
     fn cancel_pending(&self) {
-        if matches!(
-            Status::decode(self.status.load(Ordering::Acquire)),
-            Status::Queued | Status::Running
-        ) {
+        if matches!(Status::decode(self.status.load(Ordering::Acquire)), Status::Queued | Status::Running) {
             self.end(Status::Canceled);
         }
     }
@@ -101,23 +96,14 @@ pub struct PreparedVoice {
 }
 impl PreparedVoice {
     /// Runs on the plugin worker, with its native reservation already acquired.
-    pub fn new(
-        prepared: Prepared,
-        resources: Resources,
-        charge: Reservation,
-    ) -> Result<Self, String> {
+    pub fn new(prepared: Prepared, resources: Resources, charge: Reservation) -> Result<Self, String> {
         if prepared.sample_rate() != resources.sample_rate {
             return Err("MIDI plan sample rate changed.".into());
         }
         let settings = super::synth::shard_settings(resources.sample_rate, 128, false);
-        let synth = Synthesizer::new(&resources.font, &settings)
-            .map_err(|e| format!("MIDI voice preparation failed: {e}"))?;
-        Ok(Self {
-            prepared,
-            synth,
-            resources,
-            _charge: charge,
-        })
+        let synth =
+            Synthesizer::new(&resources.font, &settings).map_err(|e| format!("MIDI voice preparation failed: {e}"))?;
+        Ok(Self { prepared, synth, resources, _charge: charge })
     }
     pub fn sample_rate(&self) -> u32 {
         self.resources.sample_rate
@@ -147,13 +133,7 @@ impl PreparedVoice {
             return None;
         };
         life.status.store(Status::Running as u8, Ordering::Release);
-        Some(Voice {
-            cursor,
-            synth: self.synth,
-            life,
-            _resources: self.resources,
-            _charge: self._charge,
-        })
+        Some(Voice { cursor, synth: self.synth, life, _resources: self.resources, _charge: self._charge })
     }
 }
 pub struct Voice {
@@ -173,12 +153,8 @@ impl Voice {
             self.life.end(Status::Canceled);
             return false;
         }
-        let status = self
-            .cursor
-            .advance(frame, BLOCK as u32, &mut Sink(&mut self.synth));
-        self.life
-            .pending
-            .store(self.cursor.pending() as u32, Ordering::Release);
+        let status = self.cursor.advance(frame, BLOCK as u32, &mut Sink(&mut self.synth));
+        self.life.pending.store(self.cursor.pending() as u32, Ordering::Release);
         let (mut left, mut right) = ([0f32; BLOCK], [0f32; BLOCK]);
         self.synth.render(&mut left, &mut right);
         for i in 0..BLOCK {
@@ -186,11 +162,7 @@ impl Voice {
             inter[2 * i + 1] += right[i];
         }
         if status != CursorStatus::Active {
-            self.life.end(if status == CursorStatus::Finished {
-                Status::Finished
-            } else {
-                Status::Canceled
-            });
+            self.life.end(if status == CursorStatus::Finished { Status::Finished } else { Status::Canceled });
             return false;
         }
         true

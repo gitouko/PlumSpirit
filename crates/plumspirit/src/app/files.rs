@@ -32,6 +32,8 @@ pub enum FileKind {
     Report,
     /// B1-0060: exported / imported keyboard shortcuts (.json).
     Keybinds,
+    /// v1.4 (S45): a Domino song (.dms).
+    Domino,
 }
 
 impl FileKind {
@@ -47,6 +49,7 @@ impl FileKind {
             FileKind::Audio => "Load Reference Audio",
             FileKind::Report => "Save Diagnostics Report",
             FileKind::Keybinds => "Keyboard Shortcuts",
+            FileKind::Domino => "Export Domino Song",
         }
     }
 }
@@ -54,45 +57,51 @@ impl FileKind {
 /// File names the Open dialog lists as archives (L-D02; the content decides).
 #[cfg(any(windows, target_os = "macos"))]
 pub const ARCHIVE_EXTENSIONS: &[&str] = &[
-    "zip", "ZIP", "7z", "7Z", "rar", "RAR", "gz", "GZ", "tgz", "TGZ", "xz", "XZ", "txz", "TXZ",
-    "zst", "ZST", "tzst", "TZST", "tar", "TAR",
+    "zip", "ZIP", "7z", "7Z", "rar", "RAR", "gz", "GZ", "tgz", "TGZ", "xz", "XZ", "txz", "TXZ", "zst", "ZST", "tzst",
+    "TZST", "tar", "TAR",
 ];
 
 #[cfg(any(windows, target_os = "macos"))]
 pub fn pick_open(frame: &eframe::Frame, kind: FileKind, dir: Option<&Path>) -> Option<PathBuf> {
     crate::diagnostics::native_dialog_shown();
-    let mut d = rfd::FileDialog::new()
-        .set_title(kind.title())
-        .set_parent(frame);
+    let mut d = rfd::FileDialog::new().set_title(kind.title()).set_parent(frame);
     d = match kind {
         FileKind::SoundFont => d.add_filter("SoundFont 2 (*.sf2)", &["sf2", "SF2"]),
         FileKind::Score => d.add_filter("PlumSpirit Score (*.psc)", &["psc", "PSC"]),
         FileKind::Image => d.add_filter(
             "Pictures (*.png; *.jpg; *.jpeg; *.bmp; *.gif; *.webp; *.tif; *.tiff)",
             &[
-                "png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "bmp", "BMP", "gif", "GIF", "webp",
-                "WEBP", "tif", "TIF", "tiff", "TIFF",
+                "png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "bmp", "BMP", "gif", "GIF", "webp", "WEBP", "tif", "TIF",
+                "tiff", "TIFF",
             ],
         ),
         FileKind::Keybinds => d.add_filter("PlumSpirit Shortcuts (*.json)", &["json", "JSON"]),
         FileKind::Audio => d.add_filter(
             "Recordings (*.wav; *.flac; *.ogg; *.mp3)",
-            &[
-                "wav", "WAV", "wave", "flac", "FLAC", "ogg", "OGG", "mp3", "MP3",
-            ],
+            &["wav", "WAV", "wave", "flac", "FLAC", "ogg", "OGG", "mp3", "MP3"],
         ),
         _ => {
-            // L-D02: archives are opened by content; these are their usual names.
-            let mut all = vec!["lup", "LUP", "mid", "midi", "MID", "MIDI"];
+            // L-D02: archives are opened by content; these are their usual names. v1.1 (V11-FMT-03): FL Studio and
+            // Domino projects are opened by content as well; these are their usual names.
+            let mut all = vec!["lup", "LUP", "mid", "midi", "MID", "MIDI", "json", "JSON"];
+            all.extend_from_slice(FOREIGN_PROJECT_EXTENSIONS);
             all.extend_from_slice(ARCHIVE_EXTENSIONS);
             d.add_filter(
-                "PlumSpirit Projects, MIDI Files and Archives (*.lup; *.mid; *.midi; *.zip; *.7z; …)",
+                "PlumSpirit Projects, MIDI Files, FL Studio / Domino / Spiderweb Files and Archives (*.lup; *.mid; *.flp; *.dms; *.spwb; *.json; *.zip; …)",
                 &all,
             )
             .add_filter("PlumSpirit Projects (*.lup)", &["lup", "LUP"])
             .add_filter(
                 "MIDI Files (*.mid; *.midi)",
                 &["mid", "midi", "MID", "MIDI"],
+            )
+            .add_filter(
+                "FL Studio, Domino and Spiderweb Projects (*.flp; *.dms; *.spwb)",
+                FOREIGN_PROJECT_EXTENSIONS,
+            )
+            .add_filter(
+                "Spiderweb Projects and Shape Files (*.spwb; *.json)",
+                &["spwb", "SPWB", "json", "JSON"],
             )
             .add_filter(
                 "Archives (*.zip; *.7z; *.rar; *.gz; *.tgz; *.xz; *.txz; *.zst; *.tzst; *.tar)",
@@ -107,8 +116,7 @@ pub fn pick_open(frame: &eframe::Frame, kind: FileKind, dir: Option<&Path>) -> O
     d.pick_file()
 }
 
-/// V09-S47: a picture for a tool parameter (Displacement Map's map), from
-/// a parameter row that has no frame at hand.
+/// V09-S47: a picture for a tool parameter (Displacement Map's map), from a parameter row that has no frame at hand.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn pick_picture() -> Option<PathBuf> {
     crate::diagnostics::native_dialog_shown();
@@ -117,8 +125,8 @@ pub fn pick_picture() -> Option<PathBuf> {
         .add_filter(
             "Pictures (*.png; *.jpg; *.jpeg; *.bmp; *.gif; *.webp; *.tif; *.tiff)",
             &[
-                "png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "bmp", "BMP", "gif", "GIF", "webp",
-                "WEBP", "tif", "TIF", "tiff", "TIFF",
+                "png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "bmp", "BMP", "gif", "GIF", "webp", "WEBP", "tif", "TIF",
+                "tiff", "TIFF",
             ],
         )
         .add_filter("All Files", &["*"])
@@ -131,22 +139,15 @@ pub fn pick_picture() -> Option<PathBuf> {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-pub fn pick_save(
-    frame: &eframe::Frame,
-    kind: FileKind,
-    dir: Option<&Path>,
-    file_name: &str,
-) -> Option<PathBuf> {
+pub fn pick_save(frame: &eframe::Frame, kind: FileKind, dir: Option<&Path>, file_name: &str) -> Option<PathBuf> {
     crate::diagnostics::native_dialog_shown();
-    let mut d = rfd::FileDialog::new()
-        .set_title(kind.title())
-        .set_file_name(file_name)
-        .set_parent(frame);
+    let mut d = rfd::FileDialog::new().set_title(kind.title()).set_file_name(file_name).set_parent(frame);
     d = match kind {
         FileKind::Midi => d.add_filter("MIDI File (*.mid)", &["mid"]),
         FileKind::Score => d.add_filter("PlumSpirit Score (*.psc)", &["psc"]),
         FileKind::Report => d.add_filter("Text File (*.txt)", &["txt"]),
         FileKind::Keybinds => d.add_filter("PlumSpirit Shortcuts (*.json)", &["json"]),
+        FileKind::Domino => d.add_filter("Domino Song (*.dms)", &["dms"]),
         _ => d.add_filter("PlumSpirit Project (*.lup)", &["lup"]),
     };
     if let Some(dir) = dir {
@@ -161,19 +162,17 @@ pub fn pick_open(_frame: &eframe::Frame, _kind: FileKind, _dir: Option<&Path>) -
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn pick_save(
-    _frame: &eframe::Frame,
-    _kind: FileKind,
-    _dir: Option<&Path>,
-    _file_name: &str,
-) -> Option<PathBuf> {
+pub fn pick_save(_frame: &eframe::Frame, _kind: FileKind, _dir: Option<&Path>, _file_name: &str) -> Option<PathBuf> {
     None
 }
 
+/// v1.1: the usual extensions of the foreign projects PlumSpirit imports
+/// (the importer itself recognises them by content).
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub const FOREIGN_PROJECT_EXTENSIONS: &[&str] = &["flp", "FLP", "dms", "DMS", "spwb", "SPWB"];
+
 fn has_ext(p: &Path, exts: &[&str]) -> bool {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 fn add_ext(p: PathBuf, ext: &str) -> PathBuf {
@@ -183,27 +182,30 @@ fn add_ext(p: PathBuf, ext: &str) -> PathBuf {
     p.with_file_name(name)
 }
 
-/// Adds `.mid` when the chosen name has no MIDI extension. Returns the path and
-/// whether it was changed (then the native dialog did not check for an existing file
-/// with the final name, so PlumSpirit must confirm the overwrite itself).
+/// Adds `.mid` when the chosen name has no MIDI extension. Returns the path and whether it was changed (then the native
+/// dialog did not check for an existing file with the final name, so PlumSpirit must confirm the overwrite itself).
 pub fn normalize_export_path(p: PathBuf) -> (PathBuf, bool) {
-    if has_ext(&p, &["mid", "midi"]) {
-        (p, false)
-    } else {
-        (add_ext(p, "mid"), true)
-    }
+    if has_ext(&p, &["mid", "midi"]) { (p, false) } else { (add_ext(p, "mid"), true) }
 }
 
 /// Adds `.lup` when missing (same contract as [`normalize_export_path`]).
 pub fn normalize_project_path(p: PathBuf) -> (PathBuf, bool) {
-    if has_ext(&p, &[LUP_EXTENSION]) {
-        (p, false)
-    } else {
-        (add_ext(p, LUP_EXTENSION), true)
-    }
+    if has_ext(&p, &[LUP_EXTENSION]) { (p, false) } else { (add_ext(p, LUP_EXTENSION), true) }
 }
 
 /// Whether a path names a MIDI file by extension.
+/// v1.4: whether File ▸ Open opens a file of this name (a dropped file
+/// opens the same way): projects, MIDI files, FL Studio / Domino / Spiderweb
+/// projects and shape files, archives.
+pub fn opens_as_file(p: &Path) -> bool {
+    let Some(e) = p.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    const OPENS: &[&str] =
+        &["lup", "mid", "midi", "json", "zip", "7z", "rar", "gz", "tgz", "xz", "txz", "zst", "tzst", "tar"];
+    OPENS.iter().chain(FOREIGN_PROJECT_EXTENSIONS).any(|x| e.eq_ignore_ascii_case(x))
+}
+
 pub fn is_midi_path(p: &Path) -> bool {
     has_ext(p, &["mid", "midi", "smf", "kar"])
 }
@@ -214,25 +216,13 @@ pub fn suggested_export_name(source: Option<&Path>, project_name: &str) -> Strin
         .and_then(|p| p.file_stem())
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| safe_file_stem(project_name));
-    if source.is_some_and(is_midi_path) {
-        format!("{stem}-edit.mid")
-    } else {
-        format!("{stem}.mid")
-    }
+    if source.is_some_and(is_midi_path) { format!("{stem}-edit.mid") } else { format!("{stem}.mid") }
 }
 
 /// A file-name-safe version of a project name ("My: Song?" -> "My Song").
 pub fn safe_file_stem(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if "<>:\"/\\|?*".contains(c) || c.is_control() {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
+    let cleaned: String =
+        name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
     let t = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let t = t.trim_matches(['.', ' ']).to_owned();
     if t.is_empty() { "Untitled".into() } else { t }
@@ -240,19 +230,14 @@ pub fn safe_file_stem(name: &str) -> String {
 
 /// File name for display ("song.mid"), lossless for Unicode names.
 pub fn display_name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
 }
 
 /// B1-0037: a plugin folder to install.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn pick_folder(frame: &eframe::Frame, title: &str) -> Option<PathBuf> {
     crate::diagnostics::native_dialog_shown();
-    rfd::FileDialog::new()
-        .set_title(title)
-        .set_parent(frame)
-        .pick_folder()
+    rfd::FileDialog::new().set_title(title).set_parent(frame).pick_folder()
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -281,17 +266,9 @@ pub fn pick_lua(_frame: &eframe::Frame) -> Option<PathBuf> {
 pub fn pick_color_preset(save: bool, default_name: &str) -> Option<PathBuf> {
     crate::diagnostics::native_dialog_shown();
     let d = rfd::FileDialog::new()
-        .set_title(if save {
-            "Export Color Preset"
-        } else {
-            "Import Color Preset"
-        })
+        .set_title(if save { "Export Color Preset" } else { "Import Color Preset" })
         .add_filter("Color Preset (*.json)", &["json"]);
-    if save {
-        d.set_file_name(default_name).save_file()
-    } else {
-        d.pick_file()
-    }
+    if save { d.set_file_name(default_name).save_file() } else { d.pick_file() }
 }
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn pick_color_preset(_save: bool, _default_name: &str) -> Option<PathBuf> {
@@ -304,46 +281,16 @@ mod tests {
 
     #[test]
     fn extension_rules() {
-        assert_eq!(
-            normalize_export_path(PathBuf::from("a/song")),
-            (PathBuf::from("a/song.mid"), true)
-        );
-        assert_eq!(
-            normalize_export_path(PathBuf::from("a/song.mid")),
-            (PathBuf::from("a/song.mid"), false)
-        );
-        assert_eq!(
-            normalize_export_path(PathBuf::from("a/SONG.MIDI")),
-            (PathBuf::from("a/SONG.MIDI"), false)
-        );
-        assert_eq!(
-            normalize_export_path(PathBuf::from("a/my.song")),
-            (PathBuf::from("a/my.song.mid"), true)
-        );
-        assert_eq!(
-            normalize_export_path(PathBuf::from("ノート/曲 1")),
-            (PathBuf::from("ノート/曲 1.mid"), true)
-        );
-        assert_eq!(
-            normalize_project_path(PathBuf::from("a/p")),
-            (PathBuf::from("a/p.lup"), true)
-        );
-        assert_eq!(
-            normalize_project_path(PathBuf::from("a/p.LUP")),
-            (PathBuf::from("a/p.LUP"), false)
-        );
-        assert_eq!(
-            normalize_project_path(PathBuf::from("a/p.mid")),
-            (PathBuf::from("a/p.mid.lup"), true)
-        );
-        assert_eq!(
-            suggested_export_name(Some(Path::new("x/Black Song.mid")), "x"),
-            "Black Song-edit.mid"
-        );
-        assert_eq!(
-            suggested_export_name(Some(Path::new("x/Proj.lup")), "x"),
-            "Proj.mid"
-        );
+        assert_eq!(normalize_export_path(PathBuf::from("a/song")), (PathBuf::from("a/song.mid"), true));
+        assert_eq!(normalize_export_path(PathBuf::from("a/song.mid")), (PathBuf::from("a/song.mid"), false));
+        assert_eq!(normalize_export_path(PathBuf::from("a/SONG.MIDI")), (PathBuf::from("a/SONG.MIDI"), false));
+        assert_eq!(normalize_export_path(PathBuf::from("a/my.song")), (PathBuf::from("a/my.song.mid"), true));
+        assert_eq!(normalize_export_path(PathBuf::from("ノート/曲 1")), (PathBuf::from("ノート/曲 1.mid"), true));
+        assert_eq!(normalize_project_path(PathBuf::from("a/p")), (PathBuf::from("a/p.lup"), true));
+        assert_eq!(normalize_project_path(PathBuf::from("a/p.LUP")), (PathBuf::from("a/p.LUP"), false));
+        assert_eq!(normalize_project_path(PathBuf::from("a/p.mid")), (PathBuf::from("a/p.mid.lup"), true));
+        assert_eq!(suggested_export_name(Some(Path::new("x/Black Song.mid")), "x"), "Black Song-edit.mid");
+        assert_eq!(suggested_export_name(Some(Path::new("x/Proj.lup")), "x"), "Proj.mid");
         assert_eq!(suggested_export_name(None, "My: Song?"), "My Song.mid");
         assert_eq!(safe_file_stem(" .. "), "Untitled");
         assert!(is_midi_path(Path::new("a.MID")));

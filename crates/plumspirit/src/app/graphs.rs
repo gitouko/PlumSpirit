@@ -1,9 +1,8 @@
 //! The two Event Graphs: which target each slot shows, their edits, curves,
 //! the graph selection (Delete / Copy / Paste) and the compact event list.
 //!
-//! Graph slots (target, channel, visibility) are project settings saved in the
-//! `.lup` (outside undo, like Onion Skin); everything a graph *edits* goes
-//! through the undo history as one operation per gesture.
+//! Graph slots (target, channel, visibility) are project settings saved in the `.lup` (outside undo, like Onion Skin);
+//! everything a graph *edits* goes through the undo history as one operation per gesture.
 
 use super::PlumSpiritApp;
 use super::curves::{CurveContext, curve_label};
@@ -36,19 +35,14 @@ impl PlumSpiritApp {
             self.save_settings();
         }
         if out.settings_changed {
-            // Saved a moment later, so dragging a value does not write the file
-            // every frame.
-            self.settings_save_at =
-                Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
+            // Saved a moment later, so dragging a value does not write the file every frame.
+            self.settings_save_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
             self.custom_expr = None;
         }
         if out.open_functions {
-            self.dialog = Some(Dialog::CurveFunctions(Box::new(
-                super::functions::FunctionsDraft::new(
-                    &self.settings.curve_presets,
-                    &self.settings.curve.custom,
-                ),
-            )));
+            self.dialog = Some(Dialog::CurveFunctions(Box::new(super::functions::FunctionsDraft::new(
+                &self.settings.curve_presets, &self.settings.curve.custom,
+            ))));
         }
         if out.toggle_list {
             self.event_list_open = !self.event_list_open;
@@ -77,9 +71,8 @@ impl PlumSpiritApp {
             .unwrap_or_else(|| plumspirit_engine::model::GraphConfig::default().slots[slot.min(1)])
     }
 
-    /// What slot `slot` shows right now: Graph 1 shows the BPM while the
-    /// Conductor is selected and its own target belongs to a track (v0.3
-    /// behaviour).
+    /// What slot `slot` shows right now: Graph 1 shows the BPM while the Conductor is selected and its own target
+    /// belongs to a track (v0.3 behaviour).
     pub(super) fn shown_target(&self, slot: usize) -> GraphTarget {
         let s = self.graph_slot(slot);
         if slot == 0 && self.conductor_selected() && !controllers::graph_is_global(s.target) {
@@ -108,12 +101,7 @@ impl PlumSpiritApp {
     /// The parsed custom function chosen in the curve settings (cached by text).
     pub(super) fn refresh_custom_expr(&mut self) {
         let name = self.settings.curve.custom.clone();
-        let text = self
-            .settings
-            .curve_presets
-            .iter()
-            .find(|p| p.name == name)
-            .map(|p| p.expr.clone());
+        let text = self.settings.curve_presets.iter().find(|p| p.name == name).map(|p| p.expr.clone());
         let Some(text) = text else {
             self.custom_expr = None;
             return;
@@ -126,11 +114,7 @@ impl PlumSpiritApp {
     }
 
     fn event_budget(&self) -> usize {
-        event_budget(
-            self.open
-                .as_ref()
-                .map_or(64 << 20, |o| o.history.limits().max_bytes),
-        )
+        event_budget(self.open.as_ref().map_or(64 << 20, |o| o.history.limits().max_bytes))
     }
 
     /// Applies a graph edit from slot `slot`.
@@ -142,13 +126,7 @@ impl PlumSpiritApp {
         let ti = self.edit_target();
         let view = &mut self.graphs.views[slot.min(1)];
         match a {
-            GraphAction::SetController {
-                kind,
-                channel,
-                target,
-                tick,
-                value,
-            } => {
+            GraphAction::SetController { kind, channel, target, tick, value } => {
                 let Ok(t) = plumspirit_engine::editor::note_view(&doc, ti) else {
                     return;
                 };
@@ -156,13 +134,7 @@ impl PlumSpiritApp {
                 drop(doc);
                 self.apply_events(edit, kind.label());
             }
-            GraphAction::MoveControllers {
-                kind,
-                channel,
-                indices,
-                dtick,
-                dvalue,
-            } => {
+            GraphAction::MoveControllers { kind, channel, indices, dtick, dvalue } => {
                 let Ok(t) = plumspirit_engine::editor::note_view(&doc, ti) else {
                     return;
                 };
@@ -178,36 +150,15 @@ impl PlumSpiritApp {
                 let edit = controllers::prepare_delete(t, &indices);
                 drop(doc);
                 view.clear_point_selection();
-                self.apply_events(
-                    edit,
-                    if indices.len() > 1 {
-                        "Delete Events"
-                    } else {
-                        "Delete Event"
-                    },
-                );
+                self.apply_events(edit, if indices.len() > 1 { "Delete Events" } else { "Delete Event" });
             }
-            GraphAction::EditController {
-                kind,
-                channel,
-                index,
-                tick,
-            } => {
+            GraphAction::EditController { kind, channel, index, tick } => {
                 let value = index
                     .and_then(|i| {
-                        plumspirit_engine::editor::note_view(&doc, ti)
-                            .ok()?
-                            .events()
-                            .events()
-                            .get(i)
-                            .copied()
+                        plumspirit_engine::editor::note_view(&doc, ti).ok()?.events().events().get(i).copied()
                     })
                     .and_then(|e| kind.value_of(&e, channel))
-                    .unwrap_or(if kind.is_channel_mode() {
-                        kind.command_value()
-                    } else {
-                        kind.center()
-                    });
+                    .unwrap_or(if kind.is_channel_mode() { kind.command_value() } else { kind.center() });
                 drop(doc);
                 self.dialog = Some(Dialog::Controller {
                     kind,
@@ -215,33 +166,17 @@ impl PlumSpiritApp {
                     index,
                     tick: tick.to_string(),
                     value: match kind {
-                        ControllerKind::PitchBend => {
-                            (i32::from(value) - i32::from(kind.center())).to_string()
-                        }
+                        ControllerKind::PitchBend => (i32::from(value) - i32::from(kind.center())).to_string(),
                         ControllerKind::Cc(_) => value.to_string(),
                     },
                     error: None,
                     focused: false,
                 });
             }
-            GraphAction::SetTempo {
-                target,
-                tick,
-                bpm,
-                interp,
-            } => {
-                let edit =
-                    doc.conductor()
-                        .prepare_set_tempo(target, tick, TempoValue::Bpm(bpm), interp);
+            GraphAction::SetTempo { target, tick, bpm, interp } => {
+                let edit = doc.conductor().prepare_set_tempo(target, tick, TempoValue::Bpm(bpm), interp);
                 drop(doc);
-                self.apply_conductor(
-                    edit,
-                    if target.is_some() {
-                        "Change Tempo"
-                    } else {
-                        "Add Tempo Point"
-                    },
-                );
+                self.apply_conductor(edit, if target.is_some() { "Change Tempo" } else { "Add Tempo Point" });
             }
             GraphAction::SetInterp { id, interp } => {
                 let edit = doc.conductor().prepare_set_interp(id, interp);
@@ -257,14 +192,8 @@ impl PlumSpiritApp {
             GraphAction::DeleteTempo(ids) => {
                 let edit = doc.conductor().prepare_remove_tempo(&ids);
                 drop(doc);
-                if self.apply_conductor(
-                    edit,
-                    if ids.len() > 1 {
-                        "Delete Tempo Points"
-                    } else {
-                        "Delete Tempo Point"
-                    },
-                ) {
+                if self.apply_conductor(edit, if ids.len() > 1 { "Delete Tempo Points" } else { "Delete Tempo Point" })
+                {
                     self.graphs.clear_point_selection();
                 }
             }
@@ -272,21 +201,10 @@ impl PlumSpiritApp {
                 drop(doc);
                 self.open_tempo_dialog(id, tick);
             }
-            GraphAction::SetMaster {
-                target,
-                tick,
-                value,
-            } => {
+            GraphAction::SetMaster { target, tick, value } => {
                 let edit = doc.conductor().prepare_set_master(target, tick, value);
                 drop(doc);
-                self.apply_conductor(
-                    edit,
-                    if target.is_some() {
-                        "Change Master Volume"
-                    } else {
-                        "Add Master Volume"
-                    },
-                );
+                self.apply_conductor(edit, if target.is_some() { "Change Master Volume" } else { "Add Master Volume" });
             }
             GraphAction::DeleteMaster(ids) => {
                 let edit = doc.conductor().prepare_remove_master(&ids);
@@ -305,11 +223,7 @@ impl PlumSpiritApp {
                 self.dialog = Some(Dialog::MasterVolume {
                     id,
                     tick: tick.to_string(),
-                    value: format_master_volume(value)
-                        .split(' ')
-                        .next()
-                        .unwrap_or("100%")
-                        .to_owned(),
+                    value: format_master_volume(value).split(' ').next().unwrap_or("100%").to_owned(),
                     error: None,
                     focused: false,
                 });
@@ -325,13 +239,9 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Generates and applies a curve (or free-hand stroke) on slot `slot` as
-    /// one undo step.
+    /// Generates and applies a curve (or free-hand stroke) on slot `slot` as one undo step.
     pub(super) fn apply_curve(
-        &mut self,
-        slot: usize,
-        anchors: Option<((u64, f64), (u64, f64))>,
-        stroke: Option<Vec<(u64, f64)>>,
+        &mut self, slot: usize, anchors: Option<((u64, f64), (u64, f64))>, stroke: Option<Vec<(u64, f64)>>,
     ) {
         self.refresh_custom_expr();
         let Some(doc) = self.open.as_ref().map(|o| o.doc.clone()) else {
@@ -350,9 +260,7 @@ impl PlumSpiritApp {
         let result = {
             let ctx = CurveContext {
                 doc: &doc,
-                track: (!conductor)
-                    .then(|| plumspirit_engine::editor::note_view(&doc, ti).ok())
-                    .flatten(),
+                track: (!conductor).then(|| plumspirit_engine::editor::note_view(&doc, ti).ok()).flatten(),
                 track_index: ti,
                 channel,
                 meter: &meter,
@@ -364,8 +272,7 @@ impl PlumSpiritApp {
             let generated = match (&anchors, &stroke) {
                 (Some((from, to)), _) => ctx.generate(
                     target,
-                    tool.shape()
-                        .unwrap_or(plumspirit_engine::editor::curves::Shape::Line),
+                    tool.shape().unwrap_or(plumspirit_engine::editor::curves::Shape::Line),
                     *from,
                     *to,
                     budget,
@@ -390,17 +297,9 @@ impl PlumSpiritApp {
                         format!(
                             "{label}: {} {} on {}{}.",
                             group_digits(n as u64),
-                            if target == GraphTarget::Velocity {
-                                "note velocities set"
-                            } else {
-                                "events written"
-                            },
+                            if target == GraphTarget::Velocity { "note velocities set" } else { "events written" },
                             controllers::graph_label(target),
-                            if target == GraphTarget::Velocity {
-                                String::new()
-                            } else {
-                                format!(", {policy}")
-                            }
+                            if target == GraphTarget::Velocity { String::new() } else { format!(", {policy}") }
                         ),
                         StatusKind::Info,
                     );
@@ -416,22 +315,15 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Delete in the active graph: its selected events. Returns true when it
-    /// acted.
+    /// Delete in the active graph: its selected events. Returns true when it acted.
     pub(super) fn delete_graph_selection(&mut self) -> bool {
         let slot = self.active_graph;
         let target = self.shown_target(slot);
         let view = &self.graphs.views[slot];
         match target {
             GraphTarget::Bpm => {
-                let first = self
-                    .doc()
-                    .and_then(|d| d.conductor().tempo_points().first().map(|p| p.id));
-                let ids: Vec<u32> = view
-                    .selected_tempo()
-                    .into_iter()
-                    .filter(|i| Some(*i) != first)
-                    .collect();
+                let first = self.doc().and_then(|d| d.conductor().tempo_points().first().map(|p| p.id));
+                let ids: Vec<u32> = view.selected_tempo().into_iter().filter(|i| Some(*i) != first).collect();
                 if ids.is_empty() {
                     return false;
                 }
@@ -502,10 +394,9 @@ impl PlumSpiritApp {
             let origin = Origin::new(self.doc().expect("copied graph"), anchor);
             let music = match clipboard {
                 EventClipboard::Master(points) => Music::Master(points),
-                EventClipboard::Controller(clip) => Music::Controller {
-                    clip,
-                    channel: self.graph_slot(self.active_graph).channel,
-                },
+                EventClipboard::Controller(clip) => {
+                    Music::Controller { clip, channel: self.graph_slot(self.active_graph).channel }
+                }
             };
             if !self.publish_music(origin, &music) {
                 return false;
@@ -517,9 +408,8 @@ impl PlumSpiritApp {
         true
     }
 
-    /// Ctrl+V in a graph: pastes copied events at the edit position onto the
-    /// active graph's target (same kind of events only). Returns true when it
-    /// acted.
+    /// Ctrl+V in a graph: pastes copied events at the edit position onto the active graph's target (same kind of events
+    /// only). Returns true when it acted.
     pub(super) fn paste_graph_events(&mut self) -> bool {
         let Some(clip) = self.event_clipboard.clone() else {
             return false;
@@ -532,8 +422,7 @@ impl PlumSpiritApp {
         let slot = self.active_graph;
         let target = self.shown_target(slot);
         let channel = self.graph_slot(slot).channel;
-        // Master Volume is song time; a track's (or an opened clip's)
-        // controllers are on the roll's axis (V09-S11).
+        // Master Volume is song time; a track's (or an opened clip's) controllers are on the roll's axis (V09-S11).
         let at = match target {
             GraphTarget::MasterVolume => self.roll.cursor_tick,
             _ => self.edit_cursor(),
@@ -546,25 +435,18 @@ impl PlumSpiritApp {
                     match at.checked_add(t) {
                         Some(t) => placed.push((t, v)),
                         None => {
-                            self.set_status(
-                                "The paste would go beyond the largest tick.",
-                                StatusKind::Error,
-                            );
+                            self.set_status("The paste would go beyond the largest tick.", StatusKind::Error);
                             return true;
                         }
                     }
                 }
-                let edit = self
-                    .doc()
-                    .map(|d| d.conductor().prepare_master_points(&placed, false));
+                let edit = self.doc().map(|d| d.conductor().prepare_master_points(&placed, false));
                 if let Some(edit) = edit {
                     self.apply_conductor(edit, "Paste Master Volume");
                 }
                 true
             }
-            (EventClipboard::Controller(clip), t)
-                if clip.kind.is_some() && graph_controller(t) == clip.kind =>
-            {
+            (EventClipboard::Controller(clip), t) if clip.kind.is_some() && graph_controller(t) == clip.kind => {
                 let kind = clip.kind.unwrap_or(ControllerKind::PAN);
                 let points = match clip.placed(at) {
                     Ok(p) => p,
@@ -577,16 +459,7 @@ impl PlumSpiritApp {
                 let edit = self
                     .doc()
                     .and_then(|d| plumspirit_engine::editor::note_view(d, ti).ok())
-                    .map(|t| {
-                        controllers::prepare_points(
-                            t,
-                            kind,
-                            channel,
-                            &points,
-                            WritePolicy::Merge,
-                            budget,
-                        )
-                    });
+                    .map(|t| controllers::prepare_points(t, kind, channel, &points, WritePolicy::Merge, budget));
                 if let Some(edit) = edit {
                     self.apply_events(edit, "Paste Events");
                 }
@@ -596,8 +469,7 @@ impl PlumSpiritApp {
                 self.set_status(
                     format!(
                         "The copied events are {}; choose that in the graph to paste them.",
-                        clip.kind
-                            .map_or_else(String::new, ControllerKind::full_label)
+                        clip.kind.map_or_else(String::new, ControllerKind::full_label)
                     ),
                     StatusKind::Warning,
                 );
@@ -635,11 +507,7 @@ impl PlumSpiritApp {
             "Event List — Graph {}: {}{}",
             slot + 1,
             controllers::graph_label(target),
-            if graph_controller(target).is_some() {
-                format!(" · Ch {}", channel + 1)
-            } else {
-                String::new()
-            }
+            if graph_controller(target).is_some() { format!(" · Ch {}", channel + 1) } else { String::new() }
         );
         // (key, tick, type, channel, value, selected)
         let view = &self.graphs.views[slot];
@@ -680,20 +548,14 @@ impl PlumSpiritApp {
             GraphTarget::Velocity => {
                 // Notes starting in the visible range (bounded).
                 let mut out = Vec::new();
-                if let Some(t) = (!conductor)
-                    .then(|| plumspirit_engine::editor::note_view(&doc, ti).ok())
-                    .flatten()
-                {
+                if let Some(t) = (!conductor).then(|| plumspirit_engine::editor::note_view(&doc, ti).ok()).flatten() {
                     let (t0, t1) = self.roll.view.time.visible_range(self.roll.view_width());
                     t.notes.query(t0, t1, |_, n| {
                         if n.start_tick >= t0 && out.len() < 10_000 {
                             out.push((
                                 0,
                                 n.start_tick,
-                                format!(
-                                    "Note {}",
-                                    plumspirit_engine::model::note::pitch_name(n.attrs.pitch())
-                                ),
+                                format!("Note {}", plumspirit_engine::model::note::pitch_name(n.attrs.pitch())),
                                 (n.attrs.channel() + 1).to_string(),
                                 n.attrs.velocity().to_string(),
                                 n.selected,
@@ -705,9 +567,7 @@ impl PlumSpiritApp {
             }
             t => match (
                 graph_controller(t),
-                (!conductor)
-                    .then(|| plumspirit_engine::editor::note_view(&doc, ti).ok())
-                    .flatten(),
+                (!conductor).then(|| plumspirit_engine::editor::note_view(&doc, ti).ok()).flatten(),
             ) {
                 (Some(kind), Some(track)) => {
                     let sel = view.selected_controllers();
@@ -805,9 +665,7 @@ impl PlumSpiritApp {
             let view = &mut self.graphs.views[slot];
             match target {
                 GraphTarget::Bpm => view.select_tempo(keys.iter().map(|&k| k as u32), add),
-                GraphTarget::MasterVolume => {
-                    view.select_master(keys.iter().map(|&k| k as u32), add)
-                }
+                GraphTarget::MasterVolume => view.select_master(keys.iter().map(|&k| k as u32), add),
                 _ => view.select_controllers(keys.iter().map(|&k| k as usize), add),
             }
             self.graph_focus = true;

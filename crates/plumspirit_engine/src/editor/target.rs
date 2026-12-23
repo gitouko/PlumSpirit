@@ -1,10 +1,8 @@
-//! Note hosts for editing (v0.9 V09-S11, `docs/CLIP_PIANO_ROLL.md`): what a
-//! note edit changes — a track's own notes or an owned content shown on a
-//! track — and the read-only view the `prepare_*` functions read it through.
+//! Note hosts for editing (v0.9 V09-S11, `docs/CLIP_PIANO_ROLL.md`): what a note edit changes — a track's own notes or
+//! an owned content shown on a track — and the read-only view the `prepare_*` functions read it through.
 //!
-//! The host is resolved once per operation, never per note. A
-//! [`NoteTarget::Track`] reads exactly what the editor read before clips
-//! existed, so every v0.8 path is unchanged.
+//! The host is resolved once per operation, never per note. A [`NoteTarget::Track`] reads exactly what the editor read
+//! before clips existed, so every v0.8 path is unchanged.
 
 use super::EditError;
 use crate::model::clip::{ContentId, ContentRef, OwnedContent};
@@ -18,9 +16,8 @@ use crate::model::track::{SubchannelTable, Track};
 pub enum NoteTarget {
     /// The own notes of the track at this index (the meaning before clips).
     Track(usize),
-    /// An owned content, edited in a clip on the track at `host`: that
-    /// track's subchannel table interprets the content's subchannel ids and
-    /// gives new notes their channel.
+    /// An owned content, edited in a clip on the track at `host`: that track's subchannel table interprets the
+    /// content's subchannel ids and gives new notes their channel.
     Content { host: usize, content: ContentId },
 }
 
@@ -39,10 +36,9 @@ impl NoteTarget {
     }
 }
 
-/// The notes an edit is prepared from: a track's own notes, or an owned
-/// content seen through the track a clip of it is on. Borrowed; nothing is
-/// copied. `&Track` converts into the view of its own notes, so functions
-/// that take `impl Into<HostView>` accept a track as before.
+/// The notes an edit is prepared from: a track's own notes, or an owned content seen through the track a clip of it is
+/// on. Borrowed; nothing is copied. `&Track` converts into the view of its own notes, so functions that take `impl
+/// Into<HostView>` accept a track as before.
 #[derive(Clone, Copy, Debug)]
 pub struct HostView<'a> {
     /// The hosting track: its subchannels, channel and properties apply.
@@ -55,11 +51,7 @@ pub struct HostView<'a> {
 
 impl<'a> From<&'a Track> for HostView<'a> {
     fn from(track: &'a Track) -> HostView<'a> {
-        HostView {
-            track,
-            content: None,
-            notes: &track.notes,
-        }
+        HostView { track, content: None, notes: &track.notes }
     }
 }
 
@@ -72,11 +64,7 @@ impl<'a> From<&'a mut Track> for HostView<'a> {
 impl<'a> HostView<'a> {
     /// An owned content edited on `track`.
     pub fn of_content(track: &'a Track, content: &'a OwnedContent) -> HostView<'a> {
-        HostView {
-            track,
-            content: Some(content),
-            notes: &content.notes,
-        }
+        HostView { track, content: Some(content), notes: &content.notes }
     }
 
     /// The note host an edit prepared from this view writes to.
@@ -92,8 +80,7 @@ impl<'a> HostView<'a> {
         self.track.subchannels()
     }
 
-    /// The channel events of the content (controllers; a track's own content
-    /// also holds its meta events).
+    /// The channel events of the content (controllers; a track's own content also holds its meta events).
     pub fn events(&self) -> &'a EventStore {
         match self.content {
             Some(c) => &c.events,
@@ -111,14 +98,9 @@ impl<'a> HostView<'a> {
 
 /// Resolves `target`: a missing track is [`EditError::NoSuchTrack`], a
 /// missing content (deleted, or undone away) [`EditError::Stale`].
-pub fn note_view(
-    doc: &PlumDocument,
-    target: impl Into<NoteTarget>,
-) -> Result<HostView<'_>, EditError> {
+pub fn note_view(doc: &PlumDocument, target: impl Into<NoteTarget>) -> Result<HostView<'_>, EditError> {
     let target = target.into();
-    let track = doc
-        .track(target.host_track())
-        .ok_or(EditError::NoSuchTrack)?;
+    let track = doc.track(target.host_track()).ok_or(EditError::NoSuchTrack)?;
     Ok(match target {
         NoteTarget::Track(_) => HostView::from(track),
         NoteTarget::Content { content, .. } => {
@@ -128,26 +110,19 @@ pub fn note_view(
 }
 
 /// The note host `target` names, checked like [`note_view`].
-pub fn note_host(
-    doc: &PlumDocument,
-    target: impl Into<NoteTarget>,
-) -> Result<ContentRef, EditError> {
+pub fn note_host(doc: &PlumDocument, target: impl Into<NoteTarget>) -> Result<ContentRef, EditError> {
     note_view(doc, target).map(|v| v.host())
 }
 
 /// The store `target` edits, checked like [`note_view`].
-pub fn notes_mut(
-    doc: &mut PlumDocument,
-    target: impl Into<NoteTarget>,
-) -> Result<&mut NoteStore, EditError> {
+pub fn notes_mut(doc: &mut PlumDocument, target: impl Into<NoteTarget>) -> Result<&mut NoteStore, EditError> {
     let host = note_host(doc, target)?;
     doc.notes_of_mut(host).ok_or(EditError::Stale)
 }
 
-/// A working copy of a note host's events, for preparing several events
-/// edits in sequence (each prepared against the state the previous ones
-/// leave): a copy of the track (its own content) or of the owned content.
-/// The notes are shared chunks, not copied.
+/// A working copy of a note host's events, for preparing several events edits in sequence (each prepared against the
+/// state the previous ones leave): a copy of the track (its own content) or of the owned content. The notes are shared
+/// chunks, not copied.
 pub struct EventsWork<'a> {
     host_track: &'a Track,
     work: Work,

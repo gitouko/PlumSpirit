@@ -1,12 +1,8 @@
-//! v1.0-beta1 B1-0121 / B1-0123 / B1-0124 (contract §019): strict no-edit
-//! export writes an unchanged imported project from its original file —
-//! every event of every track in its order, with Running Status
-//! Compression on (a compact source comes out byte for byte) or off (every
-//! status byte) — and is refused, with the reason, after an edit or when
-//! the source changed. Synthetic fixtures with the structures the owner's
-//! tau2.5.9 / 160 RDR reports name (duplicate tempo at one tick, a tempo on
-//! track 1, Note On before Note Off at one tick); the owner's own files are
-//! B1-S11.
+//! v1.0-beta1 B1-0121 / B1-0123 / B1-0124 (contract §019): strict no-edit export writes an unchanged imported project
+//! from its original file — every event of every track in its order, with Running Status Compression on (a compact
+//! source comes out byte for byte) or off (every status byte) — and is refused, with the reason, after an edit or when
+//! the source changed. Synthetic fixtures with the structures the owner's tau2.5.9 / 160 RDR reports name (duplicate
+//! tempo at one tick, a tempo on track 1, Note On before Note Off at one tick); the owner's own files are B1-S11.
 
 mod common;
 
@@ -15,19 +11,14 @@ use plumspirit_engine::midi::compare::{compare_files, summarize};
 use plumspirit_engine::midi::error::{ImportWarning, MidiError};
 use plumspirit_engine::midi::reader::{ByteSource, SmfHandler, Token, read_smf};
 use plumspirit_engine::midi::strict::{StatusBytes, export_strict};
-use plumspirit_engine::midi::{
-    ExportControl, ExportError, export_to_bytes, import_file, import_file_with,
-};
+use plumspirit_engine::midi::{ExportControl, ExportError, export_to_bytes, import_file, import_file_with};
 use plumspirit_engine::model::project::KeyRange;
 use plumspirit_engine::model::{NoteAttrs, NoteOffKind, NoteRecord};
 use plumspirit_engine::native::{LupControl, load_project, save_project};
 use std::path::PathBuf;
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "plumspirit-b1-strict-{}-{name}",
-        std::process::id()
-    ));
+    let d = std::env::temp_dir().join(format!("plumspirit-b1-strict-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -153,8 +144,7 @@ fn an_unchanged_import_exports_byte_for_byte_with_running_status() {
     assert_eq!(r.bytes, source.len() as u64);
     assert!(r.normalised.is_empty(), "{:?}", r.normalised);
     assert!(r.summary().contains("byte for byte"), "{}", r.summary());
-    // Exporting over the source itself works too (it is read before the
-    // temporary file replaces it).
+    // Exporting over the source itself works too (it is read before the temporary file replaces it).
     export_strict(&doc, &mid, StatusBytes::Running, ExportControl::default()).unwrap();
     assert_eq!(std::fs::read(&mid).unwrap(), source);
 }
@@ -167,11 +157,7 @@ fn running_status_off_writes_every_status_and_keeps_every_event() {
     let out = d.join("out.mid");
     let r = export_strict(&doc, &out, StatusBytes::Explicit, ExportControl::default()).unwrap();
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(
-        bytes.len(),
-        source.len() + 4,
-        "one status byte per running message"
-    );
+    assert_eq!(bytes.len(), source.len() + 4, "one status byte per running message");
     assert!(!r.identical_to_source);
     assert_eq!(r.status_bytes_saved, 0);
     let (a, b) = (tokens(&source), tokens(&bytes));
@@ -191,42 +177,28 @@ fn strict_export_keeps_what_the_normal_export_rewrites() {
     let source = compact_source();
     let (_d, mid) = setup("versus", &source);
     let (doc, _) = import_file(&mid, Default::default()).unwrap();
-    // The normal export writes from the editable model: the same music, but
-    // not the source's structure — the three things the owner reported for
-    // tau2.5.9 / 160 RDR (B1-0120), reproduced here:
+    // The normal export writes from the editable model: the same music, but not the source's structure — the three
+    // things the owner reported for tau2.5.9 / 160 RDR (B1-0120), reproduced here:
     let normal = export_to_bytes(&doc).unwrap();
     let (n, src) = (tokens(&normal).items, tokens(&source).items);
     assert_ne!(n, src);
     let tempo = |items: &[String], tick: u64| {
-        items
-            .iter()
-            .filter(|s| s.starts_with(&format!("Meta {{ tick: {tick}, meta_type: 81")))
-            .count()
+        items.iter().filter(|s| s.starts_with(&format!("Meta {{ tick: {tick}, meta_type: 81"))).count()
     };
     // 1. the duplicate tempo at tick 480 is dropped,
     assert_eq!((tempo(&src, 480), tempo(&n, 480)), (2, 1));
     // 2. track 1's tempo moves into track 0 (and replaces the tick-0 one),
     let track1 = |items: &[String]| {
         let i = items.iter().position(|s| s == "MTrk 1").unwrap();
-        items[i..]
-            .iter()
-            .filter(|s| s.contains("meta_type: 81"))
-            .count()
+        items[i..].iter().filter(|s| s.contains("meta_type: 81")).count()
     };
     assert_eq!((track1(&src), track1(&n)), (1, 0));
     // 3. at tick 960 the Note Off is written before the Note On.
     let at960 = |items: &[String]| -> Vec<String> {
-        items
-            .iter()
-            .filter(|s| s.starts_with("Channel { tick: 960"))
-            .cloned()
-            .collect()
+        items.iter().filter(|s| s.starts_with("Channel { tick: 960")).cloned().collect()
     };
     let (a, b) = (at960(&src), at960(&n));
-    assert!(
-        a[0].contains("status: 144") && b[0].contains("status: 128"),
-        "{a:?} {b:?}"
-    );
+    assert!(a[0].contains("status: 144") && b[0].contains("status: 128"), "{a:?} {b:?}");
     // Strict export keeps all three (the tests above).
 }
 
@@ -238,26 +210,11 @@ fn an_edit_refuses_strict_export_and_undo_brings_it_back() {
     let out = d.join("out.mid");
     std::fs::write(&out, b"previous").unwrap();
     let mut h = History::new(HistoryLimits::default());
-    let rec = NoteRecord::new(
-        10,
-        10,
-        NoteAttrs::new(70, 100, 0, 64, NoteOffKind::NoteOff).unwrap(),
-    );
-    h.apply(
-        &mut doc,
-        Operation::InsertNote {
-            track: 1.into(),
-            record: rec,
-        },
-    )
-    .unwrap();
+    let rec = NoteRecord::new(10, 10, NoteAttrs::new(70, 100, 0, 64, NoteOffKind::NoteOff).unwrap());
+    h.apply(&mut doc, Operation::InsertNote { track: 1.into(), record: rec }).unwrap();
     let e = export_strict(&doc, &out, StatusBytes::Running, ExportControl::default()).unwrap_err();
     assert!(matches!(e, ExportError::Blocked(_)), "{e:?}");
-    assert!(
-        e.user_message().contains("MIDI edits"),
-        "{}",
-        e.user_message()
-    );
+    assert!(e.user_message().contains("MIDI edits"), "{}", e.user_message());
     assert!(e.user_message().ends_with("Nothing was written."));
     assert_eq!(std::fs::read(&out).unwrap(), b"previous");
     h.undo(&mut doc).unwrap();
@@ -276,18 +233,10 @@ fn a_changed_or_missing_source_refuses_strict_export() {
     other[i] ^= 0x01;
     std::fs::write(&mid, &other).unwrap();
     let e = export_strict(&doc, &out, StatusBytes::Running, ExportControl::default()).unwrap_err();
-    assert!(
-        e.user_message().contains("has changed"),
-        "{}",
-        e.user_message()
-    );
+    assert!(e.user_message().contains("has changed"), "{}", e.user_message());
     std::fs::remove_file(&mid).unwrap();
     let e = export_strict(&doc, &out, StatusBytes::Running, ExportControl::default()).unwrap_err();
-    assert!(
-        e.user_message().contains("cannot be read"),
-        "{}",
-        e.user_message()
-    );
+    assert!(e.user_message().contains("cannot be read"), "{}", e.user_message());
     assert!(!out.exists());
     // No temporary file is left behind.
     let left: Vec<_> = std::fs::read_dir(&d).unwrap().collect();
@@ -306,10 +255,7 @@ fn a_lenient_source_keeps_its_events_and_reports_what_was_normalised() {
             0x00, 0xFF, 0x2F, 0x00, 0x00, 0x00, // two bytes after End of Track
         ],
     ));
-    f.extend(chunk(
-        b"MTrk",
-        &[0x00, 0x90, 0x40, 0x64, 0x83, 0x60, 0x40, 0x00],
-    )); // no EOT
+    f.extend(chunk(b"MTrk", &[0x00, 0x90, 0x40, 0x64, 0x83, 0x60, 0x40, 0x00])); // no EOT
     f.extend_from_slice(b"\0\0\0"); // trailing bytes
     let (d, mid) = setup("lenient", &f);
     let (doc, _) = import_file(&mid, Default::default()).unwrap();
@@ -320,23 +266,10 @@ fn a_lenient_source_keeps_its_events_and_reports_what_was_normalised() {
     assert!(r.normalised.len() >= 6, "{all}");
     assert!(all.contains("Track 2 had no End of Track"), "{all}");
     let (a, b) = (tokens(&f), tokens(&std::fs::read(&out).unwrap()));
-    let expected: Vec<String> = a
-        .items
-        .iter()
-        .map(|s| {
-            if s == "EOT None" {
-                "EOT Some(480)".to_owned()
-            } else {
-                s.clone()
-            }
-        })
-        .collect();
+    let expected: Vec<String> =
+        a.items.iter().map(|s| if s == "EOT None" { "EOT Some(480)".to_owned() } else { s.clone() }).collect();
     assert_eq!(b.items, expected);
-    assert!(
-        b.warnings.is_empty(),
-        "the written file is standard: {:?}",
-        b.warnings
-    );
+    assert!(b.warnings.is_empty(), "the written file is standard: {:?}", b.warnings);
 }
 
 #[test]
@@ -375,8 +308,7 @@ fn a_256_key_file_keeps_its_wide_notes() {
     assert_eq!(r.status_bytes_saved, 2);
 }
 
-/// Measurement (release): strict export of a 1,000,000-note file against the
-/// normal export of the same project.
+/// Measurement (release): strict export of a 1,000,000-note file against the normal export of the same project.
 #[test]
 #[ignore]
 fn strict_export_cost() {
@@ -386,23 +318,12 @@ fn strict_export_cost() {
             NoteRecord::new(
                 k * 2,
                 3 + k % 40,
-                NoteAttrs::new(
-                    (k % 128) as u8,
-                    1 + (k % 127) as u8,
-                    (k % 16) as u8,
-                    64,
-                    NoteOffKind::NoteOff,
-                )
-                .unwrap(),
+                NoteAttrs::new((k % 128) as u8, 1 + (k % 127) as u8, (k % 16) as u8, 64, NoteOffKind::NoteOff).unwrap(),
             )
         })
         .collect();
     let mut d = PlumDocument::new_project("m".into(), Bpm::DEFAULT, 960);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let dir = dir("cost");
     let mid = dir.join("big.mid");
     std::fs::write(&mid, export_to_bytes(&d).unwrap()).unwrap();
@@ -411,22 +332,11 @@ fn strict_export_cost() {
     let (mut strict, mut normal) = (Vec::new(), Vec::new());
     for i in 0..5 {
         let t = std::time::Instant::now();
-        export_strict(
-            &doc,
-            &dir.join(format!("s{i}.mid")),
-            StatusBytes::Running,
-            ExportControl::default(),
-        )
-        .unwrap();
+        export_strict(&doc, &dir.join(format!("s{i}.mid")), StatusBytes::Running, ExportControl::default()).unwrap();
         strict.push(t.elapsed().as_secs_f64() * 1e3);
         let t = std::time::Instant::now();
-        plumspirit_engine::midi::export_to_path(
-            &doc,
-            &plan,
-            &dir.join(format!("n{i}.mid")),
-            ExportControl::default(),
-        )
-        .unwrap();
+        plumspirit_engine::midi::export_to_path(&doc, &plan, &dir.join(format!("n{i}.mid")), ExportControl::default())
+            .unwrap();
         normal.push(t.elapsed().as_secs_f64() * 1e3);
     }
     strict.sort_by(f64::total_cmp);
@@ -454,17 +364,10 @@ fn the_comparator_tells_identical_bytes_from_the_same_events() {
     assert!(r.byte_identical && r.same_events, "{:?}", r.lines());
     let r = compare_files(&mid, &off, KeyRange::Standard).unwrap();
     assert!(!r.byte_identical && r.same_events, "{:?}", r.lines());
-    assert!(
-        r.lines()[2].contains("status-byte encoding only"),
-        "{:?}",
-        r.lines()
-    );
+    assert!(r.lines()[2].contains("status-byte encoding only"), "{:?}", r.lines());
     assert_eq!(r.a.totals(), r.b.totals());
     let t = r.a.totals();
-    assert_eq!(
-        (t.note_on, t.note_off, t.note_on_zero, t.tempo),
-        (4, 2, 2, 4)
-    );
+    assert_eq!((t.note_on, t.note_off, t.note_on_zero, t.tempo), (4, 2, 2, 4));
 }
 
 #[test]
@@ -484,10 +387,7 @@ fn the_comparator_names_each_difference_the_owner_reported() {
     assert_eq!((f.track, f.index), (0, 4), "{:?}", r.lines());
     assert!(f.a.unwrap().contains("Tempo 500000"));
     assert!(f.b.unwrap().contains("meta FF 06"));
-    assert_eq!(
-        (r.a.tracks[0].counts.tempo, r.b.tracks[0].counts.tempo),
-        (3, 2)
-    );
+    assert_eq!((r.a.tracks[0].counts.tempo, r.b.tracks[0].counts.tempo), (3, 2));
     // Note Off written before Note On at tick 960 (same per-tick multiset).
     let off_first = write("offfirst.mid", &source_with(true, false));
     let r = compare_files(&src, &off_first, KeyRange::Standard).unwrap();
@@ -501,17 +401,8 @@ fn the_comparator_names_each_difference_the_owner_reported() {
     let normal = write("normal.mid", &export_to_bytes(&doc).unwrap());
     let r = compare_files(&src, &normal, KeyRange::Standard).unwrap();
     assert!(!r.same_events);
-    assert_eq!(
-        (r.a.tracks[1].counts.tempo, r.b.tracks[1].counts.tempo),
-        (1, 0)
-    );
-    assert!(
-        r.lines()
-            .iter()
-            .any(|l| l.starts_with("Track 2: counts differ")),
-        "{:?}",
-        r.lines()
-    );
+    assert_eq!((r.a.tracks[1].counts.tempo, r.b.tracks[1].counts.tempo), (1, 0));
+    assert!(r.lines().iter().any(|l| l.starts_with("Track 2: counts differ")), "{:?}", r.lines());
 }
 
 #[test]
@@ -551,35 +442,23 @@ fn malformed_input_is_an_error_never_a_panic() {
     std::fs::write(&good, compact_source()).unwrap();
     let mut cut = compact_source();
     cut.truncate(40);
-    for (name, bytes) in [
-        ("cut.mid", cut),
-        ("empty.mid", Vec::new()),
-        ("text.mid", b"not a midi file at all".to_vec()),
-    ] {
+    for (name, bytes) in [("cut.mid", cut), ("empty.mid", Vec::new()), ("text.mid", b"not a midi file at all".to_vec())]
+    {
         let p = d.join(name);
         std::fs::write(&p, &bytes).unwrap();
-        assert!(
-            compare_files(&good, &p, KeyRange::Standard).is_err(),
-            "{name}"
-        );
+        assert!(compare_files(&good, &p, KeyRange::Standard).is_err(), "{name}");
         assert!(summarize(&p, KeyRange::Standard).is_err(), "{name}");
     }
     assert!(compare_files(&good, &d.join("missing.mid"), KeyRange::Standard).is_err());
 }
 
-/// The independent reader (`tests/common/smf_digest.rs`, written from the
-/// SMF specification, nothing shared with `midi::reader`) counts the same
-/// events per track as the comparator.
+/// The independent reader (`tests/common/smf_digest.rs`, written from the SMF specification, nothing shared with
+/// `midi::reader`) counts the same events per track as the comparator.
 #[test]
 fn an_independent_reader_counts_the_same_events() {
     let d = dir("cmp-readerb");
-    for (i, bytes) in [
-        compact_source(),
-        source_with(false, false),
-        common::generate_dense_smf(5_000, 960, 7),
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, bytes) in
+        [compact_source(), source_with(false, false), common::generate_dense_smf(5_000, 960, 7)].into_iter().enumerate()
     {
         let p = d.join(format!("{i}.mid"));
         std::fs::write(&p, &bytes).unwrap();
@@ -619,12 +498,7 @@ fn comparator_cost() {
         t.push(s.elapsed().as_secs_f64() * 1e3);
     }
     t.sort_by(f64::total_cmp);
-    let events: u64 = summarize(&a, KeyRange::Standard)
-        .unwrap()
-        .tracks
-        .iter()
-        .map(|t| t.tokens)
-        .sum();
+    let events: u64 = summarize(&a, KeyRange::Standard).unwrap().tracks.iter().map(|t| t.tokens).sum();
     println!(
         "comparator: {events} events per file ({} + {} bytes): median {:.0} ms ({:.1} M events/s per file)",
         std::fs::metadata(&a).unwrap().len(),
@@ -648,14 +522,11 @@ fn peak_rss_mb() -> f64 {
         .map_or(0.0, |kb| kb / 1024.0)
 }
 
-/// v1.0-beta1 B1-0120 / 0126 / 0127 (MIDI-02 / 03 / 04) on the owner's own
-/// files: `PLUMSPIRIT_OWNER_MIDI="a.mid;b.mid" cargo test --release -p
-/// plumspirit_engine --test b1_strict_export owner_files -- --ignored
-/// --nocapture`. Each file is imported unchanged and exported strictly with
-/// Running Status Compression ON and OFF; both exports must hold the
-/// source's events in the source's order in every track (the streaming
-/// comparator), ON byte for byte when the source uses running status. The
-/// normal export's differences are printed for the record.
+/// v1.0-beta1 B1-0120 / 0126 / 0127 (MIDI-02 / 03 / 04) on the owner's own files: `PLUMSPIRIT_OWNER_MIDI="a.mid;b.mid"
+/// cargo test --release -p plumspirit_engine --test b1_strict_export owner_files -- --ignored --nocapture`. Each file
+/// is imported unchanged and exported strictly with Running Status Compression ON and OFF; both exports must hold the
+/// source's events in the source's order in every track (the streaming comparator), ON byte for byte when the source
+/// uses running status. The normal export's differences are printed for the record.
 #[test]
 #[ignore = "needs the owner's files (PLUMSPIRIT_OWNER_MIDI)"]
 fn owner_files_export_strictly_with_the_sources_events() {
@@ -667,9 +538,7 @@ fn owner_files_export_strictly_with_the_sources_events() {
     for path in list.split(';').filter(|p| !p.is_empty()) {
         let src = PathBuf::from(path);
         let t = std::time::Instant::now();
-        let (doc, _) =
-            plumspirit_engine::midi::import_file_with(&src, Default::default(), KeyRange::Standard)
-                .unwrap();
+        let (doc, _) = plumspirit_engine::midi::import_file_with(&src, Default::default(), KeyRange::Standard).unwrap();
         let import = t.elapsed();
         assert_eq!(
             plumspirit_engine::midi::provenance::strict_candidate(&doc),
@@ -693,8 +562,7 @@ fn owner_files_export_strictly_with_the_sources_events() {
         }
         let out = dir.join("normal.mid");
         let plan = plumspirit_engine::midi::plan_export(&doc);
-        plumspirit_engine::midi::export_to_path(&doc, &plan, &out, ExportControl::default())
-            .unwrap();
+        plumspirit_engine::midi::export_to_path(&doc, &plan, &out, ExportControl::default()).unwrap();
         let cmp = compare_files(&src, &out, KeyRange::Standard).unwrap();
         println!(
             "{path} — normal export: same events {}; import {:.2} s; peak RSS {:.0} MB",
@@ -711,10 +579,9 @@ fn owner_files_export_strictly_with_the_sources_events() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// v1.0-beta1 B1-0120: which tracks of an owner pair (`PLUMSPIRIT_OWNER_PAIR=
-/// "source.mid;export.mid"`) hold different event streams (block digests
-/// of the ordered tokens), with their counts — the per-track record behind
-/// the comparator's first difference.
+/// v1.0-beta1 B1-0120: which tracks of an owner pair (`PLUMSPIRIT_OWNER_PAIR= "source.mid;export.mid"`) hold different
+/// event streams (block digests of the ordered tokens), with their counts — the per-track record behind the
+/// comparator's first difference.
 #[test]
 #[ignore = "needs the owner's files (PLUMSPIRIT_OWNER_PAIR)"]
 fn owner_pair_tracks_that_differ() {
@@ -725,14 +592,9 @@ fn owner_pair_tracks_that_differ() {
     let (a, b) = pair.split_once(';').unwrap();
     let sa = summarize(std::path::Path::new(a), KeyRange::Standard).unwrap();
     let sb = summarize(std::path::Path::new(b), KeyRange::Standard).unwrap();
-    let differ: Vec<usize> = (0..sa.tracks.len().max(sb.tracks.len()))
-        .filter(|&i| sa.tracks.get(i) != sb.tracks.get(i))
-        .collect();
-    println!(
-        "{} of {} tracks differ: {differ:?}",
-        differ.len(),
-        sa.tracks.len()
-    );
+    let differ: Vec<usize> =
+        (0..sa.tracks.len().max(sb.tracks.len())).filter(|&i| sa.tracks.get(i) != sb.tracks.get(i)).collect();
+    println!("{} of {} tracks differ: {differ:?}", differ.len(), sa.tracks.len());
     for &i in differ.iter().take(20) {
         let (x, y) = (sa.tracks.get(i), sb.tracks.get(i));
         println!(

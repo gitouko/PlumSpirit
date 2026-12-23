@@ -4,22 +4,17 @@
 //!
 //! Project checkpoint + append-only reversible operation journal + compaction:
 //!
-//! * The **checkpoint** is the saved `.lup` file itself. A `SAVED` record names
-//!   the history state that was written and the file's [`identity`] (a hash of
-//!   its musical content and structure), so a reopened file finds its place in
-//!   the history — and a file changed elsewhere (stale) is never attached to a
-//!   history that does not describe it.
-//! * Every undo entry is appended once as an `ENTRY` record: the same compact
-//!   reversible patch the in-memory history keeps (note positions as run-length
-//!   ranks, notes as 6–9 byte compact records, removed / added tracks as a small
-//!   `.lup` image) — never a snapshot of the project. Undo / redo append a tiny
-//!   `CURSOR` record. Entries that do not fit the RAM budget stay on disk and are
-//!   read back when undo reaches them (only a bounded window lives in RAM).
+//! * The **checkpoint** is the saved `.lup` file itself. A `SAVED` record names the history state that was written and
+//!   the file's [`identity`] (a hash of its musical content and structure), so a reopened file finds its place in the
+//!   history — and a file changed elsewhere (stale) is never attached to a history that does not describe it.
+//! * Every undo entry is appended once as an `ENTRY` record: the same compact reversible patch the in-memory history
+//!   keeps (note positions as run-length ranks, notes as 6–9 byte compact records, removed / added tracks as a small
+//!   `.lup` image) — never a snapshot of the project. Undo / redo append a tiny `CURSOR` record. Entries that do not
+//!   fit the RAM budget stay on disk and are read back when undo reaches them (only a bounded window lives in RAM).
 //! * A `BASE` record starts a lineage: history before it is not usable (cleared
 //!   history, an edit that could not be recorded, a new project).
-//! * **Compaction** rewrites the journal with only the live path (the undo and
-//!   redo stacks), dropping discarded branches and old cursor / save records
-//!   (temporary file + rename).
+//! * **Compaction** rewrites the journal with only the live path (the undo and redo stacks), dropping discarded
+//!   branches and old cursor / save records (temporary file + rename).
 //!
 //! # Branching
 //!
@@ -29,36 +24,27 @@
 //!
 //! # Crash safety
 //!
-//! Records are `[length u32][kind u8, body][CRC-32 u32]`, appended after the
-//! valid end. A record is written with a zero length, its body streamed, then
-//! its real length patched in, so a crash leaves at worst one invalid record at
-//! the end; opening stops at the first invalid record and truncates the
-//! damaged tail (Repair). Bodies of large entries are checked again (CRC) when
-//! they are read for undo. A journal that cannot be used (unknown version,
-//! another project, stale) is never applied, and the project always opens.
+//! Records are `[length u32][kind u8, body][CRC-32 u32]`, appended after the valid end. A record is written with a zero
+//! length, its body streamed, then its real length patched in, so a crash leaves at worst one invalid record at the
+//! end; opening stops at the first invalid record and truncates the damaged tail (Repair). Bodies of large entries are
+//! checked again (CRC) when they are read for undo. A journal that cannot be used (unknown version, another project,
+//! stale) is never applied, and the project always opens.
 
 use super::{Change, Entry, History, Inserted, NotesPatch};
 use crate::codec::{Crc32, get_ivarint, get_uvarint, put_ivarint, put_uvarint};
 use crate::editor::Shift;
 use crate::model::clip::{ContentId, ContentRef};
-use crate::model::conductor::{
-    ConductorEdit, Interp, Marker, MasterVolumePoint, Origin, TempoPoint, TimeSignature,
-};
+use crate::model::conductor::{ConductorEdit, Interp, Marker, MasterVolumePoint, Origin, TempoPoint, TimeSignature};
 use crate::model::events::{RawEvent, RawKind};
 use crate::model::patch::{CompactRecords, ListPatch, RankSet};
 use crate::model::project::KeyRange;
-use crate::model::track::{
-    GatePercent, OutputRoute, Subchannel, Track, TrackId, TrackKind, TrackProps,
-};
-use crate::model::{
-    Bpm, FolderInfo, GroupInfo, GroupTable, PlumDocument, TempoValue, TrackFolders,
-};
+use crate::model::track::{GatePercent, OutputRoute, Subchannel, Track, TrackId, TrackKind, TrackProps};
+use crate::model::{Bpm, FolderInfo, GroupInfo, GroupTable, PlumDocument, TempoValue, TrackFolders};
 use std::collections::{HashMap, HashSet};
 
-/// Where owned-content hosts start in the host encoding: a track id `t` is
-/// written as `t` (as journals before V09-S11 wrote it), a content id `c` as
-/// `2^32 + c` — a reader older than S11 refuses it as a track id, never
-/// misreads it (`docs/CLIP_PIANO_ROLL.md`).
+/// Where owned-content hosts start in the host encoding: a track id `t` is written as `t` (as journals before V09-S11
+/// wrote it), a content id `c` as `2^32 + c` — a reader older than S11 refuses it as a track id, never misreads it
+/// (`docs/CLIP_PIANO_ROLL.md`).
 const HOST_CONTENT: u64 = 1 << 32;
 
 fn put_host(o: &mut Vec<u8>, c: ContentRef) {
@@ -94,26 +80,23 @@ pub enum JournalProblem {
     Corrupt(String),
     /// The journal belongs to another project file.
     WrongProject,
-    /// The project file differs from every state the journal knows (changed
-    /// outside PlumSpirit, or replaced).
+    /// The project file differs from every state the journal knows (changed outside PlumSpirit, or replaced).
     Stale,
 }
 
 impl std::fmt::Display for JournalProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            JournalProblem::UnsupportedVersion(v) => write!(
-                f,
-                "the undo history was written by a newer PlumSpirit (history version {v})"
-            ),
+            JournalProblem::UnsupportedVersion(v) => {
+                write!(f, "the undo history was written by a newer PlumSpirit (history version {v})")
+            }
             JournalProblem::Corrupt(m) => write!(f, "the undo history file is damaged ({m})"),
             JournalProblem::WrongProject => {
                 write!(f, "the undo history file belongs to another project")
             }
-            JournalProblem::Stale => write!(
-                f,
-                "the project file was changed outside PlumSpirit since its undo history was written"
-            ),
+            JournalProblem::Stale => {
+                write!(f, "the project file was changed outside PlumSpirit since its undo history was written")
+            }
         }
     }
 }
@@ -210,9 +193,9 @@ fn put_ranks(o: &mut Vec<u8>, r: &RankSet) {
 }
 
 fn put_records(o: &mut Vec<u8>, r: &CompactRecords) {
-    let (data, count) = r.raw();
-    put_uvarint(o, count as u64);
-    put_bytes(o, data);
+    put_uvarint(o, r.len() as u64);
+    put_uvarint(o, r.raw().map(|part| part.len() as u64).sum());
+    r.raw().for_each(|part| o.extend_from_slice(part));
 }
 
 fn put_origin(o: &mut Vec<u8>, x: Option<Origin>) {
@@ -229,9 +212,7 @@ fn put_origin(o: &mut Vec<u8>, x: Option<Origin>) {
 }
 
 fn put_list<T: Clone + PartialEq>(
-    o: &mut Vec<u8>,
-    p: &ListPatch<T>,
-    item: impl Fn(&mut Vec<u8>, &T) -> Result<(), String>,
+    o: &mut Vec<u8>, p: &ListPatch<T>, item: impl Fn(&mut Vec<u8>, &T) -> Result<(), String>,
 ) -> Result<(), String> {
     for side in [p.removed(), p.inserted()] {
         put_uvarint(o, side.len() as u64);
@@ -265,13 +246,7 @@ fn put_tempo(o: &mut Vec<u8>, p: &TempoPoint) -> Result<(), String> {
 fn put_meter(o: &mut Vec<u8>, m: &TimeSignature) -> Result<(), String> {
     put_uvarint(o, u64::from(m.id));
     put_uvarint(o, m.tick);
-    o.extend_from_slice(&[
-        u8::from(m.implicit),
-        m.numerator,
-        m.denom_pow,
-        m.clocks,
-        m.thirty_seconds,
-    ]);
+    o.extend_from_slice(&[u8::from(m.implicit), m.numerator, m.denom_pow, m.clocks, m.thirty_seconds]);
     put_origin(o, m.origin);
     Ok(())
 }
@@ -419,12 +394,7 @@ fn tracks_image(o: &mut Vec<u8>, doc: &PlumDocument, tracks: &[Track]) -> PlumDo
 
 /// The start of a Track change's record, before its tracks.
 fn put_track_head(
-    o: &mut Vec<u8>,
-    index: usize,
-    count: usize,
-    id: TrackId,
-    present_after: bool,
-    shifted: &[(u32, u32)],
+    o: &mut Vec<u8>, index: usize, count: usize, id: TrackId, present_after: bool, shifted: &[(u32, u32)],
 ) {
     o.push(8);
     put_uvarint(o, index as u64);
@@ -438,9 +408,8 @@ fn put_track_head(
     }
 }
 
-/// L-S48: a Track change whose block holds more notes than this is
-/// serialized and written on a worker. Serializing costs ~24 ns a note on the
-/// owner's PC: the Apply of a 224M-note Import Into held the window 5.4 s.
+/// L-S48: a Track change whose block holds more notes than this is serialized and written on a worker. Serializing
+/// costs ~24 ns a note on the owner's PC: the Apply of a 224M-note Import Into held the window 5.4 s.
 pub(super) const DEFER_NOTES: usize = 1 << 20;
 
 /// Images of large track blocks left out of an encoded change: (where their
@@ -468,14 +437,10 @@ pub(super) fn encode_change(o: &mut Vec<u8>, doc: &PlumDocument, c: &Change) -> 
     encode_change_deferring(o, doc, c, None)
 }
 
-/// [`encode_change`]; with `defer`, the image of a track block of more than
-/// [`DEFER_NOTES`] notes (also inside a group) is not serialized here but
-/// listed with its place (L-S48: the worker writes it).
+/// [`encode_change`]; with `defer`, the image of a track block of more than [`DEFER_NOTES`] notes (also inside a group)
+/// is not serialized here but listed with its place (L-S48: the worker writes it).
 fn encode_change_deferring(
-    o: &mut Vec<u8>,
-    doc: &PlumDocument,
-    c: &Change,
-    mut defer: Option<&mut Deferred>,
+    o: &mut Vec<u8>, doc: &PlumDocument, c: &Change, mut defer: Option<&mut Deferred>,
 ) -> Result<(), String> {
     match c {
         // B1-0103: a whole-timebase swap holds every note store; the
@@ -500,18 +465,10 @@ fn encode_change_deferring(
                 }
             }
         }
-        Change::Pitch {
-            track,
-            ranks,
-            old,
-            table,
-        } => {
+        Change::Pitch { track, ranks, old, table } => {
             // Kind 1 (v0.8) holds the 128 standard keys; a table that moves
             // a key above 127 (256-Key Mode) is kind 18 with all 256.
-            let wide = table[128..]
-                .iter()
-                .enumerate()
-                .any(|(i, &p)| usize::from(p) != 128 + i)
+            let wide = table[128..].iter().enumerate().any(|(i, &p)| usize::from(p) != 128 + i)
                 || table[..128].iter().any(|&p| p > 127);
             o.push(if wide { 18 } else { 1 });
             put_host(o, *track);
@@ -519,34 +476,20 @@ fn encode_change_deferring(
             put_bytes(o, old);
             o.extend_from_slice(&table[..if wide { 256 } else { 128 }]);
         }
-        Change::Velocity {
-            track,
-            ranks,
-            old,
-            new,
-        } => {
+        Change::Velocity { track, ranks, old, new } => {
             o.push(2);
             put_host(o, *track);
             put_ranks(o, ranks);
             put_bytes(o, old);
             o.push(*new);
         }
-        Change::Duration {
-            track,
-            ranks,
-            delta,
-        } => {
+        Change::Duration { track, ranks, delta } => {
             o.push(3);
             put_host(o, *track);
             put_ranks(o, ranks);
             put_ivarint(o, *delta);
         }
-        Change::Durations {
-            track,
-            ranks,
-            old,
-            new,
-        } => {
+        Change::Durations { track, ranks, old, new } => {
             o.push(4);
             put_host(o, *track);
             put_ranks(o, ranks);
@@ -567,13 +510,7 @@ fn encode_change_deferring(
             put_host(o, *track);
             put_list(o, patch, put_event)?;
         }
-        Change::Move {
-            from,
-            to,
-            root,
-            old_parent,
-            new_parent,
-        } => {
+        Change::Move { from, to, root, old_parent, new_parent } => {
             o.push(7);
             put_uvarint(o, *from as u64);
             put_uvarint(o, *to as u64);
@@ -581,14 +518,7 @@ fn encode_change_deferring(
             put_opt_track(o, *old_parent);
             put_opt_track(o, *new_parent);
         }
-        Change::Track {
-            index,
-            count,
-            id,
-            present_after,
-            shifted,
-            stash,
-        } => {
+        Change::Track { index, count, id, present_after, shifted, stash } => {
             put_track_head(o, *index, *count, *id, *present_after, shifted);
             // The block as it is while present: added tracks are in the
             // document now, removed ones in the stash.
@@ -611,22 +541,13 @@ fn encode_change_deferring(
                 _ => put_tracks(o, doc, t)?,
             }
         }
-        Change::Subs {
-            track,
-            added,
-            removed,
-        } => {
+        Change::Subs { track, added, removed } => {
             o.push(9);
             put_uvarint(o, u64::from(track.0));
             put_subs(o, added);
             put_subs(o, removed);
         }
-        Change::NoteSubs {
-            track,
-            ranks,
-            old,
-            new,
-        } => {
+        Change::NoteSubs { track, ranks, old, new } => {
             o.push(10);
             put_host(o, *track);
             put_ranks(o, ranks);
@@ -653,24 +574,14 @@ fn encode_change_deferring(
             put_props(o, old);
             put_props(o, new);
         }
-        Change::Velocities {
-            track,
-            ranks,
-            old,
-            new,
-        } => {
+        Change::Velocities { track, ranks, old, new } => {
             o.push(13);
             put_host(o, *track);
             put_ranks(o, ranks);
             put_bytes(o, old);
             put_bytes(o, new);
         }
-        Change::Channel {
-            track,
-            ranks,
-            old,
-            new,
-        } => {
+        Change::Channel { track, ranks, old, new } => {
             o.push(14);
             put_host(o, *track);
             put_ranks(o, ranks);
@@ -739,19 +650,12 @@ fn encode_change_deferring(
 }
 
 /// Owned contents listed by exactly one of two layouts, sorted.
-fn layout_delta(
-    a: &crate::model::ClipLayout,
-    b: &crate::model::ClipLayout,
-) -> Vec<crate::model::ContentId> {
+fn layout_delta(a: &crate::model::ClipLayout, b: &crate::model::ClipLayout) -> Vec<crate::model::ContentId> {
     let mut v: Vec<crate::model::ContentId> = a
         .contents
         .iter()
         .filter(|c| b.contents.binary_search(c).is_err())
-        .chain(
-            b.contents
-                .iter()
-                .filter(|c| a.contents.binary_search(c).is_err()),
-        )
+        .chain(b.contents.iter().filter(|c| a.contents.binary_search(c).is_err()))
         .copied()
         .collect();
     v.sort_unstable();
@@ -800,7 +704,17 @@ fn put_layout(o: &mut Vec<u8>, l: &crate::model::ClipLayout) {
         put_uvarint(o, p.start);
         put_uvarint(o, p.offset);
         put_uvarint(o, p.length.map_or(0, |l| l.saturating_add(1)));
-        o.push(u8::from(p.muted));
+        // bit 0: muted; bit 1 (V11-CLIP-02): a loop period follows; bit 2
+        // (V11-MIC-01): layer flags (visible, locked) and order follow.
+        o.push(u8::from(p.muted) | u8::from(p.looping.is_some()) << 1 | u8::from(p.layer.is_some()) << 2);
+        if let Some(r) = p.looping {
+            put_uvarint(o, r.start);
+            put_uvarint(o, r.len);
+        }
+        if let Some(f) = p.layer {
+            o.push(u8::from(f.visible) | u8::from(f.locked) << 1);
+            put_uvarint(o, u64::from(f.order));
+        }
         put_label(o, p.name.as_deref(), p.color);
     }
     put_uvarint(o, l.removed_primaries.len() as u64);
@@ -874,15 +788,12 @@ impl<'a> Dec<'a> {
         Ok(TrackId(self.u32()?))
     }
 
-    /// A note host (V09-S11): a track id as before, an owned content as
-    /// 2^32 + its id (`put_host`).
+    /// A note host (V09-S11): a track id as before, an owned content as 2^32 + its id (`put_host`).
     fn host(&mut self) -> R<ContentRef> {
         let v = self.uv()?;
         Ok(match v.checked_sub(HOST_CONTENT) {
             None => ContentRef::Track(TrackId(u32::try_from(v).map_err(|_| "bad track id")?)),
-            Some(c) => {
-                ContentRef::Owned(ContentId(u32::try_from(c).map_err(|_| "bad content id")?))
-            }
+            Some(c) => ContentRef::Owned(ContentId(u32::try_from(c).map_err(|_| "bad content id")?)),
         })
     }
 
@@ -899,19 +810,13 @@ impl<'a> Dec<'a> {
 
     fn records(&mut self) -> R<CompactRecords> {
         let n = self.usize()?;
-        let data = self.bytes()?.to_vec();
-        CompactRecords::from_raw(data, n).ok_or_else(|| "damaged notes".into())
+        CompactRecords::from_raw(self.bytes()?, n).ok_or_else(|| "damaged notes".into())
     }
 
     fn origin(&mut self) -> R<Option<Origin>> {
         Ok(match self.u8()? {
             0 => None,
-            1 => Some(Origin {
-                track: self.track()?,
-                anchor: self.u32()?,
-                rank: self.u32()?,
-                seq: self.u32()?,
-            }),
+            1 => Some(Origin { track: self.track()?, anchor: self.u32()?, rank: self.u32()?, seq: self.u32()? }),
             _ => return Err("bad origin".into()),
         })
     }
@@ -952,11 +857,7 @@ fn get_tempo(d: &mut Dec<'_>) -> R<TempoPoint> {
         id,
         tick,
         value,
-        interp: if flags & 1 != 0 {
-            Interp::Linear
-        } else {
-            Interp::Step
-        },
+        interp: if flags & 1 != 0 { Interp::Linear } else { Interp::Step },
         implicit: flags & 2 != 0,
         origin: d.origin()?,
     })
@@ -987,20 +888,8 @@ fn get_marker(d: &mut Dec<'_>) -> R<Marker> {
     };
     let flags = d.u8()?;
     let title = d.string()?;
-    let raw_title = if flags & 2 != 0 {
-        Some(d.bytes()?.to_vec().into_boxed_slice())
-    } else {
-        None
-    };
-    Ok(Marker {
-        id,
-        start,
-        end,
-        title,
-        raw_title,
-        cue: flags & 1 != 0,
-        origin: d.origin()?,
-    })
+    let raw_title = if flags & 2 != 0 { Some(d.bytes()?.to_vec().into_boxed_slice()) } else { None };
+    Ok(Marker { id, start, end, title, raw_title, cue: flags & 1 != 0, origin: d.origin()? })
 }
 
 fn get_master(d: &mut Dec<'_>) -> R<MasterVolumePoint> {
@@ -1018,14 +907,8 @@ fn get_event(d: &mut Dec<'_>) -> R<RawEvent> {
     let anchor = d.u32()?;
     let b = d.take(4)?;
     let kind = match b[0] {
-        0 => RawKind::Channel {
-            status: b[1],
-            data: [b[2], b[3]],
-        },
-        1 => RawKind::System {
-            status: b[1],
-            data: [b[2], b[3]],
-        },
+        0 => RawKind::Channel { status: b[1], data: [b[2], b[3]] },
+        1 => RawKind::System { status: b[1], data: [b[2], b[3]] },
         _ => return Err("bad event".into()),
     };
     Ok(RawEvent { tick, anchor, kind })
@@ -1033,11 +916,7 @@ fn get_event(d: &mut Dec<'_>) -> R<RawEvent> {
 
 fn get_props(d: &mut Dec<'_>) -> R<(TrackProps, Option<u64>)> {
     let default_channel = d.u8()?;
-    let kind = if d.u8()? != 0 {
-        TrackKind::Rhythm
-    } else {
-        TrackKind::Melody
-    };
+    let kind = if d.u8()? != 0 { TrackKind::Rhythm } else { TrackKind::Melody };
     let route = match d.u8()? {
         0 => OutputRoute::Internal,
         1 => OutputRoute::External(d.string()?),
@@ -1099,11 +978,7 @@ fn get_subs(d: &mut Dec<'_>) -> R<Vec<Subchannel>> {
         if midi_channel > 15 {
             return Err("bad subchannel".into());
         }
-        v.push(Subchannel {
-            id,
-            midi_channel,
-            name,
-        });
+        v.push(Subchannel { id, midi_channel, name });
     }
     Ok(v)
 }
@@ -1117,26 +992,14 @@ fn get_groups(d: &mut Dec<'_>) -> R<GroupTable> {
         let parent = d.u32()?;
         let link = d.u32()?;
         let flags = d.u8()?;
-        let name = if flags & 4 != 0 {
-            Some(d.string()?)
-        } else {
-            None
-        };
+        let name = if flags & 4 != 0 { Some(d.string()?) } else { None };
         let color = if flags & 8 != 0 {
             let c = d.take(3)?;
             Some([c[0], c[1], c[2]])
         } else {
             None
         };
-        v.push(GroupInfo {
-            id,
-            parent,
-            name,
-            color,
-            locked: flags & 1 != 0,
-            temporary: flags & 2 != 0,
-            link,
-        });
+        v.push(GroupInfo { id, parent, name, color, locked: flags & 1 != 0, temporary: flags & 2 != 0, link });
     }
     GroupTable::from_entries(v, next)
 }
@@ -1146,11 +1009,7 @@ fn get_folders(d: &mut Dec<'_>) -> R<TrackFolders> {
     let n = d.count(3)?;
     let mut folders = Vec::with_capacity(n);
     for _ in 0..n {
-        folders.push(FolderInfo {
-            id: d.u32()?,
-            name: d.string()?,
-            anchor: d.opt_track()?,
-        });
+        folders.push(FolderInfo { id: d.u32()?, name: d.string()?, anchor: d.opt_track()? });
     }
     let m = d.count(2)?;
     let mut members = Vec::with_capacity(m);
@@ -1178,9 +1037,8 @@ fn get_tracks(d: &mut Dec<'_>) -> R<Vec<Track>> {
     Ok(tracks)
 }
 
-/// Decodes a change. `after`: the document is in the entry's "after" state
-/// (an undo entry), otherwise in its "before" state (a redo entry) — it
-/// decides which removed / added tracks the change holds.
+/// Decodes a change. `after`: the document is in the entry's "after" state (an undo entry), otherwise in its "before"
+/// state (a redo entry) — it decides which removed / added tracks the change holds.
 pub(super) fn decode_change(b: &[u8], after: bool) -> R<Change> {
     let mut d = Dec { b, p: 0 };
     let c = get_change(&mut d, after, 0)?;
@@ -1208,13 +1066,7 @@ fn get_change(d: &mut Dec<'_>, after: bool, depth: u32) -> R<Change> {
                 }),
                 _ => return Err("bad notes".into()),
             };
-            Change::Notes(NotesPatch {
-                track,
-                removed_ranks,
-                removed,
-                inserted_ranks,
-                inserted,
-            })
+            Change::Notes(NotesPatch { track, removed_ranks, removed, inserted_ranks, inserted })
         }
         k @ (1 | 18) => {
             let track = d.host()?;
@@ -1224,30 +1076,11 @@ fn get_change(d: &mut Dec<'_>, after: bool, depth: u32) -> R<Change> {
             let t = d.take(n)?;
             let mut table = crate::editor::identity_pitch_table();
             table[..n].copy_from_slice(t);
-            Change::Pitch {
-                track,
-                ranks,
-                old,
-                table,
-            }
+            Change::Pitch { track, ranks, old, table }
         }
-        2 => Change::Velocity {
-            track: d.host()?,
-            ranks: d.ranks()?,
-            old: d.bytes()?.to_vec(),
-            new: d.u8()?,
-        },
-        3 => Change::Duration {
-            track: d.host()?,
-            ranks: d.ranks()?,
-            delta: d.iv()?,
-        },
-        4 => Change::Durations {
-            track: d.host()?,
-            ranks: d.ranks()?,
-            old: d.bytes()?.to_vec(),
-            new: d.uv()?,
-        },
+        2 => Change::Velocity { track: d.host()?, ranks: d.ranks()?, old: d.bytes()?.to_vec(), new: d.u8()? },
+        3 => Change::Duration { track: d.host()?, ranks: d.ranks()?, delta: d.iv()? },
+        4 => Change::Durations { track: d.host()?, ranks: d.ranks()?, old: d.bytes()?.to_vec(), new: d.uv()? },
         5 => Change::Conductor(ConductorEdit {
             tempo: d.list(get_tempo)?,
             meter: d.list(get_meter)?,
@@ -1258,10 +1091,7 @@ fn get_change(d: &mut Dec<'_>, after: bool, depth: u32) -> R<Change> {
             // revision (the revision counter starts over each session).
             base_revision: u64::MAX,
         }),
-        6 => Change::Events {
-            track: d.host()?,
-            patch: d.list(get_event)?,
-        },
+        6 => Change::Events { track: d.host()?, patch: d.list(get_event)? },
         7 => Change::Move {
             from: d.usize()?,
             to: d.usize()?,
@@ -1286,20 +1116,9 @@ fn get_change(d: &mut Dec<'_>, after: bool, depth: u32) -> R<Change> {
             // Present in the document in this state: the history does not
             // hold them; absent: it does.
             let present_now = present_after == after;
-            Change::Track {
-                index,
-                count,
-                id,
-                present_after,
-                shifted,
-                stash: (!present_now).then_some(tracks),
-            }
+            Change::Track { index, count, id, present_after, shifted, stash: (!present_now).then_some(tracks) }
         }
-        9 => Change::Subs {
-            track: d.track()?,
-            added: get_subs(d)?,
-            removed: get_subs(d)?,
-        },
+        9 => Change::Subs { track: d.track()?, added: get_subs(d)?, removed: get_subs(d)? },
         10 => {
             let track = d.host()?;
             let ranks = d.ranks()?;
@@ -1308,38 +1127,18 @@ fn get_change(d: &mut Dec<'_>, after: bool, depth: u32) -> R<Change> {
             for _ in 0..n {
                 old.push(d.u32()?);
             }
-            Change::NoteSubs {
-                track,
-                ranks,
-                old,
-                new: d.u32()?,
-            }
+            Change::NoteSubs { track, ranks, old, new: d.u32()? }
         }
-        11 => Change::Name {
-            old: d.string()?,
-            new: d.string()?,
-        },
-        19 => Change::Keys {
-            old: get_keys(d)?,
-            new: get_keys(d)?,
-        },
-        12 => Change::Props {
-            track: d.track()?,
-            old: Box::new(get_props(d)?),
-            new: Box::new(get_props(d)?),
-        },
+        11 => Change::Name { old: d.string()?, new: d.string()? },
+        19 => Change::Keys { old: get_keys(d)?, new: get_keys(d)? },
+        12 => Change::Props { track: d.track()?, old: Box::new(get_props(d)?), new: Box::new(get_props(d)?) },
         13 => Change::Velocities {
             track: d.host()?,
             ranks: d.ranks()?,
             old: d.bytes()?.to_vec(),
             new: d.bytes()?.to_vec(),
         },
-        14 => Change::Channel {
-            track: d.host()?,
-            ranks: d.ranks()?,
-            old: d.bytes()?.to_vec(),
-            new: d.u8()?,
-        },
+        14 => Change::Channel { track: d.host()?, ranks: d.ranks()?, old: d.bytes()?.to_vec(), new: d.u8()? },
         15 => {
             let n = d.count(1)?;
             let mut v = Vec::with_capacity(n);
@@ -1352,14 +1151,8 @@ fn get_change(d: &mut Dec<'_>, after: bool, depth: u32) -> R<Change> {
             old: Box::new(crate::model::metadata::Metadata::decode(d.bytes()?)?),
             new: Box::new(crate::model::metadata::Metadata::decode(d.bytes()?)?),
         },
-        16 => Change::Groups {
-            old: Box::new(get_groups(d)?),
-            new: Box::new(get_groups(d)?),
-        },
-        17 => Change::Folders {
-            old: Box::new(get_folders(d)?),
-            new: Box::new(get_folders(d)?),
-        },
+        16 => Change::Groups { old: Box::new(get_groups(d)?), new: Box::new(get_groups(d)?) },
+        17 => Change::Folders { old: Box::new(get_folders(d)?), new: Box::new(get_folders(d)?) },
         20 => {
             let old = get_layout(d)?;
             let new = get_layout(d)?;
@@ -1378,10 +1171,7 @@ fn get_change(d: &mut Dec<'_>, after: bool, depth: u32) -> R<Change> {
             let stores = if delta.is_empty() && image.is_empty() {
                 Vec::new()
             } else {
-                crate::native::project_from_bytes(image)
-                    .map_err(|e| e.user_message())?
-                    .0
-                    .into_tracks()
+                crate::native::project_from_bytes(image).map_err(|e| e.user_message())?.0.into_tracks()
             };
             if stores.len() != delta.len() {
                 return Err("the stored clip contents are damaged".into());
@@ -1412,11 +1202,7 @@ fn get_label(d: &mut Dec<'_>) -> R<(Option<String>, Option<u32>)> {
     if flags & !0x06 != 0 {
         return Err("bad clip label".into());
     }
-    let name = if flags & 2 != 0 {
-        Some(d.string()?)
-    } else {
-        None
-    };
+    let name = if flags & 2 != 0 { Some(d.string()?) } else { None };
     let color = if flags & 4 != 0 { Some(d.u32()?) } else { None };
     Ok((name, color))
 }
@@ -1442,13 +1228,29 @@ fn get_layout(d: &mut Dec<'_>) -> R<crate::model::ClipLayout> {
         let start = d.uv()?;
         let offset = d.uv()?;
         let length = d.uv()?.checked_sub(1);
-        let muted = match d.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err("bad clip flags".into()),
+        let flags = d.u8()?;
+        if flags & !7 != 0 {
+            return Err("bad clip flags".into());
+        }
+        let muted = flags & 1 != 0;
+        let looping =
+            if flags & 2 != 0 { Some(crate::model::clip::LoopRegion { start: d.uv()?, len: d.uv()? }) } else { None };
+        let layer = if flags & 4 != 0 {
+            let b = d.u8()?;
+            if b & !3 != 0 {
+                return Err("bad layer flags".into());
+            }
+            Some(crate::model::LayerFlags {
+                visible: b & 1 != 0,
+                locked: b & 2 != 0,
+                order: u32::try_from(d.uv()?).map_err(|_| "bad layer order".to_string())?,
+            })
+        } else {
+            None
         };
         let (name, color) = get_label(d)?;
         placements.push(ClipPlacement {
+            layer,
             id,
             track,
             content,
@@ -1458,6 +1260,7 @@ fn get_layout(d: &mut Dec<'_>) -> R<crate::model::ClipLayout> {
             muted,
             name,
             color,
+            looping,
             revision: 0,
         });
     }
@@ -1471,13 +1274,7 @@ fn get_layout(d: &mut Dec<'_>) -> R<crate::model::ClipLayout> {
     for _ in 0..n {
         contents.push(ContentId(d.u32()?));
     }
-    let l = crate::model::ClipLayout {
-        placements,
-        removed_primaries,
-        contents,
-        next_clip,
-        next_content,
-    };
+    let l = crate::model::ClipLayout { placements, removed_primaries, contents, next_clip, next_content };
     if l.placements.windows(2).any(|w| w[0].id >= w[1].id)
         || l.removed_primaries.windows(2).any(|w| w[0] >= w[1])
         || l.contents.windows(2).any(|w| w[0] >= w[1])
@@ -1512,18 +1309,16 @@ pub struct Journal {
     /// End of the valid records (where the next one goes).
     end: u64,
     path_hash: u64,
-    /// v0.8 §216: writes that failed (disk full, permission, device gone):
-    /// the in-memory history goes on; the app tells the user once per new
-    /// failure that recent steps will not survive a restart.
+    /// v0.8 §216: writes that failed (disk full, permission, device gone): the in-memory history goes on; the app tells
+    /// the user once per new failure that recent steps will not survive a restart.
     failures: u64,
     last_failure: Option<String>,
     /// L-S48: a large entry being serialized and written on a worker.
     pending: Option<Box<Pending>>,
 }
 
-/// L-S48: a large entry written on a worker through its own file handle from
-/// `at` on; records appended meanwhile wait in `queued` (kind, body, the
-/// entry's state for an ENTRY) and follow it in order.
+/// L-S48: a large entry written on a worker through its own file handle from `at` on; records appended meanwhile wait
+/// in `queued` (kind, body, the entry's state for an ENTRY) and follow it in order.
 #[derive(Debug)]
 struct Pending {
     at: u64,
@@ -1532,10 +1327,9 @@ struct Pending {
     queued: Vec<(u8, Vec<u8>, Option<super::StateId>)>,
 }
 
-/// Writes one record at `at` of `file`: `[length u32][kind, body][CRC-32]`,
-/// written with a zero length and its body streamed, the real length patched
-/// in last (a crash leaves at worst one invalid record). Returns the length
-/// (kind and body).
+/// Writes one record at `at` of `file`: `[length u32][kind, body][CRC-32]`, written with a zero length and its body
+/// streamed, the real length patched in last (a crash leaves at worst one invalid record). Returns the length (kind and
+/// body).
 fn write_record(file: &mut File, at: u64, kind: u8, body: &[&[u8]]) -> io::Result<u64> {
     let total: u64 = 1 + body.iter().map(|b| b.len() as u64).sum::<u64>();
     if total >= MAX_RECORD {
@@ -1583,9 +1377,7 @@ fn header(path_hash: u64) -> [u8; HEADER_LEN as usize] {
     let mut h = [0u8; HEADER_LEN as usize];
     h[..8].copy_from_slice(&MAGIC);
     h[8..10].copy_from_slice(&VERSION.to_le_bytes());
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     h[12..20].copy_from_slice(&now.to_le_bytes());
     h[20..28].copy_from_slice(&path_hash.to_le_bytes());
     h
@@ -1594,11 +1386,7 @@ fn header(path_hash: u64) -> [u8; HEADER_LEN as usize] {
 /// FNV-1a of a project path (case-insensitive on Windows): the journal's key.
 pub fn path_key(path: &Path) -> u64 {
     let s = path.to_string_lossy();
-    let s = if cfg!(windows) {
-        s.to_lowercase()
-    } else {
-        s.into_owned()
-    };
+    let s = if cfg!(windows) { s.to_lowercase() } else { s.into_owned() };
     let mut h = Fnv(0xcbf2_9ce4_8422_2325);
     h.bytes(s.as_bytes());
     h.0
@@ -1610,12 +1398,7 @@ impl Journal {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)?;
+        let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?;
         file.write_all(&header(path_hash))?;
         file.sync_all()?;
         Ok(Journal {
@@ -1631,10 +1414,7 @@ impl Journal {
 
     /// Opens an existing journal and indexes its records; a damaged tail is
     /// cut off (Repair). `Err`: the file is not usable (nothing was changed).
-    pub fn open(
-        path: &Path,
-        path_hash: u64,
-    ) -> io::Result<Result<(Journal, Scan), JournalProblem>> {
+    pub fn open(path: &Path, path_hash: u64) -> io::Result<Result<(Journal, Scan), JournalProblem>> {
         let mut file = OpenOptions::new().read(true).write(true).open(path)?;
         let len = file.metadata()?.len();
         let mut h = [0u8; HEADER_LEN as usize];
@@ -1646,9 +1426,7 @@ impl Journal {
             return Ok(Err(JournalProblem::UnsupportedVersion(version)));
         }
         if version == 0 {
-            return Ok(Err(JournalProblem::Corrupt(
-                "unknown history version".into(),
-            )));
+            return Ok(Err(JournalProblem::Corrupt("unknown history version".into())));
         }
         let key = u64::from_le_bytes(h[20..28].try_into().unwrap_or([0; 8]));
         if key != path_hash {
@@ -1714,17 +1492,11 @@ impl Journal {
     /// Appends one record whose body `body` streams into the writer (the
     /// length is patched in afterwards). Returns where it is.
     fn append(&mut self, kind: u8, body: &[&[u8]]) -> io::Result<DiskRef> {
-        debug_assert!(
-            self.pending.is_none(),
-            "a record over an entry being written"
-        );
+        debug_assert!(self.pending.is_none(), "a record over an entry being written");
         let at = self.end;
         let total = write_record(&mut self.file, at, kind, body)?;
         self.end = at + 4 + total + 4;
-        Ok(DiskRef {
-            offset: at,
-            len: total as u32,
-        })
+        Ok(DiskRef { offset: at, len: total as u32 })
     }
 
     /// L-S48: whether a large entry is still being written in the background.
@@ -1734,17 +1506,12 @@ impl Journal {
 
     /// Whether the entry leading to `after` waits to be written (L-S48).
     fn awaits(&self, after: super::StateId) -> bool {
-        self.pending
-            .as_ref()
-            .is_some_and(|p| p.after == after || p.queued.iter().any(|q| q.2 == Some(after)))
+        self.pending.as_ref().is_some_and(|p| p.after == after || p.queued.iter().any(|q| q.2 == Some(after)))
     }
 
     /// Appends a record now, or after the entry being written (`None` then).
     fn append_or_queue(
-        &mut self,
-        kind: u8,
-        body: &[&[u8]],
-        entry: Option<super::StateId>,
+        &mut self, kind: u8, body: &[&[u8]], entry: Option<super::StateId>,
     ) -> io::Result<Option<DiskRef>> {
         match self.pending.as_mut() {
             Some(p) => {
@@ -1755,77 +1522,48 @@ impl Journal {
         }
     }
 
-    /// Starts writing the ENTRY `head` + `body` with the `images` serialized
-    /// into their places on a worker with its own handle (nothing may be
-    /// writing).
-    fn spawn_entry(
-        &mut self,
-        after: super::StateId,
-        head: Vec<u8>,
-        body: Vec<u8>,
-        images: Deferred,
-    ) -> io::Result<()> {
+    /// Starts writing the ENTRY `head` + `body` with the `images` serialized into their places on a worker with its own
+    /// handle (nothing may be writing).
+    fn spawn_entry(&mut self, after: super::StateId, head: Vec<u8>, body: Vec<u8>, images: Deferred) -> io::Result<()> {
         debug_assert!(self.pending.is_none());
         let at = self.end;
         let path = self.path.clone();
-        let worker = std::thread::Builder::new()
-            .name("plumspirit-history".into())
-            .spawn(move || {
-                let mut done = Vec::with_capacity(images.len());
-                for (place, img) in images {
-                    let bytes = crate::native::project_to_bytes(&img)
-                        .map_err(|e| io::Error::other(e.user_message()))?;
-                    done.push((place, bytes));
+        let worker = std::thread::Builder::new().name("plumspirit-history".into()).spawn(move || {
+            let mut done = Vec::with_capacity(images.len());
+            for (place, img) in images {
+                let bytes = crate::native::project_to_bytes(&img).map_err(|e| io::Error::other(e.user_message()))?;
+                done.push((place, bytes));
+            }
+            let mut parts = assemble(&body, &done);
+            let mut all: Vec<&[u8]> = vec![&head];
+            let tail = parts.pop().unwrap_or_default();
+            for (k, p) in parts.iter().enumerate() {
+                all.push(p);
+                if k % 2 == 1 {
+                    all.push(&done[k / 2].1);
                 }
-                let mut parts = assemble(&body, &done);
-                let mut all: Vec<&[u8]> = vec![&head];
-                let tail = parts.pop().unwrap_or_default();
-                for (k, p) in parts.iter().enumerate() {
-                    all.push(p);
-                    if k % 2 == 1 {
-                        all.push(&done[k / 2].1);
-                    }
-                }
-                all.push(&tail);
-                let mut f = OpenOptions::new().write(true).open(&path)?;
-                write_record(&mut f, at, K_ENTRY, &all)
-            })?;
-        self.pending = Some(Box::new(Pending {
-            at,
-            after,
-            worker,
-            queued: Vec::new(),
-        }));
+            }
+            all.push(&tail);
+            let mut f = OpenOptions::new().write(true).open(&path)?;
+            write_record(&mut f, at, K_ENTRY, &all)
+        })?;
+        self.pending = Some(Box::new(Pending { at, after, worker, queued: Vec::new() }));
         Ok(())
     }
 
-    /// Finishes the entry being written (waits for it when `wait`, else only
-    /// once it is done) and appends the records queued behind it. Returns
-    /// where each entry went (`None`: not written; the failure is counted).
+    /// Finishes the entry being written (waits for it when `wait`, else only once it is done) and appends the records
+    /// queued behind it. Returns where each entry went (`None`: not written; the failure is counted).
     fn settle(&mut self, wait: bool) -> Vec<(super::StateId, Option<DiskRef>)> {
-        if !self
-            .pending
-            .as_ref()
-            .is_some_and(|p| wait || p.worker.is_finished())
-        {
+        if !self.pending.as_ref().is_some_and(|p| wait || p.worker.is_finished()) {
             return Vec::new();
         }
         let p = *self.pending.take().expect("checked");
         let mut out = Vec::with_capacity(1 + p.queued.len());
-        let done = p
-            .worker
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("the undo history writer stopped")));
+        let done = p.worker.join().unwrap_or_else(|_| Err(io::Error::other("the undo history writer stopped")));
         match done {
             Ok(total) => {
                 self.end = p.at + 4 + total + 4;
-                out.push((
-                    p.after,
-                    Some(DiskRef {
-                        offset: p.at,
-                        len: total as u32,
-                    }),
-                ));
+                out.push((p.after, Some(DiskRef { offset: p.at, len: total as u32 })));
             }
             Err(e) => {
                 self.failed(&e);
@@ -1871,10 +1609,7 @@ impl Journal {
         get_uvarint(payload, &mut p).ok_or("damaged")?;
         let l = get_uvarint(payload, &mut p).ok_or("damaged")? as usize;
         p = p.checked_add(l).ok_or("damaged")?;
-        payload
-            .get(p..)
-            .map(<[u8]>::to_vec)
-            .ok_or_else(|| "damaged".into())
+        payload.get(p..).map(<[u8]>::to_vec).ok_or_else(|| "damaged".into())
     }
 
     /// The raw record at `at` (compaction copies records unchanged).
@@ -1886,9 +1621,8 @@ impl Journal {
     }
 }
 
-/// Reads the next record's index at `pos` (CRC-checked for small records and
-/// the bounds of every record; a large entry body is checked when it is
-/// read). `None`: no valid record here (end or damaged tail).
+/// Reads the next record's index at `pos` (CRC-checked for small records and the bounds of every record; a large entry
+/// body is checked when it is read). `None`: no valid record here (end or damaged tail).
 fn read_index<Rd: Read + Seek>(r: &mut Rd, pos: u64, file_len: u64) -> io::Result<Option<Found>> {
     if pos + 9 > file_len {
         return Ok(None);
@@ -1916,8 +1650,7 @@ fn read_index<Rd: Read + Seek>(r: &mut Rd, pos: u64, file_len: u64) -> io::Resul
         }
         crc_ok = Crc32::of(&body) == u32::from_le_bytes(cb);
     } else {
-        // Check the whole entry when it is the last record (a crash can only
-        // damage the end); otherwise skip its body.
+        // Check the whole entry when it is the last record (a crash can only damage the end); otherwise skip its body.
         let rest = len - head as u64;
         if pos + 4 + len + 4 == file_len {
             let mut crc = Crc32::default();
@@ -1971,20 +1704,10 @@ fn read_index<Rd: Read + Seek>(r: &mut Rd, pos: u64, file_len: u64) -> io::Resul
         }
         _ => return Ok(None),
     };
-    Ok(Some(Found {
-        kind,
-        at: DiskRef {
-            offset: pos,
-            len: len as u32,
-        },
-        a: x,
-        b: y,
-        label,
-    }))
+    Ok(Some(Found { kind, at: DiskRef { offset: pos, len: len as u32 }, a: x, b: y, label }))
 }
 
-/// A `&'static str` for a label read from disk (labels are a small fixed set;
-/// each distinct text is kept once).
+/// A `&'static str` for a label read from disk (labels are a small fixed set; each distinct text is kept once).
 fn intern(label: &str) -> &'static str {
     use std::sync::{Mutex, OnceLock};
     static SET: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
@@ -2025,21 +1748,16 @@ impl History {
         for e in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             e.disk = None;
         }
-        // Entries already in memory stay usable this session but are not
-        // persisted (they precede the journal's base).
+        // Entries already in memory stay usable this session but are not persisted (they precede the journal's base).
         self.journal_floor = self.undo.len();
         self.journal = Some(j);
         Ok(())
     }
 
-    /// Restores the undo / redo stacks of `doc` (just opened from its file,
-    /// identity `identity`) from journal `j`. On a problem the journal is
-    /// handed back untouched with the reason.
+    /// Restores the undo / redo stacks of `doc` (just opened from its file, identity `identity`) from journal `j`. On a
+    /// problem the journal is handed back untouched with the reason.
     pub fn restore_journal(
-        &mut self,
-        mut j: Journal,
-        scan: Scan,
-        identity: u64,
+        &mut self, mut j: Journal, scan: Scan, identity: u64,
     ) -> Result<RestoreReport, (Journal, JournalProblem)> {
         self.settle_journal(true);
         let found = scan.found;
@@ -2048,11 +1766,7 @@ impl History {
         };
         let live = &found[base..];
         // The state of the opened file: the newest save with its identity.
-        let saved = live
-            .iter()
-            .rev()
-            .find(|f| (f.kind == K_SAVED || f.kind == K_BASE) && f.b == identity)
-            .map(|f| f.a);
+        let saved = live.iter().rev().find(|f| (f.kind == K_SAVED || f.kind == K_BASE) && f.b == identity).map(|f| f.a);
         let Some(s) = saved else {
             return Err((j, JournalProblem::Stale));
         };
@@ -2126,8 +1840,7 @@ impl History {
         Ok(report)
     }
 
-    /// Stops persisting (the journal file stays; an entry still being written
-    /// is finished first).
+    /// Stops persisting (the journal file stays; an entry still being written is finished first).
     pub fn detach_journal(&mut self) -> Option<Journal> {
         self.settle_journal(true);
         if let Some(j) = self.journal.as_mut() {
@@ -2147,9 +1860,8 @@ impl History {
         self.journal.as_mut()
     }
 
-    /// L-S48: finishes an entry written in the background once it is done
-    /// (never waits) and records where it and the entries queued behind it
-    /// went. Cheap; the app calls it every frame, every step calls it too.
+    /// L-S48: finishes an entry written in the background once it is done (never waits) and records where it and the
+    /// entries queued behind it went. Cheap; the app calls it every frame, every step calls it too.
     pub fn poll_journal(&mut self) {
         self.settle_journal(false);
     }
@@ -2161,26 +1873,21 @@ impl History {
         };
         for (after, at) in j.settle(wait) {
             if let Some(at) = at
-                && let Some(e) = self
-                    .undo
-                    .iter_mut()
-                    .chain(self.redo.iter_mut())
-                    .find(|e| e.after == after && e.disk.is_none())
+                && let Some(e) =
+                    self.undo.iter_mut().chain(self.redo.iter_mut()).find(|e| e.after == after && e.disk.is_none())
             {
                 e.disk = Some(at);
             }
         }
     }
 
-    /// Whether the entry leading to `after` waits for the journal (L-S48):
-    /// it is not evicted meanwhile.
+    /// Whether the entry leading to `after` waits for the journal (L-S48): it is not evicted meanwhile.
     pub(super) fn awaits_journal(&self, after: super::StateId) -> bool {
         self.journal.as_ref().is_some_and(|j| j.awaits(after))
     }
 
-    /// Appends the newest entry (called right after [`History::record`]).
-    /// L-S48: a Track change of more than [`DEFER_NOTES`] notes is serialized
-    /// and written on a worker; records meanwhile queue behind it.
+    /// Appends the newest entry (called right after [`History::record`]). L-S48: a Track change of more than
+    /// [`DEFER_NOTES`] notes is serialized and written on a worker; records meanwhile queue behind it.
     pub(super) fn persist_last(&mut self, doc: &PlumDocument) {
         self.settle_journal(false);
         if self.journal.is_none() {
@@ -2204,9 +1911,7 @@ impl History {
             // One large entry at a time: a second waits for the first.
             self.settle_journal(true);
             let j = self.journal.as_mut().expect("checked");
-            if j.spawn_entry(after, head.clone(), body.clone(), images)
-                .is_ok()
-            {
+            if j.spawn_entry(after, head.clone(), body.clone(), images).is_ok() {
                 return;
             }
             // No worker thread: written here, as before.
@@ -2272,8 +1977,7 @@ impl History {
         }
     }
 
-    /// Restarts the persistent history at the current state (Clear History,
-    /// or an edit the history does not cover).
+    /// Restarts the persistent history at the current state (Clear History, or an edit the history does not cover).
     pub(super) fn persist_base(&mut self, identity: Option<u64>) {
         self.settle_journal(true);
         if let Some(j) = self.journal.as_mut() {
@@ -2292,16 +1996,12 @@ impl History {
 
     /// Loads an on-disk entry's change. `after`: see [`decode_change`].
     pub(super) fn load_change(&mut self, at: DiskRef, after: bool) -> Result<Change, String> {
-        let j = self
-            .journal
-            .as_mut()
-            .ok_or("the undo history file is closed")?;
+        let j = self.journal.as_mut().ok_or("the undo history file is closed")?;
         let body = j.read_entry(at)?;
         decode_change(&body, after)
     }
 
-    /// Clear History: drops every step (memory and disk) and starts a fresh
-    /// journal at the current state.
+    /// Clear History: drops every step (memory and disk) and starts a fresh journal at the current state.
     pub fn clear_persistent(&mut self, identity: Option<u64>) -> io::Result<()> {
         // The file is recreated: nothing may still write into it.
         self.settle_journal(true);
@@ -2316,11 +2016,9 @@ impl History {
         Ok(())
     }
 
-    /// Compact History: rewrites the journal with only the live undo / redo
-    /// path (temporary file + rename). Returns (bytes before, bytes after).
-    /// Synchronous form of [`History::plan_compaction`] → [`CompactJob::run`]
-    /// → [`History::finish_compaction`] (the app runs the middle step on a
-    /// worker, §209).
+    /// Compact History: rewrites the journal with only the live undo / redo path (temporary file + rename). Returns
+    /// (bytes before, bytes after). Synchronous form of [`History::plan_compaction`] → [`CompactJob::run`] →
+    /// [`History::finish_compaction`] (the app runs the middle step on a worker, §209).
     pub fn compact_journal(&mut self, identity_of_saved: Option<u64>) -> io::Result<(u64, u64)> {
         let Some(job) = self.plan_compaction(identity_of_saved) else {
             return Ok((0, 0));
@@ -2340,14 +2038,10 @@ impl History {
         }
     }
 
-    /// Plans Compact History: what to copy (record positions only, no
-    /// bodies). `None` without a journal.
+    /// Plans Compact History: what to copy (record positions only, no bodies). `None` without a journal.
     pub fn plan_compaction(&self, identity_of_saved: Option<u64>) -> Option<CompactJob> {
         let j = self.journal.as_ref()?;
-        let root = self
-            .undo
-            .get(self.journal_floor)
-            .map_or(self.current, |e| e.before);
+        let root = self.undo.get(self.journal_floor).map_or(self.current, |e| e.before);
         let mut refs = Vec::new();
         for (i, e) in self.undo.iter().enumerate().skip(self.journal_floor) {
             if let Some(at) = e.disk {
@@ -2372,20 +2066,15 @@ impl History {
         })
     }
 
-    /// Installs a finished compaction: the compacted file replaces the
-    /// journal and the entries point into it. Refused (temporary file
-    /// removed, nothing changed) when the history changed meanwhile. A failed
-    /// rename keeps the original journal attached and valid.
+    /// Installs a finished compaction: the compacted file replaces the journal and the entries point into it. Refused
+    /// (temporary file removed, nothing changed) when the history changed meanwhile. A failed rename keeps the original
+    /// journal attached and valid.
     pub fn finish_compaction(&mut self, done: CompactDone) -> io::Result<(u64, u64)> {
         // An entry written meanwhile moves the end: the result is refused.
         self.settle_journal(true);
-        if done.stamp != self.compact_stamp()
-            || self.journal.as_ref().is_none_or(|j| j.path != done.src)
-        {
+        if done.stamp != self.compact_stamp() || self.journal.as_ref().is_none_or(|j| j.path != done.src) {
             let _ = std::fs::remove_file(&done.tmp);
-            return Err(io::Error::other(
-                "the history changed while it was being compacted; nothing was changed",
-            ));
+            return Err(io::Error::other("the history changed while it was being compacted; nothing was changed"));
         }
         let j = self.journal.take().expect("checked");
         let (path, key) = (j.path.clone(), j.path_hash);
@@ -2426,9 +2115,8 @@ struct CompactStamp {
     evicted: u64,
 }
 
-/// Compact History planned by [`History::plan_compaction`]; [`run`] copies
-/// the live records into a temporary journal without touching the history
-/// (safe on a worker thread; the live journal may keep growing meanwhile —
+/// Compact History planned by [`History::plan_compaction`]; [`run`] copies the live records into a temporary journal
+/// without touching the history (safe on a worker thread; the live journal may keep growing meanwhile —
 /// [`History::finish_compaction`] then refuses the result).
 ///
 /// [`run`]: CompactJob::run
@@ -2457,8 +2145,7 @@ pub struct CompactDone {
 }
 
 impl CompactDone {
-    /// Drops a result that will not be installed (another project is open
-    /// now): removes its temporary file.
+    /// Drops a result that will not be installed (another project is open now): removes its temporary file.
     pub fn discard(self) {
         let _ = std::fs::remove_file(&self.tmp);
     }
@@ -2470,8 +2157,7 @@ impl CompactJob {
         self.refs.len()
     }
 
-    /// Copies the live records (`cancel` stops between records; the
-    /// temporary file is removed on any failure).
+    /// Copies the live records (`cancel` stops between records; the temporary file is removed on any failure).
     pub fn run(self, cancel: &std::sync::atomic::AtomicBool) -> io::Result<CompactDone> {
         let tmp = self.tmp.clone();
         let r = self.copy(cancel);
@@ -2514,13 +2200,7 @@ impl CompactJob {
         put_uvarint(&mut b, self.cursor);
         n.append(K_CURSOR, &[&b])?;
         n.sync()?;
-        Ok(CompactDone {
-            src: self.src,
-            tmp: self.tmp,
-            before: self.before,
-            refs,
-            stamp: self.stamp,
-        })
+        Ok(CompactDone { src: self.src, tmp: self.tmp, before: self.before, refs, stamp: self.stamp })
     }
 }
 
@@ -2531,10 +2211,7 @@ impl Journal {
         self.file.seek(SeekFrom::Start(at))?;
         self.file.write_all(raw)?;
         self.end = at + raw.len() as u64;
-        Ok(DiskRef {
-            offset: at,
-            len: (raw.len() - 8) as u32,
-        })
+        Ok(DiskRef { offset: at, len: (raw.len() - 8) as u32 })
     }
 }
 
@@ -2547,8 +2224,7 @@ impl Drop for Journal {
 }
 
 impl Journal {
-    /// A write failed: counted (the app reports it); the in-memory history
-    /// keeps working.
+    /// A write failed: counted (the app reports it); the in-memory history keeps working.
     fn failed(&mut self, e: &io::Error) {
         self.failures += 1;
         self.last_failure = Some(e.to_string());
@@ -2569,12 +2245,7 @@ mod host_tests {
         let mut b = RankSetBuilder::default();
         b.push(0);
         b.push(2);
-        Change::Velocity {
-            track: host,
-            ranks: b.finish(),
-            old: vec![90, 91],
-            new: 64,
-        }
+        Change::Velocity { track: host, ranks: b.finish(), old: vec![90, 91], new: 64 }
     }
 
     fn encoded(c: &Change) -> Vec<u8> {
@@ -2584,10 +2255,9 @@ mod host_tests {
         o
     }
 
-    /// V09-S11 (`docs/CLIP_PIANO_ROLL.md`): a note change of a track's own
-    /// notes is encoded exactly as before (the track id as a uvarint), so
-    /// journals written before S11 read the same; an owned content's is
-    /// `2^32 + id` and comes back as that content.
+    /// V09-S11 (`docs/CLIP_PIANO_ROLL.md`): a note change of a track's own notes is encoded exactly as before (the
+    /// track id as a uvarint), so journals written before S11 read the same; an owned content's is `2^32 + id` and
+    /// comes back as that content.
     #[test]
     fn note_hosts_round_trip_and_track_hosts_keep_their_encoding() {
         let track = encoded(&velocity_change(ContentRef::Track(TrackId(300))));
@@ -2602,10 +2272,7 @@ mod host_tests {
             ContentRef::Owned(ContentId(u32::MAX)),
         ] {
             let o = encoded(&velocity_change(host));
-            let Change::Velocity {
-                track, old, new, ..
-            } = decode_change(&o, false).unwrap()
-            else {
+            let Change::Velocity { track, old, new, .. } = decode_change(&o, false).unwrap() else {
                 panic!("a velocity change");
             };
             assert_eq!((track, old, new), (host, vec![90, 91], 64), "{host:?}");
@@ -2625,10 +2292,7 @@ mod host_tests {
             o
         };
         let last = HOST_CONTENT + u64::from(u32::MAX);
-        assert!(
-            decode_change(&with_host(last), false).is_ok(),
-            "the largest content"
-        );
+        assert!(decode_change(&with_host(last), false).is_ok(), "the largest content");
         assert!(decode_change(&with_host(last + 1), false).is_err());
     }
 }
@@ -2643,12 +2307,7 @@ mod pitch_table_tests {
         let mut b = RankSetBuilder::default();
         b.push(0);
         b.push(3);
-        let c = Change::Pitch {
-            track: ContentRef::Track(TrackId(1)),
-            ranks: b.finish(),
-            old: vec![200, 60],
-            table,
-        };
+        let c = Change::Pitch { track: ContentRef::Track(TrackId(1)), ranks: b.finish(), old: vec![200, 60], table };
         let mut o = Vec::new();
         encode_change(&mut o, &doc, &c).unwrap();
         let Change::Pitch { table, old, .. } = decode_change(&o, false).unwrap() else {
@@ -2658,9 +2317,8 @@ mod pitch_table_tests {
         (o[0], table)
     }
 
-    /// v0.9: a pitch table of the 128 standard keys keeps the v0.8 record
-    /// (kind 1, 128 bytes); one that reaches above 127 (256-Key Mode) is
-    /// kind 18 with all 256 entries; both decode to the same table.
+    /// v0.9: a pitch table of the 128 standard keys keeps the v0.8 record (kind 1, 128 bytes); one that reaches above
+    /// 127 (256-Key Mode) is kind 18 with all 256 entries; both decode to the same table.
     #[test]
     fn pitch_tables_keep_the_v08_record_unless_they_use_256_keys() {
         let mut t = crate::editor::identity_pitch_table();
@@ -2682,10 +2340,9 @@ mod failure_tests {
     use crate::history::{History, Operation};
     use crate::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord};
 
-    /// §216 / §274: a journal that cannot be written (here a read-only
-    /// handle: disk full, permission or a vanished device behave alike) never
-    /// breaks editing — the steps stay undoable in memory and every failed
-    /// write is counted with its error for the app to report.
+    /// §216 / §274: a journal that cannot be written (here a read-only handle: disk full, permission or a vanished
+    /// device behave alike) never breaks editing — the steps stay undoable in memory and every failed write is counted
+    /// with its error for the app to report.
     #[test]
     fn a_journal_that_cannot_be_written_counts_failures_and_editing_goes_on() {
         let dir = std::env::temp_dir().join(format!("plumspirit-jfail-{}", std::process::id()));
@@ -2693,21 +2350,13 @@ mod failure_tests {
         let path = dir.join("p.plh");
         let mut doc = PlumDocument::new_project("j".into(), Bpm::DEFAULT, 960);
         let mut h = History::default();
-        h.attach_new_journal(Journal::create(&path, 7).unwrap(), None)
-            .unwrap();
+        h.attach_new_journal(Journal::create(&path, 7).unwrap(), None).unwrap();
         // From now on every write fails.
         h.journal_mut().unwrap().file = File::open(&path).unwrap();
         let before = h.journal().unwrap().failures().0;
         assert_eq!(before, 0);
         let a = NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        h.apply(
-            &mut doc,
-            Operation::InsertNote {
-                track: 0.into(),
-                record: NoteRecord::new(0, 10, a),
-            },
-        )
-        .unwrap();
+        h.apply(&mut doc, Operation::InsertNote { track: 0.into(), record: NoteRecord::new(0, 10, a) }).unwrap();
         let (n, last) = h.journal().unwrap().failures();
         assert!(n > before, "the failed entry write is counted");
         assert!(last.is_some_and(|m| !m.is_empty()));
@@ -2726,10 +2375,9 @@ mod clip_record_tests {
     use crate::history::History;
     use crate::model::{Bpm, ClipId, NoteAttrs, NoteOffKind, NoteRecord};
 
-    /// A recorded clip change (an independent copy: its layout and the copied
-    /// content) encodes, decodes back to the same layouts and content, and any
-    /// damaged byte is refused or decodes to something the history validates —
-    /// never a panic (V09-S07).
+    /// A recorded clip change (an independent copy: its layout and the copied content) encodes, decodes back to the
+    /// same layouts and content, and any damaged byte is refused or decodes to something the history validates — never
+    /// a panic (V09-S07).
     #[test]
     fn clip_records_round_trip_and_damage_never_panics() {
         let mut doc = PlumDocument::new_project("j".into(), Bpm::DEFAULT, 960);
@@ -2742,15 +2390,9 @@ mod clip_record_tests {
                 )
             })
             .collect();
-        doc.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        doc.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         let t0 = doc.track(0).unwrap().id();
-        let op =
-            crate::editor::clips::duplicate_clips(&doc, &[(ClipId::Primary(t0), 0, 9600)], false)
-                .unwrap();
+        let op = crate::editor::clips::duplicate_clips(&doc, &[(ClipId::Primary(t0), 0, 9600)], false).unwrap();
         let mut h = History::default();
         h.apply(&mut doc, op).unwrap();
         let entry = h.undo.back().unwrap();
@@ -2799,20 +2441,10 @@ mod metadata_tests {
         let before = identity(&d);
         let old = Metadata::default();
         let mut new = old.clone();
-        new.set(
-            "author.demo",
-            Some(Record {
-                version: 3,
-                value: Value::Integer(9_007_199_254_740_993),
-            }),
-        )
-        .unwrap();
+        new.set("author.demo", Some(Record { version: 3, value: Value::Integer(9_007_199_254_740_993) })).unwrap();
         d.project_mut().metadata = new.clone();
         assert_ne!(identity(&d), before);
-        let change = Change::Metadata {
-            old: Box::new(old.clone()),
-            new: Box::new(new.clone()),
-        };
+        let change = Change::Metadata { old: Box::new(old.clone()), new: Box::new(new.clone()) };
         let mut bytes = Vec::new();
         encode_change(&mut bytes, &d, &change).unwrap();
         let mut restored = decode_change(&bytes, true).unwrap();
@@ -2824,5 +2456,50 @@ mod metadata_tests {
         for end in 0..bytes.len() {
             assert!(decode_change(&bytes[..end], true).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod layer_layout_tests {
+    use super::*;
+    use crate::model::{ClipId, ClipLayout, ClipPlacement, ContentId, ContentRef, LayerFlags, TrackId};
+
+    /// V11-MIC-01: a layout with a hidden, locked layer (order 7) and a Default layer's flags on a primary survives the
+    /// journal's encoding; unknown layer bits are refused.
+    #[test]
+    fn layer_flags_round_trip_through_the_journal_layout() {
+        let layer = ClipPlacement {
+            id: ClipId::Placed(3),
+            track: TrackId(1),
+            content: ContentRef::Owned(ContentId(2)),
+            start: 0,
+            offset: 0,
+            length: None,
+            muted: false,
+            name: Some("Art".into()),
+            color: None,
+            looping: None,
+            layer: Some(LayerFlags { visible: false, locked: true, order: 7 }),
+            revision: 0,
+        };
+        let mut primary = ClipPlacement::primary(TrackId(1));
+        primary.layer = Some(LayerFlags { visible: false, ..LayerFlags::default() });
+        let l = ClipLayout {
+            placements: vec![primary, layer],
+            removed_primaries: Vec::new(),
+            contents: vec![ContentId(2)],
+            next_clip: 4,
+            next_content: 3,
+        };
+        let mut o = Vec::new();
+        put_layout(&mut o, &l);
+        let mut d = Dec { b: &o, p: 0 };
+        assert_eq!(get_layout(&mut d).unwrap(), l);
+        // Corrupt the layer byte of the second placement (bit 2 set).
+        let at = o.windows(2).rposition(|w| w == [2u8, 7u8]).expect("layer byte then order");
+        let mut bad = o.clone();
+        bad[at] = 0x80;
+        let mut d = Dec { b: &bad, p: 0 };
+        assert!(get_layout(&mut d).is_err());
     }
 }

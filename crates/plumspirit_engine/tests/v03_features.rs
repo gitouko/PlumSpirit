@@ -1,24 +1,19 @@
-//! v0.3 features at the engine level: the Conductor (tempo automation, time
-//! signatures, markers and chapters), Pitch Bend / Pan events, quantize, erase,
-//! numeric gate / velocity, persistence and export. Contract §236–§251.
+//! v0.3 features at the engine level: the Conductor (tempo automation, time signatures, markers and chapters), Pitch
+//! Bend / Pan events, quantize, erase, numeric gate / velocity, persistence and export. Contract §236–§251.
 
 mod common;
 
 use common::*;
 use plumspirit_engine::editor::controllers::{self, ControllerKind, collect_points};
 use plumspirit_engine::editor::{
-    self, EditControl, QuantizeMode, QuantizeSpec, parse_gate, parse_velocity, prepare_quantize,
-    preview_quantize,
+    self, EditControl, QuantizeMode, QuantizeSpec, parse_gate, parse_velocity, prepare_quantize, preview_quantize,
 };
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::midi::semantic::semantic_from_bytes;
 use plumspirit_engine::midi::{export_to_bytes, export_to_bytes_with, import_bytes, plan_export};
-use plumspirit_engine::model::conductor::{
-    ConductorError, ConductorScope, Interp, parse_denominator, parse_numerator,
-};
+use plumspirit_engine::model::conductor::{ConductorError, ConductorScope, Interp, parse_denominator, parse_numerator};
 use plumspirit_engine::model::{
-    Bpm, Division, OnionMode, PlumDocument, RankSetBuilder, SoundFontRef, TempoMap, TempoValue,
-    TrackId,
+    Bpm, Division, OnionMode, PlumDocument, RankSetBuilder, SoundFontRef, TempoMap, TempoValue, TrackId,
 };
 use plumspirit_engine::native::{project_from_bytes, project_to_bytes};
 use plumspirit_engine::playback::{PlaybackIndex, Scheduler, SchedulerLimits, SynthSink};
@@ -29,19 +24,8 @@ fn bpm(s: &str) -> TempoValue {
     TempoValue::Bpm(Bpm::parse(s).unwrap())
 }
 
-fn conductor_op(
-    h: &mut History,
-    d: &mut PlumDocument,
-    edit: plumspirit_engine::model::ConductorEdit,
-) {
-    h.apply(
-        d,
-        Operation::Conductor {
-            edit,
-            label: "Conductor",
-        },
-    )
-    .unwrap();
+fn conductor_op(h: &mut History, d: &mut PlumDocument, edit: plumspirit_engine::model::ConductorEdit) {
+    h.apply(d, Operation::Conductor { edit, label: "Conductor" }).unwrap();
 }
 
 fn project(ppqn: u32) -> PlumDocument {
@@ -50,11 +34,7 @@ fn project(ppqn: u32) -> PlumDocument {
 
 fn with_notes(ppqn: u32, recs: &[plumspirit_engine::model::NoteRecord]) -> PlumDocument {
     let mut d = project(ppqn);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(recs, false).unwrap();
     d
 }
 
@@ -94,9 +74,7 @@ fn every_project_has_exactly_one_conductor_that_undo_cannot_remove() {
     };
     let tr1 = {
         let mut t = TrackBytes::new();
-        t.on(0, 0, 60, 90)
-            .off(480, 0, 60, 0)
-            .meta(960, 0x51, &[0x03, 0xD0, 0x90]);
+        t.on(0, 0, 60, 90).off(480, 0, 60, 0).meta(960, 0x51, &[0x03, 0xD0, 0x90]);
         t.eot(960)
     };
     let (imported, _) = import_bytes(&smf(1, 480, &[tr0, tr1])).unwrap();
@@ -108,32 +86,18 @@ fn every_project_has_exactly_one_conductor_that_undo_cannot_remove() {
         // The Conductor is not a track: every track is an ordinary note track.
         assert!(d.tracks().iter().all(|t| t.events.tempos().count() == 0));
     }
-    // One global tempo map for the whole song: the tempo from track 2 changes the
-    // timing of track 1's notes too.
+    // One global tempo map for the whole song: the tempo from track 2 changes the timing of track 1's notes too.
     let map = TempoMap::for_document(&imported, 48_000);
     assert_eq!(imported.conductor().tempo_points().len(), 2);
-    assert!(
-        (map.seconds_at_tick(1920) - (1.0 + 0.25 * 2.0)).abs() < 1e-9,
-        "{}",
-        map.seconds_at_tick(1920)
-    );
-    // Deleting every regular track but one, and undoing everything, leaves the
-    // Conductor in place.
+    assert!((map.seconds_at_tick(1920) - (1.0 + 0.25 * 2.0)).abs() < 1e-9, "{}", map.seconds_at_tick(1920));
+    // Deleting every regular track but one, and undoing everything, leaves the Conductor in place.
     let mut d = project(960);
     let mut h = History::default();
     h.apply(&mut d, Operation::AddTrack).unwrap();
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 960, bpm("90"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 960, bpm("90"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
-    h.apply(&mut d, Operation::DeleteTrack { index: 0 })
-        .unwrap();
-    assert!(
-        h.apply(&mut d, Operation::DeleteTrack { index: 0 })
-            .is_err(),
-        "the last track stays"
-    );
+    h.apply(&mut d, Operation::DeleteTrack { index: 0 }).unwrap();
+    assert!(h.apply(&mut d, Operation::DeleteTrack { index: 0 }).is_err(), "the last track stays");
     while h.undo(&mut d).unwrap().is_some() {}
     d.conductor().validate().unwrap();
     assert_eq!(d.conductor().tempo_points().len(), 1);
@@ -149,40 +113,25 @@ fn tempo_points_steps_ramps_and_validation() {
     let mut d = project(960);
     let mut h = History::default();
     // Initial BPM.
-    let e = d
-        .conductor()
-        .prepare_set_start_tempo(bpm("150.25"))
-        .unwrap();
+    let e = d.conductor().prepare_set_start_tempo(bpm("150.25")).unwrap();
     conductor_op(&mut h, &mut d, e);
     assert_eq!(d.conductor().start_tempo(), bpm("150.25"));
     undo_redo_roundtrip(&mut h, &mut d);
     // A step and a linear ramp.
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 3840, bpm("100"), Interp::Linear)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 3840, bpm("100"), Interp::Linear).unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 7680, bpm("200"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 7680, bpm("200"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
     assert_eq!(d.conductor().bpm_at(5760), 150.0);
     undo_redo_roundtrip(&mut h, &mut d);
     // Same tick: editing the existing point, never two points at one tick.
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 7680, bpm("210"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 7680, bpm("210"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
     assert_eq!(d.conductor().tempo_points().len(), 3);
     assert_eq!(d.conductor().tempo_points()[2].value, bpm("210"));
     // Moving a point onto another replaces it.
     let id = d.conductor().tempo_points()[1].id;
-    let e = d
-        .conductor()
-        .prepare_set_tempo(Some(id), 7680, bpm("99"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(Some(id), 7680, bpm("99"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
     assert_eq!(d.conductor().tempo_points().len(), 2);
     undo_redo_roundtrip(&mut h, &mut d);
@@ -192,24 +141,15 @@ fn tempo_points_steps_ramps_and_validation() {
     assert!(Bpm::parse("-5").is_err());
     assert!(Bpm::parse("NaN").is_err());
     assert!(Bpm::parse("inf").is_err());
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 100, bpm("1e12"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 100, bpm("1e12"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
     assert_eq!(d.conductor().tempo_points()[1].value, bpm("1e12"));
     // The tick-0 tempo cannot be deleted.
     let first = d.conductor().tempo_points()[0].id;
-    assert!(matches!(
-        d.conductor().prepare_remove_tempo(&[first]),
-        Err(ConductorError::StartRequired { .. })
-    ));
+    assert!(matches!(d.conductor().prepare_remove_tempo(&[first]), Err(ConductorError::StartRequired { .. })));
     // Save / reopen keeps every point, value, shape and id.
     let back = roundtrip_lup(&d);
-    assert_eq!(
-        back.conductor().tempo_points(),
-        d.conductor().tempo_points()
-    );
+    assert_eq!(back.conductor().tempo_points(), d.conductor().tempo_points());
 }
 
 /// Exact seconds of a linear ramp from `b0` to `b1` BPM over `len` ticks, at
@@ -224,26 +164,14 @@ fn reference_ramp_seconds(ppqn: f64, b0: f64, b1: f64, len: f64, x: f64) -> f64 
 #[test]
 fn playback_timing_follows_steps_and_ramps_like_the_reference_integral() {
     let ppqn = 480u32;
-    let mut d = with_notes(
-        ppqn,
-        &(0..64).map(|i| rec(i * 240, 120, 60)).collect::<Vec<_>>(),
-    );
+    let mut d = with_notes(ppqn, &(0..64).map(|i| rec(i * 240, 120, 60)).collect::<Vec<_>>());
     let mut h = History::default();
     // 120 BPM for 2 beats, then a ramp 120 → 240 over 8 beats, then a step to 60.
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 960, bpm("120"), Interp::Linear)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 960, bpm("120"), Interp::Linear).unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 960 + 3840, bpm("240"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 960 + 3840, bpm("240"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 960 + 3840 + 960, bpm("60"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 960 + 3840 + 960, bpm("60"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
     let map = TempoMap::for_document(&d, 48_000);
     let q = f64::from(ppqn);
@@ -264,11 +192,7 @@ fn playback_timing_follows_steps_and_ramps_like_the_reference_integral() {
     };
     for tick in (0..8000u64).step_by(7) {
         let got = map.seconds_at_tick(tick);
-        assert!(
-            (got - expected(tick)).abs() < 1e-9,
-            "tick {tick}: {got} vs {}",
-            expected(tick)
-        );
+        assert!((got - expected(tick)).abs() < 1e-9, "tick {tick}: {got} vs {}", expected(tick));
         // Frames and the inverse mapping agree.
         let f = map.frame_at_tick(tick);
         assert!(map.tick_at_frame(f) <= tick);
@@ -286,10 +210,7 @@ fn playback_timing_follows_steps_and_ramps_like_the_reference_integral() {
     assert_eq!(p.ons.len(), 64);
     for (i, &(frame, ..)) in p.ons.iter().enumerate() {
         let exact = (expected(i as u64 * 240) * 48_000.0).floor() as u64;
-        assert!(
-            frame <= exact && exact < frame + 64,
-            "note {i}: block {frame}, exact {exact}"
-        );
+        assert!(frame <= exact && exact < frame + 64, "note {i}: block {frame}, exact {exact}");
     }
     // Undo of the ramp restores the constant tempo: timing changes back.
     h.undo(&mut d).unwrap();
@@ -338,15 +259,9 @@ fn ramp_export_error_is_measured_and_bounded_and_the_project_stays_exact() {
         let e = d.conductor().prepare_set_start_tempo(bpm(b0)).unwrap();
         conductor_op(&mut h, &mut d, e);
         let id = d.conductor().tempo_points()[0].id;
-        let e = d
-            .conductor()
-            .prepare_set_interp(id, Interp::Linear)
-            .unwrap();
+        let e = d.conductor().prepare_set_interp(id, Interp::Linear).unwrap();
         conductor_op(&mut h, &mut d, e);
-        let e = d
-            .conductor()
-            .prepare_set_tempo(None, len, bpm(b1), Interp::Step)
-            .unwrap();
+        let e = d.conductor().prepare_set_tempo(None, len, bpm(b1), Interp::Step).unwrap();
         conductor_op(&mut h, &mut d, e);
         let before = d.state_fingerprint();
         let plan = plan_export(&d);
@@ -366,10 +281,7 @@ fn ramp_export_error_is_measured_and_bounded_and_the_project_stays_exact() {
             worst = worst.max((exact.seconds_at_tick(t) - file.seconds_at_tick(t)).abs());
         }
         let declared = plan.tempo.max_ramp_error_ms / 1000.0;
-        assert!(
-            worst <= declared + 1e-5,
-            "{b0}->{b1}: measured {worst}, declared {declared}"
-        );
+        assert!(worst <= declared + 1e-5, "{b0}->{b1}: measured {worst}, declared {declared}");
         assert!(worst <= 0.000_5 + 1e-5, "{b0}->{b1}: {worst}");
         assert!(pts.len() < 3000, "{b0}->{b1}: {} tempo events", pts.len());
         // The native project is untouched by the approximation.
@@ -385,17 +297,11 @@ fn time_signatures_drive_bars_navigation_grid_and_survive_export() {
     let ppqn = 96u32;
     let mut d = with_notes(ppqn, &[rec(0, 96, 60), rec(5000, 96, 62)]);
     let mut h = History::default();
-    // 4/4 at 0, 3/4 at bar 2, 7/8 in the middle of a bar, 5/16, and a change at
-    // tick 0 (replacing 4/4).
+    // 4/4 at 0, 3/4 at bar 2, 7/8 in the middle of a bar, 5/16, and a change at tick 0 (replacing 4/4).
     for (tick, n, den) in [(384u64, "3", "4"), (700, "7", "8"), (1500, "5", "16")] {
         let e = d
             .conductor()
-            .prepare_set_signature(
-                None,
-                tick,
-                parse_numerator(n).unwrap(),
-                parse_denominator(den).unwrap(),
-            )
+            .prepare_set_signature(None, tick, parse_numerator(n).unwrap(), parse_denominator(den).unwrap())
             .unwrap();
         conductor_op(&mut h, &mut d, e);
         undo_redo_roundtrip(&mut h, &mut d);
@@ -428,10 +334,7 @@ fn time_signatures_drive_bars_navigation_grid_and_survive_export() {
     assert_eq!(sigs(&reimport(&d)), sigs(&d));
     // Unusual PPQN (7) and a signature near the song end.
     let mut d = with_notes(7, &[rec(0, 7, 60), rec(700, 7, 60)]);
-    let e = d
-        .conductor()
-        .prepare_set_signature(None, 699, 5, 4)
-        .unwrap();
+    let e = d.conductor().prepare_set_signature(None, 699, 5, 4).unwrap();
     conductor_op(&mut History::default(), &mut d, e);
     assert_eq!(sigs(&reimport(&d)), sigs(&d));
 }
@@ -442,18 +345,14 @@ fn time_signatures_drive_bars_navigation_grid_and_survive_export() {
 fn markers_and_chapters_edit_persist_and_export() {
     let mut d = with_notes(480, &[rec(0, 480, 60)]);
     let mut h = History::default();
-    // Point marker, Unicode chapter, overlapping chapters, a chapter far beyond
-    // the last note.
+    // Point marker, Unicode chapter, overlapping chapters, a chapter far beyond the last note.
     for (start, end, title) in [
         (0u64, None, "Intro"),
         (480, Some(4800u64), "  Verse ✨ ことば  "),
         (2400, Some(9600), "Overlap"),
         (1_000_000_000, Some(3_000_000_000), "Far chapter"),
     ] {
-        let e = d
-            .conductor()
-            .prepare_set_marker(None, start, end, title)
-            .unwrap();
+        let e = d.conductor().prepare_set_marker(None, start, end, title).unwrap();
         conductor_op(&mut h, &mut d, e);
         undo_redo_roundtrip(&mut h, &mut d);
     }
@@ -466,37 +365,15 @@ fn markers_and_chapters_edit_persist_and_export() {
     // The song lasts until the last chapter ends.
     assert!(d.duration_ticks() >= 3_000_000_000);
     // Zero-length chapter → point marker; end before start and empty titles refused.
-    let e = d
-        .conductor()
-        .prepare_set_marker(None, 50, Some(50), "Zero")
-        .unwrap();
+    let e = d.conductor().prepare_set_marker(None, 50, Some(50), "Zero").unwrap();
     conductor_op(&mut h, &mut d, e);
-    assert!(
-        d.conductor()
-            .markers()
-            .iter()
-            .any(|m| m.title == "Zero" && m.end.is_none())
-    );
-    assert!(matches!(
-        d.conductor().prepare_set_marker(None, 50, Some(10), "Bad"),
-        Err(ConductorError::EndBeforeStart)
-    ));
-    assert!(
-        d.conductor()
-            .prepare_set_marker(None, 50, None, "   ")
-            .is_err()
-    );
-    assert!(
-        d.conductor()
-            .prepare_set_marker(None, 50, None, "a\u{7}b")
-            .is_err()
-    );
+    assert!(d.conductor().markers().iter().any(|m| m.title == "Zero" && m.end.is_none()));
+    assert!(matches!(d.conductor().prepare_set_marker(None, 50, Some(10), "Bad"), Err(ConductorError::EndBeforeStart)));
+    assert!(d.conductor().prepare_set_marker(None, 50, None, "   ").is_err());
+    assert!(d.conductor().prepare_set_marker(None, 50, None, "a\u{7}b").is_err());
     // Edit and delete with undo.
     let id = d.conductor().markers()[1].id;
-    let e = d
-        .conductor()
-        .prepare_set_marker(Some(id), 600, Some(700), "Edited")
-        .unwrap();
+    let e = d.conductor().prepare_set_marker(Some(id), 600, Some(700), "Edited").unwrap();
     conductor_op(&mut h, &mut d, e);
     undo_redo_roundtrip(&mut h, &mut d);
     let e = d.conductor().prepare_remove_markers(&[id]).unwrap();
@@ -510,11 +387,7 @@ fn markers_and_chapters_edit_persist_and_export() {
     let bytes = export_to_bytes(&d).unwrap();
     let (again, _) = import_bytes(&bytes).unwrap();
     let key = |d: &PlumDocument| -> Vec<(u32, u64, Option<u64>, String)> {
-        d.conductor()
-            .markers()
-            .iter()
-            .map(|m| (m.id, m.start, m.end, m.title.clone()))
-            .collect()
+        d.conductor().markers().iter().map(|m| (m.id, m.start, m.end, m.title.clone())).collect()
     };
     let mut a = key(&again);
     let mut b = key(&d);
@@ -539,9 +412,7 @@ fn markers_and_chapters_edit_persist_and_export() {
     // A plain MIDI file with look-alike markers gets point markers only.
     let plain = {
         let mut t = TrackBytes::new();
-        t.meta(0, 0x06, b"Verse")
-            .meta(960, 0x06, b"Verse (end)")
-            .meta(960, 0x06, b"End: Verse");
+        t.meta(0, 0x06, b"Verse").meta(960, 0x06, b"Verse (end)").meta(960, 0x06, b"End: Verse");
         t.eot(960)
     };
     let (p, _) = import_bytes(&smf(1, 480, &[plain])).unwrap();
@@ -554,20 +425,11 @@ fn markers_and_chapters_edit_persist_and_export() {
 #[test]
 fn erasing_removes_exactly_the_hit_notes_in_one_undo_step() {
     // Overlapping notes, a selected note, and a second track that must stay.
-    let recs: Vec<_> = (0..10u64)
-        .map(|i| rec(i * 100, 250, 60 + (i % 3) as u8))
-        .collect();
+    let recs: Vec<_> = (0..10u64).map(|i| rec(i * 100, 250, 60 + (i % 3) as u8)).collect();
     let mut d = with_notes(480, &recs);
     d.add_track().unwrap();
-    d.track_mut(1)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .select_in_region(300, 300, 0, 127);
+    d.track_mut(1).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
+    d.track_mut(0).unwrap().notes.select_in_region(300, 300, 0, 127);
     let selected_before = d.track(0).unwrap().notes.selected_count();
     assert!(selected_before > 0);
     let before = d.state_fingerprint();
@@ -581,25 +443,10 @@ fn erasing_removes_exactly_the_hit_notes_in_one_undo_step() {
         b.push(r);
     }
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::EraseNotes {
-            track: 0.into(),
-            ranks: b.finish(),
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::EraseNotes { track: 0.into(), ranks: b.finish() }).unwrap();
     assert_eq!(d.track(0).unwrap().notes.len(), 8);
-    assert_eq!(
-        d.track(1).unwrap().notes.len(),
-        10,
-        "other tracks untouched"
-    );
-    assert_eq!(
-        d.conductor().revision(),
-        conductor_before,
-        "Conductor untouched"
-    );
+    assert_eq!(d.track(1).unwrap().notes.len(), 10, "other tracks untouched");
+    assert_eq!(d.conductor().revision(), conductor_before, "Conductor untouched");
     assert_eq!(h.undo_len(), 1);
     h.undo(&mut d).unwrap();
     assert_eq!(d.state_fingerprint(), before);
@@ -608,9 +455,7 @@ fn erasing_removes_exactly_the_hit_notes_in_one_undo_step() {
     h.redo(&mut d).unwrap();
     assert_eq!(d.track(0).unwrap().notes.len(), 8);
     // A large batch: erase every other note of 200,000 in one step.
-    let many: Vec<_> = (0..200_000u64)
-        .map(|i| rec(i * 10, 5, (i % 128) as u8))
-        .collect();
+    let many: Vec<_> = (0..200_000u64).map(|i| rec(i * 10, 5, (i % 128) as u8)).collect();
     let mut d = with_notes(480, &many);
     let mut b = RankSetBuilder::default();
     for r in (0..200_000).step_by(2) {
@@ -618,23 +463,10 @@ fn erasing_removes_exactly_the_hit_notes_in_one_undo_step() {
     }
     let t = std::time::Instant::now();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::EraseNotes {
-            track: 0.into(),
-            ranks: b.finish(),
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::EraseNotes { track: 0.into(), ranks: b.finish() }).unwrap();
     assert!(t.elapsed().as_secs_f64() < 5.0);
     assert_eq!(d.track(0).unwrap().notes.len(), 100_000);
-    assert!(
-        d.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .all(|n| (n.start_tick / 10) % 2 == 1)
-    );
+    assert!(d.track(0).unwrap().notes.iter().all(|n| (n.start_tick / 10) % 2 == 1));
     d.track(0).unwrap().notes.validate().unwrap();
 }
 
@@ -642,8 +474,7 @@ fn erasing_removes_exactly_the_hit_notes_in_one_undo_step() {
 
 #[test]
 fn pitch_bend_and_pan_edit_in_place_export_and_reach_the_synth() {
-    // Imported file: pitch bend 0 / 8192 / 16383 on channel 3, pan on channel 10,
-    // an unrelated CC 7 that must stay.
+    // Imported file: pitch bend 0 / 8192 / 16383 on channel 3, pan on channel 10, an unrelated CC 7 that must stay.
     let tr = {
         let mut t = TrackBytes::new();
         t.ev(0, &[0xE2, 0x00, 0x00])
@@ -661,10 +492,7 @@ fn pitch_bend_and_pan_edit_in_place_export_and_reach_the_synth() {
     let pb = ControllerKind::PitchBend;
     let pan = ControllerKind::PAN;
     let values = |d: &PlumDocument, k: ControllerKind, ch: u8| -> Vec<(u64, u16)> {
-        collect_points(&d.track(0).unwrap().events, k, ch)
-            .iter()
-            .map(|p| (p.tick, p.value))
-            .collect()
+        collect_points(&d.track(0).unwrap().events, k, ch).iter().map(|p| (p.tick, p.value)).collect()
     };
     assert_eq!(values(&d, pb, 2), vec![(0, 0), (480, 8192), (960, 16383)]);
     assert_eq!(values(&d, pan, 9), vec![(0, 0), (480, 64), (960, 127)]);
@@ -677,61 +505,33 @@ fn pitch_bend_and_pan_edit_in_place_export_and_reach_the_synth() {
     };
     let idx = collect_points(&d.track(0).unwrap().events, pb, 2)[1].index;
     let e = edit(&d, pb, 2, Some(idx), 480, 12_000);
-    h.apply(
-        &mut d,
-        Operation::Events {
-            edit: e,
-            label: "Pitch Bend",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Events { edit: e, label: "Pitch Bend" }).unwrap();
     undo_redo_roundtrip(&mut h, &mut d);
     let e = edit(&d, pan, 9, None, 1440, 20);
-    h.apply(
-        &mut d,
-        Operation::Events {
-            edit: e,
-            label: "Pan",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Events { edit: e, label: "Pan" }).unwrap();
     let idx = collect_points(&d.track(0).unwrap().events, pan, 9)[1].index;
     let e = edit(&d, pan, 9, Some(idx), 600, 100);
-    h.apply(
-        &mut d,
-        Operation::Events {
-            edit: e,
-            label: "Pan",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Events { edit: e, label: "Pan" }).unwrap();
     undo_redo_roundtrip(&mut h, &mut d);
     let idx = collect_points(&d.track(0).unwrap().events, pb, 2)[2].index;
     let e = controllers::prepare_delete(d.track(0).unwrap(), &[idx]).unwrap();
-    h.apply(
-        &mut d,
-        Operation::Events {
-            edit: e,
-            label: "Delete",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Events { edit: e, label: "Delete" }).unwrap();
     assert_eq!(values(&d, pb, 2), vec![(0, 0), (480, 12_000)]);
-    assert_eq!(
-        values(&d, pan, 9),
-        vec![(0, 0), (600, 100), (960, 127), (1440, 20)]
-    );
+    assert_eq!(values(&d, pan, 9), vec![(0, 0), (600, 100), (960, 127), (1440, 20)]);
     // No duplicates: one event more (pan added), one less (bend deleted).
     assert_eq!(d.track(0).unwrap().events.len(), events_before);
     // Export / re-import and .lup keep timing, channel and values; CC 7 stays.
     for back in [reimport(&d), roundtrip_lup(&d)] {
         assert_eq!(values(&back, pb, 2), values(&d, pb, 2));
         assert_eq!(values(&back, pan, 9), values(&d, pan, 9));
-        assert!(back.track(0).unwrap().events.events().iter().any(|e| e.kind
-            == plumspirit_engine::model::RawKind::Channel {
-                status: 0xB9,
-                data: [7, 100]
-            }));
+        assert!(
+            back.track(0)
+                .unwrap()
+                .events
+                .events()
+                .iter()
+                .any(|e| e.kind == plumspirit_engine::model::RawKind::Channel { status: 0xB9, data: [7, 100] })
+        );
     }
     // The synthesizer receives the edited events at their frames (120 BPM,
     // 480 PPQN: 50 frames per tick at 48 kHz), and a seek chases the state.
@@ -744,31 +544,14 @@ fn pitch_bend_and_pan_edit_in_place_export_and_reach_the_synth() {
         s.advance(64, &mut r);
     }
     let bend_12000 = (0xE2u8, (12_000 & 0x7F) as u8, (12_000 >> 7) as u8);
-    let at = r
-        .messages
-        .iter()
-        .find(|m| (m.1, m.2, m.3) == bend_12000)
-        .expect("edited bend reaches the synth");
+    let at = r.messages.iter().find(|m| (m.1, m.2, m.3) == bend_12000).expect("edited bend reaches the synth");
     assert!(at.0 <= 480 * 50 && 480 * 50 < at.0 + 64, "{at:?}");
-    assert!(
-        !r.messages
-            .iter()
-            .any(|m| m.1 == 0xE2 && m.2 == 0x7F && m.3 == 0x7F),
-        "deleted bend is not played"
-    );
+    assert!(!r.messages.iter().any(|m| m.1 == 0xE2 && m.2 == 0x7F && m.3 == 0x7F), "deleted bend is not played");
     let mut r = Recorder::default();
     let mut s = Scheduler::new(idx, SchedulerLimits::default());
     s.seek(700, &mut r);
-    assert!(
-        r.messages.iter().any(|m| (m.1, m.2, m.3) == bend_12000),
-        "bend chased on seek"
-    );
-    assert!(
-        r.messages
-            .iter()
-            .any(|m| (m.1, m.2, m.3) == (0xB9, 10, 100)),
-        "pan chased on seek"
-    );
+    assert!(r.messages.iter().any(|m| (m.1, m.2, m.3) == bend_12000), "bend chased on seek");
+    assert!(r.messages.iter().any(|m| (m.1, m.2, m.3) == (0xB9, 10, 100)), "pan chased on seek");
 }
 
 // ---------------------------------------------------------------- §245 Numeric
@@ -784,71 +567,25 @@ fn numeric_gate_and_velocity_apply_to_the_selection_as_one_step() {
     for bad in ["0", "128", "-1", "NaN", "12x", ""] {
         assert!(parse_velocity(bad).is_err(), "{bad}");
     }
-    let mut d = with_notes(
-        960,
-        &[
-            rec(0, 10, 60),
-            rec(100, 20, 61),
-            rec(u64::MAX - 100, 50, 62),
-        ],
-    );
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .select_in_region(0, 200, 0, 127);
+    let mut d = with_notes(960, &[rec(0, 10, 60), rec(100, 20, 61), rec(u64::MAX - 100, 50, 62)]);
+    d.track_mut(0).unwrap().notes.select_in_region(0, 200, 0, 127);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::SetDuration {
-            track: 0.into(),
-            duration: 1_000_000_000,
-        },
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::SetVelocity {
-            track: 0.into(),
-            velocity: 7,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::SetDuration { track: 0.into(), duration: 1_000_000_000 }).unwrap();
+    h.apply(&mut d, Operation::SetVelocity { track: 0.into(), velocity: 7 }).unwrap();
     let t = d.track(0).unwrap();
-    let sel: Vec<_> = t
-        .notes
-        .iter()
-        .filter(|n| n.selected)
-        .map(|n| (n.start_tick, n.duration_ticks, n.attrs.velocity()))
-        .collect();
+    let sel: Vec<_> =
+        t.notes.iter().filter(|n| n.selected).map(|n| (n.start_tick, n.duration_ticks, n.attrs.velocity())).collect();
     assert_eq!(sel, vec![(0, 1_000_000_000, 7), (100, 1_000_000_000, 7)]);
     assert_eq!(h.undo_len(), 2);
     undo_redo_roundtrip(&mut h, &mut d);
     // A gate that would end beyond the largest tick is refused; nothing changes.
     d.track_mut(0).unwrap().notes.select_all();
     let fp = d.state_fingerprint();
-    assert!(
-        h.apply(
-            &mut d,
-            Operation::SetDuration {
-                track: 0.into(),
-                duration: 1000
-            }
-        )
-        .is_err()
-    );
+    assert!(h.apply(&mut d, Operation::SetDuration { track: 0.into(), duration: 1000 }).is_err());
     assert_eq!(d.state_fingerprint(), fp);
     // Values survive save and export.
     let back = roundtrip_lup(&d);
-    assert_eq!(
-        back.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .next()
-            .unwrap()
-            .duration_ticks,
-        1_000_000_000
-    );
+    assert_eq!(back.track(0).unwrap().notes.iter().next().unwrap().duration_ticks, 1_000_000_000);
 }
 
 // -------------------------------------------------------------- §246 Quantize
@@ -864,11 +601,7 @@ fn quantize_ticks_gates_and_both_on_the_selection() {
         rec(125, 10_000_001, 64), // long
         rec(130, 500, 65),        // overlaps the others
     ];
-    let spec = |mode| QuantizeSpec {
-        mode,
-        grid: 120,
-        origin: 0,
-    };
+    let spec = |mode| QuantizeSpec { mode, grid: 120, origin: 0 };
     let run = |mode: QuantizeMode| -> Vec<(u64, u64)> {
         let mut d = with_notes(480, &recs);
         d.track_mut(0).unwrap().notes.select_all();
@@ -876,40 +609,18 @@ fn quantize_ticks_gates_and_both_on_the_selection() {
         let edit = prepare_quantize(&d, 0, &spec(mode), EditControl::default()).unwrap();
         let mut h = History::default();
         let before = d.state_fingerprint();
-        h.apply(
-            &mut d,
-            Operation::Prepared {
-                edit,
-                label: "Quantize",
-            },
-        )
-        .unwrap();
-        let out: Vec<(u64, u64)> = d
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| (n.start_tick, n.duration_ticks))
-            .collect();
+        h.apply(&mut d, Operation::Prepared { edit, label: "Quantize" }).unwrap();
+        let out: Vec<(u64, u64)> = d.track(0).unwrap().notes.iter().map(|n| (n.start_tick, n.duration_ticks)).collect();
         // The preview counted what the edit did.
-        let moved = out
-            .iter()
-            .zip(&recs)
-            .filter(|(o, r)| o.0 != r.start_tick)
-            .count();
+        let moved = out.iter().zip(&recs).filter(|(o, r)| o.0 != r.start_tick).count();
         assert_eq!(p.starts_moved, moved);
         assert_eq!(p.notes, recs.len());
         // Undo / redo reproduce the exact result.
         h.undo(&mut d).unwrap();
         assert_eq!(d.state_fingerprint(), before);
         h.redo(&mut d).unwrap();
-        let again: Vec<(u64, u64)> = d
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| (n.start_tick, n.duration_ticks))
-            .collect();
+        let again: Vec<(u64, u64)> =
+            d.track(0).unwrap().notes.iter().map(|n| (n.start_tick, n.duration_ticks)).collect();
         assert_eq!(again, out);
         // Nothing else moved.
         assert_eq!(d.conductor().revision(), 0);
@@ -917,75 +628,31 @@ fn quantize_ticks_gates_and_both_on_the_selection() {
     };
     let mut ticks = run(QuantizeMode::Ticks);
     ticks.sort();
-    assert_eq!(
-        ticks,
-        vec![
-            (0, 0),
-            (0, 110),
-            (120, 1),
-            (120, 60),
-            (120, 500),
-            (120, 10_000_001)
-        ]
-    );
+    assert_eq!(ticks, vec![(0, 0), (0, 110), (120, 1), (120, 60), (120, 500), (120, 10_000_001)]);
     let mut gates = run(QuantizeMode::Gates);
     gates.sort();
-    assert_eq!(
-        gates,
-        vec![
-            (0, 0),
-            (5, 120),
-            (60, 120),
-            (119, 120),
-            (125, 9_999_960),
-            (130, 480)
-        ]
-    );
+    assert_eq!(gates, vec![(0, 0), (5, 120), (60, 120), (119, 120), (125, 9_999_960), (130, 480)]);
     let mut both = run(QuantizeMode::Both);
     both.sort();
-    assert_eq!(
-        both,
-        vec![
-            (0, 0),
-            (0, 120),
-            (120, 120),
-            (120, 120),
-            (120, 480),
-            (120, 9_999_960)
-        ]
-    );
+    assert_eq!(both, vec![(0, 0), (0, 120), (120, 120), (120, 120), (120, 480), (120, 9_999_960)]);
     // Only selected notes change; an empty selection is refused.
     let mut d = with_notes(480, &recs);
     assert!(prepare_quantize(&d, 0, &spec(QuantizeMode::Both), EditControl::default()).is_err());
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .select_in_region(0, 1000, 63, 63);
+    d.track_mut(0).unwrap().notes.select_in_region(0, 1000, 63, 63);
     let edit = prepare_quantize(&d, 0, &spec(QuantizeMode::Ticks), EditControl::default()).unwrap();
     assert_eq!(edit.affected_notes(), 1);
     // Grid origin: grid points at 10 + k·120.
     let mut d = with_notes(480, &[rec(75, 5, 60)]);
     d.track_mut(0).unwrap().notes.select_all();
-    let o = QuantizeSpec {
-        mode: QuantizeMode::Ticks,
-        grid: 120,
-        origin: 10,
-    };
+    let o = QuantizeSpec { mode: QuantizeMode::Ticks, grid: 120, origin: 10 };
     let edit = prepare_quantize(&d, 0, &o, EditControl::default()).unwrap();
     editor::commit(&mut d, edit).unwrap();
-    assert_eq!(
-        d.track(0).unwrap().notes.iter().next().unwrap().start_tick,
-        130
-    );
+    assert_eq!(d.track(0).unwrap().notes.iter().next().unwrap().start_tick, 130);
     // Atomic failure: one note beyond the last grid point refuses everything.
     let mut d = with_notes(480, &[rec(10, 5, 60), rec(u64::MAX - 1, 1, 60)]);
     d.track_mut(0).unwrap().notes.select_all();
     let fp = d.state_fingerprint();
-    let big = QuantizeSpec {
-        mode: QuantizeMode::Ticks,
-        grid: 1 << 40,
-        origin: 0,
-    };
+    let big = QuantizeSpec { mode: QuantizeMode::Ticks, grid: 1 << 40, origin: 0 };
     assert!(prepare_quantize(&d, 0, &big, EditControl::default()).is_err());
     assert_eq!(d.state_fingerprint(), fp);
     // Export / re-import keeps the quantized notes.
@@ -995,12 +662,7 @@ fn quantize_ticks_gates_and_both_on_the_selection() {
     editor::commit(&mut d, edit).unwrap();
     let back = reimport(&d);
     let n = |d: &PlumDocument| -> Vec<(u64, u64)> {
-        d.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| (n.start_tick, n.duration_ticks))
-            .collect()
+        d.track(0).unwrap().notes.iter().map(|n| (n.start_tick, n.duration_ticks)).collect()
     };
     assert_eq!(n(&back), n(&d));
 }
@@ -1009,155 +671,63 @@ fn quantize_ticks_gates_and_both_on_the_selection() {
 
 #[test]
 fn a_project_using_every_v03_feature_saves_and_reopens_identically() {
-    let mut d = with_notes(
-        960,
-        &(0..200u64)
-            .map(|i| rec(i * 120, 240, 40 + (i % 60) as u8))
-            .collect::<Vec<_>>(),
-    );
+    let mut d = with_notes(960, &(0..200u64).map(|i| rec(i * 120, 240, 40 + (i % 60) as u8)).collect::<Vec<_>>());
     d.add_track().unwrap();
-    d.track_mut(1)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[rec(0, 960, 36)], false)
-        .unwrap();
+    d.track_mut(1).unwrap().notes.insert_sorted_batch(&[rec(0, 960, 36)], false).unwrap();
     let mut h = History::default();
-    let e = d
-        .conductor()
-        .prepare_set_start_tempo(bpm("133.333"))
-        .unwrap();
+    let e = d.conductor().prepare_set_start_tempo(bpm("133.333")).unwrap();
     conductor_op(&mut h, &mut d, e);
     let id = d.conductor().tempo_points()[0].id;
-    let e = d
-        .conductor()
-        .prepare_set_interp(id, Interp::Linear)
-        .unwrap();
+    let e = d.conductor().prepare_set_interp(id, Interp::Linear).unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = d
-        .conductor()
-        .prepare_set_tempo(None, 7680, bpm("174.5"), Interp::Step)
-        .unwrap();
+    let e = d.conductor().prepare_set_tempo(None, 7680, bpm("174.5"), Interp::Step).unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = d
-        .conductor()
-        .prepare_set_signature(None, 3840, 7, 3)
-        .unwrap();
+    let e = d.conductor().prepare_set_signature(None, 3840, 7, 3).unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = d
-        .conductor()
-        .prepare_set_marker(None, 0, Some(7680), "Intro ✓")
-        .unwrap();
+    let e = d.conductor().prepare_set_marker(None, 0, Some(7680), "Intro ✓").unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = d
-        .conductor()
-        .prepare_set_marker(None, 9000, None, "Drop")
-        .unwrap();
+    let e = d.conductor().prepare_set_marker(None, 9000, None, "Drop").unwrap();
     conductor_op(&mut h, &mut d, e);
-    let e = controllers::prepare_set(
-        d.track(1).unwrap(),
-        ControllerKind::PitchBend,
-        0,
-        None,
-        480,
-        100,
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Events {
-            edit: e,
-            label: "Pitch Bend",
-        },
-    )
-    .unwrap();
-    let e = controllers::prepare_set(d.track(1).unwrap(), ControllerKind::PAN, 5, None, 960, 3)
-        .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Events {
-            edit: e,
-            label: "Pan",
-        },
-    )
-    .unwrap();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .select_in_region(0, 1000, 0, 127);
-    h.apply(
-        &mut d,
-        Operation::SetVelocity {
-            track: 0.into(),
-            velocity: 33,
-        },
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::SetDuration {
-            track: 0.into(),
-            duration: 77,
-        },
-    )
-    .unwrap();
+    let e = controllers::prepare_set(d.track(1).unwrap(), ControllerKind::PitchBend, 0, None, 480, 100).unwrap();
+    h.apply(&mut d, Operation::Events { edit: e, label: "Pitch Bend" }).unwrap();
+    let e = controllers::prepare_set(d.track(1).unwrap(), ControllerKind::PAN, 5, None, 960, 3).unwrap();
+    h.apply(&mut d, Operation::Events { edit: e, label: "Pan" }).unwrap();
+    d.track_mut(0).unwrap().notes.select_in_region(0, 1000, 0, 127);
+    h.apply(&mut d, Operation::SetVelocity { track: 0.into(), velocity: 33 }).unwrap();
+    h.apply(&mut d, Operation::SetDuration { track: 0.into(), duration: 77 }).unwrap();
     let p = d.project_mut();
     p.onion.mode = OnionMode::AllOthers;
     p.onion.opacity = 55;
-    p.soundfont = Some(SoundFontRef {
-        path: "C:\\SF\\Custom.sf2".into(),
-    });
+    p.soundfont = Some(SoundFontRef { path: "C:\\SF\\Custom.sf2".into() });
     let back = roundtrip_lup(&d);
     assert!(back.conductor().same_content(d.conductor()));
     assert_eq!(back.project(), d.project());
     assert_eq!(back.fingerprint(), d.fingerprint());
     // …and a second save is byte-identical (deterministic).
-    assert_eq!(
-        project_to_bytes(&back).unwrap(),
-        project_to_bytes(&d).unwrap()
-    );
+    assert_eq!(project_to_bytes(&back).unwrap(), project_to_bytes(&d).unwrap());
 }
 
 // ------------------------------------------------------ §250 Repeated execution
 
 #[test]
 fn repeated_edits_undo_and_saves_stay_consistent() {
-    let mut d = with_notes(
-        480,
-        &(0..50u64).map(|i| rec(i * 37, 50, 60)).collect::<Vec<_>>(),
-    );
+    let mut d = with_notes(480, &(0..50u64).map(|i| rec(i * 37, 50, 60)).collect::<Vec<_>>());
     let mut h = History::default();
     for round in 0..5u64 {
         // Add / delete a marker.
-        let e = d
-            .conductor()
-            .prepare_set_marker(None, round * 100, None, "M")
-            .unwrap();
+        let e = d.conductor().prepare_set_marker(None, round * 100, None, "M").unwrap();
         conductor_op(&mut h, &mut d, e);
         let id = d.conductor().markers().last().unwrap().id;
         let e = d.conductor().prepare_remove_markers(&[id]).unwrap();
         conductor_op(&mut h, &mut d, e);
         // Change the tempo.
-        let e = d
-            .conductor()
-            .prepare_set_start_tempo(bpm(&format!("{}", 100 + round)))
-            .unwrap();
+        let e = d.conductor().prepare_set_start_tempo(bpm(&format!("{}", 100 + round))).unwrap();
         conductor_op(&mut h, &mut d, e);
         // Quantize (the second pass on aligned notes changes nothing).
         d.track_mut(0).unwrap().notes.select_all();
-        let spec = QuantizeSpec {
-            mode: QuantizeMode::Both,
-            grid: 60,
-            origin: 0,
-        };
+        let spec = QuantizeSpec { mode: QuantizeMode::Both, grid: 60, origin: 0 };
         let edit = prepare_quantize(&d, 0, &spec, EditControl::default()).unwrap();
-        h.apply(
-            &mut d,
-            Operation::Prepared {
-                edit,
-                label: "Quantize",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::Prepared { edit, label: "Quantize" }).unwrap();
         let again = prepare_quantize(&d, 0, &spec, EditControl::default()).unwrap();
         assert_eq!(again, editor::PreparedEdit::Identity, "round {round}");
         // Save / reopen.
@@ -1196,13 +766,9 @@ fn random_tempo_maps_are_monotonic_invertible_and_match_the_reference() {
             let e = if i == 0 {
                 let e = d.conductor().prepare_set_start_tempo(value).unwrap();
                 conductor_op(&mut h, &mut d, e);
-                d.conductor()
-                    .prepare_set_interp(d.conductor().tempo_points()[0].id, interp)
-                    .unwrap()
+                d.conductor().prepare_set_interp(d.conductor().tempo_points()[0].id, interp).unwrap()
             } else {
-                d.conductor()
-                    .prepare_set_tempo(None, tick, value, interp)
-                    .unwrap()
+                d.conductor().prepare_set_tempo(None, tick, value, interp).unwrap()
             };
             conductor_op(&mut h, &mut d, e);
             pts.push((tick, b, linear));
@@ -1221,9 +787,7 @@ fn random_tempo_maps_are_monotonic_invertible_and_match_the_reference() {
                 let seg_end = next.map_or(u64::MAX, |n| n.0);
                 let x = (t.min(seg_end) - t0) as f64;
                 match (lin, next) {
-                    (true, Some(&(t1, b1, _))) => {
-                        s += reference_ramp_seconds(q, b0, b1, (t1 - t0) as f64, x)
-                    }
+                    (true, Some(&(t1, b1, _))) => s += reference_ramp_seconds(q, b0, b1, (t1 - t0) as f64, x),
                     _ => s += 60.0 / q * x / b0,
                 }
             }
@@ -1234,10 +798,7 @@ fn random_tempo_maps_are_monotonic_invertible_and_match_the_reference() {
             let t = (tick + 1000) * k / 400;
             let got = map.seconds_at_tick(t);
             let want = reference(t);
-            assert!(
-                (got - want).abs() <= 1e-9 * want.max(1.0),
-                "case {case} tick {t}: {got} vs {want}"
-            );
+            assert!((got - want).abs() <= 1e-9 * want.max(1.0), "case {case} tick {t}: {got} vs {want}");
             let f = map.frame_at_tick(t);
             assert!(f >= prev, "monotonic");
             prev = f;
@@ -1256,31 +817,19 @@ fn random_controller_edits_round_trip_through_midi_and_lup() {
         let mut d = with_notes(480, &[rec(0, 4800, 60)]);
         let mut h = History::default();
         for _ in 0..40 {
-            let kind = if rng.below(2) == 0 {
-                ControllerKind::PitchBend
-            } else {
-                ControllerKind::PAN
-            };
+            let kind = if rng.below(2) == 0 { ControllerKind::PitchBend } else { ControllerKind::PAN };
             let ch = rng.below(16) as u8;
             let tick = rng.below(5000);
             let value = rng.below(u64::from(kind.max()) + 1) as u16;
             let pts = collect_points(&d.track(0).unwrap().events, kind, ch);
-            let target = (!pts.is_empty() && rng.below(3) == 0)
-                .then(|| pts[rng.below(pts.len() as u64) as usize].index);
+            let target =
+                (!pts.is_empty() && rng.below(3) == 0).then(|| pts[rng.below(pts.len() as u64) as usize].index);
             let e = if !pts.is_empty() && rng.below(6) == 0 {
                 controllers::prepare_delete(d.track(0).unwrap(), &[pts[0].index]).unwrap()
             } else {
-                controllers::prepare_set(d.track(0).unwrap(), kind, ch, target, tick, value)
-                    .unwrap()
+                controllers::prepare_set(d.track(0).unwrap(), kind, ch, target, tick, value).unwrap()
             };
-            h.apply(
-                &mut d,
-                Operation::Events {
-                    edit: e,
-                    label: "x",
-                },
-            )
-            .unwrap();
+            h.apply(&mut d, Operation::Events { edit: e, label: "x" }).unwrap();
             // Never two events of one kind/channel at one tick.
             for k in [ControllerKind::PitchBend, ControllerKind::PAN] {
                 for c in 0..16 {
@@ -1322,25 +871,15 @@ fn random_controller_edits_round_trip_through_midi_and_lup() {
 fn smpte_files_keep_their_timing_and_only_markers_are_editable() {
     let tr = {
         let mut t = TrackBytes::new();
-        t.meta(0, 0x06, b"Cue A")
-            .on(0, 0, 60, 100)
-            .off(100, 0, 60, 0);
+        t.meta(0, 0x06, b"Cue A").on(0, 0, 60, 100).off(100, 0, 60, 0);
         t.eot(100)
     };
     let (d, _) = import_bytes(&smf(1, 0xE728, &[tr])).unwrap();
     assert_eq!(d.division(), Division::from_raw(0xE728));
     assert_eq!(d.conductor().scope(), ConductorScope::MarkersOnly);
-    assert!(
-        d.conductor()
-            .prepare_set_tempo(None, 10, bpm("100"), Interp::Step)
-            .is_err()
-    );
+    assert!(d.conductor().prepare_set_tempo(None, 10, bpm("100"), Interp::Step).is_err());
     assert!(d.conductor().prepare_set_signature(None, 10, 3, 2).is_err());
-    assert!(
-        d.conductor()
-            .prepare_set_marker(None, 10, None, "Cue B")
-            .is_ok()
-    );
+    assert!(d.conductor().prepare_set_marker(None, 10, None, "Cue B").is_ok());
     assert_eq!(d.conductor().markers().len(), 1);
     // Round trip keeps the SMPTE division and the marker.
     let back = reimport(&d);

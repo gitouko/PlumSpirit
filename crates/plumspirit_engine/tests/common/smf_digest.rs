@@ -1,17 +1,14 @@
 //! An independent Standard MIDI File reader for the export certification
 //! (V09-S23, contract §166, §170, §171; `docs/EXPORT_CERTIFICATION.md`).
 //!
-//! Written here from the SMF 1.0 specification — it shares nothing with
-//! `midi::reader` / `midi::import` — and reduced to the semantic digest the
-//! certification compares: per track every note (paired first in, first out
-//! per channel and key), controller, pitch bend, program change, channel /
-//! key pressure, tempo, time signature, other meta event, SysEx and End of
-//! Track. `extended_keys` reads the experimental 256-key file (a key byte
-//! above 127 after an explicit Note On / Off status).
+//! Written here from the SMF 1.0 specification — it shares nothing with `midi::reader` / `midi::import` — and reduced
+//! to the semantic digest the certification compares: per track every note (paired first in, first out per channel and
+//! key), controller, pitch bend, program change, channel / key pressure, tempo, time signature, other meta event, SysEx
+//! and End of Track. `extended_keys` reads the experimental 256-key file (a key byte above 127 after an explicit Note
+//! On / Off status).
 #![allow(dead_code)]
 
-/// A note: (start, end, channel, key, velocity, off velocity, ended by a
-/// Note On with velocity 0).
+/// A note: (start, end, channel, key, velocity, off velocity, ended by a Note On with velocity 0).
 pub type DNote = (u64, u64, u8, u8, u8, u8, bool);
 
 /// One track's digest.
@@ -23,8 +20,7 @@ pub struct TrackDigest {
     pub offs: Vec<(u64, u8, u8, u8, bool)>,
     /// Paired notes (first in, first out), sorted.
     pub notes: Vec<DNote>,
-    /// Endings with no open note, and notes never ended (start tick, channel,
-    /// key).
+    /// Endings with no open note, and notes never ended (start tick, channel, key).
     pub unmatched_offs: Vec<(u64, u8, u8)>,
     pub unended: Vec<(u64, u8, u8)>,
     /// Control Change: (tick, channel, controller, value).
@@ -47,12 +43,10 @@ pub struct TrackDigest {
     pub system: Vec<(u64, Vec<u8>)>,
     /// End of Track tick (`None`: the chunk had none).
     pub end_of_track: Option<u64>,
-    /// Channel messages read under running status (no status byte of
-    /// their own). Not part of the semantic comparison.
+    /// Channel messages read under running status (no status byte of their own). Not part of the semantic comparison.
     pub running_status: usize,
-    /// (Plan digests only) channels and keys whose notes, in Note On order,
-    /// do not end in order: a first-in-first-out reader cannot rebuild them
-    /// (`midi::overlap`, V09-0102). Sorted.
+    /// (Plan digests only) channels and keys whose notes, in Note On order, do not end in order: a first-in-first-out
+    /// reader cannot rebuild them (`midi::overlap`, V09-0102). Sorted.
     pub nested_keys: Vec<(u8, u8)>,
 }
 
@@ -97,12 +91,9 @@ pub fn digest(bytes: &[u8], extended_keys: bool) -> Result<Digest, String> {
         }
         let ty: [u8; 4] = bytes[i..i + 4].try_into().unwrap();
         let len = be32(&bytes[i + 4..i + 8]);
-        let body = bytes
-            .get(i + 8..i + 8 + len)
-            .ok_or_else(|| format!("chunk at byte {i} runs past the end"))?;
+        let body = bytes.get(i + 8..i + 8 + len).ok_or_else(|| format!("chunk at byte {i} runs past the end"))?;
         if &ty == b"MTrk" {
-            let t = track(body, extended_keys)
-                .map_err(|e| format!("track {}: {e}", d.tracks.len() + 1))?;
+            let t = track(body, extended_keys).map_err(|e| format!("track {}: {e}", d.tracks.len() + 1))?;
             d.tracks.push(t);
         } else {
             d.other_chunks.push((ty, len));
@@ -110,10 +101,7 @@ pub fn digest(bytes: &[u8], extended_keys: bool) -> Result<Digest, String> {
         i += 8 + len;
     }
     if d.tracks.len() != declared {
-        return Err(format!(
-            "header declares {declared} tracks, file has {}",
-            d.tracks.len()
-        ));
+        return Err(format!("header declares {declared} tracks, file has {}", d.tracks.len()));
     }
     Ok(d)
 }
@@ -123,8 +111,7 @@ fn track(b: &[u8], extended_keys: bool) -> Result<TrackDigest, String> {
     let mut p = 0usize;
     let mut tick = 0u64;
     let mut running: Option<u8> = None;
-    let mut open: std::collections::HashMap<(u8, u8), std::collections::VecDeque<(u64, u8)>> =
-        Default::default();
+    let mut open: std::collections::HashMap<(u8, u8), std::collections::VecDeque<(u64, u8)>> = Default::default();
     let byte = |p: &mut usize| -> Result<u8, String> {
         let v = *b.get(*p).ok_or("event runs past the end of the track")?;
         *p += 1;
@@ -159,10 +146,7 @@ fn track(b: &[u8], extended_keys: bool) -> Result<TrackDigest, String> {
         } else {
             p -= 1;
             t.running_status += 1;
-            (
-                running.ok_or("running status without a previous status")?,
-                false,
-            )
+            (running.ok_or("running status without a previous status")?, false)
         };
         match status {
             0x80..=0xEF => {
@@ -196,14 +180,11 @@ fn track(b: &[u8], extended_keys: bool) -> Result<TrackDigest, String> {
                         t.controllers.push((tick, ch, c, v));
                     }
                     0xC0 => t.programs.push((tick, ch, data(&mut p, false, explicit)?)),
-                    0xD0 => t
-                        .pressures
-                        .push((tick, ch, 255, data(&mut p, false, explicit)?)),
+                    0xD0 => t.pressures.push((tick, ch, 255, data(&mut p, false, explicit)?)),
                     _ => {
                         let lo = data(&mut p, false, explicit)?;
                         let hi = data(&mut p, false, explicit)?;
-                        t.pitch_bends
-                            .push((tick, ch, u16::from(lo) | (u16::from(hi) << 7)));
+                        t.pitch_bends.push((tick, ch, u16::from(lo) | (u16::from(hi) << 7)));
                     }
                 }
             }
@@ -219,10 +200,7 @@ fn track(b: &[u8], extended_keys: bool) -> Result<TrackDigest, String> {
                 running = None;
                 let ty = byte(&mut p)?;
                 let n = vlq(&mut p)? as usize;
-                let payload = b
-                    .get(p..p + n)
-                    .ok_or("meta event runs past the end")?
-                    .to_vec();
+                let payload = b.get(p..p + n).ok_or("meta event runs past the end")?.to_vec();
                 p += n;
                 match ty {
                     0x2F => {
@@ -234,13 +212,10 @@ fn track(b: &[u8], extended_keys: bool) -> Result<TrackDigest, String> {
                             return Err(format!("{} bytes after End of Track", b.len() - p));
                         }
                     }
-                    0x51 if n == 3 => t.tempos.push((
-                        tick,
-                        u32::from_be_bytes([0, payload[0], payload[1], payload[2]]),
-                    )),
-                    0x58 if n == 4 => t
-                        .time_signatures
-                        .push((tick, payload[0], payload[1], payload[2], payload[3])),
+                    0x51 if n == 3 => {
+                        t.tempos.push((tick, u32::from_be_bytes([0, payload[0], payload[1], payload[2]])))
+                    }
+                    0x58 if n == 4 => t.time_signatures.push((tick, payload[0], payload[1], payload[2], payload[3])),
                     _ => t.metas.push((tick, ty, payload)),
                 }
             }
@@ -273,8 +248,7 @@ fn track(b: &[u8], extended_keys: bool) -> Result<TrackDigest, String> {
     Ok(t)
 }
 
-/// The digest of what an export snapshot says the file holds, built from
-/// its streams and notes (no bytes).
+/// The digest of what an export snapshot says the file holds, built from its streams and notes (no bytes).
 pub fn snapshot_digest(s: &plumspirit_engine::midi::ExportSnapshot) -> Digest {
     use plumspirit_engine::midi::export::OutEvent;
     use plumspirit_engine::model::NoteOffKind;
@@ -284,12 +258,7 @@ pub fn snapshot_digest(s: &plumspirit_engine::midi::ExportSnapshot) -> Digest {
         format: s.format_word(),
         division: s.division_word(),
         tracks: vec![TrackDigest::default(); chunks.len()],
-        other_chunks: s
-            .document()
-            .extra_chunks()
-            .iter()
-            .map(|c| (c.chunk_type, c.data.len()))
-            .collect(),
+        other_chunks: s.document().extra_chunks().iter().map(|c| (c.chunk_type, c.data.len())).collect(),
     };
     // Latest end per (chunk, channel, key) in Note On order, to find the
     // keys whose notes do not end in the order they start.
@@ -297,15 +266,7 @@ pub fn snapshot_digest(s: &plumspirit_engine::midi::ExportSnapshot) -> Digest {
     s.for_each_note(|n| {
         let on0 = n.off == NoteOffKind::NoteOnZero;
         let t = &mut d.tracks[n.chunk as usize];
-        t.notes.push((
-            n.start,
-            n.end,
-            n.channel,
-            n.key,
-            n.velocity,
-            if on0 { 0 } else { n.off_velocity },
-            on0,
-        ));
+        t.notes.push((n.start, n.end, n.channel, n.key, n.velocity, if on0 { 0 } else { n.off_velocity }, on0));
         let e = last_end.entry((n.chunk, n.channel, n.key)).or_insert(0);
         if n.end < *e {
             t.nested_keys.push((n.channel, n.key));
@@ -321,9 +282,7 @@ pub fn snapshot_digest(s: &plumspirit_engine::midi::ExportSnapshot) -> Digest {
         let mut stream = s.stream(ci).unwrap();
         let mut last = 0;
         let meta = |t: &mut TrackDigest, tick: u64, ty: u8, p: &[u8]| match ty {
-            0x51 if p.len() == 3 => t
-                .tempos
-                .push((tick, u32::from_be_bytes([0, p[0], p[1], p[2]]))),
+            0x51 if p.len() == 3 => t.tempos.push((tick, u32::from_be_bytes([0, p[0], p[1], p[2]]))),
             0x58 if p.len() == 4 => t.time_signatures.push((tick, p[0], p[1], p[2], p[3])),
             _ => t.metas.push((tick, ty, p.to_vec())),
         };
@@ -340,9 +299,7 @@ pub fn snapshot_digest(s: &plumspirit_engine::midi::ExportSnapshot) -> Digest {
                     0xB0 => t.controllers.push((tick, ch, a, b)),
                     0xC0 => t.programs.push((tick, ch, a)),
                     0xD0 => t.pressures.push((tick, ch, 255, a)),
-                    _ => t
-                        .pitch_bends
-                        .push((tick, ch, u16::from(a) | (u16::from(b) << 7))),
+                    _ => t.pitch_bends.push((tick, ch, u16::from(a) | (u16::from(b) << 7))),
                 }
                 continue;
             }
@@ -351,17 +308,9 @@ pub fn snapshot_digest(s: &plumspirit_engine::midi::ExportSnapshot) -> Digest {
                 OutEvent::Meta { meta_type, payload } => meta(t, tick, meta_type, payload),
                 OutEvent::SysEx { payload } => t.sysex.push((tick, 0xF0, payload.to_vec())),
                 OutEvent::Raw(kind) => match *kind {
-                    RawKind::Meta { meta_type, payload } => {
-                        meta(t, tick, meta_type, tr.events.payload(payload))
-                    }
-                    RawKind::SysEx { payload } => {
-                        t.sysex
-                            .push((tick, 0xF0, tr.events.payload(payload).to_vec()))
-                    }
-                    RawKind::SysExEscape { payload } => {
-                        t.sysex
-                            .push((tick, 0xF7, tr.events.payload(payload).to_vec()))
-                    }
+                    RawKind::Meta { meta_type, payload } => meta(t, tick, meta_type, tr.events.payload(payload)),
+                    RawKind::SysEx { payload } => t.sysex.push((tick, 0xF0, tr.events.payload(payload).to_vec())),
+                    RawKind::SysExEscape { payload } => t.sysex.push((tick, 0xF7, tr.events.payload(payload).to_vec())),
                     RawKind::System { status, data } => {
                         let n = match status {
                             0xF2 => 2,
@@ -406,13 +355,11 @@ pub fn overlapping_keys(t: &TrackDigest) -> std::collections::HashSet<(u8, u8)> 
         .collect()
 }
 
-/// Compares the plan's digest with the file's (V09-0099): header, chunks,
-/// every event list in order, End of Track, and every note exactly —
-/// paired first in, first out — except on the plan's
-/// [`TrackDigest::nested_keys`], where no Standard MIDI file can carry the
-/// pairs to such a reader and the Note Ons and endings (already compared in
-/// order) are the certified content (V09-0102, `midi::overlap`). Keys with
-/// other overlaps (staggered, starting together) compare every note.
+/// Compares the plan's digest with the file's (V09-0099): header, chunks, every event list in order, End of Track, and
+/// every note exactly — paired first in, first out — except on the plan's [`TrackDigest::nested_keys`], where no
+/// Standard MIDI file can carry the pairs to such a reader and the Note Ons and endings (already compared in order) are
+/// the certified content (V09-0102, `midi::overlap`). Keys with other overlaps (staggered, starting together) compare
+/// every note.
 pub fn compare(plan: &Digest, file: &Digest) -> Result<(), String> {
     if (plan.format, plan.division) != (file.format, file.division) {
         return Err(format!(
@@ -422,17 +369,10 @@ pub fn compare(plan: &Digest, file: &Digest) -> Result<(), String> {
         ));
     }
     if plan.other_chunks != file.other_chunks {
-        return Err(format!(
-            "chunks: {:?} vs {:?}",
-            plan.other_chunks, file.other_chunks
-        ));
+        return Err(format!("chunks: {:?} vs {:?}", plan.other_chunks, file.other_chunks));
     }
     if plan.tracks.len() != file.tracks.len() {
-        return Err(format!(
-            "{} tracks vs {}",
-            plan.tracks.len(),
-            file.tracks.len()
-        ));
+        return Err(format!("{} tracks vs {}", plan.tracks.len(), file.tracks.len()));
     }
     for (i, (p, f)) in plan.tracks.iter().zip(&file.tracks).enumerate() {
         macro_rules! same {
@@ -460,30 +400,16 @@ pub fn compare(plan: &Digest, file: &Digest) -> Result<(), String> {
         same!(sysex);
         same!(system);
         if p.end_of_track != f.end_of_track {
-            return Err(format!(
-                "track {}: End of Track {:?} vs {:?}",
-                i + 1,
-                p.end_of_track,
-                f.end_of_track
-            ));
+            return Err(format!("track {}: End of Track {:?} vs {:?}", i + 1, p.end_of_track, f.end_of_track));
         }
         let ambiguous = &p.nested_keys;
         let clear = |v: &[DNote]| -> Vec<DNote> {
-            v.iter()
-                .filter(|n| ambiguous.binary_search(&(n.2, n.3)).is_err())
-                .copied()
-                .collect()
+            v.iter().filter(|n| ambiguous.binary_search(&(n.2, n.3)).is_err()).copied().collect()
         };
         let (pn, fnotes) = (clear(&p.notes), clear(&f.notes));
         if pn != fnotes {
             let first = pn.iter().zip(&fnotes).find(|(a, b)| a != b);
-            return Err(format!(
-                "track {}: notes differ ({} vs {}), first {:?}",
-                i + 1,
-                pn.len(),
-                fnotes.len(),
-                first
-            ));
+            return Err(format!("track {}: notes differ ({} vs {}), first {:?}", i + 1, pn.len(), fnotes.len(), first));
         }
     }
     Ok(())

@@ -1,9 +1,7 @@
-//! L-S36 (contract §025, L-F13): the first-impression layout audit. The main
-//! window — Track List and Piano Roll, a dense project with short and long
-//! Track names — drawn at 1366 × 768, 1920 × 1080 and 2560 × 1600, system
-//! scaling 100 – 200 % and app UI 75 – 150 %: no text of the menu bar, the
-//! toolbar, the track panel or the status bar may overlap another one or leave
-//! the window. Observed defects only are repaired (§025).
+//! L-S36 (contract §025, L-F13): the first-impression layout audit. The main window — Track List and Piano Roll, a
+//! dense project with short and long Track names — drawn at 1366 × 768, 1920 × 1080 and 2560 × 1600, system scaling 100
+//! – 200 % and app UI 75 – 150 %: no text of the menu bar, the toolbar, the track panel or the status bar may overlap
+//! another one or leave the window. Observed defects only are repaired (§025).
 
 use super::test_support::Harness;
 use super::track_list::MainView;
@@ -59,29 +57,15 @@ fn project() -> plumspirit_engine::model::PlumDocument {
     .iter()
     .enumerate()
     {
-        let edit =
-            plumspirit_engine::editor::controllers::prepare_rename(d.track(i).unwrap(), name)
-                .unwrap();
+        let edit = plumspirit_engine::editor::controllers::prepare_rename(d.track(i).unwrap(), name).unwrap();
         let mut h = plumspirit_engine::history::History::new(Default::default());
-        h.apply(
-            &mut d,
-            plumspirit_engine::history::Operation::Events {
-                edit,
-                label: "Rename Track",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, plumspirit_engine::history::Operation::Events { edit, label: "Rename Track" }).unwrap();
     }
     d
 }
 
-/// The problems of one drawn frame: texts of the fixed bars that overlap
-/// one another, and texts outside the window.
-fn problems(
-    shapes: &[egui::epaint::ClippedShape],
-    screen: Rect,
-    bars: &[Rect],
-) -> (Vec<String>, usize) {
+/// The problems of one drawn frame: texts of the fixed bars that overlap one another, and texts outside the window.
+fn problems(shapes: &[egui::epaint::ClippedShape], screen: Rect, bars: &[Rect]) -> (Vec<String>, usize) {
     let texts = text_rects(shapes);
     let mut out = Vec::new();
     for (t, r) in &texts {
@@ -89,10 +73,8 @@ fn problems(
             out.push(format!("outside the window: {t:?} at {r:?}"));
         }
     }
-    let in_bars: Vec<&(String, Rect)> = texts
-        .iter()
-        .filter(|(_, r)| bars.iter().any(|b| b.contains(r.center())))
-        .collect();
+    let in_bars: Vec<&(String, Rect)> =
+        texts.iter().filter(|(_, r)| bars.iter().any(|b| b.contains(r.center()))).collect();
     for (i, (a, ra)) in in_bars.iter().enumerate() {
         for (b, rb) in in_bars.iter().skip(i + 1) {
             let o = ra.intersect(*rb);
@@ -131,23 +113,15 @@ fn the_main_window_has_no_overlapping_or_cut_off_bar_texts_at_any_size_and_scale
                     // The fixed bars, as egui laid them out this frame.
                     let bars: Vec<Rect> = ["menu", "toolbar", "transport", "status"]
                         .iter()
-                        .filter_map(|id| {
-                            egui::containers::panel::PanelState::load(&h.ctx, egui::Id::new(*id))
-                        })
+                        .filter_map(|id| egui::containers::panel::PanelState::load(&h.ctx, egui::Id::new(*id)))
                         .map(|p| p.outer_rect)
                         .collect();
                     assert_eq!(bars.len(), 4, "every bar is drawn");
                     let (list, checked) = problems(&shapes, screen, &bars);
                     // Not vacuous: menus, toolbar, transport and status texts.
-                    assert!(
-                        checked >= 15,
-                        "{w}x{hgt} {native} {ui} {view:?}: {checked} bar texts"
-                    );
+                    assert!(checked >= 15, "{w}x{hgt} {native} {ui} {view:?}: {checked} bar texts");
                     for p in list {
-                        found.push(format!(
-                            "{w}x{hgt} system {:.0} % UI {ui} % {view:?}: {p}",
-                            native * 100.0
-                        ));
+                        found.push(format!("{w}x{hgt} system {:.0} % UI {ui} % {view:?}: {p}", native * 100.0));
                     }
                 }
             }
@@ -156,10 +130,5 @@ fn the_main_window_has_no_overlapping_or_cut_off_bar_texts_at_any_size_and_scale
     found.sort();
     found.dedup();
     assert_eq!(frames, 72);
-    assert!(
-        found.is_empty(),
-        "{} layout problem(s):\n{}",
-        found.len(),
-        found.join("\n")
-    );
+    assert!(found.is_empty(), "{} layout problem(s):\n{}", found.len(), found.join("\n"));
 }

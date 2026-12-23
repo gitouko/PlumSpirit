@@ -1,6 +1,5 @@
-//! Every user command (menu item, toolbar button, keyboard shortcut) is a
-//! [`Command`]. Enabled-state rules live in one place (`PlumSpiritApp::enabled`), so
-//! a command is never shown as available when it would do nothing.
+//! Every user command (menu item, toolbar button, keyboard shortcut) is a [`Command`]. Enabled-state rules live in one
+//! place (`PlumSpiritApp::enabled`), so a command is never shown as available when it would do nothing.
 
 use crate::piano_roll::Tool;
 use crate::settings::ThemeSetting;
@@ -14,6 +13,8 @@ pub enum Command {
     Save,
     SaveAs,
     Export,
+    /// v1.4 (parity S45): Domino's own song file.
+    ExportDms,
     ProjectProperties,
     Exit,
     Undo,
@@ -33,25 +34,40 @@ pub enum Command {
     /// B1-0061: View → Switch Track List / Piano Roll (Tab): the other main
     /// view; each keeps its scroll, zoom, selection and open clip.
     SwitchView,
-    /// v0.9 (V09-0142): Track List — open the selected clip (Enter), the
-    /// previous / next track (Ctrl+↑ / Ctrl+↓).
+    /// v0.9 (V09-0142): Track List — open the selected clip (Enter), the previous / next track (Ctrl+↑ / Ctrl+↓).
     OpenClip,
     PreviousTrack,
     NextTrack,
-    /// v0.9 §041 (V09-S10): Add Piano Roll Clip on the active track at the
-    /// edit cursor (Insert; Song menu).
+    /// v0.9 §041 (V09-S10): Add Piano Roll Clip on the active track at the edit cursor (Insert; Song menu).
     AddClip,
-    /// v0.9 §088 (V09-S13): Paste Repeat… (Ctrl+B) — the selected notes in
-    /// the Piano Roll (B1-0099: the Duplicate V2 tool window, id
-    /// `paste_repeat_notes`; the Edit menu names it so there) or the
-    /// selected clips in the Track List (its dialog).
+    /// v0.9 §088 (V09-S13): Paste Repeat… (Ctrl+B) — the selected notes in the Piano Roll (B1-0099: the Duplicate V2
+    /// tool window, id `paste_repeat_notes`; the Edit menu names it so there) or the selected clips in the Track List
+    /// (its dialog).
     PasteRepeat,
+    /// v1.1 (V11-CLIP-01): Clip Properties… for the selected / opened clips.
+    ClipProperties,
+    /// v1.1 (V11-CON-01): Conductor Properties… (tempo, meter, markers).
+    ConductorProperties,
+    /// v1.4 (P14-VBPM): Song → Visual BPM Manipulation (Experimental).
+    VisualBpm,
+    /// v1.4 (parity S39): Song → Change Visual Time Signature….
+    ChangeVisualMeter,
+    /// v1.4 P14-DRAW: Tools ▸ Generator ▸ Custom Shape Drawer….
+    ShapeDrawer,
+    /// v1.1 (V11-INST-01): Instrument… (Program Change / Bank Select).
+    Instrument,
+    /// v1.1 (V11-MIC-01): Layers… (Microtracks of the selected track).
+    Layers,
+    /// v1.1 (V11-PAT-01): Create Pattern from Selected Clips / Make Pattern Unique (the selected instance).
+    CreatePattern,
+    /// v1.1 (V11-AUT-01): Automation Clip… (CC / Pitch Bend curve + LFO).
+    AutomationClip,
+    MakePatternUnique,
     /// v0.9 §047 (V09-S12): Merge Clips in Sequence / Merge Clips Stacked —
     /// the Track List's selected clips, through the merge Preview.
     MergeClips(plumspirit_engine::editor::clip_merge::MergeKind),
-    /// v1.0-beta2 (B2-F29, §023): move the Track List's selected clips one
-    /// Snap step earlier / later (← / →; one beat with Snap off), one Undo
-    /// step each; their ids stay.
+    /// v1.0-beta2 (B2-F29, §023): move the Track List's selected clips one Snap step earlier / later (← / →; one beat
+    /// with Snap off), one Undo step each; their ids stay.
     NudgeClipsLeft,
     NudgeClipsRight,
     /// v1.0-beta2 (B2-F29): View → Zoom to Selection — the selected clips
@@ -72,15 +88,17 @@ pub enum Command {
     SelectConductor,
     AddMarker,
     AddTimeSignature,
+    /// v1.4 (parity S40): Song → Add Key Signature….
+    AddKeySignature,
     AddTempoChange,
     Onion(OnionMode),
     ChooseOnionTracks,
-    /// B1-0064: Onion Skin on / off (the toolbar's Onion button, Ctrl+Shift+O);
-    /// on brings back the last mode used.
+    /// B1-0064: Onion Skin on / off (the toolbar's Onion button, Ctrl+Shift+O); on brings back the last mode used.
     ToggleOnion,
-    /// B1-0064: shows the selected tracks as ghosts, or hides them when they
-    /// all are (Ctrl+Alt+O).
+    /// B1-0064: shows the selected tracks as ghosts, or hides them when they all are (Ctrl+Alt+O).
     OnionSelectedTracks,
+    /// v1.1 (V11-ONI-01, Flopp): Onion Skin: show exactly the tracks that play (not muted, solo respected).
+    OnionAllUnmuted,
     /// L-G03: the selected tracks become the only ghosts (Replace).
     OnionShowOnlySelected,
     /// L-G03: the selected tracks are added to the ghosts (Add).
@@ -102,6 +120,30 @@ pub enum Command {
     PlayPause,
     /// v1.0-beta1 (B1-0080): stop and return to the anchor.
     Stop,
+    /// v1.1.2 V112-FL-PAT-01: a new empty one-bar pattern (Pattern bar "+").
+    NewPattern,
+    /// v1.1.2 V112-FL-PAT-02: show / hide the Pattern picker.
+    TogglePatternPicker,
+    /// v1.1.2 V112-MID-PAT-01: lossless repeated-motif conversion (a preview dialog; one undo step).
+    ConvertToPatterns,
+    /// v1.1.2 V112-MID-PAT-02: patterns and linked clips back to notes.
+    ExpandPatterns,
+    /// v1.1.2 V112-FL-KEY-01: Paint on / off (the Pattern bar's brush).
+    TogglePatternBrush,
+    /// v1.1.2 V112-FL-KEY-01: rename the chosen pattern (the bar's field).
+    RenamePattern,
+    /// v1.1.2 V112-FL-KEY-01: a copy of the chosen pattern (own contents).
+    ClonePattern,
+    /// v1.1.2 V112-FL-KEY-01: the next / previous pattern in the library.
+    NextPattern,
+    PreviousPattern,
+    /// v1.1.2 V112-FL-KEY-01 / V112-FL-ERASE-01: the keyboard and mouse profile (PlumSpirit / FL-Compatible).
+    ToggleFlProfile,
+    /// v1.1.2 V112-FL-WIN-01: Track List and Piano Roll side by side.
+    ToggleSideBySide,
+    /// v1.1.2 V112-BUG-PH-01: play the song from the first tick of the clip
+    /// the Piano Roll edits (global Play keeps starting at the playhead).
+    PlayClip,
     /// v1.0-beta1 (B1-0080): the Edit / Anchor playhead on / off.
     ToggleAnchorPlayhead,
     /// v1.0-beta1 (B1-0058): the Settings window.
@@ -121,15 +163,26 @@ pub enum Command {
     // v0.4
     SelectRange,
     ToggleLoop,
+    /// v1.1 (V11-PLY-04): Repeat Song — playback restarts at the song start.
+    ToggleRepeatSong,
+    /// v1.1 (V11-PLY-02, Flopp's suggestion, opt-in): Event Processing ignores velocities 1 – 25 while playing.
+    ToggleSkipQuietNotes,
+    /// v1.1 (V11-CLIP-03): Auto-Extend Clips.
+    ToggleAutoExtendClips,
+    /// v1.1 (V11-AUD-01): Play Notes When Transposed.
+    ToggleAuditionOnTranspose,
+    /// v1.1 (V11-UI-05): Search Commands and Tools.
+    SearchCommands,
+    /// v1.1 (V11-PLY-03): Return View to Anchor on Stop.
+    ToggleReturnViewToAnchor,
     LoopToSelection,
     ClearLoop,
     PlayingTime,
     TrackProperties,
     FitTrackEnd,
     PlayAll,
-    /// v1.0-Launch L-F08 / L-F10 (contract §016): a transient monitor set
-    /// of the selected tracks; back to the song's Mute / Solo; the current
-    /// track's Mute / Solo.
+    /// v1.0-Launch L-F08 / L-F10 (contract §016): a transient monitor set of the selected tracks; back to the song's
+    /// Mute / Solo; the current track's Mute / Solo.
     PlayOnlySelected,
     RestoreAllTracks,
     MuteCurrentTrack,
@@ -140,11 +193,9 @@ pub enum Command {
     ToggleMetrics,
     /// v0.9 (V09-0050): MIDI export writes every status byte.
     ToggleExplicitStatus,
-    /// v1.0-Launch L-C04: MIDI export adds Program Change 0 when the file
-    /// would hold no control event (Kiva).
+    /// v1.0-Launch L-C04: MIDI export adds Program Change 0 when the file would hold no control event (Kiva).
     TogglePlayerSafeStart,
-    /// v1.0-Launch L-S51: MIDI export adds a silent loudness reference for
-    /// Piano From Above.
+    /// v1.0-Launch L-S51: MIDI export adds a silent loudness reference for Piano From Above.
     ToggleLoudnessReference,
     // v0.5
     ImportIntoTrack,
@@ -165,8 +216,7 @@ pub enum Command {
     // v0.6
     ToggleProgressor,
     ProgressorSettings,
-    /// v0.9 (V09-S17): View → MIDI Player (F10): the Player replaces the
-    /// editor area (`docs/PLAYER.md` P10).
+    /// v0.9 (V09-S17): View → MIDI Player (F10): the Player replaces the editor area (`docs/PLAYER.md` P10).
     ToggleMidiPlayer,
     MidiPlayerSettings,
     /// v0.9 (V09-S18): View → MIDI Inspector (`docs/INSPECTOR.md`).
@@ -202,8 +252,7 @@ pub enum Command {
     ToggleSkipChannel10,
     /// Selection analytics overlay (setting, default on).
     ToggleSelectionAnalytics,
-    /// v1.0-Launch L-E01: the selection's advanced section — its charts
-    /// (setting; also the readout's caret).
+    /// v1.0-Launch L-E01: the selection's advanced section — its charts (setting; also the readout's caret).
     ToggleSelectionCharts,
     /// v0.8: View → Selection Analytics Settings… (the readout's text).
     SelectionAnalyticsSettings,
@@ -220,8 +269,7 @@ pub enum Command {
     /// of every selected note ±12 semitones away, one undo step.
     DuplicateOctaveUp,
     DuplicateOctaveDown,
-    /// v0.9 §083: Ctrl+P paints the selected notes with the current
-    /// subchannel (the one new notes get).
+    /// v0.9 §083: Ctrl+P paints the selected notes with the current subchannel (the one new notes get).
     PaintCurrentSubchannel,
     /// v0.9 §119: View → Selection Opacity… (0–100 %, application setting).
     SelectionOpacity,
@@ -241,8 +289,7 @@ pub enum Command {
     ToggleYZoomBeyondKeys,
     /// Keyboard Shortcuts window (F1).
     ShowKeybinds,
-    /// B1-0050: Help → PlumSpirit Help… (F1): the Help window, at the
-    /// topic of what is shown now.
+    /// B1-0050: Help → PlumSpirit Help… (F1): the Help window, at the topic of what is shown now.
     ShowHelp,
     /// B1-0051: Help → Quick Start…
     ShowQuickStart,
@@ -250,6 +297,10 @@ pub enum Command {
     ToggleOrientation,
     /// Help → About PlumSpirit (version, built-in plugin credits).
     ShowAbout,
+    /// v1.1 (V11-UPD-01): Help → Check for Updates….
+    CheckForUpdates,
+    /// v1.1 (V11-UPD-01): Settings → Check for Updates at Start.
+    ToggleCheckUpdates,
     /// B1-0059: Help → Save Diagnostics Report…
     SaveDiagnostics,
     /// A built-in plugin with its own window (v0.8).
@@ -270,8 +321,12 @@ pub enum Command {
     ScrubTool,
     /// v0.9 §057: View → 88-Key Guide.
     ToggleKeyGuide,
-    /// B1-0106: View → Respect Track Mute/Solo in Progressor (Progressor
-    /// scope Audible Tracks ↔ All Tracks).
+    /// v1.1 V11-MIC-02: View → Overlap View (stacked notes per layer).
+    ToggleOverlapView,
+    OverlapScopeSameKey,
+    OverlapScopeKeyChannel,
+    OverlapScopeAllPitches,
+    /// B1-0106: View → Respect Track Mute/Solo in Progressor (Progressor scope Audible Tracks ↔ All Tracks).
     ToggleProgressorMuteSolo,
     /// B1-0115: Tools → Simple → the scale handles duplicate notes when they
     /// stretch the rows (Alt reverses it for one drag).
@@ -300,12 +355,10 @@ pub enum Command {
 }
 
 impl Command {
-    /// The command that opens a built-in plugin (None while it has no window).
-    /// The command that opens a built-in plugin (v0.9 §024): a plugin that
-    /// is a transform tool opens that tool, every other one its own window.
-    /// Every registered plugin is user-openable, so every one has a command
-    /// (v0.8 returned `None` for Spiderweb and Audio Reference, which hid
-    /// them from the Plugins menu).
+    /// The command that opens a built-in plugin (None while it has no window). The command that opens a built-in plugin
+    /// (v0.9 §024): a plugin that is a transform tool opens that tool, every other one its own window. Every registered
+    /// plugin is user-openable, so every one has a command (v0.8 returned `None` for Spiderweb and Audio Reference,
+    /// which hid them from the Plugins menu).
     pub fn for_plugin(id: plumspirit_engine::plugins::PluginId) -> Command {
         match plumspirit_engine::plugins::info(id).tool {
             Some(t) => Command::OpenTool(t),
@@ -320,6 +373,7 @@ impl Command {
             Command::Save => "Save",
             Command::SaveAs => "Save As…",
             Command::Export => "Export MIDI…",
+            Command::ExportDms => "Export Domino Song (.dms)…",
             Command::ProjectProperties => "Project Properties…",
             Command::Exit => "Exit",
             Command::Undo => "Undo",
@@ -341,6 +395,7 @@ impl Command {
             Command::SelectConductor => "Select Conductor",
             Command::AddMarker => "Add Marker…",
             Command::AddTimeSignature => "Add Time Signature…",
+            Command::AddKeySignature => "Add Key Signature…",
             Command::AddTempoChange => "Add Tempo Change…",
             Command::MainView(crate::app::track_list::MainView::TrackList) => "Track List",
             Command::MainView(crate::app::track_list::MainView::PianoRoll) => "Piano Roll",
@@ -348,12 +403,20 @@ impl Command {
             Command::OpenClip => "Open Clip in Piano Roll",
             Command::AddClip => "Add Piano Roll Clip",
             Command::PasteRepeat => "Paste Repeat…",
+            Command::ClipProperties => "Clip Properties…",
+            Command::ConductorProperties => "Conductor Properties…",
+            Command::VisualBpm => "Visual BPM Manipulation (Experimental)…",
+            Command::ChangeVisualMeter => "Change Visual Time Signature…",
+            Command::ShapeDrawer => "Custom Shape Drawer…",
+            Command::Instrument => "Instrument…",
+            Command::Layers => "Layers…",
+            Command::CreatePattern => "Create Pattern from Selected Clips",
+            Command::AutomationClip => "Automation Clip…",
+            Command::MakePatternUnique => "Make Pattern Unique",
             Command::MergeClips(plumspirit_engine::editor::clip_merge::MergeKind::Sequence) => {
                 "Merge Clips in Sequence…"
             }
-            Command::MergeClips(plumspirit_engine::editor::clip_merge::MergeKind::Stack) => {
-                "Merge Clips Stacked…"
-            }
+            Command::MergeClips(plumspirit_engine::editor::clip_merge::MergeKind::Stack) => "Merge Clips Stacked…",
             Command::PreviousTrack => "Previous Track",
             Command::NextTrack => "Next Track",
             Command::NudgeClipsLeft => "Nudge Clips Left",
@@ -363,12 +426,14 @@ impl Command {
             Command::Theme(ThemeSetting::Dark) => "Dark",
             Command::Theme(ThemeSetting::Light) => "Light",
             Command::Theme(ThemeSetting::System) => "System",
+            Command::Theme(ThemeSetting::FlDark) => "FL Studio Dark",
             Command::ResetView => "Reset Piano Roll View",
             Command::ToggleVelocityLane => "Event Graphs",
             Command::Onion(m) => m.label(),
             Command::ChooseOnionTracks => "Choose Tracks…",
             Command::ToggleOnion => "Onion Skin On / Off",
             Command::OnionSelectedTracks => "Onion Skin: Show / Hide Selected Tracks",
+            Command::OnionAllUnmuted => "Onion Skin: All Unmuted Tracks",
             Command::OnionShowOnlySelected => "Onion Skin: Show Only Selected Tracks",
             Command::OnionAddSelected => "Onion Skin: Add Selected Tracks",
             Command::OnionRemoveSelected => "Onion Skin: Remove Selected Tracks",
@@ -384,6 +449,18 @@ impl Command {
             Command::ZoomOut => "Zoom Out",
             Command::PlayPause => "Play / Pause",
             Command::Stop => "Stop",
+            Command::PlayClip => "Play Clip from Its Start",
+            Command::NewPattern => "New Pattern",
+            Command::TogglePatternPicker => "Pattern Picker",
+            Command::ConvertToPatterns => "Convert MIDI to Patterns…",
+            Command::ExpandPatterns => "Expand Patterns to Notes",
+            Command::TogglePatternBrush => "Paint Pattern",
+            Command::RenamePattern => "Rename Pattern…",
+            Command::ClonePattern => "Clone Pattern",
+            Command::NextPattern => "Next Pattern",
+            Command::PreviousPattern => "Previous Pattern",
+            Command::ToggleFlProfile => "FL-Compatible Keys and Mouse",
+            Command::ToggleSideBySide => "Track List and Piano Roll Side by Side",
             Command::ToggleAnchorPlayhead => "Edit / Anchor Playhead",
             Command::OpenSettings => "Settings…",
             Command::GoToStart => "Go to Beginning",
@@ -394,6 +471,12 @@ impl Command {
             Command::ToggleDevOverlay => "Developer Overlay",
             Command::SelectRange => "Select Range…",
             Command::ToggleLoop => "Loop",
+            Command::ToggleRepeatSong => "Repeat Song",
+            Command::ToggleSkipQuietNotes => "Skip Quiet Notes While Playing (Velocity 1–25)",
+            Command::ToggleAutoExtendClips => "Auto-Extend Clips",
+            Command::ToggleAuditionOnTranspose => "Play Notes When Transposed",
+            Command::SearchCommands => "Search Commands and Tools…",
+            Command::ToggleReturnViewToAnchor => "Return View to Anchor on Stop",
             Command::LoopToSelection => "Loop Selected Time",
             Command::ClearLoop => "Clear Loop",
             Command::PlayingTime => "Playing Time…",
@@ -409,12 +492,8 @@ impl Command {
             Command::CustomFunctions => "Custom Curve Functions…",
             Command::ToggleMetrics => "CPU / RAM in Status Bar",
             Command::ToggleExplicitStatus => "MIDI Export: Use Running Status Compression",
-            Command::TogglePlayerSafeStart => {
-                "MIDI Export: Add Program Change 0 When the File Has No Control Event"
-            }
-            Command::ToggleLoudnessReference => {
-                "MIDI Export: Add a Silent Loudness Reference for Piano From Above"
-            }
+            Command::TogglePlayerSafeStart => "MIDI Export: Add Program Change 0 When the File Has No Control Event",
+            Command::ToggleLoudnessReference => "MIDI Export: Add a Silent Loudness Reference for Piano From Above",
             Command::ImportIntoTrack => "Import MIDI Into Current Track…",
             Command::AddSubtrack => "Add Subtrack",
             Command::AddSubtracks => "Add Subtracks…",
@@ -450,6 +529,10 @@ impl Command {
             Command::ToggleSelectionAnalytics => "Selection Analytics",
             Command::ToggleSelectionCharts => "Selection Analytics Charts",
             Command::ToggleKeyGuide => "88-Key Guide",
+            Command::ToggleOverlapView => "Overlap View",
+            Command::OverlapScopeSameKey => "Overlap View: Same Key",
+            Command::OverlapScopeKeyChannel => "Overlap View: Same Key and Channel",
+            Command::OverlapScopeAllPitches => "Overlap View: All Pitches",
             Command::ToggleProgressorMuteSolo => "Respect Track Mute/Solo in Progressor",
             Command::ToggleScaleYDuplicate => "Scale Handles: Duplicate Notes",
             Command::ToggleScaleYOverlap => "Scale Y: Prevent Overlaps",
@@ -491,6 +574,8 @@ impl Command {
             Command::ShowQuickStart => "Quick Start…",
             Command::ToggleOrientation => "Show the Quick Start on the Start Screen",
             Command::ShowAbout => "About PlumSpirit and Built-in Plugins…",
+            Command::CheckForUpdates => "Check for Updates…",
+            Command::ToggleCheckUpdates => "Check for Updates at Start",
             Command::ShowLuaPlugins => "Lua Plugins…",
             Command::ToggleRunLuaPlugins => "Run Lua Plugins",
             Command::ToggleLuaEnableOnInstall => "Enable Plugins When Installed",
@@ -511,9 +596,7 @@ impl Command {
             Command::ZoomBack => "Previous View",
             Command::ZoomForward => "Next View",
             Command::ScrubTool => "Play Selected / Scrub…",
-            Command::OpenTool(id) => {
-                plumspirit_engine::transform::tool(id).map_or("Tool", |t| (t.spec)().name)
-            }
+            Command::OpenTool(id) => super::tools::menu_tool(id).map_or("Tool", |(_, name)| name),
             Command::AuditionLength(ms) => match ms {
                 100 => "100 ms",
                 250 => "250 ms (default)",
@@ -524,11 +607,9 @@ impl Command {
         }
     }
 
-    /// v0.9 (V09-S08): the command edits or shows notes of the active track
-    /// (the Piano Roll's work). Run from a menu while the Track List is
-    /// shown, it opens the Piano Roll first; its keyboard shortcut does
-    /// nothing there (the Track List's own keys come with its context
-    /// matrix, V09-S10).
+    /// v0.9 (V09-S08): the command edits or shows notes of the active track (the Piano Roll's work). Run from a menu
+    /// while the Track List is shown, it opens the Piano Roll first; its keyboard shortcut does nothing there (the
+    /// Track List's own keys come with its context matrix, V09-S10).
     pub fn acts_on_notes(self) -> bool {
         matches!(
             self,
@@ -590,23 +671,28 @@ impl Command {
 #[cfg(test)]
 mod plugin_menu_tests {
     use super::Command;
-    use plumspirit_engine::plugins::{PLUGINS, PluginKind};
+    use plumspirit_engine::plugins::{PLUGINS, PluginKind, active_plugins, is_retired};
 
     #[test]
     fn every_registered_plugin_has_a_plugins_menu_command() {
-        // v0.9 §024 / §261: the registry is the list the menu walks.
+        // v0.9 §024 / §261: the registry is the list the menu walks; v1.1
+        // (V11-PLUG-01) leaves the retired front ends out.
         let shown: Vec<Command> = [PluginKind::PianoRoll, PluginKind::General]
             .into_iter()
             .flat_map(crate::ui::menu::plugin_menu_commands)
             .collect();
-        assert_eq!(shown.len(), PLUGINS.len(), "one menu entry per plugin");
-        for p in PLUGINS {
-            let c = Command::for_plugin(p.id);
+        assert_eq!(shown.len(), active_plugins().count(), "one menu entry per offered plugin");
+        for p in PLUGINS.iter().filter(|p| is_retired(p.id)) {
+            assert!(!shown.contains(&Command::for_plugin(p.id)), "{:?} is retired", p.id);
             assert!(
-                shown.contains(&c),
-                "{:?} missing from the Plugins menu",
+                !crate::app::keybinds::KEYBINDS.iter().any(|k| k.command == Command::for_plugin(p.id)),
+                "{:?} keeps no shortcut",
                 p.id
             );
+        }
+        for p in active_plugins() {
+            let c = Command::for_plugin(p.id);
+            assert!(shown.contains(&c), "{:?} missing from the Plugins menu", p.id);
             match c {
                 Command::OpenPlugin(id) => assert_eq!(id, p.id),
                 Command::OpenTool(t) => assert_eq!(Some(t), p.tool),
@@ -625,23 +711,16 @@ mod plugin_menu_tests {
 mod label_tests {
     use super::Command;
 
-    /// B1-0067: every command label is in Title Case (short words lower
-    /// inside; a parenthetical note and a file extension keep their case),
-    /// and a command that opens a window ends with "…".
+    /// B1-0067: every command label is in Title Case (short words lower inside; a parenthetical note and a file
+    /// extension keep their case), and a command that opens a window ends with "…".
     #[test]
     fn command_labels_are_title_case() {
         const SMALL: &[&str] = &[
-            "a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "off", "on",
-            "or", "per", "the", "to", "via", "vs", "with",
+            "a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "off", "on", "or", "per", "the",
+            "to", "via", "vs", "with",
         ];
         let mut cmds = crate::app::keybinds::bindable();
-        cmds.extend([
-            Command::NewProject,
-            Command::Open,
-            Command::SaveAs,
-            Command::Export,
-            Command::ShowKeybinds,
-        ]);
+        cmds.extend([Command::NewProject, Command::Open, Command::SaveAs, Command::Export, Command::ShowKeybinds]);
         for c in cmds {
             let label = c.label();
             let outside: String = {
@@ -666,18 +745,8 @@ mod label_tests {
                 assert!(first.is_uppercase(), "{c:?}: {label:?} ({w})");
             }
         }
-        for c in [
-            Command::NewProject,
-            Command::Open,
-            Command::SaveAs,
-            Command::OpenSettings,
-            Command::ShowKeybinds,
-        ] {
-            assert!(
-                c.label().ends_with('…'),
-                "{c:?} opens a window: {}",
-                c.label()
-            );
+        for c in [Command::NewProject, Command::Open, Command::SaveAs, Command::OpenSettings, Command::ShowKeybinds] {
+            assert!(c.label().ends_with('…'), "{c:?} opens a window: {}", c.label());
         }
     }
 }

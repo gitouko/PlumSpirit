@@ -1,11 +1,8 @@
-//! Music theory helpers shared by the tools: scales, scale snapping, scale
-//! degrees, interval names, chord templates and chord-name / Roman-numeral
-//! parsing. Pitch classes are 0 = C … 11 = B.
+//! Music theory helpers shared by the tools: scales, scale snapping, scale degrees, interval names, chord templates and
+//! chord-name / Roman-numeral parsing. Pitch classes are 0 = C … 11 = B.
 
 /// Names of the twelve pitch classes.
-pub const KEY_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+pub const KEY_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 /// Built-in scales: (name, semitone steps from the root).
 pub const SCALES: &[(&str, &[u8])] = &[
@@ -34,26 +31,10 @@ pub const SCALES: &[(&str, &[u8])] = &[
 /// Names for parameter menus.
 pub fn scale_names() -> &'static [&'static str] {
     const N: [&str; 20] = [
-        "Major (Ionian)",
-        "Natural minor (Aeolian)",
-        "Harmonic minor",
-        "Melodic minor",
-        "Dorian",
-        "Phrygian",
-        "Lydian",
-        "Mixolydian",
-        "Locrian",
-        "Major pentatonic",
-        "Minor pentatonic",
-        "Blues",
-        "Whole tone",
-        "Diminished (half-whole)",
-        "Diminished (whole-half)",
-        "Phrygian dominant",
-        "Hungarian minor",
-        "Double harmonic",
-        "Japanese (In)",
-        "Chromatic",
+        "Major (Ionian)", "Natural minor (Aeolian)", "Harmonic minor", "Melodic minor", "Dorian", "Phrygian", "Lydian",
+        "Mixolydian", "Locrian", "Major pentatonic", "Minor pentatonic", "Blues", "Whole tone",
+        "Diminished (half-whole)", "Diminished (whole-half)", "Phrygian dominant", "Hungarian minor",
+        "Double harmonic", "Japanese (In)", "Chromatic",
     ];
     &N
 }
@@ -69,18 +50,13 @@ pub struct Scale {
 impl Scale {
     pub fn new(root: usize, scale: usize) -> Scale {
         let s = SCALES.get(scale).unwrap_or(&SCALES[0]);
-        Scale {
-            root: (root % 12) as u8,
-            steps: s.1.to_vec(),
-        }
+        Scale { root: (root % 12) as u8, steps: s.1.to_vec() }
     }
 
     /// From a 12-bit pitch-class mask (bit = pitch class), rooted at `root`.
     pub fn from_mask(root: u8, mask: u16) -> Scale {
         let root = root % 12;
-        let mut steps: Vec<u8> = (0..12u8)
-            .filter(|i| mask & (1 << ((root + i) % 12)) != 0)
-            .collect();
+        let mut steps: Vec<u8> = (0..12u8).filter(|i| mask & (1 << ((root + i) % 12)) != 0).collect();
         if steps.is_empty() {
             steps.push(0);
         }
@@ -89,9 +65,7 @@ impl Scale {
 
     /// 12-bit mask of allowed pitch classes.
     pub fn mask(&self) -> u16 {
-        self.steps
-            .iter()
-            .fold(0u16, |m, s| m | 1 << ((self.root + s) % 12))
+        self.steps.iter().fold(0u16, |m, s| m | 1 << ((self.root + s) % 12))
     }
 
     #[inline]
@@ -170,22 +144,10 @@ pub enum SnapMode {
 }
 
 /// Short interval names by semitone class.
-const SHORT: [&str; 12] = [
-    "P1", "m2", "M2", "m3", "M3", "P4", "TT", "P5", "m6", "M6", "m7", "M7",
-];
+const SHORT: [&str; 12] = ["P1", "m2", "M2", "m3", "M3", "P4", "TT", "P5", "m6", "M6", "m7", "M7"];
 const LONG: [&str; 12] = [
-    "unison",
-    "minor 2nd",
-    "major 2nd",
-    "minor 3rd",
-    "major 3rd",
-    "perfect 4th",
-    "tritone",
-    "perfect 5th",
-    "minor 6th",
-    "major 6th",
-    "minor 7th",
-    "major 7th",
+    "unison", "minor 2nd", "major 2nd", "minor 3rd", "major 3rd", "perfect 4th", "tritone", "perfect 5th", "minor 6th",
+    "major 6th", "minor 7th", "major 7th",
 ];
 
 /// "+7 · P5 (perfect 5th)", "−12 · P8 (octave)", "+16 · P8 + M3".
@@ -250,11 +212,7 @@ pub struct ChordShape {
 
 impl ChordShape {
     pub fn name(&self) -> String {
-        let suffix = CHORDS
-            .iter()
-            .find(|c| c.2 == self.intervals.as_slice())
-            .map(|c| c.1)
-            .unwrap_or("?");
+        let suffix = CHORDS.iter().find(|c| c.2 == self.intervals.as_slice()).map(|c| c.1).unwrap_or("?");
         let mut s = format!("{}{}", KEY_NAMES[usize::from(self.root % 12)], suffix);
         if let Some(b) = self.bass {
             s.push('/');
@@ -265,9 +223,7 @@ impl ChordShape {
 
     /// Pitch classes of the chord tones.
     pub fn pitch_classes(&self) -> u16 {
-        self.intervals
-            .iter()
-            .fold(0u16, |m, i| m | 1 << ((self.root + i) % 12))
+        self.intervals.iter().fold(0u16, |m, i| m | 1 << ((self.root + i) % 12))
     }
 }
 
@@ -311,17 +267,12 @@ pub fn parse_chord(name: &str) -> Option<ChordShape> {
         s => s,
     };
     let c = CHORDS.iter().find(|c| c.1 == suffix)?;
-    Some(ChordShape {
-        root,
-        intervals: c.2.to_vec(),
-        bass,
-    })
+    Some(ChordShape { root, intervals: c.2.to_vec(), bass })
 }
 
-/// Parses a Roman numeral (`I`, `vi`, `V7`, `ii°`, `bVII`, `iv`) in `scale`:
-/// upper case = major triad, lower case = minor, `°` = diminished, a trailing
-/// `7` adds the scale's seventh quality (dominant on V, major 7 on I/IV, minor 7
-/// on minor numerals).
+/// Parses a Roman numeral (`I`, `vi`, `V7`, `ii°`, `bVII`, `iv`) in `scale`: upper case = major triad, lower case =
+/// minor, `°` = diminished, a trailing `7` adds the scale's seventh quality (dominant on V, major 7 on I/IV, minor 7 on
+/// minor numerals).
 pub fn parse_roman(token: &str, scale: &Scale) -> Option<ChordShape> {
     let t = token.trim();
     let (flat, t) = if let Some(r) = t.strip_prefix('b') {
@@ -331,20 +282,9 @@ pub fn parse_roman(token: &str, scale: &Scale) -> Option<ChordShape> {
     } else {
         (0, t)
     };
-    let numerals = [
-        ("vii", 7),
-        ("iii", 3),
-        ("vi", 6),
-        ("iv", 4),
-        ("v", 5),
-        ("ii", 2),
-        ("i", 1),
-    ];
+    let numerals = [("vii", 7), ("iii", 3), ("vi", 6), ("iv", 4), ("v", 5), ("ii", 2), ("i", 1)];
     let lower = t.to_ascii_lowercase();
-    let (num, len) = numerals
-        .iter()
-        .find(|(n, _)| lower.starts_with(n))
-        .map(|(n, d)| (*d, n.len()))?;
+    let (num, len) = numerals.iter().find(|(n, _)| lower.starts_with(n)).map(|(n, d)| (*d, n.len()))?;
     let upper = t[..len].chars().all(|c| c.is_ascii_uppercase());
     let rest = &t[len..];
     let (dim, rest) = match rest.strip_prefix('°').or_else(|| rest.strip_prefix("dim")) {
@@ -371,11 +311,7 @@ pub fn parse_roman(token: &str, scale: &Scale) -> Option<ChordShape> {
         }
         (false, false, true) => vec![0, 3, 7, 10],
     };
-    Some(ChordShape {
-        root,
-        intervals,
-        bass: None,
-    })
+    Some(ChordShape { root, intervals, bass: None })
 }
 
 /// Roman numeral of a chord in a scale (for the "relative names" display).

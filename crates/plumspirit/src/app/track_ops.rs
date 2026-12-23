@@ -1,12 +1,10 @@
-//! Track management (v0.7, contract §129–131): multi-selection (Ctrl toggles,
-//! Shift selects a range of visible rows), Add / Delete from any track,
-//! drag-and-drop reorder and reparent, keyboard nudges and indent / outdent.
+//! Track management (v0.7, contract §129–131): multi-selection (Ctrl toggles, Shift selects a range of visible rows),
+//! Add / Delete from any track, drag-and-drop reorder and reparent, keyboard nudges and indent / outdent.
 //!
-//! Scope rule (shown in the menus): Delete, Move, Nudge and Indent act on whole
-//! **subtrees** (a track always travels with its subtracks); Mute / Solo of the
-//! selection act on the **selected tracks only**. Every structural change is one
-//! undo step through the engine's `MoveTracks` / `DeleteTrack` operations, which
-//! refuse cycles and orphaned subtracks.
+//! Scope rule (shown in the menus): Delete, Move, Nudge and Indent act on whole **subtrees** (a track always travels
+//! with its subtracks); Mute / Solo of the selection act on the **selected tracks only**. Every structural change is
+//! one undo step through the engine's `MoveTracks` / `DeleteTrack` operations, which refuse cycles and orphaned
+//! subtracks.
 
 use super::PlumSpiritApp;
 use crate::ui::status_bar::StatusKind;
@@ -14,29 +12,16 @@ use plumspirit_engine::history::{Outcome, TrackPlace};
 use plumspirit_engine::model::TrackId;
 use std::collections::BTreeSet;
 
-/// The tracks (indices, sorted) an action started on track `clicked` applies
-/// to. The multi-selection is the Ctrl / Shift-clicked tracks **plus the
-/// active track** (both are highlighted in the panel): an action started on
-/// any of them applies to all of them; an action started on another track
-/// applies to that track alone. `ids` are the document's track ids by index;
-/// `active` is `None` while the Conductor is selected.
-fn action_set(
-    ids: &[TrackId],
-    selected: &BTreeSet<TrackId>,
-    clicked: usize,
-    active: Option<usize>,
-) -> Vec<usize> {
-    let in_sel =
-        ids.get(clicked).is_some_and(|id| selected.contains(id)) || active == Some(clicked);
+/// The tracks (indices, sorted) an action started on track `clicked` applies to. The multi-selection is the Ctrl /
+/// Shift-clicked tracks **plus the active track** (both are highlighted in the panel): an action started on any of them
+/// applies to all of them; an action started on another track applies to that track alone. `ids` are the document's
+/// track ids by index; `active` is `None` while the Conductor is selected.
+fn action_set(ids: &[TrackId], selected: &BTreeSet<TrackId>, clicked: usize, active: Option<usize>) -> Vec<usize> {
+    let in_sel = ids.get(clicked).is_some_and(|id| selected.contains(id)) || active == Some(clicked);
     if !in_sel || selected.is_empty() {
         return vec![clicked];
     }
-    let mut v: Vec<usize> = ids
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| selected.contains(id))
-        .map(|(i, _)| i)
-        .collect();
+    let mut v: Vec<usize> = ids.iter().enumerate().filter(|(_, id)| selected.contains(id)).map(|(i, _)| i).collect();
     if let Some(a) = active
         && !v.contains(&a)
         && a < ids.len()
@@ -48,8 +33,7 @@ fn action_set(
 }
 
 impl PlumSpiritApp {
-    /// Shift+click: selects every visible row between the active track and
-    /// `i` (inclusive).
+    /// Shift+click: selects every visible row between the active track and `i` (inclusive).
     pub(super) fn select_track_range(&mut self, i: usize, rows: &[super::TreeRowView]) {
         let active = self.active_track();
         let pos = |k: usize| rows.iter().position(|r| !r.header && r.index == k);
@@ -82,8 +66,7 @@ impl PlumSpiritApp {
         action_set(&ids, &self.selected_tracks, clicked, active)
     }
 
-    /// Top-most roots of `tracks` (a track inside another listed subtree goes
-    /// with it), in document order.
+    /// Top-most roots of `tracks` (a track inside another listed subtree goes with it), in document order.
     fn subtree_roots(&self, tracks: &[usize]) -> Vec<usize> {
         let Some(doc) = self.doc() else {
             return Vec::new();
@@ -109,8 +92,7 @@ impl PlumSpiritApp {
         let Some(doc) = self.doc() else {
             return;
         };
-        // v0.8 §203: folder-aware (beside a folder member the new track joins
-        // the folder instead of splitting it).
+        // v0.8 §203: folder-aware (beside a folder member the new track joins the folder instead of splitting it).
         let op = match plumspirit_engine::editor::folders::plan_add_track_below(doc, i) {
             Ok(op) => op,
             Err(msg) => {
@@ -123,16 +105,12 @@ impl PlumSpiritApp {
             self.selected_tracks.clear();
             self.select_track(to);
             self.meter = None;
-            self.set_status(
-                format!("Added {}.", self.track_display_name(to)),
-                StatusKind::Info,
-            );
+            self.set_status(format!("Added {}.", self.track_display_name(to)), StatusKind::Info);
         }
     }
 
-    /// Delete from the track list: the selection (when `clicked` is part of
-    /// it) or `clicked`, each with its subtracks, after a confirmation that
-    /// counts what goes.
+    /// Delete from the track list: the selection (when `clicked` is part of it) or `clicked`, each with its subtracks,
+    /// after a confirmation that counts what goes.
     pub(super) fn request_delete_tracks(&mut self, clicked: usize) {
         let roots = self.subtree_roots(&self.action_tracks(clicked));
         let Some(doc) = self.doc() else {
@@ -150,8 +128,7 @@ impl PlumSpiritApp {
             return;
         }
         let empty = roots.iter().all(|&r| {
-            (r..doc.subtree_end(r))
-                .all(|k| doc.tracks()[k].notes.is_empty() && doc.tracks()[k].events.is_empty())
+            (r..doc.subtree_end(r)).all(|k| doc.tracks()[k].notes.is_empty() && doc.tracks()[k].events.is_empty())
         });
         if empty && covered == roots.len() {
             self.delete_tracks(&roots);
@@ -167,10 +144,7 @@ impl PlumSpiritApp {
         let Some(doc) = self.doc() else {
             return;
         };
-        let ids: Vec<_> = tracks
-            .iter()
-            .filter_map(|&i| doc.track(i).map(|t| t.id()))
-            .collect();
+        let ids: Vec<_> = tracks.iter().filter_map(|&i| doc.track(i).map(|t| t.id())).collect();
         let active_id = doc.track(self.active_track()).map(|t| t.id());
         // v0.8: folder-aware (moved top-level tracks take the target's folder).
         match plumspirit_engine::editor::folders::plan_move_next_to(doc, &tracks, target, place) {
@@ -195,8 +169,7 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Moves the active track's subtree (or the selection) one sibling up or
-    /// down (Alt+↑ / Alt+↓).
+    /// Moves the active track's subtree (or the selection) one sibling up or down (Alt+↑ / Alt+↓).
     pub(super) fn nudge_tracks(&mut self, i: usize, down: bool) {
         let Some(doc) = self.doc() else {
             return;
@@ -209,12 +182,9 @@ impl PlumSpiritApp {
         // Previous / next sibling (same parent) outside the moved block.
         let target = if down {
             let after = doc.subtree_end(last);
-            (after < doc.track_count() && doc.track(after).and_then(|t| t.parent()) == parent)
-                .then_some(after)
+            (after < doc.track_count() && doc.track(after).and_then(|t| t.parent()) == parent).then_some(after)
         } else {
-            (0..first)
-                .rev()
-                .find(|&k| doc.track(k).and_then(|t| t.parent()) == parent)
+            (0..first).rev().find(|&k| doc.track(k).and_then(|t| t.parent()) == parent)
         };
         let Some(t) = target else {
             self.set_status(
@@ -227,11 +197,7 @@ impl PlumSpiritApp {
             );
             return;
         };
-        let place = if down {
-            TrackPlace::After
-        } else {
-            TrackPlace::Before
-        };
+        let place = if down { TrackPlace::After } else { TrackPlace::Before };
         self.move_tracks_to(i, t, place);
     }
 
@@ -243,15 +209,12 @@ impl PlumSpiritApp {
         };
         let parent = doc.track(i).and_then(|t| t.parent());
         if indent {
-            let prev = (0..i)
-                .rev()
-                .find(|&k| doc.track(k).and_then(|t| t.parent()) == parent);
+            let prev = (0..i).rev().find(|&k| doc.track(k).and_then(|t| t.parent()) == parent);
             match prev {
                 Some(p) => self.move_tracks_to(i, p, TrackPlace::Into),
-                None => self.set_status(
-                    "There is no track above at this level to become the parent.",
-                    StatusKind::Info,
-                ),
+                None => {
+                    self.set_status("There is no track above at this level to become the parent.", StatusKind::Info)
+                }
             }
         } else {
             match parent.and_then(|p| doc.index_of(p)) {

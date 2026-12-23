@@ -1,20 +1,12 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host(bytes: usize) -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(bytes));
     h
 }
 fn run(h: &Host, s: &str) {
-    h.run("glyph-outline.lua", s)
-        .unwrap_or_else(|e| panic!("{e}"));
+    h.run("glyph-outline.lua", s).unwrap_or_else(|e| panic!("{e}"));
 }
 fn clear(h: &Host) {
     h.lua.gc_collect().unwrap();
@@ -109,19 +101,11 @@ fn glyph_callback_cancellation_discards_private_contours_and_releases_scratch() 
         )
         .unwrap();
     assert_eq!(
-        h.run(
-            "cancel.lua",
-            "local f=plum.text.builtin_font();controlled(f,f:glyph_id('O'))"
-        )
-        .unwrap_err()
-        .category,
+        h.run("cancel.lua", "local f=plum.text.builtin_font();controlled(f,f:glyph_id('O'))").unwrap_err().category,
         Category::Canceled
     );
     clear(&h);
-    run(
-        &h,
-        "local f=plum.text.builtin_font();assert(f:glyph_outline(f:glyph_id('O')).count>0)",
-    );
+    run(&h, "local f=plum.text.builtin_font();assert(f:glyph_outline(f:glyph_id('O')).count>0)");
     clear(&h);
 }
 #[test]
@@ -147,18 +131,8 @@ fn metadata_font_without_supported_outline_source_is_explicitly_refused() {
                         bytes[12 + i * 16..28 + i * 16].copy_from_slice(record);
                     }
                     let (job, budget) = context(lua)?;
-                    let allocation = budget
-                        .reserve(bytes.len() * 2 + 1024 * 1024)
-                        .map_err(|e| e.lua())?;
-                    store(
-                        lua,
-                        job,
-                        bytes,
-                        0,
-                        "selected_file",
-                        "no-outline.ttf".into(),
-                        allocation,
-                    )
+                    let allocation = budget.reserve(bytes.len() * 2 + 1024 * 1024).map_err(|e| e.lua())?;
+                    store(lua, job, bytes, 0, "selected_file", "no-outline.ttf".into(), allocation)
                 })
                 .unwrap(),
         )
@@ -181,25 +155,12 @@ fn corrupt_cmap_glyph_reference_fails_explicitly_instead_of_claiming_coverage() 
                     let defs = egui::FontDefinitions::default();
                     let mut bytes = defs.font_data["Ubuntu-Light"].font.to_vec();
                     let count = u16::from_be_bytes(bytes[4..6].try_into().unwrap()) as usize;
-                    let record = bytes[12..12 + count * 16]
-                        .chunks_exact(16)
-                        .find(|r| &r[..4] == b"maxp")
-                        .unwrap();
+                    let record = bytes[12..12 + count * 16].chunks_exact(16).find(|r| &r[..4] == b"maxp").unwrap();
                     let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
                     bytes[offset + 4..offset + 6].copy_from_slice(&1u16.to_be_bytes());
                     let (job, budget) = context(lua)?;
-                    let allocation = budget
-                        .reserve(bytes.len() * 2 + 1024 * 1024)
-                        .map_err(|e| e.lua())?;
-                    store(
-                        lua,
-                        job,
-                        bytes,
-                        0,
-                        "selected_file",
-                        "bad-cmap.ttf".into(),
-                        allocation,
-                    )
+                    let allocation = budget.reserve(bytes.len() * 2 + 1024 * 1024).map_err(|e| e.lua())?;
+                    store(lua, job, bytes, 0, "selected_file", "bad-cmap.ttf".into(), allocation)
                 })
                 .unwrap(),
         )
@@ -217,24 +178,16 @@ fn author_text_art_commands_produce_distinct_fonts_and_deterministic_native_tran
         history::{History, HistoryLimits},
         model::{Bpm, PlumDocument, project::KeyRange},
     };
-    let manifest = crate::lua::package::Manifest::parse(include_str!(
-        "../../examples-lua/text-art-studio/plum-plugin.toml"
-    ))
-    .unwrap();
+    let manifest =
+        crate::lua::package::Manifest::parse(include_str!("../../examples-lua/text-art-studio/plum-plugin.toml"))
+            .unwrap();
     assert_eq!(manifest.id, "plumspirit.example.text-art-studio");
     let source = include_str!("../../examples-lua/text-art-studio/main.lua");
     for keys in [KeyRange::Standard, KeyRange::Extended256] {
         let mut hashes = Vec::new();
         for command in [
-            "outline-proportional",
-            "outline-monospace",
-            "outline-emoji",
-            "fill-proportional",
-            "fill-monospace",
-            "fill-emoji",
-            "shape-proportional",
-            "shape-monospace",
-            "shape-emoji",
+            "outline-proportional", "outline-monospace", "outline-emoji", "fill-proportional", "fill-monospace",
+            "fill-emoji", "shape-proportional", "shape-monospace", "shape-emoji",
         ] {
             let mut document = PlumDocument::new_project("Glyph art".into(), Bpm::DEFAULT, 960);
             document.project_mut().keys = keys;
@@ -242,15 +195,8 @@ fn author_text_art_commands_produce_distinct_fonts_and_deterministic_native_tran
             let mut history = History::new(HistoryLimits::default());
             history.reset(true);
             history.observe_ids(&doc);
-            let h = Host::new(
-                Limits::default(),
-                [Capability::ReadProject, Capability::EditNotes],
-            )
-            .unwrap();
-            h.set_world(Some(World::new(
-                Arc::clone(&doc),
-                history.incarnations().snapshot(),
-            )));
+            let h = Host::new(Limits::default(), [Capability::ReadProject, Capability::EditNotes]).unwrap();
+            h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
             h.set_plugin(crate::lua::plugin_api::PluginMeta {
                 id: manifest.id.clone(),
                 name: manifest.name.clone(),
@@ -276,27 +222,14 @@ fn author_text_art_commands_produce_distinct_fonts_and_deterministic_native_tran
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|r| {
-                    r["command"] == command
-                        && r["keys"].as_u64() == Some(u64::from(keys.max_pitch()) + 1)
-                })
+                .find(|r| r["command"] == command && r["keys"].as_u64() == Some(u64::from(keys.max_pitch()) + 1))
                 .unwrap();
-            assert_eq!(
-                hash,
-                expected["fingerprint"].as_u64().unwrap(),
-                "legacy command {command} output changed"
-            );
-            assert_eq!(
-                preview.result().note_count(),
-                usize::try_from(expected["notes"].as_u64().unwrap()).unwrap()
-            );
+            assert_eq!(hash, expected["fingerprint"].as_u64().unwrap(), "legacy command {command} output changed");
+            assert_eq!(preview.result().note_count(), usize::try_from(expected["notes"].as_u64().unwrap()).unwrap());
             assert_eq!(doc.note_count(), 0);
             assert!(preview.result().note_count() > 0);
             drop(preview);
-            h.set_world(Some(World::new(
-                Arc::clone(&doc),
-                history.incarnations().snapshot(),
-            )));
+            h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
             run(&h, &format!("plum.plugin.__run('{command}',{{}})"));
             let mut commits = h.take_commits().unwrap();
             assert_eq!(commits.result().export_fingerprint(), hash);

@@ -4,10 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 fn run(source: &str) -> Host {
     let host = Host::new(Limits::default(), []).unwrap();
-    assert_eq!(
-        host.run("unicode.lua", source).unwrap(),
-        Plain::Boolean(true)
-    );
+    assert_eq!(host.run("unicode.lua", source).unwrap(), Plain::Boolean(true));
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
     host
 }
@@ -45,18 +42,11 @@ fn chunked_cursor_matches_whole_unicode_boundaries_across_scripts_and_splits() {
         "👍🏽👨‍👩‍👧‍👦🇯🇵🇺🇸1️⃣e\u{301}✈️".repeat(5),
         "हिन्दी नमस्ते क्ष क्\u{200d}ष বাংলা العربية עברית".to_string(),
         "각 한글 日本語 a\u{301}\u{308}\u{332}".to_string(),
-        format!(
-            "{}👨‍👩‍👧‍👦{}🇯🇵",
-            "x".repeat(CHUNK_BYTES - 1),
-            "e\u{301}".repeat(13)
-        ),
+        format!("{}👨‍👩‍👧‍👦{}🇯🇵", "x".repeat(CHUNK_BYTES - 1), "e\u{301}".repeat(13)),
         format!("a{}b", "\u{301}".repeat(5000)),
     ];
     for text in cases {
-        let expected = text
-            .grapheme_indices(true)
-            .map(|(start, s)| (start, start + s.len()))
-            .collect::<Vec<_>>();
+        let expected = text.grapheme_indices(true).map(|(start, s)| (start, start + s.len())).collect::<Vec<_>>();
         for chunk in (1..=33).chain([CHUNK_BYTES - 1, CHUNK_BYTES, CHUNK_BYTES + 1]) {
             let mut scan = Scanner::new(&text, chunk);
             let mut got = Vec::new();
@@ -95,9 +85,7 @@ fn iterators_expire_release_native_state_on_eof_error_and_job_completion() {
         .globals()
         .set(
             "native_bytes",
-            host.lua
-                .create_function(|lua, ()| Ok(lua.app_data_ref::<NativeBudget>().unwrap().used()))
-                .unwrap(),
+            host.lua.create_function(|lua, ()| Ok(lua.app_data_ref::<NativeBudget>().unwrap().used())).unwrap(),
         )
         .unwrap();
     host.run(
@@ -112,38 +100,18 @@ fn iterators_expire_release_native_state_on_eof_error_and_job_completion() {
     )
     .unwrap();
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
-    assert_eq!(
-        host.run("expired-text.lua", "kept()").unwrap_err().category,
-        Category::Expired
-    );
-    let error = host
-        .run(
-            "text-failure.lua",
-            "kept=plum.text.graphemes('abc');error('deliberate text failure')",
-        )
-        .unwrap_err();
+    assert_eq!(host.run("expired-text.lua", "kept()").unwrap_err().category, Category::Expired);
+    let error =
+        host.run("text-failure.lua", "kept=plum.text.graphemes('abc');error('deliberate text failure')").unwrap_err();
     assert!(error.message.contains("deliberate text failure"));
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
-    let error = host
-        .run(
-            "iterator-count.lua",
-            "local held={} for n=1,65 do held[n]=plum.text.graphemes('a') end",
-        )
-        .unwrap_err();
+    let error =
+        host.run("iterator-count.lua", "local held={} for n=1,65 do held[n]=plum.text.graphemes('a') end").unwrap_err();
     assert_eq!(error.category, Category::Budget);
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
     host.lua.set_app_data(NativeBudget::isolated(0));
-    assert_eq!(
-        host.run("scalar-count.lua", "return plum.text.grapheme_count('é')")
-            .unwrap(),
-        Plain::Integer(1)
-    );
-    assert_eq!(
-        host.run("native-text-budget.lua", "plum.text.graphemes('a')")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(host.run("scalar-count.lua", "return plum.text.grapheme_count('é')").unwrap(), Plain::Integer(1));
+    assert_eq!(host.run("native-text-budget.lua", "plum.text.graphemes('a')").unwrap_err().category, Category::Budget);
 }
 
 #[test]
@@ -154,11 +122,7 @@ fn cancellation_occurs_inside_a_cluster_and_caught_worker_cancel_releases_state(
     let error = scanner
         .next(&text, || {
             checks += 1;
-            if checks == 3 {
-                Err(stop(Category::Canceled, "controlled Unicode cancellation"))
-            } else {
-                Ok(())
-            }
+            if checks == 3 { Err(stop(Category::Canceled, "controlled Unicode cancellation")) } else { Ok(()) }
         })
         .unwrap_err();
     assert_eq!(checks, 3);
@@ -178,26 +142,14 @@ fn cancellation_occurs_inside_a_cluster_and_caught_worker_cancel_releases_state(
                 .unwrap(),
         )
         .unwrap();
-    let error = host
-        .run(
-            "cancel-text.lua",
-            "kept=plum.text.graphemes('abc');cancel_now();kept()",
-        )
-        .unwrap_err();
+    let error = host.run("cancel-text.lua", "kept=plum.text.graphemes('abc');cancel_now();kept()").unwrap_err();
     assert_eq!(error.category, Category::Canceled);
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
 }
 
 #[test]
 fn streamed_graphemes_use_bounded_native_state_under_small_vm_quota() {
-    let host = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Limits::default()
-        },
-        [],
-    )
-    .unwrap();
+    let host = Host::new(Limits { memory: 8 * 1024 * 1024, ..Limits::default() }, []).unwrap();
     let budget = NativeBudget::isolated(4096);
     host.lua.set_app_data(budget.clone());
     assert_eq!(

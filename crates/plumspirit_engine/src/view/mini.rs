@@ -1,10 +1,8 @@
-//! Clip mini notes (v0.9 V09-S09, contract §044, §045, §217;
-//! `docs/TRACK_LIST.md` "Mini notes"): what a clip in the Track List shows of
-//! its notes — the level of detail for its window and pixel size, the pitch
-//! axis (the content's used keys folded into the body's pixel rows) and the
-//! exact notes of a sparse window. Everything here is bounded by the clip's
-//! pixels or by a note limit; the raster levels use the shared dense raster
-//! (`view::tiles` with a [`KeyFold`] and a start window).
+//! Clip mini notes (v0.9 V09-S09, contract §044, §045, §217; `docs/TRACK_LIST.md` "Mini notes"): what a clip in the
+//! Track List shows of its notes — the level of detail for its window and pixel size, the pitch axis (the content's
+//! used keys folded into the body's pixel rows) and the exact notes of a sparse window. Everything here is bounded by
+//! the clip's pixels or by a note limit; the raster levels use the shared dense raster (`view::tiles` with a
+//! [`KeyFold`] and a start window).
 
 use crate::model::note_store::NoteStore;
 use crate::model::project::KeyRange;
@@ -33,15 +31,13 @@ pub enum MiniLod {
     Exact,
     /// Mini tiles (the dense raster with a key fold).
     Raster,
-    /// The neutral chunk-span band only (a sliver of a clip; also what any
-    /// clip shows while its tiles are built).
+    /// The neutral chunk-span band only (a sliver of a clip; also what any clip shows while its tiles are built).
     StandIn,
 }
 
-/// The level of detail of a clip whose window holds about `estimate` notes
-/// (`NoteStore::estimate_in_range`: an upper bound, no note visited) over
-/// `width` physical pixels, with `exact_left` exact rectangles still
-/// available this frame ([`FRAME_EXACT`] minus those drawn).
+/// The level of detail of a clip whose window holds about `estimate` notes (`NoteStore::estimate_in_range`: an upper
+/// bound, no note visited) over `width` physical pixels, with `exact_left` exact rectangles still available this frame
+/// ([`FRAME_EXACT`] minus those drawn).
 pub fn mini_lod(estimate: usize, width: f64, exact_left: usize) -> MiniLod {
     // NaN counts as a sliver.
     if width.is_nan() || width < MIN_RASTER_WIDTH {
@@ -58,12 +54,7 @@ pub fn mini_lod(estimate: usize, width: f64, exact_left: usize) -> MiniLod {
 /// The texel rows of a clip body `rows` physical pixels tall: the largest
 /// [`ROW_BUCKETS`] entry at or below it (the smallest for a lower body).
 pub fn row_bucket(rows: f64) -> usize {
-    ROW_BUCKETS
-        .iter()
-        .rev()
-        .copied()
-        .find(|&b| b as f64 <= rows)
-        .unwrap_or(ROW_BUCKETS[0])
+    ROW_BUCKETS.iter().rev().copied().find(|&b| b as f64 <= rows).unwrap_or(ROW_BUCKETS[0])
 }
 
 /// Lowest and highest key of `store`'s notes (`None`: no notes). O(notes):
@@ -77,17 +68,12 @@ pub fn used_keys(store: &NoteStore) -> Option<(u8, u8)> {
     k
 }
 
-/// The pitch axis of a content using keys `used` (`None`: not known yet —
-/// the whole key range): padded by [`KEY_PAD`] keys, at least [`MIN_KEYS`]
-/// tall (grown on both sides, kept inside `keys`), folded onto `rows` texel
-/// rows.
+/// The pitch axis of a content using keys `used` (`None`: not known yet — the whole key range): padded by [`KEY_PAD`]
+/// keys, at least [`MIN_KEYS`] tall (grown on both sides, kept inside `keys`), folded onto `rows` texel rows.
 pub fn fold_for(used: Option<(u8, u8)>, keys: KeyRange, rows: usize) -> KeyFold {
     let top = (keys.keys() - 1) as i32;
     let (lo, hi) = match used {
-        Some((lo, hi)) => (
-            (i32::from(lo) - i32::from(KEY_PAD)).max(0),
-            (i32::from(hi) + i32::from(KEY_PAD)).min(top),
-        ),
+        Some((lo, hi)) => ((i32::from(lo) - i32::from(KEY_PAD)).max(0), (i32::from(hi) + i32::from(KEY_PAD)).min(top)),
         None => (0, top),
     };
     let (mut lo, mut hi) = (lo.min(hi), lo.max(hi));
@@ -106,8 +92,7 @@ pub fn fold_for(used: Option<(u8, u8)>, keys: KeyRange, rows: usize) -> KeyFold 
 /// One note of a clip, drawn exactly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MiniNote {
-    /// Song ticks `[start, end)` (the note's full length: the caller clips
-    /// it to the clip rectangle).
+    /// Song ticks `[start, end)` (the note's full length: the caller clips it to the clip rectangle).
     pub start: u64,
     pub end: u64,
     pub pitch: u8,
@@ -115,18 +100,10 @@ pub struct MiniNote {
     pub velocity: u8,
 }
 
-/// The notes a clip plays — those starting in content ticks `[offset,
-/// offset + length)` — moved to song ticks (the clip starts at song tick
-/// `start`), in stored order; `None` when there are more than `limit` (the
-/// caller draws the raster instead). Visits at most the notes overlapping
-/// the window plus one.
-pub fn exact_notes(
-    store: &NoteStore,
-    offset: u64,
-    length: u64,
-    start: u64,
-    limit: usize,
-) -> Option<Vec<MiniNote>> {
+/// The notes a clip plays — those starting in content ticks `[offset, offset + length)` — moved to song ticks (the clip
+/// starts at song tick `start`), in stored order; `None` when there are more than `limit` (the caller draws the raster
+/// instead). Visits at most the notes overlapping the window plus one.
+pub fn exact_notes(store: &NoteStore, offset: u64, length: u64, start: u64, limit: usize) -> Option<Vec<MiniNote>> {
     let end = offset.saturating_add(length);
     if end <= offset {
         return Some(Vec::new());
@@ -239,9 +216,7 @@ mod tests {
         // Window 960 .. 1,920 placed at song tick 10,000.
         let n = exact_notes(&s, 960, 960, 10_000, 100).unwrap();
         assert_eq!(
-            n.iter()
-                .map(|m| (m.start, m.end, m.pitch))
-                .collect::<Vec<_>>(),
+            n.iter().map(|m| (m.start, m.end, m.pitch)).collect::<Vec<_>>(),
             vec![(10_000, 10_100, 60), (10_959, 10_969, 61)]
         );
         // The limit: more notes than allowed → the raster.

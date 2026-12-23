@@ -3,61 +3,48 @@
 //!
 //! A native PlumSpirit project can hold things a MIDI file cannot always represent:
 //!
-//! * **Exact decimal tempos** ([`Bpm`]). MIDI stores tempo as an integer number of
-//!   microseconds per quarter note in 24 bits, so most decimal BPMs are rounded and
-//!   BPMs outside roughly 3.58–60,000,000 cannot be stored at all.
+//! * **Exact decimal tempos** ([`Bpm`]). MIDI stores tempo as an integer number of microseconds per quarter note in 24
+//!   bits, so most decimal BPMs are rounded and BPMs outside roughly 3.58–60,000,000 cannot be stored at all.
 //! * **Linear tempo ramps.** MIDI only has tempo *changes*, so a ramp is written as
 //!   a series of steps (see *Tempo ramps* below).
 //! * **A PPQN above 32,767**, the largest resolution a MIDI header can declare.
 //! * **Chapter spans**, which MIDI has no event for (see `seqspec`).
 //!
-//! [`plan_export`] inspects the document and returns an [`ExportPlan`] describing
-//! exactly what will be written: the header division word, an optional tick
-//! rescale and every Conductor event (tempo, time signatures, markers) of the
-//! first track. [`ExportPlan::needs_approval`] tells the UI whether the conversion
-//! is materially lossy (or changes the timebase) and must be confirmed;
-//! [`ExportPlan::disclosures`] gives the user-facing explanation, and
-//! [`ExportPlan::blockers`] lists what makes an export impossible. The document is
-//! never modified — the plan is applied while streaming the file, and the export
-//! validator re-reads the file against the same plan.
+//! [`plan_export`] inspects the document and returns an [`ExportPlan`] describing exactly what will be written: the
+//! header division word, an optional tick rescale and every Conductor event (tempo, time signatures, markers) of the
+//! first track. [`ExportPlan::needs_approval`] tells the UI whether the conversion is materially lossy (or changes the
+//! timebase) and must be confirmed; [`ExportPlan::disclosures`] gives the user-facing explanation, and
+//! [`ExportPlan::blockers`] lists what makes an export impossible. The document is never modified — the plan is applied
+//! while streaming the file, and the export validator re-reads the file against the same plan.
 //!
 //! # Where Conductor events go
 //!
-//! Format 0 and 1 files carry their tempo map in the first track, so Conductor
-//! events are written into the first track, merged with its own events. An event
-//! that came from the first track on import returns to its original place among
-//! that track's events at its tick; everything else is placed before the notes of
-//! its tick, after the track's other events there. Format 2 files keep tempo and
-//! meter inside their sequences, so nothing is added to them.
+//! Format 0 and 1 files carry their tempo map in the first track, so Conductor events are written into the first track,
+//! merged with its own events. An event that came from the first track on import returns to its original place among
+//! that track's events at its tick; everything else is placed before the notes of its tick, after the track's other
+//! events there. Format 2 files keep tempo and meter inside their sequences, so nothing is added to them.
 //!
 //! # Tempo ramps
 //!
-//! A linear ramp is split into steps by recursive halving until, for every step,
-//! the largest difference between the exact ramp time and the step's time is at
-//! most the tolerance (0.5 ms by default). Each step's tempo is chosen so the time
-//! at the end of the step matches the exact ramp (rounding to whole microseconds
-//! is carried forward, so it does not accumulate); the ramp's end tempo is written
-//! at its end point. The total number of generated steps is bounded; a project that
-//! would exceed the budget is exported with a coarser tolerance only after the user
-//! approves it (the disclosure states the resulting accuracy), and refused if even
-//! a one-second tolerance does not fit.
+//! A linear ramp is split into steps by recursive halving until, for every step, the largest difference between the
+//! exact ramp time and the step's time is at most the tolerance (0.5 ms by default). Each step's tempo is chosen so the
+//! time at the end of the step matches the exact ramp (rounding to whole microseconds is carried forward, so it does
+//! not accumulate); the ramp's end tempo is written at its end point. The total number of generated steps is bounded; a
+//! project that would exceed the budget is exported with a coarser tolerance only after the user approves it (the
+//! disclosure states the resulting accuracy), and refused if even a one-second tolerance does not fit.
 //!
 //! # Tick rescaling
 //!
-//! `new_tick = round_half_up(tick × to / from)` in 128-bit integer arithmetic. The
-//! mapping is monotonic, so events keep their order (events are streamed in their
-//! original order and only their ticks are mapped). The target resolution is chosen
-//! so that as many positions as possible stay exact:
+//! `new_tick = round_half_up(tick × to / from)` in 128-bit integer arithmetic. The mapping is monotonic, so events keep
+//! their order (events are streamed in their original order and only their ticks are mapped). The target resolution is
+//! chosen so that as many positions as possible stay exact:
 //!
-//! 1. Let `G` be the GCD of the PPQN and every tick in the project. A target maps
-//!    every position exactly iff it is a multiple of `PPQN / G`. If such a target
-//!    fits, nothing moves; PlumSpirit prefers the largest divisor of the PPQN (at
-//!    least 960), then 30,720, then the largest fitting multiple.
-//! 2. Otherwise the largest divisor of the PPQN that fits (at least 960) is used,
-//!    so every tick that is a multiple of `PPQN / target` stays exact; if no
-//!    divisor gives at least 960 PPQN, 30,720 PPQN is used. Each moved position
-//!    changes by at most half a tick of the new resolution; the number of moved
-//!    notes is reported.
+//! 1. Let `G` be the GCD of the PPQN and every tick in the project. A target maps every position exactly iff it is a
+//!    multiple of `PPQN / G`. If such a target fits, nothing moves; PlumSpirit prefers the largest divisor of the PPQN
+//!    (at least 960), then 30,720, then the largest fitting multiple.
+//! 2. Otherwise the largest divisor of the PPQN that fits (at least 960) is used, so every tick that is a multiple of
+//!    `PPQN / target` stays exact; if no divisor gives at least 960 PPQN, 30,720 PPQN is used. Each moved position
+//!    changes by at most half a tick of the new resolution; the number of moved notes is reported.
 
 use crate::midi::group_digits;
 use crate::midi::seqspec;
@@ -68,8 +55,8 @@ use crate::model::events::meta;
 use crate::model::events::{RawEvent, RawKind};
 use crate::model::note::MAX_PITCH;
 use crate::model::placed::{
-    PlacedEvents, PlacedLane, PlacedNotes, placed_channel_sub_pairs, placed_event_count,
-    placed_last_event_tick, placed_len, placed_max_end,
+    PlacedEvents, PlacedLane, PlacedNotes, placed_channel_sub_pairs, placed_event_count, placed_last_event_tick,
+    placed_len, placed_max_end,
 };
 use crate::model::project::{Bpm, KeyRange, MidiTempo, TempoFidelity};
 use crate::model::tempo::{TempoValue, ramp_span_seconds};
@@ -124,59 +111,41 @@ pub enum PlanKind {
     /// `FF 51 03` with this many microseconds per quarter note.
     Tempo(u32),
     /// A meta event whose payload is `arena[offset..offset + len]`.
-    Meta {
-        meta_type: u8,
-        offset: u32,
-        len: u32,
-    },
-    /// A SysEx event (`F0 len payload`) whose payload is `arena[offset..offset +
-    /// len]` (Universal Master Volume).
+    Meta { meta_type: u8, offset: u32, len: u32 },
+    /// A SysEx event (`F0 len payload`) whose payload is `arena[offset..offset + len]` (Universal Master Volume).
     SysEx { offset: u32, len: u32 },
-    /// v1.0-Launch L-C04: Program Change 0 — the General MIDI default
-    /// instrument — on this channel (0–15), the neutral control event
-    /// [`ExportOptions::player_safe_start`] writes ([`DEFAULT_PROGRAM`]).
+    /// v1.0-Launch L-C04: Program Change 0 — the General MIDI default instrument — on this channel (0–15), the neutral
+    /// control event [`ExportOptions::player_safe_start`] writes ([`DEFAULT_PROGRAM`]).
     DefaultProgram(u8),
     /// v1.0-Launch L-S51: Channel Volume (CC 7) 0 on this channel — mutes the
     /// channel of the [`LoudnessReference`] ([`VOLUME_ZERO`]).
     VolumeZero(u8),
-    /// v1.0-Launch L-S51: the [`LoudnessReference`] note's Note On
-    /// (velocity 127) on `channel`, `key`.
+    /// v1.0-Launch L-S51: the [`LoudnessReference`] note's Note On (velocity 127) on `channel`, `key`.
     ReferenceOn { channel: u8, key: u8 },
-    /// v1.0-Launch L-S51: its Note Off (`0x80`, release velocity 0) at the
-    /// same tick (a zero-length note).
+    /// v1.0-Launch L-S51: its Note Off (`0x80`, release velocity 0) at the same tick (a zero-length note).
     ReferenceOff { channel: u8, key: u8 },
 }
 
-/// v1.0-Launch L-S51: Channel Volume 0 (`Bn 07 00`) on each channel, as the
-/// events [`PlanKind::VolumeZero`] writes.
+/// v1.0-Launch L-S51: Channel Volume 0 (`Bn 07 00`) on each channel, as the events [`PlanKind::VolumeZero`] writes.
 pub static VOLUME_ZERO: [RawKind; 16] = {
-    let mut a = [RawKind::Channel {
-        status: 0xB0,
-        data: [7, 0],
-    }; 16];
+    let mut a = [RawKind::Channel { status: 0xB0, data: [7, 0] }; 16];
     let mut ch = 0;
     while ch < 16 {
-        a[ch] = RawKind::Channel {
-            status: 0xB0 | ch as u8,
-            data: [7, 0],
-        };
+        a[ch] = RawKind::Channel { status: 0xB0 | ch as u8, data: [7, 0] };
         ch += 1;
     }
     a
 };
 
-/// v1.0-Launch L-S51 ([`ExportOptions::loudness_reference`]): Piano From
-/// Above multiplies every Note On velocity by up to 127 ÷ the file's loudest
-/// velocity, so a song whose notes are all quiet plays loud there. One
-/// silent note at velocity 127 makes the loudest velocity 127 and the factor
-/// 1: a zero-length note on an otherwise unused channel whose Channel Volume
-/// is set to 0 at the start, on the song's lowest key (so a "keys of the song"
-/// view keeps its range), at the first track's end (long after the volume
-/// change, so no player can sound it before the channel is muted).
+/// v1.0-Launch L-S51 ([`ExportOptions::loudness_reference`]): Piano From Above multiplies every Note On velocity by up
+/// to 127 ÷ the file's loudest velocity, so a song whose notes are all quiet plays loud there. One silent note at
+/// velocity 127 makes the loudest velocity 127 and the factor 1: a zero-length note on an otherwise unused channel
+/// whose Channel Volume is set to 0 at the start, on the song's lowest key (so a "keys of the song" view keeps its
+/// range), at the first track's end (long after the volume change, so no player can sound it before the channel is
+/// muted).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoudnessReference {
-    /// MIDI channel 0–15 (never one the song uses; never 10, the drum
-    /// channel).
+    /// MIDI channel 0–15 (never one the song uses; never 10, the drum channel).
     pub channel: u8,
     pub key: u8,
     /// Document tick of the zero-length note (the first track's end).
@@ -185,19 +154,12 @@ pub struct LoudnessReference {
     pub loudest: u8,
 }
 
-/// v1.0-Launch L-C04: Program Change 0 on each channel, as the events
-/// [`PlanKind::DefaultProgram`] writes.
+/// v1.0-Launch L-C04: Program Change 0 on each channel, as the events [`PlanKind::DefaultProgram`] writes.
 pub static DEFAULT_PROGRAM: [RawKind; 16] = {
-    let mut a = [RawKind::Channel {
-        status: 0xC0,
-        data: [0, 0],
-    }; 16];
+    let mut a = [RawKind::Channel { status: 0xC0, data: [0, 0] }; 16];
     let mut ch = 0;
     while ch < 16 {
-        a[ch] = RawKind::Channel {
-            status: 0xC0 | ch as u8,
-            data: [0, 0],
-        };
+        a[ch] = RawKind::Channel { status: 0xC0 | ch as u8, data: [0, 0] };
         ch += 1;
     }
     a
@@ -266,13 +228,11 @@ pub struct ExportPlan {
     /// Per track (by index): the Track Properties correction applied on export,
     /// `None` for an unchanged track. Empty when corrections are not applied.
     pub corrections: Vec<Option<Correction>>,
-    /// Per track: its events with the tick correction applied (only for tracks
-    /// whose tick correction moves events).
+    /// Per track: its events with the tick correction applied (only for tracks whose tick correction moves events).
     pub corrected_events: Vec<Option<Vec<RawEvent>>>,
     /// What the corrections do to each corrected track.
     pub correction_reports: Vec<CorrectionReport>,
-    /// Tracks that have corrections but were exported without them (the user
-    /// chose to export the original data).
+    /// Tracks that have corrections but were exported without them (the user chose to export the original data).
     pub corrections_skipped: usize,
     /// Reasons the document cannot be exported at all (nothing is written).
     pub blockers: Vec<String>,
@@ -283,31 +243,25 @@ pub struct ExportPlan {
     pub structure: StructureReport,
     /// v0.9: notes above key 127 and what happens to them.
     pub wide: WideKeyReport,
-    /// v0.9 (V09-0050): every channel message is written with its status
-    /// byte ([`ExportOptions::explicit_status`]).
+    /// v0.9 (V09-0050): every channel message is written with its status byte ([`ExportOptions::explicit_status`]).
     pub explicit_status: bool,
-    /// v1.0-Launch L-C04: the channel (0–15) that gets a Program Change 0 at
-    /// tick 0 because the file would otherwise hold no controller, program
-    /// change, channel pressure or pitch bend
-    /// ([`ExportOptions::player_safe_start`]); `None`: nothing added.
+    /// v1.0-Launch L-C04: the channel (0–15) that gets a Program Change 0 at tick 0 because the file would otherwise
+    /// hold no controller, program change, channel pressure or pitch bend ([`ExportOptions::player_safe_start`]);
+    /// `None`: nothing added.
     pub player_safe_start: Option<u8>,
-    /// v1.0-Launch L-S51: the silent loudness reference written
-    /// ([`ExportOptions::loudness_reference`]); `None`: none.
+    /// v1.0-Launch L-S51: the silent loudness reference written ([`ExportOptions::loudness_reference`]); `None`: none.
     pub loudness_reference: Option<LoudnessReference>,
-    /// v1.0-Launch L-S51: why the reference that was asked for is not written
-    /// (every usable channel is in use).
+    /// v1.0-Launch L-S51: why the reference that was asked for is not written (every usable channel is in use).
     pub loudness_reference_skipped: Option<String>,
-    /// v0.9 clips (`docs/EXPORT_PLAN.md` D2): per track, what a track that is
-    /// not simply its own identity clip exports — its placements' notes, read
-    /// in place, and its placed events. Empty while the clips are the
-    /// identity; `None` for a track that exports its own notes and events.
+    /// v0.9 clips (`docs/EXPORT_PLAN.md` D2): per track, what a track that is not simply its own identity clip exports
+    /// — its placements' notes, read in place, and its placed events. Empty while the clips are the identity; `None`
+    /// for a track that exports its own notes and events.
     pub placed: Vec<Option<PlacedTrack>>,
 }
 
-/// What a track with clips exports (v0.9): the notes and channel events its
-/// unmuted placements play and the track's own other events (name, text,
-/// SysEx …, where they are), as `PlumDocument::materialize_placements` would
-/// hold them — read in place, nothing copied (`model::placed`).
+/// What a track with clips exports (v0.9): the notes and channel events its unmuted placements play and the track's own
+/// other events (name, text, SysEx …, where they are), as `PlumDocument::materialize_placements` would hold them — read
+/// in place, nothing copied (`model::placed`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedTrack {
     /// The unmuted placements, in placement order (shared notes and events).
@@ -318,37 +272,23 @@ pub struct PlacedTrack {
     pub events: usize,
     /// Latest of those events' ticks.
     pub last_event: Option<u64>,
-    /// Latest note end or event, or the track's explicit end (as
-    /// [`Track::content_end_tick`]).
+    /// Latest note end or event, or the track's explicit end (as [`Track::content_end_tick`]).
     pub end: u64,
 }
 
 impl PlacedTrack {
     fn new(track: &Track, placed: &[crate::model::PlacedContent<'_>]) -> Self {
-        let lanes: Vec<PlacedLane> = placed
-            .iter()
-            .filter(|pc| !pc.placement.muted)
-            .map(PlacedLane::of)
-            .collect();
+        let lanes: Vec<PlacedLane> = placed.iter().filter(|pc| !pc.placement.muted).map(PlacedLane::of).collect();
         let own = track.events.events();
         let last_event = placed_last_event_tick(own, &lanes);
-        let end = placed_max_end(&lanes)
-            .unwrap_or(0)
-            .max(last_event.unwrap_or(0))
-            .max(track.end_of_track_tick.unwrap_or(0));
-        PlacedTrack {
-            notes: placed_len(&lanes),
-            events: placed_event_count(own, &lanes),
-            last_event,
-            lanes,
-            end,
-        }
+        let end =
+            placed_max_end(&lanes).unwrap_or(0).max(last_event.unwrap_or(0)).max(track.end_of_track_tick.unwrap_or(0));
+        PlacedTrack { notes: placed_len(&lanes), events: placed_event_count(own, &lanes), last_event, lanes, end }
     }
 }
 
-/// The events of one track as export writes them, in order: `(tick in
-/// document ticks, event)` — the event's own tick is its content tick for
-/// a placed event. Nothing is copied.
+/// The events of one track as export writes them, in order: `(tick in document ticks, event)` — the event's own tick is
+/// its content tick for a placed event. Nothing is copied.
 pub enum ExportEvents<'a> {
     /// A track's own events, or the plan's corrected copy of them.
     Slice(std::slice::Iter<'a, RawEvent>),
@@ -368,19 +308,17 @@ impl<'a> Iterator for ExportEvents<'a> {
     }
 }
 
-/// One `MTrk` chunk of the exported file. A track normally becomes one chunk;
-/// when several of its subchannels share a MIDI channel and the user keeps
-/// subchannels apart, the extra subchannels go into additional chunks
-/// ("layers") right after it, holding only notes.
+/// One `MTrk` chunk of the exported file. A track normally becomes one chunk; when several of its subchannels share a
+/// MIDI channel and the user keeps subchannels apart, the extra subchannels go into additional chunks ("layers") right
+/// after it, holding only notes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputTrack {
     /// Document track whose content the chunk carries.
     pub track: usize,
     /// 0: the track's own chunk (its events, plus the Conductor for track 0).
     pub layer: u32,
-    /// (MIDI channel, subchannel) pairs whose notes the chunk carries, sorted;
-    /// `None` = every note of the track. A layer holds at most one subchannel
-    /// per MIDI channel.
+    /// (MIDI channel, subchannel) pairs whose notes the chunk carries, sorted; `None` = every note of the track. A
+    /// layer holds at most one subchannel per MIDI channel.
     pub pairs: Option<Vec<(u8, u32)>>,
     /// `pairs` as a per-channel lookup (O(1) per note while writing).
     pub slots: Option<[Option<u32>; 16]>,
@@ -401,24 +339,14 @@ impl OutputTrack {
     }
 
     fn plain(track: usize) -> Self {
-        OutputTrack {
-            track,
-            layer: 0,
-            pairs: None,
-            slots: None,
-            record: None,
-            name: None,
-        }
+        OutputTrack { track, layer: 0, pairs: None, slots: None, record: None, name: None }
     }
 
     /// Per-channel lookup of a layer's pairs (each channel at most once).
     fn slots_of(pairs: &[(u8, u32)]) -> [Option<u32>; 16] {
         let mut s = [None; 16];
         for &(ch, sub) in pairs {
-            debug_assert!(
-                s[usize::from(ch & 0x0F)].is_none(),
-                "one subchannel per channel"
-            );
+            debug_assert!(s[usize::from(ch & 0x0F)].is_none(), "one subchannel per channel");
             s[usize::from(ch & 0x0F)] = Some(sub);
         }
         s
@@ -443,13 +371,11 @@ pub struct StructureReport {
     pub metadata: bool,
 }
 
-/// What a Standard MIDI export does with notes above key 127 (v0.9
-/// 256-Key Mode, §061): MIDI 1.0 keys stop at 127, so such a note is never
-/// written as if it were a Standard MIDI note.
+/// What a Standard MIDI export does with notes above key 127 (v0.9 256-Key Mode, §061): MIDI 1.0 keys stop at 127, so
+/// such a note is never written as if it were a Standard MIDI note.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WideKeys {
-    /// Nothing is written while such notes exist (a blocker names them; the
-    /// user chooses one of the other policies).
+    /// Nothing is written while such notes exist (a blocker names them; the user chooses one of the other policies).
     #[default]
     Reject,
     /// They are left out of the file.
@@ -459,24 +385,17 @@ pub enum WideKeys {
     Fold,
     /// Set to key 127.
     Clamp,
-    /// EXPERIMENTAL / NON-STANDARD (§062): kept, written the way Kiva reads
-    /// 256-key files — the note byte unmasked (0x80–0xFF) right after an
-    /// explicit Note On / Off status byte. The result is not a Standard MIDI
-    /// file; PlumSpirit reads it back only with 256-key import.
+    /// EXPERIMENTAL / NON-STANDARD (§062): kept, written the way Kiva reads 256-key files — the note byte unmasked
+    /// (0x80–0xFF) right after an explicit Note On / Off status byte. The result is not a Standard MIDI file;
+    /// PlumSpirit reads it back only with 256-key import.
     Experimental,
 }
 
 impl WideKeys {
-    pub const ALL: [WideKeys; 5] = [
-        WideKeys::Reject,
-        WideKeys::Discard,
-        WideKeys::Fold,
-        WideKeys::Clamp,
-        WideKeys::Experimental,
-    ];
+    pub const ALL: [WideKeys; 5] =
+        [WideKeys::Reject, WideKeys::Discard, WideKeys::Fold, WideKeys::Clamp, WideKeys::Experimental];
 
-    /// The key written for `pitch` (`None`: the note is left out). Keys
-    /// 0–127 are always written unchanged.
+    /// The key written for `pitch` (`None`: the note is left out). Keys 0–127 are always written unchanged.
     pub fn map(self, pitch: u8) -> Option<u8> {
         if pitch <= MAX_PITCH {
             return Some(pitch);
@@ -492,8 +411,7 @@ impl WideKeys {
         }
     }
 
-    /// Whether keys above 127 are written as they are (the non-standard
-    /// experimental file).
+    /// Whether keys above 127 are written as they are (the non-standard experimental file).
     pub fn writes_wide(self) -> bool {
         self == WideKeys::Experimental
     }
@@ -530,8 +448,7 @@ impl WideKeyReport {
         self.notes > 0 || self.raw_events > 0
     }
 
-    /// Whether the written file is the non-standard experimental one (keys
-    /// above 127 exist and the policy writes them).
+    /// Whether the written file is the non-standard experimental one (keys above 127 exist and the policy writes them).
     pub fn non_standard(&self) -> bool {
         self.any() && self.policy.writes_wide()
     }
@@ -551,27 +468,21 @@ pub struct ExportOptions {
     pub split_subchannels: bool,
     /// v0.9: notes above key 127 (see [`WideKeys`]).
     pub wide_keys: WideKeys,
-    /// v0.9 §069 / §246 (V09-0050): "Maximum Compatibility" — every channel
-    /// message gets its status byte. Off (default): running status, the
-    /// standard compact form ("compressed"). Both are valid MIDI and hold the
-    /// same events.
+    /// v0.9 §069 / §246 (V09-0050): "Maximum Compatibility" — every channel message gets its status byte. Off
+    /// (default): running status, the standard compact form ("compressed"). Both are valid MIDI and hold the same
+    /// events.
     pub explicit_status: bool,
-    /// v1.0-Launch L-C04 (§005): when the file would hold no controller,
-    /// program change, channel pressure or pitch bend at all, write one
-    /// Program Change 0 (the General MIDI default instrument, so nothing
-    /// sounds different) at tick 0 on the lowest channel the notes use.
-    /// Kiva v1.1.18-1m's Pre-render audio engine stops responding on a file
-    /// that gives it no audio and no control event (every note below its
-    /// Audio Note Threshold and no control message —
-    /// `docs/references/v1_0_launch/KIVA_NOTES.md`). No note, velocity or
-    /// timing changes. Off here (the engine's plain export); the app turns it
-    /// on from its settings (default on).
+    /// v1.0-Launch L-C04 (§005): when the file would hold no controller, program change, channel pressure or pitch bend
+    /// at all, write one Program Change 0 (the General MIDI default instrument, so nothing sounds different) at tick 0
+    /// on the lowest channel the notes use. Kiva v1.1.18-1m's Pre-render audio engine stops responding on a file that
+    /// gives it no audio and no control event (every note below its Audio Note Threshold and no control message —
+    /// `docs/references/v1_0_launch/KIVA_NOTES.md`). No note, velocity or timing changes. Off here (the engine's plain
+    /// export); the app turns it on from its settings (default on).
     pub player_safe_start: bool,
-    /// v1.0-Launch L-S51 (owner request 2026-10-30): when the song's loudest
-    /// note is below velocity 127, add one silent loudness reference
-    /// ([`LoudnessReference`]) so Piano From Above's volume correction leaves
-    /// the velocities as they are. Adds one note (zero length, muted channel)
-    /// that every player counts; off by default, in the engine and the app.
+    /// v1.0-Launch L-S51 (owner request 2026-10-30): when the song's loudest note is below velocity 127, add one silent
+    /// loudness reference ([`LoudnessReference`]) so Piano From Above's volume correction leaves the velocities as they
+    /// are. Adds one note (zero length, muted channel) that every player counts; off by default, in the engine and the
+    /// app.
     pub loudness_reference: bool,
 }
 
@@ -590,31 +501,19 @@ impl Default for ExportOptions {
 }
 
 impl ExportOptions {
-    /// The options of the file the MIDI Player shows (v0.9 V09-S17,
-    /// `docs/PLAYER.md` P1): the default export, except that a 256-Key Mode
-    /// project keeps every key ([`WideKeys::Experimental`]), so the Player
-    /// shows all 256 keys and drops none.
+    /// The options of the file the MIDI Player shows (v0.9 V09-S17, `docs/PLAYER.md` P1): the default export, except
+    /// that a 256-Key Mode project keeps every key ([`WideKeys::Experimental`]), so the Player shows all 256 keys and
+    /// drops none.
     pub fn for_player(keys: KeyRange) -> ExportOptions {
         let wide_keys = match keys {
             KeyRange::Extended256 => WideKeys::Experimental,
             KeyRange::Standard => ExportOptions::default().wide_keys,
         };
-        ExportOptions {
-            wide_keys,
-            ..ExportOptions::default()
-        }
+        ExportOptions { wide_keys, ..ExportOptions::default() }
     }
 }
 
 impl ExportPlan {
-    /// A plan that writes the tracks as they are (no Conductor events).
-    pub fn passthrough(division_word: u16) -> Self {
-        ExportPlan {
-            division_word,
-            ..ExportPlan::default()
-        }
-    }
-
     /// Maps a document tick to the tick written to the file.
     #[inline]
     pub fn map_tick(&self, tick: u64) -> u64 {
@@ -640,23 +539,14 @@ impl ExportPlan {
 
     /// Number of `MTrk` chunks written.
     pub fn chunk_count(&self, doc: &PlumDocument) -> usize {
-        if self.outputs.is_empty() {
-            doc.track_count()
-        } else {
-            self.outputs.len()
-        }
+        if self.outputs.is_empty() { doc.track_count() } else { self.outputs.len() }
     }
 
-    /// The file format written: Format 0 becomes Format 1 when there are
-    /// several chunks.
+    /// The file format written: Format 0 becomes Format 1 when there are several chunks.
     pub fn format(&self, doc: &PlumDocument) -> crate::model::document::SmfFormat {
         use crate::model::document::SmfFormat;
         let f = doc.export_format();
-        if f == SmfFormat::SingleTrack && self.chunk_count(doc) > 1 {
-            SmfFormat::Parallel
-        } else {
-            f
-        }
+        if f == SmfFormat::SingleTrack && self.chunk_count(doc) > 1 { SmfFormat::Parallel } else { f }
     }
 
     /// Plain-language notes about how subtracks and subchannels are written
@@ -701,9 +591,8 @@ impl ExportPlan {
         self.corrections.get(index).and_then(Option::as_ref)
     }
 
-    /// Track `index`'s events as written, in order (its placed events with
-    /// clips; corrected when the tick correction moves them; without the
-    /// keys above 127 a standard file leaves out).
+    /// Track `index`'s events as written, in order (its placed events with clips; corrected when the tick correction
+    /// moves them; without the keys above 127 a standard file leaves out).
     pub fn events_of<'a>(&'a self, track: &'a Track, index: usize) -> ExportEvents<'a> {
         match self.corrected_events.get(index).and_then(Option::as_ref) {
             Some(v) => ExportEvents::Slice(v.iter()),
@@ -711,8 +600,7 @@ impl ExportPlan {
         }
     }
 
-    /// Track `index`'s events before corrections: its placed events with
-    /// clips, otherwise its own.
+    /// Track `index`'s events before corrections: its placed events with clips, otherwise its own.
     fn uncorrected_events<'a>(&'a self, track: &'a Track, index: usize) -> ExportEvents<'a> {
         match self.placed(index) {
             Some(p) => ExportEvents::Placed(PlacedEvents::new(track.events.events(), &p.lanes)),
@@ -728,14 +616,12 @@ impl ExportPlan {
         }
     }
 
-    /// Number of track `index`'s events written before corrections (preserved
-    /// events of the write statistics).
+    /// Number of track `index`'s events written before corrections (preserved events of the write statistics).
     pub fn event_count(&self, track: &Track, index: usize) -> usize {
         self.placed(index).map_or(track.events.len(), |p| p.events)
     }
 
-    /// What track `index` exports when it is not simply its own identity
-    /// clip (v0.9).
+    /// What track `index` exports when it is not simply its own identity clip (v0.9).
     #[inline]
     pub fn placed(&self, index: usize) -> Option<&PlacedTrack> {
         self.placed.get(index).and_then(Option::as_ref)
@@ -749,16 +635,12 @@ impl ExportPlan {
     /// Latest note end, event or explicit end of what track `index`
     /// exports, before corrections ([`Track::content_end_tick`]).
     pub fn content_end(&self, track: &Track, index: usize) -> u64 {
-        self.placed(index)
-            .map_or_else(|| track.content_end_tick(), |p| p.end)
+        self.placed(index).map_or_else(|| track.content_end_tick(), |p| p.end)
     }
 
-    /// Track `index`'s notes before corrections, muted ones included (the
-    /// plan's own passes over the notes).
+    /// Track `index`'s notes before corrections, muted ones included (the plan's own passes over the notes).
     fn notes_as_stored<'a>(
-        &'a self,
-        track: &'a Track,
-        index: usize,
+        &'a self, track: &'a Track, index: usize,
     ) -> Box<dyn Iterator<Item = crate::model::NoteRecord> + 'a> {
         match self.placed(index) {
             Some(p) => Box::new(PlacedNotes::new(&p.lanes)),
@@ -766,35 +648,26 @@ impl ExportPlan {
         }
     }
 
-    /// Latest corrected content tick of track `index` (notes and events), when
-    /// it is corrected.
+    /// Latest corrected content tick of track `index` (notes and events), when it is corrected.
     pub fn corrected_content_end(&self, index: usize) -> Option<u64> {
         self.correction(index)?;
-        self.correction_reports
-            .iter()
-            .find(|r| r.index == index)
-            .map(|r| r.content_end)
+        self.correction_reports.iter().find(|r| r.index == index).map(|r| r.content_end)
     }
 
-    /// True when the user must explicitly approve this export: the timebase
-    /// changes, a tempo cannot be stored within 0.1 %, or tempo ramps had to be
-    /// written less accurately than the default, or (v0.9) keys above 127 are
-    /// left out, moved or written non-standard.
+    /// True when the user must explicitly approve this export: the timebase changes, a tempo cannot be stored within
+    /// 0.1 %, or tempo ramps had to be written less accurately than the default, or (v0.9) keys above 127 are left out,
+    /// moved or written non-standard.
     pub fn needs_approval(&self) -> bool {
         self.rescale.is_some()
             || self.tempo.worst().is_material()
             || self.tempo.coarsened
             || self.tempo.clamped_steps > 0
-            || self
-                .correction_reports
-                .iter()
-                .any(|r| r.clamped > 0 || r.outside_range > 0)
+            || self.correction_reports.iter().any(|r| r.clamped > 0 || r.outside_range > 0)
             || (self.wide.any() && self.wide.policy != WideKeys::Reject)
     }
 
-    /// What the export does with keys above 127 (v0.9 §061 / §062), never
-    /// silent: `None` when the export meets no such key, or when the policy
-    /// is [`WideKeys::Reject`] (the blocker explains it).
+    /// What the export does with keys above 127 (v0.9 §061 / §062), never silent: `None` when the export meets no such
+    /// key, or when the policy is [`WideKeys::Reject`] (the blocker explains it).
     pub fn wide_disclosure(&self) -> Option<String> {
         let w = &self.wide;
         if !w.any() {
@@ -803,10 +676,7 @@ impl ExportPlan {
         let h = w.highest;
         let notes = group_digits(w.notes);
         let left_out = if w.raw_events > 0 {
-            format!(
-                " {} unmatched Note On / Off event(s) above key 127 are left out.",
-                group_digits(w.raw_events)
-            )
+            format!(" {} unmatched Note On / Off event(s) above key 127 are left out.", group_digits(w.raw_events))
         } else {
             String::new()
         };
@@ -824,10 +694,7 @@ impl ExportPlan {
             ),
             WideKeys::Experimental => {
                 let unmatched = if w.raw_events > 0 {
-                    format!(
-                        " and {} unmatched Note On / Off event(s)",
-                        group_digits(w.raw_events)
-                    )
+                    format!(" and {} unmatched Note On / Off event(s)", group_digits(w.raw_events))
                 } else {
                     String::new()
                 };
@@ -838,8 +705,7 @@ impl ExportPlan {
         })
     }
 
-    /// Plain-language description of every conversion (empty when the file
-    /// represents the project exactly).
+    /// Plain-language description of every conversion (empty when the file represents the project exactly).
     pub fn disclosures(&self) -> Vec<String> {
         let mut out = self.blockers.clone();
         out.extend(self.wide_disclosure());
@@ -869,13 +735,10 @@ impl ExportPlan {
         }
         let t = &self.tempo;
         if let Some(first) = t.lossy.first() {
-            let written = Bpm::from_micros_per_quarter(first.midi.micros)
-                .map_or_else(|| "?".to_owned(), |b| b.to_string());
+            let written =
+                Bpm::from_micros_per_quarter(first.midi.micros).map_or_else(|| "?".to_owned(), |b| b.to_string());
             let others = if t.lossy.len() > 1 {
-                format!(
-                    " ({} tempo value(s) in total are converted like this.)",
-                    t.lossy.len()
-                )
+                format!(" ({} tempo value(s) in total are converted like this.)", t.lossy.len())
             } else {
                 String::new()
             };
@@ -994,18 +857,8 @@ fn conductor_ticks(doc: &PlumDocument) -> Vec<u64> {
     let c = doc.conductor();
     let mut v: Vec<u64> = Vec::new();
     if c.timing_editable() {
-        v.extend(
-            c.tempo_points()
-                .iter()
-                .filter(|p| !p.implicit)
-                .map(|p| p.tick),
-        );
-        v.extend(
-            c.time_signatures()
-                .iter()
-                .filter(|s| !s.implicit)
-                .map(|s| s.tick),
-        );
+        v.extend(c.tempo_points().iter().filter(|p| !p.implicit).map(|p| p.tick));
+        v.extend(c.time_signatures().iter().filter(|s| !s.implicit).map(|s| s.tick));
     }
     if c.markers_editable() {
         for m in c.markers() {
@@ -1021,11 +874,9 @@ fn conductor_ticks(doc: &PlumDocument) -> Vec<u64> {
 
 /// Chooses a target resolution for `ppqn > 32,767` (see module docs).
 ///
-/// With `G = gcd(ppqn, every tick)`, a target `to` maps every tick exactly iff
-/// `q = ppqn / G` divides `to`. Preference among exact targets: the largest
-/// divisor of the PPQN (at least 960), then 30,720, then the largest multiple of
-/// `q`. Without an exact target: the largest divisor of the PPQN (at least 960),
-/// otherwise 30,720.
+/// With `G = gcd(ppqn, every tick)`, a target `to` maps every tick exactly iff `q = ppqn / G` divides `to`. Preference
+/// among exact targets: the largest divisor of the PPQN (at least 960), then 30,720, then the largest multiple of `q`.
+/// Without an exact target: the largest divisor of the PPQN (at least 960), otherwise 30,720.
 fn choose_target(doc: &PlumDocument, plan: &ExportPlan, ppqn: u32) -> u32 {
     let p = u64::from(ppqn);
     let max = u64::from(MAX_SMF_PPQN);
@@ -1050,10 +901,8 @@ fn choose_target(doc: &PlumDocument, plan: &ExportPlan, ppqn: u32) -> u32 {
         g = gcd(g, super::export::planned_eot_unmapped(t, i, plan));
     }
     let q = p / g.max(1);
-    let fitting: Vec<u64> = divisors(p)
-        .into_iter()
-        .filter(|&d| d <= max && d >= u64::from(MIN_DIVISOR_TARGET))
-        .collect();
+    let fitting: Vec<u64> =
+        divisors(p).into_iter().filter(|&d| d <= max && d >= u64::from(MIN_DIVISOR_TARGET)).collect();
     if q <= max {
         if let Some(&d) = fitting.iter().rev().find(|&&d| d.is_multiple_of(q)) {
             return d as u32;
@@ -1068,22 +917,14 @@ fn choose_target(doc: &PlumDocument, plan: &ExportPlan, ppqn: u32) -> u32 {
 
 fn analyse_rescale(doc: &PlumDocument, plan: &ExportPlan, from: u32, to: u32) -> Rescale {
     let exact_at = |t: u64| (u128::from(t) * u128::from(to)).is_multiple_of(u128::from(from));
-    let mut r = Rescale {
-        from_ppqn: from,
-        to_ppqn: to,
-        exact: true,
-        notes_moved: 0,
-        events_moved: 0,
-        notes_collapsed: 0,
-    };
+    let mut r =
+        Rescale { from_ppqn: from, to_ppqn: to, exact: true, notes_moved: 0, events_moved: 0, notes_collapsed: 0 };
     for (i, t) in doc.tracks().iter().enumerate() {
         for n in super::export::export_notes(t, i, plan) {
             let end = n.end_tick();
             if !exact_at(n.start_tick) || !exact_at(end) {
                 r.notes_moved += 1;
-                if n.duration_ticks > 0
-                    && rescale_tick(n.start_tick, from, to) == rescale_tick(end, from, to)
-                {
+                if n.duration_ticks > 0 && rescale_tick(n.start_tick, from, to) == rescale_tick(end, from, to) {
                     r.notes_collapsed += 1;
                 }
             }
@@ -1097,10 +938,7 @@ fn analyse_rescale(doc: &PlumDocument, plan: &ExportPlan, from: u32, to: u32) ->
             r.events_moved += 1;
         }
     }
-    r.events_moved += conductor_ticks(doc)
-        .into_iter()
-        .filter(|&t| !exact_at(t))
-        .count() as u64;
+    r.events_moved += conductor_ticks(doc).into_iter().filter(|&t| !exact_at(t)).count() as u64;
     r.exact = r.notes_moved == 0 && r.events_moved == 0;
     r
 }
@@ -1113,22 +951,13 @@ struct RampStep {
     clamped: bool,
 }
 
-/// Splits a linear ramp from `b0` to `b1` BPM over `len` ticks into tempo steps
-/// whose timing stays within `tol_s` seconds of the exact ramp (see module docs).
-/// `None` when more than `*budget` steps would be needed.
-fn ramp_steps(
-    ppqn: u64,
-    b0: f64,
-    b1: f64,
-    len: u64,
-    tol_s: f64,
-    budget: &mut usize,
-) -> Option<Vec<RampStep>> {
+/// Splits a linear ramp from `b0` to `b1` BPM over `len` ticks into tempo steps whose timing stays within `tol_s`
+/// seconds of the exact ramp (see module docs). `None` when more than `*budget` steps would be needed.
+fn ramp_steps(ppqn: u64, b0: f64, b1: f64, len: u64, tol_s: f64, budget: &mut usize) -> Option<Vec<RampStep>> {
     let slope = (b1 - b0) / len as f64;
     let seconds = |a: u64, b: u64| ramp_span_seconds(ppqn, b0, b1, len, a as f64, b as f64);
-    // Largest deviation between the exact time curve and a constant tempo that
-    // matches its mean over [x, y] (the chord): at the tick where the exact
-    // tempo equals the mean tempo.
+    // Largest deviation between the exact time curve and a constant tempo that matches its mean over [x, y] (the
+    // chord): at the tick where the exact tempo equals the mean tempo.
     let chord_error = |x: u64, y: u64| -> f64 {
         let span = seconds(x, y);
         let c = span / (y - x) as f64; // seconds per tick
@@ -1175,12 +1004,7 @@ fn ramp_steps(
         };
         written += f64::from(micros) * span / q / 1e6;
         let drift = (exact_end - written).abs();
-        out.push(RampStep {
-            at: x,
-            micros,
-            error_s: chord + drift,
-            clamped,
-        });
+        out.push(RampStep { at: x, micros, error_s: chord + drift, clamped });
     }
     Some(out)
 }
@@ -1215,15 +1039,7 @@ impl PlanBuilder<'_> {
 
     fn push(&mut self, tick: u64, origin: Option<Origin>, kind: PlanKind, order: u32) {
         let (anchor, rank, seq) = self.place(origin);
-        self.events.push((
-            PlanEvent {
-                tick,
-                anchor,
-                rank,
-                kind,
-            },
-            (seq, order),
-        ));
+        self.events.push((PlanEvent { tick, anchor, rank, kind }, (seq, order)));
     }
 
     fn meta(&mut self, meta_type: u8, bytes: &[u8]) -> Option<PlanKind> {
@@ -1231,11 +1047,7 @@ impl PlanBuilder<'_> {
         let len = u32::try_from(bytes.len()).ok()?;
         offset.checked_add(len)?;
         self.arena.extend_from_slice(bytes);
-        Some(PlanKind::Meta {
-            meta_type,
-            offset,
-            len,
-        })
+        Some(PlanKind::Meta { meta_type, offset, len })
     }
 
     fn sysex(&mut self, bytes: &[u8]) -> Option<PlanKind> {
@@ -1253,16 +1065,11 @@ pub fn plan_export(doc: &PlumDocument) -> ExportPlan {
     plan_export_with(doc, ExportOptions::default())
 }
 
-/// Works out how `doc` will be written as a MIDI file. O(notes) only when the PPQN
-/// needs rescaling or tracks have corrections; otherwise O(tracks + events +
-/// Conductor entries).
+/// Works out how `doc` will be written as a MIDI file. O(notes) only when the PPQN needs rescaling or tracks have
+/// corrections; otherwise O(tracks + events + Conductor entries).
 pub fn plan_export_with(doc: &PlumDocument, options: ExportOptions) -> ExportPlan {
-    // v0.9 clips: the plan describes what is written — the placements as
-    // they play, read in place (`plan_sources`).
-    let mut plan = ExportPlan {
-        explicit_status: options.explicit_status,
-        ..ExportPlan::default()
-    };
+    // v0.9 clips: the plan describes what is written — the placements as they play, read in place (`plan_sources`).
+    let mut plan = ExportPlan { explicit_status: options.explicit_status, ..ExportPlan::default() };
     plan_sources(doc, &mut plan);
     plan_corrections(doc, options, &mut plan);
     plan_wide_keys(doc, options, &mut plan);
@@ -1287,9 +1094,7 @@ pub fn plan_export_with(doc: &PlumDocument, options: ExportOptions) -> ExportPla
     plan_layout(doc, options, &mut plan);
     // Long silences are split with gap fillers; refuse spans no file can hold.
     for (i, t) in doc.tracks().iter().enumerate() {
-        let mut end = plan
-            .content_end(t, i)
-            .max(plan.corrected_content_end(i).unwrap_or(0));
+        let mut end = plan.content_end(t, i).max(plan.corrected_content_end(i).unwrap_or(0));
         if i == 0 {
             end = end.max(plan.last_tick());
         }
@@ -1307,10 +1112,8 @@ pub fn plan_export_with(doc: &PlumDocument, options: ExportOptions) -> ExportPla
     plan
 }
 
-/// v1.0-Launch L-C04: whether any written chunk holds a control event —
-/// controller, program change, channel pressure or pitch bend (what Kiva's
-/// loader counts as one). Stops at the first; O(events) only for a file
-/// without any.
+/// v1.0-Launch L-C04: whether any written chunk holds a control event — controller, program change, channel pressure or
+/// pitch bend (what Kiva's loader counts as one). Stops at the first; O(events) only for a file without any.
 pub fn has_control_event(doc: &PlumDocument, plan: &ExportPlan) -> bool {
     doc.tracks().iter().enumerate().any(|(i, t)| {
         plan.events_of(t, i).any(|(_, e)| {
@@ -1320,17 +1123,12 @@ pub fn has_control_event(doc: &PlumDocument, plan: &ExportPlan) -> bool {
     })
 }
 
-/// v1.0-Launch L-C04 ([`ExportOptions::player_safe_start`]): adds Program
-/// Change 0 at tick 0 — after the Conductor's tick-0 events, before the
-/// first note — on the lowest channel the notes use (channel 1 without
-/// notes) when the file would hold no control event.
+/// v1.0-Launch L-C04 ([`ExportOptions::player_safe_start`]): adds Program Change 0 at tick 0 — after the Conductor's
+/// tick-0 events, before the first note — on the lowest channel the notes use (channel 1 without notes) when the file
+/// would hold no control event.
 fn plan_player_safe_start(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan) {
-    // A loudness reference already writes a control event (its Channel
-    // Volume) and a loud note.
-    if !options.player_safe_start
-        || plan.loudness_reference.is_some()
-        || has_control_event(doc, plan)
-    {
+    // A loudness reference already writes a control event (its Channel Volume) and a loud note.
+    if !options.player_safe_start || plan.loudness_reference.is_some() || has_control_event(doc, plan) {
         return;
     }
     let channel = doc
@@ -1347,26 +1145,13 @@ fn plan_player_safe_start(doc: &PlumDocument, options: ExportOptions, plan: &mut
         .min()
         .unwrap_or(0)
         & 0x0F;
-    let at = plan
-        .events
-        .iter()
-        .position(|e| e.tick > 0 || e.anchor > 0)
-        .unwrap_or(plan.events.len());
-    plan.events.insert(
-        at,
-        PlanEvent {
-            tick: 0,
-            anchor: 0,
-            rank: u32::MAX,
-            kind: PlanKind::DefaultProgram(channel),
-        },
-    );
+    let at = plan.events.iter().position(|e| e.tick > 0 || e.anchor > 0).unwrap_or(plan.events.len());
+    plan.events.insert(at, PlanEvent { tick: 0, anchor: 0, rank: u32::MAX, kind: PlanKind::DefaultProgram(channel) });
     plan.player_safe_start = Some(channel);
 }
 
-/// v1.0-Launch L-S51 ([`ExportOptions::loudness_reference`]): plans the
-/// silent loudness reference when the song's loudest Note On is below 127.
-/// O(notes) (stops at the first velocity-127 note), only when asked for.
+/// v1.0-Launch L-S51 ([`ExportOptions::loudness_reference`]): plans the silent loudness reference when the song's
+/// loudest Note On is below 127. O(notes) (stops at the first velocity-127 note), only when asked for.
 fn plan_loudness_reference(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan) {
     if !options.loudness_reference || doc.track_count() == 0 {
         return;
@@ -1396,69 +1181,31 @@ fn plan_loudness_reference(doc: &PlumDocument, options: ExportOptions, plan: &mu
     if loudest == 0 || loudest >= 127 {
         return; // no notes, or the file already has a velocity-127 note
     }
-    let Some(channel) = [15u8, 14, 13, 12, 11, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0]
-        .into_iter()
-        .find(|&c| !used[usize::from(c)])
+    let Some(channel) =
+        [15u8, 14, 13, 12, 11, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0].into_iter().find(|&c| !used[usize::from(c)])
     else {
         plan.loudness_reference_skipped = Some(
             "No loudness reference for Piano From Above was added: it needs a MIDI channel the song does not use, and every channel except the drum channel is in use.".into(),
         );
         return;
     };
-    let tick = doc
-        .track(0)
-        .map_or(0, |t0| super::export::planned_eot_unmapped(t0, 0, plan))
-        .max(1);
+    let tick = doc.track(0).map_or(0, |t0| super::export::planned_eot_unmapped(t0, 0, plan)).max(1);
     // Channel Volume 0 after the Conductor's tick-0 events.
-    let at = plan
-        .events
-        .iter()
-        .position(|e| e.tick > 0 || e.anchor > 0)
-        .unwrap_or(plan.events.len());
-    plan.events.insert(
-        at,
-        PlanEvent {
-            tick: 0,
-            anchor: 0,
-            rank: u32::MAX,
-            kind: PlanKind::VolumeZero(channel),
-        },
-    );
+    let at = plan.events.iter().position(|e| e.tick > 0 || e.anchor > 0).unwrap_or(plan.events.len());
+    plan.events.insert(at, PlanEvent { tick: 0, anchor: 0, rank: u32::MAX, kind: PlanKind::VolumeZero(channel) });
     // The zero-length note after every other event at its tick.
-    let at = plan
-        .events
-        .iter()
-        .position(|e| e.tick > tick)
-        .unwrap_or(plan.events.len());
+    let at = plan.events.iter().position(|e| e.tick > tick).unwrap_or(plan.events.len());
     let key = lowest.min(127);
-    for (k, kind) in [
-        PlanKind::ReferenceOn { channel, key },
-        PlanKind::ReferenceOff { channel, key },
-    ]
-    .into_iter()
-    .enumerate()
+    for (k, kind) in
+        [PlanKind::ReferenceOn { channel, key }, PlanKind::ReferenceOff { channel, key }].into_iter().enumerate()
     {
-        plan.events.insert(
-            at + k,
-            PlanEvent {
-                tick,
-                anchor: u32::MAX,
-                rank: u32::MAX,
-                kind,
-            },
-        );
+        plan.events.insert(at + k, PlanEvent { tick, anchor: u32::MAX, rank: u32::MAX, kind });
     }
-    plan.loudness_reference = Some(LoudnessReference {
-        channel,
-        key,
-        tick,
-        loudest,
-    });
+    plan.loudness_reference = Some(LoudnessReference { channel, key, tick, loudest });
 }
 
-/// v0.9 clips: what each track that is not simply its own identity clip
-/// exports ([`PlacedTrack`]). O(tracks + placements + events of the clip
-/// tracks + chunks); no note is copied.
+/// v0.9 clips: what each track that is not simply its own identity clip exports ([`PlacedTrack`]). O(tracks +
+/// placements + events of the clip tracks + chunks); no note is copied.
 fn plan_sources(doc: &PlumDocument, plan: &mut ExportPlan) {
     if doc.clips_are_identity() {
         return;
@@ -1479,21 +1226,15 @@ fn plan_sources(doc: &PlumDocument, plan: &mut ExportPlan) {
         .collect();
 }
 
-/// Counts the notes above key 127 the export would meet (after the
-/// corrections it applies) and refuses the export while the policy is
-/// [`WideKeys::Reject`]. A standard project cannot hold such notes: O(1);
-/// otherwise one pass over the notes and the preserved events.
+/// Counts the notes above key 127 the export would meet (after the corrections it applies) and refuses the export while
+/// the policy is [`WideKeys::Reject`]. A standard project cannot hold such notes: O(1); otherwise one pass over the
+/// notes and the preserved events.
 ///
-/// Preserved Note On / Off events with a key byte above 127 (unmatched notes
-/// of a 256-key import) are written only by [`WideKeys::Experimental`]; the
-/// standard policies leave them out (the track's written events become a
-/// filtered copy in `corrected_events`), since folding or clamping an
-/// unmatched event could pair it with a different note.
+/// Preserved Note On / Off events with a key byte above 127 (unmatched notes of a 256-key import) are written only by
+/// [`WideKeys::Experimental`]; the standard policies leave them out (the track's written events become a filtered copy
+/// in `corrected_events`), since folding or clamping an unmatched event could pair it with a different note.
 fn plan_wide_keys(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan) {
-    plan.wide = WideKeyReport {
-        policy: options.wide_keys,
-        ..WideKeyReport::default()
-    };
+    plan.wide = WideKeyReport { policy: options.wide_keys, ..WideKeyReport::default() };
     if doc.project().keys == KeyRange::Standard {
         return;
     }
@@ -1534,10 +1275,7 @@ fn plan_wide_keys(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportP
     plan.wide.raw_events = raw;
     if (notes > 0 || raw > 0) && options.wide_keys == WideKeys::Reject {
         let what = match (notes, raw) {
-            (_, 0) => format!(
-                "{} note(s) are above key 127 (the highest is {highest}).",
-                group_digits(notes)
-            ),
+            (_, 0) => format!("{} note(s) are above key 127 (the highest is {highest}).", group_digits(notes)),
             (0, _) => format!(
                 "{} unmatched Note On / Off event(s) are above key 127 (the highest is {highest}).",
                 group_digits(raw)
@@ -1558,16 +1296,14 @@ fn plan_wide_keys(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportP
     }
 }
 
-/// A preserved Note On / Off whose key byte is above 127 (only a 256-key
-/// import keeps such events).
+/// A preserved Note On / Off whose key byte is above 127 (only a 256-key import keeps such events).
 #[inline]
 fn is_wide_raw(e: &RawEvent) -> bool {
     matches!(e.kind, RawKind::Channel { status, data } if status & 0xE0 == 0x80 && data[0] > MAX_PITCH)
 }
 
-/// Whether plain MIDI reproduces a track's subchannels: MIDI import gives a
-/// track one subchannel per MIDI channel its notes use (numbered in channel
-/// order, named "Ch N"), or a single unnamed main subchannel.
+/// Whether plain MIDI reproduces a track's subchannels: MIDI import gives a track one subchannel per MIDI channel its
+/// notes use (numbered in channel order, named "Ch N"), or a single unnamed main subchannel.
 fn inferable(t: &Track, pairs: &[(u8, u32)]) -> bool {
     let mut channels: Vec<u8> = pairs.iter().map(|p| p.0).collect();
     channels.dedup();
@@ -1576,27 +1312,19 @@ fn inferable(t: &Track, pairs: &[(u8, u32)]) -> bool {
     }
     let subs = t.subchannels().entries();
     if channels.len() <= 1 {
-        return subs.len() == 1
-            && subs[0].id.0 == 0
-            && subs[0].name.is_none()
-            && pairs.iter().all(|p| p.1 == 0);
+        return subs.len() == 1 && subs[0].id.0 == 0 && subs[0].name.is_none() && pairs.iter().all(|p| p.1 == 0);
     }
     subs.len() == channels.len()
-        && subs
-            .iter()
-            .zip(&channels)
-            .enumerate()
-            .all(|(i, (sc, &ch))| {
-                sc.id.0 == i as u32
-                    && sc.midi_channel == ch
-                    && sc.name.as_deref() == Some(format!("Ch {}", u16::from(ch) + 1).as_str())
-            })
+        && subs.iter().zip(&channels).enumerate().all(|(i, (sc, &ch))| {
+            sc.id.0 == i as u32
+                && sc.midi_channel == ch
+                && sc.name.as_deref() == Some(format!("Ch {}", u16::from(ch) + 1).as_str())
+        })
         && pairs.iter().enumerate().all(|(i, p)| p.1 == i as u32)
 }
 
-/// Decides the `MTrk` chunks: one per track, plus layers for subchannels that
-/// share a MIDI channel, and the structure records. O(notes) (one pass per
-/// track to find its channel/subchannel combinations).
+/// Decides the `MTrk` chunks: one per track, plus layers for subchannels that share a MIDI channel, and the structure
+/// records. O(notes) (one pass per track to find its channel/subchannel combinations).
 fn plan_layout(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan) {
     use crate::midi::seqspec::TrackNodeRecord;
     let rows = doc.tree_rows();
@@ -1610,16 +1338,9 @@ fn plan_layout(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan
             None => t.notes.channel_sub_pairs(),
         })
         .collect();
-    let needs_structure = doc
-        .tracks()
-        .iter()
-        .zip(&pairs)
-        .any(|(t, p)| t.parent().is_some() || !inferable(t, p));
+    let needs_structure = doc.tracks().iter().zip(&pairs).any(|(t, p)| t.parent().is_some() || !inferable(t, p));
     let metadata = options.structure_metadata && needs_structure;
-    let mut report = StructureReport {
-        metadata,
-        ..StructureReport::default()
-    };
+    let mut report = StructureReport { metadata, ..StructureReport::default() };
     let mut outputs = Vec::with_capacity(doc.track_count());
     let ordinals = doc.track_ordinals();
     for (i, (t, p)) in doc.tracks().iter().zip(&pairs).enumerate() {
@@ -1630,8 +1351,7 @@ fn plan_layout(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan
         if t.subchannels().len() > 16 {
             report.tracks_over_16 += 1;
         }
-        // Group the combinations by channel: layer k takes each channel's k-th
-        // subchannel.
+        // Group the combinations by channel: layer k takes each channel's k-th subchannel.
         let mut layers: Vec<Vec<(u8, u32)>> = vec![Vec::new()];
         let mut prev: Option<u8> = None;
         let mut k = 0usize;
@@ -1660,13 +1380,7 @@ fn plan_layout(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan
                         t.subchannels_for_saving()
                             .entries()
                             .iter()
-                            .map(|e| {
-                                (
-                                    e.id.0,
-                                    e.midi_channel,
-                                    e.name.clone().map(String::into_bytes),
-                                )
-                            })
+                            .map(|e| (e.id.0, e.midi_channel, e.name.clone().map(String::into_bytes)))
                             .collect()
                     } else {
                         Vec::new()
@@ -1674,8 +1388,7 @@ fn plan_layout(doc: &PlumDocument, options: ExportOptions, plan: &mut ExportPlan
                 }
                 .encode()
             });
-            let name = (k > 0)
-                .then(|| format!("{} (layer {})", t.label_with(ordinals[i]), k + 1).into_bytes());
+            let name = (k > 0).then(|| format!("{} (layer {})", t.label_with(ordinals[i]), k + 1).into_bytes());
             outputs.push(OutputTrack {
                 track: i,
                 layer: k as u32,
@@ -1718,21 +1431,14 @@ fn plan_corrections(doc: &PlumDocument, options: ExportOptions, plan: &mut Expor
             i,
             &c,
             plan.notes_as_stored(t, i),
-            plan.uncorrected_events(t, i)
-                .map(|(tick, e)| RawEvent { tick, ..*e }),
+            plan.uncorrected_events(t, i).map(|(tick, e)| RawEvent { tick, ..*e }),
         );
         if report.blocks_export() {
-            plan.blockers.extend(
-                report
-                    .notes(&format!("Track {}", i + 1))
-                    .into_iter()
-                    .take(2),
-            );
+            plan.blockers.extend(report.notes(&format!("Track {}", i + 1)).into_iter().take(2));
         }
         if c.ticks != 0 && c.from_tick <= plan.uncorrected_last_event(t, i).unwrap_or(0) {
             let corrected = correction::corrected_events(
-                plan.uncorrected_events(t, i)
-                    .map(|(tick, e)| RawEvent { tick, ..*e }),
+                plan.uncorrected_events(t, i).map(|(tick, e)| RawEvent { tick, ..*e }),
                 &c,
             );
             plan.corrected_events[i] = Some(corrected);
@@ -1740,13 +1446,10 @@ fn plan_corrections(doc: &PlumDocument, options: ExportOptions, plan: &mut Expor
         plan.corrections[i] = Some(c);
         plan.correction_reports.push(report);
     }
-    if plan
-        .correction_reports
-        .iter()
-        .any(CorrectionReport::blocks_export)
-    {
+    if plan.correction_reports.iter().any(CorrectionReport::blocks_export) {
         plan.blockers.push(
-            "Export the original notes instead (without Track Properties corrections), or change the corrections.".into(),
+            "Export the original notes instead (without Track Properties corrections), or change the corrections."
+                .into(),
         );
     }
 }
@@ -1756,20 +1459,12 @@ fn build_conductor_events(doc: &PlumDocument, plan: &mut ExportPlan) {
     if c.scope() == ConductorScope::Sequences {
         return;
     }
-    let mut b = PlanBuilder {
-        first_track: doc.track(0).map(|t| t.id()),
-        events: Vec::new(),
-        arena: Vec::new(),
-        doc,
-    };
+    let mut b = PlanBuilder { first_track: doc.track(0).map(|t| t.id()), events: Vec::new(), arena: Vec::new(), doc };
     let _ = b.doc;
     if c.scope() == ConductorScope::Timeline {
         let ppqn = doc.division().musical_ppqn().unwrap_or(1);
         for s in c.time_signatures().iter().filter(|s| !s.implicit) {
-            if let Some(kind) = b.meta(
-                meta::TIME_SIGNATURE,
-                &[s.numerator, s.denom_pow, s.clocks, s.thirty_seconds],
-            ) {
+            if let Some(kind) = b.meta(meta::TIME_SIGNATURE, &[s.numerator, s.denom_pow, s.clocks, s.thirty_seconds]) {
                 b.push(s.tick, s.origin, kind, 0);
                 plan.signatures += 1;
             }
@@ -1780,9 +1475,7 @@ fn build_conductor_events(doc: &PlumDocument, plan: &mut ExportPlan) {
         let ramps: Vec<usize> = (0..points.len())
             .filter(|&i| {
                 points[i].interp == Interp::Linear
-                    && points.get(i + 1).is_some_and(|n| {
-                        n.tick > points[i].tick && points[i].bpm_f64() != n.bpm_f64()
-                    })
+                    && points.get(i + 1).is_some_and(|n| n.tick > points[i].tick && points[i].bpm_f64() != n.bpm_f64())
             })
             .collect();
         let mut tol = RAMP_TOLERANCE_S;
@@ -1792,14 +1485,7 @@ fn build_conductor_events(doc: &PlumDocument, plan: &mut ExportPlan) {
             let mut ok = true;
             for &i in &ramps {
                 let (p, n) = (&points[i], &points[i + 1]);
-                match ramp_steps(
-                    ppqn,
-                    p.bpm_f64(),
-                    n.bpm_f64(),
-                    n.tick - p.tick,
-                    tol,
-                    &mut budget,
-                ) {
+                match ramp_steps(ppqn, p.bpm_f64(), n.bpm_f64(), n.tick - p.tick, tol, &mut budget) {
                     Some(steps) => all.push(steps),
                     None => {
                         ok = false;
@@ -1838,8 +1524,7 @@ fn build_conductor_events(doc: &PlumDocument, plan: &mut ExportPlan) {
                     let origin = if k == 0 { p.origin } else { None };
                     b.push(p.tick + st.at, origin, PlanKind::Tempo(st.micros), 1);
                     plan.tempo.ramp_events += 1;
-                    plan.tempo.max_ramp_error_ms =
-                        plan.tempo.max_ramp_error_ms.max(st.error_s * 1000.0);
+                    plan.tempo.max_ramp_error_ms = plan.tempo.max_ramp_error_ms.max(st.error_s * 1000.0);
                     if st.clamped {
                         plan.tempo.clamped_steps += 1;
                     }
@@ -1851,11 +1536,7 @@ fn build_conductor_events(doc: &PlumDocument, plan: &mut ExportPlan) {
             if let (Some(f), Some(bpm)) = (fidelity, bpm)
                 && f.fidelity != TempoFidelity::Exact
             {
-                plan.tempo.lossy.push(LossyTempo {
-                    tick: p.tick,
-                    bpm,
-                    midi: f,
-                });
+                plan.tempo.lossy.push(LossyTempo { tick: p.tick, bpm, midi: f });
             }
             b.push(p.tick, p.origin, PlanKind::Tempo(us), 1);
         }
@@ -1909,10 +1590,7 @@ fn build_conductor_events(doc: &PlumDocument, plan: &mut ExportPlan) {
         }
         out.push(e);
     }
-    plan.tempo.events = out
-        .iter()
-        .filter(|e| matches!(e.kind, PlanKind::Tempo(_)))
-        .count();
+    plan.tempo.events = out.iter().filter(|e| matches!(e.kind, PlanKind::Tempo(_))).count();
     plan.events = out;
     plan.arena = b.arena;
 }
@@ -1940,10 +1618,7 @@ mod tests {
     }
 
     fn set_start(d: &mut PlumDocument, bpm: &str) {
-        let e = d
-            .conductor()
-            .prepare_set_start_tempo(TempoValue::Bpm(Bpm::parse(bpm).unwrap()))
-            .unwrap();
+        let e = d.conductor().prepare_set_start_tempo(TempoValue::Bpm(Bpm::parse(bpm).unwrap())).unwrap();
         d.conductor_mut().apply(&e).unwrap();
     }
 
@@ -1988,11 +1663,7 @@ mod tests {
         set_start(&mut d, "123.456");
         let p = plan_export(&d);
         assert!(!p.needs_approval());
-        assert!(
-            p.disclosures()[0].contains("486,003"),
-            "{:?}",
-            p.disclosures()
-        );
+        assert!(p.disclosures()[0].contains("486,003"), "{:?}", p.disclosures());
         // An imported file without a tempo event writes none (implicit default).
         let e = PlumDocument::new_empty(Division::ppqn(96));
         assert!(tempos(&plan_export(&e)).is_empty());
@@ -2003,22 +1674,14 @@ mod tests {
     fn plan_rescale_exact_and_lossy() {
         // 96,000 PPQN with every tick a multiple of 12 → 32,000 PPQN exactly.
         let mut d = PlumDocument::new_project("T".into(), Bpm::DEFAULT, 96_000);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[rec(0, 96_000), rec(24_000, 12)], false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&[rec(0, 96_000), rec(24_000, 12)], false).unwrap();
         let p = plan_export(&d);
         let r = p.rescale.as_ref().unwrap();
         assert_eq!((r.to_ppqn, r.exact), (32_000, true), "{r:?}");
         assert_eq!(u32::from(p.division_word), r.to_ppqn);
         assert!(p.needs_approval());
         // An odd tick forces a lossy conversion at the largest divisor of 96,000.
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[rec(24_000, 1)], false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&[rec(24_000, 1)], false).unwrap();
         let p = plan_export(&d);
         let r = p.rescale.unwrap();
         assert_eq!(r.to_ppqn, 32_000);
@@ -2027,15 +1690,8 @@ mod tests {
         assert_eq!(r.notes_collapsed, 1);
         // A prime PPQN falls back to 30,720.
         let mut d = PlumDocument::new_project("T".into(), Bpm::DEFAULT, 1_000_003);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[rec(7, 1)], false)
-            .unwrap();
-        assert_eq!(
-            plan_export(&d).rescale.unwrap().to_ppqn,
-            FALLBACK_EXPORT_PPQN
-        );
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&[rec(7, 1)], false).unwrap();
+        assert_eq!(plan_export(&d).rescale.unwrap().to_ppqn, FALLBACK_EXPORT_PPQN);
         // SMPTE never rescales and writes no tempo.
         let s = PlumDocument::new_empty(Division::from_raw(0xE728));
         let p = plan_export(&s);
@@ -2059,20 +1715,10 @@ mod tests {
     fn ramp_doc(b0: &str, b1: &str, len: u64, ppqn: u32) -> PlumDocument {
         let mut d = PlumDocument::new_project("R".into(), Bpm::parse(b0).unwrap(), ppqn);
         let id = d.conductor().tempo_points()[0].id;
-        let e = d
-            .conductor()
-            .prepare_set_interp(id, Interp::Linear)
-            .unwrap();
+        let e = d.conductor().prepare_set_interp(id, Interp::Linear).unwrap();
         d.conductor_mut().apply(&e).unwrap();
-        let e = d
-            .conductor()
-            .prepare_set_tempo(
-                None,
-                len,
-                TempoValue::Bpm(Bpm::parse(b1).unwrap()),
-                Interp::Step,
-            )
-            .unwrap();
+        let e =
+            d.conductor().prepare_set_tempo(None, len, TempoValue::Bpm(Bpm::parse(b1).unwrap()), Interp::Step).unwrap();
         d.conductor_mut().apply(&e).unwrap();
         d
     }
@@ -2094,10 +1740,7 @@ mod tests {
             assert_eq!(steps[0].0, 0);
             let end = *steps.last().unwrap();
             assert_eq!(end.0, len);
-            assert_eq!(
-                end.1,
-                Bpm::parse(b1).unwrap().to_micros_per_quarter().micros
-            );
+            assert_eq!(end.1, Bpm::parse(b1).unwrap().to_micros_per_quarter().micros);
             // Timing error against the exact tempo map, sampled densely.
             let exact = TempoMap::from_points(48_000, ppqn, d.conductor().tempo_points());
             let mut worst = 0.0f64;
@@ -2164,20 +1807,12 @@ mod tests {
         assert!(p.needs_approval());
         assert!(p.tempo.tolerance_ms > 0.5);
         assert!(p.tempo.max_ramp_error_ms <= p.tempo.tolerance_ms + 0.01);
-        assert!(
-            p.disclosures()
-                .iter()
-                .any(|l| l.contains("coarser accuracy"))
-        );
+        assert!(p.disclosures().iter().any(|l| l.contains("coarser accuracy")));
         // More ramps than the budget has events: refused, nothing is written.
         let d = many_ramps(RAMP_EVENT_BUDGET as u32 + 1);
         let p = plan_export(&d);
         assert_eq!(p.blockers.len(), 1, "{:?}", p.blockers);
         assert!(p.blockers[0].contains("tempo ramps"));
-        assert!(
-            p.events
-                .iter()
-                .all(|e| !matches!(e.kind, PlanKind::Tempo(_)))
-        );
+        assert!(p.events.iter().all(|e| !matches!(e.kind, PlanKind::Tempo(_))));
     }
 }

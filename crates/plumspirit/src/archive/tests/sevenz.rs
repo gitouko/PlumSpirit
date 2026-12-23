@@ -4,9 +4,8 @@
 use super::*;
 use crate::archive::sevenz as sz;
 
-/// 7-Zip 23.01 `7z a -mx=5` (solid LZMA2, LZMA-compressed file list):
-/// songs/a.mid = midi(1, 40), songs/b.mid = midi(2, 60), readme.txt,
-/// c.mid.gz = gzip(midi(3, 20)), the empty folder empty/.
+/// 7-Zip 23.01 `7z a -mx=5` (solid LZMA2, LZMA-compressed file list): songs/a.mid = midi(1, 40), songs/b.mid = midi(2,
+/// 60), readme.txt, c.mid.gz = gzip(midi(3, 20)), the empty folder empty/.
 const REAL_SOLID: &[&str] = &[
     "N3q8ryccAATLLsRPBgIAAAAAAAAjAAAAAAAAAKZ8nsfgA/wBYF0AD6Om+A0tKE4XDXcUAeUXfvu4o5RMrhZHysebwW0CuJEb",
     "7EW1iahMcu72+IV4Vz7Hc9+1fBo9VXOsEfyQIppI++U9zpssZbB1bCDNXp6txuqeWlxj6qw+O+6xQVv1XQwjfGn5JYNs/tXw",
@@ -71,26 +70,20 @@ fn b64(lines: &[&str]) -> Vec<u8> {
     out
 }
 
-/// A 7z archive from the `sevenz-rust2` encoder (LZMA2): one solid folder,
-/// or one folder per file.
+/// A 7z archive from the `sevenz-rust2` encoder (LZMA2): one solid folder, or one folder per file.
 pub(crate) fn sz_enc(files: &[(&str, &[u8])], dirs: &[&str], solid: bool) -> Vec<u8> {
     use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
     let mut w = ArchiveWriter::new(io::Cursor::new(Vec::new())).unwrap();
     for d in dirs {
-        w.push_archive_entry::<&[u8]>(ArchiveEntry::new_directory(d), None)
-            .unwrap();
+        w.push_archive_entry::<&[u8]>(ArchiveEntry::new_directory(d), None).unwrap();
     }
     if solid {
-        let entries = files
-            .iter()
-            .map(|(n, _)| ArchiveEntry::new_file(n))
-            .collect();
+        let entries = files.iter().map(|(n, _)| ArchiveEntry::new_file(n)).collect();
         let readers = files.iter().map(|(_, d)| SourceReader::from(*d)).collect();
         w.push_archive_entries(entries, readers).unwrap();
     } else {
         for (n, d) in files {
-            w.push_archive_entry(ArchiveEntry::new_file(n), Some(*d))
-                .unwrap();
+            w.push_archive_entry(ArchiveEntry::new_file(n), Some(*d)).unwrap();
         }
     }
     w.finish().unwrap().into_inner()
@@ -123,11 +116,7 @@ fn start(off: u64, size: u64, crc: u32) -> Vec<u8> {
 
 /// Packed data then a header.
 fn wrap(packed: &[u8], header: &[u8]) -> Vec<u8> {
-    let mut out = start(
-        packed.len() as u64,
-        header.len() as u64,
-        crc32fast::hash(header),
-    );
+    let mut out = start(packed.len() as u64, header.len() as u64, crc32fast::hash(header));
     out.extend_from_slice(packed);
     out.extend_from_slice(header);
     out
@@ -144,17 +133,10 @@ struct HFile {
 }
 
 fn hf(name: &'static str, data: &[u8]) -> HFile {
-    HFile {
-        name,
-        id: vec![0x00],
-        props: Vec::new(),
-        data: data.to_vec(),
-        attrs: None,
-    }
+    HFile { name, id: vec![0x00], props: Vec::new(), data: data.to_vec(), attrs: None }
 }
 
-/// A hand-made archive with a stored (plain) header; `files_n` /
-/// `folders_n` override the declared counts.
+/// A hand-made archive with a stored (plain) header; `files_n` / `folders_n` override the declared counts.
 fn handmade(files: &[HFile], files_n: Option<u64>, folders_n: Option<u64>) -> Vec<u8> {
     let packed: Vec<u8> = files.iter().flat_map(|f| f.data.clone()).collect();
     let mut h = vec![0x01, 0x04, 0x06];
@@ -221,11 +203,7 @@ fn seven_zip_archives_from_7zip_and_the_encoder_yield_the_exact_midi_bytes() {
     let real = b64(REAL_SOLID);
     assert_eq!(detect(&real), Format::SevenZip);
     let o = c.open("pack.7z", &real, &Limits::default()).unwrap();
-    let mut got: Vec<(String, Vec<u8>)> = o
-        .candidates
-        .iter()
-        .map(|k| (k.logical_path(), read(k)))
-        .collect();
+    let mut got: Vec<(String, Vec<u8>)> = o.candidates.iter().map(|k| (k.logical_path(), read(k))).collect();
     got.sort();
     assert_eq!(
         got,
@@ -237,14 +215,11 @@ fn seven_zip_archives_from_7zip_and_the_encoder_yield_the_exact_midi_bytes() {
     );
     assert!(o.notes.is_empty(), "{:?}", o.notes);
     // 7-Zip, BCJ + LZMA, one folder per file, stored file list.
-    let o = c
-        .open("bcj.7z", &b64(REAL_BCJ_PLAIN), &Limits::default())
-        .unwrap();
+    let o = c.open("bcj.7z", &b64(REAL_BCJ_PLAIN), &Limits::default()).unwrap();
     assert_eq!(paths(&o), ["bcj.7z › a.mid", "bcj.7z › d.mid"]);
     assert_eq!(read(&o.candidates[0]), a);
     assert_eq!(read(&o.candidates[1]), d);
-    // The encoder, solid and not: text before, after and between MIDIs, a
-    // .tar.xz inside, directories, duplicate names.
+    // The encoder, solid and not: text before, after and between MIDIs, a .tar.xz inside, directories, duplicate names.
     let inner = xz(&tar(&[("deep/e.mid", b'0', &d)]));
     let files: [(&str, &[u8]); 6] = [
         ("notes.txt", b"not a song"),
@@ -256,13 +231,7 @@ fn seven_zip_archives_from_7zip_and_the_encoder_yield_the_exact_midi_bytes() {
     ];
     for solid in [true, false] {
         let name = if solid { "solid.7z" } else { "loose.7z" };
-        let o = c
-            .open(
-                name,
-                &sz_enc(&files, &["x", "empty"], solid),
-                &Limits::default(),
-            )
-            .unwrap();
+        let o = c.open(name, &sz_enc(&files, &["x", "empty"], solid), &Limits::default()).unwrap();
         assert_eq!(
             paths(&o),
             [
@@ -278,23 +247,13 @@ fn seven_zip_archives_from_7zip_and_the_encoder_yield_the_exact_midi_bytes() {
     }
     // A 7z inside a zip inside a 7z.
     let z = zip(&[ze("in.7z", &sz_enc(&[("q.mid", &cc)], &[], true), 0)]);
-    let o = c
-        .open(
-            "outer.7z",
-            &sz_enc(&[("in.zip", &z)], &[], false),
-            &Limits::default(),
-        )
-        .unwrap();
+    let o = c.open("outer.7z", &sz_enc(&[("in.zip", &z)], &[], false), &Limits::default()).unwrap();
     assert_eq!(paths(&o), ["outer.7z › in.zip › in.7z › q.mid"]);
     assert_eq!(read(&o.candidates[0]), cc);
     // An archive with no files (7-Zip writes no file list at all).
-    let o = c
-        .open("empty.7z", &start(0, 0, 0), &Limits::default())
-        .unwrap();
+    let o = c.open("empty.7z", &start(0, 0, 0), &Limits::default()).unwrap();
     assert!(o.candidates.is_empty() && o.notes.is_empty());
-    let o = c
-        .open("none.7z", &sz_enc(&[], &["d"], true), &Limits::default())
-        .unwrap();
+    let o = c.open("none.7z", &sz_enc(&[], &["d"], true), &Limits::default()).unwrap();
     assert!(o.candidates.is_empty() && o.notes.is_empty());
 }
 
@@ -302,33 +261,17 @@ fn seven_zip_archives_from_7zip_and_the_encoder_yield_the_exact_midi_bytes() {
 fn seven_zip_encryption_methods_links_and_dictionaries_are_reported_per_file() {
     let c = Case::new("7z-skip");
     let a = midi(5, 12);
-    let o = c
-        .open("ppmd.7z", &b64(REAL_PPMD), &Limits::default())
-        .unwrap();
+    let o = c.open("ppmd.7z", &b64(REAL_PPMD), &Limits::default()).unwrap();
+    assert!(o.candidates.is_empty());
+    assert_eq!(o.notes, ["“ppmd.7z › a.mid” uses a compression method PlumSpirit cannot read (PPMd) and was skipped."]);
+    let o = c.open("aes.7z", &b64(REAL_AES), &Limits::default()).unwrap();
+    assert!(o.candidates.is_empty());
+    assert_eq!(o.notes, ["“aes.7z › a.mid” is encrypted (password protected) and was skipped."]);
+    let o = c.open("aesh.7z", &b64(REAL_AES_HEADER), &Limits::default()).unwrap();
     assert!(o.candidates.is_empty());
     assert_eq!(
         o.notes,
-        [
-            "“ppmd.7z › a.mid” uses a compression method PlumSpirit cannot read (PPMd) and was skipped."
-        ]
-    );
-    let o = c
-        .open("aes.7z", &b64(REAL_AES), &Limits::default())
-        .unwrap();
-    assert!(o.candidates.is_empty());
-    assert_eq!(
-        o.notes,
-        ["“aes.7z › a.mid” is encrypted (password protected) and was skipped."]
-    );
-    let o = c
-        .open("aesh.7z", &b64(REAL_AES_HEADER), &Limits::default())
-        .unwrap();
-    assert!(o.candidates.is_empty());
-    assert_eq!(
-        o.notes,
-        [
-            "“aesh.7z” is encrypted (password protected), its file list included; PlumSpirit cannot open it."
-        ]
+        ["“aesh.7z” is encrypted (password protected), its file list included; PlumSpirit cannot open it."]
     );
     // Per folder: a 4 GB LZMA2 dictionary and a 512 MB LZMA one are refused
     // before decoding, a link is skipped, the stored MIDI still opens.
@@ -359,35 +302,15 @@ fn damaged_and_hostile_7z_headers_are_refused_before_they_allocate() {
     let a = midi(6, 30);
     let lim = Limits::default();
     let malformed = |e: ArchiveError, part: &str| {
-        assert!(
-            matches!(e, ArchiveError::Malformed(ref m) if m.contains(part)),
-            "{e:?} should say {part}"
-        );
+        assert!(matches!(e, ArchiveError::Malformed(ref m) if m.contains(part)), "{e:?} should say {part}");
     };
     let limit = |e: ArchiveError, part: &str| {
-        assert!(
-            matches!(e, ArchiveError::Limit(ref m) if m.contains(part)),
-            "{e:?} should say {part}"
-        );
+        assert!(matches!(e, ArchiveError::Limit(ref m) if m.contains(part)), "{e:?} should say {part}");
     };
     // Counts far beyond the entry limit, declared by a few bytes.
-    let e = c
-        .open(
-            "files.7z",
-            &handmade(&[hf("a.mid", &a)], Some(1 << 40), None),
-            &lim,
-        )
-        .err()
-        .unwrap();
+    let e = c.open("files.7z", &handmade(&[hf("a.mid", &a)], Some(1 << 40), None), &lim).err().unwrap();
     limit(e, "lists more than 200000 files");
-    let e = c
-        .open(
-            "folders.7z",
-            &handmade(&[hf("a.mid", &a)], None, Some(1 << 33)),
-            &lim,
-        )
-        .err()
-        .unwrap();
+    let e = c.open("folders.7z", &handmade(&[hf("a.mid", &a)], None, Some(1 << 33)), &lim).err().unwrap();
     limit(e, "lists more than 200000 folders");
     // A file list declared larger than the cap.
     let mut big = start(0, 1 << 31, 0);
@@ -400,18 +323,12 @@ fn damaged_and_hostile_7z_headers_are_refused_before_they_allocate() {
     num(&mut h, 1);
     h.push(0x09);
     num(&mut h, 10);
-    h.extend_from_slice(&[
-        0x00, 0x07, 0x0B, 0x01, 0x00, 0x01, 0x21, 0x21, 0x01, 40, 0x0C,
-    ]);
+    h.extend_from_slice(&[0x00, 0x07, 0x0B, 0x01, 0x00, 0x01, 0x21, 0x21, 0x01, 40, 0x0C]);
     num(&mut h, 1000);
     h.extend_from_slice(&[0x00, 0x00]);
-    let e = c
-        .open("dict.7z", &wrap(&[0u8; 10], &h), &lim)
-        .err()
-        .unwrap();
+    let e = c.open("dict.7z", &wrap(&[0u8; 10], &h), &lim).err().unwrap();
     limit(e, "needs a 4 GB LZMA dictionary for its file list");
-    // Damaged: an unfinished archive, a checksum, a cut file, a flipped
-    // byte in the packed data, a newer version.
+    // Damaged: an unfinished archive, a checksum, a cut file, a flipped byte in the packed data, a newer version.
     let real = b64(REAL_SOLID);
     let mut unfinished = real.clone();
     unfinished[8..32].fill(0);
@@ -419,29 +336,17 @@ fn damaged_and_hostile_7z_headers_are_refused_before_they_allocate() {
     malformed(e, "was not completely written");
     let mut crc = real.clone();
     crc[14] ^= 1;
-    malformed(
-        c.open("crc.7z", &crc, &lim).err().unwrap(),
-        "start header checksum",
-    );
-    let e = c
-        .open("cut.7z", &real[..real.len() - 40], &lim)
-        .err()
-        .unwrap();
+    malformed(c.open("crc.7z", &crc, &lim).err().unwrap(), "start header checksum");
+    let e = c.open("cut.7z", &real[..real.len() - 40], &lim).err().unwrap();
     malformed(e, "lies past the end of the file");
-    malformed(
-        c.open("short.7z", &real[..20], &lim).err().unwrap(),
-        "shorter than",
-    );
+    malformed(c.open("short.7z", &real[..20], &lim).err().unwrap(), "shorter than");
     let mut flip = real.clone();
     flip[60] ^= 0x40;
     let e = c.open("flip.7z", &flip, &lim).err().unwrap();
     assert!(matches!(e, ArchiveError::Malformed(_)), "{e:?}");
     let mut newer = real.clone();
     newer[6] = 1;
-    malformed(
-        c.open("v1.7z", &newer, &lim).err().unwrap(),
-        "newer format version",
-    );
+    malformed(c.open("v1.7z", &newer, &lim).err().unwrap(), "newer format version");
     let stored = handmade(&[hf("a.mid", &a)], None, None);
     let mut bad_data = stored.clone();
     bad_data[40] ^= 1;
@@ -449,81 +354,37 @@ fn damaged_and_hostile_7z_headers_are_refused_before_they_allocate() {
     malformed(e, "a.mid");
     // The per-entry size limit reaches 7z entries: a MIDI that decodes past
     // it, and a skipped entry a solid folder must decode to reach the next.
-    let lim = Limits {
-        max_entry: 1 << 20,
-        ..Limits::default()
-    };
+    let lim = Limits { max_entry: 1 << 20, ..Limits::default() };
     let mut big = a.clone();
     big.resize(3 << 20, 0);
-    let e = c
-        .open("big.7z", &sz_enc(&[("big.mid", &big)], &[], true), &lim)
-        .err()
-        .unwrap();
+    let e = c.open("big.7z", &sz_enc(&[("big.mid", &big)], &[], true), &lim).err().unwrap();
     limit(e, "big.mid” decodes to more than 1 MB");
     let zeros = vec![0u8; 3 << 20];
-    let e = c
-        .open(
-            "zeros.7z",
-            &sz_enc(&[("z.bin", &zeros), ("a.mid", &a)], &[], true),
-            &lim,
-        )
-        .err()
-        .unwrap();
+    let e = c.open("zeros.7z", &sz_enc(&[("z.bin", &zeros), ("a.mid", &a)], &[], true), &lim).err().unwrap();
     limit(e, "z.bin” decodes to more than 1 MB");
     // The same lone non-MIDI entry in its own folder is never decoded.
-    let o = c
-        .open(
-            "lone.7z",
-            &sz_enc(&[("z.bin", &zeros), ("a.mid", &a)], &[], false),
-            &lim,
-        )
-        .unwrap();
+    let o = c.open("lone.7z", &sz_enc(&[("z.bin", &zeros), ("a.mid", &a)], &[], false), &lim).unwrap();
     assert_eq!(paths(&o), ["lone.7z › a.mid"]);
     let p = c.file("cancel.7z", &sz_enc(&[("a.mid", &a)], &[], true));
-    let e = open_archive(&p, &Limits::default(), &AtomicBool::new(true), &c.dir)
-        .err()
-        .unwrap();
+    let e = open_archive(&p, &Limits::default(), &AtomicBool::new(true), &c.dir).err().unwrap();
     assert_eq!(e, ArchiveError::Cancelled);
 }
 
 #[test]
 fn lzma_dictionaries_are_bounded_by_what_the_folder_decodes() {
-    let coder = |id: &[u8], props: &[u8]| sz::Coder {
-        id: id.to_vec(),
-        props: props.to_vec(),
-        out_index: 0,
-    };
-    let folder = |c: sz::Coder, unpack: u64| sz::Folder {
-        coders: vec![c],
-        unpack: vec![unpack],
-        packed_streams: 1,
-        packed: 1,
-    };
+    let coder = |id: &[u8], props: &[u8]| sz::Coder { id: id.to_vec(), props: props.to_vec(), out_index: 0 };
+    let folder =
+        |c: sz::Coder, unpack: u64| sz::Folder { coders: vec![c], unpack: vec![unpack], packed_streams: 1, packed: 1 };
     let lzma_512m = [0x5D, 0, 0, 0, 0x20];
     // LZMA keeps no more history than it outputs.
-    assert_eq!(
-        folder(coder(&[3, 1, 1], &lzma_512m), 1 << 20).refusal(),
-        None
-    );
-    assert_eq!(
-        folder(coder(&[3, 1, 1], &lzma_512m), 1 << 30).refusal(),
-        Some(sz::Refusal::Dictionary(512 << 20))
-    );
+    assert_eq!(folder(coder(&[3, 1, 1], &lzma_512m), 1 << 20).refusal(), None);
+    assert_eq!(folder(coder(&[3, 1, 1], &lzma_512m), 1 << 30).refusal(), Some(sz::Refusal::Dictionary(512 << 20)));
     // LZMA2 allocates the declared dictionary: 24 = 16 MB, 34 = 512 MB.
     assert_eq!(folder(coder(&[0x21], &[24]), 1 << 30).refusal(), None);
-    assert_eq!(
-        folder(coder(&[0x21], &[34]), 16).refusal(),
-        Some(sz::Refusal::Dictionary(512 << 20))
-    );
-    assert_eq!(
-        folder(coder(&[0x21], &[33]), 16).refusal(),
-        Some(sz::Refusal::Dictionary(384 << 20))
-    );
+    assert_eq!(folder(coder(&[0x21], &[34]), 16).refusal(), Some(sz::Refusal::Dictionary(512 << 20)));
+    assert_eq!(folder(coder(&[0x21], &[33]), 16).refusal(), Some(sz::Refusal::Dictionary(384 << 20)));
     assert_eq!(folder(coder(&[0x21], &[32]), 16).refusal(), None);
-    assert_eq!(
-        folder(coder(&[6, 0xF1, 7, 1], &[]), 16).refusal(),
-        Some(sz::Refusal::Encrypted)
-    );
+    assert_eq!(folder(coder(&[6, 0xF1, 7, 1], &[]), 16).refusal(), Some(sz::Refusal::Encrypted));
 }
 
 #[test]
@@ -545,10 +406,7 @@ fn mutated_7z_archives_never_panic_and_never_escape_the_spool() {
         handmade(&[hf("a.mid", &a)], None, None),
     ];
     // More draws: PLUMSPIRIT_7Z_MUTATIONS=5000 (per source).
-    let per = std::env::var("PLUMSPIRIT_7Z_MUTATIONS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(150usize);
+    let per = std::env::var("PLUMSPIRIT_7Z_MUTATIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(150usize);
     let (mut opened, mut refused) = (0, 0);
     for (si, src) in sources.iter().enumerate() {
         for i in 0..per {
@@ -568,11 +426,7 @@ fn mutated_7z_archives_never_panic_and_never_escape_the_spool() {
             match c.open(&format!("m{si}-{i}.7z"), &m, &Limits::default()) {
                 Ok(o) => {
                     opened += 1;
-                    assert!(
-                        o.candidates
-                            .iter()
-                            .all(|k| k.file.starts_with(o.spool.dir()))
-                    );
+                    assert!(o.candidates.iter().all(|k| k.file.starts_with(o.spool.dir())));
                 }
                 Err(ArchiveError::Malformed(_) | ArchiveError::Limit(_)) => refused += 1,
                 Err(e) => panic!("unexpected {e:?}"),

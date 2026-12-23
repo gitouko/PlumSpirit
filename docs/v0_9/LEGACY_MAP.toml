@@ -1,0 +1,103 @@
+# PlumSpirit v0.9 legacy / removal map (contract §109–§116, §237, §238).
+# Stable IDs never change; moving to Legacy changes the category only. Old
+# presets / projects resolve through this map. Validated by capsule.py check.
+#
+# [[legacy]]   tool (catalog id), function (optional: a Legacy Advanced function
+#              id), since, replaced_by (active replacement id, if any), reason.
+# [[removed]]  tool, since, notice (shown to the user for old presets / projects).
+
+[[removed]]
+tool = "interpolate"
+since = "0.9.0"
+notice = "Interpolate was removed in PlumSpirit 0.9 (DAW-oriented tool). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "lfo"
+since = "0.9.0"
+notice = "LFO was removed in PlumSpirit 0.9 (DAW-oriented tool). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "level_scale"
+since = "0.9.0"
+notice = "Level Scaling was removed in PlumSpirit 0.9 (DAW-oriented tool). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "mute"
+since = "0.9.0"
+notice = "Advanced Mute was removed in PlumSpirit 0.9; use Mute / Unmute (one click). This preset cannot be applied."
+
+[[restored]]
+tool = "slice"
+since = "0.9.0"
+restored = "1.2.0"
+reason = "Slice became a one-click action in 0.9 (§118); v1.2 (contract §027, D-011) makes it a Piano Roll tool again with its ten functions unchanged and fifteen new ones, so old presets keep working as before."
+
+[[removed]]
+tool = "magnetic_field"
+since = "0.9.0"
+notice = "Magnetic Field was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "fractal_echo"
+since = "0.9.0"
+notice = "Fractal Echo was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "contour_trace"
+since = "0.9.0"
+notice = "Contour Trace was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "skeletonize"
+since = "0.9.0"
+notice = "Skeletonize was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "voronoi_scatter"
+since = "0.9.0"
+notice = "Voronoi Scatter was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "morph_bridge"
+since = "0.9.0"
+notice = "Morph Bridge was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "density_sculptor"
+since = "0.9.0"
+notice = "Density Sculptor was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "ribbon"
+since = "0.9.0"
+notice = "Ribbon was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "harmonic_prism"
+since = "0.9.0"
+notice = "Harmonic Prism was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "time_fold"
+since = "0.9.0"
+notice = "Time Fold was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "pitch_terrain"
+since = "0.9.0"
+notice = "Pitch Terrain was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "cellular_growth"
+since = "0.9.0"
+notice = "Cellular Growth was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "recursive_tile"
+since = "0.9.0"
+notice = "Recursive Tile was removed in PlumSpirit 0.9 (Experimental tool retired by the owner). This preset cannot be applied; no other tool is run instead."
+
+[[removed]]
+tool = "pattern_tool"
+since = "1.3.0"
+notice = "Patterns — Generator / Manipulator was removed in PlumSpirit 1.3 (the owner retired this tool). This preset cannot be applied; no other tool is run instead. Playlist Patterns are not affected."

@@ -28,32 +28,17 @@ pub struct ConsentRequest {
 impl ConsentRequest {
     #[cfg(test)]
     pub(crate) fn fixture(
-        lease: Arc<JobLease>,
-        devices: Vec<windows::Device>,
-        budget: &NativeBudget,
-    ) -> (
-        Self,
-        Receiver<Result<Option<windows::Approved>, BridgeError>>,
-    ) {
+        lease: Arc<JobLease>, devices: Vec<windows::Device>, budget: &NativeBudget,
+    ) -> (Self, Receiver<Result<Option<windows::Approved>, BridgeError>>) {
         let (reply, rx) = mpsc::sync_channel(1);
-        (
-            Self {
-                lease,
-                devices: Arc::new(runtime::Enumerated::fixture(devices, budget).unwrap()),
-                reply,
-            },
-            rx,
-        )
+        (Self { lease, devices: Arc::new(runtime::Enumerated::fixture(devices, budget).unwrap()), reply }, rx)
     }
     pub fn reject(self, e: BridgeError) {
         let _ = self.reply.try_send(Err(e));
     }
     /// Returns semantic acceptance; unlike file-picker ACK, an expired choice is Err.
     pub fn respond(
-        self,
-        current: Option<ProjectStamp>,
-        allowed: bool,
-        index: Option<usize>,
+        self, current: Option<ProjectStamp>, allowed: bool, index: Option<usize>,
     ) -> Result<bool, BridgeError> {
         let result = self.lease.check().and_then(|()| {
             if self.lease.project != current {
@@ -77,9 +62,7 @@ impl ConsentRequest {
         match result {
             Ok(device) => {
                 let accepted = device.is_some();
-                self.reply
-                    .try_send(Ok(device))
-                    .map_err(|_| BridgeError::Expired)?;
+                self.reply.try_send(Ok(device)).map_err(|_| BridgeError::Expired)?;
                 Ok(accepted)
             }
             Err(e) => {
@@ -96,19 +79,11 @@ pub struct Client {
 }
 pub fn channel(plugin: &str) -> (Client, Receiver<ConsentRequest>) {
     let (sender, rx) = mpsc::sync_channel(1);
-    (
-        Client {
-            plugin: Arc::from(plugin),
-            sender,
-        },
-        rx,
-    )
+    (Client { plugin: Arc::from(plugin), sender }, rx)
 }
 impl Client {
     fn request(
-        &self,
-        lease: Arc<JobLease>,
-        devices: Arc<runtime::Enumerated>,
+        &self, lease: Arc<JobLease>, devices: Arc<runtime::Enumerated>,
     ) -> Result<Option<windows::Approved>, BridgeError> {
         lease.check()?;
         if self.plugin != lease.plugin {
@@ -116,16 +91,10 @@ impl Client {
         }
         lease.reserve_prompt()?;
         let (reply, rx) = mpsc::sync_channel(1);
-        self.sender
-            .try_send(ConsentRequest {
-                lease: Arc::clone(&lease),
-                devices,
-                reply,
-            })
-            .map_err(|e| match e {
-                TrySendError::Full(_) => BridgeError::Busy,
-                TrySendError::Disconnected(_) => BridgeError::Unavailable,
-            })?;
+        self.sender.try_send(ConsentRequest { lease: Arc::clone(&lease), devices, reply }).map_err(|e| match e {
+            TrySendError::Full(_) => BridgeError::Busy,
+            TrySendError::Disconnected(_) => BridgeError::Unavailable,
+        })?;
         loop {
             lease.check()?;
             match rx.recv_timeout(Duration::from_millis(10)) {
@@ -164,17 +133,11 @@ struct Reader {
 pub(super) fn begin_run(lua: &Lua) {
     end_run(lua);
     // API0.1/ungranted jobs allocate no MIDI resource scope or native I/O task.
-    if !lua
-        .app_data_ref::<super::handles::Granted>()
-        .is_some_and(|g| g.0.contains(&Capability::ReadMidiInput))
-    {
+    if !lua.app_data_ref::<super::handles::Granted>().is_some_and(|g| g.0.contains(&Capability::ReadMidiInput)) {
         return;
     }
     let lease = lua.app_data_ref::<Session>().and_then(|s| s.lease.clone());
-    let native = lua
-        .app_data_ref::<NativeBudget>()
-        .map(|b| b.clone())
-        .unwrap_or_default();
+    let native = lua.app_data_ref::<NativeBudget>().map(|b| b.clone()).unwrap_or_default();
     if let Some(mut s) = lua.app_data_mut::<Slot>() {
         s.job = lease.map(|lease| {
             Rc::new(Job {
@@ -204,14 +167,12 @@ fn runtime_error(e: runtime::Error) -> mlua::Error {
     use runtime::Error as E;
     match e {
         E::Bridge(e) => e.lua(),
-        E::Busy => stop(
-            Category::Budget,
-            "All eight native MIDI I/O task slots are in use; finish another session first.",
-        ),
-        E::Native(windows::Error::Budget) | E::Open(windows::Error::Budget, None) => stop(
-            Category::Budget,
-            "The MIDI input native memory budget is exhausted.",
-        ),
+        E::Busy => {
+            stop(Category::Budget, "All eight native MIDI I/O task slots are in use; finish another session first.")
+        }
+        E::Native(windows::Error::Budget) | E::Open(windows::Error::Budget, None) => {
+            stop(Category::Budget, "The MIDI input native memory budget is exhausted.")
+        }
         E::Native(windows::Error::Slots) | E::Open(windows::Error::Slots, None) => stop(
             Category::Budget,
             "All four native MIDI input slots are in use or retained after driver cleanup failures.",
@@ -231,10 +192,7 @@ fn runtime_error(e: runtime::Error) -> mlua::Error {
     }
 }
 fn require(lua: &Lua) -> mlua::Result<()> {
-    let grants = lua
-        .app_data_ref::<super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let grants = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&grants, Capability::ReadMidiInput)
 }
 fn job(lua: &Lua) -> mlua::Result<Rc<Job>> {
@@ -259,9 +217,7 @@ fn user_job(lua: &Lua) -> mlua::Result<Rc<Job>> {
         if job.simulation.is_some() {
             return Ok(job);
         }
-        return Err(invalid(
-            "Live MIDI input is currently available on Windows only.",
-        ));
+        return Err(invalid("Live MIDI input is currently available on Windows only."));
     }
     Ok(job)
 }
@@ -269,17 +225,12 @@ fn count(value: Value, default: usize, min: usize, max: usize) -> mlua::Result<u
     match value {
         Value::Nil => Ok(default),
         Value::Integer(n) if n >= min as i64 && n <= max as i64 => Ok(n as usize),
-        _ => Err(invalid(&format!(
-            "MIDI input count must be an integer from {min} to {max}."
-        ))),
+        _ => Err(invalid(&format!("MIDI input count must be an integer from {min} to {max}."))),
     }
 }
 fn charge(counter: &Cell<usize>, maximum: usize) -> mlua::Result<()> {
     if counter.get() >= maximum {
-        return Err(stop(
-            Category::Budget,
-            "MIDI input job attempts are exhausted.",
-        ));
+        return Err(stop(Category::Budget, "MIDI input job attempts are exhausted."));
     }
     counter.set(counter.get() + 1);
     Ok(())
@@ -316,23 +267,11 @@ fn batch(lua: &Lua, b: native::Batch) -> mlua::Result<Table> {
     result.raw_set("stats", statistics(lua, b.stats)?)?;
     let columns = lua.create_table()?;
     let keys = [
-        "sequence",
-        "driver_ms",
-        "timestamp_ms",
-        "received_ns",
-        "out_of_order",
-        "driver_overrun",
-        "status",
-        "data1",
-        "data2",
-        "kind",
-        "channel",
-        "note_on_zero",
+        "sequence", "driver_ms", "timestamp_ms", "received_ns", "out_of_order", "driver_overrun", "status", "data1",
+        "data2", "kind", "channel", "note_on_zero",
     ];
-    let arrays: Vec<Table> = keys
-        .iter()
-        .map(|_| lua.create_table_with_capacity(b.events.len(), 0))
-        .collect::<mlua::Result<_>>()?;
+    let arrays: Vec<Table> =
+        keys.iter().map(|_| lua.create_table_with_capacity(b.events.len(), 0)).collect::<mlua::Result<_>>()?;
     for (i, e) in b.events.into_iter().enumerate() {
         let row = i + 1;
         arrays[0].raw_set(row, super::ticks::to_lua(e.sequence)?)?;
@@ -366,15 +305,11 @@ impl Stream {
 }
 impl UserData for Stream {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("close", |_, s, ()| {
-            Ok(s.state.borrow_mut().take().is_some())
-        });
+        methods.add_method("close", |_, s, ()| Ok(s.state.borrow_mut().take().is_some()));
         methods.add_method("info", |lua, s, ()| {
             s.live(lua)?;
             let state = s.state.borrow();
-            let r = state
-                .as_ref()
-                .ok_or_else(|| stop(Category::Expired, "This MIDI input stream is closed."))?;
+            let r = state.as_ref().ok_or_else(|| stop(Category::Expired, "This MIDI input stream is closed."))?;
             let t = statistics(lua, r.input.statistics().map_err(runtime_error)?)?;
             t.raw_set("name", r.name.as_str())?;
             Ok(t)
@@ -384,22 +319,12 @@ impl UserData for Stream {
             let maximum = count(maximum, native::MAX_BATCH, 1, native::MAX_BATCH)?;
             let wait = count(wait, 0, 0, 1000)?;
             let state = s.state.borrow();
-            let r = state
-                .as_ref()
-                .ok_or_else(|| stop(Category::Expired, "This MIDI input stream is closed."))?;
+            let r = state.as_ref().ok_or_else(|| stop(Category::Expired, "This MIDI input stream is closed."))?;
             let b = r.input.read(maximum, wait as u64).map_err(runtime_error)?;
-            let delivered = s
-                .job
-                .delivered
-                .get()
-                .checked_add(b.events.len() as u64)
-                .filter(|n| *n <= MAX_DELIVERED);
+            let delivered = s.job.delivered.get().checked_add(b.events.len() as u64).filter(|n| *n <= MAX_DELIVERED);
             let Some(delivered) = delivered else {
                 r.input.close();
-                return Err(stop(
-                    Category::Budget,
-                    "This job reached the 1048576 MIDI input event delivery limit.",
-                ));
+                return Err(stop(Category::Budget, "This job reached the 1048576 MIDI input event delivery limit."));
             };
             s.job.delivered.set(delivered);
             batch(lua, b)
@@ -453,9 +378,7 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
                 .and_then(|s| s.client.clone())
                 .ok_or_else(|| BridgeError::Unavailable.lua())?;
             let devices = Arc::new(enumerate(&job)?);
-            let approved = client
-                .request(Arc::clone(&job.lease), devices)
-                .map_err(|e| e.lua())?;
+            let approved = client.request(Arc::clone(&job.lease), devices).map_err(|e| e.lua())?;
             let Some(approved) = approved else {
                 return Ok(None);
             };
@@ -464,15 +387,13 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
             let name = approved.device().name();
             #[cfg(test)]
             let input = if let Some(s) = &job.simulation {
-                s.open(approved, capacity, Arc::clone(&job.lease), &job.native)
-                    .map_err(runtime_error)?
+                s.open(approved, capacity, Arc::clone(&job.lease), &job.native).map_err(runtime_error)?
             } else {
-                runtime::open(approved, capacity, Arc::clone(&job.lease), &job.native)
-                    .map_err(runtime_error)?
+                runtime::open(approved, capacity, Arc::clone(&job.lease), &job.native).map_err(runtime_error)?
             };
             #[cfg(not(test))]
-            let input = runtime::open(approved, capacity, Arc::clone(&job.lease), &job.native)
-                .map_err(runtime_error)?;
+            let input =
+                runtime::open(approved, capacity, Arc::clone(&job.lease), &job.native).map_err(runtime_error)?;
             let state = Rc::new(RefCell::new(Some(Reader { input, name })));
             job.states.borrow_mut().push(Rc::downgrade(&state));
             Ok(Some(Stream { job, state }))

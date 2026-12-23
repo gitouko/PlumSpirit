@@ -1,6 +1,5 @@
-//! Project-level state that a Standard MIDI File has no place for: the project name,
-//! the SoundFont association and the Onion Skin configuration, plus the exact
-//! decimal [`Bpm`] type used by the Conductor's tempo map. It lives inside
+//! Project-level state that a Standard MIDI File has no place for: the project name, the SoundFont association and the
+//! Onion Skin configuration, plus the exact decimal [`Bpm`] type used by the Conductor's tempo map. It lives inside
 //! [`PlumDocument`](super::PlumDocument) and is stored by the native `.lup` format.
 
 use super::track::TrackId;
@@ -18,16 +17,13 @@ pub const MAX_BPM_DIGITS: usize = 18;
 const MIN_BPM_EXP: i32 = -6; // 10^-6
 const MAX_BPM_EXP: i32 = 12; // 10^12
 
-/// A tempo in beats (quarter notes) per minute, stored as an exact decimal
-/// `mantissa × 10^exponent`.
+/// A tempo in beats (quarter notes) per minute, stored as an exact decimal `mantissa × 10^exponent`.
 ///
-/// Floating point is never the authoritative value: `120.5` is stored as
-/// `1205 × 10^-1` and survives saving and reopening digit for digit. The mantissa is
-/// normalised (no trailing zeros), so two equal tempos always compare equal.
+/// Floating point is never the authoritative value: `120.5` is stored as `1205 × 10^-1` and survives saving and
+/// reopening digit for digit. The mantissa is normalised (no trailing zeros), so two equal tempos always compare equal.
 ///
-/// Representable range: 0.000001 ≤ BPM ≤ 1,000,000,000,000 with at most 18
-/// significant digits. That range is a limit of the representation, not a musical
-/// ceiling; conversions for playback and MIDI export are separate, checked steps
+/// Representable range: 0.000001 ≤ BPM ≤ 1,000,000,000,000 with at most 18 significant digits. That range is a limit of
+/// the representation, not a musical ceiling; conversions for playback and MIDI export are separate, checked steps
 /// ([`Bpm::to_micros_per_quarter`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Bpm {
@@ -52,19 +48,15 @@ impl fmt::Display for BpmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BpmError::Empty => write!(f, "Enter a tempo in BPM, for example 120."),
-            BpmError::NotANumber(s) => write!(
-                f,
-                "\"{s}\" is not a number. Enter a tempo such as 120, 174.5 or 1e6."
-            ),
+            BpmError::NotANumber(s) => write!(f, "\"{s}\" is not a number. Enter a tempo such as 120, 174.5 or 1e6."),
             BpmError::Negative => write!(f, "The tempo must be positive."),
             BpmError::Zero => write!(f, "The tempo must be greater than 0 BPM."),
             BpmError::DecimalComma => {
                 write!(f, "Use a dot as the decimal separator, for example 120.5.")
             }
-            BpmError::TooManyDigits => write!(
-                f,
-                "PlumSpirit keeps up to {MAX_BPM_DIGITS} significant digits of a tempo."
-            ),
+            BpmError::TooManyDigits => {
+                write!(f, "PlumSpirit keeps up to {MAX_BPM_DIGITS} significant digits of a tempo.")
+            }
             BpmError::TooSmall => write!(f, "The tempo must be at least {MIN_BPM_TEXT} BPM."),
             BpmError::TooLarge => {
                 write!(f, "The tempo can be at most 1,000,000,000,000 BPM (10^12).")
@@ -75,14 +67,12 @@ impl fmt::Display for BpmError {
 
 impl std::error::Error for BpmError {}
 
-/// How a BPM maps onto the 24-bit "microseconds per quarter note" field of a MIDI
-/// tempo event.
+/// How a BPM maps onto the 24-bit "microseconds per quarter note" field of a MIDI tempo event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TempoFidelity {
     /// The MIDI value represents the BPM exactly.
     Exact,
-    /// Rounded to the nearest microsecond; the resulting tempo differs from the
-    /// project tempo by less than 0.1 %.
+    /// Rounded to the nearest microsecond; the resulting tempo differs from the project tempo by less than 0.1 %.
     Rounded,
     /// Rounded, and the tempo differs by 0.1 % or more (material).
     RoundedMaterially,
@@ -94,10 +84,7 @@ pub enum TempoFidelity {
 impl TempoFidelity {
     /// Whether exporting with this conversion needs the user's explicit approval.
     pub fn is_material(self) -> bool {
-        matches!(
-            self,
-            TempoFidelity::RoundedMaterially | TempoFidelity::Clamped
-        )
+        matches!(self, TempoFidelity::RoundedMaterially | TempoFidelity::Clamped)
     }
 }
 
@@ -119,10 +106,7 @@ pub const MIDI_BPM_MIN_TEXT: &str = "3.5762788";
 
 impl Bpm {
     /// 120 BPM, the MIDI default tempo.
-    pub const DEFAULT: Bpm = Bpm {
-        mantissa: 12,
-        exponent: 1,
-    };
+    pub const DEFAULT: Bpm = Bpm { mantissa: 12, exponent: 1 };
 
     /// `mantissa × 10^exponent`, validated and normalised.
     pub fn new(mantissa: u64, exponent: i32) -> Result<Bpm, BpmError> {
@@ -146,10 +130,7 @@ impl Bpm {
             return Err(BpmError::TooLarge);
         }
         // magnitude in [-6, 12] and digits <= 18 keep e within [-23, 12].
-        Ok(Bpm {
-            mantissa: m,
-            exponent: e as i8,
-        })
+        Ok(Bpm { mantissa: m, exponent: e as i8 })
     }
 
     /// Whole BPM value (for tests and defaults).
@@ -167,9 +148,8 @@ impl Bpm {
 
     /// Parses user input such as `120`, `174.5`, `.5`, `1e6` or `2.5E-3`.
     ///
-    /// Accepts an optional leading `+`, digits with at most one `.`, and an optional
-    /// exponent. Rejects zero, negative values, NaN/infinity words, commas, values
-    /// outside the representable range and more than 18 significant digits.
+    /// Accepts an optional leading `+`, digits with at most one `.`, and an optional exponent. Rejects zero, negative
+    /// values, NaN/infinity words, commas, values outside the representable range and more than 18 significant digits.
     pub fn parse(input: &str) -> Result<Bpm, BpmError> {
         let s = input.trim();
         if s.is_empty() {
@@ -218,11 +198,7 @@ impl Bpm {
             // Anything with more than 6 exponent digits is far outside the range.
             let trimmed = digits.trim_start_matches('0');
             if trimmed.len() > 6 {
-                return Err(if neg {
-                    BpmError::TooSmall
-                } else {
-                    BpmError::TooLarge
-                });
+                return Err(if neg { BpmError::TooSmall } else { BpmError::TooLarge });
             }
             let v: i64 = trimmed.parse().unwrap_or(0);
             exponent = if neg { -v } else { v };
@@ -240,13 +216,8 @@ impl Bpm {
             return Err(BpmError::TooManyDigits);
         }
         let mantissa: u64 = without_trailing.parse().map_err(|_| not_number())?;
-        let exponent = i32::try_from(exponent).map_err(|_| {
-            if exponent < 0 {
-                BpmError::TooSmall
-            } else {
-                BpmError::TooLarge
-            }
-        })?;
+        let exponent =
+            i32::try_from(exponent).map_err(|_| if exponent < 0 { BpmError::TooSmall } else { BpmError::TooLarge })?;
         Bpm::new(mantissa, exponent)
     }
 
@@ -295,10 +266,9 @@ impl Bpm {
         MidiTempo { micros, fidelity }
     }
 
-    /// B1-0101: a typed tempo for a song that may become a MIDI file — `FF 51`
-    /// stores 24-bit microseconds per quarter note, so a tempo is accepted when
-    /// it maps to 1 – 16,777,215 µs (60,000,000 BPM down to about 3.5762788
-    /// BPM); the decimal is kept exactly, MIDI export rounds it to whole µs.
+    /// B1-0101: a typed tempo for a song that may become a MIDI file — `FF 51` stores 24-bit microseconds per quarter
+    /// note, so a tempo is accepted when it maps to 1 – 16,777,215 µs (60,000,000 BPM down to about 3.5762788 BPM); the
+    /// decimal is kept exactly, MIDI export rounds it to whole µs.
     pub fn parse_midi(input: &str) -> Result<Bpm, String> {
         let b = Bpm::parse(input).map_err(|e| e.to_string())?;
         b.check_midi()?;
@@ -326,25 +296,21 @@ impl Bpm {
         if t.fidelity == TempoFidelity::Exact {
             return None;
         }
-        let back = Bpm::from_micros_per_quarter(t.micros)
-            .map(|b| b.to_string())
-            .unwrap_or_default();
+        let back = Bpm::from_micros_per_quarter(t.micros).map(|b| b.to_string()).unwrap_or_default();
         Some(format!(
             "A MIDI file stores {} µs per quarter note ({back} BPM).",
             crate::midi::group_digits(u64::from(t.micros))
         ))
     }
 
-    /// The tempo a MIDI tempo value represents, as an exact BPM when it fits the
-    /// representation (up to 18 digits, rounded otherwise). Used to display tempos
-    /// that come from MIDI files.
+    /// The tempo a MIDI tempo value represents, as an exact BPM when it fits the representation (up to 18 digits,
+    /// rounded otherwise). Used to display tempos that come from MIDI files.
     pub fn from_micros_per_quarter(micros: u32) -> Option<Bpm> {
         if micros == 0 {
             return None;
         }
         // 60e6 / micros with up to 12 decimals, rounded half up.
-        let scaled =
-            (60_000_000u128 * 10u128.pow(12) * 2 + u128::from(micros)) / (2 * u128::from(micros));
+        let scaled = (60_000_000u128 * 10u128.pow(12) * 2 + u128::from(micros)) / (2 * u128::from(micros));
         let mut m = scaled;
         let mut e: i32 = -12;
         while m > 0 && m.is_multiple_of(10) {
@@ -365,25 +331,24 @@ impl Default for Bpm {
     }
 }
 
+/// `mantissa` × 10^`exponent` in plain decimal notation.
+pub(super) fn fmt_decimal(f: &mut fmt::Formatter<'_>, mantissa: u64, exponent: i8) -> fmt::Result {
+    let digits = mantissa.to_string();
+    let Some(frac) = usize::try_from(-i32::from(exponent)).ok().filter(|&n| n > 0) else {
+        return write!(f, "{digits}{}", "0".repeat(exponent as usize));
+    };
+    if digits.len() > frac {
+        let (i, d) = digits.split_at(digits.len() - frac);
+        write!(f, "{i}.{d}")
+    } else {
+        write!(f, "0.{digits:0>frac$}")
+    }
+}
+
 impl fmt::Display for Bpm {
     /// Plain decimal notation without exponent, e.g. `120`, `174.5`, `0.000001`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let digits = self.mantissa.to_string();
-        if self.exponent >= 0 {
-            f.write_str(&digits)?;
-            for _ in 0..self.exponent {
-                f.write_str("0")?;
-            }
-            Ok(())
-        } else {
-            let frac = self.exponent.unsigned_abs() as usize;
-            if digits.len() > frac {
-                let (i, d) = digits.split_at(digits.len() - frac);
-                write!(f, "{i}.{d}")
-            } else {
-                write!(f, "0.{}{digits}", "0".repeat(frac - digits.len()))
-            }
-        }
+        fmt_decimal(f, self.mantissa, self.exponent)
     }
 }
 
@@ -479,11 +444,7 @@ pub enum OnionOrder {
 }
 
 impl OnionOrder {
-    pub const ALL: [OnionOrder; 3] = [
-        OnionOrder::Project,
-        OnionOrder::DenseFirst,
-        OnionOrder::SparseFirst,
-    ];
+    pub const ALL: [OnionOrder; 3] = [OnionOrder::Project, OnionOrder::DenseFirst, OnionOrder::SparseFirst];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -506,8 +467,7 @@ impl OnionOrder {
     }
 }
 
-/// What "dense" means for [`OnionOrder`]: notes in the visible part of the song
-/// (default) or in the whole track.
+/// What "dense" means for [`OnionOrder`]: notes in the visible part of the song (default) or in the whole track.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DensityBasis {
     #[default]
@@ -539,31 +499,25 @@ impl DensityBasis {
     }
 }
 
-/// Orders ghost sources for drawing (back to front) by `counts` (notes per
-/// source, same order as `sources`). Ties keep project order, so the result is
-/// deterministic. Project order returns `sources` unchanged.
+/// Orders ghost sources for drawing (back to front) by `counts` (notes per source, same order as `sources`). Ties keep
+/// project order, so the result is deterministic. Project order returns `sources` unchanged.
 pub fn order_onion_layers(order: OnionOrder, sources: &[usize], counts: &[usize]) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..sources.len()).collect();
     match order {
         OnionOrder::Project => {}
         // Drawn back to front: the densest is drawn last (in front).
-        OnionOrder::DenseFirst => idx.sort_by(|&a, &b| {
-            counts[a]
-                .cmp(&counts[b])
-                .then_with(|| sources[b].cmp(&sources[a]))
-        }),
-        OnionOrder::SparseFirst => idx.sort_by(|&a, &b| {
-            counts[b]
-                .cmp(&counts[a])
-                .then_with(|| sources[b].cmp(&sources[a]))
-        }),
+        OnionOrder::DenseFirst => {
+            idx.sort_by(|&a, &b| counts[a].cmp(&counts[b]).then_with(|| sources[b].cmp(&sources[a])))
+        }
+        OnionOrder::SparseFirst => {
+            idx.sort_by(|&a, &b| counts[b].cmp(&counts[a]).then_with(|| sources[b].cmp(&sources[a])))
+        }
     }
     idx.into_iter().map(|i| sources[i]).collect()
 }
 
-/// Hysteresis of the Dense / Sparse First ranking (v0.8 §117 / §118): the
-/// density a source is ranked by changes only when its note count moves away
-/// from the ranked value by more than this share …
+/// Hysteresis of the Dense / Sparse First ranking (v0.8 §117 / §118): the density a source is ranked by changes only
+/// when its note count moves away from the ranked value by more than this share …
 pub const ONION_ORDER_HYSTERESIS: f64 = 0.125;
 /// … and by more than this many notes. Smaller changes (a view boundary
 /// moving across a few notes, playback scrolling) keep the shown order.
@@ -571,15 +525,12 @@ pub const ONION_ORDER_MIN_DIFF: usize = 8;
 
 /// Stable Onion layer order (v0.8 §116 – §118, test §225).
 ///
-/// Every ghost source is ranked by a *density snapshot*: its note count when
-/// last ranked, replaced only when the count moves beyond the hysteresis
-/// ([`ONION_ORDER_HYSTERESIS`], [`ONION_ORDER_MIN_DIFF`]). Sources are then
-/// ordered exactly by their snapshots — Dense First puts the densest in
-/// front, Sparse First the sparsest — with the TrackId as the final tie
-/// breaker (the lower id in front). So the order is a total order (no
-/// cycles, independent of input order), small density changes never make
-/// layers swap back and forth (A/B/A/B), and real changes reorder at once.
-/// O(n log n) per ranking; snapshots are kept per TrackId.
+/// Every ghost source is ranked by a *density snapshot*: its note count when last ranked, replaced only when the count
+/// moves beyond the hysteresis ([`ONION_ORDER_HYSTERESIS`], [`ONION_ORDER_MIN_DIFF`]). Sources are then ordered exactly
+/// by their snapshots — Dense First puts the densest in front, Sparse First the sparsest — with the TrackId as the
+/// final tie breaker (the lower id in front). So the order is a total order (no cycles, independent of input order),
+/// small density changes never make layers swap back and forth (A/B/A/B), and real changes reorder at once. O(n log n)
+/// per ranking; snapshots are kept per TrackId.
 #[derive(Clone, Debug, Default)]
 pub struct OnionRanking {
     snap: std::collections::HashMap<TrackId, usize>,
@@ -587,30 +538,21 @@ pub struct OnionRanking {
 }
 
 impl OnionRanking {
-    /// The count a source is ranked by after seeing `count` (updates the
-    /// snapshot when the change is meaningful).
+    /// The count a source is ranked by after seeing `count` (updates the snapshot when the change is meaningful).
     fn ranked(&mut self, id: TrackId, count: usize) -> usize {
         let s = self.snap.entry(id).or_insert(count);
         let hi = (*s).max(count);
-        let margin =
-            ((hi as f64 * ONION_ORDER_HYSTERESIS).ceil() as usize).max(ONION_ORDER_MIN_DIFF);
+        let margin = ((hi as f64 * ONION_ORDER_HYSTERESIS).ceil() as usize).max(ONION_ORDER_MIN_DIFF);
         if s.abs_diff(count) > margin {
             *s = count;
         }
         *s
     }
 
-    /// Ghost sources (`sources`, stable ids `ids`, note counts `counts`, all
-    /// in the same order) in drawing order, back to front. Project order
-    /// returns `sources` unchanged; switching between Dense and Sparse First
-    /// starts from fresh snapshots.
-    pub fn order(
-        &mut self,
-        order: OnionOrder,
-        sources: &[usize],
-        ids: &[TrackId],
-        counts: &[usize],
-    ) -> Vec<usize> {
+    /// Ghost sources (`sources`, stable ids `ids`, note counts `counts`, all in the same order) in drawing order, back
+    /// to front. Project order returns `sources` unchanged; switching between Dense and Sparse First starts from fresh
+    /// snapshots.
+    pub fn order(&mut self, order: OnionOrder, sources: &[usize], ids: &[TrackId], counts: &[usize]) -> Vec<usize> {
         if order != self.order {
             self.snap.clear();
             self.order = order;
@@ -623,11 +565,7 @@ impl OnionRanking {
             let keep: std::collections::HashSet<TrackId> = ids.iter().copied().collect();
             self.snap.retain(|k, _| keep.contains(k));
         }
-        let ranked: Vec<usize> = ids
-            .iter()
-            .zip(counts)
-            .map(|(&id, &c)| self.ranked(id, c))
-            .collect();
+        let ranked: Vec<usize> = ids.iter().zip(counts).map(|(&id, &c)| self.ranked(id, c)).collect();
         let mut idx: Vec<usize> = (0..sources.len()).collect();
         // Back to front: the front source sorts last.
         idx.sort_by(|&a, &b| {
@@ -641,8 +579,7 @@ impl OnionRanking {
     }
 }
 
-/// Project-scoped Onion Skin settings. Visual only: they never change notes,
-/// channels, playback or export.
+/// Project-scoped Onion Skin settings. Visual only: they never change notes, channels, playback or export.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OnionConfig {
     pub mode: OnionMode,
@@ -658,8 +595,7 @@ pub struct OnionConfig {
     /// B1-0064 (Domino "Per Track Settings"): each track keeps its own mode
     /// and list; making a track active brings back what it last used.
     pub per_track: bool,
-    /// What each track last used (by id, sorted), kept while `per_track` is
-    /// off so switching it back on restores them.
+    /// What each track last used (by id, sorted), kept while `per_track` is off so switching it back on restores them.
     pub track_entries: Vec<OnionTrackEntry>,
 }
 
@@ -686,19 +622,16 @@ impl Default for OnionConfig {
 }
 
 impl OnionConfig {
-    /// Track indices whose notes are drawn as ghosts while `active` is the active
-    /// track, in drawing order (track order; the active track is never included).
-    /// `ids` lists the document's track ids in order.
+    /// Track indices whose notes are drawn as ghosts while `active` is the active track, in drawing order (track order;
+    /// the active track is never included). `ids` lists the document's track ids in order.
     pub fn sources(&self, ids: &[TrackId], active: usize) -> Vec<usize> {
         self.sources_at(ids, Some(active))
     }
 
-    /// [`Self::sources`] for a selected row that may be the Conductor
-    /// (`active == None`, B2-D01). The Conductor owns no notes and belongs to
-    /// the whole song: no musical track is excluded, and it has no neighbour
-    /// among the tracks, so the relative modes show the whole song (a first
-    /// track that only carried a MIDI file's tempo would otherwise leave the
-    /// view empty); Specific keeps the user's own list.
+    /// [`Self::sources`] for a selected row that may be the Conductor (`active == None`, B2-D01). The Conductor owns no
+    /// notes and belongs to the whole song: no musical track is excluded, and it has no neighbour among the tracks, so
+    /// the relative modes show the whole song (a first track that only carried a MIDI file's tempo would otherwise
+    /// leave the view empty); Specific keeps the user's own list.
     ///
     /// | Mode | Track `a` active | Conductor active |
     /// |---|---|---|
@@ -717,12 +650,9 @@ impl OnionConfig {
         let (Some(a), mode) = (active, self.mode) else {
             return match self.mode {
                 OnionMode::Off => Vec::new(),
-                OnionMode::Specific => ids
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, id)| self.specific.contains(id))
-                    .map(|(i, _)| i)
-                    .collect(),
+                OnionMode::Specific => {
+                    ids.iter().enumerate().filter(|(_, id)| self.specific.contains(id)).map(|(i, _)| i).collect()
+                }
                 _ => (0..n).collect(),
             };
         };
@@ -747,21 +677,16 @@ impl OnionConfig {
         v.clamp(MIN_ONION_OPACITY, MAX_ONION_OPACITY)
     }
 
-    /// B1-0064 (Per-Track Settings): the active track changed from `old` to
-    /// `new`. The mode and list in force are kept for `old`, and `new`'s own
-    /// come back (a track without its own keeps what is in force). Nothing
-    /// happens while `per_track` is off. Returns whether anything changed.
+    /// B1-0064 (Per-Track Settings): the active track changed from `old` to `new`. The mode and list in force are kept
+    /// for `old`, and `new`'s own come back (a track without its own keeps what is in force). Nothing happens while
+    /// `per_track` is off. Returns whether anything changed.
     pub fn switch_track(&mut self, old: Option<TrackId>, new: TrackId) -> bool {
         if !self.per_track || old == Some(new) {
             return false;
         }
         let before = (self.mode, self.specific.clone(), self.track_entries.len());
         if let Some(old) = old {
-            let entry = OnionTrackEntry {
-                track: old,
-                mode: self.mode,
-                specific: self.specific.clone(),
-            };
+            let entry = OnionTrackEntry { track: old, mode: self.mode, specific: self.specific.clone() };
             match self.track_entries.binary_search_by_key(&old, |e| e.track) {
                 Ok(i) => self.track_entries[i] = entry,
                 Err(i) => self.track_entries.insert(i, entry),
@@ -777,33 +702,19 @@ impl OnionConfig {
         changed_entries
     }
 
-    /// B1-0064: shows (`on`) or hides the tracks at `tracks` as ghosts while
-    /// `active` is the active track, starting from what is drawn now: a mode
-    /// other than Specific Tracks becomes Specific Tracks with its current
-    /// sources, so clicking one track keeps the others as they were. The
-    /// active track is never its own ghost; ids of deleted tracks in the list
-    /// are kept (undoing the deletion brings them back). No source left:
-    /// Off (the list is kept for the next Specific Tracks).
-    pub fn with_tracks(
-        &self,
-        ids: &[TrackId],
-        active: usize,
-        tracks: &[usize],
-        on: bool,
-    ) -> OnionConfig {
+    /// B1-0064: shows (`on`) or hides the tracks at `tracks` as ghosts while `active` is the active track, starting
+    /// from what is drawn now: a mode other than Specific Tracks becomes Specific Tracks with its current sources, so
+    /// clicking one track keeps the others as they were. The active track is never its own ghost; ids of deleted tracks
+    /// in the list are kept (undoing the deletion brings them back). No source left: Off (the list is kept for the next
+    /// Specific Tracks).
+    pub fn with_tracks(&self, ids: &[TrackId], active: usize, tracks: &[usize], on: bool) -> OnionConfig {
         self.with_tracks_at(ids, Some(active), tracks, on)
     }
 
-    /// L-G03 (Replace): exactly the tracks at `tracks` as ghosts while
-    /// `active` is the active track (`None`: the Conductor) — every other
-    /// source, including an earlier multi-track list, is dropped. The active
-    /// track is never its own ghost; nothing left: unchanged (`None`).
-    pub fn with_only_tracks_at(
-        &self,
-        ids: &[TrackId],
-        active: Option<usize>,
-        tracks: &[usize],
-    ) -> Option<OnionConfig> {
+    /// L-G03 (Replace): exactly the tracks at `tracks` as ghosts while `active` is the active track (`None`: the
+    /// Conductor) — every other source, including an earlier multi-track list, is dropped. The active track is never
+    /// its own ghost; nothing left: unchanged (`None`).
+    pub fn with_only_tracks_at(&self, ids: &[TrackId], active: Option<usize>, tracks: &[usize]) -> Option<OnionConfig> {
         let only: Vec<TrackId> = ids
             .iter()
             .enumerate()
@@ -819,9 +730,8 @@ impl OnionConfig {
         Some(next)
     }
 
-    /// L-G03 (Per-Track Settings): the mode and list in force become every
-    /// track's — the tracks' own remembered settings are dropped, so making
-    /// another track active keeps this one. Returns whether any was dropped.
+    /// L-G03 (Per-Track Settings): the mode and list in force become every track's — the tracks' own remembered
+    /// settings are dropped, so making another track active keeps this one. Returns whether any was dropped.
     pub fn use_for_every_track(&mut self) -> bool {
         let had = !self.track_entries.is_empty();
         self.track_entries.clear();
@@ -830,20 +740,11 @@ impl OnionConfig {
 
     /// [`Self::with_tracks`] for a selected row that may be the Conductor
     /// (`None`, B2-D01): then no track is skipped as "the active one".
-    pub fn with_tracks_at(
-        &self,
-        ids: &[TrackId],
-        active: Option<usize>,
-        tracks: &[usize],
-        on: bool,
-    ) -> OnionConfig {
+    pub fn with_tracks_at(&self, ids: &[TrackId], active: Option<usize>, tracks: &[usize], on: bool) -> OnionConfig {
         let mut set: Vec<TrackId> = if self.mode == OnionMode::Specific {
             self.specific.clone()
         } else {
-            self.sources_at(ids, active)
-                .into_iter()
-                .map(|i| ids[i])
-                .collect()
+            self.sources_at(ids, active).into_iter().map(|i| ids[i]).collect()
         };
         for &t in tracks {
             let Some(&id) = ids.get(t) else { continue };
@@ -861,24 +762,16 @@ impl OnionConfig {
         let mut ordered: Vec<TrackId> = ids.iter().copied().filter(|id| set.contains(id)).collect();
         ordered.extend(set.iter().copied().filter(|id| !ids.contains(id)));
         let mut next = self.clone();
-        let shown = ids
-            .iter()
-            .enumerate()
-            .any(|(i, id)| Some(i) != active && ordered.contains(id));
+        let shown = ids.iter().enumerate().any(|(i, id)| Some(i) != active && ordered.contains(id));
         next.specific = ordered;
-        next.mode = if shown {
-            OnionMode::Specific
-        } else {
-            OnionMode::Off
-        };
+        next.mode = if shown { OnionMode::Specific } else { OnionMode::Off };
         next
     }
 }
 
 // ----------------------------------------------------------------- SoundFont
 
-/// The SoundFont a project was last played with. Only the path is stored, never
-/// the SoundFont data.
+/// The SoundFont a project was last played with. Only the path is stored, never the SoundFont data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SoundFontRef {
     /// Absolute path as the user selected it.
@@ -908,12 +801,7 @@ pub struct ReferenceAudio {
 
 impl ReferenceAudio {
     pub fn new(path: String) -> ReferenceAudio {
-        ReferenceAudio {
-            path,
-            offset_us: 0,
-            volume_pct: 100,
-            mute: false,
-        }
+        ReferenceAudio { path, offset_us: 0, volume_pct: 100, mute: false }
     }
     pub fn is_valid(&self) -> bool {
         !self.path.is_empty()
@@ -945,11 +833,7 @@ impl LoopConfig {
 
     /// Validates a loop range.
     pub fn check(start: u64, end: u64) -> Result<(u64, u64), String> {
-        if end <= start {
-            Err("The loop must end after it starts.".into())
-        } else {
-            Ok((start, end))
-        }
+        if end <= start { Err("The loop must end after it starts.".into()) } else { Ok((start, end)) }
     }
 }
 
@@ -1008,16 +892,8 @@ impl Default for GraphConfig {
     fn default() -> Self {
         GraphConfig {
             slots: [
-                GraphSlot {
-                    visible: true,
-                    target: GraphTarget::Velocity,
-                    channel: 0,
-                },
-                GraphSlot {
-                    visible: false,
-                    target: GraphTarget::Cc(1),
-                    channel: 0,
-                },
+                GraphSlot { visible: true, target: GraphTarget::Velocity, channel: 0 },
+                GraphSlot { visible: false, target: GraphTarget::Cc(1), channel: 0 },
             ],
         }
     }
@@ -1046,17 +922,15 @@ pub struct ZoomRegion {
     pub name: String,
     pub origin_tick: u64,
     pub ppt_bits: u64,
-    /// Rows scrolled below pitch 127's row (f64 bits; v0.9: negative in
-    /// 256-Key Mode when keys above 127 are on top, so the meaning never
-    /// depends on the mode).
+    /// Rows scrolled below pitch 127's row (f64 bits; v0.9: negative in 256-Key Mode when keys above 127 are on top, so
+    /// the meaning never depends on the mode).
     pub scroll_bits: u64,
     pub row_bits: u64,
 }
 
-/// The Track List's view of a project (v0.9, V09-0118): horizontal zoom and
-/// scroll and the row height. Display settings: saved with the project
-/// (`.lup` section `TLST`) but never an edit — changing them does not make
-/// the project unsaved.
+/// The Track List's view of a project (v0.9, V09-0118): horizontal zoom and scroll and the row height. Display
+/// settings: saved with the project (`.lup` section `TLST`) but never an edit — changing them does not make the project
+/// unsaved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TrackListView {
     pub origin_tick: u64,
@@ -1073,11 +947,7 @@ pub const TRACK_LIST_MAX_ROW: f32 = 960.0;
 
 impl TrackListView {
     pub fn new(origin_tick: u64, pixels_per_tick: f64, row_height: f32) -> TrackListView {
-        TrackListView {
-            origin_tick,
-            ppt_bits: pixels_per_tick.to_bits(),
-            row_bits: row_height.to_bits(),
-        }
+        TrackListView { origin_tick, ppt_bits: pixels_per_tick.to_bits(), row_bits: row_height.to_bits() }
     }
 
     pub fn pixels_per_tick(&self) -> f64 {
@@ -1106,13 +976,7 @@ pub const MAX_ZOOM_REGIONS: usize = 64;
 pub const MAX_ZOOM_NAME_CHARS: usize = 64;
 
 impl ZoomRegion {
-    pub fn new(
-        name: &str,
-        origin_tick: u64,
-        ppt: f64,
-        scroll_rows: f64,
-        row_height: f64,
-    ) -> ZoomRegion {
+    pub fn new(name: &str, origin_tick: u64, ppt: f64, scroll_rows: f64, row_height: f64) -> ZoomRegion {
         ZoomRegion {
             name: name.chars().take(MAX_ZOOM_NAME_CHARS).collect(),
             origin_tick,
@@ -1136,24 +1000,14 @@ impl ZoomRegion {
 
     /// Finite, positive scales and a non-empty name.
     pub fn is_valid(&self) -> bool {
-        let (p, s, r) = (
-            self.pixels_per_tick(),
-            self.scroll_rows(),
-            self.row_height(),
-        );
-        p.is_finite()
-            && p > 0.0
-            && s.is_finite()
-            && r.is_finite()
-            && r > 0.0
-            && !self.name.trim().is_empty()
+        let (p, s, r) = (self.pixels_per_tick(), self.scroll_rows(), self.row_height());
+        p.is_finite() && p > 0.0 && s.is_finite() && r.is_finite() && r > 0.0 && !self.name.trim().is_empty()
     }
 }
 
-/// The pitch range of a project (v0.9 §036, §058): standard MIDI keys 0–127,
-/// or 256-Key Mode with pitches 0–255 really stored (not faked visually).
-/// Off by default; pitch-indexed structures size themselves from it, so a
-/// standard project pays nothing for the mode (§206).
+/// The pitch range of a project (v0.9 §036, §058): standard MIDI keys 0–127, or 256-Key Mode with pitches 0–255 really
+/// stored (not faked visually). Off by default; pitch-indexed structures size themselves from it, so a standard project
+/// pays nothing for the mode (§206).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum KeyRange {
     #[default]
@@ -1183,11 +1037,7 @@ impl KeyRange {
     /// The range whose highest key is `top` (a view's top row): 127 or less
     /// is the standard keyboard, anything above is 256-Key Mode.
     pub fn from_top(top: u8) -> KeyRange {
-        if top > KeyRange::Standard.max_pitch() {
-            KeyRange::Extended256
-        } else {
-            KeyRange::Standard
-        }
+        if top > KeyRange::Standard.max_pitch() { KeyRange::Extended256 } else { KeyRange::Standard }
     }
 }
 
@@ -1212,34 +1062,27 @@ pub struct ProjectInfo {
     pub folders: super::folder::TrackFolders,
     /// Collapsed folders (view state outside undo, saved with the project).
     pub folders_collapsed: std::collections::BTreeSet<u32>,
-    /// The Track List's zoom, scroll and row height (v0.9; display settings,
-    /// never dirtying).
+    /// The Track List's zoom, scroll and row height (v0.9; display settings, never dirtying).
     pub track_list: Option<TrackListView>,
-    /// v1.0-beta1 (B1-0121): the MIDI file the project was imported from, for
-    /// strict no-edit export (`midi::provenance`). Saved in `.lup` (`PROV`);
-    /// never part of MIDI export or of the undo history.
+    /// v1.0-beta1 (B1-0121): the MIDI file the project was imported from, for strict no-edit export
+    /// (`midi::provenance`). Saved in `.lup` (`PROV`); never part of MIDI export or of the undo history.
     pub source: Option<SourceProvenance>,
-    /// v1.0-beta1 (B1-0035): Lua plugins' per-project data — (plugin id,
-    /// JSON text) sorted by id. Saved in `.lup` (`PLUG`); outside the undo
-    /// history like Mute / Solo (it dirties the project); never exported.
+    /// v1.0-beta1 (B1-0035): Lua plugins' per-project data — (plugin id, JSON text) sorted by id. Saved in `.lup`
+    /// (`PLUG`); outside the undo history like Mute / Solo (it dirties the project); never exported.
     pub plugin_data: Vec<(String, String)>,
     /// Sparse typed transactional API02 metadata, separate from legacy settings.
     pub metadata: super::metadata::Metadata,
     pub unknown_sections: Vec<UnknownSection>,
-    /// v1.0-Launch L-F08 (contract §016): Play Only Selected Tracks — a
-    /// transient monitor set (track ids, sorted). While set, exactly these
-    /// tracks play, whatever their Mute / Solo; Restore All Tracks clears
-    /// it. Never saved (not in `.lup`), never dirties the project, outside
-    /// undo; the song's own Mute / Solo flags are not touched.
+    /// v1.0-Launch L-F08 (contract §016): Play Only Selected Tracks — a transient monitor set (track ids, sorted).
+    /// While set, exactly these tracks play, whatever their Mute / Solo; Restore All Tracks clears it. Never saved (not
+    /// in `.lup`), never dirties the project, outside undo; the song's own Mute / Solo flags are not touched.
     pub monitor: Option<Vec<super::track::TrackId>>,
 }
 
-/// The imported file and the project's export fingerprint at that moment
-/// (`midi::provenance`).
+/// The imported file and the project's export fingerprint at that moment (`midi::provenance`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SourceProvenance {
-    /// The file as opened (absolute; empty: imported from memory, no file to
-    /// rewrite).
+    /// The file as opened (absolute; empty: imported from memory, no file to rewrite).
     pub path: String,
     pub size: u64,
     /// `midi::provenance::WordHash` of the file's bytes.
@@ -1280,9 +1123,7 @@ pub fn parse_project_name(input: &str) -> Result<String, String> {
         return Err("Enter a project name.".into());
     }
     if t.chars().count() > MAX_PROJECT_NAME_CHARS {
-        return Err(format!(
-            "The project name can be at most {MAX_PROJECT_NAME_CHARS} characters."
-        ));
+        return Err(format!("The project name can be at most {MAX_PROJECT_NAME_CHARS} characters."));
     }
     if t.chars().any(char::is_control) {
         return Err("The project name cannot contain control characters.".into());
@@ -1297,11 +1138,7 @@ mod tests {
     #[test]
     fn per_track_onion_settings_follow_the_active_track() {
         let (a, b, c) = (TrackId(1), TrackId(2), TrackId(3));
-        let mut o = OnionConfig {
-            mode: OnionMode::Specific,
-            specific: vec![c],
-            ..OnionConfig::default()
-        };
+        let mut o = OnionConfig { mode: OnionMode::Specific, specific: vec![c], ..OnionConfig::default() };
         // Off: nothing kept or swapped.
         assert!(!o.switch_track(Some(a), b));
         assert!(o.track_entries.is_empty());
@@ -1316,11 +1153,7 @@ mod tests {
         assert_eq!((o.mode, o.specific.clone()), (OnionMode::Specific, vec![c]));
         o.switch_track(Some(a), b);
         assert_eq!(o.mode, OnionMode::PreviousAndNext);
-        assert_eq!(
-            o.track_entries.iter().map(|e| e.track).collect::<Vec<_>>(),
-            vec![a, b],
-            "sorted by id"
-        );
+        assert_eq!(o.track_entries.iter().map(|e| e.track).collect::<Vec<_>>(), vec![a, b], "sorted by id");
         // The same track again changes nothing; off keeps the entries.
         assert!(!o.switch_track(Some(b), b));
         o.per_track = false;
@@ -1334,10 +1167,7 @@ mod tests {
     #[test]
     fn onion_tracks_are_shown_and_hidden_one_by_one_from_any_mode() {
         let ids: Vec<TrackId> = (10..15).map(TrackId).collect();
-        let base = OnionConfig {
-            mode: OnionMode::PreviousAndNext,
-            ..OnionConfig::default()
-        };
+        let base = OnionConfig { mode: OnionMode::PreviousAndNext, ..OnionConfig::default() };
         // Previous + Next of track 2 = tracks 1 and 3; add track 4.
         let c = base.with_tracks(&ids, 2, &[4], true);
         assert_eq!(c.mode, OnionMode::Specific);
@@ -1354,10 +1184,7 @@ mod tests {
         assert!(off.sources(&ids, 2).is_empty());
         // From Off, a click shows exactly that track.
         let one = OnionConfig::default().with_tracks(&ids, 0, &[3], true);
-        assert_eq!(
-            (one.mode, one.specific.clone()),
-            (OnionMode::Specific, vec![ids[3]])
-        );
+        assert_eq!((one.mode, one.specific.clone()), (OnionMode::Specific, vec![ids[3]]));
         // Ids of deleted tracks stay in the list; opacity / order untouched.
         let kept = OnionConfig {
             mode: OnionMode::Specific,
@@ -1369,10 +1196,7 @@ mod tests {
         assert_eq!(kept.specific, vec![ids[1], ids[2], TrackId(99)]);
         assert_eq!(kept.opacity, 80);
         // Out-of-range indices are ignored.
-        assert_eq!(
-            base.with_tracks(&ids, 2, &[9], true).specific,
-            vec![ids[1], ids[3]]
-        );
+        assert_eq!(base.with_tracks(&ids, 2, &[9], true).specific, vec![ids[1], ids[3]]);
     }
 
     use super::*;
@@ -1444,10 +1268,7 @@ mod tests {
         assert!(Bpm::parse_midi("60000000.0000001").is_err());
         assert!(Bpm::parse_midi("1e9").unwrap_err().contains("60,000,000"));
         assert_eq!(Bpm::parse_midi(MIDI_BPM_MIN_TEXT), Ok(b(MIDI_BPM_MIN_TEXT)));
-        assert_eq!(
-            b(MIDI_BPM_MIN_TEXT).to_micros_per_quarter().micros,
-            MAX_MIDI_TEMPO_MICROS
-        );
+        assert_eq!(b(MIDI_BPM_MIN_TEXT).to_micros_per_quarter().micros, MAX_MIDI_TEMPO_MICROS);
         assert!(Bpm::parse_midi("3.5762785").is_err());
         assert!(Bpm::parse_midi("0.5").is_err());
         assert!(Bpm::parse_midi("abc").is_err());
@@ -1468,15 +1289,9 @@ mod tests {
         assert_eq!(t.micros, 486_003); // 486,003.11…
         assert_eq!(t.fidelity, TempoFidelity::Rounded);
         let t = b("700000").to_micros_per_quarter(); // 85.71 µs → 86: 0.33 % off
-        assert_eq!(
-            (t.micros, t.fidelity),
-            (86, TempoFidelity::RoundedMaterially)
-        );
+        assert_eq!((t.micros, t.fidelity), (86, TempoFidelity::RoundedMaterially));
         let t = b("0.5").to_micros_per_quarter(); // 120 s per quarter: too slow
-        assert_eq!(
-            (t.micros, t.fidelity),
-            (MAX_MIDI_TEMPO_MICROS, TempoFidelity::Clamped)
-        );
+        assert_eq!((t.micros, t.fidelity), (MAX_MIDI_TEMPO_MICROS, TempoFidelity::Clamped));
         let t = b("1e9").to_micros_per_quarter(); // 0.06 µs: too fast
         assert_eq!((t.micros, t.fidelity), (1, TempoFidelity::Clamped));
         // Boundary: 60,000,000 BPM = 1 µs exactly.
@@ -1485,10 +1300,7 @@ mod tests {
         assert!(TempoFidelity::Clamped.is_material());
         assert!(!TempoFidelity::Rounded.is_material());
         assert_eq!(Bpm::from_micros_per_quarter(500_000), Some(b("120")));
-        assert_eq!(
-            Bpm::from_micros_per_quarter(486_003).map(|x| x.to_string()),
-            Some("123.45602804921".into())
-        );
+        assert_eq!(Bpm::from_micros_per_quarter(486_003).map(|x| x.to_string()), Some("123.45602804921".into()));
         assert_eq!(Bpm::from_micros_per_quarter(0), None);
         // Extremes stay within the representation.
         assert!(Bpm::from_micros_per_quarter(MAX_MIDI_TEMPO_MICROS).is_some());
@@ -1522,9 +1334,8 @@ mod tests {
         assert_eq!(OnionMode::from_code(6), None);
     }
 
-    /// B2-D01: with the Conductor selected no musical track is "active" and
-    /// none is excluded: the relative modes show the whole song, Specific its
-    /// list; with a track active, `sources_at(Some(a))` is `sources(a)`.
+    /// B2-D01: with the Conductor selected no musical track is "active" and none is excluded: the relative modes show
+    /// the whole song, Specific its list; with a track active, `sources_at(Some(a))` is `sources(a)`.
     #[test]
     fn conductor_onion_sources_exclude_no_musical_track() {
         let ids = [TrackId(0), TrackId(5), TrackId(2), TrackId(9)];
@@ -1539,33 +1350,19 @@ mod tests {
         for (mode, want) in expect {
             c.mode = mode;
             assert_eq!(c.sources_at(&ids, None), want, "{mode:?}");
-            assert!(
-                c.sources_at(&[], None).is_empty(),
-                "{mode:?} without tracks"
-            );
+            assert!(c.sources_at(&[], None).is_empty(), "{mode:?} without tracks");
             for a in 0..=ids.len() {
-                assert_eq!(
-                    c.sources_at(&ids, Some(a)),
-                    c.sources(&ids, a),
-                    "{mode:?} {a}"
-                );
+                assert_eq!(c.sources_at(&ids, Some(a)), c.sources(&ids, a), "{mode:?} {a}");
             }
         }
         c.mode = OnionMode::Specific;
         c.specific = vec![TrackId(0), TrackId(9), TrackId(77)];
-        assert_eq!(
-            c.sources_at(&ids, None),
-            vec![0, 3],
-            "the first track is not excluded"
-        );
+        assert_eq!(c.sources_at(&ids, None), vec![0, 3], "the first track is not excluded");
         assert_eq!(c.sources_at(&ids, Some(0)), vec![3]);
         // One track (the owner's 060457 case): it is the Conductor's source.
         c.mode = OnionMode::PreviousAndNext;
         assert_eq!(c.sources_at(&ids[..1], None), vec![0]);
-        assert!(
-            c.sources(&ids[..1], 0).is_empty(),
-            "the track itself has no ghost"
-        );
+        assert!(c.sources(&ids[..1], 0).is_empty(), "the track itself has no ghost");
     }
 
     #[test]

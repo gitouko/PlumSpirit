@@ -1,16 +1,13 @@
 //! Track Folders (v0.8 §077–§080): organizational metadata of the track list.
 //!
-//! A folder is **not** a track: it has no notes, no MIDI channel, no playback
-//! and is never exported. It groups top-level tracks (each with its whole
-//! subtree) under a header in the track list. Membership is kept here, keyed
-//! by the stable [`TrackId`] of top-level tracks — the musical Track / Subtrack
-//! hierarchy is untouched (subtracks follow their top-level track). The
-//! Conductor is not a track and can never be in a folder.
+//! A folder is **not** a track: it has no notes, no MIDI channel, no playback and is never exported. It groups
+//! top-level tracks (each with its whole subtree) under a header in the track list. Membership is kept here, keyed by
+//! the stable [`TrackId`] of top-level tracks — the musical Track / Subtrack hierarchy is untouched (subtracks follow
+//! their top-level track). The Conductor is not a track and can never be in a folder.
 //!
-//! * Display order is the document's track order: a folder's header is drawn
-//!   before its first member. The app keeps members contiguous (moves into /
-//!   out of / with folders are track moves plus a membership change in one
-//!   undo step); if they ever are not, the header is simply drawn again.
+//! * Display order is the document's track order: a folder's header is drawn before its first member. The app keeps
+//!   members contiguous (moves into / out of / with folders are track moves plus a membership change in one undo step);
+//!   if they ever are not, the header is simply drawn again.
 //! * An empty folder is shown before its `anchor` track (or at the end).
 //! * Ids are never reused while the table lives (`next`).
 //! * Stale members (deleted tracks) are ignored, and dropped when saved.
@@ -59,10 +56,7 @@ impl TrackFolders {
     }
 
     pub fn get(&self, id: u32) -> Option<&FolderInfo> {
-        self.folders
-            .binary_search_by_key(&id, |f| f.id)
-            .ok()
-            .map(|i| &self.folders[i])
+        self.folders.binary_search_by_key(&id, |f| f.id).ok().map(|i| &self.folders[i])
     }
 
     /// The folder holding top-level track `t` (0: none).
@@ -79,11 +73,7 @@ impl TrackFolders {
     pub fn create(&mut self, name: &str, anchor: Option<TrackId>) -> u32 {
         let id = self.next_id();
         self.next = id + 1;
-        self.folders.push(FolderInfo {
-            id,
-            name: clean_name(name, id),
-            anchor,
-        });
+        self.folders.push(FolderInfo { id, name: clean_name(name, id), anchor });
         id
     }
 
@@ -120,39 +110,24 @@ impl TrackFolders {
         }
     }
 
-    /// The table as it is saved: members only for tracks in `alive` (and
-    /// anchors only to them).
+    /// The table as it is saved: members only for tracks in `alive` (and anchors only to them).
     pub fn pruned(&self, alive: impl Fn(TrackId) -> bool) -> TrackFolders {
         TrackFolders {
             folders: self
                 .folders
                 .iter()
-                .map(|f| FolderInfo {
-                    anchor: f.anchor.filter(|&a| alive(a)),
-                    ..f.clone()
-                })
+                .map(|f| FolderInfo { anchor: f.anchor.filter(|&a| alive(a)), ..f.clone() })
                 .collect(),
-            members: self
-                .members
-                .iter()
-                .filter(|(t, _)| alive(**t))
-                .map(|(t, f)| (*t, *f))
-                .collect(),
+            members: self.members.iter().filter(|(t, _)| alive(**t)).map(|(t, f)| (*t, *f)).collect(),
             next: self.next,
         }
     }
 
     /// Rebuilds a table read from a file (validated).
     pub fn from_parts(
-        folders: Vec<FolderInfo>,
-        members: Vec<(TrackId, u32)>,
-        next: u32,
+        folders: Vec<FolderInfo>, members: Vec<(TrackId, u32)>, next: u32,
     ) -> Result<TrackFolders, String> {
-        let mut t = TrackFolders {
-            folders,
-            members: BTreeMap::new(),
-            next,
-        };
+        let mut t = TrackFolders { folders, members: BTreeMap::new(), next };
         t.folders.sort_by_key(|f| f.id);
         for (track, f) in members {
             if t.members.insert(track, f).is_some() {
@@ -190,26 +165,14 @@ impl TrackFolders {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.folders
-            .iter()
-            .map(|f| f.name.capacity() + std::mem::size_of::<FolderInfo>())
-            .sum::<usize>()
+        self.folders.iter().map(|f| f.name.capacity() + std::mem::size_of::<FolderInfo>()).sum::<usize>()
             + self.members.len() * 48
     }
 }
 
 fn clean_name(name: &str, id: u32) -> String {
-    let n: String = name
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_FOLDER_NAME_CHARS)
-        .collect();
-    if n.trim().is_empty() {
-        format!("Folder {id}")
-    } else {
-        n
-    }
+    let n: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_FOLDER_NAME_CHARS).collect();
+    if n.trim().is_empty() { format!("Folder {id}") } else { n }
 }
 
 #[cfg(test)]

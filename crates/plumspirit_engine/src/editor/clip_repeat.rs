@@ -1,34 +1,25 @@
-//! Paste Repeat on the selected clips (v0.9 V09-S13 / S15, contract §088 –
-//! §091, §094, §219, §257; `docs/PASTE_REPEAT.md`): the clip adapter of the
-//! shared timing core (`transform/repeat.rs`). Every selected clip stays and
-//! gets one copy per repeat *k* on its own row at `start + offset(k)` —
-//! linked (the same content: no note is copied) or independent (a new owned
-//! content whose chunks are shared until either side changes) — as one
-//! `SetClips` undo step. The anchor is the first selected clip's start, the
-//! span reaches the last one's end; musical and physical units are song
-//! time.
+//! Paste Repeat on the selected clips (v0.9 V09-S13 / S15, contract §088 – §091, §094, §219, §257;
+//! `docs/PASTE_REPEAT.md`): the clip adapter of the shared timing core (`transform/repeat.rs`). Every selected clip
+//! stays and gets one copy per repeat *k* on its own row at `start + offset(k)` — linked (the same content: no note is
+//! copied) or independent (a new owned content whose chunks are shared until either side changes) — as one `SetClips`
+//! undo step. The anchor is the first selected clip's start, the span reaches the last one's end; musical and physical
+//! units are song time.
 //!
-//! S15 adds the ten clip functions (§094), each off by default (all off:
-//! exactly S13). Their parameters are a [`ParamSet`] of the schema
-//! [`params`] (the dialog draws it with the tool windows' rows). The plan
-//! ([`plan_clip_repeat`]) lists every new placement — what the dialog
-//! previews — and the content keys: a generation whose notes differ from its
-//! source's (a transpose, a subchannel remap) plays a **derived content**
-//! made once per distinct (content, transpose, remap) key at Apply
-//! ([`apply_clip_repeat`]); its linked copies share it, independent ones
-//! share its chunks. The source is never rewritten.
+//! S15 adds the ten clip functions (§094), each off by default (all off: exactly S13). Their parameters are a
+//! [`ParamSet`] of the schema [`params`] (the dialog draws it with the tool windows' rows). The plan
+//! ([`plan_clip_repeat`]) lists every new placement — what the dialog previews — and the content keys: a generation
+//! whose notes differ from its source's (a transpose, a subchannel remap) plays a **derived content** made once per
+//! distinct (content, transpose, remap) key at Apply ([`apply_clip_repeat`]); its linked copies share it, independent
+//! ones share its chunks. The source is never rewritten.
 
 use super::clips::{
-    ClipEditError, Planned, clip_span, copy_content, new_clip_id, new_content_id, placement,
-    set_clips,
+    ClipEditError, Planned, clip_span, copy_content, new_clip_id, new_content_id, placement, set_clips,
 };
 use crate::model::project::KeyRange;
 use crate::model::{ClipId, ClipPlacement, ContentRef, OwnedContent, PlumDocument, TempoMap};
 use crate::transform::TEMPO_RATE;
 use crate::transform::param::*;
-use crate::transform::repeat::series::{
-    Morph, copies_with, cumulative, fracture, picked, tree, tree_blocks,
-};
+use crate::transform::repeat::series::{Morph, copies_with, cumulative, fracture, picked, tree, tree_blocks};
 use crate::transform::repeat::{RepeatClock, RepeatPlan, RepeatSource, RepeatSpec, plan};
 use crate::transform::rng::{Rng, hash, salt};
 use crate::view::grid::MeterMap;
@@ -37,33 +28,18 @@ use std::collections::{BTreeSet, HashMap};
 /// Most clips one Paste Repeat may add (copies × selected clips).
 pub const MAX_NEW_CLIPS: u64 = 1_000_000;
 
-/// Most notes the derived contents of one Paste Repeat may hold (the
-/// transform platform's cap).
-pub const MAX_DERIVED_NOTES: u64 = 50_000_000;
-
 /// The schema's id (the tool catalog's `paste_repeat_clips`).
 pub const TOOL_ID: &str = "paste_repeat_clips";
 
 /// The ten functions (§094), function 1 first — the catalog's names.
 pub const FUNCTIONS: [&str; 10] = [
-    "Track/Subtrack Lane Offset",
-    "Temporal Acceleration",
-    "Gap/Overlap Morph",
-    "Linked-vs-Independent Repeat Mode",
-    "Pitch Transpose per Clip Generation",
-    "Subchannel Remap per Generation",
-    "Stack Mosaic",
-    "Ping-Pong Clip Order",
-    "Seeded Clip Omission/Mutation",
-    "Recursive Clip Pattern",
+    "Track/Subtrack Lane Offset", "Temporal Acceleration", "Gap/Overlap Morph", "Linked-vs-Independent Repeat Mode",
+    "Pitch Transpose per Clip Generation", "Subchannel Remap per Generation", "Stack Mosaic", "Ping-Pong Clip Order",
+    "Seeded Clip Omission/Mutation", "Recursive Clip Pattern",
 ];
 
 /// What function 1 does past the first or last track.
-pub const LANE_EDGES: [&str; 3] = [
-    "Refuse",
-    "Wrap around the tracks",
-    "Stop at the first / last track",
-];
+pub const LANE_EDGES: [&str; 3] = ["Refuse", "Wrap around the tracks", "Stop at the first / last track"];
 
 /// How a morph (function 3) runs over the series.
 pub const MORPH_MODES: [&str; 2] = ["Start → end", "Graph"];
@@ -76,10 +52,7 @@ pub const LINK_PATTERNS: [&str; 3] = [
 ];
 
 /// Function 6's modes.
-pub const REMAP_MODES: [&str; 2] = [
-    "Rotate within the list",
-    "Whole clip to the list's next entry",
-];
+pub const REMAP_MODES: [&str; 2] = ["Rotate within the list", "Whole clip to the list's next entry"];
 
 /// Function 7's patterns.
 pub const MOSAIC_PATTERNS: [&str; 2] = ["Full", "Checkerboard"];
@@ -90,8 +63,7 @@ pub const PING_PONG_MODES: [&str; 3] = ["Time order", "Track order", "Both"];
 /// What function 9 does with the generations its graph picks.
 pub const OMIT_MODES: [&str; 3] = ["Omit", "Mutate", "Omit and mutate"];
 
-/// The functions' parameters (switches `a1` … `a10`; the dialog's
-/// Advanced section). Every function is off by default.
+/// The functions' parameters (switches `a1` … `a10`; the dialog's Advanced section). Every function is off by default.
 pub fn params() -> Vec<ParamSpec> {
     vec![
         // 1 — Track / Subtrack Lane Offset.
@@ -251,8 +223,7 @@ pub struct NewClip {
     /// The track index it lands on.
     pub row: u32,
     pub start: u64,
-    /// The generation it plays (1 … N; 0: the source's own column of a
-    /// mosaic).
+    /// The generation it plays (1 … N; 0: the source's own column of a mosaic).
     pub generation: u32,
     /// Index into [`ClipRepeatPlan::keys`] (`None`: the source's content).
     pub key: Option<u32>,
@@ -306,9 +277,7 @@ impl ClipRepeatPlan {
 /// The selected clips (each once) with their song spans, the repeat source
 /// (anchor = first start, end = last end, `snap`).
 fn sources(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    snap: Option<u64>,
+    doc: &PlumDocument, ids: &[ClipId], snap: Option<u64>,
 ) -> Result<(Vec<SourceClip>, RepeatSource), ClipEditError> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -318,29 +287,16 @@ fn sources(
             continue;
         }
         let p = placement(doc, id)?;
-        let row = doc
-            .index_of(p.track)
-            .ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
+        let row = doc.index_of(p.track).ok_or_else(|| ClipEditError("That clip no longer exists.".into()))?;
         let span = clip_span(doc, &p);
         lo = lo.min(span.0);
         hi = hi.max(span.1);
-        out.push(SourceClip {
-            placement: p,
-            row,
-            span,
-        });
+        out.push(SourceClip { placement: p, row, span });
     }
     if out.is_empty() {
         return Err(ClipEditError("Select the clips to paste again.".into()));
     }
-    Ok((
-        out,
-        RepeatSource {
-            start: lo,
-            end: hi,
-            snap,
-        },
-    ))
+    Ok((out, RepeatSource { start: lo, end: hi, snap }))
 }
 
 fn too_many(n: u64) -> ClipEditError {
@@ -354,10 +310,7 @@ fn too_many(n: u64) -> ClipEditError {
 /// Where the copies of clips `ids` go for `spec` (`snap`: the Track List's
 /// snap unit). Pure; `Err` is the dialog's sentence.
 pub fn plan_repeat_clips(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    spec: &RepeatSpec,
-    snap: Option<u64>,
+    doc: &PlumDocument, ids: &[ClipId], spec: &RepeatSpec, snap: Option<u64>,
 ) -> Result<RepeatPlan, ClipEditError> {
     let (srcs, src) = sources(doc, ids, snap)?;
     let n = u64::from(spec.count).saturating_mul(srcs.len() as u64);
@@ -424,28 +377,15 @@ impl Functions {
     fn read(p: &Params<'_>) -> Functions {
         Functions {
             lanes: p.adv(1).then(|| (p.int("a1.lanes"), p.choice("a1.edge"))),
-            accel: p
-                .adv(2)
-                .then(|| (p.curve("a2.curve"), p.float("a2.max") / 100.0)),
+            accel: p.adv(2).then(|| (p.curve("a2.curve"), p.float("a2.max") / 100.0)),
             morph: p.adv(3).then(|| Morph {
                 start: p.float("a3.start") / 100.0,
                 end: p.float("a3.end") / 100.0,
                 curve: (p.choice("a3.mode") == 1).then(|| p.curve("a3.curve")),
             }),
-            pattern: p.adv(4).then(|| {
-                (
-                    p.choice("a4.pattern"),
-                    p.int("a4.every").clamp(2, 16) as u32,
-                )
-            }),
+            pattern: p.adv(4).then(|| (p.choice("a4.pattern"), p.int("a4.every").clamp(2, 16) as u32)),
             transpose: p.adv(5).then(|| (p.int("a5.step"), p.list("a5.seq"))),
-            remap: p.adv(6).then(|| {
-                (
-                    p.choice("a6.mode") == 1,
-                    p.list("a6.list"),
-                    p.int("a6.step"),
-                )
-            }),
+            remap: p.adv(6).then(|| (p.choice("a6.mode") == 1, p.list("a6.list"), p.int("a6.step"))),
             mosaic: p.adv(7).then(|| {
                 (
                     p.int("a7.rows").clamp(2, 64) as u32,
@@ -466,9 +406,7 @@ impl Functions {
                     omit: m != 1,
                     mutate: m != 0,
                     mute: p.flag("a9.mute"),
-                    transpose: p
-                        .flag("a9.transpose")
-                        .then(|| p.int("a9.range").clamp(1, 48)),
+                    transpose: p.flag("a9.transpose").then(|| p.int("a9.range").clamp(1, 48)),
                     reverse: p.flag("a9.reverse"),
                 }
             }),
@@ -504,22 +442,13 @@ fn mutations(c: &Chance, n: usize) -> Vec<Mutation> {
             let mut r = Rng::new(hash(&[c.seed, salt::MUTATE, u64::from(k), 1]));
             let kind = kinds[(r.next_u64() % kinds.len() as u64) as usize];
             match kind {
-                0 => Mutation {
-                    mute: true,
-                    ..Mutation::default()
-                },
+                0 => Mutation { mute: true, ..Mutation::default() },
                 1 => {
                     let a = r.range_i64(1, c.transpose.unwrap_or(1));
                     let sign = if r.next_u64() & 1 == 0 { 1 } else { -1 };
-                    Mutation {
-                        transpose: a * sign,
-                        ..Mutation::default()
-                    }
+                    Mutation { transpose: a * sign, ..Mutation::default() }
                 }
-                _ => Mutation {
-                    reverse: true,
-                    ..Mutation::default()
-                },
+                _ => Mutation { reverse: true, ..Mutation::default() },
             }
         })
         .collect()
@@ -570,24 +499,14 @@ fn histogram(doc: &PlumDocument, c: ContentRef) -> [u64; 256] {
 /// The notes of histogram `h` that stay inside `keys` moved by `t`.
 fn inside(h: &[u64; 256], t: i64, keys: KeyRange) -> u64 {
     let max = i64::from(keys.max_pitch());
-    (0..256i64)
-        .filter(|&p| (0..=max).contains(&(p + t)))
-        .map(|p| h[p as usize])
-        .sum()
+    (0..256i64).filter(|&p| (0..=max).contains(&(p + t))).map(|p| h[p as usize]).sum()
 }
 
-/// Function 6's subchannel ids of `list` (positions) in track `row`'s
-/// table; positions the track lacks are left out (each track cycles
-/// through the listed subchannels it has).
+/// Function 6's subchannel ids of `list` (positions) in track `row`'s table; positions the track lacks are left out
+/// (each track cycles through the listed subchannels it has).
 fn remap_ids(doc: &PlumDocument, row: usize, list: &[i64]) -> Vec<u32> {
-    let table = doc
-        .track(row)
-        .map(|t| t.subchannels().entries())
-        .unwrap_or(&[]);
-    list.iter()
-        .filter_map(|&p| usize::try_from(p).ok().and_then(|i| table.get(i)))
-        .map(|e| e.id.0)
-        .collect()
+    let table = doc.track(row).map(|t| t.subchannels().entries()).unwrap_or(&[]);
+    list.iter().filter_map(|&p| usize::try_from(p).ok().and_then(|i| table.get(i))).map(|e| e.id.0).collect()
 }
 
 /// Generation `k`'s remap of subchannel ids `ids` (`None`: unchanged).
@@ -597,10 +516,7 @@ fn remap_of(ids: &[u32], whole: bool, step: i64, k: u32) -> Option<Remap> {
     }
     let len = ids.len();
     if whole {
-        return Some(Remap {
-            all: Some(ids[(k as usize - 1) % len]),
-            pairs: Vec::new(),
-        });
+        return Some(Remap { all: Some(ids[(k as usize - 1) % len]), pairs: Vec::new() });
     }
     let rot = (i64::from(k).saturating_mul(step)).rem_euclid(len as i64) as usize;
     let mut pairs: Vec<(u32, u32)> = Vec::new();
@@ -615,16 +531,10 @@ fn remap_of(ids: &[u32], whole: bool, step: i64, k: u32) -> Option<Remap> {
     (!pairs.is_empty()).then_some(Remap { all: None, pairs })
 }
 
-/// The plan of Paste Repeat for clips `ids`: the core's plan for `spec`,
-/// then the functions of `fx` (schema [`params`]) on top. Pure; `Err` is
-/// the dialog's sentence.
+/// The plan of Paste Repeat for clips `ids`: the core's plan for `spec`, then the functions of `fx` (schema [`params`])
+/// on top. Pure; `Err` is the dialog's sentence.
 pub fn plan_clip_repeat(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    spec: &RepeatSpec,
-    snap: Option<u64>,
-    linked: bool,
-    fx: &ParamSet,
+    doc: &PlumDocument, ids: &[ClipId], spec: &RepeatSpec, snap: Option<u64>, linked: bool, fx: &ParamSet,
 ) -> Result<ClipRepeatPlan, ClipEditError> {
     let base = plan_repeat_clips(doc, ids, spec, snap)?;
     build_plan(doc, ids, base, linked, fx)
@@ -644,11 +554,7 @@ struct Column {
 /// recursion (10), mosaic (7), then per clip ping-pong (8), tracks (1), the
 /// content key (5, 6, 9) and linked / independent (4).
 pub fn build_plan(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    base: RepeatPlan,
-    linked: bool,
-    fx: &ParamSet,
+    doc: &PlumDocument, ids: &[ClipId], base: RepeatPlan, linked: bool, fx: &ParamSet,
 ) -> Result<ClipRepeatPlan, ClipEditError> {
     let (srcs, src) = sources(doc, ids, None)?;
     let specs = params();
@@ -660,19 +566,12 @@ pub fn build_plan(
     let n_src = srcs.len() as u64;
     let too_many_sources = |blocks: u64| -> Result<(), ClipEditError> {
         let t = blocks.saturating_mul(n_src);
-        if t > MAX_NEW_CLIPS {
-            Err(too_many(t))
-        } else {
-            Ok(())
-        }
+        if t > MAX_NEW_CLIPS { Err(too_many(t)) } else { Ok(()) }
     };
     // 1. Time: the core's offsets, (2) acceleration, (3) morph.
-    let mut slots = copies_with(
-        &base.offsets,
-        f.accel.as_ref().map(|(c, m)| (c, *m)),
-        f.morph.as_ref().map(|m| (m, span)),
-    )
-    .map_err(ClipEditError)?;
+    let mut slots =
+        copies_with(&base.offsets, f.accel.as_ref().map(|(c, m)| (c, *m)), f.morph.as_ref().map(|m| (m, span)))
+            .map_err(ClipEditError)?;
     let generations = slots.len();
     too_many_sources(generations as u64)?;
     // 2. (9) Omission and mutation of whole generations.
@@ -684,10 +583,7 @@ pub fn build_plan(
         muts = mutations(c, generations);
     }
     let omitted = (generations - slots.len()) as u32;
-    let mutated = slots
-        .iter()
-        .filter(|s| muts[s.k as usize - 1] != Mutation::default())
-        .count() as u32;
+    let mutated = slots.iter().filter(|s| muts[s.k as usize - 1] != Mutation::default()).count() as u32;
     // 3. (10) The recursion: counted before it is built.
     if let Some((depth, children, ratio)) = f.tree {
         too_many_sources((slots.len() as u64).saturating_mul(tree_blocks(depth, children)))?;
@@ -696,46 +592,29 @@ pub fn build_plan(
     // 4. (7) The mosaic's columns (the source's own column first) and rows.
     let mut columns: Vec<Column> = Vec::with_capacity(slots.len() + 1);
     if f.mosaic.is_some() {
-        columns.push(Column {
-            k: 0,
-            off: 0,
-            gap: slots.first().map_or(span.max(1), |s| s.gap),
-        });
+        columns.push(Column { k: 0, off: 0, gap: slots.first().map_or(span.max(1), |s| s.gap) });
     }
-    columns.extend(slots.iter().map(|s| Column {
-        k: s.k,
-        off: s.off,
-        gap: s.gap,
-    }));
+    columns.extend(slots.iter().map(|s| Column { k: s.k, off: s.off, gap: s.gap }));
     let (rows, row_step, checker, stagger) = match f.mosaic {
         None => (1u32, 0i64, false, 0.0),
         Some((r, st, ch, sg)) => {
-            let (rmin, rmax) = srcs
-                .iter()
-                .fold((usize::MAX, 0), |(a, b), s| (a.min(s.row), b.max(s.row)));
+            let (rmin, rmax) = srcs.iter().fold((usize::MAX, 0), |(a, b), s| (a.min(s.row), b.max(s.row)));
             let height = (rmax - rmin + 1) as i64;
             (r, if st == 0 { height } else { st }, ch, sg)
         }
     };
     let cell = |k: u32, r: u32| !(k == 0 && r == 0 || checker && (k + r) % 2 == 1);
-    let cells: u64 = columns
-        .iter()
-        .map(|c| (0..rows).filter(|&r| cell(c.k, r)).count() as u64)
-        .sum();
+    let cells: u64 = columns.iter().map(|c| (0..rows).filter(|&r| cell(c.k, r)).count() as u64).sum();
     too_many_sources(cells)?;
     let total = cells.saturating_mul(n_src);
     let tracks = doc.track_count();
-    let (row_min, row_max) = srcs
-        .iter()
-        .fold((usize::MAX, 0), |(a, b), s| (a.min(s.row), b.max(s.row)));
+    let (row_min, row_max) = srcs.iter().fold((usize::MAX, 0), |(a, b), s| (a.min(s.row), b.max(s.row)));
     let edge = f.lanes.map_or(0, |l| l.1);
     // Function 6's ids per source row, checked once.
     let mut remap_rows: HashMap<usize, Vec<u32>> = HashMap::new();
     if let Some((whole, list, _)) = &f.remap {
         for s in &srcs {
-            remap_rows
-                .entry(s.row)
-                .or_insert_with(|| remap_ids(doc, s.row, list));
+            remap_rows.entry(s.row).or_insert_with(|| remap_ids(doc, s.row, list));
         }
         let need = if *whole { 1 } else { 2 };
         if remap_rows.values().all(|ids| ids.len() < need) {
@@ -769,23 +648,14 @@ pub fn build_plan(
     let mut master: HashMap<(u32, Option<u32>), u32> = HashMap::new();
     for col in &columns {
         let k = col.k;
-        let m = if k == 0 {
-            Mutation::default()
-        } else {
-            muts[k as usize - 1]
-        };
-        let shift = f
-            .transpose
-            .as_ref()
-            .map_or(0, |(step, seq)| cumulative(*step, seq, k))
-            .saturating_add(m.transpose);
+        let m = if k == 0 { Mutation::default() } else { muts[k as usize - 1] };
+        let shift = f.transpose.as_ref().map_or(0, |(step, seq)| cumulative(*step, seq, k)).saturating_add(m.transpose);
         let (rev_time, rev_rows) = match f.ping_pong {
             Some((every, t, r)) if k >= 1 && (k - 1).is_multiple_of(every) => (t, r),
             _ => (false, false),
         };
         let (rev_time, rev_rows) = if m.reverse {
-            // The mutation reverses what ping-pong would (time order when
-            // ping-pong is off); twice is no reversal.
+            // The mutation reverses what ping-pong would (time order when ping-pong is off); twice is no reversal.
             let (pt, pr) = f.ping_pong.map_or((true, false), |p| (p.1, p.2));
             (rev_time ^ pt, rev_rows ^ pr)
         } else {
@@ -803,30 +673,18 @@ pub fn build_plan(
             }
             let lag = (f64::from(r) * stagger * col.gap as f64).round() as u64;
             for (si, s) in srcs.iter().enumerate() {
-                let rel = if rev_time {
-                    lo + (hi - s.span.1)
-                } else {
-                    s.span.0
-                };
+                let rel = if rev_time { lo + (hi - s.span.1) } else { s.span.0 };
                 let start = rel
                     .checked_add(col.off)
                     .and_then(|x| x.checked_add(lag))
                     .filter(|&st| st.checked_add(s.span.1 - s.span.0).is_some())
                     .ok_or_else(|| ClipEditError("A clip cannot be placed that far.".into()))?;
-                let base_row = if rev_rows {
-                    row_min + row_max - s.row
-                } else {
-                    s.row
-                };
+                let base_row = if rev_rows { row_min + row_max - s.row } else { s.row };
                 let delta = f
                     .lanes
                     .map_or(0, |l| l.0.saturating_mul(i64::from(k)))
                     .saturating_add(row_step.saturating_mul(i64::from(r)));
-                let row = if delta == 0 {
-                    base_row
-                } else {
-                    lane(base_row, delta, tracks, edge, k)?
-                };
+                let row = if delta == 0 { base_row } else { lane(base_row, delta, tracks, edge, k)? };
                 let remap = match &f.remap {
                     None => None,
                     Some((whole, _, step)) => {
@@ -852,10 +710,7 @@ pub fn build_plan(
                 let h = if shift == 0 && remap.is_none() {
                     None
                 } else {
-                    Some(
-                        hist.entry(content)
-                            .or_insert_with(|| histogram(doc, content)),
-                    )
+                    Some(hist.entry(content).or_insert_with(|| histogram(doc, content)))
                 };
                 // An empty content needs no derived copy: it plays as it is.
                 let key = match h {
@@ -905,73 +760,50 @@ pub fn build_plan(
             }
         }
     }
-    if out.derived_notes > MAX_DERIVED_NOTES {
-        return Err(ClipEditError(format!(
-            "The transposed or remapped generations would hold {} notes; at most {} can be made at once. Repeat fewer times or transpose less.",
-            crate::midi::group_digits(out.derived_notes),
-            crate::midi::group_digits(MAX_DERIVED_NOTES)
-        )));
-    }
     out.sources = srcs;
     Ok(out)
 }
 
-/// The derived content of `key` with id `id`: a chunk-sharing copy of the
-/// key's content, every note moved by the transpose (notes that would leave
-/// the keys are left out) and its subchannel remapped (`remap`).
+/// The derived content of `key` with id `id`: a chunk-sharing copy of the key's content, every note moved by the
+/// transpose (notes that would leave the keys are left out) and its subchannel remapped (`remap`).
 fn derive(
-    doc: &PlumDocument,
-    key: &ContentKey,
-    remap: Option<&Remap>,
-    id: crate::model::ContentId,
-    keys: KeyRange,
+    doc: &PlumDocument, key: &ContentKey, remap: Option<&Remap>, id: crate::model::ContentId, keys: KeyRange,
 ) -> Result<OwnedContent, ClipEditError> {
     let mut c = copy_content(doc, key.content, id)?;
     let t = i64::from(key.transpose);
     if t != 0 {
         let max = i64::from(keys.max_pitch());
-        let (lo, hi) = if t > 0 {
-            ((max - t + 1).max(0), max)
-        } else {
-            (0, (-t - 1).min(max))
-        };
+        let (lo, hi) = if t > 0 { ((max - t + 1).max(0), max) } else { (0, (-t - 1).min(max)) };
         if lo <= hi {
             c.notes.select_in_region(0, u64::MAX, lo as u8, hi as u8);
             c.notes.remove_selected();
         }
         c.notes.select_all();
-        c.notes.map_selected_attrs(|a| {
-            a.with_pitch_wide((i64::from(a.pitch()) + t) as u8)
-                .unwrap_or(a)
-        });
+        c.notes.map_selected_attrs(|a| a.with_pitch_wide((i64::from(a.pitch()) + t) as u8).unwrap_or(a));
         c.notes.clear_selection();
     }
     if let Some(m) = remap {
         c.notes.select_all();
-        let subs = c.notes.selected_subs().map_err(|_| {
-            ClipEditError("There is not enough memory to remap the subchannels.".into())
-        })?;
+        let subs = c
+            .notes
+            .selected_subs()
+            .map_err(|_| ClipEditError("There is not enough memory to remap the subchannels.".into()))?;
         c.notes.map_selected_subs(|i| m.of(subs[i]));
         c.notes.clear_selection();
     }
     Ok(c)
 }
 
-/// One undo step adding every clip of `plan` (made by [`build_plan`] on this
-/// document's clips): derived contents first built where a generation needs
-/// one, then the placements in the plan's order (the new ids follow
+/// One undo step adding every clip of `plan` (made by [`build_plan`] on this document's clips): derived contents first
+/// built where a generation needs one, then the placements in the plan's order (the new ids follow
 /// `doc.clips().layout().next_clip`).
 pub fn apply_clip_repeat(doc: &PlumDocument, plan: &ClipRepeatPlan) -> Planned {
     if doc.clips().revision() != plan.clip_revision || doc.track_count() != plan.track_count {
-        return Err(ClipEditError(
-            "The clips changed since this was planned; plan it again.".into(),
-        ));
+        return Err(ClipEditError("The clips changed since this was planned; plan it again.".into()));
     }
     for s in &plan.sources {
         if doc.clips().placement(s.placement.id).as_ref() != Some(&s.placement) {
-            return Err(ClipEditError(
-                "The clips changed since this was planned; plan it again.".into(),
-            ));
+            return Err(ClipEditError("The clips changed since this was planned; plan it again.".into()));
         }
     }
     let keys_range = doc.project().keys;
@@ -989,8 +821,7 @@ pub fn apply_clip_repeat(doc: &PlumDocument, plan: &ClipRepeatPlan) -> Planned {
         }
         v
     };
-    // Built derived contents: index into `contents`, and whether a copy
-    // already owns it.
+    // Built derived contents: index into `contents`, and whether a copy already owns it.
     let mut built: Vec<Option<(usize, bool)>> = vec![None; plan.keys.len()];
     let mut given: Vec<ContentRef> = Vec::with_capacity(plan.clips.len());
     for c in &plan.clips {
@@ -1061,27 +892,13 @@ pub fn apply_clip_repeat(doc: &PlumDocument, plan: &ClipRepeatPlan) -> Planned {
             ..src
         });
     }
-    Ok(set_clips(
-        layout,
-        contents,
-        if plan.linked {
-            "Paste Repeat Clips (Linked)"
-        } else {
-            "Paste Repeat Clips"
-        },
-    ))
+    Ok(set_clips(layout, contents, if plan.linked { "Paste Repeat Clips (Linked)" } else { "Paste Repeat Clips" }))
 }
 
-/// One undo step adding, for every clip `ids` and every offset of `plan`, a
-/// copy at `start + offset` on the clip's row (linked or independent) — S13's
-/// repeat, every function off. The new clips' ids follow
+/// One undo step adding, for every clip `ids` and every offset of `plan`, a copy at `start + offset` on the clip's row
+/// (linked or independent) — S13's repeat, every function off. The new clips' ids follow
 /// `doc.clips().layout().next_clip` in (copy, clip) order.
-pub fn repeat_clips(
-    doc: &PlumDocument,
-    ids: &[ClipId],
-    plan: &RepeatPlan,
-    linked: bool,
-) -> Planned {
+pub fn repeat_clips(doc: &PlumDocument, ids: &[ClipId], plan: &RepeatPlan, linked: bool) -> Planned {
     let p = build_plan(doc, ids, plan.clone(), linked, &ParamSet::new())?;
     apply_clip_repeat(doc, &p)
 }

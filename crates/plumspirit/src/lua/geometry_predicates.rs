@@ -11,12 +11,7 @@ fn boolean(v: Value) -> mlua::Result<bool> {
     }
 }
 fn classify_controlled(
-    lua: &Lua,
-    t: &Table,
-    x: Value,
-    y: Value,
-    opts: Option<Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, t: &Table, x: Value, y: Value, opts: Option<Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<&'static str> {
     check()?;
     let q = (coordinate(x)?, coordinate(y)?);
@@ -56,28 +51,16 @@ fn classify_controlled(
         winding += area::ray_winding(a, b, q);
     }
     check()?;
-    let inside = if nonzero {
-        winding != 0
-    } else {
-        winding & 1 != 0
-    };
+    let inside = if nonzero { winding != 0 } else { winding & 1 != 0 };
     Ok(if inside { "inside" } else { "outside" })
 }
 fn nearest_controlled(
-    lua: &Lua,
-    t: &Table,
-    q: (f64, f64),
-    closed: bool,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, t: &Table, q: (f64, f64), closed: bool, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let (p, _native) = points(lua, t, 0)?;
     let mut best = ((p[0].x, p[0].y), 0.0, f64::INFINITY, 1usize);
-    let edges = if closed {
-        p.len()
-    } else {
-        p.len().saturating_sub(1).max(1)
-    };
+    let edges = if closed { p.len() } else { p.len().saturating_sub(1).max(1) };
     for i in 0..edges {
         if i.is_multiple_of(64) {
             check()?;
@@ -90,12 +73,7 @@ fn nearest_controlled(
     }
     check()?;
     let out = lua.create_table()?;
-    for (k, v) in [
-        ("x", best.0.0),
-        ("y", best.0.1),
-        ("t", best.1),
-        ("distance", best.2),
-    ] {
+    for (k, v) in [("x", best.0.0), ("y", best.0.1), ("t", best.1), ("distance", best.2)] {
         out.raw_set(k, v)?;
     }
     out.raw_set("segment", best.3)?;
@@ -104,26 +82,22 @@ fn nearest_controlled(
 pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
     g.set(
         "polygon_classify",
-        lua.create_function(
-            |lua, (t, x, y, opts): (Table, Value, Value, Option<Table>)| {
-                classify_controlled(lua, &t, x, y, opts, || crate::lua::notes::check_budget(lua))
-            },
-        )?,
+        lua.create_function(|lua, (t, x, y, opts): (Table, Value, Value, Option<Table>)| {
+            classify_controlled(lua, &t, x, y, opts, || crate::lua::notes::check_budget(lua))
+        })?,
     )?;
     g.set(
         "nearest_polyline",
-        lua.create_function(
-            |lua, (t, x, y, opts): (Table, Value, Value, Option<Table>)| {
-                let q = (coordinate(x)?, coordinate(y)?);
-                let closed = if let Some(opts) = opts {
-                    keys(&opts, &["closed"])?;
-                    boolean(opts.raw_get("closed")?)?
-                } else {
-                    false
-                };
-                nearest_controlled(lua, &t, q, closed, || crate::lua::notes::check_budget(lua))
-            },
-        )?,
+        lua.create_function(|lua, (t, x, y, opts): (Table, Value, Value, Option<Table>)| {
+            let q = (coordinate(x)?, coordinate(y)?);
+            let closed = if let Some(opts) = opts {
+                keys(&opts, &["closed"])?;
+                boolean(opts.raw_get("closed")?)?
+            } else {
+                false
+            };
+            nearest_controlled(lua, &t, q, closed, || crate::lua::notes::check_budget(lua))
+        })?,
     )
 }
 

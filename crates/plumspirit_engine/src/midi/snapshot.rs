@@ -1,21 +1,15 @@
-//! The export snapshot (v0.9 V09-S16, `docs/EXPORT_PLAN.md` D3): one
-//! immutable, shareable description of the MIDI file the project exports to
-//! with given options — what the exporter writes, what the built-in MIDI
-//! Player plays and draws and what the MIDI Inspector counts (contract §053,
-//! §247, §248). Nobody writes a temporary `.mid` and reads it back.
+//! The export snapshot (v0.9 V09-S16, `docs/EXPORT_PLAN.md` D3): one immutable, shareable description of the MIDI file
+//! the project exports to with given options — what the exporter writes, what the built-in MIDI Player plays and draws
+//! and what the MIDI Inspector counts (contract §053, §247, §248). Nobody writes a temporary `.mid` and reads it back.
 //!
-//! [`ExportSnapshot::take`] keeps a private copy of the document — its notes
-//! share the document's chunks and its events the document's event lists
-//! (copy-on-write), so the copy costs O(tracks + chunks + contents) and an
-//! edit after it copies only what it changes; the application's own
-//! document is not held, so editing is never blocked by a snapshot. With it
-//! the [`ExportPlan`] for the options and the [`export_key`] it was taken
-//! at: a consumer keeps the `Arc` and takes a new snapshot only when
-//! [`ExportSnapshot::is_current`] says the project or the options changed.
+//! [`ExportSnapshot::take`] keeps a private copy of the document — its notes share the document's chunks and its events
+//! the document's event lists (copy-on-write), so the copy costs O(tracks + chunks + contents) and an edit after it
+//! copies only what it changes; the application's own document is not held, so editing is never blocked by a snapshot.
+//! With it the [`ExportPlan`] for the options and the [`export_key`] it was taken at: a consumer keeps the `Arc` and
+//! takes a new snapshot only when [`ExportSnapshot::is_current`] says the project or the options changed.
 //!
-//! Everything a snapshot reports comes from the same [`PlannedStream`]s and
-//! notes the writer uses ([`ExportSnapshot::write`]), so they cannot
-//! disagree; `tests/v09_export_plan.rs` checks it against the written bytes
+//! Everything a snapshot reports comes from the same [`PlannedStream`]s and notes the writer uses
+//! ([`ExportSnapshot::write`]), so they cannot disagree; `tests/v09_export_plan.rs` checks it against the written bytes
 //! read back by the independent tokenizer of [`super::semantic`].
 //!
 //! [`export_key`]: PlumDocument::export_key
@@ -63,20 +57,14 @@ pub struct ExportSnapshot {
 }
 
 impl ExportSnapshot {
-    /// Snapshot of `doc` exported with `options`. Costs the copy (see the
-    /// module docs) plus [`plan_export_with`]: O(tracks, events, Conductor
-    /// and placements), and O(notes) when the PPQN is rescaled, tracks have
-    /// corrections or keys above 127 are possible.
+    /// Snapshot of `doc` exported with `options`. Costs the copy (see the module docs) plus [`plan_export_with`]:
+    /// O(tracks, events, Conductor and placements), and O(notes) when the PPQN is rescaled, tracks have corrections or
+    /// keys above 127 are possible.
     pub fn take(doc: &PlumDocument, options: ExportOptions) -> Arc<ExportSnapshot> {
         let doc = doc.clone();
         let plan = plan_export_with(&doc, options);
         let key = doc.export_key();
-        Arc::new(ExportSnapshot {
-            doc,
-            plan,
-            options,
-            key,
-        })
+        Arc::new(ExportSnapshot { doc, plan, options, key })
     }
 
     /// True while `doc` exported with `options` would give this snapshot.
@@ -123,9 +111,8 @@ impl ExportSnapshot {
         self.plan.format(&self.doc).word()
     }
 
-    /// The events of chunk `chunk` in the order they are written: `(file
-    /// tick, event)`, gap fillers and the structure record included, End of
-    /// Track excluded (it follows at [`PlannedStream::end_of_track`]).
+    /// The events of chunk `chunk` in the order they are written: `(file tick, event)`, gap fillers and the structure
+    /// record included, End of Track excluded (it follows at [`PlannedStream::end_of_track`]).
     pub fn stream(&self, chunk: usize) -> Option<PlannedStream<'_>> {
         let out = match &self.plan.layout(&self.doc) {
             Cow::Borrowed(v) => v.get(chunk)?,
@@ -151,11 +138,7 @@ impl ExportSnapshot {
                 let start = self.plan.map_tick(n.start_tick);
                 f(SnapshotNote {
                     start,
-                    end: if n.duration_ticks == 0 {
-                        start
-                    } else {
-                        self.plan.map_tick(n.end_tick())
-                    },
+                    end: if n.duration_ticks == 0 { start } else { self.plan.map_tick(n.end_tick()) },
                     chunk: ci as u32,
                     track: out.track as u32,
                     channel: a.channel(),
@@ -168,10 +151,8 @@ impl ExportSnapshot {
         }
     }
 
-    /// Document tracks whose chunks hold notes that start inside a note of
-    /// the same channel and key, with their counts — exactly what the writer
-    /// reports in [`WriteStats::same_key`] (V09-0102). O(notes); nothing is
-    /// collected.
+    /// Document tracks whose chunks hold notes that start inside a note of the same channel and key, with their counts
+    /// — exactly what the writer reports in [`WriteStats::same_key`] (V09-0102). O(notes); nothing is collected.
     pub fn same_key_overlaps(&self) -> Vec<(usize, SameKeyOverlaps)> {
         let layout = self.plan.layout(&self.doc);
         let mut v = Vec::new();
@@ -188,13 +169,10 @@ impl ExportSnapshot {
         merge_by_track(v)
     }
 
-    /// The file's length in document ticks: its latest End of Track — every
-    /// chunk's End of Track as the writer computes it (the explicit end or
-    /// the corrected content end, clips' placements included; the first
-    /// track's also the Conductor's last event) — and never before the
-    /// last Conductor event. 0 for an empty project. What the MIDI Player
-    /// shows as the length (V09-S17 P10) and the Inspector as the duration.
-    /// O(chunks), never the notes.
+    /// The file's length in document ticks: its latest End of Track — every chunk's End of Track as the writer computes
+    /// it (the explicit end or the corrected content end, clips' placements included; the first track's also the
+    /// Conductor's last event) — and never before the last Conductor event. 0 for an empty project. What the MIDI
+    /// Player shows as the length (V09-S17 P10) and the Inspector as the duration. O(chunks), never the notes.
     pub fn end_tick(&self) -> u64 {
         let layout = self.plan.layout(&self.doc);
         layout
@@ -215,11 +193,9 @@ impl ExportSnapshot {
         n
     }
 
-    /// The tempo changes the file holds, `(file tick, microseconds per
-    /// quarter note)` sorted by tick (a tie keeps chunk order): the
-    /// Conductor's (tempo ramps as the steps written) and any tempo event
-    /// preserved in a track. What a player of the exported file follows.
-    /// O(events + Conductor), never the notes.
+    /// The tempo changes the file holds, `(file tick, microseconds per quarter note)` sorted by tick (a tie keeps chunk
+    /// order): the Conductor's (tempo ramps as the steps written) and any tempo event preserved in a track. What a
+    /// player of the exported file follows. O(events + Conductor), never the notes.
     pub fn tempo_changes(&self) -> Vec<(u64, u32)> {
         let mut v: Vec<(u64, u32)> = self
             .plan
@@ -232,11 +208,7 @@ impl ExportSnapshot {
             .collect();
         for (i, t) in self.doc.tracks().iter().enumerate() {
             for (tick, e) in self.plan.events_of(t, i) {
-                if let RawKind::Meta {
-                    meta_type: crate::model::events::meta::TEMPO,
-                    payload,
-                } = e.kind
-                {
+                if let RawKind::Meta { meta_type: crate::model::events::meta::TEMPO, payload } = e.kind {
                     let p = t.events.payload(payload);
                     if p.len() >= 3 {
                         let us = u32::from_be_bytes([0, p[0], p[1], p[2]]);
@@ -249,10 +221,9 @@ impl ExportSnapshot {
         v
     }
 
-    /// The file in the normalised form of [`super::semantic`], built from the
-    /// streams (no bytes): header, every chunk's other events in order, its
-    /// Note On and termination multisets and End of Track, and the preserved
-    /// extra chunks. O(events + notes).
+    /// The file in the normalised form of [`super::semantic`], built from the streams (no bytes): header, every chunk's
+    /// other events in order, its Note On and termination multisets and End of Track, and the preserved extra chunks.
+    /// O(events + notes).
     pub fn semantic(&self) -> SemanticFile {
         let layout = self.plan.layout(&self.doc);
         let mut file = SemanticFile {
@@ -305,15 +276,9 @@ impl ExportSnapshot {
                     OutEvent::Meta { meta_type, payload } => meta_bytes(meta_type, payload),
                     OutEvent::SysEx { payload } => [&[0xF0][..], payload].concat(),
                     OutEvent::Raw(kind) => match *kind {
-                        RawKind::Meta { meta_type, payload } => {
-                            meta_bytes(meta_type, t.events.payload(payload))
-                        }
-                        RawKind::SysEx { payload } => {
-                            [&[0xF0][..], t.events.payload(payload)].concat()
-                        }
-                        RawKind::SysExEscape { payload } => {
-                            [&[0xF7][..], t.events.payload(payload)].concat()
-                        }
+                        RawKind::Meta { meta_type, payload } => meta_bytes(meta_type, t.events.payload(payload)),
+                        RawKind::SysEx { payload } => [&[0xF0][..], t.events.payload(payload)].concat(),
+                        RawKind::SysExEscape { payload } => [&[0xF7][..], t.events.payload(payload)].concat(),
                         RawKind::System { status, data } => vec![status, data[0], data[1]],
                         RawKind::Channel { .. } => unreachable!("channel events have a status"),
                     },
@@ -333,11 +298,7 @@ impl ExportSnapshot {
     }
 
     /// Writes the file into `w` (see [`write_document`]).
-    pub fn write<W: Write + Seek>(
-        &self,
-        w: &mut W,
-        control: ExportControl<'_>,
-    ) -> Result<WriteStats, ExportError> {
+    pub fn write<W: Write + Seek>(&self, w: &mut W, control: ExportControl<'_>) -> Result<WriteStats, ExportError> {
         write_document(&self.doc, &self.plan, w, control)
     }
 

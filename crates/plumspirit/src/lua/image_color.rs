@@ -5,19 +5,13 @@ pub const MAX_HISTOGRAM_SAMPLES: u32 = 262_144;
 pub const MAX_HISTOGRAM_BINS: u32 = 1024;
 
 pub(super) fn rgb(r: Value, g: Value, b: Value) -> mlua::Result<[u8; 3]> {
-    Ok([
-        integer(r, 255, "Red")? as u8,
-        integer(g, 255, "Green")? as u8,
-        integer(b, 255, "Blue")? as u8,
-    ])
+    Ok([integer(r, 255, "Red")? as u8, integer(g, 255, "Green")? as u8, integer(b, 255, "Blue")? as u8])
 }
 
 pub(super) fn color_table(table: &Table) -> mlua::Result<[u8; 3]> {
     for pair in table.clone().pairs::<Value, Value>() {
         if !matches!(pair?.0, Value::Integer(1..=3)) {
-            return Err(bad(
-                "A color must contain exactly three integer RGB entries.",
-            ));
+            return Err(bad("A color must contain exactly three integer RGB entries."));
         }
     }
     rgb(table.raw_get(1)?, table.raw_get(2)?, table.raw_get(3)?)
@@ -57,11 +51,7 @@ pub(super) fn brightness(rgb: [u8; 3]) -> f64 {
 pub(super) fn luminance(rgb: [u8; 3]) -> f64 {
     let [r, g, b] = rgb.map(|v| {
         let v = f64::from(v) / 255.0;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
     });
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
@@ -88,22 +78,13 @@ fn cylindrical(rgb: [u8; 3], hsl: bool) -> [f64; 3] {
     } else {
         delta / high
     };
-    // Integer RGB is mathematically in range; HSL division near an endpoint
-    // can overshoot one by a few ulps. Keep forward outputs valid for inverse
-    // conversion without relaxing validation of caller-supplied coordinates.
-    [
-        hue.rem_euclid(360.0),
-        saturation.clamp(0.0, 1.0),
-        if hsl { light } else { high },
-    ]
+    // Integer RGB is mathematically in range; HSL division near an endpoint can overshoot one by a few ulps. Keep
+    // forward outputs valid for inverse conversion without relaxing validation of caller-supplied coordinates.
+    [hue.rem_euclid(360.0), saturation.clamp(0.0, 1.0), if hsl { light } else { high }]
 }
 
 fn from_cylindrical(h: f64, s: f64, v: f64, hsl: bool) -> [u8; 3] {
-    let chroma = if hsl {
-        (1.0 - (2.0 * v - 1.0).abs()) * s
-    } else {
-        v * s
-    };
+    let chroma = if hsl { (1.0 - (2.0 * v - 1.0).abs()) * s } else { v * s };
     let hue = if h == 360.0 { 0.0 } else { h / 60.0 };
     let x = chroma * (1.0 - (hue.rem_euclid(2.0) - 1.0).abs());
     let offset = if hsl { v - chroma / 2.0 } else { v - chroma };
@@ -167,13 +148,7 @@ impl Channel {
 /// Strict integer pixel rectangle, defaulting to the remainder of the source.
 pub(super) fn rectangle(options: &Table, w: u32, h: u32) -> mlua::Result<(u32, u32, u32, u32)> {
     let get = |key, default, max| {
-        integer(
-            options
-                .raw_get::<Option<Value>>(key)?
-                .unwrap_or(Value::Integer(i64::from(default))),
-            max,
-            key,
-        )
+        integer(options.raw_get::<Option<Value>>(key)?.unwrap_or(Value::Integer(i64::from(default))), max, key)
     };
     let x = get("x", 0, w - 1)?;
     let y = get("y", 0, h - 1)?;
@@ -190,26 +165,13 @@ pub(super) fn add_methods<M: UserDataMethods<LuaImage>>(methods: &mut M) {
         let options = options.unwrap_or(lua.create_table()?);
         ops::keys(
             &options,
-            &[
-                b"channel",
-                b"bins",
-                b"max_samples",
-                b"alpha_min",
-                b"x",
-                b"y",
-                b"width",
-                b"height",
-            ],
+            &[b"channel", b"bins", b"max_samples", b"alpha_min", b"x", b"y", b"width", b"height"],
             "Image histogram",
         )?;
-        let name = options
-            .raw_get::<Option<String>>("channel")?
-            .unwrap_or_else(|| "luminance".into());
+        let name = options.raw_get::<Option<String>>("channel")?.unwrap_or_else(|| "luminance".into());
         let channel = Channel::parse(&name)?;
         let bins = integer(
-            options
-                .raw_get::<Option<Value>>("bins")?
-                .unwrap_or(Value::Integer(256)),
+            options.raw_get::<Option<Value>>("bins")?.unwrap_or(Value::Integer(256)),
             MAX_HISTOGRAM_BINS,
             "Histogram bins",
         )?;
@@ -226,11 +188,7 @@ pub(super) fn add_methods<M: UserDataMethods<LuaImage>>(methods: &mut M) {
         let alpha = integer(
             options
                 .raw_get::<Option<Value>>("alpha_min")?
-                .unwrap_or(Value::Integer(if matches!(channel, Channel::Alpha) {
-                    0
-                } else {
-                    1
-                })),
+                .unwrap_or(Value::Integer(if matches!(channel, Channel::Alpha) { 0 } else { 1 })),
             255,
             "Histogram alpha minimum",
         )? as u8;
@@ -251,15 +209,11 @@ pub(super) fn add_methods<M: UserDataMethods<LuaImage>>(methods: &mut M) {
                     notes::check_budget(lua)?;
                 }
                 let index = k * total / examined;
-                let p = image.rgba.at(
-                    x + (index % u64::from(w)) as u32,
-                    y + (index / u64::from(w)) as u32,
-                );
+                let p = image.rgba.at(x + (index % u64::from(w)) as u32, y + (index / u64::from(w)) as u32);
                 if p[3] < alpha {
                     continue;
                 }
-                let bin =
-                    ((channel.sample(p) * f64::from(bins)).floor() as usize).min(bins as usize - 1);
+                let bin = ((channel.sample(p) * f64::from(bins)).floor() as usize).min(bins as usize - 1);
                 counts[bin] += 1;
                 samples += 1;
             }
@@ -286,11 +240,7 @@ pub(super) fn install(lua: &Lua, images: &Table) -> mlua::Result<()> {
             name,
             lua.create_function(move |_, (r, g, b): (Value, Value, Value)| {
                 let color = rgb(r, g, b)?;
-                Ok(if linear {
-                    luminance(color)
-                } else {
-                    brightness(color)
-                })
+                Ok(if linear { luminance(color) } else { brightness(color) })
             })?,
         )?;
     }
@@ -304,21 +254,31 @@ pub(super) fn install(lua: &Lua, images: &Table) -> mlua::Result<()> {
         )?;
     }
     for (name, hsl) in [("hsv_to_rgb", false), ("hsl_to_rgb", true)] {
-        images.set(name,lua.create_function(move |_,(h,s,v):(Value,Value,Value)| {
-            let (h,s,v)=(numeric(h)?,numeric(s)?,numeric(v)?);
-            if !h.is_finite() || !(0.0..=360.0).contains(&h) || !s.is_finite() || !(0.0..=1.0).contains(&s) || !v.is_finite() || !(0.0..=1.0).contains(&v) {
-                return Err(bad("Hue must be 0..360 degrees; saturation/value/lightness must be 0..1, all finite."));
-            }
-            let [r,g,b]=from_cylindrical(h,s,v,hsl);Ok((r,g,b))
-        })?)?;
+        images.set(
+            name,
+            lua.create_function(move |_, (h, s, v): (Value, Value, Value)| {
+                let (h, s, v) = (numeric(h)?, numeric(s)?, numeric(v)?);
+                if !h.is_finite()
+                    || !(0.0..=360.0).contains(&h)
+                    || !s.is_finite()
+                    || !(0.0..=1.0).contains(&s)
+                    || !v.is_finite()
+                    || !(0.0..=1.0).contains(&v)
+                {
+                    return Err(bad(
+                        "Hue must be 0..360 degrees; saturation/value/lightness must be 0..1, all finite.",
+                    ));
+                }
+                let [r, g, b] = from_cylindrical(h, s, v, hsl);
+                Ok((r, g, b))
+            })?,
+        )?;
     }
     images.set(
         "color_distance",
-        lua.create_function(
-            |_, (r, g, b, r2, g2, b2): (Value, Value, Value, Value, Value, Value)| {
-                Ok(distance(rgb(r, g, b)?, rgb(r2, g2, b2)?))
-            },
-        )?,
+        lua.create_function(|_, (r, g, b, r2, g2, b2): (Value, Value, Value, Value, Value, Value)| {
+            Ok(distance(rgb(r, g, b)?, rgb(r2, g2, b2)?))
+        })?,
     )?;
     images.set(
         "nearest_color",
@@ -331,9 +291,7 @@ pub(super) fn install(lua: &Lua, images: &Table) -> mlua::Result<()> {
             let mut entries = 0;
             for pair in palette.clone().pairs::<Value, Value>() {
                 entries += 1;
-                if entries > len
-                    || !matches!(pair?.0,Value::Integer(i) if i>=1 && i as u64<=len as u64)
-                {
+                if entries > len || !matches!(pair?.0,Value::Integer(i) if i>=1 && i as u64<=len as u64) {
                     return Err(bad("Palette must be a dense sequence of RGB colors."));
                 }
             }
@@ -346,9 +304,7 @@ pub(super) fn install(lua: &Lua, images: &Table) -> mlua::Result<()> {
                 .clone();
             let _allocation = budget.reserve(len * 3).map_err(|e| e.lua())?;
             let mut colors = Vec::new();
-            colors
-                .try_reserve_exact(len)
-                .map_err(|_| stop(Category::Memory, "Not enough memory for this palette."))?;
+            colors.try_reserve_exact(len).map_err(|_| stop(Category::Memory, "Not enough memory for this palette."))?;
             for i in 1..=len {
                 notes::check_budget(lua)?;
                 colors.push(color_table(&palette.raw_get::<Table>(i)?)?);

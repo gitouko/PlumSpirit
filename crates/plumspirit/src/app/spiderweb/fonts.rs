@@ -1,10 +1,8 @@
-//! Fonts for Spiderweb's Text tool (PlumSpirit expansion, contract §033):
-//! the installed families (read in the background from the font files' own
-//! name tables), and a face's glyph outlines through skrifa (unhinted, in em
-//! units, quadratics raised to cubics) as the engine's `FontSource`.
-//! Spiderweb reads outlines through Windows GDI; text typed in PlumSpirit
-//! therefore matches Spiderweb's only approximately, but saved text shapes
-//! make exactly the same notes (they keep their outlines).
+//! Fonts for Spiderweb's Text tool (PlumSpirit expansion, contract §033): the installed families (read in the
+//! background from the font files' own name tables), and a face's glyph outlines through skrifa (unhinted, in em units,
+//! quadratics raised to cubics) as the engine's `FontSource`. Spiderweb reads outlines through Windows GDI; text typed
+//! in PlumSpirit therefore matches Spiderweb's only approximately, but saved text shapes make exactly the same notes
+//! (they keep their outlines).
 //!
 //! Bold / italic: the family's own bold / italic face when it has one, else
 //! made from the regular face (outlines widened by the weight; slanted 12°).
@@ -13,9 +11,7 @@ use crate::ui::fonts::{self as uifonts, InstalledFace};
 use plumspirit_engine::spiderweb::paths::P;
 use plumspirit_engine::spiderweb::text::{self, FontSource};
 use skrifa::instance::{LocationRef, Size};
-use skrifa::outline::{
-    DrawSettings, Hinting, OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen,
-};
+use skrifa::outline::{DrawSettings, Hinting, OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen};
 use skrifa::raw::TableProvider;
 use skrifa::raw::types::GlyphId;
 use skrifa::{FontRef, MetadataProvider};
@@ -87,13 +83,7 @@ impl Library {
             }
             let style = f.names.effective_style().to_owned();
             let (weight, italic) = style_of(&style);
-            families.entry(fam).or_default().push(Face {
-                path: f.path,
-                index: f.names.index,
-                style,
-                weight,
-                italic,
-            });
+            families.entry(fam).or_default().push(Face { path: f.path, index: f.names.index, style, weight, italic });
         }
         for v in families.values_mut() {
             v.sort_by(|a, b| (a.italic, a.weight, &a.style).cmp(&(b.italic, b.weight, &b.style)));
@@ -105,31 +95,19 @@ impl Library {
     /// The family's name as listed (case-insensitive match).
     pub fn find(&self, family: &str) -> Option<&str> {
         let f = family.to_lowercase();
-        self.families
-            .keys()
-            .find(|k| k.to_lowercase() == f)
-            .map(String::as_str)
+        self.families.keys().find(|k| k.to_lowercase() == f).map(String::as_str)
     }
 
-    /// The family to start with: Arial (Spiderweb's default), the UI font's
-    /// family, any sans, or the first one.
+    /// The family to start with: Arial (Spiderweb's default), the UI font's family, any sans, or the first one.
     pub fn default_family(&self, ui_family: &str) -> Option<String> {
-        [
-            "Arial",
-            "Helvetica",
-            ui_family,
-            "Liberation Sans",
-            "Arimo",
-            "DejaVu Sans",
-        ]
-        .iter()
-        .find_map(|f| self.find(f))
-        .or_else(|| self.families.keys().next().map(String::as_str))
-        .map(str::to_owned)
+        ["Arial", "Helvetica", ui_family, "Liberation Sans", "Arimo", "DejaVu Sans"]
+            .iter()
+            .find_map(|f| self.find(f))
+            .or_else(|| self.families.keys().next().map(String::as_str))
+            .map(str::to_owned)
     }
 
-    /// The face nearest the wanted weight and slant: (face, made-up bold
-    /// amount in em, made-up italic).
+    /// The face nearest the wanted weight and slant: (face, made-up bold amount in em, made-up italic).
     pub fn pick(&self, family: &str, weight: u16, italic: bool) -> Option<(Face, f64, bool)> {
         let faces = self.families.get(self.find(family)?)?;
         let score = |f: &Face| {
@@ -140,11 +118,7 @@ impl Library {
             slant + if w > 0 { w * 2 } else { -w }
         };
         let best = faces.iter().min_by_key(|f| score(f))?.clone();
-        let fake_bold = if weight >= best.weight + 150 {
-            f64::from(weight - best.weight) / 300.0 * 0.03
-        } else {
-            0.0
-        };
+        let fake_bold = if weight >= best.weight + 150 { f64::from(weight - best.weight) / 300.0 * 0.03 } else { 0.0 };
         let fake_italic = italic && !best.italic;
         Some((best, fake_bold, fake_italic))
     }
@@ -229,11 +203,7 @@ impl Pen<'_> {
                 control.stopped = Some(OutlineError::Points);
                 return;
             }
-            if points
-                .iter()
-                .flatten()
-                .any(|v| !v.is_finite() || v.abs() > 1e12)
-            {
+            if points.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e12) {
                 control.stopped = Some(OutlineError::Invalid);
                 return;
             }
@@ -252,10 +222,7 @@ impl Pen<'_> {
         let a = self.last();
         self.append(&[
             [a[0] + (b[0] - a[0]) / 3.0, a[1] + (b[1] - a[1]) / 3.0],
-            [
-                a[0] + 2.0 * (b[0] - a[0]) / 3.0,
-                a[1] + 2.0 * (b[1] - a[1]) / 3.0,
-            ],
+            [a[0] + 2.0 * (b[0] - a[0]) / 3.0, a[1] + 2.0 * (b[1] - a[1]) / 3.0],
             b,
         ]);
     }
@@ -304,14 +271,8 @@ impl OutlinePen for Pen<'_> {
         let c = self.p(cx, cy);
         let b = self.p(x, y);
         self.append(&[
-            [
-                a[0] + 2.0 / 3.0 * (c[0] - a[0]),
-                a[1] + 2.0 / 3.0 * (c[1] - a[1]),
-            ],
-            [
-                b[0] + 2.0 / 3.0 * (c[0] - b[0]),
-                b[1] + 2.0 / 3.0 * (c[1] - b[1]),
-            ],
+            [a[0] + 2.0 / 3.0 * (c[0] - a[0]), a[1] + 2.0 / 3.0 * (c[1] - a[1])],
+            [b[0] + 2.0 / 3.0 * (c[0] - b[0]), b[1] + 2.0 / 3.0 * (c[1] - b[1])],
             b,
         ]);
     }
@@ -343,20 +304,13 @@ fn bounded_glyphs<'a>(font: &FontRef<'a>) -> Result<OutlineGlyphCollection<'a>, 
     if outline_format(font) != "glyf" {
         return Err(OutlineError::Unsupported);
     }
-    OutlineGlyphCollection::with_format(font, OutlineGlyphFormat::Glyf)
-        .ok_or(OutlineError::Unsupported)
+    OutlineGlyphCollection::with_format(font, OutlineGlyphFormat::Glyf).ok_or(OutlineError::Unsupported)
 }
 pub(crate) fn outline_memory(font: &FontRef<'_>, glyph: u32) -> Result<usize, OutlineError> {
-    Ok(bounded_glyphs(font)?
-        .get(GlyphId::new(glyph))
-        .map_or(0, |g| g.draw_memory_size(Hinting::None)))
+    Ok(bounded_glyphs(font)?.get(GlyphId::new(glyph)).map_or(0, |g| g.draw_memory_size(Hinting::None)))
 }
 pub(crate) fn bounded_outline(
-    font: &FontRef<'_>,
-    glyph: u32,
-    max_points: usize,
-    max_contours: usize,
-    memory: &mut [u8],
+    font: &FontRef<'_>, glyph: u32, max_points: usize, max_contours: usize, memory: &mut [u8],
     check: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<Vec<P>>, OutlineError> {
     if !check() {
@@ -372,28 +326,16 @@ pub(crate) fn bounded_outline(
         slant: 0.,
         contours: Vec::new(),
         cur: Vec::new(),
-        control: Some(Control {
-            max_points,
-            max_contours,
-            points: 0,
-            stopped: None,
-            check,
-        }),
+        control: Some(Control { max_points, max_contours, points: 0, stopped: None, check }),
     };
-    let result = glyph.draw(
-        DrawSettings::unhinted(Size::unscaled(), LocationRef::default()).with_memory(Some(memory)),
-        &mut pen,
-    );
+    let result = glyph
+        .draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()).with_memory(Some(memory)), &mut pen);
     pen.finish();
     if let Some(error) = pen.control.as_ref().and_then(|c| c.stopped) {
         return Err(error);
     }
     result.map_err(|_| OutlineError::Draw)?;
-    if pen
-        .contours
-        .iter()
-        .any(|c| c.len() < 4 || !(c.len() - 1).is_multiple_of(3) || c.first() != c.last())
-    {
+    if pen.contours.iter().any(|c| c.len() < 4 || !(c.len() - 1).is_multiple_of(3) || c.first() != c.last()) {
         return Err(OutlineError::Invalid);
     }
     Ok(pen.contours)
@@ -415,12 +357,7 @@ pub struct LoadedFont {
 
 impl LoadedFont {
     /// Reads a face (None: not a usable outline font).
-    pub fn load(
-        data: Arc<Vec<u8>>,
-        index: u32,
-        fake_bold: f64,
-        fake_italic: bool,
-    ) -> Option<LoadedFont> {
+    pub fn load(data: Arc<Vec<u8>>, index: u32, fake_bold: f64, fake_italic: bool) -> Option<LoadedFont> {
         let font = FontRef::from_index(&data, index).ok()?;
         let m = font.metrics(Size::unscaled(), LocationRef::default());
         let upem = f64::from(m.units_per_em.max(1));
@@ -434,22 +371,14 @@ impl LoadedFont {
             bold: fake_bold.clamp(0.0, 0.1),
             line_height,
             cap: m.cap_height.map(em).filter(|c| *c > 0.05).unwrap_or(0.7),
-            underline: m
-                .underline
-                .map_or((-0.1, 0.05), |d| (em(d.offset), em(d.thickness).max(0.01))),
-            strike: m
-                .strikeout
-                .map_or((0.3, 0.05), |d| (em(d.offset), em(d.thickness).max(0.01))),
+            underline: m.underline.map_or((-0.1, 0.05), |d| (em(d.offset), em(d.thickness).max(0.01))),
+            strike: m.strikeout.map_or((0.3, 0.05), |d| (em(d.offset), em(d.thickness).max(0.01))),
             cache: RefCell::new(HashMap::new()),
         };
         // cap height from the "H" when the font does not say (as Spiderweb)
         if m.cap_height.is_none() {
             let (_, h) = lf.glyph_raw('H');
-            let top = h
-                .iter()
-                .flatten()
-                .map(|p| p[1])
-                .fold(f64::NEG_INFINITY, f64::max);
+            let top = h.iter().flatten().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
             if top.is_finite() && top > 0.05 {
                 lf.cap = top;
             }
@@ -458,12 +387,7 @@ impl LoadedFont {
     }
 
     /// Loads the wanted family / weight / slant from the library.
-    pub fn from_library(
-        lib: &Library,
-        family: &str,
-        weight: u16,
-        italic: bool,
-    ) -> Option<LoadedFont> {
+    pub fn from_library(lib: &Library, family: &str, weight: u16, italic: bool) -> Option<LoadedFont> {
         let (face, bold, slant) = lib.pick(family, weight, italic)?;
         let data = std::fs::read(&face.path).ok()?;
         LoadedFont::load(Arc::new(data), face.index, bold, slant)
@@ -472,10 +396,7 @@ impl LoadedFont {
     /// egui's built-in font (when no font is installed).
     pub fn built_in() -> Option<LoadedFont> {
         let defs = egui::FontDefinitions::default();
-        let data = defs
-            .font_data
-            .get("Ubuntu-Light")
-            .or_else(|| defs.font_data.values().next())?;
+        let data = defs.font_data.get("Ubuntu-Light").or_else(|| defs.font_data.values().next())?;
         LoadedFont::load(Arc::new(data.font.to_vec()), data.index, 0.0, false)
     }
 
@@ -487,27 +408,14 @@ impl LoadedFont {
         let Some(font) = self.font() else {
             return (0.5, Vec::new());
         };
-        let gid = font
-            .charmap()
-            .map(ch)
-            .or_else(|| font.charmap().map('?'))
-            .unwrap_or_default();
+        let gid = font.charmap().map(ch).or_else(|| font.charmap().map('?')).unwrap_or_default();
         let advance = font
             .glyph_metrics(Size::unscaled(), LocationRef::default())
             .advance_width(gid)
             .map_or(0.5, |a| f64::from(a) / self.upem);
-        let mut pen = Pen {
-            upem: self.upem,
-            slant: self.slant,
-            contours: Vec::new(),
-            cur: Vec::new(),
-            control: None,
-        };
+        let mut pen = Pen { upem: self.upem, slant: self.slant, contours: Vec::new(), cur: Vec::new(), control: None };
         if let Some(g) = font.outline_glyphs().get(gid) {
-            let _ = g.draw(
-                DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
-                &mut pen,
-            );
+            let _ = g.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut pen);
         }
         pen.finish();
         (advance, pen.contours)
@@ -527,10 +435,7 @@ impl LoadedFont {
                 for w in poly.windows(2) {
                     let (a, b) = (w[0], w[1]);
                     out.push([a[0] + (b[0] - a[0]) / 3.0, a[1] + (b[1] - a[1]) / 3.0]);
-                    out.push([
-                        a[0] + 2.0 * (b[0] - a[0]) / 3.0,
-                        a[1] + 2.0 * (b[1] - a[1]) / 3.0,
-                    ]);
+                    out.push([a[0] + 2.0 * (b[0] - a[0]) / 3.0, a[1] + 2.0 * (b[1] - a[1]) / 3.0]);
                     out.push(b);
                 }
                 out
@@ -620,10 +525,7 @@ mod tests {
         }
         let id = face.charmap().map('O').unwrap().to_u32();
         assert!(outline_memory(&face, id).unwrap() > 0);
-        assert_eq!(
-            bounded_outline(&face, id, 4096, 64, &mut [], &mut || true),
-            Err(OutlineError::Draw)
-        );
+        assert_eq!(bounded_outline(&face, id, 4096, 64, &mut [], &mut || true), Err(OutlineError::Draw));
     }
 
     #[test]
@@ -634,40 +536,22 @@ mod tests {
             slant: 0.,
             contours: Vec::new(),
             cur: Vec::new(),
-            control: Some(Control {
-                max_points: 3,
-                max_contours: 1,
-                points: 0,
-                stopped: None,
-                check: &mut check,
-            }),
+            control: Some(Control { max_points: 3, max_contours: 1, points: 0, stopped: None, check: &mut check }),
         };
         pen.move_to(0., 0.);
         pen.line_to(1., 1.);
         pen.finish();
-        assert_eq!(
-            pen.control.as_ref().unwrap().stopped,
-            Some(OutlineError::Points)
-        );
+        assert_eq!(pen.control.as_ref().unwrap().stopped, Some(OutlineError::Points));
         assert!(pen.contours.is_empty());
         let mut pen = Pen {
             upem: 1.,
             slant: 0.,
             contours: Vec::new(),
             cur: Vec::new(),
-            control: Some(Control {
-                max_points: 10,
-                max_contours: 1,
-                points: 0,
-                stopped: None,
-                check: &mut check,
-            }),
+            control: Some(Control { max_points: 10, max_contours: 1, points: 0, stopped: None, check: &mut check }),
         };
         pen.move_to(f32::NAN, 0.);
-        assert_eq!(
-            pen.control.as_ref().unwrap().stopped,
-            Some(OutlineError::Invalid)
-        );
+        assert_eq!(pen.control.as_ref().unwrap().stopped, Some(OutlineError::Invalid));
     }
 
     /// Explicit refactoring fixture: never runs in ordinary App tests.
@@ -696,13 +580,7 @@ mod tests {
                         add(p[1].to_bits());
                     }
                 }
-                writeln!(
-                    out,
-                    "{bold} {italic} {ch:?} {} {:016x}",
-                    contours.len(),
-                    hash
-                )
-                .unwrap();
+                writeln!(out, "{bold} {italic} {ch:?} {} {:016x}", contours.len(), hash).unwrap();
             }
         }
     }
@@ -754,16 +632,10 @@ mod tests {
                 .1
                 .concat()
                 .into_iter()
-                .fold(
-                    [0.0, f64::NEG_INFINITY],
-                    |a: P, p: P| if p[1] > a[1] { p } else { a },
-                )
+                .fold([0.0, f64::NEG_INFINITY], |a: P, p: P| if p[1] > a[1] { p } else { a })
         };
         let (tp, ts) = (top(&plain), top(&slant));
-        assert!(
-            (ts[0] - tp[0] - SLANT * tp[1]).abs() < 1e-9,
-            "{tp:?} {ts:?}"
-        );
+        assert!((ts[0] - tp[0] - SLANT * tp[1]).abs() < 1e-9, "{tp:?} {ts:?}");
     }
 
     #[test]

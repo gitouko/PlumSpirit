@@ -30,20 +30,13 @@ impl Plan {
 }
 fn buffer<T>(count: usize) -> mlua::Result<Vec<T>> {
     let mut values = Vec::new();
-    values.try_reserve_exact(count).map_err(|_| {
-        stop(
-            Category::Memory,
-            "Not enough memory for connected mask regions.",
-        )
-    })?;
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| stop(Category::Memory, "Not enough memory for connected mask regions."))?;
     Ok(values)
 }
 
-fn scan(
-    mask: &StoredMask,
-    plan: &Plan,
-    mut check: impl FnMut() -> mlua::Result<()>,
-) -> mlua::Result<Vec<Region>> {
+fn scan(mask: &StoredMask, plan: &Plan, mut check: impl FnMut() -> mlua::Result<()>) -> mlua::Result<Vec<Region>> {
     let mut visited = buffer::<u8>(plan.pixels().div_ceil(8))?;
     visited.resize(plan.pixels().div_ceil(8), 0);
     let mut queue = buffer::<u32>(plan.pixels())?;
@@ -82,18 +75,9 @@ fn scan(
             right = right.max(x);
             top = top.min(y);
             bottom = bottom.max(y);
-            for (dx, dy) in [
-                (-1, 0),
-                (1, 0),
-                (0, -1),
-                (0, 1),
-                (-1, -1),
-                (1, -1),
-                (-1, 1),
-                (1, 1),
-            ]
-            .into_iter()
-            .take(if plan.diagonal { 8 } else { 4 })
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+                .into_iter()
+                .take(if plan.diagonal { 8 } else { 4 })
             {
                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                 if nx < 0 || ny < 0 || nx >= plan.width as i32 || ny >= plan.height as i32 {
@@ -122,54 +106,28 @@ pub(super) fn read(lua: &Lua, mask: &LuaMask, options: Option<Table>) -> mlua::R
     let options = options.unwrap_or(lua.create_table()?);
     ops::keys(
         &options,
-        &[
-            b"x",
-            b"y",
-            b"width",
-            b"height",
-            b"threshold",
-            b"connectivity",
-            b"max_regions",
-        ],
+        &[b"x", b"y", b"width", b"height", b"threshold", b"connectivity", b"max_regions"],
         "Mask regions",
     )?;
-    let threshold = integer(
-        options
-            .raw_get::<Option<Value>>("threshold")?
-            .unwrap_or(Value::Integer(1)),
-        255,
-        "Region threshold",
-    )? as u8;
+    let threshold =
+        integer(options.raw_get::<Option<Value>>("threshold")?.unwrap_or(Value::Integer(1)), 255, "Region threshold")?
+            as u8;
     let connectivity = integer(
-        options
-            .raw_get::<Option<Value>>("connectivity")?
-            .unwrap_or(Value::Integer(4)),
+        options.raw_get::<Option<Value>>("connectivity")?.unwrap_or(Value::Integer(4)),
         8,
         "Region connectivity",
     )?;
     let max = integer(
-        options
-            .raw_get::<Option<Value>>("max_regions")?
-            .unwrap_or(Value::Integer(i64::from(MAX_REGIONS))),
+        options.raw_get::<Option<Value>>("max_regions")?.unwrap_or(Value::Integer(i64::from(MAX_REGIONS))),
         MAX_REGIONS,
         "Maximum regions",
     )?;
     if threshold == 0 || max == 0 || !matches!(connectivity, 4 | 8) {
-        return Err(bad(
-            "Region threshold must be 1..255, connectivity 4 or 8, max_regions 1..4096.",
-        ));
+        return Err(bad("Region threshold must be 1..255, connectivity 4 or 8, max_regions 1..4096."));
     }
     mask.with(lua, |mask| {
         let (x, y, width, height) = color::rectangle(&options, mask.width, mask.height)?;
-        let plan = Plan {
-            x,
-            y,
-            width,
-            height,
-            threshold,
-            diagonal: connectivity == 8,
-            max: max as usize,
-        };
+        let plan = Plan { x, y, width, height, threshold, diagonal: connectivity == 8, max: max as usize };
         let budget = lua.app_data_ref::<NativeBudget>().unwrap().clone();
         let _workspace = budget.reserve(plan.workspace()).map_err(|e| e.lua())?;
         let regions = scan(mask, &plan, || notes::check_budget(lua))?;
@@ -202,35 +160,17 @@ mod tests {
             pixels: vec![255; 256 * 256],
             _allocation: budget.reserve(256 * 256).unwrap(),
         };
-        let plan = Plan {
-            x: 0,
-            y: 0,
-            width: 256,
-            height: 256,
-            threshold: 1,
-            diagonal: true,
-            max: 1,
-        };
+        let plan = Plan { x: 0, y: 0, width: 256, height: 256, threshold: 1, diagonal: true, max: 1 };
         let _workspace = budget.reserve(plan.workspace()).unwrap();
         let mut checks = 0;
         let error = scan(&mask, &plan, || {
             checks += 1;
-            if checks == 3 {
-                Err(stop(
-                    Category::Canceled,
-                    "controlled flood fill cancellation",
-                ))
-            } else {
-                Ok(())
-            }
+            if checks == 3 { Err(stop(Category::Canceled, "controlled flood fill cancellation")) } else { Ok(()) }
         })
         .err()
         .unwrap();
         assert_eq!(checks, 3);
-        assert!(
-            super::super::super::super::error_text(&error)
-                .contains("controlled flood fill cancellation")
-        );
+        assert!(super::super::super::super::error_text(&error).contains("controlled flood fill cancellation"));
         assert_eq!(mask.pixels[0], 255);
     }
 }

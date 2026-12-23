@@ -1,5 +1,4 @@
-//! NumPy / CPython numeric behaviours the port must reproduce bit for bit
-//! (`SPIDERWEB_NOTES_SPEC.md` §0.3).
+//! NumPy / CPython numeric behaviours the port must reproduce bit for bit (`SPIDERWEB_NOTES_SPEC.md` §0.3).
 
 /// NumPy pairwise summation (`np.sum` of a contiguous float64 array).
 pub fn pw_sum(a: &[f64]) -> f64 {
@@ -61,9 +60,8 @@ pub fn py_sum(a: impl IntoIterator<Item = f64>) -> f64 {
     f
 }
 
-/// Python `math.hypot(x, y)`: CPython's `vector_norm` (scaled, lossless
-/// squares with `fma`, compensated sum, one differential correction). It is
-/// NOT the C library's `hypot` — they differ in about 0.1 % of inputs.
+/// Python `math.hypot(x, y)`: CPython's `vector_norm` (scaled, lossless squares with `fma`, compensated sum, one
+/// differential correction). It is NOT the C library's `hypot` — they differ in about 0.1 % of inputs.
 pub fn hypot(x: f64, y: f64) -> f64 {
     let (x, y) = (x.abs(), y.abs());
     let max = if y > x { y } else { x };
@@ -148,11 +146,7 @@ fn frexp_exp(x: f64) -> i32 {
 
 /// `ldexp(1.0, e)` for `-1022 <= e <= 1023`... and the subnormal range.
 fn ldexp1(e: i32) -> f64 {
-    if e >= -1022 {
-        f64::from_bits(((e + 1023) as u64) << 52)
-    } else {
-        f64::from_bits(1u64 << (e + 1074))
-    }
+    if e >= -1022 { f64::from_bits(((e + 1023) as u64) << 52) } else { f64::from_bits(1u64 << (e + 1074)) }
 }
 
 /// `np.interp(x, xp, fp)` (xp ascending; duplicates allowed).
@@ -216,21 +210,13 @@ mod tests {
     fn pairwise_sum_and_interp_follow_numpy() {
         // np.sum(np.arange(1, 1000) * 0.1 + np.sin(np.arange(1, 1000))): pairwise
         // 49949.987090093535, sequential 49949.98709009354.
-        let v: Vec<f64> = (1..1000)
-            .map(|i| i as f64 * 0.1 + (i as f64).sin())
-            .collect();
+        let v: Vec<f64> = (1..1000).map(|i| i as f64 * 0.1 + (i as f64).sin()).collect();
         assert_eq!(pw_sum(&v), 49949.987090093535);
         // Python 3.12+ sum() is compensated: 49949.98709009354.
         assert_eq!(py_sum(v.iter().copied()), 49949.98709009354);
         assert_eq!(seq_sum(v.iter().copied()), 49949.98709009358);
-        assert_eq!(
-            interp(1.5, &[0.0, 1.0, 1.0, 2.0], &[0.0, 1.0, 5.0, 6.0]),
-            5.5
-        );
-        assert_eq!(
-            interp(1.0, &[0.0, 1.0, 1.0, 2.0], &[0.0, 1.0, 5.0, 6.0]),
-            5.0
-        );
+        assert_eq!(interp(1.5, &[0.0, 1.0, 1.0, 2.0], &[0.0, 1.0, 5.0, 6.0]), 5.5);
+        assert_eq!(interp(1.0, &[0.0, 1.0, 1.0, 2.0], &[0.0, 1.0, 5.0, 6.0]), 5.0);
         assert_eq!(linspace(0.0, 1.0, 3), vec![0.0, 0.5, 1.0]);
         assert_eq!(pyround(2.675, 2), 2.67);
         assert_eq!(pyround(0.125, 2), 0.12);

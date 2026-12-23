@@ -72,8 +72,8 @@ mod image_art_studio {
             });
             let (expected, count) = {
                 let s = h.app.custom_tool.as_ref().unwrap().result.as_ref().unwrap();
-                assert!(s.notes.len() > 8);
-                (s.commits.result().export_fingerprint(), s.notes.len())
+                assert!(s.preview_notes().len() > 8);
+                (s.commits.result().export_fingerprint(), s.preview_notes().len())
             };
             assert_eq!(h.doc().export_fingerprint(), original);
             h.app_frame(egui::vec2(900., 680.), 1.5);

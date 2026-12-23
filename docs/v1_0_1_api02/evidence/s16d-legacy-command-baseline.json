@@ -1,0 +1,115 @@
+{
+  "source_commit": "123f32b",
+  "source_sha256": "2198cfc1d278c204d58dd39bf38be8773bb780546d640ceb0d46f130b82e1d9d",
+  "kind": "actual existing nine commands before helper refactor;128/256",
+  "commands": [
+    {
+      "keys": 128,
+      "command": "outline-proportional",
+      "notes": 114,
+      "fingerprint": 14241068476281351428
+    },
+    {
+      "keys": 128,
+      "command": "outline-monospace",
+      "notes": 104,
+      "fingerprint": 6419510559744821221
+    },
+    {
+      "keys": 128,
+      "command": "outline-emoji",
+      "notes": 194,
+      "fingerprint": 15786511338649775306
+    },
+    {
+      "keys": 128,
+      "command": "fill-proportional",
+      "notes": 137,
+      "fingerprint": 13017734839141855285
+    },
+    {
+      "keys": 128,
+      "command": "fill-monospace",
+      "notes": 162,
+      "fingerprint": 7504418232787813682
+    },
+    {
+      "keys": 128,
+      "command": "fill-emoji",
+      "notes": 705,
+      "fingerprint": 8924378763980676017
+    },
+    {
+      "keys": 128,
+      "command": "shape-proportional",
+      "notes": 576,
+      "fingerprint": 14392891129478368909
+    },
+    {
+      "keys": 128,
+      "command": "shape-monospace",
+      "notes": 794,
+      "fingerprint": 3106418978426228710
+    },
+    {
+      "keys": 128,
+      "command": "shape-emoji",
+      "notes": 1122,
+      "fingerprint": 7462854644143383892
+    },
+    {
+      "keys": 256,
+      "command": "outline-proportional",
+      "notes": 114,
+      "fingerprint": 14094402686751250783
+    },
+    {
+      "keys": 256,
+      "command": "outline-monospace",
+      "notes": 104,
+      "fingerprint": 6741032206422901175
+    },
+    {
+      "keys": 256,
+      "command": "outline-emoji",
+      "notes": 194,
+      "fingerprint": 2830941741539848172
+    },
+    {
+      "keys": 256,
+      "command": "fill-proportional",
+      "notes": 137,
+      "fingerprint": 11703050364442791148
+    },
+    {
+      "keys": 256,
+      "command": "fill-monospace",
+      "notes": 162,
+      "fingerprint": 16555989669029138615
+    },
+    {
+      "keys": 256,
+      "command": "fill-emoji",
+      "notes": 705,
+      "fingerprint": 9429069027107863935
+    },
+    {
+      "keys": 256,
+      "command": "shape-proportional",
+      "notes": 576,
+      "fingerprint": 5440994675139071379
+    },
+    {
+      "keys": 256,
+      "command": "shape-monospace",
+      "notes": 794,
+      "fingerprint": 6114278461406917911
+    },
+    {
+      "keys": 256,
+      "command": "shape-emoji",
+      "notes": 1122,
+      "fingerprint": 15496892212759407794
+    }
+  ]
+}

@@ -1,6 +1,5 @@
-//! v0.5 stress fixtures (contract §249–§254): millions of notes over many
-//! subchannels, a thousand (nested) subtracks, Onion density over many sources,
-//! Preview of a huge selection, and Import Into Track of a large file.
+//! v0.5 stress fixtures (contract §249–§254): millions of notes over many subchannels, a thousand (nested) subtracks,
+//! Onion density over many sources, Preview of a huge selection, and Import Into Track of a large file.
 //!
 //! The quick fixtures run with `cargo test`. The heavyweight ones are `#[ignore]`d:
 //!
@@ -17,8 +16,7 @@ use plumspirit_engine::fixtures::{FixtureShape, generate};
 use plumspirit_engine::history::{History, HistoryLimits, Operation};
 use plumspirit_engine::midi::merge::{ConductorPolicy, MergeMode, MergeOptions, prepare_merge};
 use plumspirit_engine::midi::{
-    ExportOptions, export_to_bytes_with, import_bytes, plan_export, plan_export_with,
-    validate_exported_bytes,
+    ExportOptions, export_to_bytes_with, import_bytes, plan_export, plan_export_with, validate_exported_bytes,
 };
 use plumspirit_engine::model::project::{OnionOrder, order_onion_layers};
 use plumspirit_engine::model::{Bpm, NoteRecord, PlumDocument, Subchannel, SubchannelId};
@@ -35,12 +33,8 @@ fn ms(d: Duration) -> String {
 fn sub_doc(notes: usize, n_subs: u32) -> PlumDocument {
     let mut d = PlumDocument::new_project("stress".into(), Bpm::DEFAULT, 960);
     if n_subs > 1 {
-        let subs: Vec<Subchannel> = (1..n_subs)
-            .map(|i| Subchannel::new(SubchannelId(i), (i % 16) as u8))
-            .collect();
-        History::default()
-            .apply(&mut d, Operation::AddSubchannels { track: 0, subs })
-            .unwrap();
+        let subs: Vec<Subchannel> = (1..n_subs).map(|i| Subchannel::new(SubchannelId(i), (i % 16) as u8)).collect();
+        History::default().apply(&mut d, Operation::AddSubchannels { track: 0, subs }).unwrap();
     }
     let src = generate(FixtureShape::Dense, notes, 960, 7);
     let recs: Vec<NoteRecord> = src
@@ -58,11 +52,7 @@ fn sub_doc(notes: usize, n_subs: u32) -> PlumDocument {
         })
         .collect();
     drop(src);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
@@ -98,10 +88,7 @@ fn subchannel_roundtrip(notes: usize, n_subs: u32) {
     let (back, _) = import_bytes(&midi).unwrap();
     let import = t.elapsed();
     assert_eq!(back.track_count(), d.track_count());
-    assert_eq!(
-        back.track(0).unwrap().subchannels(),
-        d.track(0).unwrap().subchannels()
-    );
+    assert_eq!(back.track(0).unwrap().subchannels(), d.track(0).unwrap().subchannels());
     assert_eq!(per_sub(&back, 0), want);
     println!(
         "{notes} notes / {n_subs} subchannels: build {}, {:.2} B/note, .lup save+load {}, export+validate {} ({} chunks), re-import {}",
@@ -148,17 +135,9 @@ fn a_thousand_populated_nested_subtracks_export_and_restore() {
             h.apply(&mut d, Operation::AddTrack).unwrap();
         }
         let parent = if g == 0 { parent } else { d.track_count() - 1 };
-        h.apply(&mut d, Operation::AddSubtracks { parent, count: 9 })
-            .unwrap();
+        h.apply(&mut d, Operation::AddSubtracks { parent, count: 9 }).unwrap();
         for k in 0..9 {
-            h.apply(
-                &mut d,
-                Operation::AddSubtracks {
-                    parent: parent + 1 + k * 11 - k,
-                    count: 10,
-                },
-            )
-            .ok();
+            h.apply(&mut d, Operation::AddSubtracks { parent: parent + 1 + k * 11 - k, count: 10 }).ok();
         }
     }
     let structure = t.elapsed();
@@ -167,21 +146,11 @@ fn a_thousand_populated_nested_subtracks_export_and_restore() {
     assert!(n > 900, "{n}");
     // Populate every track.
     let src = generate(FixtureShape::Dense, 1_000_000, 960, 3);
-    let recs: Vec<NoteRecord> = src
-        .track(1)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|v| v.record())
-        .collect();
+    let recs: Vec<NoteRecord> = src.track(1).unwrap().notes.iter().map(|v| v.record()).collect();
     drop(src);
     let per = recs.len().div_ceil(n);
     for (k, part) in recs.chunks(per).enumerate() {
-        d.track_mut(k)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(part, false)
-            .unwrap();
+        d.track_mut(k).unwrap().notes.insert_sorted_batch(part, false).unwrap();
     }
     let t = Instant::now();
     let rows = d.tree_rows();
@@ -195,16 +164,7 @@ fn a_thousand_populated_nested_subtracks_export_and_restore() {
     let (back, summary) = import_bytes(&midi).unwrap();
     let import = t.elapsed();
     assert!(plan.structure.metadata);
-    assert_eq!(
-        back.tree_rows(),
-        rows,
-        "{:?}",
-        summary
-            .warnings
-            .iter()
-            .map(|w| w.user_message())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(back.tree_rows(), rows, "{:?}", summary.warnings.iter().map(|w| w.user_message()).collect::<Vec<_>>());
     assert_eq!(back.note_count(), d.note_count());
     // Undo removes every subtrack again, one step at a time, without recursion.
     let t = Instant::now();
@@ -226,30 +186,12 @@ fn a_thousand_populated_nested_subtracks_export_and_restore() {
 #[ignore]
 fn onion_dense_first_over_a_thousand_sources_is_cheap() {
     let mut d = PlumDocument::new_project("onion".into(), Bpm::DEFAULT, 960);
-    History::default()
-        .apply(
-            &mut d,
-            Operation::AddSubtracks {
-                parent: 0,
-                count: 1000,
-            },
-        )
-        .unwrap();
+    History::default().apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1000 }).unwrap();
     let src = generate(FixtureShape::Dense, 2_000_000, 960, 5);
-    let recs: Vec<NoteRecord> = src
-        .track(1)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|v| v.record())
-        .collect();
+    let recs: Vec<NoteRecord> = src.track(1).unwrap().notes.iter().map(|v| v.record()).collect();
     drop(src);
     for (k, r) in recs.chunks(2000).enumerate() {
-        d.track_mut(k % 1001)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(r, false)
-            .unwrap();
+        d.track_mut(k % 1001).unwrap().notes.insert_sorted_batch(r, false).unwrap();
     }
     let end = d.content_end_tick();
     let sources: Vec<usize> = (1..=1000).collect();
@@ -257,23 +199,13 @@ fn onion_dense_first_over_a_thousand_sources_is_cheap() {
     let mut order = Vec::new();
     for frame in 0..60u64 {
         let t0 = end / 2 + frame * 480;
-        let counts: Vec<usize> = sources
-            .iter()
-            .map(|&i| {
-                d.track(i)
-                    .unwrap()
-                    .notes
-                    .count_starting_in(t0, t0 + 3840 * 8)
-            })
-            .collect();
+        let counts: Vec<usize> =
+            sources.iter().map(|&i| d.track(i).unwrap().notes.count_starting_in(t0, t0 + 3840 * 8)).collect();
         order = order_onion_layers(OnionOrder::DenseFirst, &sources, &counts);
     }
     let per_frame = t.elapsed() / 60;
     assert_eq!(order.len(), 1000);
-    println!(
-        "Onion Dense First, 1,000 sources, 2M notes: {} per re-rank",
-        ms(per_frame)
-    );
+    println!("Onion Dense First, 1,000 sources, 2M notes: {} per re-rank", ms(per_frame));
     assert!(per_frame < Duration::from_millis(16), "{per_frame:?}");
 }
 
@@ -295,15 +227,7 @@ fn preview_of_a_huge_selection_is_bounded_and_equals_apply() {
     // Per frame: only the notes near the view, within the draw budget.
     let end = d.content_end_tick();
     let started = Instant::now();
-    let (n, cut) = visible_preview(
-        t,
-        &k,
-        PreviewScope::Selected,
-        end / 3,
-        end / 3 + 3840 * 4,
-        20_000,
-        |_, _| {},
-    );
+    let (n, cut) = visible_preview(t, &k, PreviewScope::Selected, end / 3, end / 3 + 3840 * 4, 20_000, |_, _| {});
     let frame = started.elapsed();
     assert!(n > 0 && n <= 20_000);
     assert!(frame < Duration::from_millis(16), "{frame:?}");
@@ -315,14 +239,7 @@ fn preview_of_a_huge_selection_is_bounded_and_equals_apply() {
     let started = Instant::now();
     let edit = prepare_scale_x(&d, 0, &f, EditControl::default()).unwrap();
     let mut h = History::new(HistoryLimits::for_system_memory(Some(8 << 30)));
-    h.apply(
-        &mut d,
-        Operation::Prepared {
-            edit,
-            label: "Scale X",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::Prepared { edit, label: "Scale X" }).unwrap();
     let apply = started.elapsed();
     println!(
         "Preview 2M selected notes: full preflight {}, visible frame {} ({n} notes, cut {cut}), apply {}",
@@ -345,17 +262,7 @@ fn import_into_track_of_a_million_note_file_is_one_undo_step() {
         let mut dest = PlumDocument::new_project("dest".into(), Bpm::DEFAULT, 960);
         let fp = dest.state_fingerprint();
         let t = Instant::now();
-        let p = prepare_merge(
-            &dest,
-            0,
-            &source,
-            MergeOptions {
-                mode,
-                policy: ConductorPolicy::Merge,
-                at: 0,
-            },
-        )
-        .unwrap();
+        let p = prepare_merge(&dest, 0, &source, MergeOptions { mode, policy: ConductorPolicy::Merge, at: 0 }).unwrap();
         let prep = t.elapsed();
         let mut h = History::new(HistoryLimits::for_system_memory(Some(8 << 30)));
         let t = Instant::now();

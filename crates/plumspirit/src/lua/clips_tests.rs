@@ -1,6 +1,5 @@
-//! B1-0028: the Clips API on the real clip model — reads, local <-> song
-//! time, every Track List edit through transactions (one Undo step), linked
-//! vs independent content, expired handles, Preview = Apply, capabilities.
+//! B1-0028: the Clips API on the real clip model — reads, local <-> song time, every Track List edit through
+//! transactions (one Undo step), linked vs independent content, expired handles, Preview = Apply, capabilities.
 
 use super::*;
 use plumspirit_engine::history::{History, HistoryLimits};
@@ -20,29 +19,18 @@ fn project() -> (Arc<PlumDocument>, History) {
             group: 0,
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     (Arc::new(d), h)
 }
 
-const EDIT: [Capability; 3] = [
-    Capability::ReadProject,
-    Capability::EditTracks,
-    Capability::EditNotes,
-];
+const EDIT: [Capability; 3] = [Capability::ReadProject, Capability::EditTracks, Capability::EditNotes];
 
 fn host_for(doc: &Arc<PlumDocument>, h: &mut History, caps: &[Capability]) -> Host {
     h.observe_ids(doc);
     let host = Host::new(Limits::default(), caps.iter().copied()).unwrap();
-    host.set_world(Some(World::new(
-        Arc::clone(doc),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(doc), h.incarnations().snapshot())));
     host
 }
 
@@ -171,29 +159,15 @@ fn a_failed_clip_edit_changes_nothing_and_old_handles_expire() {
     let host = host_for(&doc, &mut h, &EDIT);
     // Refusals are sentences; the run fails as a whole.
     for (src, words) in [
-        (
-            "tx:add_clip(p:track(2), 0, 0)",
-            "length of at least one tick",
-        ),
-        (
-            "tx:merge_clips(p:track(1):clips(), { mode = \"diagonal\" })",
-            "\"sequence\" or \"stacked\"",
-        ),
-        (
-            "tx:move_clips(p:track(1):clips(), { shift = -1 })",
-            "before the song's start",
-        ),
-        (
-            "tx:resize_clip(p:track(1):clips()[1], { end_tick = 0 })",
-            "after the clip's start",
-        ),
+        ("tx:add_clip(p:track(2), 0, 0)", "length of at least one tick"),
+        ("tx:merge_clips(p:track(1):clips(), { mode = \"diagonal\" })", "\"sequence\" or \"stacked\""),
+        ("tx:move_clips(p:track(1):clips(), { shift = -1 })", "before the song's start"),
+        ("tx:resize_clip(p:track(1):clips()[1], { end_tick = 0 })", "after the clip's start"),
     ] {
         let e = host
             .run(
                 "bad.lua",
-                &format!(
-                    "local p = plum.project.current() local tx = plum.transaction{{}} {src} tx:commit()"
-                ),
+                &format!("local p = plum.project.current() local tx = plum.transaction{{}} {src} tx:commit()"),
             )
             .unwrap_err();
         assert_eq!(e.category, Category::Runtime, "{src}: {e}");
@@ -209,10 +183,7 @@ fn a_failed_clip_edit_changes_nothing_and_old_handles_expire() {
            kept = tx:duplicate_clips(p:track(1):clips()[1])[1]
            tx:commit()"#,
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     let host2 = host_for(&doc, &mut h, &EDIT);
     run(
         &host2,
@@ -222,22 +193,12 @@ fn a_failed_clip_edit_changes_nothing_and_old_handles_expire() {
            tx:delete_clips(c)
            tx:commit()"#,
     );
-    host2
-        .take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host2.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     h.observe_ids(&doc);
-    host.set_world(Some(World::new(
-        Arc::clone(&doc),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(&doc), h.incarnations().snapshot())));
     let e = host.run("old.lua", "return kept:start_tick()").unwrap_err();
     assert_eq!(e.category, Category::Expired, "{e}");
-    assert_eq!(
-        host.run("old.lua", "return kept:valid()").unwrap(),
-        Plain::Boolean(false)
-    );
+    assert_eq!(host.run("old.lua", "return kept:valid()").unwrap(), Plain::Boolean(false));
 }
 
 #[test]
@@ -245,24 +206,18 @@ fn clip_writes_need_tracks_edit_and_reads_need_project_read() {
     let (doc, mut h) = project();
     let reader = host_for(&doc, &mut h, &[Capability::ReadProject]);
     let e = reader
-        .run(
-            "w.lua",
-            "local p = plum.project.current() local tx = plum.transaction{} tx:add_clip(p:track(1), 0, 10)",
-        )
+        .run("w.lua", "local p = plum.project.current() local tx = plum.transaction{} tx:add_clip(p:track(1), 0, 10)")
         .unwrap_err();
     assert_eq!(e.category, Category::Capability, "{e}");
     assert!(e.message.contains("tracks.edit"), "{}", e.message);
     let none = host_for(&doc, &mut h, &[]);
-    let e = none
-        .run("r.lua", "return plum.project.current():clips()")
-        .unwrap_err();
+    let e = none.run("r.lua", "return plum.project.current():clips()").unwrap_err();
     assert_eq!(e.category, Category::Capability, "{e}");
 }
 
 #[test]
 fn preview_equals_apply_for_a_clip_transaction() {
-    // What the script reads inside the open transaction (the preview) is
-    // exactly what the commit produces.
+    // What the script reads inside the open transaction (the preview) is exactly what the commit produces.
     let (mut doc, mut h) = project();
     let host = host_for(&doc, &mut h, &EDIT);
     let preview = run(
@@ -276,20 +231,8 @@ fn preview_equals_apply_for_a_clip_transaction() {
            tx:commit()
            return h"#,
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     let host = host_for(&doc, &mut h, &EDIT);
-    assert_eq!(
-        run(&host, "return plum.project.current():content_hash()"),
-        preview
-    );
-    assert!(
-        doc.clips()
-            .placement(ClipId::Primary(doc.track(0).unwrap().id()))
-            .unwrap()
-            .length
-            == Some(3000)
-    );
+    assert_eq!(run(&host, "return plum.project.current():content_hash()"), preview);
+    assert!(doc.clips().placement(ClipId::Primary(doc.track(0).unwrap().id())).unwrap().length == Some(3000));
 }

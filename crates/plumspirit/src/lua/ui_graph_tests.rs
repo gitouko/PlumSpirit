@@ -27,10 +27,7 @@ impl Drop for Temp {
         assert!(
             p.starts_with(&base)
                 && p != base
-                && p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("plum-api02-graph-")
+                && p.file_name().unwrap().to_string_lossy().starts_with("plum-api02-graph-")
         );
         std::fs::remove_dir_all(p).unwrap();
     }
@@ -44,22 +41,10 @@ struct Action {
     wait: bool,
 }
 fn click(id: &'static str) -> Action {
-    Action {
-        kind: "activate",
-        id,
-        value: InputValue::None,
-        pointer: None,
-        wait: true,
-    }
+    Action { kind: "activate", id, value: InputValue::None, pointer: None, wait: true }
 }
 fn change(id: &'static str, value: InputValue) -> Action {
-    Action {
-        kind: "change",
-        id,
-        value,
-        pointer: None,
-        wait: true,
-    }
+    Action { kind: "change", id, value, pointer: None, wait: true }
 }
 fn point(kind: &'static str, x: f64, y: f64, buttons: u8) -> Action {
     Action {
@@ -89,31 +74,18 @@ fn node<'a>(n: &'a schema::Node, id: &str) -> Option<&'a schema::Node> {
         return Some(n);
     }
     match &n.kind {
-        schema::Kind::Column(v) | schema::Kind::Row(v) | schema::Kind::Group(v) => {
-            v.iter().find_map(|n| node(n, id))
-        }
+        schema::Kind::Column(v) | schema::Kind::Row(v) | schema::Kind::Group(v) => v.iter().find_map(|n| node(n, id)),
         _ => None,
     }
 }
-fn setup(
-    temp: &Temp,
-    doc: &Arc<PlumDocument>,
-    history: &mut History,
-) -> (Host, Receiver<Arc<Shared>>) {
+fn setup(temp: &Temp, doc: &Arc<PlumDocument>, history: &mut History) -> (Host, Receiver<Arc<Shared>>) {
     let manifest = crate::lua::package::Manifest::parse(include_str!(
         "../../examples-lua/custom-graph-laboratory/plum-plugin.toml"
     ))
     .unwrap();
     let h = Host::new(
-        Limits {
-            memory: 32 * 1024 * 1024,
-            ..Default::default()
-        },
-        [
-            Capability::UiPanels,
-            Capability::ReadProject,
-            Capability::EditNotes,
-        ],
+        Limits { memory: 32 * 1024 * 1024, ..Default::default() },
+        [Capability::UiPanels, Capability::ReadProject, Capability::EditNotes],
     )
     .unwrap();
     h.set_plugin(crate::lua::plugin_api::PluginMeta {
@@ -135,17 +107,11 @@ fn setup(
         s.interactive = true;
     }
     history.observe_ids(doc);
-    h.set_world(Some(World::new(
-        Arc::clone(doc),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(World::new(Arc::clone(doc), history.incarnations().snapshot())));
     (h, rx)
 }
 fn execute(
-    h: &Host,
-    rx: Receiver<Arc<Shared>>,
-    command: &str,
-    actions: Vec<Action>,
+    h: &Host, rx: Receiver<Arc<Shared>>, command: &str, actions: Vec<Action>,
 ) -> Result<(), crate::lua::ScriptError> {
     let driver = std::thread::spawn(move || {
         let shared = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -167,10 +133,7 @@ fn execute(
             };
             revision = snapshot.revision;
             if action.kind == "activate" && action.id == "apply" {
-                assert!(
-                    node(&snapshot.root, "apply").unwrap().enabled,
-                    "Apply requires the preview"
-                );
+                assert!(node(&snapshot.root, "apply").unwrap().enabled, "Apply requires the preview");
             }
             assert!(shared.push(Event {
                 kind: action.kind,
@@ -183,7 +146,10 @@ fn execute(
         }
     });
     let source = include_str!("../../examples-lua/custom-graph-laboratory/main.lua");
-    let result=h.run("graph-laboratory.lua",&format!("{source}\nregister(plum.plugin);plum.plugin.__phase('ready');plum.plugin.__run('{command}',{{}})"));
+    let result = h.run(
+        "graph-laboratory.lua",
+        &format!("{source}\nregister(plum.plugin);plum.plugin.__phase('ready');plum.plugin.__run('{command}',{{}})"),
+    );
     let joined = driver.join();
     result?;
     joined.unwrap();
@@ -202,11 +168,7 @@ fn document(keys: KeyRange, selected: bool) -> (Arc<PlumDocument>, History) {
                 group: 0,
             })
             .collect::<Vec<_>>();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&notes, true)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&notes, true).unwrap();
     }
     let mut history = History::new(HistoryLimits::default());
     history.reset(true);
@@ -254,26 +216,13 @@ fn bezier_generated_notes_match_independent_de_casteljau_reference() {
     execute(&h, rx, "bezier", vec![click("preview"), click("apply")]).unwrap();
     let commits = h.take_commits().unwrap();
     let mut notes = Vec::new();
-    commits
-        .result()
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .for_each(|n| notes.push(n));
+    commits.result().track(0).unwrap().notes.iter().for_each(|n| notes.push(n));
     let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
     for (i, n) in notes.iter().enumerate() {
         let t = i as f64 / 63.;
-        let x = lerp(
-            lerp(lerp(0., 0.25, t), lerp(0.25, 0.75, t), t),
-            lerp(lerp(0.25, 0.75, t), lerp(0.75, 1., t), t),
-            t,
-        );
-        let y = lerp(
-            lerp(lerp(0., 1., t), lerp(1., 0., t), t),
-            lerp(lerp(1., 0., t), lerp(0., 1., t), t),
-            t,
-        );
+        let x =
+            lerp(lerp(lerp(0., 0.25, t), lerp(0.25, 0.75, t), t), lerp(lerp(0.25, 0.75, t), lerp(0.75, 1., t), t), t);
+        let y = lerp(lerp(lerp(0., 1., t), lerp(1., 0., t), t), lerp(lerp(1., 0., t), lerp(0., 1., t), t), t);
         assert_eq!(n.start_tick, (x * 63. * 120.).round() as u64);
         assert_eq!(n.attrs.pitch(), (y * 255.).round() as u8);
         assert_eq!(n.duration_ticks, 96);
@@ -302,63 +251,32 @@ fn graph_numeric_edits_and_plain_presets_restore_without_losing_original_values(
     .unwrap();
     let hash = h.take_commits().unwrap().result().export_fingerprint();
     drop(h);
-    let value: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(t.0.join("data/presets/Graph Laboratory.json")).unwrap(),
-    )
-    .unwrap();
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(t.0.join("data/presets/Graph Laboratory.json")).unwrap()).unwrap();
     assert_eq!(value["value"]["bezier"][1]["x"].as_f64(), Some(0.37));
     assert_eq!(value["value"]["bezier"][1]["y"].as_f64(), Some(0.89));
     let (h, rx) = setup(&t, &doc, &mut history);
-    execute(
-        &h,
-        rx,
-        "bezier",
-        vec![click("load"), click("preview"), click("apply")],
-    )
-    .unwrap();
-    assert_eq!(
-        h.take_commits().unwrap().result().export_fingerprint(),
-        hash
-    );
+    execute(&h, rx, "bezier", vec![click("load"), click("preview"), click("apply")]).unwrap();
+    assert_eq!(h.take_commits().unwrap().result().export_fingerprint(), hash);
 }
 #[test]
 fn graph_pointer_edit_zoom_view_changes_and_cancel_never_publish_notes() {
     let t = Temp::new();
     let (doc, mut history) = document(KeyRange::Standard, false);
     let (h, rx) = setup(&t, &doc, &mut history);
-    let down = point(
-        "pointer_down",
-        0.5 + (0.25 - 0.5) / 1.3,
-        0.5 - (1. - 0.5) / 1.3,
-        1,
-    );
+    let down = point("pointer_down", 0.5 + (0.25 - 0.5) / 1.3, 0.5 - (1. - 0.5) / 1.3, 1);
     let movement = point("pointer_move", 0.4, 0.2, 1);
     let up = point("pointer_up", 0.4, 0.2, 0);
     let mut wheel = point("scroll", 0.5, 0.5, 0);
     let p = wheel.pointer.as_mut().unwrap();
     p.scroll_y = 2.;
     p.scroll_unit = "lines";
-    execute(
-        &h,
-        rx,
-        "bezier",
-        vec![
-            down,
-            movement,
-            up,
-            wheel,
-            click("save"),
-            click("preview"),
-            click("cancel"),
-        ],
-    )
-    .unwrap_err();
+    execute(&h, rx, "bezier", vec![down, movement, up, wheel, click("save"), click("preview"), click("cancel")])
+        .unwrap_err();
     assert!(h.take_commits().is_none());
     assert_eq!(doc.note_count(), 0);
-    let value: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(t.0.join("data/presets/Graph Laboratory.json")).unwrap(),
-    )
-    .unwrap();
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(t.0.join("data/presets/Graph Laboratory.json")).unwrap()).unwrap();
     let p = &value["value"]["bezier"][1];
     assert!((p["x"].as_f64().unwrap() - 0.37).abs() < 1e-12);
     assert!((p["y"].as_f64().unwrap() - 0.89).abs() < 1e-12);
@@ -370,34 +288,15 @@ fn selected_velocity_preview_uses_actual_notes_and_apply_keeps_positions_pitch_a
     let (mut doc, mut history) = document(KeyRange::Standard, true);
     let original = doc.export_fingerprint();
     let (h, rx) = setup(&t, &doc, &mut history);
-    execute(
-        &h,
-        rx,
-        "midi",
-        vec![
-            change("operation", InputValue::Choice(1)),
-            click("preview"),
-            click("apply"),
-        ],
-    )
-    .unwrap();
+    execute(&h, rx, "midi", vec![change("operation", InputValue::Choice(1)), click("preview"), click("apply")])
+        .unwrap();
     let mut commits = h.take_commits().unwrap();
     assert_eq!(commits.result().note_count(), 5);
     let mut rows = Vec::new();
-    commits
-        .result()
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .for_each(|n| rows.push(n));
+    commits.result().track(0).unwrap().notes.iter().for_each(|n| rows.push(n));
     for (i, n) in rows.iter().enumerate() {
         let x = i as f64 / 4.;
-        let y = if x <= 0.5 {
-            -0.5 + 1.3 * x / 0.5
-        } else {
-            0.8 - (x - 0.5) * 2.
-        };
+        let y = if x <= 0.5 { -0.5 + 1.3 * x / 0.5 } else { 0.8 - (x - 0.5) * 2. };
         let expected = ((y + 2.) / 4. * 127.).clamp(1., 127.).round() as u8;
         assert_eq!(n.attrs.velocity(), expected);
         assert_eq!(n.start_tick, i as u64 * 120);

@@ -1,25 +1,20 @@
 //! CPU / RAM of the PlumSpirit process for the status bar.
 //!
-//! * **CPU**: the process's CPU time (all threads, user + kernel) over the last
-//!   interval divided by the wall time and the number of logical processors, so
-//!   **100 % means the whole machine** (every logical CPU fully busy) and one
-//!   busy core on a 4-thread CPU shows 25 %.
-//! * **RAM**: the process's working set (Windows) / resident set (Linux) — the
-//!   physical memory it occupies now, including shared pages such as loaded
-//!   DLLs; not the private committed memory.
+//! * **CPU**: the process's CPU time (all threads, user + kernel) over the last interval divided by the wall time and
+//!   the number of logical processors, so **100 % means the whole machine** (every logical CPU fully busy) and one busy
+//!   core on a 4-thread CPU shows 25 %.
+//! * **RAM**: the process's working set (Windows) / resident set (Linux) — the physical memory it occupies now,
+//!   including shared pages such as loaded DLLs; not the private committed memory.
 //!
-//! Sampled once per second from lightweight OS counters (`GetProcessTimes` /
-//! `K32GetProcessMemoryInfo`, `/proc/self`) on a small `plumspirit-metrics`
-//! thread, never in the audio path. A counter that is unavailable shows "N/A".
-//! Nothing leaves the computer.
+//! Sampled once per second from lightweight OS counters (`GetProcessTimes` / `K32GetProcessMemoryInfo`, `/proc/self`)
+//! on a small `plumspirit-metrics` thread, never in the audio path. A counter that is unavailable shows "N/A". Nothing
+//! leaves the computer.
 //!
-//! **No idle repaint loop.** Showing a new number costs a whole frame, which on
-//! a PC without GPU acceleration (software OpenGL) is tens of milliseconds. The
-//! sampler therefore wakes the UI only when the text changes noticeably (CPU by
-//! 0.5 points or more, RAM by 1 MiB or more), and never for an interval in which
-//! the only frame drawn was its own refresh — otherwise the cost of showing the
-//! number would itself change the number, forever. Frames drawn for any other
-//! reason (input, playback) always show the latest sample.
+//! **No idle repaint loop.** Showing a new number costs a whole frame, which on a PC without GPU acceleration (software
+//! OpenGL) is tens of milliseconds. The sampler therefore wakes the UI only when the text changes noticeably (CPU by
+//! 0.5 points or more, RAM by 1 MiB or more), and never for an interval in which the only frame drawn was its own
+//! refresh — otherwise the cost of showing the number would itself change the number, forever. Frames drawn for any
+//! other reason (input, playback) always show the latest sample.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -49,9 +44,7 @@ impl Default for Metrics {
         Metrics {
             last: None,
             current: Sample::default(),
-            logical: std::thread::available_parallelism()
-                .map(|n| n.get() as u32)
-                .unwrap_or(1),
+            logical: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1),
         }
     }
 }
@@ -70,9 +63,7 @@ impl Metrics {
     pub fn sample(&mut self, now: Instant) {
         let cpu = crate::platform::process_cpu_nanos();
         self.current.cpu = match (cpu, self.last) {
-            (Some(c), Some((t, c0))) if c >= c0 => {
-                cpu_percent(c - c0, now.duration_since(t), self.logical)
-            }
+            (Some(c), Some((t, c0))) if c >= c0 => cpu_percent(c - c0, now.duration_since(t), self.logical),
             _ => self.current.cpu,
         };
         self.last = cpu.map(|c| (now, c));
@@ -84,19 +75,16 @@ impl Metrics {
 }
 
 pub fn format_sample(s: &Sample) -> String {
-    let cpu = s
-        .cpu
-        .map_or_else(|| "N/A".to_owned(), |c| format!("{c:.1}%"));
+    let cpu = s.cpu.map_or_else(|| "N/A".to_owned(), |c| format!("{c:.1}%"));
     let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
     let ram = match s.ram {
         Some(b) => format!("{:.0} MiB", mib(b)),
         None => "N/A".into(),
     };
     match s.total {
-        Some(t) if s.ram.is_some() => format!(
-            "CPU: {cpu}  |  RAM: {ram} / {:.1} GiB",
-            t as f64 / (1024.0 * 1024.0 * 1024.0)
-        ),
+        Some(t) if s.ram.is_some() => {
+            format!("CPU: {cpu}  |  RAM: {ram} / {:.1} GiB", t as f64 / (1024.0 * 1024.0 * 1024.0))
+        }
         _ => format!("CPU: {cpu}  |  RAM: {ram}"),
     }
 }
@@ -114,13 +102,11 @@ pub fn noticeable(shown: &Sample, new: &Sample) -> bool {
     cpu || ram
 }
 
-/// Decides whether a new sample should wake the UI. `frames_since_trigger` is
-/// the number of frames drawn since the previous wake-up this sampler caused
-/// (`None` if the previous sample caused none).
+/// Decides whether a new sample should wake the UI. `frames_since_trigger` is the number of frames drawn since the
+/// previous wake-up this sampler caused (`None` if the previous sample caused none).
 pub fn should_wake(shown: &Sample, new: &Sample, frames_since_trigger: Option<u64>) -> bool {
-    // An interval whose only frames were our own refresh measured that
-    // refresh. One wake-up draws two frames (egui paints one more frame after a
-    // repaint request; measured).
+    // An interval whose only frames were our own refresh measured that refresh. One wake-up draws two frames (egui
+    // paints one more frame after a repaint request; measured).
     let self_caused = frames_since_trigger.is_some_and(|f| f <= 2);
     !self_caused && noticeable(shown, new)
 }
@@ -144,10 +130,8 @@ impl Sampler {
     pub fn start(wake: impl Fn() + Send + 'static) -> Sampler {
         let mut m = Metrics::default();
         m.sample(Instant::now());
-        let shared = Arc::new(Shared {
-            samples: Mutex::new((m.current, Sample::default())),
-            frames: AtomicU64::new(0),
-        });
+        let shared =
+            Arc::new(Shared { samples: Mutex::new((m.current, Sample::default())), frames: AtomicU64::new(0) });
         let (tx, rx) = mpsc::channel::<()>();
         let sh = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -170,16 +154,11 @@ impl Sampler {
                 }
             })
             .ok();
-        Sampler {
-            shared,
-            stop: Some(tx),
-            thread,
-        }
+        Sampler { shared, stop: Some(tx), thread }
     }
 
-    /// Called when the UI draws frame `frame_nr` (egui's cumulative frame
-    /// number, so extra layout passes of one frame count once): the latest
-    /// sample, recorded as shown.
+    /// Called when the UI draws frame `frame_nr` (egui's cumulative frame number, so extra layout passes of one frame
+    /// count once): the latest sample, recorded as shown.
     pub fn frame(&self, frame_nr: u64) -> Sample {
         self.shared.frames.fetch_max(frame_nr, Ordering::Relaxed);
         match self.shared.samples.lock() {
@@ -212,14 +191,8 @@ mod tests {
     #[test]
     fn cpu_is_normalised_to_the_whole_machine() {
         // One core busy for the whole second on 4 logical CPUs = 25 %.
-        assert_eq!(
-            cpu_percent(1_000_000_000, Duration::from_secs(1), 4),
-            Some(25.0)
-        );
-        assert_eq!(
-            cpu_percent(8_000_000_000, Duration::from_secs(1), 4),
-            Some(100.0)
-        );
+        assert_eq!(cpu_percent(1_000_000_000, Duration::from_secs(1), 4), Some(25.0));
+        assert_eq!(cpu_percent(8_000_000_000, Duration::from_secs(1), 4), Some(100.0));
         assert_eq!(cpu_percent(5, Duration::ZERO, 4), None);
     }
 
@@ -227,29 +200,17 @@ mod tests {
     fn unavailable_metrics_show_na_not_zero() {
         let s = Sample::default();
         assert_eq!(format_sample(&s), "CPU: N/A  |  RAM: N/A");
-        let s = Sample {
-            cpu: Some(3.24),
-            ram: Some(184 * 1024 * 1024),
-            total: Some(2 * 1024 * 1024 * 1024),
-        };
+        let s = Sample { cpu: Some(3.24), ram: Some(184 * 1024 * 1024), total: Some(2 * 1024 * 1024 * 1024) };
         assert_eq!(format_sample(&s), "CPU: 3.2%  |  RAM: 184 MiB / 2.0 GiB");
     }
 
     #[test]
     fn an_idle_window_is_not_repainted_just_to_show_its_own_repaint_cost() {
-        let idle = Sample {
-            cpu: Some(0.0),
-            ram: Some(100 << 20),
-            total: None,
-        };
-        let busy = Sample {
-            cpu: Some(4.5),
-            ..idle
-        };
+        let idle = Sample { cpu: Some(0.0), ram: Some(100 << 20), total: None };
+        let busy = Sample { cpu: Some(4.5), ..idle };
         // Activity ended: the drop to idle is shown (one wake-up) ...
         assert!(should_wake(&busy, &idle, None));
-        // ... the next interval only contains that refresh: no wake-up, even
-        // though it measured 4.5 %.
+        // ... the next interval only contains that refresh: no wake-up, even though it measured 4.5 %.
         assert!(!should_wake(&idle, &busy, Some(2)));
         // Back to idle: nothing noticeable changed since what is shown.
         assert!(!should_wake(&idle, &idle, None));
@@ -257,11 +218,7 @@ mod tests {
         assert!(should_wake(&idle, &busy, Some(5)));
         assert!(should_wake(&idle, &busy, None));
         // Small changes wait for the next natural frame.
-        let tiny = Sample {
-            cpu: Some(0.3),
-            ram: Some((100 << 20) + 4096),
-            total: None,
-        };
+        let tiny = Sample { cpu: Some(0.3), ram: Some((100 << 20) + 4096), total: None };
         assert!(!should_wake(&idle, &tiny, None));
         assert!(should_wake(&idle, &Sample::default(), None), "N/A appears");
     }
@@ -276,11 +233,7 @@ mod tests {
         assert!(!s.text(1).is_empty());
         let t = Instant::now();
         drop(s);
-        assert!(
-            t.elapsed() < Duration::from_millis(500),
-            "{:?}",
-            t.elapsed()
-        );
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
     }
 
     #[test]
@@ -305,10 +258,6 @@ mod tests {
             m.sample(t0 + Duration::from_secs(2 + k));
         }
         // 100 samples cost well under a millisecond each.
-        assert!(
-            started.elapsed() < Duration::from_millis(200),
-            "{:?}",
-            started.elapsed()
-        );
+        assert!(started.elapsed() < Duration::from_millis(200), "{:?}", started.elapsed());
     }
 }

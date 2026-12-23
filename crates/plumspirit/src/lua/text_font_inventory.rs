@@ -24,16 +24,10 @@ struct Catalog {
     _handle: Reservation,
 }
 const _: () = assert!(
-    CATALOG_HANDLE
-        >= std::mem::size_of::<JobLease>()
-            + std::mem::size_of::<RefCell<Option<CatalogState>>>()
-            + 64
+    CATALOG_HANDLE >= std::mem::size_of::<JobLease>() + std::mem::size_of::<RefCell<Option<CatalogState>>>() + 64
 );
 pub(super) fn require(lua: &Lua) -> mlua::Result<()> {
-    let granted = lua
-        .app_data_ref::<Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let granted = lua.app_data_ref::<Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&granted, Capability::ListFonts)
 }
 pub(super) fn end_run(lua: &Lua) {
@@ -46,14 +40,9 @@ pub(super) fn end_run(lua: &Lua) {
     }
 }
 fn reserve_page(lua: &Lua) -> mlua::Result<()> {
-    let mut slot = lua
-        .app_data_mut::<Slot>()
-        .ok_or_else(|| bad("Font inventory scope unavailable."))?;
+    let mut slot = lua.app_data_mut::<Slot>().ok_or_else(|| bad("Font inventory scope unavailable."))?;
     if slot.pages >= native::paged::MAX_PAGES {
-        return Err(stop(
-            Category::Budget,
-            "Installed font paging exceeds64page attempts per job.",
-        ));
+        return Err(stop(Category::Budget, "Installed font paging exceeds64page attempts per job."));
     }
     slot.pages += 1;
     Ok(())
@@ -82,10 +71,7 @@ fn options(t: Option<Table>) -> mlua::Result<(String, usize, bool)> {
             Value::Nil => {}
             Value::Integer(n) if (1..=native::MAX_FACES as i64).contains(&n) => cap = n as usize,
             _ => {
-                return Err(stop(
-                    Category::Budget,
-                    "Inventory max_faces must be an integer1–512.",
-                ));
+                return Err(stop(Category::Budget, "Inventory max_faces must be an integer1–512."));
             }
         }
         match t.raw_get::<Value>("paged")? {
@@ -99,24 +85,16 @@ fn options(t: Option<Table>) -> mlua::Result<(String, usize, bool)> {
 fn page_error(error: native::paged::Error) -> mlua::Error {
     match error {
         native::paged::Error::Stopped => stop(Category::Canceled, "Font catalog paging canceled."),
-        native::paged::Error::Budget => stop(
-            Category::Budget,
-            "Font catalog reached its page or per-face I/O/name-work budget.",
-        ),
-        native::paged::Error::Changed => stop(
-            Category::Expired,
-            "The font collection changed between pages; create a new catalog.",
-        ),
-        native::paged::Error::Memory => stop(
-            Category::Memory,
-            "Cannot allocate bounded font catalog data.",
-        ),
+        native::paged::Error::Budget => {
+            stop(Category::Budget, "Font catalog reached its page or per-face I/O/name-work budget.")
+        }
+        native::paged::Error::Changed => {
+            stop(Category::Expired, "The font collection changed between pages; create a new catalog.")
+        }
+        native::paged::Error::Memory => stop(Category::Memory, "Cannot allocate bounded font catalog data."),
     }
 }
-fn retained(
-    inventory: &native::Inventory,
-    pager: Option<&native::paged::Pager>,
-) -> mlua::Result<usize> {
+fn retained(inventory: &native::Inventory, pager: Option<&native::paged::Pager>) -> mlua::Result<usize> {
     let bytes = inventory
         .retained_bytes()
         .checked_add(pager.map_or(0, |p| p.retained_bytes()))
@@ -127,10 +105,7 @@ fn retained(
     Ok(bytes)
 }
 fn create_controlled(
-    lua: &Lua,
-    opts: Option<Table>,
-    roots: Vec<std::path::PathBuf>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, opts: Option<Table>, roots: Vec<std::path::PathBuf>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Catalog> {
     require(lua)?;
     check()?;
@@ -140,19 +115,10 @@ fn create_controlled(
         .and_then(|s| s.lease.clone())
         .ok_or_else(|| stop(Category::Expired, "No font inventory job is active."))?;
     font_scope(lua, &job)?;
-    if lua
-        .app_data_ref::<Slot>()
-        .is_none_or(|s| s.states.len() >= MAX_CATALOGS)
-    {
-        return Err(stop(
-            Category::Budget,
-            "At most4font catalogs may be created per job, including closed catalogs.",
-        ));
+    if lua.app_data_ref::<Slot>().is_none_or(|s| s.states.len() >= MAX_CATALOGS) {
+        return Err(stop(Category::Budget, "At most4font catalogs may be created per job, including closed catalogs."));
     }
-    let budget = lua
-        .app_data_ref::<NativeBudget>()
-        .ok_or_else(|| bad("Font accounting unavailable."))?
-        .clone();
+    let budget = lua.app_data_ref::<NativeBudget>().ok_or_else(|| bad("Font accounting unavailable."))?.clone();
     let mut allocation = budget.reserve(native::WORKSPACE).map_err(|e| e.lua())?;
     if paged {
         reserve_page(lua)?;
@@ -171,9 +137,7 @@ fn create_controlled(
             Ok((inventory, Some(pager)))
         })
     } else {
-        native::collect(roots, &query, cap, &mut guarded)
-            .map(|i| (i, None))
-            .map_err(|_| native::paged::Error::Stopped)
+        native::collect(roots, &query, cap, &mut guarded).map(|i| (i, None)).map_err(|_| native::paged::Error::Stopped)
     };
     if let Some(e) = failure {
         return Err(e);
@@ -183,43 +147,26 @@ fn create_controlled(
     require(lua)?;
     allocation.shrink_to(retained(&inventory, pager.as_ref())?);
     let handle = budget.reserve(CATALOG_HANDLE).map_err(|e| e.lua())?;
-    let data = Rc::new(RefCell::new(Some(CatalogState {
-        inventory,
-        pager,
-        _allocation: allocation,
-    })));
+    let data = Rc::new(RefCell::new(Some(CatalogState { inventory, pager, _allocation: allocation })));
     lua.app_data_mut::<Slot>()
         .ok_or_else(|| bad("Font inventory scope unavailable."))?
         .states
         .push(Rc::downgrade(&data));
-    Ok(Catalog {
-        job: Arc::downgrade(&job),
-        data,
-        _handle: handle,
-    })
+    Ok(Catalog { job: Arc::downgrade(&job), data, _handle: handle })
 }
-fn next_controlled(
-    lua: &Lua,
-    catalog: &Catalog,
-    mut check: impl FnMut() -> mlua::Result<()>,
-) -> mlua::Result<bool> {
+fn next_controlled(lua: &Lua, catalog: &Catalog, mut check: impl FnMut() -> mlua::Result<()>) -> mlua::Result<bool> {
     require(lua)?;
     check()?;
-    let job = catalog.job.upgrade().ok_or_else(|| {
-        stop(
-            Category::Expired,
-            "This font catalog belongs to an earlier job.",
-        )
-    })?;
+    let job =
+        catalog.job.upgrade().ok_or_else(|| stop(Category::Expired, "This font catalog belongs to an earlier job."))?;
     font_scope(lua, &job)?;
     {
         let data = catalog.data.borrow();
-        let state = data
+        let state = data.as_ref().ok_or_else(|| stop(Category::Expired, "This font catalog is closed."))?;
+        let pager = state
+            .pager
             .as_ref()
-            .ok_or_else(|| stop(Category::Expired, "This font catalog is closed."))?;
-        let pager = state.pager.as_ref().ok_or_else(|| {
-            bad("Create installed_fonts{paged=true} before requesting another page.")
-        })?;
+            .ok_or_else(|| bad("Create installed_fonts{paged=true} before requesting another page."))?;
         if !pager.has_more() {
             return Ok(false);
         }
@@ -228,21 +175,13 @@ fn next_controlled(
         }
     }
     // Preflight before advancing: denial preserves the current page and cursor.
-    let budget = lua
-        .app_data_ref::<NativeBudget>()
-        .ok_or_else(|| bad("Font accounting unavailable."))?
-        .clone();
+    let budget = lua.app_data_ref::<NativeBudget>().ok_or_else(|| bad("Font accounting unavailable."))?.clone();
     let mut allocation = budget.reserve(native::WORKSPACE).map_err(|e| e.lua())?;
     reserve_page(lua)?;
     let mut data = catalog.data.borrow_mut();
     let result = (|| {
-        let state = data
-            .as_mut()
-            .ok_or_else(|| stop(Category::Expired, "This font catalog is closed."))?;
-        let pager = state
-            .pager
-            .as_mut()
-            .ok_or_else(|| bad("This font catalog is not paged."))?;
+        let state = data.as_mut().ok_or_else(|| stop(Category::Expired, "This font catalog is closed."))?;
+        let pager = state.pager.as_mut().ok_or_else(|| bad("This font catalog is not paged."))?;
         let mut failure = None;
         let result = pager.next(&mut || match check() {
             Ok(()) => true,
@@ -276,23 +215,15 @@ fn next_controlled(
     result
 }
 impl Catalog {
-    fn with<T>(
-        &self,
-        lua: &Lua,
-        f: impl FnOnce(&native::Inventory) -> mlua::Result<T>,
-    ) -> mlua::Result<T> {
+    fn with<T>(&self, lua: &Lua, f: impl FnOnce(&native::Inventory) -> mlua::Result<T>) -> mlua::Result<T> {
         require(lua)?;
-        let job = self.job.upgrade().ok_or_else(|| {
-            stop(
-                Category::Expired,
-                "This font catalog belongs to an earlier job.",
-            )
-        })?;
+        let job = self
+            .job
+            .upgrade()
+            .ok_or_else(|| stop(Category::Expired, "This font catalog belongs to an earlier job."))?;
         font_scope(lua, &job)?;
         let data = self.data.borrow();
-        let state = data
-            .as_ref()
-            .ok_or_else(|| stop(Category::Expired, "This font catalog is closed."))?;
+        let state = data.as_ref().ok_or_else(|| stop(Category::Expired, "This font catalog is closed."))?;
         let result = f(&state.inventory)?;
         font_scope(lua, &job)?;
         require(lua)?;
@@ -302,56 +233,34 @@ impl Catalog {
 fn face_index(value: Value, inventory: &native::Inventory) -> mlua::Result<usize> {
     match value {
         Value::Integer(n) if n >= 1 && n as usize <= inventory.faces.len() => Ok(n as usize - 1),
-        _ => Err(bad(
-            "Catalog face index must be an in-range1-based Lua integer.",
-        )),
+        _ => Err(bad("Catalog face index must be an in-range1-based Lua integer.")),
     }
 }
 fn load_controlled(
-    lua: &Lua,
-    catalog: &Catalog,
-    value: Value,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, catalog: &Catalog, value: Value, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Font> {
     check()?;
     catalog.with(lua, |inventory| {
         let face = &inventory.faces[face_index(value, inventory)?];
         let (job, budget) = context(lua)?;
-        let mut file = native::open_checked(face, &inventory.roots).map_err(|_| {
-            bad("Installed font is unavailable or changed; rescan and choose the face again.")
-        })?;
-        let length = usize::try_from(face.length)
-            .map_err(|_| stop(Category::Budget, "Installed font exceeds64MiB."))?;
+        let mut file = native::open_checked(face, &inventory.roots)
+            .map_err(|_| bad("Installed font is unavailable or changed; rescan and choose the face again."))?;
+        let length =
+            usize::try_from(face.length).map_err(|_| stop(Category::Budget, "Installed font exceeds64MiB."))?;
         if length == 0 || length > MAX_BYTES {
-            return Err(stop(
-                Category::Budget,
-                "Installed font input must contain1byte–64MiB.",
-            ));
+            return Err(stop(Category::Budget, "Installed font input must contain1byte–64MiB."));
         }
         {
-            let mut slot = lua
-                .app_data_mut::<Slot>()
-                .ok_or_else(|| bad("Font inventory scope unavailable."))?;
+            let mut slot = lua.app_data_mut::<Slot>().ok_or_else(|| bad("Font inventory scope unavailable."))?;
             if slot.loaded.saturating_add(length) > MAX_LOADED {
-                return Err(stop(
-                    Category::Budget,
-                    "Installed font loads exceed256MiB per job.",
-                ));
+                return Err(stop(Category::Budget, "Installed font loads exceed256MiB per job."));
             }
             slot.loaded += length;
         }
-        let allocation = budget
-            .reserve(length * 2 + 1024 * 1024)
-            .map_err(|e| e.lua())?;
+        let allocation = budget.reserve(length * 2 + 1024 * 1024).map_err(|e| e.lua())?;
         let bytes = read_bytes(&mut file, length, &mut check)?;
-        if !file
-            .metadata()
-            .ok()
-            .is_some_and(|m| native::same_file(face, &m))
-        {
-            return Err(bad(
-                "Installed font changed during the read; rescan and choose the face again.",
-            ));
+        if !file.metadata().ok().is_some_and(|m| native::same_file(face, &m)) {
+            return Err(bad("Installed font changed during the read; rescan and choose the face again."));
         }
         let mut failure = None;
         let matched = native::snapshot_matches(&bytes, face, &mut || match check() {
@@ -365,9 +274,7 @@ fn load_controlled(
             return Err(e);
         }
         if !matched {
-            return Err(bad(
-                "Installed font identity changed; rescan and choose the face again.",
-            ));
+            return Err(bad("Installed font identity changed; rescan and choose the face again."));
         }
         check()?;
         store(
@@ -376,11 +283,7 @@ fn load_controlled(
             bytes,
             face.names.index,
             "installed",
-            format!(
-                "{} {}",
-                face.names.effective_family(),
-                face.names.effective_style()
-            ),
+            format!("{} {}", face.names.effective_family(), face.names.effective_style()),
             allocation,
         )
     })
@@ -418,15 +321,9 @@ impl UserData for Catalog {
                 Ok(t)
             })
         });
-        m.add_method("load", |lua, this, value: Value| {
-            load_controlled(lua, this, value, || notes::check_budget(lua))
-        });
-        m.add_method("next_page", |lua, this, ()| {
-            next_controlled(lua, this, || notes::check_budget(lua))
-        });
-        m.add_method("close", |_, this, ()| {
-            Ok(this.data.borrow_mut().take().is_some())
-        });
+        m.add_method("load", |lua, this, value: Value| load_controlled(lua, this, value, || notes::check_budget(lua)));
+        m.add_method("next_page", |lua, this, ()| next_controlled(lua, this, || notes::check_budget(lua)));
+        m.add_method("close", |_, this, ()| Ok(this.data.borrow_mut().take().is_some()));
     }
 }
 pub(super) fn install(lua: &Lua, t: &Table) -> mlua::Result<()> {

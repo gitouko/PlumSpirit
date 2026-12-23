@@ -60,10 +60,10 @@ impl App {
                 .is_some_and(|p| p.effective(state).contains(&Capability::ReadMidiInput))
     }
     pub(super) fn poll_lua_midi_input(&mut self, ctx: &egui::Context) {
-        let current = self.open.as_ref().map(|o| ProjectStamp {
-            serial: o.history.incarnations().project(),
-            revision: o.history.current_state(),
-        });
+        let current = self
+            .open
+            .as_ref()
+            .map(|o| ProjectStamp { serial: o.history.incarnations().project(), revision: o.history.current_state() });
         let mut active = std::mem::take(&mut self.lua_midi_input.active);
         active.retain(|weak| {
             if let Some(lease) = weak.upgrade() {
@@ -76,9 +76,12 @@ impl App {
             false
         });
         self.lua_midi_input.active = active;
-        if self.lua_midi_input.request.as_ref().is_some_and(|r| {
-            !r.lease.matches_project(current) || !self.midi_input_allowed(&r.lease.plugin)
-        }) && let Some(request) = self.lua_midi_input.request.take()
+        if self
+            .lua_midi_input
+            .request
+            .as_ref()
+            .is_some_and(|r| !r.lease.matches_project(current) || !self.midi_input_allowed(&r.lease.plugin))
+            && let Some(request) = self.lua_midi_input.request.take()
         {
             revoke(&request.lease);
             request.reject(BridgeError::Expired);
@@ -87,10 +90,7 @@ impl App {
         if !self.lua_midi_input.pending()
             && self.dialog.is_none()
             && self.lua_file_dialog.is_none()
-            && let Some(request) = self
-                .lua_plugins
-                .as_ref()
-                .and_then(PluginManager::poll_midi_input_request)
+            && let Some(request) = self.lua_plugins.as_ref().and_then(PluginManager::poll_midi_input_request)
         {
             if !request.lease.matches_project(current) {
                 request.reject(BridgeError::Expired);
@@ -161,11 +161,7 @@ impl App {
             let lease = Arc::downgrade(&request.lease);
             let allowed = self.midi_input_allowed(&request.lease.plugin);
             if request.respond(current, allowed, index) == Ok(true)
-                && !self
-                    .lua_midi_input
-                    .active
-                    .iter()
-                    .any(|w| Weak::ptr_eq(w, &lease))
+                && !self.lua_midi_input.active.iter().any(|w| Weak::ptr_eq(w, &lease))
             {
                 self.lua_midi_input.active.push(lease);
             }

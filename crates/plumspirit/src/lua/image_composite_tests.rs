@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> (Host, NativeBudget) {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     let b = NativeBudget::isolated(160 * 1024 * 1024);
     h.lua.set_app_data(b.clone());
     (h, b)
@@ -36,8 +29,7 @@ fn all_alpha_pairs_match_independent_normalized_source_over_and_known_vectors() 
             let mut expected = [0; 4];
             for i in 0..3 {
                 expected[i] =
-                    ((f64::from(src[i]) * s + f64::from(dst[i]) * d * (1. - s)) / a + 0.5 + 1e-9)
-                        .floor() as u8;
+                    ((f64::from(src[i]) * s + f64::from(dst[i]) * d * (1. - s)) / a + 0.5 + 1e-9).floor() as u8;
             }
             expected[3] = (a * 255. + 0.5 + 1e-9).floor() as u8;
             assert_eq!(actual, expected, "alpha{sa}/{da}");
@@ -86,12 +78,9 @@ fn strict_descriptors_sizes_scopes_and_layer_limits_do_not_publish_partial_image
     h.lua.gc_collect().unwrap();
     assert_eq!(b.used(), HANDLE_BYTES);
     assert_eq!(
-        h.run(
-            "expired-composite.lua",
-            "return plum.images.composite({{image=held}},{width=1,height=1})"
-        )
-        .unwrap_err()
-        .category,
+        h.run("expired-composite.lua", "return plum.images.composite({{image=held}},{width=1,height=1})")
+            .unwrap_err()
+            .category,
         Category::Expired
     );
     h.lua.globals().set("held", Value::Nil).unwrap();
@@ -123,11 +112,8 @@ fn native_preflight_and_mid_fill_cancellation_release_all_transient_snapshots() 
             h.lua
                 .create_function(move |_, ()| {
                     let leave = std::mem::size_of::<Layer>() + 1024 + HANDLE_BYTES + 3;
-                    *sink.borrow_mut() = Some(
-                        ledger
-                            .reserve(160 * 1024 * 1024 - ledger.used() - leave)
-                            .map_err(|e| e.lua())?,
-                    );
+                    *sink.borrow_mut() =
+                        Some(ledger.reserve(160 * 1024 * 1024 - ledger.used() - leave).map_err(|e| e.lua())?);
                     Ok(())
                 })
                 .unwrap(),
@@ -169,16 +155,9 @@ fn native_preflight_and_mid_fill_cancellation_release_all_transient_snapshots() 
             )
             .unwrap();
         assert_eq!(h.run("cancel-composite.lua","local source=plum.images.from_rgba(256,256,string.rep(string.char(1,2,3,255),65536));result=controlled_composite({{image=source}},{width=256,height=256})").unwrap_err().category,Category::Canceled);
-        assert!(matches!(
-            h.lua.globals().get::<Value>("result").unwrap(),
-            Value::Nil
-        ));
+        assert!(matches!(h.lua.globals().get::<Value>("result").unwrap(), Value::Nil));
         clear(&h, &b);
-        h.run(
-            "composite-recover.lua",
-            "assert(plum.images.composite({},{width=1,height=1}):pixel(0,0)==0)",
-        )
-        .unwrap();
+        h.run("composite-recover.lua", "assert(plum.images.composite({},{width=1,height=1}):pixel(0,0)==0)").unwrap();
         clear(&h, &b);
     }
 }
@@ -206,41 +185,20 @@ fn vm_userdata_publication_failure_drops_native_result_and_allows_next_job() {
                 .unwrap(),
         )
         .unwrap();
-    let error = h
-        .run(
-            "composite-vm-publication.lua",
-            "result=fail_publication({},{width=16,height=16})",
-        )
-        .unwrap_err();
+    let error = h.run("composite-vm-publication.lua", "result=fail_publication({},{width=16,height=16})").unwrap_err();
     h.lua.set_memory_limit(8 * 1024 * 1024).unwrap();
     h.lua.gc_restart();
     assert_eq!(error.category, Category::Memory);
     clear(&h, &b);
-    assert!(matches!(
-        h.lua.globals().get::<Value>("result").unwrap(),
-        Value::Nil
-    ));
-    h.run(
-        "composite-vm-recover.lua",
-        "assert(plum.images.composite({},{width=1,height=1}):pixel(0,0)==0)",
-    )
-    .unwrap();
+    assert!(matches!(h.lua.globals().get::<Value>("result").unwrap(), Value::Nil));
+    h.run("composite-vm-recover.lua", "assert(plum.images.composite({},{width=1,height=1}):pixel(0,0)==0)").unwrap();
     clear(&h, &b);
 }
 
 #[test]
 fn published_native_composite_example_preserves_layer_order_and_exact_bytes() {
     let (h, b) = host();
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Native image composition (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("## Native image composition (API 0.2)", 1);
     h.run("published-composite.lua", source).unwrap();
     assert!(h.take_commits().is_none());
     clear(&h, &b);

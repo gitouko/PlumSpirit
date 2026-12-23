@@ -1,6 +1,5 @@
-//! B1-0029 / B1-0033: the Notes API — streamed queries, native batch edits,
-//! callbacks, inserts — with Preview = Apply, Cancel = the exact hash, and
-//! Undo / Redo after a script transaction.
+//! B1-0029 / B1-0033: the Notes API — streamed queries, native batch edits, callbacks, inserts — with Preview = Apply,
+//! Cancel = the exact hash, and Undo / Redo after a script transaction.
 
 use super::*;
 use plumspirit_engine::history::{History, HistoryLimits};
@@ -11,14 +10,8 @@ fn note(k: u64) -> NoteRecord {
     NoteRecord {
         start_tick: k * 120,
         duration_ticks: 100 + k % 7,
-        attrs: NoteAttrs::new(
-            60 + (k % 12) as u8,
-            1 + (k % 127) as u8,
-            (k % 4) as u8,
-            0,
-            NoteOffKind::NoteOff,
-        )
-        .unwrap(),
+        attrs: NoteAttrs::new(60 + (k % 12) as u8, 1 + (k % 127) as u8, (k % 4) as u8, 0, NoteOffKind::NoteOff)
+            .unwrap(),
         sub: Default::default(),
         group: 0,
     }
@@ -28,11 +21,7 @@ fn project(notes: u64) -> (Arc<PlumDocument>, History) {
     let mut d = PlumDocument::new_project("Song".into(), Bpm::DEFAULT, 960);
     d.add_track().unwrap();
     let recs: Vec<NoteRecord> = (0..notes).map(note).collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     (Arc::new(d), h)
@@ -43,10 +32,7 @@ const EDIT: [Capability; 2] = [Capability::ReadProject, Capability::EditNotes];
 fn host_for(doc: &Arc<PlumDocument>, h: &mut History) -> Host {
     h.observe_ids(doc);
     let host = Host::new(Limits::default(), EDIT).unwrap();
-    host.set_world(Some(World::new(
-        Arc::clone(doc),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(doc), h.incarnations().snapshot())));
     host
 }
 
@@ -68,15 +54,10 @@ fn queries_count_and_stream_exactly_what_the_filter_selects() {
         for r in (0..1000).step_by(10) {
             b.push(r);
         }
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .select_ranks(&b.finish())
-            .unwrap();
+        d.track_mut(0).unwrap().notes.select_ranks(&b.finish()).unwrap();
     }
-    let brute = |f: &dyn Fn(u64, &NoteRecord) -> bool| -> i64 {
-        (0..1000u64).filter(|&k| f(k, &note(k))).count() as i64
-    };
+    let brute =
+        |f: &dyn Fn(u64, &NoteRecord) -> bool| -> i64 { (0..1000u64).filter(|&k| f(k, &note(k))).count() as i64 };
     let host = host_for(&doc, &mut h);
     let t = r#"local t = plum.project.current():track(1) "#;
     let count = |filter: &str| run(&host, &format!("{t} return t:notes{filter}:count()"));
@@ -87,23 +68,11 @@ fn queries_count_and_stream_exactly_what_the_filter_selects() {
     );
     assert_eq!(
         count("{ keys = { 60, 62 }, channel = 1 }"),
-        Plain::Integer(brute(
-            &|_, r| r.attrs.pitch() <= 62 && r.attrs.channel() == 1
-        ))
+        Plain::Integer(brute(&|_, r| r.attrs.pitch() <= 62 && r.attrs.channel() == 1))
     );
-    assert_eq!(
-        count("{ velocity = { 100, 127 } }"),
-        Plain::Integer(brute(&|_, r| r.attrs.velocity() >= 100))
-    );
-    assert_eq!(
-        count("{ selected = true }"),
-        Plain::Integer(100),
-        "selection"
-    );
-    assert_eq!(
-        count("{ keys = 61 }"),
-        Plain::Integer(brute(&|_, r| r.attrs.pitch() == 61))
-    );
+    assert_eq!(count("{ velocity = { 100, 127 } }"), Plain::Integer(brute(&|_, r| r.attrs.velocity() >= 100)));
+    assert_eq!(count("{ selected = true }"), Plain::Integer(100), "selection");
+    assert_eq!(count("{ keys = 61 }"), Plain::Integer(brute(&|_, r| r.attrs.pitch() == 61)));
     // Batches of 7 cover the query once, in stored order, with exact values.
     let r = run(
         &host,
@@ -134,10 +103,7 @@ fn queries_count_and_stream_exactly_what_the_filter_selects() {
             + r.duration_ticks as i64;
         n += 1;
     }
-    assert_eq!(
-        r,
-        Plain::Integer(n * 1_000_000 + 50 * 10_000 + sum % 10_000)
-    );
+    assert_eq!(r, Plain::Integer(n * 1_000_000 + 50 * 10_000 + sum % 10_000));
     // each() and handles().
     assert_eq!(
         run(
@@ -168,23 +134,13 @@ fn queries_count_and_stream_exactly_what_the_filter_selects() {
     );
     // A one-note batch.
     assert_eq!(
-        run(
-            &host,
-            &format!("{t} local b = t:notes{{ end_tick = 1 }}:batches(1)() return b.count")
-        ),
+        run(&host, &format!("{t} local b = t:notes{{ end_tick = 1 }}:batches(1)() return b.count")),
         Plain::Integer(1)
     );
     // Wrong arguments are sentences.
-    let e = host
-        .run(
-            "n.lua",
-            &format!("{t} return t:notes{{ keys = {{ 70, 60 }} }}"),
-        )
-        .unwrap_err();
+    let e = host.run("n.lua", &format!("{t} return t:notes{{ keys = {{ 70, 60 }} }}")).unwrap_err();
     assert!(e.message.contains("keys must be"), "{e}");
-    let e = host
-        .run("n.lua", &format!("{t} return t:notes():batches(0)"))
-        .unwrap_err();
+    let e = host.run("n.lua", &format!("{t} return t:notes():batches(0)")).unwrap_err();
     assert!(e.message.contains("batch holds"), "{e}");
 }
 
@@ -238,13 +194,7 @@ fn native_edits_preview_equals_apply_and_undo_restores() {
         })
         .collect();
     expect.sort_by_key(|r| (r.start_tick, r.attrs.pitch()));
-    let mut got: Vec<NoteRecord> = doc
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|v| v.record())
-        .collect();
+    let mut got: Vec<NoteRecord> = doc.track(0).unwrap().notes.iter().map(|v| v.record()).collect();
     got.sort_by_key(|r| (r.start_tick, r.attrs.pitch()));
     assert_eq!(got, expect);
     // One Undo step back to the exact hash; Redo forward again.
@@ -324,23 +274,15 @@ fn callbacks_inserts_and_duplicates_validate_every_note() {
     let host = host_for(&doc, &mut h);
     for (src, words) in [
         ("{ { start = 0, gate = 1, key = 200 } }", "highest key"),
-        (
-            "{ { start = 0, gate = 1, key = 60, velocity = 0 } }",
-            "velocity is 1 - 127",
-        ),
-        (
-            "{ { start = 0, gate = 1, key = 60, subchannel = 7 } }",
-            "no subchannel 8",
-        ),
+        ("{ { start = 0, gate = 1, key = 60, velocity = 0 } }", "velocity is 1 - 127"),
+        ("{ { start = 0, gate = 1, key = 60, subchannel = 7 } }", "no subchannel 8"),
         ("{ { start = -1, gate = 1, key = 60 } }", "negative"),
         ("{ { start = 0, key = 60 } }", "needs a gate"),
     ] {
         let e = host
             .run(
                 "bad.lua",
-                &format!(
-                    "local t = plum.project.current():track(1) plum.transaction{{}}:insert_notes(t, {src})"
-                ),
+                &format!("local t = plum.project.current():track(1) plum.transaction{{}}:insert_notes(t, {src})"),
             )
             .unwrap_err();
         assert!(e.message.contains(words), "{src}: {e}");
@@ -379,43 +321,28 @@ fn direct_columns_match_rows_defaults_large_ticks_and_stable_equal_starts() {
     assert_eq!(row_hash, column_hash);
     let row_commits = rows.take_commits().unwrap();
     let column_commits = columns.take_commits().unwrap();
-    let records = |commits: &tx::Commits| {
-        commits
-            .result()
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.record())
-            .collect::<Vec<_>>()
-    };
+    let records =
+        |commits: &tx::Commits| commits.result().track(0).unwrap().notes.iter().map(|n| n.record()).collect::<Vec<_>>();
     assert_eq!(records(&row_commits), records(&column_commits));
     let got = records(&column_commits);
-    assert_eq!(
-        got.iter().map(|r| r.attrs.pitch()).collect::<Vec<_>>(),
-        [65, 64, 67]
-    );
+    assert_eq!(got.iter().map(|r| r.attrs.pitch()).collect::<Vec<_>>(), [65, 64, 67]);
     assert_eq!({ got[0].start_tick }, 9_007_199_254_740_992);
     assert_eq!({ got[1].start_tick }, 9_007_199_254_740_993);
     assert_eq!(got[0].attrs.velocity(), 100);
     assert_eq!(got[0].sub, Default::default());
-    columns.set_world(Some(World::new(
-        Arc::clone(&doc),
-        history.incarnations().snapshot(),
-    )));
+    columns.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
     for (payload, words) in [
         ("{start={0,1},gate={1},key={60,61}}", "needs a gate"),
-        (
-            "{start={0},gate={1},key={60},velocity={0}}",
-            "velocity is 1 - 127",
-        ),
+        ("{start={0},gate={1},key={60},velocity={0}}", "velocity is 1 - 127"),
         ("{start={0},gate={1},key={200}}", "highest key"),
-        (
-            "{start={0},gate={1},key={60},subchannel={7}}",
-            "no subchannel",
-        ),
+        ("{start={0},gate={1},key={60},subchannel={7}}", "no subchannel"),
     ] {
-        let error=columns.run("invalid-columns.lua",&format!("local p=plum.project.current();plum.transaction{{}}:insert_notes(p:track(1),{payload})")).unwrap_err();
+        let error = columns
+            .run(
+                "invalid-columns.lua",
+                &format!("local p=plum.project.current();plum.transaction{{}}:insert_notes(p:track(1),{payload})"),
+            )
+            .unwrap_err();
         assert!(error.message.contains(words), "{}", error.message);
         assert!(columns.take_commits().is_none());
         assert_eq!(doc.note_count(), 0);
@@ -426,18 +353,8 @@ fn direct_columns_match_rows_defaults_large_ticks_and_stable_equal_starts() {
 fn column_insert_65536_notes_fits_eight_mib_vm_with_gc_stopped() {
     let (mut doc, mut history) = project(0);
     history.observe_ids(&doc);
-    let host = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Limits::default()
-        },
-        EDIT,
-    )
-    .unwrap();
-    host.set_world(Some(World::new(
-        Arc::clone(&doc),
-        history.incarnations().snapshot(),
-    )));
+    let host = Host::new(Limits { memory: 8 * 1024 * 1024, ..Limits::default() }, EDIT).unwrap();
+    host.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
     host.lua.gc_stop();
     let preview = run(
         &host,
@@ -460,15 +377,9 @@ fn column_insert_65536_notes_fits_eight_mib_vm_with_gc_stopped() {
     let last = notes.iter().last().unwrap().record();
     assert_eq!((first.start_tick, last.start_tick), (2, 131072));
     assert_eq!(first.attrs.velocity(), 100);
-    history
-        .undo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(doc.note_count(), 0);
-    history
-        .redo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(hash(&doc), preview);
 }
 
@@ -477,15 +388,9 @@ fn note_writes_need_the_notes_edit_capability() {
     let (doc, mut h) = project(4);
     h.observe_ids(&doc);
     let host = Host::new(Limits::default(), [Capability::ReadProject]).unwrap();
-    host.set_world(Some(World::new(
-        Arc::clone(&doc),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(&doc), h.incarnations().snapshot())));
     let e = host
-        .run(
-            "w.lua",
-            "local t = plum.project.current():track(1) plum.transaction{}:delete_notes(t:notes())",
-        )
+        .run("w.lua", "local t = plum.project.current():track(1) plum.transaction{}:delete_notes(t:notes())")
         .unwrap_err();
     assert_eq!(e.category, Category::Capability, "{e}");
     assert!(e.message.contains("notes.edit"), "{e}");
@@ -503,44 +408,22 @@ fn notes_at_10m_stream_and_edit_in_bounded_batches() {
     // The project's history as on a PC with 8 GB (1/16 of RAM, at most 512 MB).
     let mut h = History::new(HistoryLimits::for_system_memory(Some(8 << 30)));
     h.reset(false);
-    println!(
-        "fixture {n} notes: {:.0} ms",
-        t.elapsed().as_secs_f64() * 1e3
-    );
+    println!("fixture {n} notes: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     h.observe_ids(&doc);
     let host = Host::new(
-        Limits {
-            memory: 256 * 1024 * 1024,
-            time: std::time::Duration::from_secs(120),
-            ..Limits::default()
-        },
+        Limits { memory: 256 * 1024 * 1024, time: std::time::Duration::from_secs(120), ..Limits::default() },
         EDIT,
     )
     .unwrap();
-    host.set_world(Some(World::new(
-        Arc::clone(&doc),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(&doc), h.incarnations().snapshot())));
     let t = Instant::now();
-    let r = run(
-        &host,
-        "return plum.project.current():track(1):notes():count()",
-    );
+    let r = run(&host, "return plum.project.current():track(1):notes():count()");
     assert_eq!(r, Plain::Integer(n as i64));
-    println!(
-        "count (range only): {:.2} ms",
-        t.elapsed().as_secs_f64() * 1e3
-    );
+    println!("count (range only): {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
     let t = Instant::now();
-    let r = run(
-        &host,
-        "return plum.project.current():track(1):notes{ channel = 1 }:count()",
-    );
+    let r = run(&host, "return plum.project.current():track(1):notes{ channel = 1 }:count()");
     assert_eq!(r, Plain::Integer((n / 4) as i64));
-    println!(
-        "count (filtered, every note visited): {:.0} ms",
-        t.elapsed().as_secs_f64() * 1e3
-    );
+    println!("count (filtered, every note visited): {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     let t = Instant::now();
     let r = run(
         &host,
@@ -551,10 +434,7 @@ fn notes_at_10m_stream_and_edit_in_bounded_batches() {
            return s"#,
     );
     assert_eq!(r, Plain::Integer(n as i64));
-    println!(
-        "stream all in 65,536-note batches (Lua tables): {:.0} ms",
-        t.elapsed().as_secs_f64() * 1e3
-    );
+    println!("stream all in 65,536-note batches (Lua tables): {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     let t = Instant::now();
     let r = run(
         &host,
@@ -565,10 +445,7 @@ fn notes_at_10m_stream_and_edit_in_bounded_batches() {
            return s"#,
     );
     assert_eq!(r, Plain::Integer(n as i64));
-    println!(
-        "stream all, two columns (start, key): {:.0} ms",
-        t.elapsed().as_secs_f64() * 1e3
-    );
+    println!("stream all, two columns (start, key): {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     let t = Instant::now();
     run(
         &host,
@@ -576,17 +453,11 @@ fn notes_at_10m_stream_and_edit_in_bounded_batches() {
            tx:modify_notes(plum.project.current():track(1):notes(), { velocity_add = 1 })
            tx:commit()"#,
     );
-    println!(
-        "native modify of every note (working copy): {:.0} ms",
-        t.elapsed().as_secs_f64() * 1e3
-    );
+    println!("native modify of every note (working copy): {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     let mut commits = host.take_commits().unwrap();
     let t = Instant::now();
     commits.apply(&mut h, &mut doc).unwrap();
-    println!(
-        "commit as one Undo step: {:.0} ms",
-        t.elapsed().as_secs_f64() * 1e3
-    );
+    println!("commit as one Undo step: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     assert_eq!(doc.note_count(), n as usize);
 }
 
@@ -603,10 +474,7 @@ fn a_native_note_loop_stops_when_the_run_is_canceled() {
     })
     .unwrap();
     let e = host
-        .run(
-            "cancel.lua",
-            "plum.trip() return plum.project.current():track(1):notes{ channel = 1 }:count()",
-        )
+        .run("cancel.lua", "plum.trip() return plum.project.current():track(1):notes{ channel = 1 }:count()")
         .unwrap_err();
     assert_eq!(e.category, Category::Canceled, "{e}");
 }
@@ -616,10 +484,7 @@ fn a_native_note_loop_stops_when_the_run_is_canceled() {
 #[test]
 fn a_commit_too_large_for_undo_can_be_applied_without_undo() {
     let (mut doc, _) = project(20_000);
-    let mut h = History::new(HistoryLimits {
-        max_bytes: 4096,
-        max_entries: 2_000,
-    });
+    let mut h = History::new(HistoryLimits { max_bytes: 4096, max_entries: 2_000 });
     h.reset(false);
     let host = host_for(&doc, &mut h);
     let preview = run(
@@ -632,12 +497,10 @@ fn a_commit_too_large_for_undo_can_be_applied_without_undo() {
            return hash"#,
     );
     let mut commits = host.take_commits().unwrap();
+    h.set_step_room(Some(4096));
     let e = commits.apply(&mut h, &mut doc).unwrap_err();
-    assert!(
-        matches!(e, super::tx::CommitError::TooLargeForUndo { step: 0, .. }),
-        "{e:?}"
-    );
-    assert!(e.user_message().contains("undo"), "{}", e.user_message());
+    assert!(matches!(e, super::tx::CommitError::TooLargeForUndo { step: 0, .. }), "{e:?}");
+    assert!(e.user_message().contains("Undo"), "{}", e.user_message());
     assert_ne!(hash(&doc), preview, "nothing applied yet");
     commits.apply_without_undo(&mut h, &mut doc).unwrap();
     assert_eq!(hash(&doc), preview, "exactly the preview");

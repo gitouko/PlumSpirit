@@ -30,7 +30,12 @@ A few to know:
 * **Import / Export** — what New Project starts with (BPM, PPQN, 256-Key Mode), Safe Saving,
   automatic backups, running status in exported MIDI, Program Change 0 for players that need
   a control event, a silent loudness reference for Piano From Above.
-* **Performance / Memory** — the tile cache and preload distance.
+* **Performance / Memory** — the tile cache, preload distance, optional limits for large
+  edits and copies (Off by default; an operation past one is refused before anything
+  changes) and optional note rendering limits. **Enable Note Rendering Limits** is Off by default. When
+  enabled, the two editable values cap visible notes per tool/drag preview and
+  per batch/import preview. A limited preview is marked on the roll. The values
+  remain saved while limits are off. Edits and exports use the complete data.
 * **Plugins** — Lua Plugins…, Run Lua Plugins, Enable Plugins When Installed, the plugins
   folder, Audio Reference….
 * **Shortcuts** — {cmd:ShowKeybinds}; every shortcut can be changed, exported and imported.

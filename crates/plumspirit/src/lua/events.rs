@@ -1,12 +1,10 @@
 //! The Events / CC API (v1.0-beta1 B1-0030, `docs/LUA_API.md` "Events").
 //!
-//! `t:events{...}` / `c:events{...}` make an event query over a track's (or a
-//! clip content's) preserved events: controllers, pitch bend, program
-//! changes, pressure, unpaired note messages, and — read only, as opaque
-//! bytes — meta events, SysEx and system messages. Tempo and time
-//! signatures are not track events: they live in the Conductor
-//! (`project:tempos()`, `tx:set_tempo`). Writes (`lua/tx.rs`) change channel
-//! messages only; everything else is kept exactly as it is.
+//! `t:events{...}` / `c:events{...}` make an event query over a track's (or a clip content's) preserved events:
+//! controllers, pitch bend, program changes, pressure, unpaired note messages, and — read only, as opaque bytes — meta
+//! events, SysEx and system messages. Tempo and time signatures are not track events: they live in the Conductor
+//! (`project:tempos()`, `tx:set_tempo`). Writes (`lua/tx.rs`) change channel messages only; everything else is kept
+//! exactly as it is.
 
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
 use plumspirit_engine::model::{EventStore, RawEvent, RawKind};
@@ -90,10 +88,7 @@ impl Kind {
 
     /// Kinds a script may add or change.
     pub fn writable(self) -> bool {
-        matches!(
-            self,
-            Kind::PolyPressure | Kind::Cc | Kind::Program | Kind::ChannelPressure | Kind::PitchBend
-        )
+        matches!(self, Kind::PolyPressure | Kind::Cc | Kind::Program | Kind::ChannelPressure | Kind::PitchBend)
     }
 
     fn status(self) -> u8 {
@@ -138,11 +133,7 @@ pub fn make(kind: Kind, tick: u64, channel: u8, number: u8, value: i64) -> RawEv
         Kind::Program | Kind::ChannelPressure => [value.clamp(0, 127) as u8, 0],
         _ => [number & 0x7F, value.clamp(0, 127) as u8],
     };
-    RawEvent {
-        tick,
-        anchor: 0,
-        kind: RawKind::Channel { status, data },
-    }
+    RawEvent { tick, anchor: 0, kind: RawKind::Channel { status, data } }
 }
 
 /// Which events a query selects.
@@ -173,10 +164,7 @@ impl EventFilter {
                 Some(v)
             }
             other => {
-                return Err(runtime(format!(
-                    "kind must be a name or a list of names, not {}.",
-                    other.type_name()
-                )));
+                return Err(runtime(format!("kind must be a name or a list of names, not {}.", other.type_name())));
             }
         };
         if let Some(c) = t.get::<Option<i64>>("channel")? {
@@ -192,10 +180,12 @@ impl EventFilter {
             None => t.get::<Option<i64>>("key")?,
         };
         if let Some(n) = number {
-            f.number =
-                Some(u8::try_from(n).ok().filter(|&n| n <= 127).ok_or_else(|| {
-                    runtime(format!("A controller or key is 0 - 127; {n} is not."))
-                })?);
+            f.number = Some(
+                u8::try_from(n)
+                    .ok()
+                    .filter(|&n| n <= 127)
+                    .ok_or_else(|| runtime(format!("A controller or key is 0 - 127; {n} is not.")))?,
+            );
         }
         if let Value::Nil = t.get::<Value>("start_tick")? {
         } else {
@@ -219,9 +209,7 @@ impl EventFilter {
         match e.kind {
             RawKind::Channel { status, data } => {
                 self.channel.is_none_or(|c| status & 0x0F == c)
-                    && self.number.is_none_or(|n| {
-                        matches!(status & 0xF0, 0x80 | 0x90 | 0xA0 | 0xB0) && data[0] == n
-                    })
+                    && self.number.is_none_or(|n| matches!(status & 0xF0, 0x80 | 0x90 | 0xA0 | 0xB0) && data[0] == n)
             }
             _ => self.channel.is_none() && self.number.is_none(),
         }
@@ -245,8 +233,7 @@ fn parse_kind(s: &str) -> mlua::Result<Kind> {
 pub fn matching(lua: &Lua, store: &EventStore, f: &EventFilter) -> mlua::Result<Vec<usize>> {
     let ev = store.events();
     let start = ev.partition_point(|e| e.tick < f.t0);
-    let end =
-        f.t1.map_or(ev.len(), |t1| ev.partition_point(|e| e.tick < t1));
+    let end = f.t1.map_or(ev.len(), |t1| ev.partition_point(|e| e.tick < t1));
     let mut out = Vec::new();
     for (k, i) in (start..end.max(start)).enumerate() {
         if k % CHECK_NOTES == CHECK_NOTES - 1 {
@@ -312,26 +299,18 @@ pub struct LuaEventQuery {
 pub fn evaluate(lua: &Lua, q: &LuaEventQuery) -> mlua::Result<(Host, Vec<usize>)> {
     let host = host_of(lua, &q.host)?;
     let w = current_world(lua).ok_or_else(|| runtime("No project is open."))?;
-    let store = w
-        .doc
-        .events_of(host.content_ref())
-        .ok_or_else(|| runtime("Those events no longer exist."))?;
+    let store = w.doc.events_of(host.content_ref()).ok_or_else(|| runtime("Those events no longer exist."))?;
     Ok((host, matching(lua, store, &q.filter)?))
 }
 
 impl UserData for LuaEventQuery {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
-        m.add_method("count", |lua, this, ()| {
-            Ok(evaluate(lua, this)?.1.len() as i64)
-        });
+        m.add_method("count", |lua, this, ()| Ok(evaluate(lua, this)?.1.len() as i64));
         m.add_method("list", |lua, this, limit: Option<i64>| {
             let limit = limit.unwrap_or(100_000).max(0) as usize;
             let (host, idx) = evaluate(lua, this)?;
             let w = current_world(lua).ok_or_else(|| runtime("No project is open."))?;
-            let store = w
-                .doc
-                .events_of(host.content_ref())
-                .ok_or_else(|| runtime("Those events no longer exist."))?;
+            let store = w.doc.events_of(host.content_ref()).ok_or_else(|| runtime("Those events no longer exist."))?;
             let out = lua.create_table()?;
             for (k, &i) in idx.iter().take(limit).enumerate() {
                 out.raw_set(k + 1, event_table(lua, store, i)?)?;
@@ -342,12 +321,7 @@ impl UserData for LuaEventQuery {
             let limit = limit.unwrap_or(100_000).max(0) as usize;
             let (host, idx) = evaluate(lua, this)?;
             let w = current_world(lua).ok_or_else(|| runtime("No project is open."))?;
-            super::handles::handle_list(
-                lua,
-                idx.iter()
-                    .take(limit)
-                    .filter_map(|&i| w.event(host.content_ref(), i)),
-            )
+            super::handles::handle_list(lua, idx.iter().take(limit).filter_map(|&i| w.event(host.content_ref(), i)))
         });
     }
 }
@@ -357,24 +331,15 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     m.add_method("events", |lua, this, opts: Option<Table>| {
         let filter = EventFilter::from_lua(opts.as_ref())?;
         host_of(lua, &this.0)?;
-        Ok(LuaEventQuery {
-            host: this.0.clone(),
-            filter,
-        })
+        Ok(LuaEventQuery { host: this.0.clone(), filter })
     });
 }
 
 /// An event to add, from a script table (`base`: the event it replaces).
-pub fn event_from_table(
-    t: &Table,
-    base: Option<&RawEvent>,
-    default_channel: u8,
-) -> mlua::Result<RawEvent> {
+pub fn event_from_table(t: &Table, base: Option<&RawEvent>, default_channel: u8) -> mlua::Result<RawEvent> {
     let kind = match t.get::<Option<String>>("kind")? {
         Some(k) => parse_kind(&k)?,
-        None => base
-            .map(Kind::of)
-            .ok_or_else(|| runtime("An event needs a kind (cc, pitch_bend, program, ...)."))?,
+        None => base.map(Kind::of).ok_or_else(|| runtime("An event needs a kind (cc, pitch_bend, program, ...)."))?,
     };
     if !kind.writable() {
         return Err(runtime(format!(
@@ -383,9 +348,7 @@ pub fn event_from_table(
         )));
     }
     let tick = match t.get::<Value>("tick")? {
-        Value::Nil => base
-            .map(|b| b.tick)
-            .ok_or_else(|| runtime("An event needs a tick."))?,
+        Value::Nil => base.map(|b| b.tick).ok_or_else(|| runtime("An event needs a tick."))?,
         v => ticks::from_lua(&v, "tick")?,
     };
     let (base_channel, base_number) = match base.map(|b| b.kind) {
@@ -393,11 +356,10 @@ pub fn event_from_table(
         _ => (None, None),
     };
     let channel = match t.get::<Option<i64>>("channel")? {
-        Some(c) => u8::try_from(c).ok().filter(|&c| c <= 15).ok_or_else(|| {
-            runtime(format!(
-                "A MIDI channel is 0 - 15 (shown as 1 - 16); {c} is not."
-            ))
-        })?,
+        Some(c) => u8::try_from(c)
+            .ok()
+            .filter(|&c| c <= 15)
+            .ok_or_else(|| runtime(format!("A MIDI channel is 0 - 15 (shown as 1 - 16); {c} is not.")))?,
         None => base_channel.unwrap_or(default_channel),
     };
     let number = match kind {
@@ -422,15 +384,10 @@ pub fn event_from_table(
     let (lo, hi) = kind.value_range();
     let value = match t.get::<Option<i64>>("value")? {
         Some(v) => v,
-        None => base
-            .and_then(value_of)
-            .ok_or_else(|| runtime("An event needs a value."))?,
+        None => base.and_then(value_of).ok_or_else(|| runtime("An event needs a value."))?,
     };
     if value < lo || value > hi {
-        return Err(runtime(format!(
-            "A {} value is {lo} - {hi}; {value} is not.",
-            kind.name()
-        )));
+        return Err(runtime(format!("A {} value is {lo} - {hi}; {value} is not.", kind.name())));
     }
     Ok(make(kind, tick, channel, number, value))
 }

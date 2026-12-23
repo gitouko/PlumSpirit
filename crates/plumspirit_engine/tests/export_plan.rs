@@ -1,14 +1,12 @@
-//! MIDI export of native-only values: exact project tempo (substituted or
-//! injected, with rounding disclosed) and PPQN above the MIDI header limit
-//! (rescaled, validated, never truncated or wrapped).
+//! MIDI export of native-only values: exact project tempo (substituted or injected, with rounding disclosed) and PPQN
+//! above the MIDI header limit (rescaled, validated, never truncated or wrapped).
 
 mod common;
 
 use common::*;
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::midi::{
-    self, export_to_bytes_with, import_bytes, plan_export, semantic::semantic_from_bytes,
-    validate_exported_bytes,
+    self, export_to_bytes_with, import_bytes, plan_export, semantic::semantic_from_bytes, validate_exported_bytes,
 };
 use plumspirit_engine::model::{Bpm, PlumDocument, TempoFidelity, TempoValue};
 
@@ -28,29 +26,14 @@ fn tempo_events(bytes: &[u8]) -> Vec<(usize, u64, u32)> {
 }
 
 fn set_start_tempo(doc: &mut PlumDocument, bpm: &str) {
-    let edit = doc
-        .conductor()
-        .prepare_set_start_tempo(TempoValue::Bpm(Bpm::parse(bpm).unwrap()))
-        .unwrap();
-    History::default()
-        .apply(
-            doc,
-            Operation::Conductor {
-                edit,
-                label: "Change Tempo",
-            },
-        )
-        .unwrap();
+    let edit = doc.conductor().prepare_set_start_tempo(TempoValue::Bpm(Bpm::parse(bpm).unwrap())).unwrap();
+    History::default().apply(doc, Operation::Conductor { edit, label: "Change Tempo" }).unwrap();
 }
 
 #[test]
 fn new_project_tempo_is_written_to_the_first_track() {
     let mut doc = PlumDocument::new_project("T".into(), Bpm::parse("150").unwrap(), 960);
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[rec(0, 960, 60), rec(960, 960, 62)], false)
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&[rec(0, 960, 60), rec(960, 960, 62)], false).unwrap();
     let plan = plan_export(&doc);
     assert!(!plan.needs_approval());
     assert_eq!(plan.tempo.events, 1);
@@ -58,8 +41,7 @@ fn new_project_tempo_is_written_to_the_first_track() {
     let bytes = export_to_bytes_with(&doc, &plan).unwrap();
     validate_exported_bytes(&doc, &plan, &bytes).unwrap();
     assert_eq!(tempo_events(&bytes), vec![(0, 0, 400_000)]);
-    // Re-import: notes identical; the tempo and time signature become the
-    // Conductor again (not raw track events).
+    // Re-import: notes identical; the tempo and time signature become the Conductor again (not raw track events).
     let (back, _) = import_bytes(&bytes).unwrap();
     assert_eq!(back.note_count(), 2);
     assert_eq!(back.tracks()[0].events.tempos().count(), 0);
@@ -82,39 +64,17 @@ fn file_tempos_are_adopted_and_the_last_same_tick_tempo_wins() {
         t.eot(960)
     };
     let (mut doc, summary) = import_bytes(&smf(1, 480, &[tr0, tr1])).unwrap();
-    // One effective tempo per tick, chosen by track/event order; the shadowed
-    // event is reported, not played twice.
-    let points: Vec<_> = doc
-        .conductor()
-        .tempo_points()
-        .iter()
-        .map(|p| (p.tick, p.value))
-        .collect();
-    assert_eq!(
-        points,
-        vec![
-            (0, TempoValue::Micros(400_000)),
-            (480, TempoValue::Micros(1_000_000))
-        ]
-    );
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .any(|w| w.user_message().contains("never took effect")),
-        "{:?}",
-        summary.warnings
-    );
+    // One effective tempo per tick, chosen by track/event order; the shadowed event is reported, not played twice.
+    let points: Vec<_> = doc.conductor().tempo_points().iter().map(|p| (p.tick, p.value)).collect();
+    assert_eq!(points, vec![(0, TempoValue::Micros(400_000)), (480, TempoValue::Micros(1_000_000))]);
+    assert!(summary.warnings.iter().any(|w| w.user_message().contains("never took effect")), "{:?}", summary.warnings);
     // Unchanged export: the tempo map that plays, nothing rounded.
     let plan = plan_export(&doc);
     assert!(plan.tempo.lossy.is_empty());
     assert!(!plan.needs_approval());
     let bytes = export_to_bytes_with(&doc, &plan).unwrap();
     validate_exported_bytes(&doc, &plan, &bytes).unwrap();
-    assert_eq!(
-        tempo_events(&bytes),
-        vec![(0, 0, 400_000), (0, 480, 1_000_000)]
-    );
+    assert_eq!(tempo_events(&bytes), vec![(0, 0, 400_000), (0, 480, 1_000_000)]);
     // Changing the start tempo replaces only the tick-0 tempo; the change at 480
     // stays. The decimal BPM is rounded to whole microseconds and disclosed.
     set_start_tempo(&mut doc, "123.456");
@@ -125,10 +85,7 @@ fn file_tempos_are_adopted_and_the_last_same_tick_tempo_wins() {
     assert_eq!(plan.disclosures().len(), 1);
     let bytes = export_to_bytes_with(&doc, &plan).unwrap();
     validate_exported_bytes(&doc, &plan, &bytes).unwrap();
-    assert_eq!(
-        tempo_events(&bytes),
-        vec![(0, 0, 486_003), (0, 480, 1_000_000)]
-    );
+    assert_eq!(tempo_events(&bytes), vec![(0, 0, 486_003), (0, 480, 1_000_000)]);
 }
 
 #[test]
@@ -142,10 +99,7 @@ fn out_of_range_tempo_needs_approval() {
         validate_exported_bytes(&doc, &plan, &bytes).unwrap();
         assert_eq!(tempo_events(&bytes), vec![(0, 0, micros)]);
         // The project keeps its exact BPM.
-        assert_eq!(
-            doc.conductor().start_tempo(),
-            TempoValue::Bpm(Bpm::parse(bpm).unwrap())
-        );
+        assert_eq!(doc.conductor().start_tempo(), TempoValue::Bpm(Bpm::parse(bpm).unwrap()));
     }
 }
 
@@ -153,23 +107,14 @@ fn out_of_range_tempo_needs_approval() {
 fn high_ppqn_rescales_exactly_when_possible() {
     let mut doc = PlumDocument::new_project("R".into(), Bpm::DEFAULT, 96_000);
     // All positions on a 1/16 grid (24,000 ticks) → exact at a smaller PPQN.
-    let recs: Vec<_> = (0..500u64)
-        .map(|i| rec(i * 24_000, 24_000, (i % 128) as u8))
-        .collect();
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    let recs: Vec<_> = (0..500u64).map(|i| rec(i * 24_000, 24_000, (i % 128) as u8)).collect();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let plan = plan_export(&doc);
     let r = plan.rescale.clone().unwrap();
     assert!(r.exact);
     assert!(r.to_ppqn <= 32_767);
     assert_eq!(96_000 % r.to_ppqn, 0);
-    assert!(
-        plan.needs_approval(),
-        "a changed timebase is always confirmed"
-    );
+    assert!(plan.needs_approval(), "a changed timebase is always confirmed");
     let bytes = export_to_bytes_with(&doc, &plan).unwrap();
     validate_exported_bytes(&doc, &plan, &bytes).unwrap();
     let s = semantic_from_bytes(&bytes).unwrap();
@@ -177,17 +122,10 @@ fn high_ppqn_rescales_exactly_when_possible() {
     let (back, _) = import_bytes(&bytes).unwrap();
     // Positions scale exactly: note k at k · 24,000 · to/from.
     let k = u64::from(r.to_ppqn) / 4;
-    let starts: Vec<u64> = back.tracks()[0]
-        .notes
-        .iter()
-        .map(|n| n.start_tick)
-        .collect();
+    let starts: Vec<u64> = back.tracks()[0].notes.iter().map(|n| n.start_tick).collect();
     assert_eq!(starts, (0..500u64).map(|i| i * k).collect::<Vec<_>>());
     // Musical time is identical: same number of quarter notes.
-    assert_eq!(
-        back.duration_ticks() * 96_000 / u64::from(r.to_ppqn),
-        doc.duration_ticks()
-    );
+    assert_eq!(back.duration_ticks() * 96_000 / u64::from(r.to_ppqn), doc.duration_ticks());
 }
 
 #[test]
@@ -200,11 +138,7 @@ fn high_ppqn_lossy_rescale_keeps_order_and_validates() {
         t += 1 + (i * 7919) % 50_000;
         recs.push(rec(t, 1 + (i * 104_729) % 90_000, 40 + (i % 3) as u8));
     }
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let plan = plan_export(&doc);
     let r = plan.rescale.clone().unwrap();
     assert_eq!(r.to_ppqn, 30_720);
@@ -216,11 +150,7 @@ fn high_ppqn_lossy_rescale_keeps_order_and_validates() {
     let (back, _) = import_bytes(&bytes).unwrap();
     assert_eq!(back.note_count(), 3000);
     // Every note start is within half a target tick of its exact position.
-    for (a, b) in back.tracks()[0]
-        .notes
-        .iter()
-        .zip(doc.tracks()[0].notes.iter())
-    {
+    for (a, b) in back.tracks()[0].notes.iter().zip(doc.tracks()[0].notes.iter()) {
         let exact = b.start_tick as f64 * 30_720.0 / 1_000_003.0;
         assert!((a.start_tick as f64 - exact).abs() <= 0.5 + 1e-9);
     }

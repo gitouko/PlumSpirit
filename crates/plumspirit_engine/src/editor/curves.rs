@@ -1,12 +1,9 @@
-//! Curve drawing for the event graphs: shapes, event spacing, free-hand strokes
-//! and "Only Before the Note".
+//! Curve drawing for the event graphs: shapes, event spacing, free-hand strokes and "Only Before the Note".
 //!
-//! A curve runs from a start anchor `(tick₀, v₀)` to an end anchor
-//! `(tick₁, v₁)`. At each generated tick the position `u = (tick − tick₀) /
-//! (tick₁ − tick₀)` (0…1) goes through the shape function `f`, and the value is
-//! `v₀ + f(u) · (v₁ − v₀)`, rounded to the nearest integer of the target (half
-//! away from zero). Floating point is used only for this sampling; the result
-//! is an exact MIDI integer.
+//! A curve runs from a start anchor `(tick₀, v₀)` to an end anchor `(tick₁, v₁)`. At each generated tick the position
+//! `u = (tick − tick₀) / (tick₁ − tick₀)` (0…1) goes through the shape function `f`, and the value is `v₀ + f(u) · (v₁
+//! − v₀)`, rounded to the nearest integer of the target (half away from zero). Floating point is used only for this
+//! sampling; the result is an exact MIDI integer.
 //!
 //! | Shape | `f(u)` (ease-out; ease-in is `1 − f(1 − u)`) |
 //! |---|---|
@@ -17,15 +14,12 @@
 //! | Random | a seeded pseudo-random value in the random range at every step |
 //! | Custom | the user's formula in `t` (`editor::expr`), `t = u` |
 //!
-//! Every built-in shape has `f(0) = 0` and `f(1) = 1` exactly, so the anchors'
-//! values are reproduced exactly. A custom formula may leave that range: its
-//! samples are then refused (listing where) unless the user chose to clamp
-//! them, and "Normalize Endpoints" rescales `f` to `(f(u) − f(0)) / (f(1) −
-//! f(0))` without changing the formula text.
+//! Every built-in shape has `f(0) = 0` and `f(1) = 1` exactly, so the anchors' values are reproduced exactly. A custom
+//! formula may leave that range: its samples are then refused (listing where) unless the user chose to clamp them, and
+//! "Normalize Endpoints" rescales `f` to `(f(u) − f(0)) / (f(1) − f(0))` without changing the formula text.
 //!
-//! Random values come from SplitMix64 seeded with the curve's seed and the
-//! step index, so the same seed always gives the same events (the edit stores
-//! the events, so Redo reproduces them exactly anyway).
+//! Random values come from SplitMix64 seeded with the curve's seed and the step index, so the same seed always gives
+//! the same events (the edit stores the events, so Redo reproduces them exactly anyway).
 //!
 //! Every generator checks its event count against a budget *before*
 //! allocating, and refuses (never truncates) when it would exceed it.
@@ -48,14 +42,7 @@ pub enum Shape {
 }
 
 impl Shape {
-    pub const ALL: [Shape; 6] = [
-        Shape::Line,
-        Shape::Gentle,
-        Shape::Fast,
-        Shape::SCurve,
-        Shape::Random,
-        Shape::Custom,
-    ];
+    pub const ALL: [Shape; 6] = [Shape::Line, Shape::Gentle, Shape::Fast, Shape::SCurve, Shape::Random, Shape::Custom];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -66,11 +53,6 @@ impl Shape {
             Shape::Random => "Random",
             Shape::Custom => "Custom Function",
         }
-    }
-
-    /// Gentle and Fast bend one way or the other.
-    pub fn has_bend(self) -> bool {
-        matches!(self, Shape::Gentle | Shape::Fast)
     }
 }
 
@@ -131,8 +113,7 @@ pub struct CurveSpec<'a> {
     pub custom: Option<&'a Expr>,
     /// Custom: clamp samples outside the target range instead of refusing them.
     pub clamp: bool,
-    /// Custom: rescale so the formula starts at the start value and ends at the
-    /// end value.
+    /// Custom: rescale so the formula starts at the start value and ends at the end value.
     pub normalize: bool,
     /// Inclusive integer range of the target (velocity 1–127, CC 0–127, …).
     pub limits: (i64, i64),
@@ -157,7 +138,8 @@ impl CurveSpec<'_> {
                 let f1 = e.eval(1.0).map_err(|x| EditError::Curve(x.to_string()))?;
                 if (f1 - f0).abs() < 1e-12 {
                     return Err(EditError::Curve(
-                        "Normalize Endpoints needs a formula whose value at t = 1 differs from its value at t = 0.".into(),
+                        "Normalize Endpoints needs a formula whose value at t = 1 differs from its value at t = 0."
+                            .into(),
                     ));
                 }
                 Ok(Some((f0, f1)))
@@ -171,18 +153,15 @@ impl CurveSpec<'_> {
         let (v0, v1) = (self.from.1, self.to.1);
         match self.shape {
             Shape::Random => {
-                let (lo, hi) = (
-                    self.random_range.0.min(self.random_range.1),
-                    self.random_range.0.max(self.random_range.1),
-                );
+                let (lo, hi) =
+                    (self.random_range.0.min(self.random_range.1), self.random_range.0.max(self.random_range.1));
                 // Inclusive integer range: floor(lo + r · (hi − lo + 1)).
                 let r = random_unit(self.seed, k);
                 Ok((lo + r * (hi - lo + 1.0)).floor().min(hi))
             }
             Shape::Custom => {
-                let e = self.custom.ok_or_else(|| {
-                    EditError::Curve("Choose or enter a custom function first.".into())
-                })?;
+                let e =
+                    self.custom.ok_or_else(|| EditError::Curve("Choose or enter a custom function first.".into()))?;
                 let u = self.u(tick);
                 let mut f = e.eval(u).map_err(|x| EditError::Curve(x.to_string()))?;
                 if let Some((f0, f1)) = ends {
@@ -194,13 +173,10 @@ impl CurveSpec<'_> {
         }
     }
 
-    /// Integer value at a tick; refuses out-of-range custom samples unless
-    /// clamping.
+    /// Integer value at a tick; refuses out-of-range custom samples unless clamping.
     fn quantize(&self, v: f64, tick: u64) -> Result<i64, EditError> {
         if !v.is_finite() {
-            return Err(EditError::Curve(format!(
-                "The curve has no finite value at tick {tick}."
-            )));
+            return Err(EditError::Curve(format!("The curve has no finite value at tick {tick}.")));
         }
         let r = v.round();
         let (lo, hi) = self.limits;
@@ -220,9 +196,7 @@ impl CurveSpec<'_> {
         let ends = self.custom_ends()?;
         let mut out = Vec::new();
         out.try_reserve_exact(ticks.len())
-            .map_err(|_| EditError::OutOfMemory {
-                bytes: ticks.len().saturating_mul(16),
-            })?;
+            .map_err(|_| EditError::OutOfMemory { bytes: ticks.len().saturating_mul(16) })?;
         for (k, &t) in ticks.iter().enumerate() {
             let v = self.raw(k as u64, t, ends)?;
             out.push((t, self.quantize(v, t)?));
@@ -230,9 +204,8 @@ impl CurveSpec<'_> {
         Ok(out)
     }
 
-    /// `n + 1` evenly spaced `(u, value)` samples for the preview, from the same
-    /// evaluator as [`CurveSpec::sample`] (unrounded values; an evaluation error
-    /// is returned as-is).
+    /// `n + 1` evenly spaced `(u, value)` samples for the preview, from the same evaluator as [`CurveSpec::sample`]
+    /// (unrounded values; an evaluation error is returned as-is).
     pub fn preview(&self, n: usize) -> Result<Vec<(f64, f64)>, EditError> {
         let ends = self.custom_ends()?;
         let (a, b) = (self.from.0, self.to.0);
@@ -240,11 +213,7 @@ impl CurveSpec<'_> {
         (0..=n)
             .map(|i| {
                 let u = i as f64 / n as f64;
-                let tick = if b >= a {
-                    a + ((b - a) as f64 * u) as u64
-                } else {
-                    a - ((a - b) as f64 * u) as u64
-                };
+                let tick = if b >= a { a + ((b - a) as f64 * u) as u64 } else { a - ((a - b) as f64 * u) as u64 };
                 self.raw(i as u64, tick, ends).map(|v| (u, v))
             })
             .collect()
@@ -295,27 +264,17 @@ pub fn subdivision_name(ticks: u64, ppqn: u64) -> Option<&'static str> {
         (1, 12, "1/32 triplet"),
         (1, 24, "1/64 triplet"),
     ];
-    NAMES
-        .iter()
-        .find(|(n, d, _)| (ppqn * n).is_multiple_of(*d) && ppqn * n / d == ticks)
-        .map(|x| x.2)
+    NAMES.iter().find(|(n, d, _)| (ppqn * n).is_multiple_of(*d) && ppqn * n / d == ticks).map(|x| x.2)
 }
 
-/// Ticks from `t0` to `t1` (both included, in order) at `interval`: `t0`, then
-/// every interval step, and always `t1` (so the end anchor is written exactly).
-/// Refused when more than `budget` ticks would be generated.
+/// Ticks from `t0` to `t1` (both included, in order) at `interval`: `t0`, then every interval step, and always `t1` (so
+/// the end anchor is written exactly). Refused when more than `budget` ticks would be generated.
 pub fn interval_ticks(
-    t0: u64,
-    t1: u64,
-    interval: Interval,
-    meter: &MeterMap,
-    budget: usize,
+    t0: u64, t1: u64, interval: Interval, meter: &MeterMap, budget: usize,
 ) -> Result<Vec<u64>, EditError> {
     let (t0, t1) = (t0.min(t1), t0.max(t1));
-    let too_many = |n: u128| EditError::TooManyEvents {
-        requested: usize::try_from(n).unwrap_or(usize::MAX),
-        limit: budget,
-    };
+    let too_many =
+        |n: u128| EditError::TooManyEvents { requested: usize::try_from(n).unwrap_or(usize::MAX), limit: budget };
     let mut out: Vec<u64> = Vec::new();
     match interval {
         Interval::Ticks(step) => {
@@ -325,9 +284,7 @@ pub fn interval_ticks(
                 return Err(too_many(n));
             }
             out.try_reserve_exact(n as usize)
-                .map_err(|_| EditError::OutOfMemory {
-                    bytes: (n as usize).saturating_mul(8),
-                })?;
+                .map_err(|_| EditError::OutOfMemory { bytes: (n as usize).saturating_mul(8) })?;
             let mut t = t0;
             loop {
                 out.push(t);
@@ -340,8 +297,7 @@ pub fn interval_ticks(
         Interval::Beat | Interval::Measure => {
             if !meter.is_musical() {
                 return Err(EditError::Curve(
-                    "This project has no beats or measures (SMPTE timing); choose a tick interval."
-                        .into(),
+                    "This project has no beats or measures (SMPTE timing); choose a tick interval.".into(),
                 ));
             }
             out.push(t0);
@@ -388,22 +344,15 @@ fn next_beat(meter: &MeterMap, tick: u64) -> Option<u64> {
     u64::try_from(candidate.min(next_bar)).ok()
 }
 
-/// A free-hand stroke: pointer samples `(tick, value)` in the order they were
-/// drawn become one value per `interval` grid tick between the stroke's first
-/// and last tick, linearly interpolated between consecutive samples (so fast
-/// movements leave no gaps); where the stroke passes a tick again, the later
-/// pass wins. Values are rounded and clamped to `limits`.
+/// A free-hand stroke: pointer samples `(tick, value)` in the order they were drawn become one value per `interval`
+/// grid tick between the stroke's first and last tick, linearly interpolated between consecutive samples (so fast
+/// movements leave no gaps); where the stroke passes a tick again, the later pass wins. Values are rounded and clamped
+/// to `limits`.
 pub fn freehand(
-    samples: &[(u64, f64)],
-    interval: u64,
-    limits: (i64, i64),
-    budget: usize,
+    samples: &[(u64, f64)], interval: u64, limits: (i64, i64), budget: usize,
 ) -> Result<Vec<(u64, i64)>, EditError> {
     let step = interval.max(1);
-    let (Some(lo), Some(hi)) = (
-        samples.iter().map(|s| s.0).min(),
-        samples.iter().map(|s| s.0).max(),
-    ) else {
+    let (Some(lo), Some(hi)) = (samples.iter().map(|s| s.0).min(), samples.iter().map(|s| s.0).max()) else {
         return Ok(Vec::new());
     };
     let first = lo / step * step;
@@ -439,11 +388,7 @@ pub fn freehand(
         }
         while g <= b {
             let f = (g - ta.min(tb)) as f64 / (b - a) as f64;
-            let v = if ta <= tb {
-                va + (vb - va) * f
-            } else {
-                vb + (va - vb) * f
-            };
+            let v = if ta <= tb { va + (vb - va) * f } else { vb + (va - vb) * f };
             put(g, v);
             match g.checked_add(step) {
                 Some(n) => g = n,
@@ -454,43 +399,24 @@ pub fn freehand(
     Ok(values
         .into_iter()
         .enumerate()
-        .filter_map(|(i, v)| {
-            v.map(|v| {
-                (
-                    first + i as u64 * step,
-                    (v.round() as i64).clamp(limits.0, limits.1),
-                )
-            })
-        })
+        .filter_map(|(i, v)| v.map(|v| (first + i as u64 * step, (v.round() as i64).clamp(limits.0, limits.1))))
         .collect())
 }
 
-/// "Only Before the Note": the notes a curve applies to in `[t0, t1]` (inclusive)
-/// — the selected ones when `selected_only`, otherwise every note starting in
-/// the range, optionally only on `channel`. Returns their ranks and start ticks
-/// (one per note, in stored order). Refused beyond `budget` notes.
+/// "Only Before the Note": the notes a curve applies to in `[t0, t1]` (inclusive) — the selected ones when
+/// `selected_only`, otherwise every note starting in the range, optionally only on `channel`. Returns their ranks and
+/// start ticks (one per note, in stored order). Refused beyond `budget` notes.
 pub fn notes_in_scope(
-    store: &NoteStore,
-    t0: u64,
-    t1: u64,
-    selected_only: bool,
-    channel: Option<u8>,
-    budget: usize,
+    store: &NoteStore, t0: u64, t1: u64, selected_only: bool, channel: Option<u8>, budget: usize,
 ) -> Result<(RankSet, Vec<u64>), EditError> {
     let (t0, t1) = (t0.min(t1), t0.max(t1));
     // Cheap upper bound before visiting notes.
     if !selected_only && store.estimate_in_range(t0, t1) > budget.saturating_mul(4) {
-        return Err(EditError::TooManyEvents {
-            requested: store.estimate_in_range(t0, t1),
-            limit: budget,
-        });
+        return Err(EditError::TooManyEvents { requested: store.estimate_in_range(t0, t1), limit: budget });
     }
     let (ranks, starts) = store.starting_in(t0, t1, selected_only, channel);
     if starts.len() > budget {
-        return Err(EditError::TooManyEvents {
-            requested: starts.len(),
-            limit: budget,
-        });
+        return Err(EditError::TooManyEvents { requested: starts.len(), limit: budget });
     }
     Ok((ranks, starts))
 }
@@ -502,10 +428,9 @@ pub fn distinct_ticks(starts: &[u64]) -> Vec<u64> {
     v
 }
 
-/// The largest number of events one operation may generate for an undo
-/// budget of `undo_bytes`: an event costs about 56 bytes in the undo record
-/// and the event list together; at most a quarter of the budget is used, and
-/// never more than 4,000,000 events.
+/// The largest number of events one operation may generate for an undo budget of `undo_bytes`: an event costs about 56
+/// bytes in the undo record and the event list together; at most a quarter of the budget is used, and never more than
+/// 4,000,000 events.
 pub fn event_budget(undo_bytes: usize) -> usize {
     (undo_bytes / 4 / 56).clamp(1_000, 4_000_000)
 }
@@ -554,10 +479,7 @@ mod tests {
         assert_eq!(mid(Shape::Line, Bend::EaseOut), 0.5);
         assert_eq!(mid(Shape::SCurve, Bend::EaseOut), 0.5);
         assert_eq!(mid(Shape::Gentle, Bend::EaseOut), 0.75);
-        assert!(
-            mid(Shape::Fast, Bend::EaseOut) > 0.9,
-            "fast is steeper than gentle"
-        );
+        assert!(mid(Shape::Fast, Bend::EaseOut) > 0.9, "fast is steeper than gentle");
         assert!(mid(Shape::Gentle, Bend::EaseIn) < 0.5);
         assert!(mid(Shape::Fast, Bend::EaseIn) < mid(Shape::Gentle, Bend::EaseIn));
         // S curve is slow at both ends.
@@ -598,14 +520,8 @@ mod tests {
         let line = spec(Shape::Line).sample(&ticks).unwrap();
         assert_eq!(line[4], (480, 64)); // 63.5 rounds half away from zero
         // The end tick is always included, even off the grid.
-        assert_eq!(
-            interval_ticks(0, 1000, Interval::Ticks(480), &meter(), 100).unwrap(),
-            vec![0, 480, 960, 1000]
-        );
-        assert_eq!(
-            interval_ticks(5, 5, Interval::Ticks(480), &meter(), 100).unwrap(),
-            vec![5]
-        );
+        assert_eq!(interval_ticks(0, 1000, Interval::Ticks(480), &meter(), 100).unwrap(), vec![0, 480, 960, 1000]);
+        assert_eq!(interval_ticks(5, 5, Interval::Ticks(480), &meter(), 100).unwrap(), vec![5]);
     }
 
     #[test]
@@ -622,11 +538,7 @@ mod tests {
         for v in 10..=20 {
             assert!(a.iter().any(|p| p.1 == v), "{v} never drawn");
         }
-        assert_eq!(
-            splitmix64(0),
-            0xE220_A839_7B1D_CDAF,
-            "SplitMix64 reference value"
-        );
+        assert_eq!(splitmix64(0), 0xE220_A839_7B1D_CDAF, "SplitMix64 reference value");
     }
 
     #[test]
@@ -681,14 +593,8 @@ mod tests {
     #[test]
     fn beats_and_measures_follow_the_meter() {
         let m = MeterMap::new(Division::ppqn(480), &[(0, 4, 2), (1920, 3, 3)]);
-        assert_eq!(
-            interval_ticks(0, 3000, Interval::Measure, &m, 100).unwrap(),
-            vec![0, 1920, 2640, 3000]
-        );
-        assert_eq!(
-            interval_ticks(1440, 2400, Interval::Beat, &m, 100).unwrap(),
-            vec![1440, 1920, 2160, 2400]
-        );
+        assert_eq!(interval_ticks(0, 3000, Interval::Measure, &m, 100).unwrap(), vec![0, 1920, 2640, 3000]);
+        assert_eq!(interval_ticks(1440, 2400, Interval::Beat, &m, 100).unwrap(), vec![1440, 1920, 2160, 2400]);
     }
 
     #[test]

@@ -1,13 +1,10 @@
-//! The MIDI Inspector (v0.9 V09-S18, `docs/INSPECTOR.md`): what the project
-//! contains — the notes the exported file holds, the exact maximum NPS and
-//! polyphony, the duration through the tempo map, the timing and tempo — and
-//! NPS / polyphony charts over the whole song.
+//! The MIDI Inspector (v0.9 V09-S18, `docs/INSPECTOR.md`): what the project contains — the notes the exported file
+//! holds, the exact maximum NPS and polyphony, the duration through the tempo map, the timing and tempo — and NPS /
+//! polyphony charts over the whole song.
 //!
-//! Nothing here counts notes itself: totals and peaks come from the shared
-//! analysis (`app/analysis.rs`, `Scope::Project`, the MIDI Player's scope, I9)
-//! and the export snapshot the Player keeps (I1); the charts are the peak
-//! profile's exact per-column maxima (I5), recomputed only where an edit can
-//! change them (I6).
+//! Nothing here counts notes itself: totals and peaks come from the shared analysis (`app/analysis.rs`,
+//! `Scope::Project`, the MIDI Player's scope, I9) and the export snapshot the Player keeps (I1); the charts are the
+//! peak profile's exact per-column maxima (I5), recomputed only where an edit can change them (I6).
 
 use crate::player::Prepared;
 use plumspirit_engine::analysis::profile::PeakProfile;
@@ -27,20 +24,17 @@ pub const WINDOW_NS: u64 = DEFAULT_WINDOW_NS;
 /// Changed starts and ends examined at once to update the chart in the
 /// frame; more, or more than [`SYNC_COLUMNS`] touched columns: a worker.
 const SYNC_DELTA_EVENTS: u64 = 1 << 17;
-/// Chart columns recomputed at once after an edit (each a few partial block
-/// sweeps).
+/// Chart columns recomputed at once after an edit (each a few partial block sweeps).
 const SYNC_COLUMNS: usize = 128;
 
-/// The Inspector's values (I3), all exact; `None` peaks: the peak profile is
-/// still being built.
+/// The Inspector's values (I3), all exact; `None` peaks: the peak profile is still being built.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectorValues {
     /// Notes the exported file holds (I1).
     pub notes: u64,
     /// Notes stored in the project — what a save writes (I2).
     pub stored: u64,
-    /// Notes on keys above 127 in the file (256-Key Mode; counted, never
-    /// truncated).
+    /// Notes on keys above 127 in the file (256-Key Mode; counted, never truncated).
     pub wide_keys: u64,
     /// Highest NPS (1 s window) anywhere in the song.
     pub max_nps: Option<u64>,
@@ -59,15 +53,10 @@ pub struct InspectorValues {
     pub tempo_changes: usize,
 }
 
-/// The values of `doc` from the Player's snapshot `prep`, the analysis
-/// index `idx` and its peak profile (when ready). `tempo_changes` comes
-/// from [`Inspector::tempo_changes`] (cached per snapshot). O(tempo points).
+/// The values of `doc` from the Player's snapshot `prep`, the analysis index `idx` and its peak profile (when ready).
+/// `tempo_changes` comes from [`Inspector::tempo_changes`] (cached per snapshot). O(tempo points).
 pub fn values(
-    doc: &PlumDocument,
-    prep: &Prepared,
-    idx: &AnalysisIndex,
-    timing: &Timing,
-    profile: Option<&PeakProfile>,
+    doc: &PlumDocument, prep: &Prepared, idx: &AnalysisIndex, timing: &Timing, profile: Option<&PeakProfile>,
     tempo_changes: usize,
 ) -> InspectorValues {
     let scope = Scope::Project;
@@ -76,12 +65,8 @@ pub fn values(
     let end_tick = s.end_tick();
     let c = doc.conductor();
     let points = c.tempo_points();
-    let low = points
-        .iter()
-        .min_by(|a, b| a.bpm_f64().total_cmp(&b.bpm_f64()));
-    let high = points
-        .iter()
-        .max_by(|a, b| a.bpm_f64().total_cmp(&b.bpm_f64()));
+    let low = points.iter().min_by(|a, b| a.bpm_f64().total_cmp(&b.bpm_f64()));
+    let high = points.iter().max_by(|a, b| a.bpm_f64().total_cmp(&b.bpm_f64()));
     let start = format_tempo(c.start_tempo());
     InspectorValues {
         notes: idx.notes_in(&scope),
@@ -104,8 +89,7 @@ pub fn values(
 pub struct Row {
     pub label: &'static str,
     pub value: String,
-    /// "Exact", "Updating…" or empty for plain facts (timing, counts of
-    /// events).
+    /// "Exact", "Updating…" or empty for plain facts (timing, counts of events).
     pub tag: &'static str,
 }
 
@@ -119,71 +103,37 @@ pub fn rows(v: &InspectorValues, updating: bool) -> Vec<Row> {
     let exact = |known: bool| {
         if updating || !known { UPDATING } else { EXACT }
     };
-    let mut out = vec![Row {
-        label: "Notes",
-        value: g(v.notes),
-        tag: exact(true),
-    }];
+    let mut out = vec![Row { label: "Notes", value: g(v.notes), tag: exact(true) }];
     if v.stored != v.notes {
         let why = if v.stored > v.notes {
             "muted notes are kept but not exported"
         } else {
             "linked clips play their notes again"
         };
-        out.push(Row {
-            label: "In the project",
-            value: format!("{} stored ({why})", g(v.stored)),
-            tag: "",
-        });
+        out.push(Row { label: "In the project", value: format!("{} stored ({why})", g(v.stored)), tag: "" });
     }
     if v.wide_keys > 0 {
         out.push(Row {
             label: "Keys above 127",
-            value: format!(
-                "{} notes (a Standard MIDI export asks what to do with them)",
-                g(v.wide_keys)
-            ),
+            value: format!("{} notes (a Standard MIDI export asks what to do with them)", g(v.wide_keys)),
             tag: exact(true),
         });
     }
     let peak = |p: Option<u64>| p.map_or_else(|| "…".to_string(), g);
-    out.push(Row {
-        label: "Max NPS",
-        value: peak(v.max_nps),
-        tag: exact(v.max_nps.is_some()),
-    });
-    out.push(Row {
-        label: "Max polyphony",
-        value: peak(v.max_poly),
-        tag: exact(v.max_poly.is_some()),
-    });
-    out.push(Row {
-        label: "Duration",
-        value: crate::app::format_clock(v.duration_ns as f64 / 1e9),
-        tag: exact(true),
-    });
-    out.push(Row {
-        label: "Timing",
-        value: v.timing.clone(),
-        tag: "",
-    });
+    out.push(Row { label: "Max NPS", value: peak(v.max_nps), tag: exact(v.max_nps.is_some()) });
+    out.push(Row { label: "Max polyphony", value: peak(v.max_poly), tag: exact(v.max_poly.is_some()) });
+    out.push(Row { label: "Duration", value: crate::app::format_clock(v.duration_ns as f64 / 1e9), tag: exact(true) });
+    out.push(Row { label: "Timing", value: v.timing.clone(), tag: "" });
     out.push(Row {
         label: "BPM",
         value: if v.bpm_low == v.bpm_high {
             v.bpm_start.clone()
         } else {
-            format!(
-                "{} at the start (lowest {}, highest {})",
-                v.bpm_start, v.bpm_low, v.bpm_high
-            )
+            format!("{} at the start (lowest {}, highest {})", v.bpm_start, v.bpm_low, v.bpm_high)
         },
         tag: exact(true),
     });
-    out.push(Row {
-        label: "Tempo changes",
-        value: g(v.tempo_changes as u64),
-        tag: "",
-    });
+    out.push(Row { label: "Tempo changes", value: g(v.tempo_changes as u64), tag: "" });
     out
 }
 
@@ -191,39 +141,23 @@ pub fn rows(v: &InspectorValues, updating: bool) -> Vec<Row> {
 pub fn save_row(check: &SaveCheck, now: u64) -> Option<Row> {
     let value = match check {
         SaveCheck::None => return None,
-        SaveCheck::Waiting(_) | SaveCheck::Running(_) => {
-            "checking the values against a fresh analysis…".to_string()
+        SaveCheck::Waiting(_) | SaveCheck::Running(_) => "checking the values against a fresh analysis…".to_string(),
+        SaveCheck::Done(when, Ok(())) => {
+            format!("values checked against a fresh analysis ({})", crate::recent::age_text(now, *when))
         }
-        SaveCheck::Done(when, Ok(())) => format!(
-            "values checked against a fresh analysis ({})",
-            crate::recent::age_text(now, *when)
-        ),
         SaveCheck::Done(_, Err(_)) => {
-            "a fresh analysis differed; the project was analyzed again (details in the log)"
-                .to_string()
+            "a fresh analysis differed; the project was analyzed again (details in the log)".to_string()
         }
     };
-    Some(Row {
-        label: "Saved",
-        value,
-        tag: "",
-    })
+    Some(Row { label: "Saved", value, tag: "" })
 }
 
-/// "960 PPQN" (or SMPTE), and the project's resolution when the file is
-/// written at another one.
+/// "960 PPQN" (or SMPTE), and the project's resolution when the file is written at another one.
 fn timing_text(doc: &PlumDocument, prep: &Prepared) -> String {
     let describe = |k: TimingKind| match k {
         TimingKind::Ppqn(p) => format!("{p} PPQN"),
-        TimingKind::Smpte {
-            frames_per_second,
-            ticks_per_frame,
-        } => {
-            let fps = if frames_per_second == 29 {
-                "29.97".to_string()
-            } else {
-                frames_per_second.to_string()
-            };
+        TimingKind::Smpte { frames_per_second, ticks_per_frame } => {
+            let fps = if frames_per_second == 29 { "29.97".to_string() } else { frames_per_second.to_string() };
             format!("SMPTE {fps} fps, {ticks_per_frame} ticks per frame")
         }
     };
@@ -232,23 +166,16 @@ fn timing_text(doc: &PlumDocument, prep: &Prepared) -> String {
     if file.kind() == project.kind() {
         describe(file.kind())
     } else {
-        format!(
-            "{} (the project: {})",
-            describe(file.kind()),
-            describe(project.kind())
-        )
+        format!("{} (the project: {})", describe(file.kind()), describe(project.kind()))
     }
 }
 
-/// Column boundaries over the song's duration in seconds (I5): `cols`
-/// equal time spans from tick 0 to `end_tick`, as ticks (`cols + 1` of
-/// them, the last one `end_tick`).
+/// Column boundaries over the song's duration in seconds (I5): `cols` equal time spans from tick 0 to `end_tick`, as
+/// ticks (`cols + 1` of them, the last one `end_tick`).
 pub fn bounds(timing: &Timing, end_tick: u64, cols: usize) -> Vec<u64> {
     let cols = cols.max(1) as u128;
     let dur = u128::from(timing.nanos_at(end_tick));
-    let mut v: Vec<u64> = (0..=cols)
-        .map(|k| timing.tick_at_nanos((dur * k / cols) as u64))
-        .collect();
+    let mut v: Vec<u64> = (0..=cols).map(|k| timing.tick_at_nanos((dur * k / cols) as u64)).collect();
     if let Some(l) = v.last_mut() {
         *l = end_tick;
     }
@@ -268,8 +195,7 @@ pub enum Axis {
     Musical,
 }
 
-/// B1-0108: the visible part of the song as fractions `[lo, hi]` of its
-/// span on `axis` (0 = the start, 1 = the end).
+/// B1-0108: the visible part of the song as fractions `[lo, hi]` of its span on `axis` (0 = the start, 1 = the end).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
     pub axis: Axis,
@@ -279,16 +205,11 @@ pub struct Window {
 
 impl Default for Window {
     fn default() -> Self {
-        Window {
-            axis: Axis::Time,
-            lo: 0.0,
-            hi: 1.0,
-        }
+        Window { axis: Axis::Time, lo: 0.0, hi: 1.0 }
     }
 }
 
-/// The narrowest window: a millionth of the song (a 40M-note song of ten
-/// minutes still zooms to 0.6 ms).
+/// The narrowest window: a millionth of the song (a 40M-note song of ten minutes still zooms to 0.6 ms).
 pub const MIN_SPAN: f64 = 1e-6;
 
 impl Window {
@@ -305,50 +226,31 @@ impl Window {
     fn clamped(mut self) -> Window {
         let span = self.span().clamp(MIN_SPAN, 1.0);
         if !span.is_finite() {
-            return Window {
-                axis: self.axis,
-                ..Window::default()
-            };
+            return Window { axis: self.axis, ..Window::default() };
         }
         self.lo = self.lo.clamp(0.0, 1.0 - span);
         self.hi = self.lo + span;
         self
     }
 
-    /// Zoomed by `factor` (> 1: in) keeping the point at `at` (fraction of
-    /// the visible width) where it is.
+    /// Zoomed by `factor` (> 1: in) keeping the point at `at` (fraction of the visible width) where it is.
     pub fn zoomed(self, factor: f64, at: f64) -> Window {
         let at = at.clamp(0.0, 1.0);
         let pivot = self.lo + at * self.span();
         let span = (self.span() / factor.max(1e-9)).clamp(MIN_SPAN, 1.0);
-        Window {
-            lo: pivot - at * span,
-            hi: pivot - at * span + span,
-            ..self
-        }
-        .clamped()
+        Window { lo: pivot - at * span, hi: pivot - at * span + span, ..self }.clamped()
     }
 
     /// Moved by `delta` visible widths (positive: later).
     pub fn panned(self, delta: f64) -> Window {
         let d = delta * self.span();
-        Window {
-            lo: self.lo + d,
-            hi: self.hi + d,
-            ..self
-        }
-        .clamped()
+        Window { lo: self.lo + d, hi: self.hi + d, ..self }.clamped()
     }
 
     /// Centred on song fraction `at`, `span` wide.
     pub fn around(self, at: f64, span: f64) -> Window {
         let span = span.clamp(MIN_SPAN, 1.0);
-        Window {
-            lo: at - span / 2.0,
-            hi: at + span / 2.0,
-            ..self
-        }
-        .clamped()
+        Window { lo: at - span / 2.0, hi: at + span / 2.0, ..self }.clamped()
     }
 }
 
@@ -376,41 +278,30 @@ pub fn tick_of(timing: &Timing, axis: Axis, end_tick: u64, f: f64) -> u64 {
     }
 }
 
-/// B1-0108: column boundaries over the visible window `w` (`cols` equal
-/// spans on its axis), as ticks; `cols + 1` of them, never decreasing. The
-/// whole song on the time axis is exactly [`bounds`].
+/// B1-0108: column boundaries over the visible window `w` (`cols` equal spans on its axis), as ticks; `cols + 1` of
+/// them, never decreasing. The whole song on the time axis is exactly [`bounds`].
 pub fn bounds_in(timing: &Timing, end_tick: u64, w: Window, cols: usize) -> Vec<u64> {
     if w.is_full() && w.axis == Axis::Time {
         return bounds(timing, end_tick, cols);
     }
     let cols = cols.max(1);
-    let mut v: Vec<u64> = (0..=cols)
-        .map(|k| {
-            tick_of(
-                timing,
-                w.axis,
-                end_tick,
-                w.lo + w.span() * k as f64 / cols as f64,
-            )
-        })
-        .collect();
+    let mut v: Vec<u64> =
+        (0..=cols).map(|k| tick_of(timing, w.axis, end_tick, w.lo + w.span() * k as f64 / cols as f64)).collect();
     for i in 1..v.len() {
         v[i] = v[i].max(v[i - 1]);
     }
     v
 }
 
-/// The tick a click at `fraction` (0 = left edge, 1 = right edge) of a
-/// chart with column boundaries `bounds` seeks to: the start of the column
-/// under it (V09-0058).
+/// The tick a click at `fraction` (0 = left edge, 1 = right edge) of a chart with column boundaries `bounds` seeks to:
+/// the start of the column under it (V09-0058).
 pub fn seek_tick(bounds: &[u64], fraction: f32) -> Option<u64> {
     let n = bounds.len().checked_sub(1).filter(|&n| n > 0)?;
     let k = ((fraction.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1);
     Some(bounds[k])
 }
 
-/// What a chart describes: kept as `Arc`s so an identity can never be
-/// reused while the chart names it.
+/// What a chart describes: kept as `Arc`s so an identity can never be reused while the chart names it.
 #[derive(Clone)]
 struct ChartBasis {
     index: Arc<AnalysisIndex>,
@@ -425,16 +316,10 @@ struct ChartBasis {
 }
 
 impl ChartBasis {
-    /// Same inputs (the bounds follow from them, so a frame never
-    /// recomputes them just to compare).
+    /// Same inputs (the bounds follow from them, so a frame never recomputes them just to compare).
     fn same(
-        &self,
-        index: &Arc<AnalysisIndex>,
-        profile: &Arc<PeakProfile>,
-        timing: &Arc<Timing>,
-        end_tick: u64,
-        cols: usize,
-        window: Window,
+        &self, index: &Arc<AnalysisIndex>, profile: &Arc<PeakProfile>, timing: &Arc<Timing>, end_tick: u64,
+        cols: usize, window: Window,
     ) -> bool {
         Arc::ptr_eq(&self.index, index)
             && Arc::ptr_eq(&self.profile, profile)
@@ -450,9 +335,8 @@ struct ChartJob {
     rx: Receiver<Vec<(u64, u64)>>,
 }
 
-/// The NPS / polyphony chart columns (I5): `(highest NPS, highest poly)` per
-/// column, exact. Kept current by [`Chart::sync`]; after an edit only the
-/// columns it can change are recomputed (I6), at once when few, else on a
+/// The NPS / polyphony chart columns (I5): `(highest NPS, highest poly)` per column, exact. Kept current by
+/// [`Chart::sync`]; after an edit only the columns it can change are recomputed (I6), at once when few, else on a
 /// worker while the previous columns stay shown.
 #[derive(Default)]
 pub struct Chart {
@@ -472,16 +356,11 @@ impl Chart {
         self.basis.as_ref().map_or(&[], |b| &b.bounds)
     }
 
-    /// Keeps the columns current for `idx` / `profile` / `timing`, `cols`
-    /// columns up to `end_tick`. Returns true while a worker computes them
-    /// (poll again).
+    /// Keeps the columns current for `idx` / `profile` / `timing`, `cols` columns up to `end_tick`. Returns true while
+    /// a worker computes them (poll again).
     #[cfg(test)]
     pub fn sync(
-        &mut self,
-        idx: &Arc<AnalysisIndex>,
-        profile: &Arc<PeakProfile>,
-        timing: &Arc<Timing>,
-        end_tick: u64,
+        &mut self, idx: &Arc<AnalysisIndex>, profile: &Arc<PeakProfile>, timing: &Arc<Timing>, end_tick: u64,
         cols: usize,
     ) -> bool {
         self.sync_in(idx, profile, timing, end_tick, cols, Window::default())
@@ -490,9 +369,7 @@ impl Chart {
     /// The shown columns were computed for `idx` (not an earlier version
     /// still drawn while the columns of an edit are computed).
     pub fn describes(&self, idx: &Arc<AnalysisIndex>) -> bool {
-        self.basis
-            .as_ref()
-            .is_some_and(|b| Arc::ptr_eq(&b.index, idx))
+        self.basis.as_ref().is_some_and(|b| Arc::ptr_eq(&b.index, idx))
     }
 
     /// The window the shown columns describe (they stay drawn, mapped to
@@ -501,18 +378,12 @@ impl Chart {
         self.basis.as_ref().map(|b| b.window)
     }
 
-    /// B1-0108: [`Chart::sync`] for the visible window `window`: every
-    /// column is the exact maximum over its own span, whatever the zoom.
-    /// While a worker runs for an older window no second one starts; the
-    /// newest window is computed when it is done.
+    /// B1-0108: [`Chart::sync`] for the visible window `window`: every column is the exact maximum over its own span,
+    /// whatever the zoom. While a worker runs for an older window no second one starts; the newest window is computed
+    /// when it is done.
     pub fn sync_in(
-        &mut self,
-        idx: &Arc<AnalysisIndex>,
-        profile: &Arc<PeakProfile>,
-        timing: &Arc<Timing>,
-        end_tick: u64,
-        cols: usize,
-        window: Window,
+        &mut self, idx: &Arc<AnalysisIndex>, profile: &Arc<PeakProfile>, timing: &Arc<Timing>, end_tick: u64,
+        cols: usize, window: Window,
     ) -> bool {
         let cols = cols.clamp(1, MAX_COLUMNS);
         if let Some(j) = &self.job {
@@ -526,11 +397,7 @@ impl Chart {
                 Err(TryRecvError::Disconnected) => self.job = None,
             }
         }
-        if self
-            .basis
-            .as_ref()
-            .is_some_and(|b| b.same(idx, profile, timing, end_tick, cols, window))
-        {
+        if self.basis.as_ref().is_some_and(|b| b.same(idx, profile, timing, end_tick, cols, window)) {
             return false;
         }
         if self.job.is_some() {
@@ -547,8 +414,7 @@ impl Chart {
             bounds: bounds_in(timing, end_tick, window, cols),
         };
         let scope = Scope::Project;
-        // An edit under the same tempo map and layout: only the columns a
-        // dirty range touches change.
+        // An edit under the same tempo map and layout: only the columns a dirty range touches change.
         let mut dirty = None;
         if let Some(b) = &self.basis
             && Arc::ptr_eq(&b.timing, timing)
@@ -559,14 +425,7 @@ impl Chart {
             let ranges = profile.dirty_ranges(&delta, timing);
             let touched = touched_columns(&want.bounds, &ranges);
             if touched <= SYNC_COLUMNS || self.inline {
-                self.columns = profile.chart_columns_update(
-                    idx,
-                    &scope,
-                    timing,
-                    &want.bounds,
-                    &self.columns,
-                    &ranges,
-                );
+                self.columns = profile.chart_columns_update(idx, &scope, timing, &want.bounds, &self.columns, &ranges);
                 self.basis = Some(want);
                 self.job = None;
                 self.updates += 1;
@@ -580,25 +439,16 @@ impl Chart {
             self.basis = Some(want);
             return false;
         }
-        let (i2, p2, t2, b2, s2) = (
-            Arc::clone(idx),
-            Arc::clone(profile),
-            Arc::clone(timing),
-            want.bounds.clone(),
-            scope.clone(),
-        );
+        let (i2, p2, t2, b2, s2) =
+            (Arc::clone(idx), Arc::clone(profile), Arc::clone(timing), want.bounds.clone(), scope.clone());
         let (tx, rx) = channel();
-        let spawned = std::thread::Builder::new()
-            .name("plumspirit-inspector-chart".into())
-            .spawn(move || {
-                let c = match dirty {
-                    Some((ranges, prev)) => {
-                        p2.chart_columns_update(&i2, &s2, &t2, &b2, &prev, &ranges)
-                    }
-                    None => p2.chart_columns(&i2, &s2, &t2, &b2),
-                };
-                let _ = tx.send(c);
-            });
+        let spawned = std::thread::Builder::new().name("plumspirit-inspector-chart".into()).spawn(move || {
+            let c = match dirty {
+                Some((ranges, prev)) => p2.chart_columns_update(&i2, &s2, &t2, &b2, &prev, &ranges),
+                None => p2.chart_columns(&i2, &s2, &t2, &b2),
+            };
+            let _ = tx.send(c);
+        });
         match spawned {
             Ok(_) => {
                 self.job = Some(ChartJob { basis: want, rx });
@@ -613,8 +463,7 @@ impl Chart {
         }
     }
 
-    /// Close Project, on the reaper: a column worker still running
-    /// finishes here (its result is dropped).
+    /// Close Project, on the reaper: a column worker still running finishes here (its result is dropped).
     pub fn release(mut self) {
         if let Some(j) = self.job.take() {
             drop(j.rx.into_iter().last());
@@ -623,10 +472,7 @@ impl Chart {
 
     /// Nothing is kept (the Inspector was closed or the project changed).
     pub fn clear(&mut self) {
-        *self = Chart {
-            inline: self.inline,
-            ..Chart::default()
-        };
+        *self = Chart { inline: self.inline, ..Chart::default() };
     }
 }
 
@@ -642,19 +488,14 @@ fn touched_columns(bounds: &[u64], ranges: &[(u64, u64)]) -> usize {
     (0..n)
         .filter(|&k| {
             let lo = bounds[k];
-            let hi = if k + 1 == n {
-                bounds[k + 1].max(lo)
-            } else {
-                bounds[k + 1].saturating_sub(1).max(lo)
-            };
+            let hi = if k + 1 == n { bounds[k + 1].max(lo) } else { bounds[k + 1].saturating_sub(1).max(lo) };
             let i = ranges.partition_point(|r| r.1 < lo);
             ranges.get(i).is_some_and(|r| r.0 <= hi)
         })
         .count()
 }
 
-/// What an analysis answers for the on-save check (I7): totals, peaks and
-/// chart columns over a fixed layout.
+/// What an analysis answers for the on-save check (I7): totals, peaks and chart columns over a fixed layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answers {
     pub notes: u64,
@@ -686,41 +527,25 @@ pub struct Live {
     pub timing: Arc<Timing>,
 }
 
-/// The on-save check (I7): the live (incrementally updated) analysis of the
-/// saved document against a fresh one built from scratch. `Ok(())` when
-/// they agree, else a sentence naming the first difference. O(notes) — run
-/// on a worker.
+/// The on-save check (I7): the live (incrementally updated) analysis of the saved document against a fresh one built
+/// from scratch. `Ok(())` when they agree, else a sentence naming the first difference. O(notes) — run on a worker.
 pub fn check(doc: &PlumDocument, live: &Live) -> Result<(), String> {
     let idx = AnalysisIndex::for_document(doc);
     let timing = Timing::for_document(doc);
-    let prof =
-        PeakProfile::build(&idx, &Scope::Project, &timing, WINDOW_NS, None).expect("not canceled");
+    let prof = PeakProfile::build(&idx, &Scope::Project, &timing, WINDOW_NS, None).expect("not canceled");
     let fresh = answers_of(&idx, &timing, &prof);
     let was = answers_of(&live.index, &live.timing, &live.profile);
     let g = plumspirit_engine::midi::group_digits;
     if was.notes != fresh.notes {
-        return Err(format!(
-            "notes {} (live) / {} (fresh)",
-            g(was.notes),
-            g(fresh.notes)
-        ));
+        return Err(format!("notes {} (live) / {} (fresh)", g(was.notes), g(fresh.notes)));
     }
     if was.max_nps != fresh.max_nps {
-        return Err(format!(
-            "maximum NPS {} (live) / {} (fresh)",
-            g(was.max_nps),
-            g(fresh.max_nps)
-        ));
+        return Err(format!("maximum NPS {} (live) / {} (fresh)", g(was.max_nps), g(fresh.max_nps)));
     }
     if was.max_poly != fresh.max_poly {
-        return Err(format!(
-            "maximum polyphony {} (live) / {} (fresh)",
-            g(was.max_poly),
-            g(fresh.max_poly)
-        ));
+        return Err(format!("maximum polyphony {} (live) / {} (fresh)", g(was.max_poly), g(fresh.max_poly)));
     }
-    if let Some(k) = (0..fresh.columns.len()).find(|&k| was.columns.get(k) != fresh.columns.get(k))
-    {
+    if let Some(k) = (0..fresh.columns.len()).find(|&k| was.columns.get(k) != fresh.columns.get(k)) {
         return Err(format!("chart column {} of {CHECK_COLUMNS}", k + 1));
     }
     Ok(())
@@ -731,8 +556,7 @@ pub fn check(doc: &PlumDocument, live: &Live) -> Result<(), String> {
 pub enum SaveCheck {
     #[default]
     None,
-    /// Saved; waiting for the live analysis of that version (the notes key
-    /// of the saved document) to be ready.
+    /// Saved; waiting for the live analysis of that version (the notes key of the saved document) to be ready.
     Waiting(crate::app::analysis::NotesKey),
     Running(Receiver<Result<(), String>>),
     /// Done at this time (seconds since the epoch): agreed, or the sentence.
@@ -742,15 +566,12 @@ pub enum SaveCheck {
 /// The Inspector's state while it is shown.
 #[derive(Default)]
 pub struct Inspector {
-    /// Tempo changes of the snapshot with this export key (O(events) once
-    /// per snapshot).
+    /// Tempo changes of the snapshot with this export key (O(events) once per snapshot).
     tempo_changes: Option<(u64, usize)>,
     pub chart: Chart,
-    /// The last values shown (kept, marked "Updating…", while the analysis
-    /// catches up with an edit).
+    /// The last values shown (kept, marked "Updating…", while the analysis catches up with an edit).
     pub last: Option<InspectorValues>,
-    /// The lines last drawn and whether work was still running (tests,
-    /// diagnostics).
+    /// The lines last drawn and whether work was still running (tests, diagnostics).
     pub drawn: Option<(Vec<Row>, bool)>,
     /// The check after a save (I7).
     pub save_check: SaveCheck,
@@ -763,9 +584,8 @@ pub struct Inspector {
     pub follow_suspended: bool,
 }
 
-/// B1-0108: one chart's vertical view — `zoom` × (1 = the visible exact
-/// maximum fills the height) and, when zoomed in, which part is shown
-/// (`pos`: 0 = the bottom, 1 = the top).
+/// B1-0108: one chart's vertical view — `zoom` × (1 = the visible exact maximum fills the height) and, when zoomed in,
+/// which part is shown (`pos`: 0 = the bottom, 1 = the top).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct YView {
     pub zoom: f64,
@@ -774,10 +594,7 @@ pub struct YView {
 
 impl Default for YView {
     fn default() -> Self {
-        YView {
-            zoom: 1.0,
-            pos: 0.0,
-        }
+        YView { zoom: 1.0, pos: 0.0 }
     }
 }
 
@@ -794,8 +611,7 @@ impl YView {
         (start, start + span)
     }
 
-    /// Zoomed by `factor` keeping the value at `at` (fraction of the height
-    /// from the bottom) where it is.
+    /// Zoomed by `factor` keeping the value at `at` (fraction of the height from the bottom) where it is.
     pub fn zoomed(self, factor: f64, at: f64) -> YView {
         let zoom = (self.zoom * factor).clamp(1.0, MAX_Y_ZOOM);
         if zoom <= 1.0 {
@@ -806,14 +622,7 @@ impl YView {
         let start0 = self.pos * (1.0 - span0);
         let pivot = start0 + at.clamp(0.0, 1.0) * span0;
         let start1 = (pivot - at.clamp(0.0, 1.0) * span1).clamp(0.0, 1.0 - span1);
-        YView {
-            zoom,
-            pos: if span1 >= 1.0 {
-                0.0
-            } else {
-                start1 / (1.0 - span1)
-            },
-        }
+        YView { zoom, pos: if span1 >= 1.0 { 0.0 } else { start1 / (1.0 - span1) } }
     }
 }
 

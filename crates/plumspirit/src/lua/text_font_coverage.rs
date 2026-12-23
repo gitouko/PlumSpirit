@@ -23,10 +23,7 @@ fn dense(t: &Table, max: usize) -> mlua::Result<usize> {
     }
     let n = t.raw_len();
     if n > max {
-        return Err(stop(
-            Category::Budget,
-            "Font coverage list exceeds its limit.",
-        ));
+        return Err(stop(Category::Budget, "Font coverage list exceeds its limit."));
     }
     let mut count = 0;
     for p in t.clone().pairs::<Value, Value>() {
@@ -42,11 +39,7 @@ fn dense(t: &Table, max: usize) -> mlua::Result<usize> {
     Ok(n)
 }
 fn controlled(
-    lua: &Lua,
-    value: Value,
-    fonts: Table,
-    options: Option<Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, value: Value, fonts: Table, options: Option<Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let source = layout::input(value, &mut check)?;
@@ -68,9 +61,12 @@ fn controlled(
                     let Value::Integer(n) = t.raw_get::<Value>(i + 1)? else {
                         return Err(bad("Ignored codepoints must be Unicode scalar integers."));
                     };
-                    *slot = Some(u32::try_from(n).ok().and_then(char::from_u32).ok_or_else(
-                        || bad("Ignored codepoints must be Unicode scalar integers."),
-                    )?);
+                    *slot = Some(
+                        u32::try_from(n)
+                            .ok()
+                            .and_then(char::from_u32)
+                            .ok_or_else(|| bad("Ignored codepoints must be Unicode scalar integers."))?,
+                    );
                 }
                 for i in 0..ignored_len {
                     if ignored[..i].contains(&ignored[i]) {
@@ -79,9 +75,7 @@ fn controlled(
                 }
             }
             _ => {
-                return Err(bad(
-                    "ignored_codepoints must be a plain dense scalar array.",
-                ));
+                return Err(bad("ignored_codepoints must be a plain dense scalar array."));
             }
         }
         cap
@@ -107,13 +101,7 @@ fn controlled(
                 required = true;
             }
         }
-        clusters.push(Cluster {
-            first,
-            last: first + text.len(),
-            font: 0,
-            required,
-            ignored: skipped,
-        });
+        clusters.push(Cluster { first, last: first + text.len(), font: 0, required, ignored: skipped });
     }
     // Validate every supplied handle, including an otherwise unused fallback.
     // Each font's already-bounded native parser is entered once, never per scalar.
@@ -123,10 +111,7 @@ fn controlled(
         let font = handle.borrow::<Font>()?;
         font.with(lua, |_, face| {
             let map = face.charmap();
-            let count = u32::from(
-                face.metrics(Size::unscaled(), LocationRef::default())
-                    .glyph_count,
-            );
+            let count = u32::from(face.metrics(Size::unscaled(), LocationRef::default()).glyph_count);
             for (i, cluster) in clusters.iter_mut().enumerate() {
                 if i.is_multiple_of(64) {
                     check()?;
@@ -159,8 +144,7 @@ fn controlled(
         })?;
     }
     let mut runs: Vec<Run> = Vec::new();
-    runs.try_reserve_exact(cap)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate font coverage runs."))?;
+    runs.try_reserve_exact(cap).map_err(|_| stop(Category::Memory, "Cannot allocate font coverage runs."))?;
     let (mut covered, mut missing, mut ignored_clusters, mut ignored_scalars) = (0, 0, 0, 0);
     for (i, cluster) in clusters.iter().copied().enumerate() {
         if i.is_multiple_of(64) {
@@ -183,23 +167,15 @@ fn controlled(
             previous.graphemes += 1;
         } else {
             if runs.len() == cap {
-                return Err(stop(
-                    Category::Budget,
-                    "Font coverage exceeds max_runs; no partial result returned.",
-                ));
+                return Err(stop(Category::Budget, "Font coverage exceeds max_runs; no partial result returned."));
             }
-            runs.push(Run {
-                cluster,
-                graphemes: 1,
-            });
+            runs.push(Run { cluster, graphemes: 1 });
         }
     }
     let out = lua.create_table()?;
     let names = ["first", "last", "font", "status", "graphemes", "ignored"];
-    let columns = names
-        .iter()
-        .map(|_| lua.create_table_with_capacity(runs.len(), 0))
-        .collect::<mlua::Result<Vec<_>>>()?;
+    let columns =
+        names.iter().map(|_| lua.create_table_with_capacity(runs.len(), 0)).collect::<mlua::Result<Vec<_>>>()?;
     for (i, run) in runs.iter().enumerate() {
         if i.is_multiple_of(64) {
             check()?;
@@ -241,11 +217,9 @@ pub(super) fn install(lua: &Lua, text: &Table) -> mlua::Result<()> {
     text.set("max_coverage_runs", MAX_RUNS)?;
     text.set(
         "font_coverage_runs",
-        lua.create_function(
-            |lua, (value, fonts, options): (Value, Table, Option<Table>)| {
-                controlled(lua, value, fonts, options, || notes::check_budget(lua))
-            },
-        )?,
+        lua.create_function(|lua, (value, fonts, options): (Value, Table, Option<Table>)| {
+            controlled(lua, value, fonts, options, || notes::check_budget(lua))
+        })?,
     )
 }
 #[cfg(test)]

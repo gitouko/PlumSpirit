@@ -1,12 +1,10 @@
 //! Task duration reporting (v0.5): how long significant user operations took,
 //! shown at the bottom of the window ("Saved project — 1.31 s").
 //!
-//! One small, generic mechanism: every meaningful operation — opening, saving,
-//! importing, exporting, a batch edit, a structural change — is timed with a
-//! monotonic clock ([`Instant`]) from start to end and recorded once, with its
-//! outcome. Micro-actions (pointer moves, single frames, each note of a batch)
-//! are never recorded. Background jobs report their own start time; their result
-//! is recorded when the UI thread receives it (workers never touch UI state).
+//! One small, generic mechanism: every meaningful operation — opening, saving, importing, exporting, a batch edit, a
+//! structural change — is timed with a monotonic clock ([`Instant`]) from start to end and recorded once, with its
+//! outcome. Micro-actions (pointer moves, single frames, each note of a batch) are never recorded. Background jobs
+//! report their own start time; their result is recorded when the UI thread receives it (workers never touch UI state).
 //! Timing costs two `Instant::now()` calls per operation.
 
 use std::collections::VecDeque;
@@ -23,8 +21,7 @@ pub enum TaskOutcome {
 /// One finished operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskRecord {
-    /// Past-tense description for success ("Saved project"), or the operation's
-    /// name for failures ("Export").
+    /// Past-tense description for success ("Saved project"), or the operation's name for failures ("Export").
     pub name: String,
     pub elapsed: Duration,
     pub outcome: TaskOutcome,
@@ -74,11 +71,7 @@ impl TaskLog {
         if self.recent.len() == TASK_HISTORY {
             self.recent.pop_front();
         }
-        self.recent.push_back(TaskRecord {
-            name: name.into(),
-            elapsed,
-            outcome,
-        });
+        self.recent.push_back(TaskRecord { name: name.into(), elapsed, outcome });
     }
 
     /// Records an operation that started at `started` and ends now.
@@ -107,25 +100,13 @@ pub fn running_text(label: &str, started: Instant) -> String {
     format!("{label}… {s:.1} s")
 }
 
-/// Whether a history operation deserves a task record: batch and structural
-/// edits always, others only when they took noticeable time (so drawing single
-/// notes never floods the status bar).
+/// Whether a history operation deserves a task record: batch and structural edits always, others only when they took
+/// noticeable time (so drawing single notes never floods the status bar).
 pub fn significant(label: &str, elapsed: Duration) -> bool {
     const ALWAYS: [&str; 14] = [
-        "Paste",
-        "Delete Notes",
-        "Delete Track",
-        "Add Track",
-        "Add Subtrack",
-        "Add Subtracks",
-        "Add Subchannel",
-        "Add Subchannels",
-        "Delete Subchannel",
-        "Move Notes to Subchannel",
-        "Import MIDI Into Track",
-        "Quantize",
-        "Flip X",
-        "Flip Y",
+        "Paste", "Delete Notes", "Delete Track", "Add Track", "Add Subtrack", "Add Subtracks", "Add Subchannel",
+        "Add Subchannels", "Delete Subchannel", "Move Notes to Subchannel", "Import MIDI Into Track", "Quantize",
+        "Flip X", "Flip Y",
     ];
     ALWAYS.contains(&label) || label.starts_with("Scale") || elapsed >= Duration::from_millis(5)
 }
@@ -138,26 +119,15 @@ mod tests {
     fn records_show_success_failure_and_cancellation_with_their_time() {
         let mut log = TaskLog::default();
         assert!(log.last_text().is_none());
-        log.record(
-            "Saved project",
-            Duration::from_millis(1310),
-            TaskOutcome::Done,
-        );
+        log.record("Saved project", Duration::from_millis(1310), TaskOutcome::Done);
         assert_eq!(log.last_text().unwrap(), "Last: Saved project — 1.31 s");
         log.record("Export", Duration::from_millis(2170), TaskOutcome::Failed);
         assert_eq!(log.last().unwrap().text(), "Export failed after 2.17 s");
-        log.record(
-            "Import",
-            Duration::from_millis(5930),
-            TaskOutcome::Cancelled,
-        );
+        log.record("Import", Duration::from_millis(5930), TaskOutcome::Cancelled);
         assert_eq!(log.last().unwrap().text(), "Import canceled after 5.93 s");
         assert_eq!(format_task_duration(Duration::from_micros(420)), "0.4 ms");
         assert_eq!(format_task_duration(Duration::from_millis(842)), "842 ms");
-        assert_eq!(
-            format_task_duration(Duration::from_millis(12_400)),
-            "12.4 s"
-        );
+        assert_eq!(format_task_duration(Duration::from_millis(12_400)), "12.4 s");
         assert_eq!(format_task_duration(Duration::from_secs(185)), "3 min 05 s");
     }
 
@@ -199,9 +169,6 @@ mod tests {
         assert!(significant("Paste", Duration::ZERO));
         assert!(!significant("Draw Note", Duration::from_micros(80)));
         assert!(significant("Draw Note", Duration::from_millis(9)));
-        assert!(
-            running_text("Importing huge.mid…", Instant::now())
-                .starts_with("Importing huge.mid… 0.")
-        );
+        assert!(running_text("Importing huge.mid…", Instant::now()).starts_with("Importing huge.mid… 0."));
     }
 }

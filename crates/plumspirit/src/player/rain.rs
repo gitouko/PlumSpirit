@@ -1,18 +1,15 @@
-//! The rainfall's time axis (v0.9 V09-S17, `docs/PLAYER.md` P6 / P9): the
-//! window from the playhead to `fall` seconds later, measured in song time,
-//! so a note falls at the same speed whatever the tempo. Tiles are in ticks,
-//! so the tick → time map is piecewise linear here — exact at every tempo
-//! point (and at the pieces a tempo ramp is cut into) — and the rainfall
-//! splits its quads at those bends.
+//! The rainfall's time axis (v0.9 V09-S17, `docs/PLAYER.md` P6 / P9): the window from the playhead to `fall` seconds
+//! later, measured in song time, so a note falls at the same speed whatever the tempo. Tiles are in ticks, so the tick
+//! → time map is piecewise linear here — exact at every tempo point (and at the pieces a tempo ramp is cut into) — and
+//! the rainfall splits its quads at those bends.
 
 use plumspirit_engine::model::tempo::TempoMap;
 
 /// Pieces a tempo ramp inside the window is cut into, at most.
 pub const MAX_RAMP_PIECES: usize = 64;
 
-/// B2-F20: breakpoints per ramp piece (one piece is about 12 pixels) before
-/// a window is sampled instead of following every tempo segment — two per
-/// pixel row.
+/// B2-F20: breakpoints per ramp piece (one piece is about 12 pixels) before a window is sampled instead of following
+/// every tempo segment — two per pixel row.
 const ROWS_PER_PIECE: usize = 24;
 
 /// Song time (nanoseconds) of ticks in a window, piecewise linear.
@@ -23,16 +20,14 @@ pub struct RainTime {
 }
 
 impl RainTime {
-    /// The time of ticks `lo ..= hi` from `map` (nanosecond frames): exact
-    /// for constant tempos (affine between tempo points), a ramp cut into
-    /// `ramp_pieces` pieces (1 ..= [`MAX_RAMP_PIECES`]).
+    /// The time of ticks `lo ..= hi` from `map` (nanosecond frames): exact for constant tempos (affine between tempo
+    /// points), a ramp cut into `ramp_pieces` pieces (1 ..= [`MAX_RAMP_PIECES`]).
     pub fn new(map: &TempoMap, lo: u64, hi: u64, ramp_pieces: usize) -> RainTime {
         let hi = hi.max(lo + 1);
         let pieces = ramp_pieces.clamp(1, MAX_RAMP_PIECES) as u64;
-        // B2-F20: a window over more tempo segments than the rain has rows
-        // (an hours-long falling time, a song with a tempo event per beat) is
-        // sampled at exact ticks about one row of time apart instead — the
-        // per-frame work stays bounded by the view, the error under a row.
+        // B2-F20: a window over more tempo segments than the rain has rows (an hours-long falling time, a song with a
+        // tempo event per beat) is sampled at exact ticks about one row of time apart instead — the per-frame work
+        // stays bounded by the view, the error under a row.
         let rows = pieces as usize * ROWS_PER_PIECE;
         if map.span_count(lo, hi) > rows {
             return RainTime::sampled(map, lo, hi, rows);
@@ -61,16 +56,12 @@ impl RainTime {
             }
         }
         if points.len() < 2 {
-            points = vec![
-                (lo as f64, map.frames_at_tick_f64(lo)),
-                (hi as f64, map.frames_at_tick_f64(hi)),
-            ];
+            points = vec![(lo as f64, map.frames_at_tick_f64(lo)), (hi as f64, map.frames_at_tick_f64(hi))];
         }
         RainTime { points }
     }
 
-    /// `rows` + 1 exact breakpoints evenly spaced in time over `lo ..= hi`
-    /// (fewer where several rows fall in one tick).
+    /// `rows` + 1 exact breakpoints evenly spaced in time over `lo ..= hi` (fewer where several rows fall in one tick).
     fn sampled(map: &TempoMap, lo: u64, hi: u64, rows: usize) -> RainTime {
         let (n_lo, n_hi) = (map.frames_at_tick_f64(lo), map.frames_at_tick_f64(hi));
         let mut points: Vec<(f64, f64)> = Vec::with_capacity(rows + 1);
@@ -88,8 +79,7 @@ impl RainTime {
         RainTime { points }
     }
 
-    /// Nanoseconds at tick `t` (linear between breakpoints; outside the
-    /// window the end pieces continue).
+    /// Nanoseconds at tick `t` (linear between breakpoints; outside the window the end pieces continue).
     pub fn nanos(&self, t: f64) -> f64 {
         let p = &self.points;
         let i = p.partition_point(|&(pt, _)| pt <= t).clamp(1, p.len() - 1);
@@ -104,16 +94,12 @@ impl RainTime {
     /// The interior breakpoint ticks (where quads split), ascending.
     pub fn bends(&self) -> Vec<f64> {
         let n = self.points.len();
-        self.points[1..n.saturating_sub(1)]
-            .iter()
-            .map(|&(t, _)| t)
-            .collect()
+        self.points[1..n.saturating_sub(1)].iter().map(|&(t, _)| t).collect()
     }
 }
 
-/// v1.0-beta2 (B2-F11, contract §010): what equal heights of the rainfall
-/// stand for. Only the vertical position of the notes changes — never the
-/// events, counts, note starts, keyboard state, statistics or export.
+/// v1.0-beta2 (B2-F11, contract §010): what equal heights of the rainfall stand for. Only the vertical position of the
+/// notes changes — never the events, counts, note starts, keyboard state, statistics or export.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mapping {
     /// Equal song seconds, equal heights through the tempo map (the Player
@@ -166,45 +152,22 @@ impl RainAxis {
     /// song nanoseconds `now` to `now + fall`, ramps cut into `ramp_pieces`.
     pub fn time(map: &TempoMap, now: f64, fall: f64, ramp_pieces: usize) -> RainAxis {
         let lo = map.tick_at_frame(now.max(0.0) as u64);
-        let hi = map
-            .tick_at_frame((now + fall).ceil() as u64)
-            .saturating_add(1)
-            .max(lo + 1);
-        RainAxis {
-            lo,
-            hi,
-            kind: AxisKind::Time {
-                time: RainTime::new(map, lo, hi, ramp_pieces),
-                now,
-                fall,
-            },
-        }
+        let hi = map.tick_at_frame((now + fall).ceil() as u64).saturating_add(1).max(lo + 1);
+        RainAxis { lo, hi, kind: AxisKind::Time { time: RainTime::new(map, lo, hi, ramp_pieces), now, fall } }
     }
 
-    /// Tick-Based: the playhead at song nanoseconds `now` as a fractional
-    /// tick (so it moves smoothly between ticks) and [`tick_span`] ticks to
-    /// the top.
+    /// Tick-Based: the playhead at song nanoseconds `now` as a fractional tick (so it moves smoothly between ticks) and
+    /// [`tick_span`] ticks to the top.
     pub fn tick(map: &TempoMap, now: f64, fall: f64) -> RainAxis {
         let now = now.max(0.0);
         let lo = map.tick_at_frame(now as u64);
-        let (n0, n1) = (
-            map.frames_at_tick_f64(lo),
-            map.frames_at_tick_f64(lo.saturating_add(1)),
-        );
-        let part = if n1 > n0 {
-            ((now - n0) / (n1 - n0)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let (n0, n1) = (map.frames_at_tick_f64(lo), map.frames_at_tick_f64(lo.saturating_add(1)));
+        let part = if n1 > n0 { ((now - n0) / (n1 - n0)).clamp(0.0, 1.0) } else { 0.0 };
         let at = lo as f64 + part;
         let span = tick_span(map, fall);
         // `as` saturates: an hours-long window ends at the last tick.
         let hi = ((at + span).ceil() as u64).saturating_add(1).max(lo + 1);
-        RainAxis {
-            lo,
-            hi,
-            kind: AxisKind::Tick { at, span },
-        }
+        RainAxis { lo, hi, kind: AxisKind::Tick { at, span } }
     }
 
     /// The height of tick `t` (0 = the hit line, 1 = the top).
@@ -215,8 +178,7 @@ impl RainAxis {
         }
     }
 
-    /// Ticks where the quads split (ramps in Time-Based; none in
-    /// Tick-Based, where the axis is linear).
+    /// Ticks where the quads split (ramps in Time-Based; none in Tick-Based, where the axis is linear).
     pub fn bends(&self) -> Vec<f64> {
         match &self.kind {
             AxisKind::Time { time, .. } => time.bends(),
@@ -225,22 +187,19 @@ impl RainAxis {
     }
 }
 
-/// Tick-Based: the ticks between the hit line and the top — the falling
-/// time at the song's opening tempo (the tempo at tick 0), the same for the
-/// whole song so equal ticks are equal heights everywhere (B2-F11).
+/// Tick-Based: the ticks between the hit line and the top — the falling time at the song's opening tempo (the tempo at
+/// tick 0), the same for the whole song so equal ticks are equal heights everywhere (B2-F11).
 pub fn tick_span(map: &TempoMap, fall: f64) -> f64 {
     let per_tick = map.frames_at_tick_f64(1) - map.frames_at_tick_f64(0);
     // B2-F20: any positive falling time, a fraction of a tick included.
     (fall / per_tick.max(f64::MIN_POSITIVE)).max(f64::MIN_POSITIVE)
 }
 
-/// The song time the rainfall is drawn at (P9). The transport's position
-/// moves once per audio period (about 10 ms) while a 60 Hz frame lasts
-/// 16.7 ms, so drawing at the position would stutter. While playing, the
-/// clock anchors at the transport and runs on with the wall clock × speed;
-/// it snaps back to the transport whenever the two differ by more than one
-/// period (a seek, a loop wrap, a stall), so it never drifts. Paused or
-/// stopped, it is exactly the transport's position.
+/// The song time the rainfall is drawn at (P9). The transport's position moves once per audio period (about 10 ms)
+/// while a 60 Hz frame lasts 16.7 ms, so drawing at the position would stutter. While playing, the clock anchors at the
+/// transport and runs on with the wall clock × speed; it snaps back to the transport whenever the two differ by more
+/// than one period (a seek, a loop wrap, a stall), so it never drifts. Paused or stopped, it is exactly the transport's
+/// position.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SmoothClock {
     /// (song nanoseconds, when, speed) of the anchor.
@@ -248,17 +207,9 @@ pub struct SmoothClock {
 }
 
 impl SmoothClock {
-    /// The song nanoseconds to draw at `now`, for the transport at
-    /// `transport` song nanoseconds. `period`: the audio period in song
-    /// nanoseconds (wall period × speed).
-    pub fn time(
-        &mut self,
-        transport: f64,
-        running: bool,
-        speed: f64,
-        period: f64,
-        now: std::time::Instant,
-    ) -> f64 {
+    /// The song nanoseconds to draw at `now`, for the transport at `transport` song nanoseconds. `period`: the audio
+    /// period in song nanoseconds (wall period × speed).
+    pub fn time(&mut self, transport: f64, running: bool, speed: f64, period: f64, now: std::time::Instant) -> f64 {
         if !running {
             self.anchor = None;
             return transport;
@@ -276,8 +227,7 @@ impl SmoothClock {
     }
 }
 
-/// Pieces for a ramp over a rainfall `height_px` tall: about one per 12
-/// pixels, so the curve is smooth on screen.
+/// Pieces for a ramp over a rainfall `height_px` tall: about one per 12 pixels, so the curve is smooth on screen.
 pub fn ramp_pieces(height_px: f32) -> usize {
     ((height_px / 12.0).ceil() as usize).clamp(1, MAX_RAMP_PIECES)
 }
@@ -290,24 +240,9 @@ mod tests {
     use plumspirit_engine::model::{Bpm, PlumDocument, TempoValue};
 
     fn tempo(d: &mut PlumDocument, tick: u64, bpm: &str, interp: Interp) {
-        let edit = d
-            .conductor()
-            .prepare_set_tempo(
-                None,
-                tick,
-                TempoValue::Bpm(Bpm::parse(bpm).unwrap()),
-                interp,
-            )
-            .unwrap();
-        History::default()
-            .apply(
-                d,
-                Operation::Conductor {
-                    edit,
-                    label: "Tempo",
-                },
-            )
-            .unwrap();
+        let edit =
+            d.conductor().prepare_set_tempo(None, tick, TempoValue::Bpm(Bpm::parse(bpm).unwrap()), interp).unwrap();
+        History::default().apply(d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
     }
 
     #[test]
@@ -364,13 +299,7 @@ mod tests {
         assert!(bends.contains(&9_600.0) && bends.contains(&20_000.0) && bends.contains(&30_000.0));
         assert!(bends.windows(2).all(|w| w[0] < w[1]), "ascending");
         // The ramp is cut into 16 pieces: 15 bends inside it.
-        assert_eq!(
-            bends
-                .iter()
-                .filter(|&&t| t > 20_000.0 && t < 30_000.0)
-                .count(),
-            15
-        );
+        assert_eq!(bends.iter().filter(|&&t| t > 20_000.0 && t < 30_000.0).count(), 15);
         // Exact at every breakpoint, monotone everywhere.
         for &t in bends.iter().chain([1_000.0, 50_000.0].iter()) {
             let want = map.frames_at_tick_f64(t as u64);
@@ -390,8 +319,7 @@ mod tests {
         assert_eq!(ramp_pieces(10_000.0), MAX_RAMP_PIECES);
     }
 
-    /// A song at 60 BPM switching to 240 BPM at 4 beats, ramping 240 -> 90
-    /// from 8 to 12 beats, at `ppq`.
+    /// A song at 60 BPM switching to 240 BPM at 4 beats, ramping 240 -> 90 from 8 to 12 beats, at `ppq`.
     fn switching(ppq: u32) -> PlumDocument {
         let mut d = PlumDocument::new_project("t".into(), Bpm::parse("60").unwrap(), ppq);
         let q = u64::from(ppq);
@@ -412,10 +340,7 @@ mod tests {
                     let axis = RainAxis::time(&map, now, fall, 37);
                     // The pre-beta2 computation.
                     let tick = map.tick_at_frame(now as u64);
-                    let top = map
-                        .tick_at_frame((now + fall).ceil() as u64)
-                        .saturating_add(1)
-                        .max(tick + 1);
+                    let top = map.tick_at_frame((now + fall).ceil() as u64).saturating_add(1).max(tick + 1);
                     let time = RainTime::new(&map, tick, top, 37);
                     assert_eq!((axis.lo, axis.hi), (tick, top));
                     assert_eq!(axis.bends(), time.bends());
@@ -423,22 +348,16 @@ mod tests {
                     for k in 0..=64 {
                         let t = lo + (hi - lo) * f64::from(k) / 64.0;
                         let old = (time.nanos(t) - now) / fall;
-                        assert_eq!(
-                            axis.frac(t).to_bits(),
-                            old.to_bits(),
-                            "{ppq} {now} {fall} {t}"
-                        );
+                        assert_eq!(axis.frac(t).to_bits(), old.to_bits(), "{ppq} {now} {fall} {t}");
                     }
                 }
             }
         }
     }
 
-    /// B2-F11: Tick-Based — equal ticks are equal heights through a 60 ->
-    /// 240 BPM switch and a ramp, at odd PPQN, from tick 0, far into a long
-    /// song and with no tempo event; the window is the falling time at the
-    /// opening tempo; the playhead moves smoothly and four times as fast at
-    /// 240 BPM as at 60.
+    /// B2-F11: Tick-Based — equal ticks are equal heights through a 60 -> 240 BPM switch and a ramp, at odd PPQN, from
+    /// tick 0, far into a long song and with no tempo event; the window is the falling time at the opening tempo; the
+    /// playhead moves smoothly and four times as fast at 240 BPM as at 60.
     #[test]
     fn tick_based_rainfall_gives_equal_ticks_equal_heights_through_tempo_changes() {
         let fall = 2e9;
@@ -452,19 +371,11 @@ mod tests {
             // and ten hours in.
             for now in [0.0, 1.0e9, 3.5e9, 4.0e9, 4.2e9, 5.3e9, 36_000e9] {
                 let axis = RainAxis::tick(&map, now, fall);
-                let AxisKind::Tick { at, span: s } = axis.kind else {
-                    panic!("tick axis")
-                };
+                let AxisKind::Tick { at, span: s } = axis.kind else { panic!("tick axis") };
                 assert_eq!(s, span, "one window for the whole song");
                 assert_eq!(axis.lo, at.floor() as u64);
-                assert!(
-                    axis.frac(at).abs() < 1e-12,
-                    "the playhead is at the hit line"
-                );
-                assert!(
-                    axis.frac(axis.hi as f64) >= 1.0,
-                    "the window reaches the top"
-                );
+                assert!(axis.frac(at).abs() < 1e-12, "the playhead is at the hit line");
+                assert!(axis.frac(axis.hi as f64) >= 1.0, "the window reaches the top");
                 assert!(axis.frac(axis.lo as f64) <= 0.0);
                 assert!(axis.bends().is_empty(), "linear in ticks");
                 // Equal ticks, equal heights, anywhere in the window.
@@ -489,10 +400,7 @@ mod tests {
             };
             let (slow, fast) = (rate(1.0e9), rate(4.5e9));
             assert!((slow - q).abs() < 1e-6 * q * 100.0, "60 BPM: {slow}");
-            assert!(
-                (fast / slow - 4.0).abs() < 1e-6,
-                "240 BPM is four times as fast"
-            );
+            assert!((fast / slow - 4.0).abs() < 1e-6, "240 BPM is four times as fast");
         }
         // No tempo event: the default 120 BPM.
         let d = PlumDocument::new_project("t".into(), Bpm::parse("120").unwrap(), 480);
@@ -504,9 +412,8 @@ mod tests {
         assert!(axis.frac(axis.lo as f64 + 1.0) > 0.0);
     }
 
-    /// B2-F20: a window over thousands of tempo changes (an hours-long
-    /// falling time) follows at most two breakpoints per pixel row, each
-    /// exact, and stays within about a row of the true time everywhere.
+    /// B2-F20: a window over thousands of tempo changes (an hours-long falling time) follows at most two breakpoints
+    /// per pixel row, each exact, and stays within about a row of the true time everywhere.
     #[test]
     fn a_window_over_dense_tempo_changes_is_sampled_within_a_row() {
         let tempos: Vec<(u64, TempoValue)> = (1..5_000u64)
@@ -535,40 +442,26 @@ mod tests {
         }
         // Fewer segments than rows: every segment, as before.
         let few = RainTime::new(&map, 0, 960, pieces);
-        assert!(
-            few.points
-                .iter()
-                .all(|&(t, _)| (t as u64).is_multiple_of(96) || t as u64 == 961)
-        );
+        assert!(few.points.iter().all(|&(t, _)| (t as u64).is_multiple_of(96) || t as u64 == 961));
     }
 
-    /// B2-F20: from a microsecond to ten hours (and the smallest positive
-    /// float), in both mappings, the axis stays finite where it matters, in
-    /// order and inside the tick range.
+    /// B2-F20: from a microsecond to ten hours (and the smallest positive float), in both mappings, the axis stays
+    /// finite where it matters, in order and inside the tick range.
     #[test]
     fn tiny_and_hours_long_falling_times_keep_the_axis_finite_and_ordered() {
         let mut d = switching(960);
         for k in 1..400u64 {
-            tempo(
-                &mut d,
-                20_000 + k * 480,
-                if k % 2 == 0 { "80" } else { "200" },
-                Interp::Step,
-            );
+            tempo(&mut d, 20_000 + k * 480, if k % 2 == 0 { "80" } else { "200" }, Interp::Step);
         }
         let map = TempoMap::for_document(&d, 1_000_000_000);
         for fall in [f64::MIN_POSITIVE, 1e3, 1e9, 3.6e13] {
             for now in [0.0, 2.5e9, 600e9] {
-                for axis in [
-                    RainAxis::time(&map, now, fall, 50),
-                    RainAxis::tick(&map, now, fall),
-                ] {
+                for axis in [RainAxis::time(&map, now, fall, 50), RainAxis::tick(&map, now, fall)] {
                     assert!(axis.lo < axis.hi);
                     let mut last = f64::NEG_INFINITY;
                     for k in 0..=100u64 {
-                        let t = axis.lo as f64
-                            + (axis.hi.min(axis.lo + 10_000_000) - axis.lo) as f64 * k as f64
-                                / 100.0;
+                        let t =
+                            axis.lo as f64 + (axis.hi.min(axis.lo + 10_000_000) - axis.lo) as f64 * k as f64 / 100.0;
                         let f = axis.frac(t);
                         assert!(!f.is_nan(), "{fall} {now} {t}");
                         assert!(f >= last, "in order");

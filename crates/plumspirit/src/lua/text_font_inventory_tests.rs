@@ -35,26 +35,15 @@ impl Drop for Temp {
         assert!(
             root.starts_with(&base)
                 && root != base
-                && root
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("plum-api02-font-catalog-")
+                && root.file_name().unwrap().to_string_lossy().starts_with("plum-api02-font-catalog-")
         );
         std::fs::remove_dir_all(root).unwrap();
     }
 }
 fn host(granted: bool) -> Host {
     let h = Host::new(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            ..Default::default()
-        },
-        if granted {
-            vec![Capability::ListFonts]
-        } else {
-            vec![]
-        },
+        Limits { memory: 16 * 1024 * 1024, ..Default::default() },
+        if granted { vec![Capability::ListFonts] } else { vec![] },
     )
     .unwrap();
     h.lua.set_app_data(NativeBudget::isolated(64 * 1024 * 1024));
@@ -194,11 +183,7 @@ fn native_preflight_denial_preserves_page_and_cancellation_after_attempt_closes_
                     let mut checks = 0;
                     next_controlled(lua, &c, || {
                         checks += 1;
-                        if checks == 3 {
-                            Err(stop(Category::Canceled, "fixture page canceled"))
-                        } else {
-                            Ok(())
-                        }
+                        if checks == 3 { Err(stop(Category::Canceled, "fixture page canceled")) } else { Ok(()) }
                     })
                 })
                 .unwrap(),
@@ -246,15 +231,9 @@ fn changed_collection_between_pages_invalidates_cursor_and_end_run_releases_capt
     );
     clear(&h);
     collection(&t, "source.ttc", 4);
-    run(
-        &h,
-        "saved_page=fixture_fonts{paged=true,max_faces=1};assert(saved_page:info().has_more)",
-    );
+    run(&h, "saved_page=fixture_fonts{paged=true,max_faces=1};assert(saved_page:info().has_more)");
     h.lua.gc_collect().unwrap();
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        CATALOG_HANDLE
-    );
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), CATALOG_HANDLE);
     run(
         &h,
         "assert(not pcall(function()saved_page:next_page()end));assert(not pcall(function()saved_page:face(1)end));saved_page=nil",
@@ -272,30 +251,11 @@ fn documented_paging_loop_executes_verbatim_with_actual_collection_metadata() {
     expose(&h, t.fonts());
     let plum = h.lua.globals().get::<Table>("plum").unwrap();
     let text = plum.get::<Table>("text").unwrap();
-    text.set(
-        "installed_fonts",
-        h.lua
-            .globals()
-            .get::<mlua::Function>("fixture_fonts")
-            .unwrap(),
-    )
-    .unwrap();
+    text.set("installed_fonts", h.lua.globals().get::<mlua::Function>("fixture_fonts").unwrap()).unwrap();
     let docs = include_str!("../../../../docs/LUA_API.md");
-    let section = docs
-        .split("### Paged installed-font catalogs")
-        .nth(1)
-        .unwrap();
-    let snippet = section
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
-    assert_eq!(
-        h.run("documented-font-pages.lua", snippet).unwrap(),
-        crate::lua::Plain::Integer(768)
-    );
+    let section = docs.split("### Paged installed-font catalogs").nth(1).unwrap();
+    let snippet = section.split("```lua\n").nth(1).unwrap().split("```").next().unwrap();
+    assert_eq!(h.run("documented-font-pages.lua", snippet).unwrap(), crate::lua::Plain::Integer(768));
     clear(&h);
 }
 
@@ -352,13 +312,7 @@ fn decoded_work_bound_can_yield_empty_progress_pages_without_losing_later_faces(
 fn installed_font_authority_is_explicit_and_strict_descriptors_fail_before_scan() {
     assert_eq!(Capability::parse("fonts.list"), Some(Capability::ListFonts));
     let denied = host(false);
-    assert_eq!(
-        denied
-            .run("deny.lua", "plum.text.installed_fonts()")
-            .unwrap_err()
-            .category,
-        Category::Capability
-    );
+    assert_eq!(denied.run("deny.lua", "plum.text.installed_fonts()").unwrap_err().category, Category::Capability);
     clear(&denied);
     let t = Temp::new();
     let h = host(true);
@@ -376,6 +330,7 @@ fn installed_font_authority_is_explicit_and_strict_descriptors_fail_before_scan(
     clear(&h);
 }
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn real_catalog_metadata_search_scoped_loading_and_sources_are_independent() {
     let t = Temp::new();
     t.bundled();
@@ -444,14 +399,8 @@ fn catalog_and_permission_lifetimes_close_expired_resources_without_silent_reaut
         "saved=fixture_fonts();for i=1,3 do local c=fixture_fonts();assert(c:close())end;assert(not pcall(fixture_fonts))",
     );
     h.lua.gc_collect().unwrap();
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        CATALOG_HANDLE
-    );
-    run(
-        &h,
-        "assert(not pcall(function()saved:info()end));assert(not pcall(function()saved:load(1)end));saved=nil",
-    );
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), CATALOG_HANDLE);
+    run(&h, "assert(not pcall(function()saved:info()end));assert(not pcall(function()saved:load(1)end));saved=nil");
     clear(&h);
     h.lua
         .globals()
@@ -499,22 +448,12 @@ fn replaced_removed_outside_root_and_mutated_snapshot_sources_are_rejected() {
     t.bundled();
     let mut inventory = native::collect(vec![t.fonts()], "", 512, &mut || true).unwrap();
     let outside = t.root.join("outside.ttf");
-    std::fs::write(
-        &outside,
-        &egui::FontDefinitions::default().font_data["Hack"].font,
-    )
-    .unwrap();
+    std::fs::write(&outside, &egui::FontDefinitions::default().font_data["Hack"].font).unwrap();
     let face = &mut inventory.faces[0];
     face.path = outside.canonicalize().unwrap();
     assert!(native::open_checked(face, &inventory.roots).is_err());
-    let original = egui::FontDefinitions::default().font_data["Hack"]
-        .font
-        .to_vec();
-    assert!(!native::snapshot_matches(
-        &original,
-        &inventory.faces[1],
-        &mut || true
-    ));
+    let original = egui::FontDefinitions::default().font_data["Hack"].font.to_vec();
+    assert!(!native::snapshot_matches(&original, &inventory.faces[1], &mut || true));
 }
 #[test]
 fn inventory_native_quota_and_scan_cancel_reclaim_private_paths_and_allow_reuse() {
@@ -523,10 +462,7 @@ fn inventory_native_quota_and_scan_cancel_reclaim_private_paths_and_allow_reuse(
     let h = host(true);
     expose(&h, t.fonts());
     h.lua.set_app_data(NativeBudget::isolated(4096));
-    assert_eq!(
-        h.run("quota.lua", "fixture_fonts()").unwrap_err().category,
-        Category::Budget
-    );
+    assert_eq!(h.run("quota.lua", "fixture_fonts()").unwrap_err().category, Category::Budget);
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(64 * 1024 * 1024));
     let cancel = h.cancel_handle();
@@ -551,15 +487,9 @@ fn inventory_native_quota_and_scan_cancel_reclaim_private_paths_and_allow_reuse(
                 .unwrap(),
         )
         .unwrap();
-    assert_eq!(
-        h.run("cancel.lua", "cancel_scan()").unwrap_err().category,
-        Category::Canceled
-    );
+    assert_eq!(h.run("cancel.lua", "cancel_scan()").unwrap_err().category, Category::Canceled);
     clear(&h);
-    run(
-        &h,
-        "local c=fixture_fonts();assert(c:info().count==2);c:close()",
-    );
+    run(&h, "local c=fixture_fonts();assert(c:info().count==2);c:close()");
     clear(&h);
 }
 #[test]
@@ -590,12 +520,7 @@ fn installed_font_read_cancellation_and_cumulative_load_budget_do_not_publish_pa
                 .unwrap(),
         )
         .unwrap();
-    assert_eq!(
-        h.run("cancel-load.lua", "cancel_load(fixture_fonts())")
-            .unwrap_err()
-            .category,
-        Category::Canceled
-    );
+    assert_eq!(h.run("cancel-load.lua", "cancel_load(fixture_fonts())").unwrap_err().category, Category::Canceled);
     clear(&h);
     h.lua
         .globals()
@@ -617,16 +542,12 @@ fn installed_font_read_cancellation_and_cumulative_load_budget_do_not_publish_pa
 }
 
 #[test]
-fn bounded_name_parser_preserves_legacy_names_but_rejects_excessive_names_tables_and_decoded_work()
-{
+fn bounded_name_parser_preserves_legacy_names_but_rejects_excessive_names_tables_and_decoded_work() {
     let t = Temp::new();
     let original = crate::ui::fonts::fake_font("Fixture Family", "Regular");
     let file = t.fonts().join("good.ttf");
     std::fs::write(&file, &original).unwrap();
-    assert_eq!(
-        crate::ui::fonts::read_face_names(&file),
-        crate::ui::fonts::inspect_font(&original)
-    );
+    assert_eq!(crate::ui::fonts::read_face_names(&file), crate::ui::fonts::inspect_font(&original));
     let got = native::collect(vec![t.fonts()], "", 512, &mut || true).unwrap();
     assert_eq!(got.faces.len(), 1);
     assert_eq!(got.faces[0].names.family, "Fixture Family");
@@ -673,11 +594,7 @@ fn native_file_candidate_cap_is_explicit_even_when_the_query_matches_nothing() {
     }
     let r = native::collect(vec![t.fonts()], "absent", 512, &mut || true).unwrap();
     assert!(
-        r.faces.is_empty()
-            && r.truncated
-            && r.files <= 1024
-            && r.entries <= 20000
-            && r.read_bytes <= native::MAX_IO
+        r.faces.is_empty() && r.truncated && r.files <= 1024 && r.entries <= 20000 && r.read_bytes <= native::MAX_IO
     );
 }
 
@@ -686,10 +603,9 @@ fn actual_installed_inspector_persists_plain_family_style_and_reports_missing_ch
     let t = Temp::new();
     t.bundled();
     let dir = t.root.join("plugin-data");
-    let manifest = crate::lua::package::Manifest::parse(include_str!(
-        "../../examples-lua/font-resources/plum-plugin.toml"
-    ))
-    .unwrap();
+    let manifest =
+        crate::lua::package::Manifest::parse(include_str!("../../examples-lua/font-resources/plum-plugin.toml"))
+            .unwrap();
     assert!(manifest.capabilities.contains(&"fonts.list".to_owned()));
     let source = include_str!("../../examples-lua/font-resources/main.lua");
     let make = || {
@@ -724,12 +640,7 @@ fn actual_installed_inspector_persists_plain_family_style_and_reports_missing_ch
             "{source}\nplum.text.installed_fonts=fixture_fonts;register(plum.plugin);plum.plugin.__phase('ready');assert(plum.config.get('font_choice').family=='Hack');plum.plugin.__run('inspect-installed',{{}});assert(not plum.config.get('last_report').fallback);plum.config.set('font_choice',{{family='Removed Family',style='Regular'}});plum.plugin.__run('inspect-installed',{{}});assert(plum.config.get('last_report').fallback)"
         ),
     );
-    assert!(
-        h.take_plugin_out()
-            .notices
-            .iter()
-            .any(|s| s.0.contains("unavailable"))
-    );
+    assert!(h.take_plugin_out().notices.iter().any(|s| s.0.contains("unavailable")));
     clear(&h);
 }
 
@@ -741,18 +652,8 @@ fn controlled_windows_font_handle_blocks_concurrent_mutation_and_releases_the_fi
     let inventory = native::collect(vec![t.fonts()], "", 512, &mut || true).unwrap();
     let face = &inventory.faces[0];
     let file = native::open_checked(face, &inventory.roots).unwrap();
-    assert!(
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&face.path)
-            .is_err()
-    );
+    assert!(std::fs::OpenOptions::new().write(true).open(&face.path).is_err());
     assert!(std::fs::remove_file(&face.path).is_err());
     drop(file);
-    assert!(
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&face.path)
-            .is_ok()
-    );
+    assert!(std::fs::OpenOptions::new().write(true).open(&face.path).is_ok());
 }

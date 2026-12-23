@@ -5,15 +5,7 @@ use crate::lua::{
 };
 use std::time::{Duration, Instant};
 fn host(memory: usize, native: usize) -> (Host, NativeBudget) {
-    let h = Host::new(
-        Limits {
-            memory,
-            time: Duration::from_secs(15),
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory, time: Duration::from_secs(15), ..Default::default() }, []).unwrap();
     let budget = NativeBudget::isolated(native);
     h.lua.set_app_data(budget.clone());
     (h, budget)
@@ -25,11 +17,7 @@ fn exact_rational_large_ticks_counts_palette_and_source_close_are_independent() 
     let (h, budget) = host(8 * 1024 * 1024, 16 * 1024 * 1024);
     h.run("exact.lua",&format!("{SOURCE}held=source:note_plan({OPTIONS});source:close();local info=held:info();assert(info.note_count==3 and info.end_tick==9007199254740999 and info.index_bytes==32 and info.order=='line_time' and info.palette_base==1);local a=held:next(1);assert(a.start[1]==9007199254740993 and a.gate[1]==3 and a.key[1]==61 and a.velocity[1]==99 and a.palette[1]==1);local b=held:next(1);assert(b.start[1]==9007199254740997 and b.gate[1]==2 and b.palette[1]==2);local c=held:next(1);assert(c.start[1]==9007199254740993 and c.gate[1]==4 and c.key[1]==60);assert(held:info().done and held:info().remaining==0 and #held:next().start==0);held:reset();assert(held:info().read==0 and #held:next().start==3);local p=held:palette();p[1][1]=0;assert(held:palette()[1][1]==255)")).unwrap();
     h.lua.gc_collect().unwrap();
-    assert_eq!(
-        budget.used(),
-        METADATA_BYTES,
-        "expired global keeps metadata only"
-    );
+    assert_eq!(budget.used(), METADATA_BYTES, "expired global keeps metadata only");
     h.run("expired.lua","assert(not pcall(function()held:info()end));assert(not pcall(function()held:next()end));held=nil;collectgarbage('collect')").unwrap();
     assert_eq!(budget.used(), 0);
 }
@@ -53,24 +41,10 @@ fn packed_pages_match_native_sorted_notes_for_both_key_modes_orientations_and_sp
                             }
                         })
                         .collect::<Vec<_>>();
-                    let bytes = pixels
-                        .iter()
-                        .flat_map(|p| p.iter().copied())
-                        .collect::<Vec<_>>();
-                    h.lua
-                        .globals()
-                        .set("pixels", h.lua.create_string(&bytes).unwrap())
-                        .unwrap();
-                    let orient = if orientation == im::Orientation::PianoRoll {
-                        "piano_roll"
-                    } else {
-                        "upstream"
-                    };
-                    let cut = if split == im::SplitFrom::ImageStart {
-                        "image"
-                    } else {
-                        "note"
-                    };
+                    let bytes = pixels.iter().flat_map(|p| p.iter().copied()).collect::<Vec<_>>();
+                    h.lua.globals().set("pixels", h.lua.create_string(&bytes).unwrap()).unwrap();
+                    let orient = if orientation == im::Orientation::PianoRoll { "piano_roll" } else { "upstream" };
+                    let cut = if split == im::SplitFrom::ImageStart { "image" } else { "note" };
                     let source = format!(
                         "local source=plum.images.from_rgba(17,5,pixels);local p=source:note_plan{{palette={{{{255,0,0}},{{0,0,255}}}},keys={keys},first_key={first},orientation='{orient}',pixel_notes={pixel},max_length=4,split='{cut}',tick_numerator=7,velocity=98}};local all={{}};for _,page in ipairs({{1,7,4096}})do p:reset();local rows={{}};while true do local b=p:next(page);if #b.start==0 then break end;for i=1,#b.start do rows[#rows+1]=string.format('%d,%d,%d,%d,%d',b.start[i],b.gate[i],b.key[i],b.velocity[i],b.palette[i]-1)end end;all[#all+1]=table.concat(rows,';')end;assert(all[1]==all[2] and all[2]==all[3]);return all[1]"
                     );
@@ -81,10 +55,7 @@ fn packed_pages_match_native_sorted_notes_for_both_key_modes_orientations_and_sp
                         .split(';')
                         .filter(|s| !s.is_empty())
                         .map(|s| {
-                            let n = s
-                                .split(',')
-                                .map(|n| n.parse::<u64>().unwrap())
-                                .collect::<Vec<_>>();
+                            let n = s.split(',').map(|n| n.parse::<u64>().unwrap()).collect::<Vec<_>>();
                             plumspirit_engine::transform::paste::ColorNote {
                                 start: n[0],
                                 dur: n[1],
@@ -95,11 +66,7 @@ fn packed_pages_match_native_sorted_notes_for_both_key_modes_orientations_and_sp
                         })
                         .collect::<Vec<_>>();
                     actual.sort_unstable();
-                    let lines = if orientation == im::Orientation::PianoRoll {
-                        height
-                    } else {
-                        w
-                    };
+                    let lines = if orientation == im::Orientation::PianoRoll { height } else { w };
                     let settings = im::Settings {
                         keys: if keys == 128 {
                             plumspirit_engine::model::project::KeyRange::Standard
@@ -117,9 +84,7 @@ fn packed_pages_match_native_sorted_notes_for_both_key_modes_orientations_and_sp
                         velocity: 98,
                         ..Default::default()
                     };
-                    let expected =
-                        im::convert(&Rgba::new(w, height, pixels).unwrap(), &settings, 10000)
-                            .unwrap();
+                    let expected = im::convert(&Rgba::new(w, height, pixels).unwrap(), &settings, 10000).unwrap();
                     assert_eq!(actual, expected.notes);
                 }
             }
@@ -153,7 +118,12 @@ fn strict_options_domains_and_packed_page_validation_do_not_advance_on_failure()
     ];
     for options in bad_options {
         let (h, budget) = host(8 * 1024 * 1024, 1024 * 1024);
-        let e=h.run("invalid.lua",&format!("local s=plum.images.from_rgba(1,1,string.char(1,2,3,255));return s:note_plan({options})")).unwrap_err();
+        let e = h
+            .run(
+                "invalid.lua",
+                &format!("local s=plum.images.from_rgba(1,1,string.char(1,2,3,255));return s:note_plan({options})"),
+            )
+            .unwrap_err();
         assert_eq!(e.category, Category::Runtime, "{options}: {e:?}");
         h.lua.gc_collect().unwrap();
         assert_eq!(budget.used(), 0);
@@ -167,11 +137,18 @@ fn attempt_pixel_work_and_native_reservations_are_bounded_and_closed_metadata_is
     h.run("attempts.lua","local s=plum.images.from_rgba(1,1,string.char(1,2,3,255));held={};for i=1,16 do held[i]=s:note_plan{palette={{1,2,3}}};assert(held[i]:close())end;assert(not pcall(function()s:note_plan{palette={{1,2,3}}}end));collectgarbage('collect')").unwrap();
     h.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), 16 * METADATA_BYTES);
-    h.run("gc.lua", "held=nil;collectgarbage('collect')")
-        .unwrap();
+    h.run("gc.lua", "held=nil;collectgarbage('collect')").unwrap();
     assert_eq!(budget.used(), 0);
     let (h, budget) = host(8 * 1024 * 1024, METADATA_BYTES - 1);
-    assert_eq!(h.run("preflight.lua","local s=plum.images.from_rgba(1,1,string.char(1,2,3,255));s:note_plan{palette={{1,2,3}}}").unwrap_err().category,Category::Budget);
+    assert_eq!(
+        h.run(
+            "preflight.lua",
+            "local s=plum.images.from_rgba(1,1,string.char(1,2,3,255));s:note_plan{palette={{1,2,3}}}"
+        )
+        .unwrap_err()
+        .category,
+        Category::Budget
+    );
     h.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), 0);
     let (h, _) = host(16 * 1024 * 1024, 64 * 1024 * 1024);
@@ -188,11 +165,7 @@ fn million_pixel_notes_stream_under_eight_mib_lua_with_exact_estimate() {
 #[test]
 fn real_worker_cancellation_inside_native_palette_indexing_releases_data_and_worker_recovers() {
     let mut worker = ScriptWorker::spawn(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            time: Duration::from_secs(15),
-            ..Default::default()
-        },
+        Limits { memory: 16 * 1024 * 1024, time: Duration::from_secs(15), ..Default::default() },
         vec![],
         &Scripts::default(),
     )
@@ -208,10 +181,7 @@ fn real_worker_cancellation_inside_native_palette_indexing_releases_data_and_wor
     let result = worker.wait(Duration::from_secs(5)).unwrap();
     assert_eq!(result.result.unwrap_err().category, Category::Canceled);
     worker.submit(ScriptJob{file:"recovery.lua".into(),source:"local s=plum.images.from_rgba(1,1,string.char(1,2,3,255));local p=s:note_plan{palette={{1,2,3}}};return p:info().note_count".into(),world:None,time_limit:None}).unwrap();
-    assert_eq!(
-        worker.wait(Duration::from_secs(5)).unwrap().result.unwrap(),
-        Plain::Integer(1)
-    );
+    assert_eq!(worker.wait(Duration::from_secs(5)).unwrap().result.unwrap(), Plain::Integer(1));
 }
 
 fn native_fixture(h: &Host, width: u32, height: u32) {
@@ -260,8 +230,7 @@ fn native_and_lua_page_allocation_failures_do_not_commit_read_progress() {
             "hold_budget",
             h.lua
                 .create_function(move |_, ()| {
-                    *sink.borrow_mut() =
-                        Some(pool.reserve(16 * 1024 * 1024 - pool.used() - 16).unwrap());
+                    *sink.borrow_mut() = Some(pool.reserve(16 * 1024 * 1024 - pool.used() - 16).unwrap());
                     Ok(())
                 })
                 .unwrap(),
@@ -280,32 +249,7 @@ fn native_and_lua_page_allocation_failures_do_not_commit_read_progress() {
                 .unwrap(),
         )
         .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     h.run("page-failure.lua","local s=fixture_image();local p=s:note_plan{palette={{1,2,3}},pixel_notes=true};hold_budget();assert(not pcall(function()p:next(4096)end));release_budget();assert(p:info().read==0);limit_vm();local ok=pcall(function()p:next(4096)end);restore_vm();assert(not ok);assert(p:info().read==0);assert(p:next(1).start[1]==0 and p:info().read==1)").unwrap();
     h.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), 0);
@@ -313,13 +257,7 @@ fn native_and_lua_page_allocation_failures_do_not_commit_read_progress() {
 #[test]
 fn failed_job_eagerly_expires_plan_data_and_next_job_gets_fresh_creation_quota() {
     let (h, budget) = host(8 * 1024 * 1024, 16 * 1024 * 1024);
-    assert!(
-        h.run(
-            "fail.lua",
-            &format!("{SOURCE}failed=source:note_plan({OPTIONS});error('after plan')")
-        )
-        .is_err()
-    );
+    assert!(h.run("fail.lua", &format!("{SOURCE}failed=source:note_plan({OPTIONS});error('after plan')")).is_err());
     h.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), METADATA_BYTES);
     h.run("recover.lua","assert(not pcall(function()failed:info()end));failed=nil;collectgarbage('collect');local s=plum.images.from_rgba(1,1,string.char(1,2,3,255));for i=1,16 do local p=s:note_plan{palette={{1,2,3}}};p:close()end").unwrap();
@@ -335,23 +273,17 @@ fn documentation_examples() -> Vec<&'static str> {
         .split("## The sandbox")
         .next()
         .unwrap();
-    section
-        .split("```lua\n")
-        .skip(1)
-        .map(|s| s.split("```").next().unwrap())
-        .collect()
+    section.split("```lua\n").skip(1).map(|s| s.split("```").next().unwrap()).collect()
 }
 #[test]
 fn published_pure_plan_example_executes_verbatim() {
     let (h, budget) = host(8 * 1024 * 1024, 16 * 1024 * 1024);
-    h.run("published-plan.lua", documentation_examples()[0])
-        .unwrap();
+    h.run("published-plan.lua", documentation_examples()[0]).unwrap();
     h.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), 0);
 }
 #[test]
-fn published_writer_composition_is_deterministic_preview_apply_one_undo_and_redo_in_both_key_modes()
-{
+fn published_writer_composition_is_deterministic_preview_apply_one_undo_and_redo_in_both_key_modes() {
     use crate::lua::{Capability, World};
     use plumspirit_engine::{
         history::{History, HistoryLimits},
@@ -375,16 +307,9 @@ fn published_writer_composition_is_deterministic_preview_apply_one_undo_and_redo
             .unwrap()
         };
         let original = encode(&doc);
-        let h = Host::new(
-            Limits::default(),
-            [Capability::ReadProject, Capability::EditNotes],
-        )
-        .unwrap();
+        let h = Host::new(Limits::default(), [Capability::ReadProject, Capability::EditNotes]).unwrap();
         let bind = |h: &Host, doc: &Arc<PlumDocument>, history: &History| {
-            h.set_world(Some(World::new(
-                Arc::clone(doc),
-                history.incarnations().snapshot(),
-            )))
+            h.set_world(Some(World::new(Arc::clone(doc), history.incarnations().snapshot())))
         };
         bind(&h, &doc, &history);
         h.run("published-writer-preview.lua", source).unwrap();
@@ -404,67 +329,37 @@ fn published_writer_composition_is_deterministic_preview_apply_one_undo_and_redo
         drop(commits);
         assert_eq!(doc.note_count(), 2);
         if keys == KeyRange::Extended256 {
-            assert!(
-                plumspirit_engine::midi::export_to_bytes(&doc).is_err(),
-                "standard MIDI refusal is preserved"
-            );
+            assert!(plumspirit_engine::midi::export_to_bytes(&doc).is_err(), "standard MIDI refusal is preserved");
         }
         let applied = encode(&doc);
         assert_ne!(applied, original);
-        history
-            .undo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
+        history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
         assert_eq!(encode(&doc), original);
         assert!(!history.can_undo());
-        history
-            .redo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
+        history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
         assert_eq!(encode(&doc), applied);
     }
 }
 
 fn writer_fixture(
-    keys: u16,
-    limits: Limits,
-) -> (
-    Host,
-    NativeBudget,
-    Arc<plumspirit_engine::model::PlumDocument>,
-    plumspirit_engine::history::History,
-) {
+    keys: u16, limits: Limits,
+) -> (Host, NativeBudget, Arc<plumspirit_engine::model::PlumDocument>, plumspirit_engine::history::History) {
     use crate::lua::{Capability, World};
     use plumspirit_engine::{
         history::{History, HistoryLimits},
         model::{Bpm, PlumDocument, project::KeyRange},
     };
     let mut doc = PlumDocument::new_project("Native image writer".into(), Bpm::DEFAULT, 960);
-    doc.project_mut().keys = if keys == 256 {
-        KeyRange::Extended256
-    } else {
-        KeyRange::Standard
-    };
+    doc.project_mut().keys = if keys == 256 { KeyRange::Extended256 } else { KeyRange::Standard };
     doc.add_track().unwrap();
     let doc = Arc::new(doc);
     let mut history = History::new(HistoryLimits::default());
     history.reset(false);
     history.observe_ids(&doc);
-    let h = Host::new(
-        limits,
-        [
-            Capability::ReadProject,
-            Capability::EditNotes,
-            Capability::EditTracks,
-        ],
-    )
-    .unwrap();
+    let h = Host::new(limits, [Capability::ReadProject, Capability::EditNotes, Capability::EditTracks]).unwrap();
     let budget = NativeBudget::isolated(256 * 1024 * 1024);
     h.lua.set_app_data(budget.clone());
-    h.set_world(Some(World::new(
-        Arc::clone(&doc),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
     (h, budget, doc, history)
 }
 const SMALL_PLAN: &str = "local source=plum.images.from_rgba(3,2,string.char(255,0,0,255,0,0,255,255,255,0,0,255,0,0,255,255,0,0,0,0,255,0,0,255));local plan=source:note_plan{palette={{255,0,0},{0,0,255}},first_key=60,tick_numerator=3,tick_denominator=2};source:close();";
@@ -478,39 +373,18 @@ fn native_writer_mapped_subchannels_remaining_data_preview_apply_undo_redo_both_
         );
         h.run("mapped-preview.lua", &source).unwrap();
         let preview = h.take_commits().unwrap();
-        let records = preview
-            .result()
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.record())
-            .collect::<Vec<_>>();
+        let records = preview.result().track(0).unwrap().notes.iter().map(|n| n.record()).collect::<Vec<_>>();
         assert_eq!(
             records
                 .iter()
-                .map(|r| (
-                    r.start_tick,
-                    r.duration_ticks,
-                    r.attrs.pitch(),
-                    r.sub.0,
-                    r.attrs.channel()
-                ))
+                .map(|r| (r.start_tick, r.duration_ticks, r.attrs.pitch(), r.sub.0, r.attrs.channel()))
                 .collect::<Vec<_>>(),
-            vec![
-                (0, 1, 60, 2, 15),
-                (1, 2, 61, 2, 15),
-                (3, 1, 61, 1, 3),
-                (3, 1, 60, 1, 3)
-            ]
+            vec![(0, 1, 60, 2, 15), (1, 2, 61, 2, 15), (3, 1, 61, 1, 3), (3, 1, 60, 1, 3)]
         );
         let expected = preview.result().export_fingerprint();
         assert_eq!(doc.note_count(), 0);
         drop(preview);
-        h.set_world(Some(World::new(
-            Arc::clone(&doc),
-            history.incarnations().snapshot(),
-        )));
+        h.set_world(Some(World::new(Arc::clone(&doc), history.incarnations().snapshot())));
         h.run("mapped-apply.lua", &source).unwrap();
         let mut commits = h.take_commits().unwrap();
         assert_eq!(commits.result().export_fingerprint(), expected);
@@ -519,17 +393,11 @@ fn native_writer_mapped_subchannels_remaining_data_preview_apply_undo_redo_both_
         commits.apply(&mut history, &mut doc).unwrap();
         drop(commits);
         assert_eq!(doc.note_count(), 4);
-        history
-            .undo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
+        history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
         assert_eq!(doc.note_count(), 0);
         assert_eq!(doc.track(0).unwrap().subchannels().len(), 1);
         assert!(!history.can_undo());
-        history
-            .redo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
+        history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
         assert_eq!(doc.export_fingerprint(), expected);
         h.lua.gc_collect().unwrap();
         assert_eq!(budget.used(), 0);
@@ -537,13 +405,7 @@ fn native_writer_mapped_subchannels_remaining_data_preview_apply_undo_redo_both_
 }
 #[test]
 fn native_writer_skip_only_and_partial_maps_charge_actual_output_and_consume_remaining_input() {
-    let (h, _, doc, _) = writer_fixture(
-        128,
-        Limits {
-            max_output_notes: 3,
-            ..Default::default()
-        },
-    );
+    let (h, _, doc, _) = writer_fixture(128, Limits { max_output_notes: 3, ..Default::default() });
     h.run("skip-colors.lua",&format!("{SMALL_PLAN}local t=plum.project.current():track(1);local main=t:subchannels()[1];local tx=plum.transaction{{}};local w=tx:note_writer(t);assert(w:append_plan(plan,{{false,false}})==0 and plan:info().done and w:info().notes==0);plan:reset();assert(w:append_plan(plan,{{main,false}})==3);assert(w:finish()==3);plan:reset();local other=tx:note_writer(t);assert(other:append_plan(plan,{{false,false}})==0);plan:reset();assert(not pcall(function()other:append_plan(plan)end));assert(plan:info().read==0 and other:info().state=='failed');other:cancel();tx:commit()")).unwrap();
     let commits = h.take_commits().unwrap();
     assert_eq!(commits.result().note_count(), 3);
@@ -552,17 +414,8 @@ fn native_writer_skip_only_and_partial_maps_charge_actual_output_and_consume_rem
 #[test]
 fn native_writer_strict_mapping_failures_poison_private_stage_without_advancing_plan() {
     let invalid = [
-        "true",
-        "{}",
-        "{false}",
-        "{false,false,false}",
-        "{[1]=false,[3]=false}",
-        "{false,false,x=1}",
-        "{true,false}",
-        "{0,false}",
-        "{t,false}",
-        "{other:subchannels()[1],false}",
-        "setmetatable({false,false},{})",
+        "true", "{}", "{false}", "{false,false,false}", "{[1]=false,[3]=false}", "{false,false,x=1}", "{true,false}",
+        "{0,false}", "{t,false}", "{other:subchannels()[1],false}", "setmetatable({false,false},{})",
     ];
     for map in invalid {
         let (h, budget, doc, _) = writer_fixture(128, Limits::default());
@@ -587,10 +440,7 @@ fn native_writer_subtrack_owned_linked_clip_local_ticks_and_high_key_validation(
 }
 #[test]
 fn native_writer_stale_target_and_removed_subchannel_leave_plan_unread() {
-    for change in [
-        "tx:insert_notes(t,{{start=20,gate=1,key=70}})",
-        "tx:delete_subchannel(sub)",
-    ] {
+    for change in ["tx:insert_notes(t,{{start=20,gate=1,key=70}})", "tx:delete_subchannel(sub)"] {
         let (h, _, doc, _) = writer_fixture(128, Limits::default());
         h.run("stale-image-target.lua",&format!("{SMALL_PLAN}local t=plum.project.current():track(1);local tx=plum.transaction{{}};local sub=tx:add_subchannel(t);local w=tx:note_writer(t);{change};assert(not pcall(function()w:append_plan(plan,{{sub,sub}})end));assert(plan:info().read==0 and w:info().state=='failed');tx:cancel()")).unwrap();
         assert!(h.take_commits().is_none());
@@ -599,14 +449,8 @@ fn native_writer_stale_target_and_removed_subchannel_leave_plan_unread() {
 }
 #[test]
 fn million_native_image_notes_finish_with_eight_mib_lua_and_one_insertion() {
-    let (h, budget, doc, _) = writer_fixture(
-        128,
-        Limits {
-            memory: 8 * 1024 * 1024,
-            time: Duration::from_secs(60),
-            ..Default::default()
-        },
-    );
+    let (h, budget, doc, _) =
+        writer_fixture(128, Limits { memory: 8 * 1024 * 1024, time: Duration::from_secs(60), ..Default::default() });
     native_fixture(&h, 16384, 64);
     h.run("million-native-writer.lua","local s=fixture_image();local p=s:note_plan{palette={{1,2,3}},pixel_notes=true,tick_numerator=3,tick_denominator=2,first_key=64};s:close();local t=plum.project.current():track(1);local tx=plum.transaction{};local w=tx:note_writer(t);assert(w:append_plan(p)==1048576 and p:info().done and t:notes():count()==0);p:close();assert(w:finish()==1048576);tx:commit()").unwrap();
     let commits = h.take_commits().unwrap();
@@ -630,10 +474,7 @@ fn native_writer_allocation_refusal_releases_stage_and_does_not_consume_plan() {
             "hold_native",
             h.lua
                 .create_function(move |_, ()| {
-                    *sink.borrow_mut() = Some(
-                        pool.reserve(256 * 1024 * 1024 - pool.used() - 16)
-                            .map_err(|e| e.lua())?,
-                    );
+                    *sink.borrow_mut() = Some(pool.reserve(256 * 1024 * 1024 - pool.used() - 16).map_err(|e| e.lua())?);
                     Ok(())
                 })
                 .unwrap(),
@@ -673,10 +514,7 @@ fn native_reader_mid_scan_cancellation_returns_no_partial_progress() {
                         reader.visit(lua, |_| {
                             count += 1;
                             if count == 4097 {
-                                Err(stop(
-                                    Category::Canceled,
-                                    "Controlled native consumer cancellation.",
-                                ))
+                                Err(stop(Category::Canceled, "Controlled native consumer cancellation."))
                             } else {
                                 Ok(())
                             }
@@ -700,8 +538,7 @@ fn native_image_append_preserves_authoritative_group_ancestor_locks_at_finish() 
 #[test]
 fn published_native_plan_writer_example_executes_verbatim() {
     let (h, _, doc, _) = writer_fixture(128, Limits::default());
-    h.run("published-native-writer.lua", documentation_examples()[2])
-        .unwrap();
+    h.run("published-native-writer.lua", documentation_examples()[2]).unwrap();
     assert_eq!(h.take_commits().unwrap().result().note_count(), 2);
     assert_eq!(doc.note_count(), 0);
 }
@@ -711,11 +548,7 @@ fn real_worker_cancel_during_native_writer_ingestion_has_no_commit_and_recovers(
     let (_, _, doc, history) = writer_fixture(128, Limits::default());
     let world = World::new(Arc::clone(&doc), history.incarnations().snapshot());
     let mut worker = ScriptWorker::spawn(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            time: Duration::from_secs(15),
-            ..Default::default()
-        },
+        Limits { memory: 16 * 1024 * 1024, time: Duration::from_secs(15), ..Default::default() },
         vec![Capability::ReadProject, Capability::EditNotes],
         &Scripts::default(),
     )
@@ -739,8 +572,5 @@ fn real_worker_cancel_during_native_writer_ingestion_has_no_commit_and_recovers(
             time_limit: None,
         })
         .unwrap();
-    assert_eq!(
-        worker.wait(Duration::from_secs(5)).unwrap().result.unwrap(),
-        Plain::Integer(7)
-    );
+    assert_eq!(worker.wait(Duration::from_secs(5)).unwrap().result.unwrap(), Plain::Integer(7));
 }

@@ -55,11 +55,7 @@ impl Facts {
                 && r.width() <= 1_000_000.0
                 && r.height() <= 1_000_000.0
         };
-        if !rect_valid(rect)
-            || !self.scale().is_finite()
-            || self.scale() <= 0.0
-            || self.scale() > 32.0
-        {
+        if !rect_valid(rect) || !self.scale().is_finite() || self.scale() <= 0.0 || self.scale() > 32.0 {
             return false;
         }
         match self {
@@ -67,13 +63,11 @@ impl Facts {
                 matches!(f.view.pitch.top, 127 | 255)
                     && (-i128::from(u64::MAX)..=i128::from(u64::MAX)).contains(&f.shift)
                     && f.view.time.pixels_per_tick.is_finite()
-                    && (plumspirit_engine::view::MIN_PIXELS_PER_TICK
-                        ..=plumspirit_engine::view::MAX_PIXELS_PER_TICK)
+                    && (plumspirit_engine::view::MIN_PIXELS_PER_TICK..=plumspirit_engine::view::MAX_PIXELS_PER_TICK)
                         .contains(&f.view.time.pixels_per_tick)
                     && f.view.pitch.scroll_rows.is_finite()
                     && f.view.pitch.row_height.is_finite()
-                    && (plumspirit_engine::view::MIN_ROW_HEIGHT
-                        ..=plumspirit_engine::view::MAX_ROW_HEIGHT)
+                    && (plumspirit_engine::view::MIN_ROW_HEIGHT..=plumspirit_engine::view::MAX_ROW_HEIGHT)
                         .contains(&f.view.pitch.row_height)
             }
             Self::Player(f) => {
@@ -112,12 +106,7 @@ impl Capture {
             self.player = None;
         }
     }
-    pub fn sample(
-        &mut self,
-        index: usize,
-        stamp: ProjectStamp,
-        facts: Option<Facts>,
-    ) -> Option<Snapshot> {
+    pub fn sample(&mut self, index: usize, stamp: ProjectStamp, facts: Option<Facts>) -> Option<Snapshot> {
         if index >= self.last.len() {
             return None;
         }
@@ -128,21 +117,13 @@ impl Capture {
         if let Some(previous) = self.last[index].filter(|s| s.stamp == stamp && s.facts == facts) {
             return Some(previous);
         }
-        let Some(sequence) = self
-            .sequence
-            .checked_add(1)
-            .filter(|n| *n <= ticks::MAX_LUA_TICK)
-        else {
+        let Some(sequence) = self.sequence.checked_add(1).filter(|n| *n <= ticks::MAX_LUA_TICK) else {
             self.last = [None, None];
             self.enabled = false;
             return None;
         };
         self.sequence = sequence;
-        let snapshot = Snapshot {
-            stamp,
-            revision: self.sequence,
-            facts,
-        };
+        let snapshot = Snapshot { stamp, revision: self.sequence, facts };
         self.last[index] = Some(snapshot);
         Some(snapshot)
     }
@@ -162,9 +143,7 @@ struct View {
     _metadata: Reservation,
 }
 pub(super) fn reference(lua: &Lua, value: &mlua::AnyUserData) -> mlua::Result<Snapshot> {
-    let view = value
-        .borrow::<View>()
-        .map_err(|_| bad("Publish using an opaque native view snapshot."))?;
+    let view = value.borrow::<View>().map_err(|_| bad("Publish using an opaque native view snapshot."))?;
     check(lua, &view)?;
     Ok(view.snapshot)
 }
@@ -182,15 +161,8 @@ fn check(lua: &Lua, view: &View) -> mlua::Result<()> {
     super::reactive::check_read(lua)?;
     notes::check_budget(lua)?;
     view.lease.check().map_err(|e| e.lua())?;
-    if !lua.app_data_ref::<Session>().is_some_and(|s| {
-        s.lease
-            .as_ref()
-            .is_some_and(|l| Arc::ptr_eq(l, &view.lease))
-    }) {
-        return Err(stop(
-            Category::Expired,
-            "This view snapshot belongs to a finished job.",
-        ));
+    if !lua.app_data_ref::<Session>().is_some_and(|s| s.lease.as_ref().is_some_and(|l| Arc::ptr_eq(l, &view.lease))) {
+        return Err(stop(Category::Expired, "This view snapshot belongs to a finished job."));
     }
     Ok(())
 }
@@ -254,9 +226,7 @@ fn roll(view: &View) -> mlua::Result<ViewFrame> {
 }
 fn shifted(tick: u64, shift: i128) -> Option<i64> {
     let result = i128::from(tick).checked_add(shift)?;
-    (0..=i128::from(i64::MAX))
-        .contains(&result)
-        .then_some(result as i64)
+    (0..=i128::from(i64::MAX)).contains(&result).then_some(result as i64)
 }
 impl UserData for View {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
@@ -295,8 +265,7 @@ impl UserData for View {
             point(
                 lua,
                 f.view.time.tick_to_x(tick) / f64::from(f.rect.width()),
-                (f.view.pitch.pitch_top_y(key as u8) + f.view.pitch.row_height / 2.0)
-                    / f64::from(f.rect.height()),
+                (f.view.pitch.pitch_top_y(key as u8) + f.view.pitch.row_height / 2.0) / f64::from(f.rect.height()),
             )
         });
         m.add_method("uv_to_note", |lua, view, (u, v): (f64, f64)| {
@@ -313,29 +282,18 @@ impl UserData for View {
             t.set("key", f.view.pitch.y_to_pitch(y))?;
             t.set(
                 "pitch_position",
-                f64::from(f.view.pitch.top) + 0.5
-                    - f.view.pitch.scroll_rows
-                    - y / f.view.pitch.row_height,
+                f64::from(f.view.pitch.top) + 0.5 - f.view.pitch.scroll_rows - y / f.view.pitch.row_height,
             )?;
-            t.set(
-                "inside",
-                (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v),
-            )?;
+            t.set("inside", (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v))?;
             Ok(t)
         });
         m.add_method("local_to_song", |lua, view, tick: Value| {
             check(lua, view)?;
-            Ok(shifted(
-                ticks::from_lua(&tick, "Local tick")?,
-                roll(view)?.shift,
-            ))
+            Ok(shifted(ticks::from_lua(&tick, "Local tick")?, roll(view)?.shift))
         });
         m.add_method("song_to_local", |lua, view, tick: Value| {
             check(lua, view)?;
-            Ok(shifted(
-                ticks::from_lua(&tick, "Song tick")?,
-                -roll(view)?.shift,
-            ))
+            Ok(shifted(ticks::from_lua(&tick, "Song tick")?, -roll(view)?.shift))
         });
     }
 }
@@ -350,19 +308,9 @@ pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
                 "player" => 1,
                 _ => return Err(bad("View surface must be 'piano_roll' or 'player'.")),
             };
-            let grants = lua
-                .app_data_ref::<super::handles::Granted>()
-                .map(|g| Arc::clone(&g.0))
-                .unwrap_or_default();
+            let grants = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
             Host::require(&grants, Capability::UiOverlay)?;
-            Host::require(
-                &grants,
-                if index == 0 {
-                    Capability::ReadProject
-                } else {
-                    Capability::ReadPlayback
-                },
-            )?;
+            Host::require(&grants, if index == 0 { Capability::ReadProject } else { Capability::ReadPlayback })?;
             let lease = lua
                 .app_data_ref::<Session>()
                 .and_then(|s| s.lease.clone())
@@ -372,30 +320,18 @@ pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
                 .app_data_ref::<super::handles::WorldSlot>()
                 .and_then(|w| w.0.as_ref().and_then(|w| w.info.views[index]))
                 .or_else(|| {
-                    lua.app_data_ref::<super::reactive::Scope>().and_then(|s| {
-                        s.delivery
-                            .as_ref()
-                            .filter(|d| d.valid())
-                            .and_then(|d| d.views[index])
-                    })
+                    lua.app_data_ref::<super::reactive::Scope>()
+                        .and_then(|s| s.delivery.as_ref().filter(|d| d.valid()).and_then(|d| d.views[index]))
                 });
             let Some(snapshot) = snapshot else {
                 return Ok(None);
             };
             if lease.project != Some(snapshot.stamp) || !snapshot.facts.valid() {
-                return Err(stop(
-                    Category::Expired,
-                    "This native view no longer matches the project snapshot.",
-                ));
+                return Err(stop(Category::Expired, "This native view no longer matches the project snapshot."));
             }
-            let mut slot = lua
-                .app_data_mut::<Slot>()
-                .ok_or_else(|| bad("View snapshots are unavailable."))?;
+            let mut slot = lua.app_data_mut::<Slot>().ok_or_else(|| bad("View snapshots are unavailable."))?;
             if slot.count >= MAX_SNAPSHOTS {
-                return Err(stop(
-                    Category::Budget,
-                    "At most32view snapshots may be captured in one job.",
-                ));
+                return Err(stop(Category::Budget, "At most32view snapshots may be captured in one job."));
             }
             let budget = lua
                 .app_data_ref::<NativeBudget>()
@@ -403,11 +339,7 @@ pub(super) fn install(lua: &Lua, ui: &Table) -> mlua::Result<()> {
                 .ok_or_else(|| bad("View accounting is unavailable."))?;
             let metadata = budget.reserve(SNAPSHOT_BYTES).map_err(|e| e.lua())?;
             slot.count += 1;
-            Ok(Some(View {
-                snapshot,
-                lease,
-                _metadata: metadata,
-            }))
+            Ok(Some(View { snapshot, lease, _metadata: metadata }))
         })?,
     )
 }

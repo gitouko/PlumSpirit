@@ -1,6 +1,5 @@
-//! Separately authorized transaction responses to read-only observation.
-//! Native snapshots are detached before author code runs. Exact native counters
-//! validate the source again before its one transaction is bound to the live root.
+//! Separately authorized transaction responses to read-only observation. Native snapshots are detached before author
+//! code runs. Exact native counters validate the source again before its one transaction is bound to the live root.
 use super::bridge::{NativeBudget, ProjectStamp, Reservation};
 use super::reactive::Delivery;
 use super::structured::Payload;
@@ -65,15 +64,8 @@ impl SnapshotGuard {
         {
             return false;
         }
-        self.tracks
-            .iter()
-            .zip(doc.tracks())
-            .all(|(a, t)| *a == track_state(t))
-            && self
-                .contents
-                .iter()
-                .zip(doc.clips().contents())
-                .all(|(a, c)| *a == content_state(c))
+        self.tracks.iter().zip(doc.tracks()).all(|(a, t)| *a == track_state(t))
+            && self.contents.iter().zip(doc.clips().contents()).all(|(a, c)| *a == content_state(c))
     }
 }
 fn track_state(t: &plumspirit_engine::model::Track) -> TrackState {
@@ -88,11 +80,7 @@ fn track_state(t: &plumspirit_engine::model::Track) -> TrackState {
     }
 }
 fn content_state(c: &plumspirit_engine::model::OwnedContent) -> ContentState {
-    ContentState {
-        id: c.id,
-        notes: c.notes.revision(),
-        events: c.events_revision(),
-    }
+    ContentState { id: c.id, notes: c.notes.revision(), events: c.events_revision() }
 }
 /// Cheap admission before the App captures history/UI metadata. Native IDs
 /// (including Subchannels/placements/groups) are bounded independently of notes.
@@ -116,10 +104,7 @@ pub fn metadata_eligible(doc: &PlumDocument) -> bool {
 }
 /// Cost follows the native derived clone: payload Arcs are shared, selection and
 /// ordinary metadata are copied. Deliberately conservative for B-tree/allocator cost.
-fn snapshot_bytes<E>(
-    doc: &PlumDocument,
-    mut check: impl FnMut() -> Result<(), E>,
-) -> Result<usize, E> {
+fn snapshot_bytes<E>(doc: &PlumDocument, mut check: impl FnMut() -> Result<(), E>) -> Result<usize, E> {
     use std::mem::size_of_val;
     let mut bytes = std::mem::size_of::<PlumDocument>();
     macro_rules! add {
@@ -192,16 +177,11 @@ fn snapshot_bytes<E>(
 
 /// The live Arc is dropped before returning: Lua calculation never pins it.
 pub fn detach(
-    mut world: World,
-    delivery: &Delivery,
-    budget: &NativeBudget,
-    mut check: impl FnMut() -> Result<(), ScriptError>,
+    mut world: World, delivery: &Delivery, budget: &NativeBudget, mut check: impl FnMut() -> Result<(), ScriptError>,
 ) -> Result<(World, SnapshotGuard), ScriptError> {
     check()?;
     let doc = &world.doc;
-    let objects = doc
-        .track_count()
-        .saturating_add(doc.clips().contents().len());
+    let objects = doc.track_count().saturating_add(doc.clips().contents().len());
     if !metadata_eligible(doc) {
         return Err(failure(
             Category::Budget,
@@ -213,15 +193,11 @@ pub fn detach(
     let mut payload = 0usize;
     for t in doc.tracks() {
         check()?;
-        payload = payload
-            .saturating_add(t.notes.heap_bytes())
-            .saturating_add(t.events.heap_bytes());
+        payload = payload.saturating_add(t.notes.heap_bytes()).saturating_add(t.events.heap_bytes());
     }
     for c in doc.clips().contents() {
         check()?;
-        payload = payload
-            .saturating_add(c.notes.heap_bytes())
-            .saturating_add(c.events.heap_bytes());
+        payload = payload.saturating_add(c.notes.heap_bytes()).saturating_add(c.events.heap_bytes());
     }
     // Source clone, private transaction clone/result and conservative allocator overlap.
     let native = budget
@@ -232,12 +208,7 @@ pub fn detach(
                 .saturating_add(payload.saturating_mul(MAX_OPERATIONS + 2))
                 .saturating_add(64 * 1024 * 1024),
         )
-        .map_err(|_| {
-            failure(
-                Category::Budget,
-                "The automatic response snapshot exceeds its native memory quota.",
-            )
-        })?;
+        .map_err(|_| failure(Category::Budget, "The automatic response snapshot exceeds its native memory quota."))?;
     let guard = SnapshotGuard {
         stamp: delivery.event.stamp,
         tracks: doc.tracks().iter().map(track_state).collect(),
@@ -279,9 +250,7 @@ impl Gate {
     }
     pub fn request(&mut self, stamp: ProjectStamp, now: Instant) -> bool {
         if self.blocked(stamp)
-            || self
-                .last_attempt
-                .is_some_and(|last| now.saturating_duration_since(last) < MIN_INTERVAL)
+            || self.last_attempt.is_some_and(|last| now.saturating_duration_since(last) < MIN_INTERVAL)
         {
             return false;
         }
@@ -291,10 +260,7 @@ impl Gate {
 }
 
 pub(super) fn permission(lua: &mlua::Lua) -> mlua::Result<()> {
-    let caps = lua
-        .app_data_ref::<super::handles::Granted>()
-        .map(|c| Arc::clone(&c.0))
-        .unwrap_or_default();
+    let caps = lua.app_data_ref::<super::handles::Granted>().map(|c| Arc::clone(&c.0)).unwrap_or_default();
     for cap in [
         super::Capability::ReadProject,
         super::Capability::ObserveProject,
@@ -309,9 +275,7 @@ pub(super) fn begin_run(lua: &mlua::Lua) {
     lua.set_app_data(RequestSlot::default());
 }
 pub(super) fn end_run(lua: &mlua::Lua, ok: bool) -> Option<Request> {
-    let request = lua
-        .app_data_mut::<RequestSlot>()
-        .and_then(|mut r| r.0.take());
+    let request = lua.app_data_mut::<RequestSlot>().and_then(|mut r| r.0.take());
     if ok { request } else { None }
 }
 pub(super) fn install(lua: &mlua::Lua, plugin: &mlua::Table) -> mlua::Result<()> {
@@ -322,21 +286,13 @@ pub(super) fn install(lua: &mlua::Lua, plugin: &mlua::Table) -> mlua::Result<()>
             permission(lua)?;
             super::reactive::check_read(lua)?;
             if options.metatable().is_some() {
-                return Err(super::stop(
-                    Category::Runtime,
-                    "Transaction requests need a plain options table.",
-                ));
+                return Err(super::stop(Category::Runtime, "Transaction requests need a plain options table."));
             }
             let scope = lua
                 .app_data_ref::<super::reactive::Scope>()
-                .ok_or_else(|| {
-                    super::stop(Category::Runtime, "No project observation is active.")
-                })?;
+                .ok_or_else(|| super::stop(Category::Runtime, "No project observation is active."))?;
             let delivery = scope.delivery.as_ref().ok_or_else(|| {
-                super::stop(
-                    Category::Runtime,
-                    "Only observation handlers can request a transaction response.",
-                )
+                super::stop(Category::Runtime, "Only observation handlers can request a transaction response.")
             })?;
             if scope.request.is_some() {
                 return Err(super::stop(
@@ -350,10 +306,7 @@ pub(super) fn install(lua: &mlua::Lua, plugin: &mlua::Table) -> mlua::Result<()>
             drop(scope);
             let id: mlua::LuaString = options.raw_get("command")?;
             if id.as_bytes().len() > 64 {
-                return Err(super::stop(
-                    Category::Runtime,
-                    "A response command ID may contain at most 64 bytes.",
-                ));
+                return Err(super::stop(Category::Runtime, "A response command ID may contain at most 64 bytes."));
             }
             let id = id.to_str()?.to_owned();
             super::plugin_api::check_decl_id(&id, "response command")?;
@@ -366,10 +319,7 @@ pub(super) fn install(lua: &mlua::Lua, plugin: &mlua::Table) -> mlua::Result<()>
                     "The requested response command is not registered by this plugin.",
                 ));
             }
-            if lua
-                .app_data_ref::<RequestSlot>()
-                .is_some_and(|s| s.0.is_some())
-            {
+            if lua.app_data_ref::<RequestSlot>().is_some_and(|s| s.0.is_some()) {
                 return Err(super::stop(
                     Category::Budget,
                     "One event delivery may request at most one transaction response.",
@@ -379,9 +329,7 @@ pub(super) fn install(lua: &mlua::Lua, plugin: &mlua::Table) -> mlua::Result<()>
             let data = Payload::read(lua, value)?;
             super::reactive::check_read(lua)?;
             lua.app_data_mut::<RequestSlot>()
-                .ok_or_else(|| {
-                    super::stop(Category::Internal, "Response request scope disappeared.")
-                })?
+                .ok_or_else(|| super::stop(Category::Internal, "Response request scope disappeared."))?
                 .0 = Some(Request { command: id, data });
             Ok(true)
         })?,
@@ -393,15 +341,15 @@ pub(super) fn install(lua: &mlua::Lua, plugin: &mlua::Table) -> mlua::Result<()>
             super::reactive::check_read(lua)?;
             let scope = lua
                 .app_data_ref::<super::reactive::Scope>()
-                .ok_or_else(|| {
-                    super::stop(Category::Capability, "No native response scope is active.")
-                })?;
-            let request = scope.request.clone().ok_or_else(|| {
-                super::stop(Category::Capability, "No native response scope is active.")
-            })?;
-            let delivery = scope.delivery.clone().ok_or_else(|| {
-                super::stop(Category::Capability, "No native event context is active.")
-            })?;
+                .ok_or_else(|| super::stop(Category::Capability, "No native response scope is active."))?;
+            let request = scope
+                .request
+                .clone()
+                .ok_or_else(|| super::stop(Category::Capability, "No native response scope is active."))?;
+            let delivery = scope
+                .delivery
+                .clone()
+                .ok_or_else(|| super::stop(Category::Capability, "No native event context is active."))?;
             drop(scope);
             let ctx = lua.create_table()?;
             ctx.set("event", delivery.event.table(lua, &delivery.id)?)?;
@@ -415,10 +363,7 @@ pub(super) fn install(lua: &mlua::Lua, plugin: &mlua::Table) -> mlua::Result<()>
 
 pub(super) fn check_removed(lua: &mlua::Lua, already: u64, more: u64) -> mlua::Result<()> {
     if super::reactive::responding(lua) && already.saturating_add(more) > MAX_NOTES {
-        return Err(super::stop(
-            Category::Budget,
-            "An automatic response may remove at most 100,000 notes.",
-        ));
+        return Err(super::stop(Category::Budget, "An automatic response may remove at most 100,000 notes."));
     }
     Ok(())
 }
@@ -431,9 +376,7 @@ pub(super) fn explicit_only(lua: &mlua::Lua, what: &str) -> mlua::Result<()> {
     if super::reactive::responding(lua) {
         return Err(super::stop(
             Category::Capability,
-            format!(
-                "{what} require an explicit command; automatic responses currently support bounded note edits."
-            ),
+            format!("{what} require an explicit command; automatic responses currently support bounded note edits."),
         ));
     }
     Ok(())

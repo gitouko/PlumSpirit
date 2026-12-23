@@ -1,22 +1,17 @@
 //! B1-0063: one numeric box with a stepper, the same everywhere.
 //!
-//! The value field comes first and a paired **[−][+]** follows it on its
-//! right (the community request: minus and plus on one consistent side of
-//! the box, as in Andromeda and Domino). The buttons and the keyboard do the
-//! same thing: one *step* per click or Up / Down press, ten with Shift. A
-//! step is 1 for whole numbers and the drag speed for decimals unless the box
-//! sets its own (`step`). (egui's own arrow keys step by the drag speed, which
-//! rounds back to the same value on an integer box with its 0.25 default, and
-//! jumps by hundreds on boxes with a fast drag.)
+//! The value field comes first and a paired **[−][+]** follows it on its right (the community request: minus and plus
+//! on one consistent side of the box, as in Andromeda and Domino). The buttons and the keyboard do the same thing: one
+//! *step* per click or Up / Down press, ten with Shift. A step is 1 for whole numbers and the drag speed for decimals
+//! unless the box sets its own (`step`). (egui's own arrow keys step by the drag speed, which rounds back to the same
+//! value on an integer box with its 0.25 default, and jumps by hundreds on boxes with a fast drag.)
 //!
-//! Typing keeps working as before (thousands spaces, the − sign) and also
-//! takes arithmetic: `960*4`, `2^20`, `(127+1)/2` (the safe expression
-//! language of `editor::expr`, no variables). Typed values are checked against
-//! the semantic range; integer fields reject fractions instead of rounding.
+//! Typing keeps working as before (thousands spaces, the − sign) and also takes arithmetic: `960*4`, `2^20`,
+//! `(127+1)/2` (the safe expression language of `editor::expr`, no variables). Typed values are checked against the
+//! semantic range; integer fields reject fractions instead of rounding.
 //!
-//! [`Stepper`] is a drop-in for `egui::DragValue` (same builder names), so a
-//! box changes by its constructor only. [`buttons`] is the bare pair for the
-//! custom text boxes (the toolbar's Zoom X / Y).
+//! [`Stepper`] is a drop-in for `egui::DragValue` (same builder names), so a box changes by its constructor only.
+//! [`buttons`] is the bare pair for the custom text boxes (the toolbar's Zoom X / Y).
 
 use egui::{Key, Modifiers, Response, Ui, Vec2, Widget};
 use std::ops::RangeInclusive;
@@ -65,18 +60,10 @@ pub fn buttons_with(ui: &mut Ui, enabled: bool, dec_tip: &str, inc_tip: &str) ->
     let mut out = None;
     let spacing = ui.spacing().item_spacing.x;
     ui.spacing_mut().item_spacing.x = GAP;
-    if ui
-        .add_enabled(enabled, egui::Button::new("−").min_size(size))
-        .on_hover_text(dec_tip)
-        .clicked()
-    {
+    if ui.add_enabled(enabled, egui::Button::new("−").min_size(size)).on_hover_text(dec_tip).clicked() {
         out = Some(Steps(-mul));
     }
-    if ui
-        .add_enabled(enabled, egui::Button::new("+").min_size(size))
-        .on_hover_text(inc_tip)
-        .clicked()
-    {
+    if ui.add_enabled(enabled, egui::Button::new("+").min_size(size)).on_hover_text(inc_tip).clicked() {
         out = Some(Steps(mul));
     }
     ui.spacing_mut().item_spacing.x = spacing;
@@ -91,13 +78,7 @@ pub fn parse(text: &str) -> Option<f64> {
 }
 
 /// `value + steps × step`, clamped to `range`, rounded for integers.
-pub fn stepped(
-    value: f64,
-    steps: f64,
-    step: f64,
-    range: &RangeInclusive<f64>,
-    integral: bool,
-) -> f64 {
+pub fn stepped(value: f64, steps: f64, step: f64, range: &RangeInclusive<f64>, integral: bool) -> f64 {
     let mut v = value + steps * step;
     if integral {
         v = v.round();
@@ -108,8 +89,7 @@ pub fn stepped(
     v.clamp(*range.start(), *range.end())
 }
 
-/// A round step for a decimal range: a power of ten near a hundredth of it
-/// (0..1 → 0.01, 0..360 → 1, -1000..1000 → 10).
+/// A round step for a decimal range: a power of ten near a hundredth of it (0..1 → 0.01, 0..360 → 1, -1000..1000 → 10).
 pub fn nice_step(min: f64, max: f64) -> f64 {
     let span = (max - min).abs();
     if !span.is_finite() || span <= 0.0 {
@@ -121,29 +101,17 @@ pub fn nice_step(min: f64, max: f64) -> f64 {
 /// A practical pointer slider beside the shared checked numeric entry. The
 /// semantic domain is shared, while typing keeps the native representation.
 pub fn slider<Num: egui::emath::Numeric + std::fmt::Display + std::str::FromStr>(
-    ui: &mut Ui,
-    value: &mut Num,
-    range: RangeInclusive<Num>,
-    unit: &str,
+    ui: &mut Ui, value: &mut Num, range: RangeInclusive<Num>, unit: &str,
 ) -> Response {
     ui.horizontal(|ui| {
-        let step = if Num::INTEGRAL {
-            1.0
+        let step = if Num::INTEGRAL { 1.0 } else { nice_step(range.start().to_f64(), range.end().to_f64()) };
+        let pointer =
+            ui.add(egui::Slider::new(value, range.clone()).show_value(false).clamping(egui::SliderClamping::Edits));
+        let typed = ui.add(Stepper::new(value).range(range).speed(step).suffix(if unit.is_empty() {
+            String::new()
         } else {
-            nice_step(range.start().to_f64(), range.end().to_f64())
-        };
-        let pointer = ui.add(
-            egui::Slider::new(value, range.clone())
-                .show_value(false)
-                .clamping(egui::SliderClamping::Edits),
-        );
-        let typed = ui.add(Stepper::new(value).range(range).speed(step).suffix(
-            if unit.is_empty() {
-                String::new()
-            } else {
-                format!(" {unit}")
-            },
-        ));
+            format!(" {unit}")
+        }));
         pointer | typed
     })
     .inner
@@ -164,16 +132,13 @@ pub struct Stepper<'a> {
     formatter: Option<Formatter<'a>>,
     what: String,
     representation: String,
-    /// B2-F20: the sentence for a number outside the range (instead of
-    /// "Enter a number from … to …", which is unreadable for a domain such as
-    /// "any positive number").
+    /// B2-F20: the sentence for a number outside the range (instead of "Enter a number from … to …", which is
+    /// unreadable for a domain such as "any positive number").
     range_sentence: Option<String>,
 }
 
 impl<'a> Stepper<'a> {
-    pub fn new<Num: egui::emath::Numeric + std::fmt::Display + std::str::FromStr>(
-        value: &'a mut Num,
-    ) -> Self {
+    pub fn new<Num: egui::emath::Numeric + std::fmt::Display + std::str::FromStr>(value: &'a mut Num) -> Self {
         Stepper {
             get_set: Box::new(move |edit| {
                 let old = value.to_f64();
@@ -188,9 +153,9 @@ impl<'a> Stepper<'a> {
                         *value = next;
                     }
                     NumberEdit::Text(s) => {
-                        *value = s.parse::<Num>().map_err(|_| {
-                            "The whole number is outside this field's representation.".to_string()
-                        })?;
+                        *value = s
+                            .parse::<Num>()
+                            .map_err(|_| "The whole number is outside this field's representation.".to_string())?;
                     }
                 }
                 let text = value.to_string();
@@ -198,11 +163,7 @@ impl<'a> Stepper<'a> {
                 let changed = text != old_text || raw.to_bits() != old.to_bits();
                 Ok(Number {
                     value: raw,
-                    text: if Num::INTEGRAL {
-                        text
-                    } else {
-                        super::numeric::display_float_text(text)
-                    },
+                    text: if Num::INTEGRAL { text } else { super::numeric::display_float_text(text) },
                     changed,
                 })
             }),
@@ -229,18 +190,12 @@ impl<'a> Stepper<'a> {
         }
     }
 
-    pub fn range<Num: egui::emath::Numeric + std::fmt::Display>(
-        mut self,
-        range: RangeInclusive<Num>,
-    ) -> Self {
+    pub fn range<Num: egui::emath::Numeric + std::fmt::Display>(mut self, range: RangeInclusive<Num>) -> Self {
         if self.integral {
             self.integer_range = Some(if Num::INTEGRAL {
                 (range.start().to_string(), range.end().to_string())
             } else {
-                (
-                    range.start().to_f64().ceil().to_string(),
-                    range.end().to_f64().floor().to_string(),
-                )
+                (range.start().to_f64().ceil().to_string(), range.end().to_f64().floor().to_string())
             });
         }
         self.range = range.start().to_f64()..=range.end().to_f64();
@@ -285,10 +240,7 @@ impl<'a> Stepper<'a> {
         self
     }
 
-    pub fn custom_formatter(
-        mut self,
-        f: impl 'a + Fn(f64, RangeInclusive<usize>) -> String,
-    ) -> Self {
+    pub fn custom_formatter(mut self, f: impl 'a + Fn(f64, RangeInclusive<usize>) -> String) -> Self {
         self.formatter = Some(Box::new(f));
         self
     }
@@ -327,8 +279,7 @@ impl Widget for Stepper<'_> {
             let old_text = snapshot.text;
             let exact_changed = Cell::new(false);
             let field_id = ui.next_auto_id();
-            let error =
-                RefCell::new(ui.data(|d| d.get_temp::<String>(field_id.with("number-error"))));
+            let error = RefCell::new(ui.data(|d| d.get_temp::<String>(field_id.with("number-error"))));
             let exact_range = self.integer_range.clone();
 
             // The field's id is the next one: when it has the keyboard, Up /
@@ -345,13 +296,8 @@ impl Widget for Stepper<'_> {
                 });
                 if n != 0.0 {
                     if let Some((lo, hi)) = &exact_range {
-                        match super::numeric::add_integer(
-                            &old_text,
-                            (n * step).round() as i128,
-                            lo,
-                            hi,
-                        )
-                        .and_then(|s| get_set.borrow_mut()(NumberEdit::Text(&s)))
+                        match super::numeric::add_integer(&old_text, (n * step).round() as i128, lo, hi)
+                            .and_then(|s| get_set.borrow_mut()(NumberEdit::Text(&s)))
                         {
                             Ok(next) => {
                                 v = next.value;
@@ -375,9 +321,9 @@ impl Widget for Stepper<'_> {
                             if super::numeric::compare_integer(&s, lo).is_lt()
                                 || super::numeric::compare_integer(&s, hi).is_gt()
                             {
-                                return Err(range_sentence.clone().unwrap_or_else(|| {
-                                    format!("Enter a whole number from {lo} to {hi}.")
-                                }));
+                                return Err(range_sentence
+                                    .clone()
+                                    .unwrap_or_else(|| format!("Enter a whole number from {lo} to {hi}.")));
                             }
                             get_set.borrow_mut()(NumberEdit::Text(&s))
                         })
@@ -385,11 +331,7 @@ impl Widget for Stepper<'_> {
                         super::numeric::float(text).and_then(|v| {
                             if !range.contains(&v) {
                                 return Err(range_sentence.clone().unwrap_or_else(|| {
-                                    format!(
-                                        "Enter a number from {} to {}.",
-                                        range.start(),
-                                        range.end()
-                                    )
+                                    format!("Enter a number from {} to {}.", range.start(), range.end())
                                 }));
                             }
                             get_set.borrow_mut()(NumberEdit::Float(v))
@@ -425,13 +367,12 @@ impl Widget for Stepper<'_> {
             if let Some(f) = self.formatter.take() {
                 drag = drag.custom_formatter(f);
             } else {
-                drag = drag.custom_formatter(|n, _| {
-                    if n.to_bits() == old.to_bits() {
-                        old_text.clone()
-                    } else {
-                        n.to_string()
-                    }
-                });
+                drag =
+                    drag.custom_formatter(
+                        |n, _| {
+                            if n.to_bits() == old.to_bits() { old_text.clone() } else { n.to_string() }
+                        },
+                    );
             }
             let mut r = ui.add(drag).on_hover_text(self.representation);
             if let Some(Steps(n)) = buttons(ui, ui.is_enabled(), &self.what) {
@@ -457,12 +398,10 @@ impl Widget for Stepper<'_> {
                     Err(e) => *error.borrow_mut() = Some(e),
                 }
             }
-            r.flags
-                .set(egui::response::Flags::CHANGED, exact_changed.get());
+            r.flags.set(egui::response::Flags::CHANGED, exact_changed.get());
             if let Some(e) = error.borrow().as_ref() {
                 ui.data_mut(|d| d.insert_temp(field_id.with("number-error"), e.clone()));
-                ui.label(egui::RichText::new("!").color(ui.visuals().error_fg_color))
-                    .on_hover_text(e);
+                ui.label(egui::RichText::new("!").color(ui.visuals().error_fg_color)).on_hover_text(e);
                 r = r.on_hover_text(e);
             } else {
                 ui.data_mut(|d| d.remove::<String>(field_id.with("number-error")));
@@ -498,11 +437,7 @@ mod tests {
         let mut f = 1.0f64;
         assert_eq!(Stepper::new(&mut i).step_size(), 1.0);
         assert_eq!(Stepper::new(&mut i).speed(0.25).step_size(), 1.0);
-        assert_eq!(
-            Stepper::new(&mut i).speed(10.0).step_size(),
-            1.0,
-            "drag speed is not the step"
-        );
+        assert_eq!(Stepper::new(&mut i).speed(10.0).step_size(), 1.0, "drag speed is not the step");
         assert_eq!(Stepper::new(&mut i).step(12).step_size(), 12.0);
         assert_eq!(Stepper::new(&mut f).step_size(), 1.0);
         assert_eq!(Stepper::new(&mut f).speed(0.1).step_size(), 0.1);
@@ -520,10 +455,7 @@ mod tests {
 
     /// Draws `add` in a 600-point panel with `events`; returns the shapes.
     fn frame(
-        ctx: &egui::Context,
-        events: Vec<egui::Event>,
-        mods: Modifiers,
-        add: &mut dyn FnMut(&mut Ui),
+        ctx: &egui::Context, events: Vec<egui::Event>, mods: Modifiers, add: &mut dyn FnMut(&mut Ui),
     ) -> Vec<egui::epaint::ClippedShape> {
         let mut all = vec![egui::Event::ModifiersChanged(mods)];
         all.extend(events);
@@ -552,30 +484,11 @@ mod tests {
     fn type_value(ctx: &egui::Context, pos: Pos2, text: &str, add: &mut dyn FnMut(&mut Ui)) {
         frame(ctx, click(pos, Modifiers::NONE), Modifiers::NONE, add);
         frame(ctx, vec![], Modifiers::NONE, add);
-        let mods = Modifiers {
-            ctrl: true,
-            command: true,
-            ..Modifiers::NONE
-        };
-        let key = |key, mods| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: mods,
-        };
-        frame(
-            ctx,
-            vec![key(Key::A, mods), egui::Event::Text(text.into())],
-            mods,
-            add,
-        );
-        frame(
-            ctx,
-            vec![key(Key::Enter, Modifiers::NONE)],
-            Modifiers::NONE,
-            add,
-        );
+        let mods = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let key =
+            |key, mods| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: mods };
+        frame(ctx, vec![key(Key::A, mods), egui::Event::Text(text.into())], mods, add);
+        frame(ctx, vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE, add);
         frame(ctx, vec![], Modifiers::NONE, add);
     }
     #[test]
@@ -586,11 +499,7 @@ mod tests {
             ui.add(Stepper::new(&mut v).max_decimals(3).speed(0.01));
         });
         let shown = crate::ui::testkit::texts(&shapes);
-        let pos = shown
-            .iter()
-            .find(|(s, _)| s == "0.123456789012345")
-            .unwrap()
-            .1;
+        let pos = shown.iter().find(|(s, _)| s == "0.123456789012345").unwrap().1;
         type_value(&ctx, pos, "1e-9", &mut |ui| {
             ui.add(Stepper::new(&mut v).max_decimals(3).speed(0.01));
         });
@@ -602,11 +511,7 @@ mod tests {
             changed |= ui.add(Stepper::new(&mut n)).changed();
         });
         let shown = crate::ui::testkit::texts(&shapes);
-        let pos = shown
-            .iter()
-            .find(|(s, _)| s == &(u64::MAX - 1).to_string())
-            .unwrap()
-            .1;
+        let pos = shown.iter().find(|(s, _)| s == &(u64::MAX - 1).to_string()).unwrap().1;
         type_value(&ctx, pos, &u64::MAX.to_string(), &mut |ui| {
             changed |= ui.add(Stepper::new(&mut n)).changed();
         });
@@ -615,19 +520,10 @@ mod tests {
         let shapes = frame(&ctx, vec![], Modifiers::NONE, &mut |ui| {
             ui.add(Stepper::new(&mut n));
         });
-        let minus = crate::ui::testkit::texts(&shapes)
-            .iter()
-            .find(|(s, _)| s == "−")
-            .unwrap()
-            .1;
-        frame(
-            &ctx,
-            click(minus, Modifiers::NONE),
-            Modifiers::NONE,
-            &mut |ui| {
-                ui.add(Stepper::new(&mut n));
-            },
-        );
+        let minus = crate::ui::testkit::texts(&shapes).iter().find(|(s, _)| s == "−").unwrap().1;
+        frame(&ctx, click(minus, Modifiers::NONE), Modifiers::NONE, &mut |ui| {
+            ui.add(Stepper::new(&mut n));
+        });
         assert_eq!(n, u64::MAX - 1);
     }
     #[test]
@@ -651,11 +547,7 @@ mod tests {
             let shapes = frame(&ctx, vec![], Modifiers::NONE, &mut |ui| {
                 changed |= ui.add(Stepper::new(&mut n).range(0..=100)).changed();
             });
-            let pos = crate::ui::testkit::texts(&shapes)
-                .iter()
-                .find(|(s, _)| s == "12")
-                .unwrap()
-                .1;
+            let pos = crate::ui::testkit::texts(&shapes).iter().find(|(s, _)| s == "12").unwrap().1;
             type_value(&ctx, pos, text, &mut |ui| {
                 changed |= ui.add(Stepper::new(&mut n).range(0..=100)).changed();
             });
@@ -664,19 +556,14 @@ mod tests {
         }
     }
 
-    /// B2-F20: a "positive number" field (the MIDI Player's falling time)
-    /// keeps any finite positive value typed — a microsecond, ten hours,
-    /// 1e300 — and answers 0 or a negative with its own sentence, the value
-    /// unchanged and no edit reported.
+    /// B2-F20: a "positive number" field (the MIDI Player's falling time) keeps any finite positive value typed — a
+    /// microsecond, ten hours, 1e300 — and answers 0 or a negative with its own sentence, the value unchanged and no
+    /// edit reported.
     #[test]
     fn a_positive_field_takes_any_positive_number_and_says_why_it_refuses_zero() {
         const SENTENCE: &str = "The falling time must be a positive number of seconds (above 0).";
         fn field(v: &mut f64) -> Stepper<'_> {
-            Stepper::new(v)
-                .range(f64::MIN_POSITIVE..=f64::MAX)
-                .range_sentence(SENTENCE)
-                .min_decimals(2)
-                .suffix(" s")
+            Stepper::new(v).range(f64::MIN_POSITIVE..=f64::MAX).range_sentence(SENTENCE).min_decimals(2).suffix(" s")
         }
         for (text, want) in [("1e-6", 1e-6), ("36000", 36_000.0), ("1e300", 1e300)] {
             let ctx = egui::Context::default();
@@ -685,11 +572,7 @@ mod tests {
                 ui.add(field(&mut v));
             });
             let all = crate::ui::testkit::texts(&shapes);
-            let pos = all
-                .iter()
-                .find(|(s, _)| s == "2")
-                .unwrap_or_else(|| panic!("{all:?}"))
-                .1;
+            let pos = all.iter().find(|(s, _)| s == "2").unwrap_or_else(|| panic!("{all:?}")).1;
             type_value(&ctx, pos, text, &mut |ui| {
                 ui.add(field(&mut v));
             });
@@ -706,11 +589,7 @@ mod tests {
             let shapes = frame(&ctx, vec![], Modifiers::NONE, &mut |ui| {
                 changed |= ui.add(field(&mut v)).changed();
             });
-            let pos = crate::ui::testkit::texts(&shapes)
-                .iter()
-                .find(|(s, _)| s == "2")
-                .unwrap()
-                .1;
+            let pos = crate::ui::testkit::texts(&shapes).iter().find(|(s, _)| s == "2").unwrap().1;
             type_value(&ctx, pos, text, &mut |ui| {
                 changed |= ui.add(field(&mut v)).changed();
             });
@@ -726,14 +605,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("{text}: the field shows that it refused"));
             let mut tip = Vec::new();
             for _ in 0..3 {
-                let shapes = frame(
-                    &ctx,
-                    vec![egui::Event::PointerMoved(bang)],
-                    Modifiers::NONE,
-                    &mut |ui| {
-                        ui.add(field(&mut v));
-                    },
-                );
+                let shapes = frame(&ctx, vec![egui::Event::PointerMoved(bang)], Modifiers::NONE, &mut |ui| {
+                    ui.add(field(&mut v));
+                });
                 tip = crate::ui::testkit::texts(&shapes);
             }
             assert!(tip.iter().any(|(s, _)| s == SENTENCE), "{text}: {tip:?}");
@@ -750,49 +624,23 @@ mod tests {
         let add = |ui: &mut Ui, v: &mut u32, changed: &mut bool| {
             *changed |= ui.add(Stepper::new(v).range(0..=105)).changed();
         };
-        let shapes = frame(&ctx, vec![], Modifiers::NONE, &mut |ui| {
-            add(ui, &mut v, &mut changed)
-        });
+        let shapes = frame(&ctx, vec![], Modifiers::NONE, &mut |ui| add(ui, &mut v, &mut changed));
         let shown = crate::ui::testkit::texts(&shapes);
         let at = |t: &str| shown.iter().find(|s| s.0 == t).map(|s| s.1).unwrap();
         let (field, minus, plus) = (at("100"), at("−"), at("+"));
-        assert!(
-            field.x < minus.x && minus.x < plus.x,
-            "{field:?} {minus:?} {plus:?}"
-        );
-        frame(
-            &ctx,
-            click(plus, Modifiers::NONE),
-            Modifiers::NONE,
-            &mut |ui| add(ui, &mut v, &mut changed),
-        );
+        assert!(field.x < minus.x && minus.x < plus.x, "{field:?} {minus:?} {plus:?}");
+        frame(&ctx, click(plus, Modifiers::NONE), Modifiers::NONE, &mut |ui| add(ui, &mut v, &mut changed));
         assert_eq!(v, 101);
         assert!(changed);
-        frame(
-            &ctx,
-            click(plus, Modifiers::SHIFT),
-            Modifiers::SHIFT,
-            &mut |ui| add(ui, &mut v, &mut changed),
-        );
+        frame(&ctx, click(plus, Modifiers::SHIFT), Modifiers::SHIFT, &mut |ui| add(ui, &mut v, &mut changed));
         assert_eq!(v, 105, "Shift: ten steps, clamped to the range");
-        frame(
-            &ctx,
-            click(minus, Modifiers::SHIFT),
-            Modifiers::SHIFT,
-            &mut |ui| add(ui, &mut v, &mut changed),
-        );
+        frame(&ctx, click(minus, Modifiers::SHIFT), Modifiers::SHIFT, &mut |ui| add(ui, &mut v, &mut changed));
         assert_eq!(v, 95);
-        frame(
-            &ctx,
-            click(minus, Modifiers::NONE),
-            Modifiers::NONE,
-            &mut |ui| add(ui, &mut v, &mut changed),
-        );
+        frame(&ctx, click(minus, Modifiers::NONE), Modifiers::NONE, &mut |ui| add(ui, &mut v, &mut changed));
         assert_eq!(v, 94);
     }
 
-    /// With the field focused, Up / Down step like the buttons (an integer
-    /// box too) and Shift+Up / Down take ten steps.
+    /// With the field focused, Up / Down step like the buttons (an integer box too) and Shift+Up / Down take ten steps.
     #[test]
     fn up_and_down_step_a_focused_field_like_the_buttons() {
         let ctx = egui::Context::default();
@@ -802,18 +650,11 @@ mod tests {
             ui.add(Stepper::new(v).range(-1_000..=1_000));
             ui.add(Stepper::new(f).speed(0.1).range(0.0..=1.0));
         };
-        let shapes = frame(&ctx, vec![], Modifiers::NONE, &mut |ui| {
-            add(ui, &mut v, &mut f)
-        });
+        let shapes = frame(&ctx, vec![], Modifiers::NONE, &mut |ui| add(ui, &mut v, &mut f));
         let shown = crate::ui::testkit::texts(&shapes);
         let field = shown.iter().find(|s| s.0 == "10").unwrap().1;
         // Click the field: it goes into text editing with the keyboard focus.
-        frame(
-            &ctx,
-            click(field, Modifiers::NONE),
-            Modifiers::NONE,
-            &mut |ui| add(ui, &mut v, &mut f),
-        );
+        frame(&ctx, click(field, Modifiers::NONE), Modifiers::NONE, &mut |ui| add(ui, &mut v, &mut f));
         let key = |k: Key, m: Modifiers| egui::Event::Key {
             key: k,
             physical_key: None,
@@ -821,19 +662,9 @@ mod tests {
             repeat: false,
             modifiers: m,
         };
-        frame(
-            &ctx,
-            vec![key(Key::ArrowUp, Modifiers::NONE)],
-            Modifiers::NONE,
-            &mut |ui| add(ui, &mut v, &mut f),
-        );
+        frame(&ctx, vec![key(Key::ArrowUp, Modifiers::NONE)], Modifiers::NONE, &mut |ui| add(ui, &mut v, &mut f));
         assert_eq!(v, 11);
-        frame(
-            &ctx,
-            vec![key(Key::ArrowDown, Modifiers::SHIFT)],
-            Modifiers::SHIFT,
-            &mut |ui| add(ui, &mut v, &mut f),
-        );
+        frame(&ctx, vec![key(Key::ArrowDown, Modifiers::SHIFT)], Modifiers::SHIFT, &mut |ui| add(ui, &mut v, &mut f));
         assert_eq!(v, 1);
         assert_eq!(f, 0.5, "only the focused box steps");
     }

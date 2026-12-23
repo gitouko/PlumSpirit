@@ -1,6 +1,5 @@
-//! One application-owned native picker at a time. The dedicated native UI
-//! thread owns COM and the modal dialog; neither egui nor Lua workers run
-//! its message loop. Cancellation closes only that thread's windows.
+//! One application-owned native picker at a time. The dedicated native UI thread owns COM and the modal dialog; neither
+//! egui nor Lua workers run its message loop. Cancellation closes only that thread's windows.
 
 use crate::lua::bridge::{BridgeError, ProjectStamp, UiRequest};
 use std::path::PathBuf;
@@ -23,58 +22,40 @@ impl NativeFileDialog {
         let title = format!(
             "PlumSpirit — {} — {}",
             request.lease.plugin,
-            if spec.save {
-                "Save Selected File"
-            } else {
-                "Open Selected File"
-            }
+            if spec.save { "Save Selected File" } else { "Open Selected File" }
         );
         let (sender, result) = mpsc::sync_channel(1);
         let thread = Arc::new(AtomicU32::new(0));
         let finished = Arc::new(AtomicBool::new(false));
         let thread_id = Arc::clone(&thread);
         let done = Arc::clone(&finished);
-        let spawned = std::thread::Builder::new()
-            .name("plumspirit-plugin-picker".into())
-            .spawn(move || {
-                struct Finished(Arc<AtomicBool>);
-                impl Drop for Finished {
-                    fn drop(&mut self) {
-                        self.0.store(true, Ordering::Release);
-                    }
+        let spawned = std::thread::Builder::new().name("plumspirit-plugin-picker".into()).spawn(move || {
+            struct Finished(Arc<AtomicBool>);
+            impl Drop for Finished {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Release);
                 }
-                let _finished = Finished(done);
-                #[cfg(windows)]
-                // SAFETY: reads this native UI thread's identifier; no shared OS object.
-                thread_id.store(
-                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
-                    Ordering::Release,
-                );
-                #[cfg(not(windows))]
-                let _ = thread_id;
-                crate::diagnostics::native_dialog_shown();
-                let mut dialog = rfd::FileDialog::new().set_title(title);
-                for (name, extensions) in spec.filters {
-                    dialog = dialog.add_filter(name, &extensions);
-                }
-                dialog = dialog.add_filter("All Files", &["*"]);
-                if let Some(name) = spec.suggested_name {
-                    dialog = dialog.set_file_name(name);
-                }
-                let path = if spec.save {
-                    dialog.save_file()
-                } else {
-                    dialog.pick_file()
-                };
-                let _ = sender.try_send(path);
-            });
+            }
+            let _finished = Finished(done);
+            #[cfg(windows)]
+            // SAFETY: reads this native UI thread's identifier; no shared OS object.
+            thread_id.store(unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }, Ordering::Release);
+            #[cfg(not(windows))]
+            let _ = thread_id;
+            crate::diagnostics::native_dialog_shown();
+            let mut dialog = rfd::FileDialog::new().set_title(title);
+            for (name, extensions) in spec.filters {
+                dialog = dialog.add_filter(name, &extensions);
+            }
+            dialog = dialog.add_filter("All Files", &["*"]);
+            if let Some(name) = spec.suggested_name {
+                dialog = dialog.set_file_name(name);
+            }
+            let path = if spec.save { dialog.save_file() } else { dialog.pick_file() };
+            let _ = sender.try_send(path);
+        });
         match spawned {
-            Ok(_) => Some(Self {
-                request: Some(request),
-                result,
-                thread,
-                finished,
-            }),
+            Ok(_) => Some(Self { request: Some(request), result, thread, finished }),
             Err(_) => {
                 request.reject(BridgeError::Unavailable);
                 None
@@ -129,9 +110,7 @@ impl NativeFileDialog {
         #[cfg(windows)]
         {
             use windows_sys::Win32::Foundation::{HWND, LPARAM};
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                EnumThreadWindows, PostMessageW, WM_CLOSE,
-            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, PostMessageW, WM_CLOSE};
             unsafe extern "system" fn close(hwnd: HWND, finished: LPARAM) -> i32 {
                 // Re-check before touching windows: numeric thread IDs can be
                 // reused after the old thread publishes its finished flag.
@@ -205,27 +184,14 @@ mod tests {
         let (client, requests) = bridge::channel(id);
         let lease = JobLease::fixture(id, None, Duration::from_secs(30), true);
         let worker = std::thread::spawn(move || {
-            client.request(
-                &lease,
-                FileDialogSpec {
-                    save: false,
-                    filters: vec![],
-                    suggested_name: None,
-                },
-            )
+            client.request(&lease, FileDialogSpec { save: false, filters: vec![], suggested_name: None })
         });
         let request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
         let dialog = NativeFileDialog::start(request).expect("Native picker thread starts");
         let start = Instant::now();
         while visible_windows(&dialog) == 0 {
-            assert!(
-                !dialog.finished.load(Ordering::Acquire),
-                "Picker returned before a native window appeared"
-            );
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "Native picker did not appear"
-            );
+            assert!(!dialog.finished.load(Ordering::Acquire), "Picker returned before a native window appeared");
+            assert!(start.elapsed() < Duration::from_secs(10), "Native picker did not appear");
             std::thread::sleep(Duration::from_millis(5));
         }
         (dialog, worker)
@@ -238,39 +204,21 @@ mod tests {
         let (second, second_reply) = picker("test.dialog.second");
         assert!(visible_windows(&first) > 0 && visible_windows(&second) > 0);
         let start = Instant::now();
-        while !first.poll(None, false)
-            || !first_reply.is_finished()
-            || !first.finished.load(Ordering::Acquire)
-        {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "Revoked picker did not finish"
-            );
+        while !first.poll(None, false) || !first_reply.is_finished() || !first.finished.load(Ordering::Acquire) {
+            assert!(start.elapsed() < Duration::from_secs(5), "Revoked picker did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(matches!(
-            first_reply.join().unwrap(),
-            Err(BridgeError::Expired)
-        ));
+        assert!(matches!(first_reply.join().unwrap(), Err(BridgeError::Expired)));
         assert!(first.finished.load(Ordering::Acquire));
-        assert!(
-            visible_windows(&second) > 0,
-            "Revoking the first picker closed another thread's window"
-        );
+        assert!(visible_windows(&second) > 0, "Revoking the first picker closed another thread's window");
         let finished = Arc::clone(&second.finished);
         drop(second); // same native cleanup used when the application closes
         let start = Instant::now();
         while !finished.load(Ordering::Acquire) || !second_reply.is_finished() {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "Dropped picker did not finish"
-            );
+            assert!(start.elapsed() < Duration::from_secs(5), "Dropped picker did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(matches!(
-            second_reply.join().unwrap(),
-            Err(BridgeError::Expired)
-        ));
+        assert!(matches!(second_reply.join().unwrap(), Err(BridgeError::Expired)));
         println!(
             "Actual Windows: two visible native pickers; first revoked without closing second; second Drop closed its window; both worker requests expired without a selected path."
         );

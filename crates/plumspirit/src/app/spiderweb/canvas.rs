@@ -1,8 +1,6 @@
-//! The Spiderweb board: beats × keys (the project's time: beat b = tick
-//! b · PPQ), the shapes, the notes they make (rectangles when few are in
-//! view, the density picture made with the result when many), and the
-//! drawing tools. Coordinates follow Spiderweb: a shape point is
-//! `[beat, pitch]`, pitch `p` is the middle of key `p`'s row.
+//! The Spiderweb board: beats × keys (the project's time: beat b = tick b · PPQ), the shapes, the notes they make
+//! (rectangles when few are in view, the density picture made with the result when many), and the drawing tools.
+//! Coordinates follow Spiderweb: a shape point is `[beat, pitch]`, pitch `p` is the middle of key `p`'s row.
 
 use super::{Board, Rendered, Spiderweb, Tool};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -15,8 +13,7 @@ use std::collections::BTreeSet;
 pub const KEYS_W: f32 = 34.0;
 /// Height of the beat ruler at the top.
 pub const RULER_H: f32 = 18.0;
-/// The highest key of a standard board (v0.9: [`View::top_key`] follows the
-/// project's keyboard).
+/// The highest key of a standard board (v0.9: [`View::top_key`] follows the project's keyboard).
 pub const TOP_KEY: f64 = 127.0;
 /// Most note rectangles drawn one by one (more: the density picture).
 const MAX_RECTS: usize = 40_000;
@@ -40,13 +37,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        View {
-            left: -0.25,
-            top: 96.5,
-            px_beat: 64.0,
-            px_key: 9.0,
-            top_key: TOP_KEY,
-        }
+        View { left: -0.25, top: 96.5, px_beat: 64.0, px_key: 9.0, top_key: TOP_KEY }
     }
 }
 
@@ -77,9 +68,7 @@ impl View {
     }
     pub fn clamp(&mut self, r: Rect) {
         let rows = f64::from(r.height()) / self.px_key;
-        self.top = self
-            .top
-            .clamp((rows - 0.5).min(self.top_key + 0.5), self.top_key + 0.5);
+        self.top = self.top.clamp((rows - 0.5).min(self.top_key + 0.5), self.top_key + 0.5);
         self.left = self.left.max(-1.0);
     }
 }
@@ -87,14 +76,8 @@ impl View {
 /// A shape being drawn.
 #[derive(Clone, Debug)]
 pub enum Draft {
-    /// Line or curve from `a` to `b`; `follow`: started with a click, the end
-    /// follows the mouse until the next click.
-    Two {
-        kind: &'static str,
-        a: P,
-        b: P,
-        follow: bool,
-    },
+    /// Line or curve from `a` to `b`; `follow`: started with a click, the end follows the mouse until the next click.
+    Two { kind: &'static str, a: P, b: P, follow: bool },
     /// Polyline: the last point follows the mouse.
     Poly(Vec<P>),
     /// Freehand: the points passed (unsnapped) and the last screen spot.
@@ -206,11 +189,7 @@ impl Spiderweb {
         if sw::kind(sh) == "custom" {
             let f = sw::shape_pts(sh);
             if f.len() == 3 {
-                let (o, u, v) = (
-                    self.view.pos(r, f[0]),
-                    self.view.pos(r, f[1]),
-                    self.view.pos(r, f[2]),
-                );
+                let (o, u, v) = (self.view.pos(r, f[0]), self.view.pos(r, f[1]), self.view.pos(r, f[2]));
                 let (eu, ev) = (u - o, v - o);
                 let det = eu.x * ev.y - eu.y * ev.x;
                 if det.abs() > 1e-3 {
@@ -250,9 +229,7 @@ impl Spiderweb {
         self.input(ui, r, &resp);
         if self.playhead.is_some()
             && self.scrub.is_none()
-            && resp
-                .hover_pos()
-                .is_some_and(|p| Self::ruler_rect(r).contains(p))
+            && resp.hover_pos().is_some_and(|p| Self::ruler_rect(r).contains(p))
         {
             resp.on_hover_text(
                 "Click or drag to move the song's playhead (the main transport). Hold Shift to snap it to the Snap step (whole beats when Snap is off). Moving it never makes an undo step.",
@@ -280,8 +257,7 @@ impl Spiderweb {
     fn input(&mut self, ui: &mut Ui, r: Rect, resp: &egui::Response) {
         let ctx = ui.ctx().clone();
         let hover = resp.hover_pos();
-        let (shift, ctrl, alt) =
-            ctx.input(|i| (i.modifiers.shift, i.modifiers.command, i.modifiers.alt));
+        let (shift, ctrl, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.command, i.modifiers.alt));
         // wheel: keys (Shift: beats), Ctrl: zoom beats, Alt: zoom keys
         if let Some(at) = hover {
             let (scroll, zoom) = ctx.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
@@ -331,9 +307,7 @@ impl Spiderweb {
         if let Some(p) = hover {
             let q = self.board_pt(r, p, !shift);
             match &mut self.draft {
-                Some(Draft::Two {
-                    b, follow: true, ..
-                }) => *b = q,
+                Some(Draft::Two { b, follow: true, .. }) => *b = q,
                 Some(Draft::Poly(pts)) => {
                     if let Some(l) = pts.last_mut() {
                         *l = q;
@@ -408,12 +382,7 @@ impl Spiderweb {
     /// Ruler press / drag: queues seeks (one per new position); true while
     /// the ruler has the pointer, so the board's tools get nothing.
     fn seek_input(
-        &mut self,
-        r: Rect,
-        hover: Option<Pos2>,
-        pos: Option<Pos2>,
-        pointer: &egui::PointerState,
-        shift: bool,
+        &mut self, r: Rect, hover: Option<Pos2>, pos: Option<Pos2>, pointer: &egui::PointerState, shift: bool,
     ) -> bool {
         if self.playhead.is_none() {
             self.scrub = None;
@@ -445,9 +414,7 @@ impl Spiderweb {
         let q = self.board_pt(r, at, !shift);
         // a shape started with a click: this click finishes it
         match &mut self.draft {
-            Some(Draft::Two {
-                follow: true, b, ..
-            }) => {
+            Some(Draft::Two { follow: true, b, .. }) => {
                 *b = q;
                 self.commit_draft();
                 return;
@@ -484,28 +451,16 @@ impl Spiderweb {
                         return;
                     }
                     self.checkpoint();
-                    self.drag = Some(Drag::Point {
-                        shape: i,
-                        idx: k,
-                        orig: sw::shape_pts(self.board.get(i)),
-                    });
+                    self.drag = Some(Drag::Point { shape: i, idx: k, orig: sw::shape_pts(self.board.get(i)) });
                     return;
                 }
                 match self.shape_at(r, at) {
                     None => {
-                        let before = if ctrl {
-                            self.sel.clone()
-                        } else {
-                            BTreeSet::new()
-                        };
+                        let before = if ctrl { self.sel.clone() } else { BTreeSet::new() };
                         if !ctrl {
                             self.sel.clear();
                         }
-                        self.drag = Some(Drag::Box {
-                            from: at,
-                            to: at,
-                            before,
-                        });
+                        self.drag = Some(Drag::Box { from: at, to: at, before });
                     }
                     Some(i) => {
                         let mut click = None;
@@ -523,11 +478,7 @@ impl Spiderweb {
                             click = Some(i);
                         }
                         self.checkpoint();
-                        let orig = self
-                            .sel
-                            .iter()
-                            .map(|&j| (j, sw::shape_pts(self.board.get(j))))
-                            .collect();
+                        let orig = self.sel.iter().map(|&j| (j, sw::shape_pts(self.board.get(j)))).collect();
                         self.drag = Some(Drag::Move {
                             start: self.board_pt(r, at, !shift),
                             orig,
@@ -539,17 +490,8 @@ impl Spiderweb {
                 }
             }
             Tool::Line | Tool::Curve => {
-                let kind = if self.tool == Tool::Line {
-                    "line"
-                } else {
-                    "curve"
-                };
-                self.draft = Some(Draft::Two {
-                    kind,
-                    a: q,
-                    b: q,
-                    follow: false,
-                });
+                let kind = if self.tool == Tool::Line { "line" } else { "curve" };
+                self.draft = Some(Draft::Two { kind, a: q, b: q, follow: false });
                 self.drag = Some(Drag::Draw(at));
             }
             Tool::Poly => {
@@ -562,27 +504,15 @@ impl Spiderweb {
                 self.drag = Some(Drag::Draw(at));
             }
             Tool::Arc => {
-                self.draft = Some(Draft::Arc {
-                    pts: vec![q, q],
-                    bend: false,
-                });
+                self.draft = Some(Draft::Arc { pts: vec![q, q], bend: false });
                 self.drag = Some(Drag::Draw(at));
             }
             Tool::Circle | Tool::Polygon | Tool::Hz => {
-                self.draft = Some(Draft::Box {
-                    tool: self.tool,
-                    a: q,
-                    b: q,
-                });
+                self.draft = Some(Draft::Box { tool: self.tool, a: q, b: q });
                 self.drag = Some(Drag::Draw(at));
             }
             Tool::Funnel => {
-                self.draft = Some(Draft::Two {
-                    kind: "funnel",
-                    a: q,
-                    b: q,
-                    follow: false,
-                });
+                self.draft = Some(Draft::Two { kind: "funnel", a: q, b: q, follow: false });
                 self.drag = Some(Drag::Draw(at));
             }
             Tool::Text => self.place_text(q),
@@ -598,10 +528,8 @@ impl Spiderweb {
         };
         let sh = self.board.get(i);
         if sw::kind(sh) != "custom" || sh.has("notes") || sh.has("text") {
-            self.share_msg = Some((
-                false,
-                "Areas can be colored in custom shapes (circles, polygons, live shapes).".into(),
-            ));
+            self.share_msg =
+                Some((false, "Areas can be colored in custom shapes (circles, polygons, live shapes).".into()));
             return;
         }
         let f = sw::shape_pts(sh);
@@ -715,10 +643,7 @@ impl Spiderweb {
             sharp.push(a);
         }
         let mut s = sh.clone();
-        s.set(
-            "sharp",
-            Value::Arr(sharp.into_iter().map(Value::Num).collect()),
-        );
+        s.set("sharp", Value::Arr(sharp.into_iter().map(Value::Num).collect()));
         if let Some(c) = sw::clean_shape(&s)
             && c != *self.board.get(shape)
         {
@@ -735,13 +660,7 @@ impl Spiderweb {
                 *to = at;
                 self.box_select(r);
             }
-            Some(Drag::Move {
-                start,
-                orig,
-                moved,
-                press,
-                ..
-            }) => {
+            Some(Drag::Move { start, orig, moved, press, .. }) => {
                 if !*moved && (at - *press).length() < STILL {
                     return;
                 }
@@ -866,9 +785,7 @@ impl Spiderweb {
                 let strokes = self.board.strokes(i);
                 let touches = strokes.iter().any(|s| {
                     s.iter().any(|q| b.contains(self.view.pos(r, *q)))
-                        || s.windows(2).any(|w| {
-                            segment_hits_rect(self.view.pos(r, w[0]), self.view.pos(r, w[1]), b)
-                        })
+                        || s.windows(2).any(|w| segment_hits_rect(self.view.pos(r, w[0]), self.view.pos(r, w[1]), b))
                 });
                 if touches {
                     sel.insert(i);
@@ -892,14 +809,7 @@ impl Spiderweb {
             let made = match tool {
                 Tool::Circle => edit::circle_shape(a, b, &base),
                 Tool::Polygon => edit::polygon_shape(a, b, &self.new_polygon, &base),
-                _ => edit::hz_shape(
-                    a,
-                    b,
-                    self.new_hz.0,
-                    self.new_hz.1,
-                    self.project_bpm.unwrap_or(120.0),
-                    &base,
-                ),
+                _ => edit::hz_shape(a, b, self.new_hz.0, self.new_hz.1, self.project_bpm.unwrap_or(120.0), &base),
             };
             if let Some(sh) = made {
                 self.checkpoint();
@@ -980,31 +890,11 @@ impl Spiderweb {
     // ------------------------------------------------------------ painting
 
     fn paint_grid(&self, painter: &egui::Painter, full: Rect, r: Rect, dark: bool) {
-        let bg = if dark {
-            Color32::from_gray(24)
-        } else {
-            Color32::from_gray(246)
-        };
-        let black_row = if dark {
-            Color32::from_gray(18)
-        } else {
-            Color32::from_gray(232)
-        };
-        let line = if dark {
-            Color32::from_gray(48)
-        } else {
-            Color32::from_gray(214)
-        };
-        let bar = if dark {
-            Color32::from_gray(78)
-        } else {
-            Color32::from_gray(170)
-        };
-        let text = if dark {
-            Color32::from_gray(170)
-        } else {
-            Color32::from_gray(70)
-        };
+        let bg = if dark { Color32::from_gray(24) } else { Color32::from_gray(246) };
+        let black_row = if dark { Color32::from_gray(18) } else { Color32::from_gray(232) };
+        let line = if dark { Color32::from_gray(48) } else { Color32::from_gray(214) };
+        let bar = if dark { Color32::from_gray(78) } else { Color32::from_gray(170) };
+        let text = if dark { Color32::from_gray(170) } else { Color32::from_gray(70) };
         painter.rect_filled(full, 0.0, bg);
         // key rows
         let p_hi = self.view.y2p(r, r.top()).ceil().min(self.view.top_key) as i64;
@@ -1017,11 +907,7 @@ impl Spiderweb {
             }
             let black = matches!(p % 12, 1 | 3 | 6 | 8 | 10);
             if black {
-                painter.rect_filled(
-                    Rect::from_x_y_ranges(r.left()..=r.right(), y0..=y1),
-                    0.0,
-                    black_row,
-                );
+                painter.rect_filled(Rect::from_x_y_ranges(r.left()..=r.right(), y0..=y1), 0.0, black_row);
             }
             if p % 12 == 0 {
                 painter.hline(r.left()..=r.right(), y1, Stroke::new(1.0, line));
@@ -1047,11 +933,7 @@ impl Spiderweb {
         while b <= b1 {
             let x = self.view.b2x(r, b);
             let is_bar = (b / 4.0).fract().abs() < 1e-9;
-            painter.vline(
-                x,
-                r.top()..=r.bottom(),
-                Stroke::new(1.0, if is_bar { bar } else { line }),
-            );
+            painter.vline(x, r.top()..=r.bottom(), Stroke::new(1.0, if is_bar { bar } else { line }));
             if is_bar && (b / (4.0 * step.max(4.0) / 4.0)).fract().abs() < 1e-9 {
                 painter.text(
                     pos2(x + 2.0, full.top() + RULER_H / 2.0),
@@ -1085,10 +967,7 @@ impl Spiderweb {
             col,
             Stroke::NONE,
         ));
-        let hovering = ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| Self::ruler_rect(r).contains(p));
+        let hovering = ui.ctx().pointer_hover_pos().is_some_and(|p| Self::ruler_rect(r).contains(p));
         if (self.scrub.is_some() || hovering) && !self.playhead_label.is_empty() {
             let font = egui::FontId::proportional(11.0);
             let text_col = ui.visuals().strong_text_color();
@@ -1104,14 +983,7 @@ impl Spiderweb {
         }
     }
 
-    fn paint_notes(
-        &mut self,
-        ctx: &egui::Context,
-        painter: &egui::Painter,
-        r: Rect,
-        res: &Rendered,
-        ppq: u32,
-    ) {
+    fn paint_notes(&mut self, ctx: &egui::Context, painter: &egui::Painter, r: Rect, res: &Rendered, ppq: u32) {
         let ppq = f64::from(ppq.max(1));
         let t_lo = (self.view.x2b(r, r.left()) * ppq).floor() as i64;
         let t_hi = (self.view.x2b(r, r.right()) * ppq).ceil() as i64;
@@ -1119,17 +991,11 @@ impl Spiderweb {
         let last = res.notes.partition_point(|n| n[0] <= t_hi);
         let px_tick = self.view.px_beat / ppq;
         let dense = last.saturating_sub(first) > MAX_RECTS
-            || res
-                .density
-                .as_ref()
-                .is_some_and(|d| px_tick * d.res as f64 <= 1.0);
+            || res.density.as_ref().is_some_and(|d| px_tick * d.res as f64 <= 1.0);
         if dense && let Some(d) = &res.density {
             if self.density_tex.as_ref().map(|t| t.0) != Some(res.id) {
-                let tex = ctx.load_texture(
-                    "plumspirit-spiderweb-density",
-                    d.image.clone(),
-                    egui::TextureOptions::NEAREST,
-                );
+                let tex =
+                    ctx.load_texture("plumspirit-spiderweb-density", d.image.clone(), egui::TextureOptions::NEAREST);
                 self.density_tex = Some((res.id, tex));
             }
             if let Some((_, tex)) = &self.density_tex {
@@ -1165,11 +1031,7 @@ impl Spiderweb {
     }
 
     fn paint_shapes(&mut self, painter: &egui::Painter, r: Rect, dark: bool) {
-        let normal = if dark {
-            Color32::from_rgb(230, 230, 240)
-        } else {
-            Color32::from_rgb(40, 40, 60)
-        };
+        let normal = if dark { Color32::from_rgb(230, 230, 240) } else { Color32::from_rgb(40, 40, 60) };
         let selected = Color32::from_rgb(255, 150, 40);
         for i in 0..self.board.len() {
             let sel = self.sel.contains(&i);
@@ -1191,32 +1053,17 @@ impl Spiderweb {
         let green = Color32::from_rgb(10, 170, 10);
         if let Some(Draft::Box { tool, a, b }) = &self.draft {
             let (lo, hi) = (
-                pos2(
-                    self.view.b2x(r, a[0].min(b[0])),
-                    self.view.p2y(r, a[1].max(b[1])),
-                ),
-                pos2(
-                    self.view.b2x(r, a[0].max(b[0])),
-                    self.view.p2y(r, a[1].min(b[1])),
-                ),
+                pos2(self.view.b2x(r, a[0].min(b[0])), self.view.p2y(r, a[1].max(b[1]))),
+                pos2(self.view.b2x(r, a[0].max(b[0])), self.view.p2y(r, a[1].min(b[1]))),
             );
             let rect = Rect::from_min_max(lo, hi);
             painter.rect_stroke(rect, 0.0, Stroke::new(1.0, green), egui::StrokeKind::Inside);
             if *tool == Tool::Circle {
-                painter.add(egui::Shape::ellipse_stroke(
-                    rect.center(),
-                    rect.size() / 2.0,
-                    Stroke::new(2.0, green),
-                ));
+                painter.add(egui::Shape::ellipse_stroke(rect.center(), rect.size() / 2.0, Stroke::new(2.0, green)));
             }
         }
         let funnel_draft = match &self.draft {
-            Some(Draft::Two {
-                kind: "funnel",
-                a,
-                b,
-                ..
-            }) if a != b => {
+            Some(Draft::Two { kind: "funnel", a, b, .. }) if a != b => {
                 let mut f = Value::obj();
                 f.set("kind", Value::Str("funnel".into()));
                 f.set("pts", sw::pts_value(&[*a, *b]));
@@ -1259,23 +1106,11 @@ impl Spiderweb {
             if pts.len() == 3 {
                 let (o, u, v) = (pts[0], pts[1], pts[2]);
                 let w = [u[0] + v[0] - o[0], u[1] + v[1] - o[1]];
-                let poly: Vec<Pos2> = [o, u, w, v, o]
-                    .iter()
-                    .map(|q| self.view.pos(r, *q))
-                    .collect();
-                painter.add(egui::Shape::dashed_line(
-                    &poly,
-                    Stroke::new(1.0, col),
-                    4.0,
-                    3.0,
-                ));
+                let poly: Vec<Pos2> = [o, u, w, v, o].iter().map(|q| self.view.pos(r, *q)).collect();
+                painter.add(egui::Shape::dashed_line(&poly, Stroke::new(1.0, col), 4.0, 3.0));
                 // its frame points: drag to resize, turn or skew the box
                 for q in [o, u, v] {
-                    painter.rect_filled(
-                        Rect::from_center_size(self.view.pos(r, q), vec2(7.0, 7.0)),
-                        0.0,
-                        col,
-                    );
+                    painter.rect_filled(Rect::from_center_size(self.view.pos(r, q), vec2(7.0, 7.0)), 0.0, col);
                 }
             }
             return;
@@ -1308,22 +1143,14 @@ impl Spiderweb {
 
 /// Shapes whose points are dragged one by one.
 fn point_kinds(sh: &Value) -> bool {
-    matches!(
-        sw::kind(sh),
-        "line" | "poly" | "curve" | "arc" | "funnel" | "custom"
-    )
+    matches!(sw::kind(sh), "line" | "poly" | "curve" | "arc" | "funnel" | "custom")
 }
 
 fn segment_hits_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
     if r.contains(a) || r.contains(b) {
         return true;
     }
-    let corners = [
-        r.left_top(),
-        r.right_top(),
-        r.right_bottom(),
-        r.left_bottom(),
-    ];
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
     (0..4).any(|i| segments_cross(a, b, corners[i], corners[(i + 1) % 4]))
 }
 

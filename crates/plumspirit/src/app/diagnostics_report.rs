@@ -1,16 +1,12 @@
-//! v1.0-beta1 (B1-0059): Help → Save Diagnostics Report… — one plain-text
-//! file a playtester can attach to a bug report: the system and renderer, the
-//! open project's size (no notes, names or paths), the audio diagnostics
-//! (the same text as Audio Settings → Copy report), the settings and the end
-//! of this session's log. Nothing is sent anywhere; the file is only written
-//! where the user chooses (on Windows with the Save dialog; elsewhere into
-//! the settings folder).
+//! v1.0-beta1 (B1-0059): Help → Save Diagnostics Report… — one plain-text file a playtester can attach to a bug report:
+//! the system and renderer, the open project's size (no notes, names or paths), the audio diagnostics (the same text as
+//! Audio Settings → Copy report), the settings and the end of this session's log. Nothing is sent anywhere; the file is
+//! only written where the user chooses (on Windows with the Save dialog; elsewhere into the settings folder).
 //!
-//! B1-0187: the command opens a preview window first. Every section can be
-//! left out, the user name / home folder / folder names are hidden by default
-//! and file names can be hidden too; the text shown is exactly the text saved
-//! or copied. The report never holds notes or the project file: sharing the
-//! song is the user's own choice (File → Export MIDI…).
+//! B1-0187: the command opens a preview window first. Every section can be left out, the user name / home folder /
+//! folder names are hidden by default and file names can be hidden too; the text shown is exactly the text saved or
+//! copied. The report never holds notes or the project file: sharing the song is the user's own choice (File → Export
+//! MIDI…).
 
 use super::{PlumSpiritApp, autobackup, files};
 use crate::ui::status_bar::StatusKind;
@@ -70,12 +66,8 @@ pub struct DiagWindow {
 
 /// The user's home folder and name, from the environment.
 fn home_and_user() -> (Option<String>, Option<String>) {
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .ok();
-    let user = std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
-        .ok();
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok();
+    let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).ok();
     (home, user)
 }
 
@@ -104,27 +96,17 @@ fn find_ext(chars: &[char], from: usize, to: usize) -> Option<(usize, usize)> {
     })
 }
 
-/// Removes what identifies the user from a diagnostics report (B1-0187): the
-/// home folder becomes `%USERPROFILE%`, then every absolute path (`C:\…`,
-/// `%USERPROFILE%\…`, `/…/…`, also with doubled JSON backslashes and with
-/// spaces in folder names) keeps only its file name as `<path>\name.ext`
-/// (`<path>\<file>.ext` with `hide_files`), and the user name becomes
-/// `<user>`. Text that is not a path is unchanged.
-pub fn redact_report(
-    text: &str,
-    home: Option<&str>,
-    user: Option<&str>,
-    hide_files: bool,
-) -> String {
+/// Removes what identifies the user from a diagnostics report (B1-0187): the home folder becomes `%USERPROFILE%`, then
+/// every absolute path (`C:\…`, `%USERPROFILE%\…`, `/…/…`, also with doubled JSON backslashes and with spaces in folder
+/// names) keeps only its file name as `<path>\name.ext` (`<path>\<file>.ext` with `hide_files`), and the user name
+/// becomes `<user>`. Text that is not a path is unchanged.
+pub fn redact_report(text: &str, home: Option<&str>, user: Option<&str>, hide_files: bool) -> String {
     use crate::lua::plugins::replace_ci;
     let mut s = text.to_owned();
     if let Some(h) = home.filter(|h| h.len() > 3) {
-        for variant in [
-            h.replace('/', "\\").replace('\\', "\\\\"),
-            h.to_owned(),
-            h.replace('\\', "/"),
-            h.replace('/', "\\"),
-        ] {
+        for variant in
+            [h.replace('/', "\\").replace('\\', "\\\\"), h.to_owned(), h.replace('\\', "/"), h.replace('/', "\\")]
+        {
             s = replace_ci(&s, &variant, "%USERPROFILE%");
         }
     }
@@ -137,24 +119,16 @@ pub fn redact_report(
     let mut i = 0;
     while i < n {
         let boundary = i == 0 || !chars[i - 1].is_alphanumeric();
-        let drive = boundary
-            && i + 2 < n
-            && chars[i].is_ascii_alphabetic()
-            && chars[i + 1] == ':'
-            && is_sep(chars[i + 2]);
-        let at_home = chars[i..].starts_with(&home_chars)
-            && chars.get(i + home_chars.len()).is_some_and(|&c| is_sep(c));
+        let drive =
+            boundary && i + 2 < n && chars[i].is_ascii_alphabetic() && chars[i + 1] == ':' && is_sep(chars[i + 2]);
+        let at_home =
+            chars[i..].starts_with(&home_chars) && chars.get(i + home_chars.len()).is_some_and(|&c| is_sep(c));
         // A Unix path: '/' after a boundary, a name, and another '/' before
         // the token ends (so "NPS / Poly" or "1/2" are not paths).
         let unix = chars[i] == '/'
             && (i == 0 || chars[i - 1].is_whitespace() || "\"'(=:".contains(chars[i - 1]))
-            && chars
-                .get(i + 1)
-                .is_some_and(|c| c.is_alphanumeric() || *c == '.' || *c == '_')
-            && chars[i + 1..]
-                .iter()
-                .take_while(|c| !ends_unix(**c))
-                .any(|&c| c == '/');
+            && chars.get(i + 1).is_some_and(|c| c.is_alphanumeric() || *c == '.' || *c == '_')
+            && chars[i + 1..].iter().take_while(|c| !ends_unix(**c)).any(|&c| c == '/');
         if !(drive || at_home || unix) {
             out.push(chars[i]);
             i += 1;
@@ -162,9 +136,8 @@ pub fn redact_report(
         }
         let win = drive || at_home;
         let ends = |c: char| if win { ends_win(c) } else { ends_unix(c) };
-        // Walk the segments: a segment followed by a separator is a folder
-        // (Windows folders may hold spaces) unless it already holds a file
-        // name with an extension followed by more text.
+        // Walk the segments: a segment followed by a separator is a folder (Windows folders may hold spaces) unless it
+        // already holds a file name with an extension followed by more text.
         let mut k = i + if drive {
             2
         } else if at_home {
@@ -266,8 +239,7 @@ impl PlumSpiritApp {
             env!("CARGO_PKG_VERSION"),
             autobackup::utc_stamp(std::time::SystemTime::now()),
         );
-        let mb =
-            |b: Option<u64>| b.map_or_else(|| "unknown".to_owned(), |b| format!("{} MB", b >> 20));
+        let mb = |b: Option<u64>| b.map_or_else(|| "unknown".to_owned(), |b| format!("{} MB", b >> 20));
         let left_out: Vec<&str> = [
             (o.system, "system"),
             (o.project, "project"),
@@ -323,10 +295,7 @@ impl PlumSpiritApp {
         }
         if o.audio {
             r.push_str("\n== Audio\n");
-            let sf = self
-                .transport
-                .soundfont()
-                .map(|s| s.path.to_string_lossy().into_owned());
+            let sf = self.transport.soundfont().map(|s| s.path.to_string_lossy().into_owned());
             r.push_str(&super::audio_settings::diagnostics_report(
                 &self.settings.audio,
                 self.transport.audio_diagnostics().as_ref(),
@@ -443,10 +412,7 @@ impl PlumSpiritApp {
             });
         if copy {
             ctx.copy_text(w.text.clone());
-            self.set_status(
-                "Diagnostics report copied to the clipboard.",
-                StatusKind::Info,
-            );
+            self.set_status("Diagnostics report copied to the clipboard.", StatusKind::Info);
         }
         if save {
             self.save_diagnostics_report(frame);
@@ -458,26 +424,15 @@ impl PlumSpiritApp {
 
     /// The window's Save Report… button.
     pub(super) fn save_diagnostics_report(&mut self, frame: &eframe::Frame) {
-        let name = format!(
-            "PlumSpirit diagnostics {}.txt",
-            autobackup::utc_stamp(std::time::SystemTime::now())
-        );
+        let name = format!("PlumSpirit diagnostics {}.txt", autobackup::utc_stamp(std::time::SystemTime::now()));
         let path: Option<PathBuf> = if files::NATIVE_DIALOGS {
             self.perf.skip_current_frame();
-            files::pick_save(
-                frame,
-                files::FileKind::Report,
-                self.config_dir.as_deref(),
-                &name,
-            )
+            files::pick_save(frame, files::FileKind::Report, self.config_dir.as_deref(), &name)
         } else {
             match &self.config_dir {
                 Some(d) => Some(d.join(&name)),
                 None => {
-                    self.set_status(
-                        "There is no settings folder to save the report in.",
-                        StatusKind::Warning,
-                    );
+                    self.set_status("There is no settings folder to save the report in.", StatusKind::Warning);
                     return;
                 }
             }
@@ -488,9 +443,8 @@ impl PlumSpiritApp {
         self.write_diagnostics_report(&path);
     }
 
-    /// Writes the report to `path` and says where it went: the preview's
-    /// text when the window is open (exactly what the user saw), else the
-    /// default redacted report.
+    /// Writes the report to `path` and says where it went: the preview's text when the window is open (exactly what the
+    /// user saw), else the default redacted report.
     pub(super) fn write_diagnostics_report(&mut self, path: &Path) {
         self.refresh_diagnostics_preview();
         let text = match &self.diag_window {
@@ -498,10 +452,7 @@ impl PlumSpiritApp {
             None => self.diagnostics_text_with(ReportOptions::default()),
         };
         match std::fs::write(path, text.as_bytes()) {
-            Ok(()) => self.set_status(
-                format!("Diagnostics report saved: {}.", path.display()),
-                StatusKind::Info,
-            ),
+            Ok(()) => self.set_status(format!("Diagnostics report saved: {}.", path.display()), StatusKind::Info),
             Err(e) => self.set_status(
                 format!(
                     "The diagnostics report could not be saved to {} ({}).",
@@ -539,25 +490,14 @@ mod tests {
     /// the settings as saved, and the log; saving says where it went.
     #[test]
     fn the_report_holds_every_section_but_no_project_content() {
-        let dir =
-            std::env::temp_dir().join(format!("plumspirit-report-app-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plumspirit-report-app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("plumspirit.log"), "INFO started\n").unwrap();
-        let mut h = Harness::new(PlumDocument::new_project(
-            "Secret Song".into(),
-            Bpm::DEFAULT,
-            960,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("Secret Song".into(), Bpm::DEFAULT, 960));
         h.app.config_dir = Some(dir.clone());
         let t = h.app.diagnostics_text();
-        for s in [
-            "== System",
-            "== Project",
-            "== Audio",
-            "== Settings",
-            "== Log",
-        ] {
+        for s in ["== System", "== Project", "== Audio", "== Settings", "== Log"] {
             assert!(t.contains(s), "{s}");
         }
         assert!(t.contains("Tracks: 1 · notes: 0"), "{t}");
@@ -566,30 +506,17 @@ mod tests {
         assert!(t.contains("INFO started"), "the log");
         let out = dir.join("report.txt");
         h.app.write_diagnostics_report(&out);
-        // Without the window the default (redacted) report is written: the
-        // full text plus its "Hidden: …" line.
-        assert_eq!(
-            std::fs::read_to_string(&out).unwrap().lines().count(),
-            t.lines().count() + 1
-        );
+        // Without the window the default (redacted) report is written: the full text plus its "Hidden: …" line.
+        assert_eq!(std::fs::read_to_string(&out).unwrap().lines().count(), t.lines().count() + 1);
         let status = h.app.status.as_ref().unwrap().text.clone();
         assert!(status.starts_with("Diagnostics report saved: "), "{status}");
-        h.app
-            .write_diagnostics_report(&dir.join("no-such-folder").join("r.txt"));
-        assert!(
-            h.app
-                .status
-                .as_ref()
-                .unwrap()
-                .text
-                .starts_with("The diagnostics report could not be saved"),
-        );
+        h.app.write_diagnostics_report(&dir.join("no-such-folder").join("r.txt"));
+        assert!(h.app.status.as_ref().unwrap().text.starts_with("The diagnostics report could not be saved"),);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// B1-0187: the user name, the home folder and folders vanish from paths
-    /// written plainly, JSON-escaped, with spaces and with forward slashes;
-    /// file names stay unless asked; text that is not a path is unchanged.
+    /// B1-0187: the user name, the home folder and folders vanish from paths written plainly, JSON-escaped, with spaces
+    /// and with forward slashes; file names stay unless asked; text that is not a path is unchanged.
     #[test]
     fn redaction_hides_the_user_and_folders_and_optionally_file_names() {
         let home = Some(r"C:\Users\ouko_");
@@ -604,24 +531,12 @@ mod tests {
             r"INFO opened <path>\<file>.mid in 4.41 s (3/4 tracks, NPS / Poly)"
         );
         let json = r#"  "soundfont": "C:\\Users\\Ouko_\\SoundFonts\\GeneralUser-GS v2.0.3.sf2","#;
-        assert_eq!(
-            redact_report(json, home, user, false),
-            r#"  "soundfont": "<path>\\GeneralUser-GS v2.0.3.sf2","#
-        );
-        assert_eq!(
-            redact_report(json, home, user, true),
-            r#"  "soundfont": "<path>\\<file>.sf2","#
-        );
+        assert_eq!(redact_report(json, home, user, false), r#"  "soundfont": "<path>\\GeneralUser-GS v2.0.3.sf2","#);
+        assert_eq!(redact_report(json, home, user, true), r#"  "soundfont": "<path>\\<file>.sf2","#);
         // Another drive, a folder with a dot and brackets, forward slashes.
         let other = r"D:/Black MIDI/PlumSpirit v0.9 (Windows x64)/tau2.5.9(1).mid saved";
-        assert_eq!(
-            redact_report(other, home, user, false),
-            r"<path>/tau2.5.9(1).mid saved"
-        );
-        assert_eq!(
-            redact_report(other, home, user, true),
-            r"<path>/<file>.mid saved"
-        );
+        assert_eq!(redact_report(other, home, user, false), r"<path>/tau2.5.9(1).mid saved");
+        assert_eq!(redact_report(other, home, user, true), r"<path>/<file>.mid saved");
         // Unix paths stop at whitespace; the user name goes everywhere.
         let unix = "log /home/ouko_/plum/x.lup, then ouko_ again; 1/2 and a/b stay";
         assert_eq!(
@@ -637,38 +552,20 @@ mod tests {
     /// text saved is exactly the text previewed; closing the window clears it.
     #[test]
     fn the_report_previews_redacts_and_saves_exactly_what_is_shown() {
-        let dir =
-            std::env::temp_dir().join(format!("plumspirit-report-win-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plumspirit-report-win-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("plumspirit.log"),
-            "INFO opened /tmp/x/Secret Song.mid\n",
-        )
-        .unwrap();
-        let mut h = Harness::new(PlumDocument::new_project(
-            "Secret Song".into(),
-            Bpm::DEFAULT,
-            960,
-        ));
+        std::fs::write(dir.join("plumspirit.log"), "INFO opened /tmp/x/Secret Song.mid\n").unwrap();
+        let mut h = Harness::new(PlumDocument::new_project("Secret Song".into(), Bpm::DEFAULT, 960));
         h.app.config_dir = Some(dir.clone());
         assert!(h.command(super::super::commands::Command::SaveDiagnostics));
         assert!(h.app.diag_window.is_some(), "the command opens the preview");
         assert!(!dir.join("report.txt").exists());
         h.app.refresh_diagnostics_preview();
         let text = h.app.diag_window.as_ref().unwrap().text.clone();
-        assert!(
-            text.contains("Hidden: user name, home folder, folder and file names."),
-            "{text}"
-        );
+        assert!(text.contains("Hidden: user name, home folder, folder and file names."), "{text}");
         assert!(!text.contains("Secret Song"), "{text}");
-        for sec in [
-            "== System",
-            "== Project",
-            "== Audio",
-            "== Settings",
-            "== Log",
-        ] {
+        for sec in ["== System", "== Project", "== Audio", "== Settings", "== Log"] {
             assert!(text.contains(sec), "{sec}");
         }
         {
@@ -678,18 +575,11 @@ mod tests {
         }
         h.app.refresh_diagnostics_preview();
         let text = h.app.diag_window.as_ref().unwrap().text.clone();
-        assert!(
-            text.contains("Left out by the user: settings, log."),
-            "{text}"
-        );
+        assert!(text.contains("Left out by the user: settings, log."), "{text}");
         assert!(!text.contains("== Settings") && !text.contains("== Log"));
         let out = dir.join("report.txt");
         h.app.write_diagnostics_report(&out);
-        assert_eq!(
-            std::fs::read_to_string(&out).unwrap(),
-            text,
-            "saved = previewed"
-        );
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), text, "saved = previewed");
         // One drawn frame with the window open, then Close.
         h.app_frame(egui::vec2(1280.0, 800.0), 1.0);
         h.app.diag_window = None;

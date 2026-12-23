@@ -1,38 +1,30 @@
-//! Closed shapes rasterized row by row (V09-S53, `docs/GENERATORS.md`
-//! "Shared drawing: regions"): the plumbing Rectangle uses first and the
-//! other closed-shape generators (Polygons, Circles, Custom Shape) reuse.
+//! Closed shapes rasterized row by row (V09-S53, `docs/GENERATORS.md` "Shared drawing: regions"): the plumbing
+//! Rectangle uses first and the other closed-shape generators (Polygons, Circles, Custom Shape) reuse.
 //!
-//! Shapes live in **grid space** — `u` = ticks / step (one unit = a
-//! resolution step), `v` = row coordinate (row r covers [r, r + 1)) — so
-//! offsets, radii and angles are measured on the grid. A [`Poly`] is a
-//! convex polygon, counter-clockwise, each edge tagged with a *side*
-//! (bottom, right, top, left for a rectangle); it can be offset (inset by
-//! half-plane clipping, outset by mitres with bevels), chamfered and
-//! rounded, staying convex.
+//! Shapes live in **grid space** — `u` = ticks / step (one unit = a resolution step), `v` = row coordinate (row r
+//! covers [r, r + 1)) — so offsets, radii and angles are measured on the grid. A [`Poly`] is a convex polygon,
+//! counter-clockwise, each edge tagged with a *side* (bottom, right, top, left for a rectangle); it can be offset
+//! (inset by half-plane clipping, outset by mitres with bevels), chamfered and rounded, staying convex.
 //!
-//! A [`Scene`] is a set of convex rings with roles — the outline band's
-//! outer and inner boundary, a hole's, nested outlines, walls — plus line
-//! features. Each row is scanned at its centre (the pen's rule): every ring
-//! gives one interval, the intervals' counts classify the row's pieces as
-//! **edge** (the outline band, nested outlines, walls), **interior** or
-//! nothing. Edge pieces take a brush by the side of the shape's nearest
-//! edge and an optional dash pattern along that edge; interior pieces are
-//! drawn where the fill patterns are (stripes, crosshatch, grid, lines) —
-//! or, filled, where they are not. Pieces are rounded to whole grid cells
-//! (`round`, the pen's), kept disjoint, cut by the gradients and written
-//! with [`Draw::note`]; touching pieces with one brush merge.
+//! A [`Scene`] is a set of convex rings with roles — the outline band's outer and inner boundary, a hole's, nested
+//! outlines, walls — plus line features. Each row is scanned at its centre (the pen's rule): every ring gives one
+//! interval, the intervals' counts classify the row's pieces as **edge** (the outline band, nested outlines, walls),
+//! **interior** or nothing. Edge pieces take a brush by the side of the shape's nearest edge and an optional dash
+//! pattern along that edge; interior pieces are drawn where the fill patterns are (stripes, crosshatch, grid, lines) —
+//! or, filled, where they are not. Pieces are rounded to whole grid cells (`round`, the pen's), kept disjoint, cut by
+//! the gradients and written with [`Draw::note`]; touching pieces with one brush merge.
 //!
-//! Every loop is bounded or draws: rows are clipped to the pen's band,
-//! each ring crosses a row at most twice, dash / stripe windows are
-//! visited lazily from the piece's start (each one draws), a union of
-//! stripe patterns that covers a whole period jumps to the piece's end,
-//! a line feature skips the stripes it covers, and a changing brush cuts a
-//! piece into at most [`MAX_PIECES`](super::draw::MAX_PIECES) parts.
+//! Every loop is bounded or draws: rows are clipped to the pen's band, each ring crosses a row at most twice, dash /
+//! stripe windows are visited lazily from the piece's start (each one draws), a union of stripe patterns that covers a
+//! whole period jumps to the piece's end, a line feature skips the stripes it covers, and a changing brush cuts a piece
+//! into at most [`MAX_PIECES`](super::draw::MAX_PIECES) parts.
 
 use super::super::Curve;
 use super::area::{self, Geom, RowBuf, RowState};
 use super::draw::{Grad, pieces};
+use super::path::{least_notes, most_notes};
 use super::pen::{Band, Brush, Draw};
+use super::{Frame, Shapes};
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
@@ -46,8 +38,7 @@ const ARC_STEP: f64 = 0.5;
 /// Polygons with a smaller area (grid units²) are empty.
 const EPS_AREA: f64 = 1e-9;
 
-/// A convex polygon in grid space, counter-clockwise; `sides[i]` tags edge
-/// `pts[i] → pts[i + 1]`.
+/// A convex polygon in grid space, counter-clockwise; `sides[i]` tags edge `pts[i] → pts[i + 1]`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Poly {
     pub pts: Vec<P2>,
@@ -60,11 +51,7 @@ fn sub(a: P2, b: P2) -> P2 {
 
 fn unit(d: P2) -> P2 {
     let l = d.0.hypot(d.1);
-    if l > 0.0 {
-        (d.0 / l, d.1 / l)
-    } else {
-        (0.0, 0.0)
-    }
+    if l > 0.0 { (d.0 / l, d.1 / l) } else { (0.0, 0.0) }
 }
 
 /// Whether `a` and `b` are the same point (each coordinate within a
@@ -75,26 +62,44 @@ fn near(a: P2, b: P2) -> bool {
 }
 
 /// Distance from `p` to segment `a → b`.
-fn seg_dist(p: P2, a: P2, b: P2) -> f64 {
-    let d = sub(b, a);
-    let l2 = d.0 * d.0 + d.1 * d.1;
-    let t = if l2 > 0.0 {
-        (((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (p.0 - a.0 - t * d.0).hypot(p.1 - a.1 - t * d.1)
+/// The nearest edge of those tried, the lowest index of equals. Lengths are compared by their squares first: a root costs
+/// more than the rest of the search, and few edges come close.
+struct Nearest {
+    p: P2,
+    edge: Option<usize>,
+    dist: f64,
+    /// A squared distance above this is surely farther (the margin is far more than rounding can move it).
+    cut: f64,
+}
+
+impl Nearest {
+    fn new(p: P2) -> Nearest {
+        Nearest { p, edge: None, dist: f64::INFINITY, cut: f64::INFINITY }
+    }
+
+    #[inline]
+    fn try_edge(&mut self, i: usize, e: &EdgeRef) {
+        let (p, a, b) = (self.p, e.a, e.b);
+        let d = sub(b, a);
+        let l2 = d.0 * d.0 + d.1 * d.1;
+        let t = if l2 > 0.0 { (((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        let (x, y) = (p.0 - a.0 - t * d.0, p.1 - a.1 - t * d.1);
+        if x * x + y * y > self.cut {
+            return;
+        }
+        let dist = x.hypot(y);
+        if self.edge.is_none_or(|k| dist < self.dist || (dist == self.dist && i < k)) {
+            (self.edge, self.dist) = (Some(i), dist);
+            self.cut = (dist * dist).max(1e-200) * (1.0 + 1e-9);
+        }
+    }
 }
 
 impl Poly {
     /// The rectangle `[u0, u1] × [v0, v1]`, counter-clockwise from its
     /// bottom-left corner: sides 0 bottom, 1 right, 2 top, 3 left.
     pub fn rect(u0: f64, v0: f64, u1: f64, v1: f64) -> Poly {
-        Poly {
-            pts: vec![(u0, v0), (u1, v0), (u1, v1), (u0, v1)],
-            sides: vec![0, 1, 2, 3],
-        }
-        .tidy()
+        Poly { pts: vec![(u0, v0), (u1, v0), (u1, v1), (u0, v1)], sides: vec![0, 1, 2, 3] }.tidy()
     }
 
     /// The signed area (positive counter-clockwise).
@@ -135,11 +140,7 @@ impl Poly {
     /// Coincident neighbours merged (the later one's edge kept), then
     /// counter-clockwise; empty when degenerate or not finite.
     fn tidy(self) -> Poly {
-        if self
-            .pts
-            .iter()
-            .any(|p| !(p.0.is_finite() && p.1.is_finite()))
-        {
+        if self.pts.iter().any(|p| !(p.0.is_finite() && p.1.is_finite())) {
             return Poly::default();
         }
         let mut pts: Vec<P2> = Vec::with_capacity(self.pts.len());
@@ -173,24 +174,14 @@ impl Poly {
 
     /// Every point mapped by `f` (sides kept; counter-clockwise again).
     pub fn map(&self, f: impl Fn(P2) -> P2) -> Poly {
-        Poly {
-            pts: self.pts.iter().map(|&p| f(p)).collect(),
-            sides: self.sides.clone(),
-        }
-        .tidy()
+        Poly { pts: self.pts.iter().map(|&p| f(p)).collect(), sides: self.sides.clone() }.tidy()
     }
 
     /// `[umin, vmin, umax, vmax]`.
     pub fn bbox(&self) -> [f64; 4] {
-        self.pts.iter().fold(
-            [
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ],
-            |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)],
-        )
+        self.pts.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| {
+            [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
+        })
     }
 
     /// The polygon moved `d` grid units outwards (`d` > 0) or inwards
@@ -243,17 +234,12 @@ impl Poly {
         Poly { pts: cur, sides }.tidy()
     }
 
-    /// Outwards by `d` (> 0): mitred corners, bevelled where a mitre would
-    /// reach more than twice `d` from the corner.
+    /// Outwards by `d` (> 0): mitred corners, bevelled where a mitre would reach more than twice `d` from the corner.
     fn outset(&self, d: f64) -> Poly {
         let n = self.pts.len();
         let mut pts = Vec::with_capacity(2 * n);
         for i in 0..n {
-            let (prev, p, next) = (
-                self.pts[(i + n - 1) % n],
-                self.pts[i],
-                self.pts[(i + 1) % n],
-            );
+            let (prev, p, next) = (self.pts[(i + n - 1) % n], self.pts[i], self.pts[(i + 1) % n]);
             let (d1, d2) = (unit(sub(p, prev)), unit(sub(next, p)));
             let (n1, n2) = ((d1.1, -d1.0), (d2.1, -d2.0));
             let dot = n1.0 * n2.0 + n1.1 * n2.1;
@@ -281,11 +267,7 @@ impl Poly {
         let mut pts = Vec::with_capacity(2 * n);
         let mut sides = Vec::with_capacity(2 * n);
         for i in 0..n {
-            let (prev, p, next) = (
-                self.pts[(i + n - 1) % n],
-                self.pts[i],
-                self.pts[(i + 1) % n],
-            );
+            let (prev, p, next) = (self.pts[(i + n - 1) % n], self.pts[i], self.pts[(i + 1) % n]);
             let (l1, l2) = (sub(p, prev), sub(next, p));
             let cc = c.min(l1.0.hypot(l1.1) / 2.0).min(l2.0.hypot(l2.1) / 2.0);
             if cc.partial_cmp(&1e-12) != Some(Ordering::Greater) {
@@ -302,10 +284,9 @@ impl Poly {
         Poly { pts, sides }.tidy()
     }
 
-    /// Each convex corner replaced by a circular arc of radius `r` grid
-    /// units tangent to both edges (smaller where the edges are shorter
-    /// than its tangents); arcs of at most [`ARC_CAP`] segments, the first
-    /// half tagged with the incoming edge's side.
+    /// Each convex corner replaced by a circular arc of radius `r` grid units tangent to both edges (smaller where the
+    /// edges are shorter than its tangents); arcs of at most [`ARC_CAP`] segments, the first half tagged with the
+    /// incoming edge's side.
     pub fn round(&self, r: f64) -> Poly {
         let n = self.pts.len();
         if n < 3 || r.partial_cmp(&0.0) != Some(Ordering::Greater) {
@@ -314,11 +295,7 @@ impl Poly {
         let mut pts = Vec::with_capacity(n * 8);
         let mut sides = Vec::with_capacity(n * 8);
         for i in 0..n {
-            let (prev, p, next) = (
-                self.pts[(i + n - 1) % n],
-                self.pts[i],
-                self.pts[(i + 1) % n],
-            );
+            let (prev, p, next) = (self.pts[(i + n - 1) % n], self.pts[i], self.pts[(i + 1) % n]);
             let (l1, l2) = (sub(p, prev), sub(next, p));
             let (d1, d2) = (unit(l1), unit(l2));
             let cross = d1.0 * d2.1 - d1.1 * d2.0;
@@ -330,9 +307,7 @@ impl Poly {
                 continue;
             }
             let th = (turn / 2.0).tan();
-            let t = (r * th)
-                .min(l1.0.hypot(l1.1) / 2.0)
-                .min(l2.0.hypot(l2.1) / 2.0);
+            let t = (r * th).min(l1.0.hypot(l1.1) / 2.0).min(l2.0.hypot(l2.1) / 2.0);
             let re = t / th;
             let t1 = (p.0 - d1.0 * t, p.1 - d1.1 * t);
             let t2 = (p.0 + d2.0 * t, p.1 + d2.1 * t);
@@ -355,9 +330,8 @@ impl Poly {
         Poly { pts, sides }.tidy()
     }
 
-    /// The crossings of the row whose centre is `yc` with the polygon's
-    /// edges (the pen's rule: an edge crosses when one end is at or below
-    /// `yc` and the other above), appended to `out` unsorted.
+    /// The crossings of the row whose centre is `yc` with the polygon's edges (the pen's rule: an edge crosses when one
+    /// end is at or below `yc` and the other above), appended to `out` unsorted.
     fn crossings(&self, yc: f64, out: &mut Vec<f64>) {
         let n = self.pts.len();
         for k in 0..n {
@@ -368,27 +342,23 @@ impl Poly {
         }
     }
 
-    /// The crossing of edge `k` with the row centre `yc` (the pen's
-    /// formula).
+    /// The crossing of edge `k` with the row centre `yc` (the pen's formula).
     #[inline]
     fn cross_x(&self, k: usize, yc: f64) -> f64 {
         let (a, b) = self.edge(k);
         a.0 + (yc - a.1) * (b.0 - a.0) / (b.1 - a.1)
     }
 
-    /// A polygon from points and sides (coincident neighbours merged,
-    /// counter-clockwise; empty when degenerate).
+    /// A polygon from points and sides (coincident neighbours merged, counter-clockwise; empty when degenerate).
     pub fn from_points(pts: Vec<P2>, sides: Vec<u8>) -> Poly {
         Poly { pts, sides }.tidy()
     }
 
-    /// The polygon moved `d` grid units out (`d` > 0) or in along the rays
-    /// from `c` (V09-S56; the offset of a ring that is not convex): each
-    /// vertex by `d / cos φ`, cos φ the mean of its ray's cosines with its
-    /// two edges' normals (so each edge's line moves by `d` where the two
-    /// agree; at most 8 · |d|), never past `c` — a polygon whose vertices
-    /// go round `c` in order (star-shaped about it) stays a simple
-    /// star-shaped polygon. Exact for a regular polygon or star; sides kept.
+    /// The polygon moved `d` grid units out (`d` > 0) or in along the rays from `c` (V09-S56; the offset of a ring that
+    /// is not convex): each vertex by `d / cos φ`, cos φ the mean of its ray's cosines with its two edges' normals (so
+    /// each edge's line moves by `d` where the two agree; at most 8 · |d|), never past `c` — a polygon whose vertices
+    /// go round `c` in order (star-shaped about it) stays a simple star-shaped polygon. Exact for a regular polygon or
+    /// star; sides kept.
     pub fn polar_offset(&self, c: P2, d: f64) -> Poly {
         let n = self.pts.len();
         if self.is_empty() || !d.is_finite() || !(c.0.is_finite() && c.1.is_finite()) {
@@ -399,11 +369,7 @@ impl Poly {
         }
         let pts = (0..n)
             .map(|i| {
-                let (prev, p, next) = (
-                    self.pts[(i + n - 1) % n],
-                    self.pts[i],
-                    self.pts[(i + 1) % n],
-                );
+                let (prev, p, next) = (self.pts[(i + n - 1) % n], self.pts[i], self.pts[(i + 1) % n]);
                 let (d1, d2) = (unit(sub(p, prev)), unit(sub(next, p)));
                 // Outward normals (counter-clockwise polygon).
                 let (n1, n2) = ((d1.1, -d1.0), (d2.1, -d2.0));
@@ -413,23 +379,17 @@ impl Poly {
                     return p;
                 }
                 let dir = (ray.0 / r, ray.1 / r);
-                let cos =
-                    ((dir.0 * n1.0 + dir.1 * n1.1 + dir.0 * n2.0 + dir.1 * n2.1) / 2.0).max(0.125);
+                let cos = ((dir.0 * n1.0 + dir.1 * n1.1 + dir.0 * n2.0 + dir.1 * n2.1) / 2.0).max(0.125);
                 let rr = (r + d / cos).max(0.0);
                 (c.0 + dir.0 * rr, c.1 + dir.1 * rr)
             })
             .collect();
-        Poly {
-            pts,
-            sides: self.sides.clone(),
-        }
-        .tidy()
+        Poly { pts, sides: self.sides.clone() }.tidy()
     }
 }
 
-/// The two monotone chains of a ring (edge indices from its lowest vertex
-/// up and from its highest down) and their vertices' rows, for a crossing
-/// by binary search.
+/// The two monotone chains of a ring (edge indices from its lowest vertex up and from its highest down) and their
+/// vertices' rows, for a crossing by binary search.
 #[derive(Clone, Debug, Default)]
 struct Chains {
     up: Vec<usize>,
@@ -492,16 +452,14 @@ pub enum Role {
     Mid,
     /// An interior region drawn as a pattern (a sector, …).
     Fill,
-    /// Where anything is drawn (when a scene has mask rings, nothing
-    /// outside them is).
+    /// Where anything is drawn (when a scene has mask rings, nothing outside them is).
     Mask,
 }
 
 const ROLES: usize = 10;
 
-/// A ring to build a scene with: its polygon, role, the copy of the shape
-/// it belongs to, and whether it is convex (one interval per row — the
-/// outermost crossings) or a general (star-shaped) ring scanned even–odd.
+/// A ring to build a scene with: its polygon, role, the copy of the shape it belongs to, and whether it is convex (one
+/// interval per row — the outermost crossings) or a general (star-shaped) ring scanned even–odd.
 #[derive(Clone, Debug)]
 pub struct RingSpec {
     pub poly: Poly,
@@ -513,12 +471,7 @@ pub struct RingSpec {
 impl RingSpec {
     /// A convex ring of copy 0.
     pub fn convex(poly: Poly, role: Role) -> RingSpec {
-        RingSpec {
-            poly,
-            role,
-            copy: 0,
-            convex: true,
-        }
+        RingSpec { poly, role, copy: 0, convex: true }
     }
 }
 
@@ -530,8 +483,7 @@ struct Ring {
     copy: u16,
     convex: bool,
     chains: Option<Chains>,
-    /// A general ring's edges by their lowest row (the active edge
-    /// table's order).
+    /// A general ring's edges by their lowest row (the active edge table's order).
     order: Vec<u32>,
     vmin: f64,
     vmax: f64,
@@ -548,10 +500,8 @@ struct Aet {
 }
 
 impl Ring {
-    /// The ring's intervals on the row whose centre is `yc`, appended to
-    /// `out` as (start, end) pairs: a convex ring's outermost crossings
-    /// (by binary search on its monotone chains), a general ring's
-    /// even–odd pairs.
+    /// The ring's intervals on the row whose centre is `yc`, appended to `out` as (start, end) pairs: a convex ring's
+    /// outermost crossings (by binary search on its monotone chains), a general ring's even–odd pairs.
     fn spans(&self, yc: f64, xs: &mut Vec<f64>, out: &mut Vec<(f64, f64)>, aet: Option<&mut Aet>) {
         if yc < self.vmin || yc >= self.vmax {
             return;
@@ -564,19 +514,13 @@ impl Ring {
                     if p == 0 || p >= c.up_v.len() || q == 0 || q >= c.down_v.len() {
                         return;
                     }
-                    let (x1, x2) = (
-                        self.poly.cross_x(c.up[p - 1], yc),
-                        self.poly.cross_x(c.down[q - 1], yc),
-                    );
+                    let (x1, x2) = (self.poly.cross_x(c.up[p - 1], yc), self.poly.cross_x(c.down[q - 1], yc));
                     (x1.min(x2), x1.max(x2))
                 }
                 None => {
                     xs.clear();
                     self.poly.crossings(yc, xs);
-                    xs.iter()
-                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| {
-                            (l.min(x), h.max(x))
-                        })
+                    xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| (l.min(x), h.max(x)))
                 }
             };
             if hi > lo {
@@ -623,11 +567,7 @@ impl Ring {
 
     /// Most intervals the ring gives on a row.
     fn per_row(&self) -> f64 {
-        if self.convex {
-            1.0
-        } else {
-            (self.poly.pts.len() / 2).max(1) as f64
-        }
+        if self.convex { 1.0 } else { (self.poly.pts.len() / 2).max(1) as f64 }
     }
 }
 
@@ -635,8 +575,7 @@ impl Ring {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
     None,
-    /// The outline, a nested outline or a wall; `true` = the outline
-    /// band's inner half (inside its middle ring).
+    /// The outline, a nested outline or a wall; `true` = the outline band's inner half (inside its middle ring).
     Edge(bool),
     /// The interior.
     Interior,
@@ -663,8 +602,7 @@ struct EdgeRef {
     dir: P2,
     /// Length of the outline before it (grid units).
     off: f64,
-    /// The chord of the edge it belongs to, for positions along it (V09-S57
-    /// areas; otherwise the copy's side segments).
+    /// The chord of the edge it belongs to, for positions along it (V09-S57 areas; otherwise the copy's side segments).
     chord: Option<(P2, P2)>,
 }
 
@@ -680,9 +618,8 @@ pub struct CopySpec {
     /// Radii along its own axes and their rotation (radians): the
     /// "from the centre out" position is 1 on this ellipse.
     pub radii: (f64, f64, f64),
-    /// The shape's sides as segments by side tag (V09-S56: a polygon's
-    /// edges before its corners are cut), for [`GDir::Edge`]; empty = each
-    /// edge of `base` is its own.
+    /// The shape's sides as segments by side tag (V09-S56: a polygon's edges before its corners are cut), for
+    /// [`GDir::Edge`]; empty = each edge of `base` is its own.
     pub side_segs: Vec<(P2, P2)>,
 }
 
@@ -700,59 +637,47 @@ struct Copy2 {
     area: Option<u32>,
 }
 
-/// Copies with more edges than this find their nearest edge with an
-/// [`EdgeIndex`] instead of trying every edge.
+/// The edge of `edges` nearest to `p`, the first of equals.
+fn nearest_of(edges: &[EdgeRef], p: P2) -> Option<usize> {
+    let mut best = Nearest::new(p);
+    edges.iter().enumerate().for_each(|(i, e)| best.try_edge(i, e));
+    best.edge
+}
+
+/// The edge the last search of a row found, and its copy: the next cell's is mostly the same one, and a search that starts
+/// from its distance passes over nearly everything else.
+type Near = std::cell::Cell<Option<(u16, usize)>>;
+
+/// Copies with more edges than this find their nearest edge with an [`EdgeIndex`] instead of trying every edge.
 const INDEX_FROM: usize = 64;
 /// Edges per leaf of an [`EdgeIndex`].
 const LEAF: usize = 8;
 
-/// A bounding-box tree over a copy's edges (V09-S56: a dense polygon's edge
-/// pieces asked every edge for the nearest one — billions of tests on a
-/// large twisted star with nested outlines). Exact: the same edge as
-/// trying every edge in order (the lowest index of equals).
+/// A bounding-box tree over a copy's edges (V09-S56: a dense polygon's edge pieces asked every edge for the nearest one
+/// — billions of tests on a large twisted star with nested outlines). Exact: the same edge as trying every edge in
+/// order (the lowest index of equals).
 #[derive(Clone, Debug)]
 struct EdgeIndex {
     /// Edge indices, each node's a contiguous run.
     ids: Vec<u32>,
-    /// `[umin, vmin, umax, vmax]`, the run `[from, to)`, children (0 = a
-    /// leaf; the root is node 0, never a child).
+    /// `[umin, vmin, umax, vmax]`, the run `[from, to)`, children (0 = a leaf; the root is node 0, never a child).
     nodes: Vec<([f64; 4], u32, u32, [u32; 2])>,
 }
 
 impl EdgeIndex {
     fn of(edges: &[EdgeRef], range: std::ops::Range<usize>) -> EdgeIndex {
-        let bb = |e: &EdgeRef| {
-            [
-                e.a.0.min(e.b.0),
-                e.a.1.min(e.b.1),
-                e.a.0.max(e.b.0),
-                e.a.1.max(e.b.1),
-            ]
-        };
-        let mut ix = EdgeIndex {
-            ids: range.map(|i| i as u32).collect(),
-            nodes: Vec::new(),
-        };
+        let bb = |e: &EdgeRef| [e.a.0.min(e.b.0), e.a.1.min(e.b.1), e.a.0.max(e.b.0), e.a.1.max(e.b.1)];
+        let mut ix = EdgeIndex { ids: range.map(|i| i as u32).collect(), nodes: Vec::new() };
         // Built top-down with an explicit stack: (node, from, to).
         ix.nodes.push(([0.0; 4], 0, ix.ids.len() as u32, [0, 0]));
         let mut stack = vec![0usize];
         while let Some(k) = stack.pop() {
             let (_, from, to, _) = ix.nodes[k];
             let run = &mut ix.ids[from as usize..to as usize];
-            let mut b = [
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ];
+            let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
             for &i in run.iter() {
                 let q = bb(&edges[i as usize]);
-                b = [
-                    b[0].min(q[0]),
-                    b[1].min(q[1]),
-                    b[2].max(q[2]),
-                    b[3].max(q[3]),
-                ];
+                b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[2]), b[3].max(q[3])];
             }
             ix.nodes[k].0 = b;
             if run.len() <= LEAF {
@@ -763,11 +688,7 @@ impl EdgeIndex {
             let mid = run.len() / 2;
             let key = |i: &u32| {
                 let e = &edges[*i as usize];
-                if axis == 0 {
-                    e.a.0 + e.b.0
-                } else {
-                    e.a.1 + e.b.1
-                }
+                if axis == 0 { e.a.0 + e.b.0 } else { e.a.1 + e.b.1 }
             };
             run.select_nth_unstable_by(mid, |x, y| key(x).total_cmp(&key(y)));
             let m = from + mid as u32;
@@ -781,52 +702,46 @@ impl EdgeIndex {
         ix
     }
 
-    /// The edge nearest to `p`, the lowest index of equals. A node is
-    /// skipped only when its box lies farther than the best edge so far.
-    fn nearest(&self, edges: &[EdgeRef], p: P2) -> Option<usize> {
-        let far = |b: &[f64; 4]| {
+    /// The edge nearest to `p`, the lowest index of equals. A node is skipped only when its box lies farther than the best
+    /// edge so far; `first` (one of this index's edges) is tried before all.
+    fn nearest(&self, edges: &[EdgeRef], p: P2, first: Option<usize>) -> Option<usize> {
+        let far = |k: u32| {
+            let b = &self.nodes[k as usize].0;
             let dx = (b[0] - p.0).max(p.0 - b[2]).max(0.0);
             let dy = (b[1] - p.1).max(p.1 - b[3]).max(0.0);
-            dx.hypot(dy)
+            dx * dx + dy * dy
         };
-        let mut best: Option<(f64, usize)> = None;
-        let mut stack = vec![0u32];
-        while let Some(k) = stack.pop() {
-            let (b, from, to, kids) = &self.nodes[k as usize];
-            if best.is_some_and(|(d, _)| far(b) > d) {
+        let mut best = Nearest::new(p);
+        if let Some(i) = first {
+            best.try_edge(i, &edges[i]);
+        }
+        // Halved at every level: the tree is never as deep as this.
+        let (mut stack, mut waiting) = ([(0u32, 0.0f64); 64], 1);
+        while waiting > 0 {
+            waiting -= 1;
+            let (k, d) = stack[waiting];
+            if d > best.cut {
                 continue;
             }
-            if kids[0] == 0 {
-                for &i in &self.ids[*from as usize..*to as usize] {
-                    let e = &edges[i as usize];
-                    let d = seg_dist(p, e.a, e.b);
-                    let i = i as usize;
-                    if best.is_none_or(|(bd, bi)| d < bd || (d == bd && i < bi)) {
-                        best = Some((d, i));
-                    }
+            let (_, from, to, [l, r]) = self.nodes[k as usize];
+            if l == 0 {
+                for &i in &self.ids[from as usize..to as usize] {
+                    best.try_edge(i as usize, &edges[i as usize]);
                 }
                 continue;
             }
-            // The nearer child last (popped first).
-            let (l, r) = (kids[0], kids[1]);
-            let (dl, dr) = (
-                far(&self.nodes[l as usize].0),
-                far(&self.nodes[r as usize].0),
-            );
-            if dl <= dr {
-                stack.push(r);
-                stack.push(l);
-            } else {
-                stack.push(l);
-                stack.push(r);
-            }
+            // The nearer child last (taken first).
+            let (l, r) = ((l, far(l)), (r, far(r)));
+            let (near, other) = if l.1 <= r.1 { (l, r) } else { (r, l) };
+            stack[waiting] = other;
+            stack[waiting + 1] = near;
+            waiting += 2;
         }
-        best.map(|(_, i)| i)
+        best.edge
     }
 }
 
-/// A periodic pattern of windows along `u = alpha · x + beta` (grid units):
-/// on where `u mod period` is in `[0, on)`.
+/// A periodic pattern of windows along `u = alpha · x + beta` (grid units): on where `u mod period` is in `[0, on)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct XPat {
     pub alpha: f64,
@@ -872,8 +787,7 @@ impl XIter {
 
     fn next(&mut self) -> Option<(f64, f64)> {
         loop {
-            if self.done || (self.fwd && self.m > self.m_end) || (!self.fwd && self.m < self.m_end)
-            {
+            if self.done || (self.fwd && self.m > self.m_end) || (!self.fwd && self.m < self.m_end) {
                 self.done = true;
                 return None;
             }
@@ -889,10 +803,7 @@ impl XIter {
             self.m += if self.fwd { 1.0 } else { -1.0 };
             let (w0, w1) = (ws.max(self.umin), (ws + self.p.on).min(self.umax));
             if w1 > w0 {
-                let (x0, x1) = (
-                    (w0 - self.p.beta) / self.p.alpha,
-                    (w1 - self.p.beta) / self.p.alpha,
-                );
+                let (x0, x1) = ((w0 - self.p.beta) / self.p.alpha, (w1 - self.p.beta) / self.p.alpha);
                 let (x0, x1) = (x0.min(x1).max(self.a), x0.max(x1).min(self.b));
                 if x1 > x0 {
                     return Some((x0, x1));
@@ -933,9 +844,8 @@ impl GDir {
     }
 }
 
-/// A density: the share of cells kept (0 – 1) along a direction, by a
-/// curve; cells are kept by an even dither (outline cells by their
-/// position along the outline, interior cells by their column and row).
+/// A density: the share of cells kept (0 – 1) along a direction, by a curve; cells are kept by an even dither (outline
+/// cells by their position along the outline, interior cells by their column and row).
 #[derive(Clone, Debug)]
 pub struct Density {
     pub curve: Curve,
@@ -945,34 +855,29 @@ pub struct Density {
 /// How a scene is drawn.
 #[derive(Clone, Debug, Default)]
 pub struct Style {
-    /// The interior drawn where the patterns are not (all of it without
-    /// patterns).
+    /// The interior drawn where the patterns are not (all of it without patterns).
     pub filled: bool,
     /// Rows `(r0 + k · s)` of the interior drawn whole: (r0, s).
     pub row_stripes: Vec<(i64, i64)>,
     /// Interior window patterns (`alpha` = 1, `beta` may depend on the row:
     /// `beta + row_k · (row − r0)`): (pattern, r0, row_k).
     pub x_stripes: Vec<(XPat, i64, f64)>,
-    /// Edge pieces: per side, the subchannel position (side `s` takes entry
-    /// `s mod len`; V09-S56: any number of sides).
+    /// Edge pieces: per side, the subchannel position (side `s` takes entry `s mod len`; V09-S56: any number of sides).
     pub subs: Option<Vec<u32>>,
     /// Edge pieces of the outline band: the subchannel position of its
     /// outer and inner half (a scene with middle rings).
     pub half_subs: Option<(u32, u32)>,
-    /// Edge pieces: dashes along the edge — on (cells), period per side
-    /// (cells; side `s` takes entry `s mod len`, never empty), phase
-    /// (cells along the outline).
+    /// Edge pieces: dashes along the edge — on (cells), period per side (cells; side `s` takes entry `s mod len`, never
+    /// empty), phase (cells along the outline).
     pub edge_dash: Option<(f64, Vec<f64>, f64)>,
     /// Velocity / gate / subchannel gradients and their directions.
     pub grads: Vec<(Grad, GDir)>,
     /// Densities (multiplied) keeping a share of the cells.
     pub density: Vec<Density>,
-    /// Edge cells: dashes along their copy's outline by its arc (the
-    /// angle round its centre times its mean radius) — on (cells), period
-    /// (cells), phase (cells); for round shapes, cell by cell.
+    /// Edge cells: dashes along their copy's outline by its arc (the angle round its centre times its mean radius) — on
+    /// (cells), period (cells), phase (cells); for round shapes, cell by cell.
     pub arc_dash: Option<(f64, f64, f64)>,
-    /// Cells whose centre lies within a radius of a point take a velocity
-    /// (V09-S56: a polygon's vertex accents).
+    /// Cells whose centre lies within a radius of a point take a velocity (V09-S56: a polygon's vertex accents).
     pub accent: Option<CellAccent>,
     /// Edge pieces: per side (entry `side mod len`), a gradient along that
     /// side from its start to its end (V09-S57: per-vertex values).
@@ -980,8 +885,7 @@ pub struct Style {
     /// Edge cells: per side (entry `side mod len`), the share kept at its
     /// start and at its end (V09-S57: per-vertex densities; even dither).
     pub side_density: Option<Vec<(f64, f64)>>,
-    /// Gradients whose position goes through a curve first (V09-S57: a
-    /// gate profile).
+    /// Gradients whose position goes through a curve first (V09-S57: a gate profile).
     pub shaped: Vec<(Grad, GDir, Curve)>,
 }
 
@@ -998,20 +902,9 @@ pub struct CellAccent {
 impl CellAccent {
     /// Accents at `pts` (grid space; not finite ones dropped).
     pub fn new(vel: u8, radius: f64, pts: impl IntoIterator<Item = P2>) -> CellAccent {
-        let mut pts: Vec<P2> = pts
-            .into_iter()
-            .filter(|p| p.0.is_finite() && p.1.is_finite())
-            .collect();
+        let mut pts: Vec<P2> = pts.into_iter().filter(|p| p.0.is_finite() && p.1.is_finite()).collect();
         pts.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
-        CellAccent {
-            vel: vel.clamp(1, 127),
-            radius: if radius.is_finite() {
-                radius.max(0.0)
-            } else {
-                0.0
-            },
-            pts,
-        }
+        CellAccent { vel: vel.clamp(1, 127), radius: if radius.is_finite() { radius.max(0.0) } else { 0.0 }, pts }
     }
 
     /// How many points accent.
@@ -1054,13 +947,8 @@ impl CellAccent {
 
 impl Style {
     fn varies_along_x(&self) -> bool {
-        self.grads
-            .iter()
-            .any(|(g, d)| g.varies() && *d != GDir::BottomTop)
-            || self
-                .shaped
-                .iter()
-                .any(|(g, d, _)| g.varies() && *d != GDir::BottomTop)
+        self.grads.iter().any(|(g, d)| g.varies() && *d != GDir::BottomTop)
+            || self.shaped.iter().any(|(g, d, _)| g.varies() && *d != GDir::BottomTop)
             || self.side_grads.is_some()
     }
 
@@ -1070,14 +958,34 @@ impl Style {
     }
 }
 
-/// Most parts a piece is cut into for the densities and arc dashes: one
-/// per cell up to this many (every piece of a round shape of radius ≤ 1,024
-/// units is filtered cell by cell), longer parts beyond — so a huge shape
-/// costs this many tests per piece, not its width.
+/// Most parts a piece is cut into for the densities and arc dashes: one per cell up to this many (every piece of a
+/// round shape of radius ≤ 1,024 units is filtered cell by cell), longer parts beyond — so a huge shape costs this many
+/// tests per piece, not its width.
 pub const DENSITY_PARTS: usize = 4096;
 
-/// Rings, the shape's edges and line features: a closed shape ready to be
-/// scanned (see the module's documentation).
+/// A generator whose shapes are one [`Scene`] (built once) in one style.
+pub(super) trait OfScene: Send + Sync {
+    fn built(&self, f: &Frame) -> &(Scene, Style);
+}
+
+impl<T: OfScene> Shapes for T {
+    fn draw(&self, f: &Frame, pen: &mut dyn Draw) -> bool {
+        let (scene, style) = self.built(f);
+        scene.draw(style, f.brush, f.step as f64, f.band(), pen)
+    }
+
+    fn bound(&self, f: &Frame) -> u64 {
+        let (scene, style) = self.built(f);
+        most_notes(scene.bound(style, f.band()))
+    }
+
+    fn floor(&self, f: &Frame) -> u64 {
+        let (scene, style) = self.built(f);
+        least_notes(scene.floor(style, f.band()))
+    }
+}
+
+/// Rings, the shape's edges and line features: a closed shape ready to be scanned (see the module's documentation).
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     rings: Vec<Ring>,
@@ -1095,9 +1003,8 @@ pub struct Scene {
     areas: Option<Box<Areas>>,
 }
 
-/// One copy of an area geometry (V09-S57): the geometry, where its local
-/// origin lies and whether it is mirrored left–right about it; its centre,
-/// first corner and radii (local) for gradients round it.
+/// One copy of an area geometry (V09-S57): the geometry, where its local origin lies and whether it is mirrored
+/// left–right about it; its centre, first corner and radii (local) for gradients round it.
 #[derive(Clone, Debug)]
 pub struct AreaCopy {
     pub geom: usize,
@@ -1115,30 +1022,21 @@ impl AreaCopy {
     }
 
     fn to_global(&self, q: P2) -> P2 {
-        (
-            self.at.0 + if self.flip { -q.0 } else { q.0 },
-            self.at.1 + q.1,
-        )
+        (self.at.0 + if self.flip { -q.0 } else { q.0 }, self.at.1 + q.1)
     }
 
     /// Local intervals of a row as global ones, ascending, into `out`.
     fn place(&self, local: &[(f64, f64)], out: &mut Vec<(f64, f64)>) {
         out.clear();
         if self.flip {
-            out.extend(
-                local
-                    .iter()
-                    .rev()
-                    .map(|&(a, b)| (self.at.0 - b, self.at.0 - a)),
-            );
+            out.extend(local.iter().rev().map(|&(a, b)| (self.at.0 - b, self.at.0 - a)));
         } else {
             out.extend(local.iter().map(|&(a, b)| (self.at.0 + a, self.at.0 + b)));
         }
     }
 }
 
-/// A scene's areas: the geometries, their copies (by lowest row), each
-/// geometry's edges for brushes and their index.
+/// A scene's areas: the geometries, their copies (by lowest row), each geometry's edges for brushes and their index.
 #[derive(Clone, Debug)]
 struct Areas {
     geoms: Vec<Geom>,
@@ -1177,12 +1075,7 @@ impl Scene {
     /// A scene of one copy — `base` (the shape, sides tagged) and `hole` —
     /// with convex rings: see [`Scene::with_copies`].
     pub fn new(
-        base: &Poly,
-        hole: Option<&Poly>,
-        rings: Vec<(Poly, Role)>,
-        lines: Vec<(P2, P2)>,
-        centre: P2,
-        corner: P2,
+        base: &Poly, hole: Option<&Poly>, rings: Vec<(Poly, Role)>, lines: Vec<(P2, P2)>, centre: P2, corner: P2,
     ) -> Scene {
         Scene::with_copies(
             vec![CopySpec {
@@ -1193,18 +1086,13 @@ impl Scene {
                 radii: (1.0, 1.0, 0.0),
                 side_segs: Vec::new(),
             }],
-            rings
-                .into_iter()
-                .map(|(p, r)| RingSpec::convex(p, r))
-                .collect(),
+            rings.into_iter().map(|(p, r)| RingSpec::convex(p, r)).collect(),
             lines,
         )
     }
 
-    /// A scene of copies of a shape (each with its edges for edge brushes
-    /// and dashes, its centre and frame for gradients around / out from
-    /// it), rings with roles and copies, and line features. Empty rings are
-    /// dropped.
+    /// A scene of copies of a shape (each with its edges for edge brushes and dashes, its centre and frame for
+    /// gradients around / out from it), rings with roles and copies, and line features. Empty rings are dropped.
     pub fn with_copies(copies: Vec<CopySpec>, rings: Vec<RingSpec>, lines: Vec<(P2, P2)>) -> Scene {
         let rings: Vec<Ring> = rings
             .into_iter()
@@ -1219,9 +1107,7 @@ impl Scene {
                         let p = &r.poly.pts;
                         let lo = |k: usize| p[k].1.min(p[(k + 1) % p.len()].1);
                         let mut o: Vec<u32> = (0..p.len() as u32).collect();
-                        o.sort_by(|&a, &b| {
-                            lo(a as usize).total_cmp(&lo(b as usize)).then(a.cmp(&b))
-                        });
+                        o.sort_by(|&a, &b| lo(a as usize).total_cmp(&lo(b as usize)).then(a.cmp(&b)));
                         o
                     },
                     poly: r.poly,
@@ -1242,14 +1128,7 @@ impl Scene {
                 for i in 0..p.pts.len() {
                     let (a, b) = p.edge(i);
                     let l = sub(b, a);
-                    edges.push(EdgeRef {
-                        a,
-                        b,
-                        side: p.sides[i],
-                        dir: unit(l),
-                        off,
-                        chord: None,
-                    });
+                    edges.push(EdgeRef { a, b, side: p.sides[i], dir: unit(l), off, chord: None });
                     off += l.0.hypot(l.1);
                 }
             }
@@ -1265,29 +1144,16 @@ impl Scene {
             });
         }
         let bbox = rings.iter().filter(|r| r.role == Role::Outer).fold(
-            [
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ],
+            [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
             |b, r| {
                 let q = r.poly.bbox();
-                [
-                    b[0].min(q[0]),
-                    b[1].min(q[1]),
-                    b[2].max(q[2]),
-                    b[3].max(q[3]),
-                ]
+                [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[2]), b[3].max(q[3])]
             },
         );
         let mut line_order: Vec<u32> = (0..lines.len() as u32).collect();
         line_order.sort_by(|&a, &b| {
             let (p, q) = (lines[a as usize], lines[b as usize]);
-            p.0.1
-                .min(p.1.1)
-                .total_cmp(&q.0.1.min(q.1.1))
-                .then(a.cmp(&b))
+            p.0.1.min(p.1.1).total_cmp(&q.0.1.min(q.1.1)).then(a.cmp(&b))
         });
         Scene {
             masked: rings.iter().any(|r| r.role == Role::Mask),
@@ -1311,9 +1177,8 @@ impl Scene {
         self.rings.len()
     }
 
-    /// A scene of general areas (V09-S57): `geoms` placed by `copies`
-    /// (scanned instead of rings; brushes by each geometry's boundary
-    /// pieces and strokes, gradients round each copy's centre).
+    /// A scene of general areas (V09-S57): `geoms` placed by `copies` (scanned instead of rings; brushes by each
+    /// geometry's boundary pieces and strokes, gradients round each copy's centre).
     pub fn with_areas(geoms: Vec<Geom>, copies: Vec<AreaCopy>) -> Scene {
         let edges: Vec<Vec<EdgeRef>> = geoms
             .iter()
@@ -1322,40 +1187,20 @@ impl Scene {
                     .iter()
                     .map(|e| {
                         let d = sub(e.b, e.a);
-                        EdgeRef {
-                            a: e.a,
-                            b: e.b,
-                            side: e.tag,
-                            dir: unit(d),
-                            off: e.off,
-                            chord: Some(e.chord),
-                        }
+                        EdgeRef { a: e.a, b: e.b, side: e.tag, dir: unit(d), off: e.off, chord: Some(e.chord) }
                     })
                     .collect()
             })
             .collect();
-        let index = edges
-            .iter()
-            .map(|es| (es.len() > INDEX_FROM).then(|| EdgeIndex::of(es, 0..es.len())))
-            .collect();
-        let mut bbox = [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ];
+        let index = edges.iter().map(|es| (es.len() > INDEX_FROM).then(|| EdgeIndex::of(es, 0..es.len()))).collect();
+        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         let mut cs = Vec::with_capacity(copies.len());
         let mut vr = Vec::with_capacity(copies.len());
         for (k, c) in copies.iter().enumerate() {
             let b = geoms.get(c.geom).map_or([f64::NAN; 4], |g| g.bbox);
             if b[0].is_finite() {
                 let (p, q) = (c.to_global((b[0], b[1])), c.to_global((b[2], b[3])));
-                bbox = [
-                    bbox[0].min(p.0.min(q.0)),
-                    bbox[1].min(p.1),
-                    bbox[2].max(p.0.max(q.0)),
-                    bbox[3].max(q.1),
-                ];
+                bbox = [bbox[0].min(p.0.min(q.0)), bbox[1].min(p.1), bbox[2].max(p.0.max(q.0)), bbox[3].max(q.1)];
                 vr.push((p.1, q.1));
             } else {
                 vr.push((f64::INFINITY, f64::NEG_INFINITY));
@@ -1372,12 +1217,7 @@ impl Scene {
             });
         }
         let mut order: Vec<u32> = (0..copies.len() as u32).collect();
-        order.sort_by(|&a, &b| {
-            vr[a as usize]
-                .0
-                .total_cmp(&vr[b as usize].0)
-                .then(a.cmp(&b))
-        });
+        order.sort_by(|&a, &b| vr[a as usize].0.total_cmp(&vr[b as usize].0).then(a.cmp(&b)));
         Scene {
             rings: Vec::new(),
             edges: Vec::new(),
@@ -1386,28 +1226,17 @@ impl Scene {
             line_order: Vec::new(),
             bbox,
             masked: false,
-            areas: Some(Box::new(Areas {
-                geoms,
-                copies,
-                order,
-                vr,
-                edges,
-                index,
-            })),
+            areas: Some(Box::new(Areas { geoms, copies, order, vr, edges, index })),
         }
     }
 
-    /// The row's pieces of an area scene: each active copy's edge and
-    /// interior intervals; an edge covers everything else and a copy's
-    /// pieces cover the later copies' (in copy order).
+    /// The row's pieces of an area scene: each active copy's edge and interior intervals; an edge covers everything
+    /// else and a copy's pieces cover the later copies' (in copy order).
     fn area_pieces(&self, ar: &Areas, row: i64, sb: &mut ScanBuf, out: &mut Vec<Piece>) {
         let yc = row as f64 + 0.5;
         if sb.a_st.len() != ar.copies.len() {
             sb.a_st = vec![RowState::default(); ar.copies.len()];
-            sb.a_act = Aet {
-                last: f64::NEG_INFINITY,
-                ..Aet::default()
-            };
+            sb.a_act = Aet { last: f64::NEG_INFINITY, ..Aet::default() };
         }
         let st = &mut sb.a_act;
         if yc.partial_cmp(&st.last).is_none_or(|o| o == Ordering::Less) {
@@ -1429,23 +1258,12 @@ impl Scene {
             let Some(g) = ar.geoms.get(c.geom) else {
                 continue;
             };
-            g.row(
-                yc - c.at.1,
-                &mut sb.a_st[k as usize],
-                &mut sb.a_buf,
-                &mut sb.a_e,
-                &mut sb.a_i,
-            );
+            g.row(yc - c.at.1, &mut sb.a_st[k as usize], &mut sb.a_buf, &mut sb.a_e, &mut sb.a_i);
             // Edges: what earlier copies' edges left.
             c.place(&sb.a_e, &mut sb.a_g);
             area::subtract(&sb.a_g, &sb.a_done, &mut sb.a_t);
             for &(a, b) in &sb.a_t {
-                out.push(Piece {
-                    a,
-                    b,
-                    class: Class::Edge(false),
-                    copy: k as u16,
-                });
+                out.push(Piece { a, b, class: Class::Edge(false), copy: k as u16 });
             }
             area::union(&sb.a_done, &sb.a_g, &mut sb.a_t);
             std::mem::swap(&mut sb.a_done, &mut sb.a_t);
@@ -1467,12 +1285,7 @@ impl Scene {
             area::subtract(&sb.a_g, &sb.a_done, &mut sb.a_t);
             area::subtract(&sb.a_t, &sb.a_in, &mut sb.a_e);
             for &(a, b) in &sb.a_e {
-                out.push(Piece {
-                    a,
-                    b,
-                    class: Class::Interior,
-                    copy: k,
-                });
+                out.push(Piece { a, b, class: Class::Interior, copy: k });
             }
             area::union(&sb.a_in, &sb.a_g, &mut sb.a_t);
             std::mem::swap(&mut sb.a_in, &mut sb.a_t);
@@ -1502,13 +1315,7 @@ impl Scene {
         sb.ev.clear();
         let yc = row as f64 + 0.5;
         if sb.aet.len() != self.rings.len() {
-            sb.aet = vec![
-                Aet {
-                    last: f64::NEG_INFINITY,
-                    ..Aet::default()
-                };
-                self.rings.len()
-            ];
+            sb.aet = vec![Aet { last: f64::NEG_INFINITY, ..Aet::default() }; self.rings.len()];
         }
         for (r, st) in self.rings.iter().zip(sb.aet.iter_mut()) {
             sb.spans.clear();
@@ -1567,32 +1374,25 @@ impl Scene {
             let copy = sb.open.last().copied().unwrap_or(0);
             match out.last_mut() {
                 Some(l) if l.class == c && l.copy == copy && l.b == x => l.b = nx,
-                _ => out.push(Piece {
-                    a: x,
-                    b: nx,
-                    class: c,
-                    copy,
-                }),
+                _ => out.push(Piece { a: x, b: nx, class: c, copy }),
             }
         }
         out.retain(|p| p.class != Class::None && p.b > p.a);
     }
 
     /// The edge of copy `copy` nearest to `p`.
-    fn nearest(&self, copy: u16, p: P2) -> Option<EdgeRef> {
+    fn nearest(&self, copy: u16, p: P2, near: &Near) -> Option<EdgeRef> {
+        let first = near.get().filter(|n| n.0 == copy).map(|n| n.1);
         let c = self.copies.get(usize::from(copy))?;
         if let (Some(k), Some(ar)) = (c.area, &self.areas) {
             let ac = &ar.copies[k as usize];
             let es = ar.edges.get(ac.geom)?;
             let q = ac.to_local(p);
             let i = match &ar.index[ac.geom] {
-                Some(ix) => ix.nearest(es, q)?,
-                None => (0..es.len()).min_by(|&i, &j| {
-                    seg_dist(q, es[i].a, es[i].b)
-                        .partial_cmp(&seg_dist(q, es[j].a, es[j].b))
-                        .unwrap_or(Ordering::Equal)
-                })?,
+                Some(ix) => ix.nearest(es, q, first)?,
+                None => nearest_of(es, q)?,
             };
+            near.set(Some((copy, i)));
             let e = es[i];
             return Some(EdgeRef {
                 a: ac.to_global(e.a),
@@ -1603,23 +1403,16 @@ impl Scene {
             });
         }
         if let Some(ix) = &c.index {
-            return ix.nearest(&self.edges, p).map(|i| self.edges[i]);
+            let i = ix.nearest(&self.edges, p, first)?;
+            near.set(Some((copy, i)));
+            return Some(self.edges[i]);
         }
-        let r = c.edges.clone();
-        self.edges[r]
-            .iter()
-            .min_by(|e, f| {
-                seg_dist(p, e.a, e.b)
-                    .partial_cmp(&seg_dist(p, f.a, f.b))
-                    .unwrap_or(Ordering::Equal)
-            })
-            .copied()
+        let edges = &self.edges[c.edges.clone()];
+        nearest_of(edges, p).map(|i| edges[i])
     }
 
-    /// The line features' windows on row `row`, each at least one cell,
-    /// ascending (clipped to `[a, b]` later). Only the lines reaching the
-    /// row are visited (an active table: rows ascend; out of order it
-    /// restarts).
+    /// The line features' windows on row `row`, each at least one cell, ascending (clipped to `[a, b]` later). Only the
+    /// lines reaching the row are visited (an active table: rows ascend; out of order it restarts).
     fn line_windows(&self, row: i64, st: &mut Aet, out: &mut Vec<(f64, f64)>) {
         out.clear();
         let (y0, y1) = (row as f64, row as f64 + 1.0);
@@ -1654,10 +1447,7 @@ impl Scene {
                 let (u, v) = ((y0 - p.1) / dy, (y1 - p.1) / dy);
                 (u.min(v).max(0.0), u.max(v).min(1.0))
             };
-            if !matches!(
-                tb.partial_cmp(&ta),
-                Some(Ordering::Greater | Ordering::Equal)
-            ) {
+            if !matches!(tb.partial_cmp(&ta), Some(Ordering::Greater | Ordering::Equal)) {
                 continue;
             }
             let (xa, xb) = (p.0 + (q.0 - p.0) * ta, p.0 + (q.0 - p.0) * tb);
@@ -1682,9 +1472,8 @@ impl Scene {
         out.truncate(k);
     }
 
-    /// The position of point `(u, yc)` of copy `copy` along direction `d`
-    /// (0 – 1; outside the extent beyond).
-    fn pos(&self, d: GDir, copy: u16, u: f64, yc: f64) -> f64 {
+    /// The position of point `(u, yc)` of copy `copy` along direction `d` (0 – 1; outside the extent beyond).
+    fn pos(&self, d: GDir, copy: u16, u: f64, yc: f64, near: &Near) -> f64 {
         let b = &self.bbox;
         let r = |v: f64, lo: f64, hi: f64| if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
         let Some(c) = self.copies.get(usize::from(copy)) else {
@@ -1705,47 +1494,36 @@ impl Scene {
                 let q = (x / rx.max(1e-9)).hypot(y / ry.max(1e-9));
                 if q.is_finite() { q } else { 0.0 }
             }
-            GDir::Edge => match self.nearest(copy, (u, yc)) {
+            GDir::Edge => match self.nearest(copy, (u, yc), near) {
                 Some(e) => Scene::along(c, &e, u, yc),
                 None => 0.0,
             },
         }
     }
 
-    /// The position of point `(u, yc)` along edge `e`'s side of copy `c`
-    /// (its chord, or the copy's side segment, or the edge itself), from
-    /// its start (0) to its end (1).
+    /// The position of point `(u, yc)` along edge `e`'s side of copy `c` (its chord, or the copy's side segment, or the
+    /// edge itself), from its start (0) to its end (1).
     fn along(c: &Copy2, e: &EdgeRef, u: f64, yc: f64) -> f64 {
-        let (a, b) = e
-            .chord
-            .or_else(|| c.side_segs.get(usize::from(e.side)).copied())
-            .unwrap_or((e.a, e.b));
+        let (a, b) = e.chord.or_else(|| c.side_segs.get(usize::from(e.side)).copied()).unwrap_or((e.a, e.b));
         let d = sub(b, a);
         let l2 = d.0 * d.0 + d.1 * d.1;
-        if l2 > 0.0 {
-            ((u - a.0) * d.0 + (yc - a.1) * d.1) / l2
-        } else {
-            0.0
-        }
+        if l2 > 0.0 { ((u - a.0) * d.0 + (yc - a.1) * d.1) / l2 } else { 0.0 }
     }
 
-    /// The nearest edge of copy `copy` to `(u, yc)` and the position along
-    /// its side (one search for both).
-    fn edge_at(&self, copy: u16, u: f64, yc: f64) -> Option<(EdgeRef, f64)> {
+    /// The nearest edge of copy `copy` to `(u, yc)` and the position along its side (one search for both).
+    fn edge_at(&self, copy: u16, u: f64, yc: f64, near: &Near) -> Option<(EdgeRef, f64)> {
         let c = self.copies.get(usize::from(copy))?;
-        let e = self.nearest(copy, (u, yc))?;
+        let e = self.nearest(copy, (u, yc), near)?;
         let s = Scene::along(c, &e, u, yc);
         Some((e, s))
     }
 
     /// The share of cells kept at point `(u, yc)` of copy `copy`.
-    fn kept(&self, style: &Style, copy: u16, u: f64, yc: f64) -> f64 {
-        style.density.iter().fold(1.0, |k, d| {
-            k * d
-                .curve
-                .eval(self.pos(d.by, copy, u, yc).clamp(0.0, 1.0))
-                .clamp(0.0, 1.0)
-        })
+    fn kept(&self, style: &Style, copy: u16, u: f64, yc: f64, near: &Near) -> f64 {
+        style
+            .density
+            .iter()
+            .fold(1.0, |k, d| k * d.curve.eval(self.pos(d.by, copy, u, yc, near).clamp(0.0, 1.0)).clamp(0.0, 1.0))
     }
 
     /// Position of an outline cell along its copy's outline (cells), for
@@ -1758,17 +1536,9 @@ impl Scene {
         (a - c.theta0).rem_euclid(TAU) * (c.radii.0.abs() + c.radii.1.abs()) / 2.0
     }
 
-    /// Draws the scene with `style` and the base brush `base` (`step`:
-    /// ticks per grid unit; rows clipped to `band`); false as soon as the
-    /// pen is.
-    pub fn draw(
-        &self,
-        style: &Style,
-        base: Brush,
-        step: f64,
-        band: Band,
-        pen: &mut dyn Draw,
-    ) -> bool {
+    /// Draws the scene with `style` and the base brush `base` (`step`: ticks per grid unit; rows clipped to `band`);
+    /// false as soon as the pen is.
+    pub fn draw(&self, style: &Style, base: Brush, step: f64, band: Band, pen: &mut dyn Draw) -> bool {
         let Some((r0, r1)) = self.rows(band) else {
             return true;
         };
@@ -1790,10 +1560,7 @@ impl Scene {
             if !self.lines.is_empty() && ps.iter().any(|p| p.class == Class::Interior) {
                 self.line_windows(row, &mut sb.lines, &mut lw);
             }
-            let full_row = style
-                .row_stripes
-                .iter()
-                .any(|&(a, s)| s > 0 && (row - a).rem_euclid(s) == 0);
+            let full_row = style.row_stripes.iter().any(|&(a, s)| s > 0 && (row - a).rem_euclid(s) == 0);
             let mut out = RowOut {
                 pen: &mut *pen,
                 scene: self,
@@ -1809,6 +1576,7 @@ impl Scene {
                 acc_vel: None,
                 fixed: None,
                 side_off: false,
+                near: Near::default(),
             };
             for p in &ps {
                 let (a, b) = (p.a, p.b);
@@ -1841,8 +1609,7 @@ impl Scene {
         true
     }
 
-    /// The least common period (cells) of the stripe patterns (a union of
-    /// them repeats after it), capped.
+    /// The least common period (cells) of the stripe patterns (a union of them repeats after it), capped.
     fn lcm(style: &Style) -> f64 {
         fn gcd(a: u64, b: u64) -> u64 {
             if b == 0 { a } else { gcd(b, a % b) }
@@ -1855,10 +1622,9 @@ impl Scene {
         l as f64
     }
 
-    /// An upper bound of the notes [`Scene::draw`] makes (cheap: no row is
-    /// scanned). Per row: the pieces the rings give, the windows of the
-    /// patterns over the drawn extent — and never more than the disjoint
-    /// whole cells of the extent.
+    /// An upper bound of the notes [`Scene::draw`] makes (cheap: no row is scanned). Per row: the pieces the rings
+    /// give, the windows of the patterns over the drawn extent — and never more than the disjoint whole cells of the
+    /// extent.
     pub fn bound(&self, style: &Style, band: Band) -> f64 {
         let Some((r0, r1)) = self.rows(band) else {
             return 0.0;
@@ -1867,18 +1633,11 @@ impl Scene {
         let w = (self.bbox[2] - self.bbox[0]).max(0.0) + 3.0;
         let mut e = 2.0 * self.rings.iter().map(Ring::per_row).sum::<f64>() + 1.0;
         if let Some(ar) = &self.areas {
-            e += 2.0
-                * ar.copies
-                    .iter()
-                    .map(|c| ar.geoms.get(c.geom).map_or(0.0, Geom::per_row))
-                    .sum::<f64>();
+            e += 2.0 * ar.copies.iter().map(|c| ar.geoms.get(c.geom).map_or(0.0, Geom::per_row)).sum::<f64>();
         }
         let mut per = e;
         if let Some((_, periods, _)) = &style.edge_dash {
-            let p = periods
-                .iter()
-                .fold(f64::INFINITY, |a, &b| a.min(b))
-                .max(1.0);
+            let p = periods.iter().fold(f64::INFINITY, |a, &b| a.min(b)).max(1.0);
             per += w / p + 2.0 * e;
         }
         for (p, _, _) in &style.x_stripes {
@@ -1901,11 +1660,9 @@ impl Scene {
         rows * per
     }
 
-    /// A lower bound of the notes [`Scene::draw`] makes, for the patterns
-    /// whose output grows with the shape's width: on every row, each
-    /// piece's windows of a single pattern lying wholly inside it (less a
-    /// margin for the neighbours and line features they may join). None
-    /// with a density (it removes cells).
+    /// A lower bound of the notes [`Scene::draw`] makes, for the patterns whose output grows with the shape's width: on
+    /// every row, each piece's windows of a single pattern lying wholly inside it (less a margin for the neighbours and
+    /// line features they may join). None with a density (it removes cells).
     pub fn floor(&self, style: &Style, band: Band) -> f64 {
         let Some((r0, r1)) = self.rows(band) else {
             return 0.0;
@@ -1928,21 +1685,15 @@ impl Scene {
         let mut sb = ScanBuf::default();
         let mut ps = Vec::new();
         let mut lw = Vec::new();
+        let near = Near::default();
         let mut total = 0.0;
         for row in r0..=r1 {
-            if style
-                .row_stripes
-                .iter()
-                .any(|&(a, s)| s > 0 && (row - a).rem_euclid(s) == 0)
-            {
+            if style.row_stripes.iter().any(|&(a, s)| s > 0 && (row - a).rem_euclid(s) == 0) {
                 continue;
             }
             self.pieces(row, &mut sb, &mut ps);
             lw.clear();
-            if interior_single.is_some()
-                && !self.lines.is_empty()
-                && ps.iter().any(|p| p.class == Class::Interior)
-            {
+            if interior_single.is_some() && !self.lines.is_empty() && ps.iter().any(|p| p.class == Class::Interior) {
                 self.line_windows(row, &mut sb.lines, &mut lw);
             }
             let yc = row as f64 + 0.5;
@@ -1952,21 +1703,16 @@ impl Scene {
                     Class::Interior => interior_single.map_or(0.0, |per| {
                         // What the line features cover joins the stripes
                         // under it.
-                        let covered: f64 = meeting(&lw, a, b)
-                            .iter()
-                            .map(|&(s, e)| (e.min(b) - s.max(a)).max(0.0) + 2.0)
-                            .sum();
+                        let covered: f64 =
+                            meeting(&lw, a, b).iter().map(|&(s, e)| (e.min(b) - s.max(a)).max(0.0) + 2.0).sum();
                         ((b - a - covered) / per).floor() - 8.0
                     }),
                     Class::Edge(_) => match &style.edge_dash {
                         Some((on, periods, _)) => {
-                            let Some(e) = self.nearest(p.copy, ((a + b) / 2.0, yc)) else {
+                            let Some(e) = self.nearest(p.copy, ((a + b) / 2.0, yc), &near) else {
                                 continue;
                             };
-                            let per = periods
-                                .get(usize::from(e.side) % periods.len().max(1))
-                                .copied()
-                                .unwrap_or(1.0);
+                            let per = periods.get(usize::from(e.side) % periods.len().max(1)).copied().unwrap_or(1.0);
                             if per > *on && e.dir.0.abs() >= e.dir.1.abs() {
                                 ((b - a) * e.dir.0.abs() / per).floor() - 2.0
                             } else {
@@ -1984,17 +1730,15 @@ impl Scene {
     }
 }
 
-/// The windows of a row's line union (disjoint, ascending) meeting
-/// `[a, b]`, found by binary search.
+/// The windows of a row's line union (disjoint, ascending) meeting `[a, b]`, found by binary search.
 fn meeting(lw: &[(f64, f64)], a: f64, b: f64) -> &[(f64, f64)] {
     let from = lw.partition_point(|w| w.1 <= a);
     let to = lw.partition_point(|w| w.0 < b).max(from);
     &lw[from..to]
 }
 
-/// One row's output: pieces rounded to whole cells, kept disjoint, cut by
-/// the gradients, thinned by the densities, merged when touching with one
-/// brush.
+/// One row's output: pieces rounded to whole cells, kept disjoint, cut by the gradients, thinned by the densities,
+/// merged when touching with one brush.
 struct RowOut<'a> {
     pen: &'a mut dyn Draw,
     scene: &'a Scene,
@@ -2008,16 +1752,15 @@ struct RowOut<'a> {
     /// The copy the current piece belongs to, and whether it is an edge.
     copy: u16,
     edge: bool,
-    /// The row's accented cells (disjoint, ascending) and, while a part
-    /// inside one is put, the accent's velocity.
+    /// The row's accented cells (disjoint, ascending) and, while a part inside one is put, the accent's velocity.
     acc: &'a [(f64, f64)],
     acc_vel: Option<u8>,
     /// While a dashed edge piece is drawn: its nearest edge, which the side
     /// gradients and densities follow (V09-S57: one search per piece).
     fixed: Option<EdgeRef>,
-    /// While a kept group of dashes is drawn: side densities already
-    /// decided (V09-S57).
+    /// While a kept group of dashes is drawn: side densities already decided (V09-S57).
     side_off: bool,
+    near: Near,
 }
 
 impl RowOut<'_> {
@@ -2049,8 +1792,7 @@ impl RowOut<'_> {
         true
     }
 
-    /// Whether gradient direction `d` applies to the current piece (one
-    /// along the edges only to edge pieces).
+    /// Whether gradient direction `d` applies to the current piece (one along the edges only to edge pieces).
     fn applies(&self, d: GDir) -> bool {
         d != GDir::Edge || self.edge
     }
@@ -2060,17 +1802,13 @@ impl RowOut<'_> {
         let mut b = base;
         for (g, d) in &self.style.grads {
             if self.applies(*d) {
-                b = g.brush(self.scene.pos(*d, self.copy, u, self.yc), b, 1.0);
+                b = g.brush(self.scene.pos(*d, self.copy, u, self.yc, &self.near), b, 1.0);
             }
         }
         for (g, d, cv) in &self.style.shaped {
             if self.applies(*d) {
-                let s = self.scene.pos(*d, self.copy, u, self.yc);
-                let s = if s.is_finite() {
-                    s.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let s = self.scene.pos(*d, self.copy, u, self.yc, &self.near);
+                let s = if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 };
                 b = g.brush(cv.eval(s), b, 1.0);
             }
         }
@@ -2084,52 +1822,34 @@ impl RowOut<'_> {
         b
     }
 
-    /// The share of cells an edge cell keeps by its side's densities at
-    /// `u`, and the cell's position along the outline (cells) for their
-    /// dither — none without side densities.
+    /// The share of cells an edge cell keeps by its side's densities at `u`, and the cell's position along the outline
+    /// (cells) for their dither — none without side densities.
     fn side_kept(&self, u: f64) -> Option<(f64, f64)> {
-        let sd = self
-            .style
-            .side_density
-            .as_ref()
-            .filter(|v| self.edge && !self.side_off && !v.is_empty())?;
+        let sd = self.style.side_density.as_ref().filter(|v| self.edge && !self.side_off && !v.is_empty())?;
         let (e, s) = self.edge_at(u)?;
         let (d0, d1) = sd[usize::from(e.side) % sd.len()];
-        let s = if s.is_finite() {
-            s.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let s = if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 };
         let at = e.off + (u - e.a.0) * e.dir.0 + (self.yc - e.a.1) * e.dir.1;
         Some(((d0 + (d1 - d0) * s).clamp(0.0, 1.0), at))
     }
 
-    /// The nearest edge at `u` on the row and the position along its side:
-    /// the dashed piece's edge while one is drawn.
+    /// The nearest edge at `u` on the row and the position along its side: the dashed piece's edge while one is drawn.
     fn edge_at(&self, u: f64) -> Option<(EdgeRef, f64)> {
         match (self.fixed, self.scene.copies.get(usize::from(self.copy))) {
             (Some(e), Some(c)) => Some((e, Scene::along(c, &e, u, self.yc))),
-            _ => self.scene.edge_at(self.copy, u, self.yc),
+            _ => self.scene.edge_at(self.copy, u, self.yc, &self.near),
         }
     }
 
     /// Whether a gradient on the current piece changes along x.
     fn varies_along_x(&self) -> bool {
-        self.style
-            .grads
-            .iter()
-            .any(|(g, d)| g.varies() && *d != GDir::BottomTop && self.applies(*d))
-            || self
-                .style
-                .shaped
-                .iter()
-                .any(|(g, d, _)| g.varies() && *d != GDir::BottomTop && self.applies(*d))
+        self.style.grads.iter().any(|(g, d)| g.varies() && *d != GDir::BottomTop && self.applies(*d))
+            || self.style.shaped.iter().any(|(g, d, _)| g.varies() && *d != GDir::BottomTop && self.applies(*d))
             || (self.edge && self.style.side_grads.is_some())
     }
 
-    /// Piece `[a, b]` (grid units) with `base`: rounded to whole cells (at
-    /// least one), after the last piece, cut by the gradients, thinned by
-    /// the densities; the accented cells' parts with the accent's velocity.
+    /// Piece `[a, b]` (grid units) with `base`: rounded to whole cells (at least one), after the last piece, cut by the
+    /// gradients, thinned by the densities; the accented cells' parts with the accent's velocity.
     fn put(&mut self, a: f64, b: f64, base: Brush) -> bool {
         let s = a.round().max(self.end);
         let e = b.round().max(a.round() + 1.0);
@@ -2164,13 +1884,10 @@ impl RowOut<'_> {
         at >= e || self.put_cells(at, e, base)
     }
 
-    /// Whole cells `[s, e)` (s after the last piece) with `base`: cut by
-    /// the gradients, thinned by the densities.
+    /// Whole cells `[s, e)` (s after the last piece) with `base`: cut by the gradients, thinned by the densities.
     fn put_cells(&mut self, s: f64, e: f64, base: Brush) -> bool {
         if !self.style.density.is_empty()
-            || (self.edge
-                && (self.style.arc_dash.is_some()
-                    || (self.style.side_density.is_some() && !self.side_off)))
+            || (self.edge && (self.style.arc_dash.is_some() || (self.style.side_density.is_some() && !self.side_off)))
         {
             return self.thinned(s, e, base);
         }
@@ -2184,11 +1901,7 @@ impl RowOut<'_> {
         let k = pieces(e - s);
         let mut prev = s;
         for j in 1..=k {
-            let q = if j == k {
-                e
-            } else {
-                (s + (e - s) * j as f64 / k as f64).round()
-            };
+            let q = if j == k { e } else { (s + (e - s) * j as f64 / k as f64).round() };
             if q > prev {
                 let br = self.brush((prev + q) / 2.0, base);
                 if !self.push(prev, q, br) {
@@ -2200,21 +1913,15 @@ impl RowOut<'_> {
         true
     }
 
-    /// Cells `[s, e)` cell by cell (cut into at most [`DENSITY_PARTS`]
-    /// parts: longer parts on a longer piece): each part kept by its arc
-    /// dash (edges) and the dither of its density — `frac(t · d) ≥ 1 − d`
-    /// with `t` the part's position along its copy's outline (edges) or its
-    /// first cell's column and row (interior) — with its brush.
+    /// Cells `[s, e)` cell by cell (cut into at most [`DENSITY_PARTS`] parts: longer parts on a longer piece): each
+    /// part kept by its arc dash (edges) and the dither of its density — `frac(t · d) ≥ 1 − d` with `t` the part's
+    /// position along its copy's outline (edges) or its first cell's column and row (interior) — with its brush.
     fn thinned(&mut self, s: f64, e: f64, base: Brush) -> bool {
         let dash = if self.edge { self.style.arc_dash } else { None };
         let n = ((e - s).ceil() as usize).clamp(1, DENSITY_PARTS);
         let mut prev = s;
         for j in 1..=n {
-            let q = if j == n {
-                e
-            } else {
-                (s + (e - s) * j as f64 / n as f64).round()
-            };
+            let q = if j == n { e } else { (s + (e - s) * j as f64 / n as f64).round() };
             if q <= prev {
                 continue;
             }
@@ -2227,7 +1934,7 @@ impl RowOut<'_> {
                 continue;
             }
             let side = self.side_kept(u);
-            let d = self.scene.kept(self.style, self.copy, u, self.yc) * side.map_or(1.0, |x| x.0);
+            let d = self.scene.kept(self.style, self.copy, u, self.yc, &self.near) * side.map_or(1.0, |x| x.0);
             // Side densities dither by the position along the outline (an
             // edge far from the centre barely turns round it).
             let t = if let Some((_, at)) = side {
@@ -2239,11 +1946,7 @@ impl RowOut<'_> {
             };
             let keep = d >= 1.0 || (d > 0.0 && (t * d).rem_euclid(1.0) >= 1.0 - d);
             if keep {
-                let br = if self.style.brushes() {
-                    self.brush(u, base)
-                } else {
-                    base
-                };
+                let br = if self.style.brushes() { self.brush(u, base) } else { base };
                 if !self.push(c, q, br) {
                     return false;
                 }
@@ -2252,8 +1955,7 @@ impl RowOut<'_> {
         true
     }
 
-    /// An edge piece: the brush of its nearest edge's side (or of the
-    /// outline band's half), its dashes.
+    /// An edge piece: the brush of its nearest edge's side (or of the outline band's half), its dashes.
     fn edge_piece(&mut self, a: f64, b: f64, base: Brush, half: bool) -> bool {
         let st = self.style;
         let mut base = base;
@@ -2263,7 +1965,7 @@ impl RowOut<'_> {
         if st.subs.is_none() && st.edge_dash.is_none() {
             return self.put(a, b, base);
         }
-        let Some(e) = self.scene.nearest(self.copy, ((a + b) / 2.0, self.yc)) else {
+        let Some(e) = self.scene.nearest(self.copy, ((a + b) / 2.0, self.yc), &self.near) else {
             return self.put(a, b, base);
         };
         let side = usize::from(e.side);
@@ -2286,12 +1988,7 @@ impl RowOut<'_> {
         // Position along the outline: u = off + (p − a) · dir + phase.
         let k = e.off + (self.yc - e.a.1) * e.dir.1 - e.a.0 * e.dir.0 + phase;
         if e.dir.0.abs() >= e.dir.1.abs() {
-            let pat = XPat {
-                alpha: e.dir.0,
-                beta: k,
-                on,
-                period,
-            };
+            let pat = XPat { alpha: e.dir.0, beta: k, on, period };
             if st.side_density.is_some() || st.side_grads.is_some() {
                 // V09-S57: side brushes follow the piece's edge (as its dashes
                 // do); side densities decide groups of dashes on a long piece.
@@ -2309,30 +2006,19 @@ impl RowOut<'_> {
             true
         } else {
             let u = k + (a + b) / 2.0 * e.dir.0;
-            if u.rem_euclid(period) < on {
-                self.put(a, b, br)
-            } else {
-                true
-            }
+            if u.rem_euclid(period) < on { self.put(a, b, br) } else { true }
         }
     }
 
-    /// The dashes of `pat` in `[a, b]` with side brushes (V09-S57): each one
-    /// thinned by its share when the piece has at most [`DENSITY_PARTS`] of
-    /// them; on a longer piece the dashes are cut into that many groups of
-    /// whole dashes, each group kept or dropped by its share (an even dither
-    /// by group) and a kept group drawn whole — so a huge piece costs that
-    /// many tests, and every dash visited draws.
+    /// The dashes of `pat` in `[a, b]` with side brushes (V09-S57): each one thinned by its share when the piece has at
+    /// most [`DENSITY_PARTS`] of them; on a longer piece the dashes are cut into that many groups of whole dashes, each
+    /// group kept or dropped by its share (an even dither by group) and a kept group drawn whole — so a huge piece
+    /// costs that many tests, and every dash visited draws.
     fn dashes_by_side(&mut self, pat: XPat, a: f64, b: f64, br: Brush) -> bool {
         let (ua, ub) = (pat.alpha * a + pat.beta, pat.alpha * b + pat.beta);
-        let (m0, m1) = (
-            (ua.min(ub) / pat.period).floor(),
-            (ua.max(ub) / pat.period).floor(),
-        );
+        let (m0, m1) = ((ua.min(ub) / pat.period).floor(), (ua.max(ub) / pat.period).floor());
         let n = m1 - m0 + 1.0;
-        if self.style.side_density.is_none()
-            || n.partial_cmp(&(DENSITY_PARTS as f64)) != Some(Ordering::Greater)
-        {
+        if self.style.side_density.is_none() || n.partial_cmp(&(DENSITY_PARTS as f64)) != Some(Ordering::Greater) {
             let mut w = XIter::new(pat, a, b);
             while let Some((x0, x1)) = w.next() {
                 if !self.put(x0, x1, br) {
@@ -2343,9 +2029,8 @@ impl RowOut<'_> {
         }
         let groups = DENSITY_PARTS;
         let per = (n / groups as f64).ceil();
-        // Group g holds dashes m0 + g·per … ; its x range from its first
-        // dash's start to the next group's (ascending x: reversed when the
-        // edge runs right to left).
+        // Group g holds dashes m0 + g·per … ; its x range from its first dash's start to the next group's (ascending x:
+        // reversed when the edge runs right to left).
         let x_at = |m: f64| (m * pat.period - pat.beta) / pat.alpha;
         for j in 0..groups {
             let g = if pat.alpha > 0.0 { j } else { groups - 1 - j };
@@ -2382,29 +2067,14 @@ impl RowOut<'_> {
         true
     }
 
-    /// An interior piece: the union of the stripes and line features (or,
-    /// filled, what lies between them).
-    fn interior(
-        &mut self,
-        a: f64,
-        b: f64,
-        base: Brush,
-        lw: &[(f64, f64)],
-        it: &mut Vec<XIter>,
-    ) -> bool {
+    /// An interior piece: the union of the stripes and line features (or, filled, what lies between them).
+    fn interior(&mut self, a: f64, b: f64, base: Brush, lw: &[(f64, f64)], it: &mut Vec<XIter>) -> bool {
         let st = self.style;
         let row = self.row;
         if st.x_stripes.len() == 1 && lw.is_empty() {
             // One pattern alone: its windows (or the gaps between them).
             let (p, r0, k) = st.x_stripes[0];
-            let mut w = XIter::new(
-                XPat {
-                    beta: p.beta + k * (row - r0) as f64,
-                    ..p
-                },
-                a,
-                b,
-            );
+            let mut w = XIter::new(XPat { beta: p.beta + k * (row - r0) as f64, ..p }, a, b);
             let mut from = a;
             while let Some((s, e)) = w.next() {
                 let ok = if st.filled {
@@ -2423,10 +2093,7 @@ impl RowOut<'_> {
         let mk = |x: f64, it: &mut Vec<XIter>| {
             it.clear();
             for &(p, r0, k) in &st.x_stripes {
-                let q = XPat {
-                    beta: p.beta + k * (row - r0) as f64,
-                    ..p
-                };
+                let q = XPat { beta: p.beta + k * (row - r0) as f64, ..p };
                 it.push(XIter::new(q, x, b));
             }
         };
@@ -2524,10 +2191,7 @@ mod tests {
     use super::*;
 
     fn close(a: &[P2], b: &[P2]) -> bool {
-        a.len() == b.len()
-            && a.iter()
-                .zip(b)
-                .all(|(p, q)| (p.0 - q.0).abs() < 1e-9 && (p.1 - q.1).abs() < 1e-9)
+        a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).abs() < 1e-9 && (p.1 - q.1).abs() < 1e-9)
     }
 
     #[test]
@@ -2535,22 +2199,12 @@ mod tests {
         let r = Poly::rect(0.0, 0.0, 10.0, 4.0);
         assert_eq!(r.area(), 40.0);
         // Inset: the half-planes moved in; outset: mitred corners.
-        assert!(close(
-            &r.offset(-1.0).pts,
-            &[(1.0, 1.0), (9.0, 1.0), (9.0, 3.0), (1.0, 3.0)]
-        ));
-        assert!(close(
-            &r.offset(1.0).pts,
-            &[(-1.0, -1.0), (11.0, -1.0), (11.0, 5.0), (-1.0, 5.0)]
-        ));
+        assert!(close(&r.offset(-1.0).pts, &[(1.0, 1.0), (9.0, 1.0), (9.0, 3.0), (1.0, 3.0)]));
+        assert!(close(&r.offset(1.0).pts, &[(-1.0, -1.0), (11.0, -1.0), (11.0, 5.0), (-1.0, 5.0)]));
         assert!(r.offset(-2.0).is_empty() && r.offset(-3.0).is_empty());
-        // A clockwise outline comes back counter-clockwise with each edge's
-        // side kept.
-        let cw = Poly {
-            pts: vec![(0.0, 0.0), (0.0, 4.0), (10.0, 4.0), (10.0, 0.0)],
-            sides: vec![3, 2, 1, 0],
-        }
-        .map(|p| p);
+        // A clockwise outline comes back counter-clockwise with each edge's side kept.
+        let cw =
+            Poly { pts: vec![(0.0, 0.0), (0.0, 4.0), (10.0, 4.0), (10.0, 0.0)], sides: vec![3, 2, 1, 0] }.map(|p| p);
         assert!(cw.area() > 0.0);
         for i in 0..4 {
             let (a, b) = cw.edge(i);
@@ -2567,9 +2221,8 @@ mod tests {
         assert_eq!(c.pts.len(), 8);
         assert!((c.area() - (40.0 - 4.0 * 0.5)).abs() < 1e-9);
         assert_eq!(c.sides, vec![3, 0, 0, 1, 1, 2, 2, 3]);
-        // Rounding, radius 2: the rectangle less four corners of r² − πr²/4
-        // each, a little less (the arcs are inscribed); convex (every turn
-        // left).
+        // Rounding, radius 2: the rectangle less four corners of r² − πr²/4 each, a little less (the arcs are
+        // inscribed); convex (every turn left).
         let q = r.round(2.0);
         let arcs = 4.0 * (4.0 - std::f64::consts::PI);
         assert!(q.area() < 40.0 - arcs && q.area() > 40.0 - arcs - 0.2);
@@ -2584,12 +2237,7 @@ mod tests {
 
     #[test]
     fn windows_are_visited_in_ascending_time_either_way() {
-        let p = XPat {
-            alpha: 1.0,
-            beta: 0.0,
-            on: 1.0,
-            period: 3.0,
-        };
+        let p = XPat { alpha: 1.0, beta: 0.0, on: 1.0, period: 3.0 };
         let mut w = XIter::new(p, 0.5, 10.0);
         let mut v = Vec::new();
         while let Some(x) = w.next() {
@@ -2597,15 +2245,7 @@ mod tests {
         }
         assert_eq!(v, vec![(0.5, 1.0), (3.0, 4.0), (6.0, 7.0), (9.0, 10.0)]);
         // Descending u (a leftwards edge): the same windows mirrored.
-        let mut w = XIter::new(
-            XPat {
-                alpha: -1.0,
-                beta: 10.0,
-                ..p
-            },
-            0.0,
-            10.0,
-        );
+        let mut w = XIter::new(XPat { alpha: -1.0, beta: 10.0, ..p }, 0.0, 10.0);
         let mut v = Vec::new();
         while let Some(x) = w.next() {
             v.push(x);
@@ -2617,9 +2257,7 @@ mod tests {
         // A rounded, rotated rectangle and an octagon: the chains give the
         // full scan's outermost crossings on every row centre.
         let shapes = [
-            Poly::rect(0.0, 0.0, 30.0, 12.0)
-                .round(4.0)
-                .map(|(u, v)| (u * 0.8 - v * 0.6, u * 0.6 + v * 0.8)),
+            Poly::rect(0.0, 0.0, 30.0, 12.0).round(4.0).map(|(u, v)| (u * 0.8 - v * 0.6, u * 0.6 + v * 0.8)),
             Poly::rect(0.0, 0.0, 9.0, 9.0).chamfer(3.0),
         ];
         for p in shapes {
@@ -2641,11 +2279,7 @@ mod tests {
                 ring.spans(yc, &mut xs, &mut out, None);
                 xs.clear();
                 p.crossings(yc, &mut xs);
-                let want = xs
-                    .iter()
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| {
-                        (l.min(x), h.max(x))
-                    });
+                let want = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| (l.min(x), h.max(x)));
                 if want.1 > want.0 {
                     assert_eq!(out, vec![want], "yc {yc}");
                 } else {
@@ -2653,8 +2287,7 @@ mod tests {
                 }
             }
         }
-        // A five-pointed star (not convex): a row through its two lower
-        // points gives two intervals.
+        // A five-pointed star (not convex): a row through its two lower points gives two intervals.
         let star = Poly::from_points(
             (0..10)
                 .map(|k| {
@@ -2684,8 +2317,7 @@ mod tests {
 
     #[test]
     fn the_active_edge_table_gives_the_full_scans_intervals() {
-        // A wavy star (not convex) scanned upwards row by row, then a row
-        // out of order (the table restarts).
+        // A wavy star (not convex) scanned upwards row by row, then a row out of order (the table restarts).
         let n = 400;
         let star = Poly::from_points(
             (0..n)
@@ -2699,20 +2331,12 @@ mod tests {
         );
         let scene = Scene::with_copies(
             Vec::new(),
-            vec![RingSpec {
-                poly: star.clone(),
-                role: Role::Outer,
-                copy: 0,
-                convex: false,
-            }],
+            vec![RingSpec { poly: star.clone(), role: Role::Outer, copy: 0, convex: false }],
             Vec::new(),
         );
         let ring = &scene.rings[0];
         assert!(!ring.order.is_empty());
-        let mut st = Aet {
-            last: f64::NEG_INFINITY,
-            ..Aet::default()
-        };
+        let mut st = Aet { last: f64::NEG_INFINITY, ..Aet::default() };
         let (mut xs, mut a, mut b) = (Vec::new(), Vec::new(), Vec::new());
         let rows: Vec<i64> = (-30..30).chain([-5, 2, 29]).collect();
         for r in rows {
@@ -2727,9 +2351,8 @@ mod tests {
 
     #[test]
     fn a_rows_line_windows_are_their_union_and_pieces_find_theirs() {
-        // Crossing, overlapping and touching segments: per row the windows
-        // are disjoint, ascending, and cover exactly the cells the separate
-        // segments cover; a piece's binary search finds what a filter does.
+        // Crossing, overlapping and touching segments: per row the windows are disjoint, ascending, and cover exactly
+        // the cells the separate segments cover; a piece's binary search finds what a filter does.
         let mut lines = Vec::new();
         for k in 0..40 {
             let a = f64::from(k) * 0.37;
@@ -2739,10 +2362,7 @@ mod tests {
         lines.push(((-50.0, 0.25), (50.0, 0.25)));
         lines.push(((-3.0, -40.0), (-3.0, 40.0)));
         let scene = Scene::with_copies(Vec::new(), Vec::new(), lines.clone());
-        let mut st = Aet {
-            last: f64::NEG_INFINITY,
-            ..Aet::default()
-        };
+        let mut st = Aet { last: f64::NEG_INFINITY, ..Aet::default() };
         let mut lw = Vec::new();
         for row in -25..25 {
             scene.line_windows(row, &mut st, &mut lw);
@@ -2772,11 +2392,7 @@ mod tests {
             }
             for c in -60..60 {
                 let x = f64::from(c) + 0.5;
-                assert_eq!(
-                    cell(x),
-                    each.iter().any(|w| x > w.0 && x < w.1),
-                    "row {row} cell {c}"
-                );
+                assert_eq!(cell(x), each.iter().any(|w| x > w.0 && x < w.1), "row {row} cell {c}");
             }
             for (a, b) in [(-60.0, 60.0), (-7.0, -2.0), (0.0, 1.0), (13.0, 40.0)] {
                 let want: Vec<_> = lw.iter().copied().filter(|w| w.1 > a && w.0 < b).collect();

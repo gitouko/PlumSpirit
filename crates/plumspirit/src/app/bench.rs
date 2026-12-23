@@ -1,9 +1,7 @@
-//! Render benchmark (v0.8 §105): `PlumSpirit --bench-render N file` opens
-//! `file`, fits the song, then pans the Piano Roll a little every frame (back
-//! and forth across a quarter of the view, so tiles are both reused and newly
-//! built) for `N` frames with vsync off, logs the frame intervals of the
-//! renderer in use and exits. Run it once with each renderer (View →
-//! Renderer) on the same machine and file to compare them.
+//! Render benchmark (v0.8 §105): `PlumSpirit --bench-render N file` opens `file`, fits the song, then pans the Piano
+//! Roll a little every frame (back and forth across a quarter of the view, so tiles are both reused and newly built)
+//! for `N` frames with vsync off, logs the frame intervals of the renderer in use and exits. Run it once with each
+//! renderer (View → Renderer) on the same machine and file to compare them.
 
 use std::time::Instant;
 
@@ -16,12 +14,7 @@ pub struct RenderBench {
 
 impl RenderBench {
     pub fn new(frames: usize) -> RenderBench {
-        RenderBench {
-            frames: frames.max(10),
-            times_ms: Vec::new(),
-            last: None,
-            origin: None,
-        }
+        RenderBench { frames: frames.max(10), times_ms: Vec::new(), last: None, origin: None }
     }
 }
 
@@ -33,13 +26,7 @@ pub fn summary(v: &[f64]) -> (f64, f64, f64, f64, f64) {
     let mut s = v.to_vec();
     s.sort_by(f64::total_cmp);
     let at = |q: f64| s[((s.len() - 1) as f64 * q).round() as usize];
-    (
-        s.iter().sum::<f64>() / s.len() as f64,
-        at(0.5),
-        at(0.95),
-        at(0.99),
-        s[s.len() - 1],
-    )
+    (s.iter().sum::<f64>() / s.len() as f64, at(0.5), at(0.95), at(0.99), s[s.len() - 1])
 }
 
 impl super::PlumSpiritApp {
@@ -60,23 +47,17 @@ impl super::PlumSpiritApp {
         match b.origin {
             None => {
                 self.roll.fit_song(&doc);
-                let (t0, t1) = self
-                    .roll
-                    .view
-                    .time
-                    .visible_range(f64::from(self.roll_width));
+                let (t0, t1) = self.roll.view.time.visible_range(f64::from(self.roll_width));
                 b.origin = Some((t0, t1.saturating_sub(t0).max(1)));
             }
             Some((t0, span)) => {
                 if let Some(l) = b.last {
-                    b.times_ms
-                        .push(now.duration_since(l).as_secs_f64() * 1000.0);
+                    b.times_ms.push(now.duration_since(l).as_secs_f64() * 1000.0);
                 }
                 let k = b.times_ms.len() as f64;
                 // A slow sweep across ±¼ of the view.
                 let off = (k * 0.05).sin() * span as f64 / 4.0;
-                self.roll.view.time.origin_tick =
-                    (t0 as f64 + span as f64 / 4.0 + off).max(0.0) as u64;
+                self.roll.view.time.origin_tick = (t0 as f64 + span as f64 / 4.0 + off).max(0.0) as u64;
             }
         }
         b.last = Some(now);

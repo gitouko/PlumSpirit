@@ -1,17 +1,14 @@
-//! The Progressor (v0.6): a small, customizable readout of the project's
-//! analytics at the playhead / edit position — notes passed, NPS, poly, PPS and
-//! optional peaks — drawn in a corner of the piano roll.
+//! The Progressor (v0.6): a small, customizable readout of the project's analytics at the playhead / edit position —
+//! notes passed, NPS, poly, PPS and optional peaks — drawn in a corner of the piano roll.
 //!
-//! The numbers come from the analysis engine (`app::analysis`); this module only
-//! formats and paints them. The text is a **template** with `{tokens}`: a pure
-//! formatting system (no code is run, nothing is read from disk or the network).
+//! The numbers come from the analysis engine (`app::analysis`); this module only formats and paints them. The text is a
+//! **template** with `{tokens}`: a pure formatting system (no code is run, nothing is read from disk or the network).
 //! Unknown tokens stay visible as written and are listed in the settings window.
 //!
-//! The template system is shared (v0.8 §147–149): [`Template`] is generic over
-//! a [`Field`] set — the Progressor's [`Token`]s here, Selection Analytics'
-//! fields in `selection_stats.rs` — with one parser, one renderer and one
-//! editor ([`template_editor`]). Templates only format numbers the analysis
-//! already holds: editing the text never recomputes the analysis (§202).
+//! The template system is shared (v0.8 §147–149): [`Template`] is generic over a [`Field`] set — the Progressor's
+//! [`Token`]s here, Selection Analytics' fields in `selection_stats.rs` — with one parser, one renderer and one editor
+//! ([`template_editor`]). Templates only format numbers the analysis already holds: editing the text never recomputes
+//! the analysis (§202).
 //!
 //! Presentation settings are user preferences (`settings.json`), never project
 //! data, so changing them never marks the project as changed.
@@ -24,13 +21,11 @@ use serde_json::{Map, Value, json};
 pub const MAX_TEMPLATE_CHARS: usize = 2000;
 pub const MAX_LINES: usize = 24;
 
-pub const DEFAULT_TEMPLATE: &str =
-    "Notes: {notes}/{total_notes} · {scope}\nNPS: {nps}\nPoly: {poly}\nPPS: {pps}";
+pub const DEFAULT_TEMPLATE: &str = "Notes: {notes}/{total_notes} · {scope}\nNPS: {nps}\nPoly: {poly}\nPPS: {pps}";
 
 /// The default text before beta1: settings that still hold it unchanged get
 /// [`DEFAULT_TEMPLATE`] (B1-0106: the readout says what it counts).
-pub const PRE_B1_DEFAULT_TEMPLATE: &str =
-    "Notes: {notes}/{total_notes}\nNPS: {nps}\nPoly: {poly}\nPPS: {pps}";
+pub const PRE_B1_DEFAULT_TEMPLATE: &str = "Notes: {notes}/{total_notes}\nNPS: {nps}\nPoly: {poly}\nPPS: {pps}";
 
 /// A value the template can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,10 +153,7 @@ pub struct Template<F = Token> {
 
 impl<F> Default for Template<F> {
     fn default() -> Self {
-        Template {
-            pieces: Vec::new(),
-            errors: Vec::new(),
-        }
+        Template { pieces: Vec::new(), errors: Vec::new() }
     }
 }
 
@@ -170,9 +162,7 @@ impl<F: Field> Template<F> {
     pub fn parse(src: &str) -> Template<F> {
         let mut t = Template::default();
         let src: String = if src.chars().count() > MAX_TEMPLATE_CHARS {
-            t.errors.push(format!(
-                "The text is longer than {MAX_TEMPLATE_CHARS} characters; the rest is not shown."
-            ));
+            t.errors.push(format!("The text is longer than {MAX_TEMPLATE_CHARS} characters; the rest is not shown."));
             src.chars().take(MAX_TEMPLATE_CHARS).collect()
         } else {
             src.to_owned()
@@ -214,8 +204,7 @@ impl<F: Field> Template<F> {
                             text.push('}');
                         }
                         (false, _) => {
-                            t.errors
-                                .push("A “{” is not closed; write {{ for a literal brace.".into());
+                            t.errors.push("A “{” is not closed; write {{ for a literal brace.".into());
                             text.push('{');
                             text.push_str(&name);
                         }
@@ -231,9 +220,7 @@ impl<F: Field> Template<F> {
     }
 
     pub fn uses(&self, f: impl Fn(F) -> bool) -> bool {
-        self.pieces
-            .iter()
-            .any(|p| matches!(p, Piece::Token(t) if f(*t)))
+        self.pieces.iter().any(|p| matches!(p, Piece::Token(t) if f(*t)))
     }
 
     /// The text with every token replaced by `value(token)`.
@@ -262,11 +249,7 @@ pub enum NumberFormat {
 }
 
 impl NumberFormat {
-    pub const ALL: [NumberFormat; 3] = [
-        NumberFormat::Grouped,
-        NumberFormat::Plain,
-        NumberFormat::Compact,
-    ];
+    pub const ALL: [NumberFormat; 3] = [NumberFormat::Grouped, NumberFormat::Plain, NumberFormat::Compact];
     pub fn key(self) -> &'static str {
         match self {
             NumberFormat::Grouped => "grouped",
@@ -301,9 +284,7 @@ impl NumberFormat {
             NumberFormat::Compact if v >= 1000.0 => compact(v, decimals.min(3)),
             NumberFormat::Grouped => {
                 let s = format!("{v:.d$}");
-                let (int, frac) = s
-                    .split_once('.')
-                    .map_or((s.as_str(), None), |(a, b)| (a, Some(b)));
+                let (int, frac) = s.split_once('.').map_or((s.as_str(), None), |(a, b)| (a, Some(b)));
                 let int: u64 = int.parse().unwrap_or(0);
                 match frac {
                     Some(f) => format!("{}.{f}", plumspirit_engine::midi::group_digits(int)),
@@ -342,12 +323,7 @@ pub enum Corner {
 }
 
 impl Corner {
-    pub const ALL: [Corner; 4] = [
-        Corner::TopLeft,
-        Corner::TopRight,
-        Corner::BottomLeft,
-        Corner::BottomRight,
-    ];
+    pub const ALL: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
     pub fn key(self) -> &'static str {
         match self {
             Corner::TopLeft => "top_left",
@@ -403,9 +379,8 @@ impl TextAlign {
 pub enum ScopeSetting {
     /// Every note of the project, muted or not.
     Project,
-    /// Only tracks that play now (Mute / Solo exactly as playback applies
-    /// them: `playback::eligibility`). B1-0106: the Progressor's default
-    /// ("Respect Track Mute/Solo in Progressor" on).
+    /// Only tracks that play now (Mute / Solo exactly as playback applies them: `playback::eligibility`). B1-0106: the
+    /// Progressor's default ("Respect Track Mute/Solo in Progressor" on).
     #[default]
     Audible,
     /// The active track and its subtracks.
@@ -413,11 +388,7 @@ pub enum ScopeSetting {
 }
 
 impl ScopeSetting {
-    pub const ALL: [ScopeSetting; 3] = [
-        ScopeSetting::Project,
-        ScopeSetting::Audible,
-        ScopeSetting::ActiveTrack,
-    ];
+    pub const ALL: [ScopeSetting; 3] = [ScopeSetting::Project, ScopeSetting::Audible, ScopeSetting::ActiveTrack];
     pub fn key(self) -> &'static str {
         match self {
             ScopeSetting::Project => "project",
@@ -470,14 +441,12 @@ pub struct ProgressorSettings {
     /// v0.8: the Selection Analytics text (same template system; its own
     /// fields, `selection_stats::SelField`). Shares the style above.
     pub selection_template: String,
-    /// B1-0065: the readout shows its first line only (the chip at its
-    /// corner toggles it).
+    /// B1-0065: the readout shows its first line only (the chip at its corner toggles it).
     pub collapsed: bool,
-    /// B1-0065: the Selection Analytics readout's own collapse and offset
-    /// (dragged by its chip; from the Progressor's opposite corner).
-    /// L-F01: collapsed = compact (its first line), the default; saved as
-    /// `selection_compact` (a pre-launch `selection_collapsed` is not read:
-    /// those files held the full box by default, so they open compact once).
+    /// B1-0065: the Selection Analytics readout's own collapse and offset (dragged by its chip; from the Progressor's
+    /// opposite corner). L-F01: collapsed = compact (its first line), the default; saved as `selection_compact` (a
+    /// pre-launch `selection_collapsed` is not read: those files held the full box by default, so they open compact
+    /// once).
     pub selection_collapsed: bool,
     pub selection_offset: [f32; 2],
 }
@@ -545,13 +514,18 @@ impl ProgressorSettings {
 
     /// Lenient: every field falls back on its own (problems are reported).
     pub fn from_json(v: &Value, problems: &mut Vec<String>) -> ProgressorSettings {
-        let mut s = ProgressorSettings::default();
+        Self::from_json_over(v, ProgressorSettings::default(), problems)
+    }
+
+    /// v1.1: like [`from_json`](Self::from_json), each missing or invalid field taking its value from `defaults` (the
+    /// MIDI Player's own style has other defaults than the Progressor).
+    pub fn from_json_over(v: &Value, defaults: ProgressorSettings, problems: &mut Vec<String>) -> ProgressorSettings {
+        let mut s = defaults;
         let Some(o) = v.as_object() else {
             problems.push("progressor is not an object; using the defaults".into());
             return s;
         };
-        let mut bad =
-            |k: &str| problems.push(format!("progressor.{k} is invalid; using the default"));
+        let mut bad = |k: &str| problems.push(format!("progressor.{k} is invalid; using the default"));
         let get = |k: &str| o.get(k);
         if let Some(x) = get("enabled") {
             match x.as_bool() {
@@ -591,11 +565,7 @@ impl ProgressorSettings {
         }
         let offset = |x: &Value| -> Option<[f32; 2]> {
             let a = x.as_array().filter(|a| a.len() == 2)?;
-            let f = |v: &Value| {
-                v.as_f64()
-                    .filter(|f| f.is_finite())
-                    .map(|f| f.clamp(-2000.0, 2000.0) as f32)
-            };
+            let f = |v: &Value| v.as_f64().filter(|f| f.is_finite()).map(|f| f.clamp(-2000.0, 2000.0) as f32);
             Some([f(&a[0])?, f(&a[1])?])
         };
         if let Some(x) = get("offset") {
@@ -610,10 +580,7 @@ impl ProgressorSettings {
                 None => bad("selection_offset"),
             }
         }
-        for (key, slot) in [
-            ("collapsed", &mut s.collapsed),
-            ("selection_compact", &mut s.selection_collapsed),
-        ] {
+        for (key, slot) in [("collapsed", &mut s.collapsed), ("selection_compact", &mut s.selection_collapsed)] {
             if let Some(x) = get(key) {
                 match x.as_bool() {
                     Some(b) => *slot = b,
@@ -688,9 +655,7 @@ impl ProgressorSettings {
                 // B1-0106: before beta1, "project" was simply the default
                 // (the file has no "respect_mute_solo"): the new default,
                 // Respect Track Mute/Solo, applies.
-                Some(ScopeSetting::Project) if get("respect_mute_solo").is_none() => {
-                    s.scope = ScopeSetting::Audible
-                }
+                Some(ScopeSetting::Project) if get("respect_mute_solo").is_none() => s.scope = ScopeSetting::Audible,
                 Some(c) => s.scope = c,
                 None => bad("scope"),
             }
@@ -767,8 +732,7 @@ pub fn render_text(template: &Template, r: &Readout, s: &ProgressorSettings) -> 
 
 // ---------------------------------------------------------------- painting
 
-/// B1-0065: how much of its opacity a readout keeps while the pointer is
-/// over it, so the notes under it show.
+/// B1-0065: how much of its opacity a readout keeps while the pointer is over it, so the notes under it show.
 pub const HOVER_FADE: f32 = 0.15;
 /// B1-0065: the collapse / move chip at a readout's top-left corner.
 pub const CHIP: f32 = 12.0;
@@ -780,8 +744,7 @@ pub struct OverlayState {
     pub collapsed: bool,
     /// Draw the collapse / move chip (the Piano Roll's readouts).
     pub chip: bool,
-    /// v1.0-Launch L-E01: draw the advanced-section caret at the top right
-    /// (Selection Analytics: `Some(shown)`).
+    /// v1.0-Launch L-E01: draw the advanced-section caret at the top right (Selection Analytics: `Some(shown)`).
     pub advanced: Option<bool>,
 }
 
@@ -800,20 +763,12 @@ pub type OverlayControls = [Option<Rect>; 3];
 
 /// The controls of the two readouts.
 pub fn overlay_controls(views: &[Option<OverlayView>; 2]) -> OverlayControls {
-    [
-        views[0].map(|v| v.chip),
-        views[1].map(|v| v.chip),
-        views[1].and_then(|v| v.advanced),
-    ]
+    [views[0].map(|v| v.chip), views[1].map(|v| v.chip), views[1].and_then(|v| v.advanced)]
 }
 
 /// B1-0065: the opacity factor of a readout drawn at `rect`.
 pub fn overlay_fade(rect: Rect, pointer: Option<Pos2>) -> f32 {
-    if pointer.is_some_and(|p| rect.contains(p)) {
-        HOVER_FADE
-    } else {
-        1.0
-    }
+    if pointer.is_some_and(|p| rect.contains(p)) { HOVER_FADE } else { 1.0 }
 }
 
 /// B1-0065: a readout's offset after its chip was dragged by `delta`
@@ -827,24 +782,14 @@ pub fn drag_offset(offset: [f32; 2], corner: Corner, delta: Vec2, area: Rect) ->
         Corner::TopLeft | Corner::TopRight => delta.y,
         _ => -delta.y,
     };
-    [
-        (offset[0] + dx).clamp(-8.0, area.width().max(0.0)),
-        (offset[1] + dy).clamp(-8.0, area.height().max(0.0)),
-    ]
+    [(offset[0] + dx).clamp(-8.0, area.width().max(0.0)), (offset[1] + dy).clamp(-8.0, area.height().max(0.0))]
 }
 
-/// Paints the readout inside `area` (the note area). `stale`: the numbers are
-/// from before the last edit (an update is running). B1-0065: it fades while
-/// the pointer is over it, shows only its first line when collapsed, and can
-/// have a chip (collapse / move) at its top-left corner. Returns where it was
-/// drawn.
+/// Paints the readout inside `area` (the note area). `stale`: the numbers are from before the last edit (an update is
+/// running). B1-0065: it fades while the pointer is over it, shows only its first line when collapsed, and can have a
+/// chip (collapse / move) at its top-left corner. Returns where it was drawn.
 pub fn paint_overlay(
-    painter: &egui::Painter,
-    area: Rect,
-    text: &str,
-    s: &ProgressorSettings,
-    pal: &Palette,
-    stale: bool,
+    painter: &egui::Painter, area: Rect, text: &str, s: &ProgressorSettings, pal: &Palette, stale: bool,
     state: OverlayState,
 ) -> Option<OverlayView> {
     if text.is_empty() || area.width() < 40.0 || area.height() < 20.0 {
@@ -859,29 +804,20 @@ pub fn paint_overlay(
         text
     };
     let font = FontId::proportional(s.font_size.clamp(MIN_FONT, MAX_FONT));
-    let base = s
-        .text_color
-        .map_or(pal.text, |c| Color32::from_rgb(c[0], c[1], c[2]));
+    let base = s.text_color.map_or(pal.text, |c| Color32::from_rgb(c[0], c[1], c[2]));
     let mut alpha = f32::from(s.text_opacity.min(100)) / 100.0;
     if stale {
         alpha *= 0.55;
     }
     let color = base.gamma_multiply(alpha);
     let lines: Vec<&str> = text.lines().collect();
-    let galleys: Vec<_> = lines
-        .iter()
-        .map(|l| painter.layout_no_wrap((*l).to_owned(), font.clone(), color))
-        .collect();
+    let galleys: Vec<_> = lines.iter().map(|l| painter.layout_no_wrap((*l).to_owned(), font.clone(), color)).collect();
     let row = painter.fonts_mut(|f| f.row_height(&font));
     let step = row * s.line_spacing.clamp(0.8, 3.0);
     let width = galleys.iter().map(|g| g.size().x).fold(0.0f32, f32::max);
     let mut height = step * (galleys.len().max(1) as f32 - 1.0) + row;
     let note = stale.then(|| {
-        painter.layout_no_wrap(
-            "Updating analysis…".into(),
-            FontId::proportional(theme::size::SMALL),
-            pal.text_weak,
-        )
+        painter.layout_no_wrap("Updating analysis…".into(), FontId::proportional(theme::size::SMALL), pal.text_weak)
     });
     let width = width.max(note.as_ref().map_or(0.0, |g| g.size().x));
     if let Some(n) = &note {
@@ -889,15 +825,8 @@ pub fn paint_overlay(
     }
     let pad = Vec2::new(7.0, 5.0);
     let chip_w = if state.chip { CHIP + 4.0 } else { 0.0 };
-    let caret_w = if state.advanced.is_some() {
-        CHIP + 4.0
-    } else {
-        0.0
-    };
-    let size = Vec2::new(
-        width + chip_w + caret_w,
-        height.max(if state.chip { CHIP } else { 0.0 }),
-    ) + pad * 2.0;
+    let caret_w = if state.advanced.is_some() { CHIP + 4.0 } else { 0.0 };
+    let size = Vec2::new(width + chip_w + caret_w, height.max(if state.chip { CHIP } else { 0.0 })) + pad * 2.0;
     let inset = 8.0;
     let (ox, oy) = (s.offset[0], s.offset[1]);
     let x = match s.corner {
@@ -916,12 +845,7 @@ pub fn paint_overlay(
     if s.background && s.background_opacity > 0 {
         let a = f32::from(s.background_opacity.min(100)) / 100.0 * fade;
         painter.rect_filled(rect, 0.0, pal.panel_bg.gamma_multiply(a));
-        painter.rect_stroke(
-            rect,
-            0.0,
-            Stroke::new(1.0, pal.panel_border.gamma_multiply(a)),
-            egui::StrokeKind::Inside,
-        );
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, pal.panel_border.gamma_multiply(a)), egui::StrokeKind::Inside);
     }
     let mut yy = rect.top() + pad.y;
     for g in galleys {
@@ -931,16 +855,12 @@ pub fn paint_overlay(
             TextAlign::Center => rect.center().x + chip_w / 2.0 - w / 2.0,
             TextAlign::Right => rect.right() - pad.x - caret_w - w,
         };
-        // The galleys were laid out before the rect (and so the fade) was
-        // known: the faded colour overrides theirs.
+        // The galleys were laid out before the rect (and so the fade) was known: the faded colour overrides theirs.
         painter.galley_with_override_text_color(Pos2::new(xx, yy), g, color);
         yy += step;
     }
     if let Some(n) = note {
-        let at = Pos2::new(
-            rect.left() + pad.x + chip_w,
-            rect.bottom() - pad.y - n.size().y,
-        );
+        let at = Pos2::new(rect.left() + pad.x + chip_w, rect.bottom() - pad.y - n.size().y);
         painter.galley_with_override_text_color(at, n, pal.text_weak.gamma_multiply(fade));
     }
     let chip = Rect::from_min_size(rect.min + pad, Vec2::splat(CHIP));
@@ -949,56 +869,28 @@ pub fn paint_overlay(
         let c = chip.center();
         let col = pal.text_weak.gamma_multiply(fade.max(0.6));
         let pts = if state.collapsed {
-            vec![
-                c + Vec2::new(-2.5, -4.0),
-                c + Vec2::new(3.5, 0.0),
-                c + Vec2::new(-2.5, 4.0),
-            ]
+            vec![c + Vec2::new(-2.5, -4.0), c + Vec2::new(3.5, 0.0), c + Vec2::new(-2.5, 4.0)]
         } else {
-            vec![
-                c + Vec2::new(-4.0, -2.5),
-                c + Vec2::new(4.0, -2.5),
-                c + Vec2::new(0.0, 3.5),
-            ]
+            vec![c + Vec2::new(-4.0, -2.5), c + Vec2::new(4.0, -2.5), c + Vec2::new(0.0, 3.5)]
         };
         painter.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
     }
     // L-E01: the caret of the advanced section (▸ hidden / ▾ shown) at the
     // top right, ringed so it reads as a control of its own.
     let advanced = state.advanced.map(|shown| {
-        let r = Rect::from_min_size(
-            egui::pos2(rect.right() - pad.x - CHIP, rect.top() + pad.y),
-            Vec2::splat(CHIP),
-        );
+        let r = Rect::from_min_size(egui::pos2(rect.right() - pad.x - CHIP, rect.top() + pad.y), Vec2::splat(CHIP));
         let c = r.center();
         let col = pal.text_weak.gamma_multiply(fade.max(0.6));
         let pts = if shown {
-            vec![
-                c + Vec2::new(-3.5, -2.0),
-                c + Vec2::new(3.5, -2.0),
-                c + Vec2::new(0.0, 3.0),
-            ]
+            vec![c + Vec2::new(-3.5, -2.0), c + Vec2::new(3.5, -2.0), c + Vec2::new(0.0, 3.0)]
         } else {
-            vec![
-                c + Vec2::new(-2.0, -3.5),
-                c + Vec2::new(3.0, 0.0),
-                c + Vec2::new(-2.0, 3.5),
-            ]
+            vec![c + Vec2::new(-2.0, -3.5), c + Vec2::new(3.0, 0.0), c + Vec2::new(-2.0, 3.5)]
         };
-        painter.rect_stroke(
-            r,
-            0.0,
-            Stroke::new(1.0, col.gamma_multiply(0.7)),
-            egui::StrokeKind::Inside,
-        );
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0, col.gamma_multiply(0.7)), egui::StrokeKind::Inside);
         painter.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
         r
     });
-    Some(OverlayView {
-        rect,
-        chip,
-        advanced,
-    })
+    Some(OverlayView { rect, chip, advanced })
 }
 
 // ----------------------------------------------------------- settings window
@@ -1018,15 +910,9 @@ pub const FIELDS: [(&str, &str); 11] = [
     ("BPM", "BPM: {bpm}"),
 ];
 
-/// The template editor both readouts use: field checkboxes that add / remove
-/// a standard line, the text (advanced), its first problem, and the field
-/// reference. `id`: a unique salt per window.
-pub fn template_editor<F: Field>(
-    ui: &mut egui::Ui,
-    id: &str,
-    template: &mut String,
-    fields: &[(&str, &str)],
-) {
+/// The template editor both readouts use: field checkboxes that add / remove a standard line, the text (advanced), its
+/// first problem, and the field reference. `id`: a unique salt per window.
+pub fn template_editor<F: Field>(ui: &mut egui::Ui, id: &str, template: &mut String, fields: &[(&str, &str)]) {
     ui.label(RichText::new("Fields").strong());
     ui.horizontal_wrapped(|ui| {
         for &(label, line) in fields {
@@ -1044,11 +930,8 @@ pub fn template_editor<F: Field>(
     });
     ui.add_space(space::MICRO);
     ui.label(RichText::new("Text (advanced)").strong())
-        .on_hover_text(
-            "Any text; {field} shows a value (see Field reference). Write {{ or }} for a brace.",
-        );
-    // Fixed height (scrolls): ticking a field must not resize the window and
-    // move the checkboxes under the pointer.
+        .on_hover_text("Any text; {field} shows a value (see Field reference). Write {{ or }} for a brace.");
+    // Fixed height (scrolls): ticking a field must not resize the window and move the checkboxes under the pointer.
     egui::ScrollArea::vertical()
         .id_salt((id, "template"))
         .max_height(96.0)
@@ -1071,28 +954,21 @@ pub fn template_editor<F: Field>(
                 .size(theme::size::SMALL)
                 .weak(),
         ),
-        [e] => ui.colored_label(
-            ui.visuals().warn_fg_color,
-            RichText::new(e).size(theme::size::SMALL),
-        ),
+        [e] => ui.colored_label(ui.visuals().warn_fg_color, RichText::new(e).size(theme::size::SMALL)),
         [e, rest @ ..] => ui.colored_label(
             ui.visuals().warn_fg_color,
             RichText::new(format!("{e} (and {} more)", rest.len())).size(theme::size::SMALL),
         ),
     };
-    egui::CollapsingHeader::new("Field reference")
-        .id_salt((id, "fields"))
-        .show(ui, |ui| {
-            egui::Grid::new((id, "field-grid"))
-                .num_columns(2)
-                .show(ui, |ui| {
-                    for &f in F::all() {
-                        ui.monospace(format!("{{{}}}", f.key()));
-                        ui.label(RichText::new(f.describe()).size(theme::size::SMALL));
-                        ui.end_row();
-                    }
-                });
+    egui::CollapsingHeader::new("Field reference").id_salt((id, "fields")).show(ui, |ui| {
+        egui::Grid::new((id, "field-grid")).num_columns(2).show(ui, |ui| {
+            for &f in F::all() {
+                ui.monospace(format!("{{{}}}", f.key()));
+                ui.label(RichText::new(f.describe()).size(theme::size::SMALL));
+                ui.end_row();
+            }
         });
+    });
 }
 
 /// State of the open Progressor Settings window.
@@ -1111,6 +987,20 @@ pub enum WindowOutcome {
     Cancel,
 }
 
+impl WindowOutcome {
+    /// The window's OK and Cancel buttons, at the right.
+    pub(crate) fn buttons(ui: &mut egui::Ui, outcome: &mut WindowOutcome) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("OK").clicked() {
+                *outcome = WindowOutcome::Ok;
+            }
+            if ui.button("Cancel").clicked() {
+                *outcome = WindowOutcome::Cancel;
+            }
+        });
+    }
+}
+
 /// Shows the window; edits `s` in place (live preview in the piano roll).
 pub fn settings_window(ctx: &egui::Context, s: &mut ProgressorSettings) -> WindowOutcome {
     let mut outcome = WindowOutcome::Open;
@@ -1118,104 +1008,19 @@ pub fn settings_window(ctx: &egui::Context, s: &mut ProgressorSettings) -> Windo
     egui::Window::new("Progressor Settings")
         .id(egui::Id::new("progressor-settings"))
         .collapsible(false)
-        .resizable(false)
+        .resizable(true)
         .open(&mut open)
         // Opens over the left of the piano roll, so the readout (top right by
         // default) stays visible while it is styled; it can be moved.
         .default_pos(ctx.content_rect().left_top() + Vec2::new(236.0, 96.0))
         .show(ctx, |ui| {
-            ui.set_width(380.0);
+            // V11-UI-06: resizable, never narrower than its fields.
+            ui.set_min_width(380.0);
             ui.checkbox(&mut s.enabled, "Show the Progressor");
             ui.add_space(space::MICRO);
             template_editor::<Token>(ui, "prog", &mut s.template, &FIELDS);
             ui.add_space(space::NORMAL);
-            egui::Grid::new("progressor-grid")
-                .num_columns(2)
-                .spacing([space::NORMAL, space::MICRO])
-                .show(ui, |ui| {
-                    ui.label("Position");
-                    egui::ComboBox::from_id_salt("prog-corner")
-                        .selected_text(s.corner.label())
-                        .show_ui(ui, |ui| {
-                            for c in Corner::ALL {
-                                ui.selectable_value(&mut s.corner, c, c.label());
-                            }
-                        });
-                    ui.end_row();
-                    ui.label("Offset");
-                    ui.horizontal(|ui| {
-                        ui.add(crate::ui::stepper::Stepper::new(&mut s.offset[0]).range(-2000.0..=2000.0).prefix("x "));
-                        ui.add(crate::ui::stepper::Stepper::new(&mut s.offset[1]).range(-2000.0..=2000.0).prefix("y "));
-                    });
-                    ui.end_row();
-                    ui.label("Font size");
-                    crate::ui::stepper::slider(ui, &mut s.font_size, MIN_FONT..=MAX_FONT, "");
-                    ui.end_row();
-                    ui.label("Alignment");
-                    ui.horizontal(|ui| {
-                        for a in TextAlign::ALL {
-                            ui.selectable_value(&mut s.align, a, a.label());
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Line spacing");
-                    crate::ui::stepper::slider(ui, &mut s.line_spacing, 0.8..=3.0, "");
-                    ui.end_row();
-                    ui.label("Text color");
-                    ui.horizontal(|ui| {
-                        let mut custom = s.text_color.is_some();
-                        if ui.checkbox(&mut custom, "Custom").changed() {
-                            s.text_color = custom.then_some([0xF0, 0xE6, 0xF5]);
-                        }
-                        if let Some(c) = s.text_color.as_mut() {
-                            ui.color_edit_button_srgb(c);
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Text opacity");
-                    ui.add(egui::Slider::new(&mut s.text_opacity, 0..=100).suffix("%"));
-                    ui.end_row();
-                    ui.label("Background");
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut s.background, "");
-                        ui.add_enabled(
-                            s.background,
-                            egui::Slider::new(&mut s.background_opacity, 0..=100).suffix("%"),
-                        );
-                    });
-                    ui.end_row();
-                    ui.label("Numbers");
-                    egui::ComboBox::from_id_salt("prog-numbers")
-                        .selected_text(s.number_format.label())
-                        .show_ui(ui, |ui| {
-                            for f in NumberFormat::ALL {
-                                ui.selectable_value(&mut s.number_format, f, f.label());
-                            }
-                        });
-                    ui.end_row();
-                    ui.label("PPS decimals");
-                    ui.add(egui::Slider::new(&mut s.pps_decimals, 0..=3));
-                    ui.end_row();
-                    ui.label("Counts");
-                    egui::ComboBox::from_id_salt("prog-scope")
-                        .selected_text(s.scope.label())
-                        .show_ui(ui, |ui| {
-                            for c in ScopeSetting::ALL {
-                                ui.selectable_value(&mut s.scope, c, c.label());
-                            }
-                        })
-                        .response
-                        .on_hover_text("Audible Tracks (the default, \u{201C}Respect Track Mute/Solo in Progressor\u{201D}) counts what plays: muted tracks are left out and, while any track is soloed, only soloed tracks count, exactly as playback applies Mute / Solo. All Tracks counts muted tracks too (the music as written). Onion Skin ghosts are never counted twice. The readout's {scope} says which.");
-                    ui.end_row();
-                    ui.label("NPS / PPS window");
-                    ui.add(
-                        crate::ui::stepper::Stepper::new(&mut s.window_ms)
-                            .range(MIN_WINDOW_MS..=MAX_WINDOW_MS)
-                            .suffix(" ms"),
-                    )
-                    .on_hover_text("Song time counted by NPS and averaged by PPS (default 1000 ms).");
-                    ui.end_row();
-                });
+            style_grid(ui, "prog", s, true, &ScopeSetting::ALL);
             ui.add_space(space::SECTION);
             ui.horizontal(|ui| {
                 if ui.button("Reset to Default").clicked() {
@@ -1224,20 +1029,110 @@ pub fn settings_window(ctx: &egui::Context, s: &mut ProgressorSettings) -> Windo
                     *s = ProgressorSettings::default();
                     s.selection_template = keep;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("OK").clicked() {
-                        outcome = WindowOutcome::Ok;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        outcome = WindowOutcome::Cancel;
-                    }
-                });
+                WindowOutcome::buttons(ui, &mut outcome);
             });
         });
     if !open {
         outcome = WindowOutcome::Cancel;
     }
     outcome
+}
+
+/// The style controls shared by the Progressor and (v1.1, V11-PLY-01) the MIDI Player: position, offset, font size,
+/// alignment, line spacing, text colour and opacity, background, number format, PPS decimals (when `pps`), counts
+/// (`scopes`) and the NPS window.
+pub(crate) fn style_grid(
+    ui: &mut egui::Ui, salt: &str, s: &mut ProgressorSettings, pps: bool, scopes: &[ScopeSetting],
+) {
+    egui::Grid::new(format!("{salt}-grid"))
+        .num_columns(2)
+        .spacing([space::NORMAL, space::MICRO])
+        .show(ui, |ui| {
+            ui.label("Position");
+            egui::ComboBox::from_id_salt(format!("{salt}-corner"))
+                .selected_text(s.corner.label())
+                .show_ui(ui, |ui| {
+                    for c in Corner::ALL {
+                        ui.selectable_value(&mut s.corner, c, c.label());
+                    }
+                });
+            ui.end_row();
+            ui.label("Offset");
+            ui.horizontal(|ui| {
+                ui.add(crate::ui::stepper::Stepper::new(&mut s.offset[0]).range(-2000.0..=2000.0).prefix("x "));
+                ui.add(crate::ui::stepper::Stepper::new(&mut s.offset[1]).range(-2000.0..=2000.0).prefix("y "));
+            });
+            ui.end_row();
+            ui.label("Font size");
+            crate::ui::stepper::slider(ui, &mut s.font_size, MIN_FONT..=MAX_FONT, "");
+            ui.end_row();
+            ui.label("Alignment");
+            ui.horizontal(|ui| {
+                for a in TextAlign::ALL {
+                    ui.selectable_value(&mut s.align, a, a.label());
+                }
+            });
+            ui.end_row();
+            ui.label("Line spacing");
+            crate::ui::stepper::slider(ui, &mut s.line_spacing, 0.8..=3.0, "");
+            ui.end_row();
+            ui.label("Text color");
+            ui.horizontal(|ui| {
+                let mut custom = s.text_color.is_some();
+                if ui.checkbox(&mut custom, "Custom").changed() {
+                    s.text_color = custom.then_some([0xF0, 0xE6, 0xF5]);
+                }
+                if let Some(c) = s.text_color.as_mut() {
+                    ui.color_edit_button_srgb(c);
+                }
+            });
+            ui.end_row();
+            ui.label("Text opacity");
+            ui.add(egui::Slider::new(&mut s.text_opacity, 0..=100).suffix("%"));
+            ui.end_row();
+            ui.label("Background");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut s.background, "");
+                ui.add_enabled(
+                    s.background,
+                    egui::Slider::new(&mut s.background_opacity, 0..=100).suffix("%"),
+                );
+            });
+            ui.end_row();
+            ui.label("Numbers");
+            egui::ComboBox::from_id_salt(format!("{salt}-numbers"))
+                .selected_text(s.number_format.label())
+                .show_ui(ui, |ui| {
+                    for f in NumberFormat::ALL {
+                        ui.selectable_value(&mut s.number_format, f, f.label());
+                    }
+                });
+            ui.end_row();
+            if pps {
+                ui.label("PPS decimals");
+                ui.add(egui::Slider::new(&mut s.pps_decimals, 0..=3));
+                ui.end_row();
+            }
+            ui.label("Counts");
+            egui::ComboBox::from_id_salt(format!("{salt}-scope"))
+                .selected_text(s.scope.label())
+                .show_ui(ui, |ui| {
+                    for &c in scopes {
+                        ui.selectable_value(&mut s.scope, c, c.label());
+                    }
+                })
+                .response
+                .on_hover_text("Audible Tracks (the default, \u{201C}Respect Track Mute/Solo in Progressor\u{201D}) counts what plays: muted tracks are left out and, while any track is soloed, only soloed tracks count, exactly as playback applies Mute / Solo. All Tracks counts muted tracks too (the music as written). Onion Skin ghosts are never counted twice. The readout's {scope} says which.");
+            ui.end_row();
+            ui.label(if pps { "NPS / PPS window" } else { "NPS window" });
+            ui.add(
+                crate::ui::stepper::Stepper::new(&mut s.window_ms)
+                    .range(MIN_WINDOW_MS..=MAX_WINDOW_MS)
+                    .suffix(" ms"),
+            )
+            .on_hover_text("Song time counted by NPS and averaged by PPS (default 1000 ms).");
+            ui.end_row();
+        });
 }
 
 #[cfg(test)]
@@ -1248,12 +1143,7 @@ mod tests {
     fn templates_replace_known_fields_and_flag_unknown_ones() {
         let t = Template::parse("LET'S GO! {notes}/{total_notes} {{x}} {nope} ✓ {pps");
         assert_eq!(t.errors.len(), 2, "{:?}", t.errors);
-        let r = Readout {
-            notes: 1234,
-            total: 40_000_000,
-            pps: 12_504.25,
-            ..Readout::default()
-        };
+        let r = Readout { notes: 1234, total: 40_000_000, pps: 12_504.25, ..Readout::default() };
         let s = ProgressorSettings::default();
         let out = render_text(&t, &r, &s);
         assert_eq!(out, "LET'S GO! 1,234/40,000,000 {x} {nope} ✓ {pps");
@@ -1278,11 +1168,7 @@ mod tests {
         let t = Template::parse("{progress_percent}");
         let s = ProgressorSettings::default();
         assert_eq!(render_text(&t, &Readout::default(), &s), "0.0");
-        let r = Readout {
-            notes: 1,
-            total: 3,
-            ..Readout::default()
-        };
+        let r = Readout { notes: 1, total: 3, ..Readout::default() };
         assert_eq!(render_text(&t, &r, &s), "33.3");
         let many = "x\n".repeat(100);
         let out = render_text(&Template::parse(&many), &r, &s);
@@ -1306,7 +1192,8 @@ mod tests {
         let mut p = Vec::new();
         assert_eq!(ProgressorSettings::from_json(&s.to_json(), &mut p), s);
         assert!(p.is_empty());
-        let bad = json!({"enabled": "yes", "corner": "middle", "font_size": 1000, "text_color": "#zz0000", "window_ms": 0});
+        let bad =
+            json!({"enabled": "yes", "corner": "middle", "font_size": 1000, "text_color": "#zz0000", "window_ms": 0});
         let got = ProgressorSettings::from_json(&bad, &mut p);
         assert!(got.enabled);
         assert_eq!(got.corner, Corner::TopRight);
@@ -1336,26 +1223,11 @@ mod overlay_tests {
     fn dragging_moves_the_readout_with_the_pointer_from_every_corner() {
         let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
         let d = Vec2::new(30.0, 20.0);
-        assert_eq!(
-            drag_offset([0.0, 0.0], Corner::TopLeft, d, area),
-            [30.0, 20.0]
-        );
-        assert_eq!(
-            drag_offset([0.0, 0.0], Corner::BottomRight, -d, area),
-            [30.0, 20.0]
-        );
-        assert_eq!(
-            drag_offset([40.0, 0.0], Corner::TopRight, d, area),
-            [10.0, 20.0]
-        );
-        assert_eq!(
-            drag_offset([0.0, 40.0], Corner::BottomLeft, d, area),
-            [30.0, 20.0]
-        );
-        assert_eq!(
-            drag_offset([0.0, 0.0], Corner::TopLeft, Vec2::new(5000.0, -500.0), area),
-            [800.0, -8.0]
-        );
+        assert_eq!(drag_offset([0.0, 0.0], Corner::TopLeft, d, area), [30.0, 20.0]);
+        assert_eq!(drag_offset([0.0, 0.0], Corner::BottomRight, -d, area), [30.0, 20.0]);
+        assert_eq!(drag_offset([40.0, 0.0], Corner::TopRight, d, area), [10.0, 20.0]);
+        assert_eq!(drag_offset([0.0, 40.0], Corner::BottomLeft, d, area), [30.0, 20.0]);
+        assert_eq!(drag_offset([0.0, 0.0], Corner::TopLeft, Vec2::new(5000.0, -500.0), area), [800.0, -8.0]);
     }
 
     /// Collapsed: the first line and "…"; the chip sits at the top-left
@@ -1377,26 +1249,14 @@ mod overlay_tests {
                     &s,
                     pal,
                     false,
-                    OverlayState {
-                        advanced: None,
-                        pointer: None,
-                        collapsed,
-                        chip: true,
-                    },
+                    OverlayState { advanced: None, pointer: None, collapsed, chip: true },
                 ));
             }
         });
-        let shown: Vec<String> = crate::ui::testkit::texts(&o.shapes)
-            .into_iter()
-            .map(|t| t.0)
-            .collect();
+        let shown: Vec<String> = crate::ui::testkit::texts(&o.shapes).into_iter().map(|t| t.0).collect();
         o.textures_delta.clear();
         assert!(shown.contains(&"Notes: 1 …".to_owned()), "{shown:?}");
-        assert_eq!(
-            shown.iter().filter(|t| t.starts_with("Poly")).count(),
-            1,
-            "{shown:?}"
-        );
+        assert_eq!(shown.iter().filter(|t| t.starts_with("Poly")).count(), 1, "{shown:?}");
         let (full, small) = (views[0].unwrap(), views[1].unwrap());
         assert!(small.rect.height() < full.rect.height());
         for v in [full, small] {
@@ -1413,24 +1273,15 @@ mod overlay_tests {
         let back = ProgressorSettings::from_json(&s2.to_json(), &mut problems);
         assert_eq!(back, s2);
         assert!(problems.is_empty());
-        // L-F01: the Selection readout is compact by default; a pre-launch
-        // file's `selection_collapsed` (whose default was the full box) is
-        // not read, the new key is.
+        // L-F01: the Selection readout is compact by default; a pre-launch file's `selection_collapsed` (whose default
+        // was the full box) is not read, the new key is.
         assert!(ProgressorSettings::default().selection_collapsed);
-        let old =
-            ProgressorSettings::from_json(&json!({ "selection_collapsed": false }), &mut problems);
+        let old = ProgressorSettings::from_json(&json!({ "selection_collapsed": false }), &mut problems);
         assert!(old.selection_collapsed);
-        let detailed = ProgressorSettings {
-            selection_collapsed: false,
-            ..Default::default()
-        };
-        assert_eq!(
-            ProgressorSettings::from_json(&detailed.to_json(), &mut problems),
-            detailed
-        );
+        let detailed = ProgressorSettings { selection_collapsed: false, ..Default::default() };
+        assert_eq!(ProgressorSettings::from_json(&detailed.to_json(), &mut problems), detailed);
         assert!(problems.is_empty(), "{problems:?}");
-        let bad =
-            serde_json::json!({"collapsed": "yes", "selection_offset": [1], "font_size": 14.0});
+        let bad = serde_json::json!({"collapsed": "yes", "selection_offset": [1], "font_size": 14.0});
         let back = ProgressorSettings::from_json(&bad, &mut problems);
         assert!(!back.collapsed && back.selection_offset == [0.0, 0.0]);
         assert_eq!(back.font_size, 14.0, "others kept");
@@ -1448,41 +1299,18 @@ mod mute_solo_tests {
     use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument};
     use std::time::{Duration, Instant};
 
-    /// Tracks A (10 notes) with subtrack S (5), B (20), C (40); notes every
-    /// 100 ticks from tick 0.
+    /// Tracks A (10 notes) with subtrack S (5), B (20), C (40); notes every 100 ticks from tick 0.
     fn song() -> PlumDocument {
         let mut d = PlumDocument::new_project("ms".into(), Bpm::DEFAULT, 480);
         d.add_track().unwrap();
         d.add_track().unwrap();
-        History::default()
-            .apply(
-                &mut d,
-                Operation::AddSubtracks {
-                    parent: 0,
-                    count: 1,
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            d.track(1).unwrap().parent(),
-            Some(d.track(0).unwrap().id()),
-            "S under A"
-        );
+        History::default().apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
+        assert_eq!(d.track(1).unwrap().parent(), Some(d.track(0).unwrap().id()), "S under A");
         for (ti, n) in [(0usize, 10u64), (1, 5), (2, 20), (3, 40)] {
             let recs: Vec<NoteRecord> = (0..n)
-                .map(|k| {
-                    NoteRecord::new(
-                        k * 100,
-                        50,
-                        NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                    )
-                })
+                .map(|k| NoteRecord::new(k * 100, 50, NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap()))
                 .collect();
-            d.track_mut(ti)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(ti).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         d
     }
@@ -1545,11 +1373,7 @@ mod mute_solo_tests {
                 },
                 "5/5",
             ),
-            (
-                "solo of the parent only: its subtrack is not soloed",
-                |d| d.track_mut(0).unwrap().solo = true,
-                "10/10",
-            ),
+            ("solo of the parent only: its subtrack is not soloed", |d| d.track_mut(0).unwrap().solo = true, "10/10"),
             (
                 "C muted and soloed: Mute wins, no solo is in force",
                 |d| {
@@ -1565,22 +1389,11 @@ mod mute_solo_tests {
             let mut h = Harness::new(d.clone());
             assert_eq!(h.app.settings.progressor.scope, ScopeSetting::Audible);
             let end = 10_000;
-            assert_eq!(
-                readout(&mut h, end),
-                format!("{want}|Audible Tracks"),
-                "{what}"
-            );
-            assert_eq!(
-                format!("{}|Audible Tracks", brute(&d, end)),
-                readout(&mut h, end)
-            );
+            assert_eq!(readout(&mut h, end), format!("{want}|Audible Tracks"), "{what}");
+            assert_eq!(format!("{}|Audible Tracks", brute(&d, end)), readout(&mut h, end));
             // Seek back (current, not peak): the passed notes follow.
             for tick in [0, 250, 999, 1_950] {
-                assert_eq!(
-                    readout(&mut h, tick),
-                    format!("{}|Audible Tracks", brute(&d, tick)),
-                    "{what} at {tick}"
-                );
+                assert_eq!(readout(&mut h, tick), format!("{}|Audible Tracks", brute(&d, tick)), "{what} at {tick}");
             }
             // Off: every track, muted or not.
             assert!(h.command(Command::ToggleProgressorMuteSolo));
@@ -1592,9 +1405,8 @@ mod mute_solo_tests {
         }
     }
 
-    /// Default ON; a pre-beta1 settings file (no "respect_mute_solo") with
-    /// the old default "project" gets it, a beta1 file keeps its choice; the
-    /// untouched old default template gains {scope}.
+    /// Default ON; a pre-beta1 settings file (no "respect_mute_solo") with the old default "project" gets it, a beta1
+    /// file keeps its choice; the untouched old default template gains {scope}.
     #[test]
     fn respect_mute_solo_defaults_on_and_old_settings_migrate() {
         let d = ProgressorSettings::default();
@@ -1605,35 +1417,17 @@ mod mute_solo_tests {
         let got = ProgressorSettings::from_json(&old, &mut p);
         assert_eq!(got.scope, ScopeSetting::Audible);
         assert_eq!(got.template, DEFAULT_TEMPLATE);
-        let off = ProgressorSettings {
-            scope: ScopeSetting::Project,
-            ..ProgressorSettings::default()
-        };
+        let off = ProgressorSettings { scope: ScopeSetting::Project, ..ProgressorSettings::default() };
         let back = ProgressorSettings::from_json(&off.to_json(), &mut p);
-        assert_eq!(
-            back.scope,
-            ScopeSetting::Project,
-            "an explicit Off stays off"
-        );
+        assert_eq!(back.scope, ScopeSetting::Project, "an explicit Off stays off");
         assert_eq!(off.to_json()["respect_mute_solo"], json!(false));
         let active = json!({"scope": "active_track"});
-        assert_eq!(
-            ProgressorSettings::from_json(&active, &mut p).scope,
-            ScopeSetting::ActiveTrack
-        );
+        assert_eq!(ProgressorSettings::from_json(&active, &mut p).scope, ScopeSetting::ActiveTrack);
         assert!(p.is_empty(), "{p:?}");
         assert_eq!(ScopeSetting::Project.short(), "All Tracks");
         assert_eq!(ScopeSetting::Audible.short(), "Audible Tracks");
-        let r = Readout {
-            scope: ScopeSetting::Audible.short(),
-            notes: 3,
-            total: 9,
-            ..Readout::default()
-        };
+        let r = Readout { scope: ScopeSetting::Audible.short(), notes: 3, total: 9, ..Readout::default() };
         let t = Template::parse("{notes}/{total_notes} · {scope}");
-        assert_eq!(
-            render_text(&t, &r, &ProgressorSettings::default()),
-            "3/9 · Audible Tracks"
-        );
+        assert_eq!(render_text(&t, &r, &ProgressorSettings::default()), "3/9 · Audible Tracks");
     }
 }

@@ -1,49 +1,37 @@
-//! General closed areas (V09-S57, `docs/GENERATORS.md` "Shared drawing:
-//! areas"): what Custom Shape needs that the ring scenes of `region.rs` do
-//! not have — contours of any shape (self-crossing, several, with holes)
-//! filled by a rule, boolean operations, unions of transformed instances
-//! (symmetry), the exact boundary of the result, and strokes along paths.
-//! A [`Scene`](super::region::Scene) built with
-//! [`Scene::with_areas`](super::region::Scene::with_areas) scans these
-//! instead of rings; everything after the row's pieces (brushes, dashes,
-//! patterns, gradients, densities, the pen) is the region rasterizer's.
+//! General closed areas (V09-S57, `docs/GENERATORS.md` "Shared drawing: areas"): what Custom Shape needs that the ring
+//! scenes of `region.rs` do not have — contours of any shape (self-crossing, several, with holes) filled by a rule,
+//! boolean operations, unions of transformed instances (symmetry), the exact boundary of the result, and strokes along
+//! paths. A [`Scene`](super::region::Scene) built with [`Scene::with_areas`](super::region::Scene::with_areas) scans
+//! these instead of rings; everything after the row's pieces (brushes, dashes, patterns, gradients, densities, the pen)
+//! is the region rasterizer's.
 //!
-//! * An area is the union of [`Figure`]s (instances). A figure is its
-//!   layers (each a set of contours filled by its [`Rule`]) united, less
-//!   its holes (even–odd), then combined with operands in order
-//!   ([`Op`]: union, subtract, intersection; operands even–odd).
-//! * **Rows**: the crossings of the row's centre with every contour
-//!   segment (half-open in v, the pen's rule) are swept left to right
-//!   with a winding count per contour set; the expression evaluated
-//!   between crossings gives the area's intervals.
-//! * **Boundary** (built once): every segment is split where another one
-//!   crosses or touches it, and each piece is kept when the area lies on
-//!   one side of it only (tested a hair to its left and right). The pieces
-//!   keep their edge's tag, the chord of the edge they came from and their
-//!   distance along their contour.
-//! * **Band**: the cells within the thickness of the boundary — per row the
-//!   union of the intervals of capsules round the boundary pieces — inside
-//!   the area, outside it, or centred on the boundary.
-//! * **Strokes**: paths (open or closed) as unions of convex parts —
-//!   capsules for round joins and caps, quads for butt bodies, mitres,
-//!   bevels and square caps.
+//! * An area is the union of [`Figure`]s (instances). A figure is its layers (each a set of contours filled by its
+//!   [`Rule`]) united, less its holes (even–odd), then combined with operands in order ([`Op`]: union, subtract,
+//!   intersection; operands even–odd).
+//! * **Rows**: the crossings of the row's centre with every contour segment (half-open in v, the pen's rule) are swept
+//!   left to right with a winding count per contour set; the expression evaluated between crossings gives the area's
+//!   intervals.
+//! * **Boundary** (built once): every segment is split where another one crosses or touches it, and each piece is kept
+//!   when the area lies on one side of it only (tested a hair to its left and right). The pieces keep their edge's tag,
+//!   the chord of the edge they came from and their distance along their contour.
+//! * **Band**: the cells within the thickness of the boundary — per row the union of the intervals of capsules round
+//!   the boundary pieces — inside the area, outside it, or centred on the boundary.
+//! * **Strokes**: paths (open or closed) as unions of convex parts — capsules for round joins and caps, quads for butt
+//!   bodies, mitres, bevels and square caps.
 //!
-//! Every loop is bounded: segments are capped by the caller
-//! ([`SEG_CAP`]), the pairs tested for crossings by [`PAIR_CAP`], and each
-//! row visits only the segments and parts reaching it (active tables).
+//! Every loop is bounded: segments are capped by the caller ([`SEG_CAP`]), the pairs tested for crossings by
+//! [`PAIR_CAP`], and each row visits only the segments and parts reaching it (active tables).
 
 use std::cmp::Ordering;
 
 /// A point in grid space (see `region.rs`).
 pub type P2 = (f64, f64);
 
-/// Most segments of one geometry (contours after flattening, warping and
-/// symmetry, strokes included).
+/// Most segments of one geometry (contours after flattening, warping and symmetry, strokes included).
 pub const SEG_CAP: usize = 1 << 16;
 /// Most segment pairs tested for crossings while a boundary is found.
 pub const PAIR_CAP: u64 = 1 << 25;
-/// The longest a mitre may reach, in half-widths, before it is bevelled
-/// (the SVG default).
+/// The longest a mitre may reach, in half-widths, before it is bevelled (the SVG default).
 pub const MITRE_LIMIT: f64 = 4.0;
 
 /// The sentence refusing a shape of `n` segments (over [`SEG_CAP`]).
@@ -105,10 +93,8 @@ pub enum Cap {
     Square,
 }
 
-/// A contour: points, each edge's tag and the chord of the edge it came
-/// from (edge `i` runs `pts[i] → pts[i + 1]`, a closed contour's last one
-/// back to the first; a flattened curve's pieces share their edge's tag
-/// and chord).
+/// A contour: points, each edge's tag and the chord of the edge it came from (edge `i` runs `pts[i] → pts[i + 1]`, a
+/// closed contour's last one back to the first; a flattened curve's pieces share their edge's tag and chord).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Contour {
     pub pts: Vec<P2>,
@@ -118,27 +104,17 @@ pub struct Contour {
 }
 
 impl Contour {
-    /// A polygon whose edge `i` is tagged `tag0 + i` (wrapping) with its own
-    /// chord.
+    /// A polygon whose edge `i` is tagged `tag0 + i` (wrapping) with its own chord.
     pub fn polygon(pts: Vec<P2>, tag0: usize, closed: bool) -> Contour {
         let n = pts.len();
         let m = if closed { n } else { n.saturating_sub(1) };
         let chords = (0..m).map(|i| (pts[i], pts[(i + 1) % n])).collect();
-        Contour {
-            tags: (0..m).map(|i| ((tag0 + i) % 256) as u8).collect(),
-            chords,
-            pts,
-            closed,
-        }
+        Contour { tags: (0..m).map(|i| ((tag0 + i) % 256) as u8).collect(), chords, pts, closed }
     }
 
     /// How many edges it has.
     pub fn edges(&self) -> usize {
-        if self.closed {
-            self.pts.len()
-        } else {
-            self.pts.len().saturating_sub(1)
-        }
+        if self.closed { self.pts.len() } else { self.pts.len().saturating_sub(1) }
     }
 
     /// Every point (and chord) mapped by `f`.
@@ -157,23 +133,15 @@ impl Contour {
         (self.pts[i], self.pts[(i + 1) % n])
     }
 
-    /// Each edge cut into pieces of at most `len` (grid units), at most
-    /// `most` per edge (tags and chords kept): before a map that bends
-    /// straight lines.
+    /// Each edge cut into pieces of at most `len` (grid units), at most `most` per edge (tags and chords kept): before
+    /// a map that bends straight lines.
     pub fn densify(&self, len: f64, most: usize) -> Contour {
         let m = self.edges();
-        let mut out = Contour {
-            closed: self.closed,
-            ..Contour::default()
-        };
+        let mut out = Contour { closed: self.closed, ..Contour::default() };
         for i in 0..m {
             let (a, b) = self.edge(i);
             let l = (b.0 - a.0).hypot(b.1 - a.1);
-            let k = if l.is_finite() && len > 0.0 {
-                ((l / len).ceil() as usize).clamp(1, most.max(1))
-            } else {
-                1
-            };
+            let k = if l.is_finite() && len > 0.0 { ((l / len).ceil() as usize).clamp(1, most.max(1)) } else { 1 };
             for j in 0..k {
                 let t = j as f64 / k as f64;
                 out.pts.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
@@ -202,8 +170,7 @@ impl Contour {
     }
 }
 
-/// One instance of an area: layers united, less the holes, then the
-/// operands in order.
+/// One instance of an area: layers united, less the holes, then the operands in order.
 #[derive(Clone, Debug, Default)]
 pub struct Figure {
     pub layers: Vec<(Vec<Contour>, Rule)>,
@@ -267,9 +234,7 @@ impl Part {
             Part::Capsule(a, b, r) => (a.1.min(b.1) - r, a.1.max(b.1) + r),
             Part::Quad(p, n) => p[..usize::from(n)]
                 .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), q| {
-                    (l.min(q.1), h.max(q.1))
-                }),
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), q| (l.min(q.1), h.max(q.1))),
         }
     }
 
@@ -278,9 +243,7 @@ impl Part {
             Part::Capsule(a, b, r) => (a.0.min(b.0) - r, a.0.max(b.0) + r),
             Part::Quad(p, n) => p[..usize::from(n)]
                 .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), q| {
-                    (l.min(q.0), h.max(q.0))
-                }),
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), q| (l.min(q.0), h.max(q.0))),
         }
     }
 
@@ -317,12 +280,10 @@ impl Part {
     }
 }
 
-/// The points of the line `v = y` within `r` of segment `a → b`: the union
-/// of the two end discs' chords and the body's (the strip about the line
-/// within the slab between the ends) — one interval, a capsule being convex.
-/// Rows exactly `r` away count above the segment, not below it (the pen's
-/// "the cell after a grid line": a stroke one unit wide on a row boundary
-/// is one row).
+/// The points of the line `v = y` within `r` of segment `a → b`: the union of the two end discs' chords and the body's
+/// (the strip about the line within the slab between the ends) — one interval, a capsule being convex. Rows exactly `r`
+/// away count above the segment, not below it (the pen's "the cell after a grid line": a stroke one unit wide on a row
+/// boundary is one row).
 fn capsule_span(a: P2, b: P2, r: f64, y: f64) -> Option<(f64, f64)> {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let within = |dy: f64| -r < dy && dy <= r;
@@ -369,8 +330,7 @@ fn capsule_span(a: P2, b: P2, r: f64, y: f64) -> Option<(f64, f64)> {
     (hi >= lo && lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
-/// The parts of a stroke of half-width `h` along `pts` (closed: back to
-/// the first point).
+/// The parts of a stroke of half-width `h` along `pts` (closed: back to the first point).
 pub fn stroke(pts: &[P2], closed: bool, h: f64, join: Join, cap: Cap, out: &mut Vec<Part>) {
     // Consecutive equal points dropped.
     let mut p: Vec<P2> = Vec::with_capacity(pts.len());
@@ -422,21 +382,12 @@ pub fn stroke(pts: &[P2], closed: bool, h: f64, join: Join, cap: Cap, out: &mut 
         let d = unit(a, b);
         let nv = (-d.1 * h, d.0 * h);
         out.push(Part::Quad(
-            [
-                (a.0 + nv.0, a.1 + nv.1),
-                (b.0 + nv.0, b.1 + nv.1),
-                (b.0 - nv.0, b.1 - nv.1),
-                (a.0 - nv.0, a.1 - nv.1),
-            ],
+            [(a.0 + nv.0, a.1 + nv.1), (b.0 + nv.0, b.1 + nv.1), (b.0 - nv.0, b.1 - nv.1), (a.0 - nv.0, a.1 - nv.1)],
             4,
         ));
     }
     // Joins at the inner vertices (every vertex of a closed path).
-    let joins: Vec<usize> = if closed {
-        (0..n).collect()
-    } else {
-        (1..n - 1).collect()
-    };
+    let joins: Vec<usize> = if closed { (0..n).collect() } else { (1..n - 1).collect() };
     for i in joins {
         let (prev, v, next) = (p[(i + n - 1) % n], p[i], p[(i + 1) % n]);
         let (d1, d2) = (unit(prev, v), unit(v, next));
@@ -451,10 +402,7 @@ pub fn stroke(pts: &[P2], closed: bool, h: f64, join: Join, cap: Cap, out: &mut 
         // The outer side: right of a left turn.
         let s = if turn > 0.0 { -h } else { h };
         let (n1, n2) = ((-d1.1, d1.0), (-d2.1, d2.0));
-        let (e1, e2) = (
-            (v.0 + s * n1.0, v.1 + s * n1.1),
-            (v.0 + s * n2.0, v.1 + s * n2.1),
-        );
+        let (e1, e2) = ((v.0 + s * n1.0, v.1 + s * n1.1), (v.0 + s * n2.0, v.1 + s * n2.1));
         let cos = n1.0 * n2.0 + n1.1 * n2.1;
         let ratio2 = 2.0 / (1.0 + cos).max(1e-12);
         if join == Join::Mitre && ratio2 <= MITRE_LIMIT * MITRE_LIMIT {
@@ -466,10 +414,7 @@ pub fn stroke(pts: &[P2], closed: bool, h: f64, join: Join, cap: Cap, out: &mut 
         }
     }
     if !closed {
-        for (end, d) in [
-            (p[0], unit(p[1], p[0])),
-            (p[n - 1], unit(p[n - 2], p[n - 1])),
-        ] {
+        for (end, d) in [(p[0], unit(p[1], p[0])), (p[n - 1], unit(p[n - 2], p[n - 1]))] {
             match cap {
                 Cap::Butt => {}
                 Cap::Round => out.push(Part::Capsule(end, end, h)),
@@ -528,15 +473,10 @@ pub fn ray_winding(a: P2, b: P2, p: P2) -> i32 {
     let s = Seg { a, b, set: 0 };
     // Divide the bounded y fraction first to avoid underflow for tiny local
     // polygons. Keep the legacy rasterizer's x_at/evaluation unchanged.
-    if s.crosses(p.1) && a.0 + ((p.1 - a.1) / (b.1 - a.1)) * (b.0 - a.0) > p.0 {
-        s.dir()
-    } else {
-        0
-    }
+    if s.crosses(p.1) && a.0 + ((p.1 - a.1) / (b.1 - a.1)) * (b.0 - a.0) > p.0 { s.dir() } else { 0 }
 }
 
-/// One instance's expression: its layers' sets, its holes' set, its
-/// operations.
+/// One instance's expression: its layers' sets, its holes' set, its operations.
 #[derive(Clone, Debug, Default)]
 struct Plan {
     layers: Vec<u16>,
@@ -555,10 +495,12 @@ pub struct GeomSpec {
     pub strokes: Vec<Contour>,
     /// The strokes' half-width, joins and caps.
     pub pen: (f64, Join, Cap),
+    /// v1.4 (Nested Fill's Even band, parity S08): the area eroded by this many grid units — every cell nearer its
+    /// boundary than that left out (exact: round about convex corners). 0: the area as it is.
+    pub inset: f64,
 }
 
-/// An area, its boundary band and strokes, ready to be scanned (local
-/// coordinates; copies place it).
+/// An area, its boundary band and strokes, ready to be scanned (local coordinates; copies place it).
 #[derive(Clone, Debug, Default)]
 pub struct Geom {
     segs: Vec<Seg>,
@@ -570,6 +512,9 @@ pub struct Geom {
     band_order: Vec<u32>,
     strokes: Vec<Part>,
     stroke_order: Vec<u32>,
+    /// v1.4: the erosion's parts (capsules about the boundary).
+    hollow: Vec<Part>,
+    hollow_order: Vec<u32>,
     place: Place,
     /// The boundary pieces and the strokes' segments (for brushes).
     pub edges: Vec<Edge>,
@@ -577,8 +522,7 @@ pub struct Geom {
     pub bbox: [f64; 4],
 }
 
-/// An active table over items sorted by their lowest row: rows ascend
-/// (out of order it restarts).
+/// An active table over items sorted by their lowest row: rows ascend (out of order it restarts).
 #[derive(Clone, Debug, Default)]
 pub struct Table {
     next: usize,
@@ -589,10 +533,7 @@ pub struct Table {
 
 impl Table {
     fn advance(&mut self, y: f64, order: &[u32], lo: impl Fn(u32) -> f64, hi: impl Fn(u32) -> f64) {
-        if !self.started
-            || y.partial_cmp(&self.last)
-                .is_none_or(|o| o == Ordering::Less)
-        {
+        if !self.started || y.partial_cmp(&self.last).is_none_or(|o| o == Ordering::Less) {
             self.next = 0;
             self.active.clear();
             self.started = true;
@@ -606,13 +547,13 @@ impl Table {
     }
 }
 
-/// A copy's scan state: the active tables of its segments, band and
-/// strokes.
+/// A copy's scan state: the active tables of its segments, band and strokes.
 #[derive(Clone, Debug, Default)]
 pub struct RowState {
     segs: Table,
     band: Table,
     strokes: Table,
+    hollow: Table,
 }
 
 /// Reused buffers of a row.
@@ -625,6 +566,7 @@ pub struct RowBuf {
     strk: Vec<(f64, f64)>,
     tmp: Vec<(f64, f64)>,
     tmp2: Vec<(f64, f64)>,
+    hol: Vec<(f64, f64)>,
 }
 
 fn order_by(n: usize, lo: impl Fn(usize) -> f64) -> Vec<u32> {
@@ -706,18 +648,24 @@ impl Geom {
             ..Geom::default()
         };
         g.seg_order = order_by(g.segs.len(), |i| g.segs[i].lo());
-        if let Some((_, t)) = spec.band
-            && t > 0.0
-            && !g.segs.is_empty()
-        {
-            let r = if g.place == Place::Centred {
-                t / 2.0
-            } else {
-                t
-            };
-            for e in g.boundary(&src)? {
-                g.band.push(Part::Capsule(e.a, e.b, r));
-                g.edges.push(e);
+        let banded = spec.band.is_some_and(|(_, t)| t > 0.0);
+        let hollow = spec.inset.is_finite() && spec.inset > 0.0;
+        if (banded || hollow) && !g.segs.is_empty() {
+            let bnd = g.boundary(&src)?;
+            if hollow {
+                for e in &bnd {
+                    g.hollow.push(Part::Capsule(e.a, e.b, spec.inset));
+                }
+                g.hollow_order = order_by(g.hollow.len(), |i| g.hollow[i].vrange().0);
+            }
+            if let Some((_, t)) = spec.band
+                && banded
+            {
+                let r = if g.place == Place::Centred { t / 2.0 } else { t };
+                for e in bnd {
+                    g.band.push(Part::Capsule(e.a, e.b, r));
+                    g.edges.push(e);
+                }
             }
         }
         let (h, join, cap) = spec.pen;
@@ -741,19 +689,9 @@ impl Geom {
         }
         g.band_order = order_by(g.band.len(), |i| g.band[i].vrange().0);
         g.stroke_order = order_by(g.strokes.len(), |i| g.strokes[i].vrange().0);
-        let mut bb = [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ];
+        let mut bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         let mut grow = |u: (f64, f64), v: (f64, f64)| {
-            bb = [
-                bb[0].min(u.0),
-                bb[1].min(v.0),
-                bb[2].max(u.1),
-                bb[3].max(v.1),
-            ];
+            bb = [bb[0].min(u.0), bb[1].min(v.0), bb[2].max(u.1), bb[3].max(v.1)];
         };
         for s in &g.segs {
             grow((s.a.0.min(s.b.0), s.a.0.max(s.b.0)), (s.lo(), s.hi()));
@@ -800,8 +738,7 @@ impl Geom {
         })
     }
 
-    /// Whether point `p` is in the area (a ray to its right; `index`: the
-    /// segments by row bucket).
+    /// Whether point `p` is in the area (a ray to its right; `index`: the segments by row bucket).
     fn contains(&self, p: P2, index: &Buckets, counts: &mut Vec<i32>) -> bool {
         counts.clear();
         counts.resize(self.rules.len(), 0);
@@ -814,17 +751,12 @@ impl Geom {
         self.inside(counts)
     }
 
-    /// The boundary: the pieces of the segments with the area on one side
-    /// only.
+    /// The boundary: the pieces of the segments with the area on one side only.
     fn boundary(&self, src: &[Src]) -> Result<Vec<Edge>, String> {
         let n = self.segs.len();
         let mut splits: Vec<Vec<f64>> = vec![Vec::new(); n];
-        let scale = self.segs.iter().fold(1.0f64, |m, s| {
-            m.max(s.a.0.abs())
-                .max(s.a.1.abs())
-                .max(s.b.0.abs())
-                .max(s.b.1.abs())
-        });
+        let scale =
+            self.segs.iter().fold(1.0f64, |m, s| m.max(s.a.0.abs()).max(s.a.1.abs()).max(s.b.0.abs()).max(s.b.1.abs()));
         // Crossings: a sweep over the segments by their lowest row.
         let mut active: Vec<u32> = Vec::new();
         let mut pairs: u64 = 0;
@@ -878,29 +810,17 @@ impl Geom {
                 let right = self.contains((m.0 - nv.0, m.1 - nv.1), &index, &mut counts);
                 if left != right {
                     let full = (s.b.0 - s.a.0).hypot(s.b.1 - s.a.1);
-                    out.push(Edge {
-                        a: p,
-                        b: q,
-                        tag: src[k].tag,
-                        off: src[k].off + full * t0,
-                        chord: src[k].chord,
-                    });
+                    out.push(Edge { a: p, b: q, tag: src[k].tag, off: src[k].off + full * t0, chord: src[k].chord });
                 }
             }
         }
         Ok(out)
     }
 
-    /// The edge and interior intervals of the row at local `y`, ascending
-    /// and disjoint (`edge`: the band by its placement and the strokes;
-    /// `interior`: the area less them).
+    /// The edge and interior intervals of the row at local `y`, ascending and disjoint (`edge`: the band by its
+    /// placement and the strokes; `interior`: the area less them).
     pub fn row(
-        &self,
-        y: f64,
-        st: &mut RowState,
-        b: &mut RowBuf,
-        edge: &mut Vec<(f64, f64)>,
-        interior: &mut Vec<(f64, f64)>,
+        &self, y: f64, st: &mut RowState, b: &mut RowBuf, edge: &mut Vec<(f64, f64)>, interior: &mut Vec<(f64, f64)>,
     ) {
         edge.clear();
         interior.clear();
@@ -908,12 +828,7 @@ impl Geom {
         b.region.clear();
         if !self.segs.is_empty() {
             let segs = &self.segs;
-            st.segs.advance(
-                y,
-                &self.seg_order,
-                |k| segs[k as usize].lo(),
-                |k| segs[k as usize].hi(),
-            );
+            st.segs.advance(y, &self.seg_order, |k| segs[k as usize].lo(), |k| segs[k as usize].hi());
             b.xs.clear();
             for &k in &st.segs.active {
                 let s = &segs[k as usize];
@@ -947,23 +862,15 @@ impl Geom {
                 }
             }
         }
+        // v1.4: the erosion.
+        if !self.hollow.is_empty() && !b.region.is_empty() {
+            spans(y, &self.hollow, &self.hollow_order, &mut st.hollow, &mut b.hol, &mut b.tmp);
+            subtract(&b.region, &b.hol, &mut b.tmp2);
+            std::mem::swap(&mut b.region, &mut b.tmp2);
+        }
         // The band and the strokes.
-        spans(
-            y,
-            &self.band,
-            &self.band_order,
-            &mut st.band,
-            &mut b.near,
-            &mut b.tmp,
-        );
-        spans(
-            y,
-            &self.strokes,
-            &self.stroke_order,
-            &mut st.strokes,
-            &mut b.strk,
-            &mut b.tmp,
-        );
+        spans(y, &self.band, &self.band_order, &mut st.band, &mut b.near, &mut b.tmp);
+        spans(y, &self.strokes, &self.stroke_order, &mut st.strokes, &mut b.strk, &mut b.tmp);
         match self.place {
             Place::Inside => intersect(&b.region, &b.near, &mut b.tmp),
             Place::Outside => subtract(&b.near, &b.region, &mut b.tmp),
@@ -982,26 +889,13 @@ impl Geom {
     }
 }
 
-/// The union of the parts' intervals on row `y` into `out` (ascending,
-/// disjoint).
-fn spans(
-    y: f64,
-    parts: &[Part],
-    order: &[u32],
-    st: &mut Table,
-    out: &mut Vec<(f64, f64)>,
-    tmp: &mut Vec<(f64, f64)>,
-) {
+/// The union of the parts' intervals on row `y` into `out` (ascending, disjoint).
+fn spans(y: f64, parts: &[Part], order: &[u32], st: &mut Table, out: &mut Vec<(f64, f64)>, tmp: &mut Vec<(f64, f64)>) {
     out.clear();
     if parts.is_empty() {
         return;
     }
-    st.advance(
-        y,
-        order,
-        |k| parts[k as usize].vrange().0,
-        |k| parts[k as usize].vrange().1,
-    );
+    st.advance(y, order, |k| parts[k as usize].vrange().0, |k| parts[k as usize].vrange().1);
     tmp.clear();
     for &k in &st.active {
         if let Some(s) = parts[k as usize].span(y) {
@@ -1017,9 +911,8 @@ fn spans(
     }
 }
 
-/// Calls `hit(t, u)` with the parameters along `a` and `b` where they cross
-/// or touch (an overlap of collinear segments gives each one's ends lying
-/// on the other).
+/// Calls `hit(t, u)` with the parameters along `a` and `b` where they cross or touch (an overlap of collinear segments
+/// gives each one's ends lying on the other).
 fn crossing(a: Seg, b: Seg, scale: f64, mut hit: impl FnMut(f64, f64)) {
     let r = (a.b.0 - a.a.0, a.b.1 - a.a.1);
     let s = (b.b.0 - b.a.0, b.b.1 - b.a.1);
@@ -1069,11 +962,7 @@ struct Buckets {
 
 impl Buckets {
     fn of(segs: &[Seg]) -> Buckets {
-        let (lo, hi) = segs
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), s| {
-                (l.min(s.lo()), h.max(s.hi()))
-            });
+        let (lo, hi) = segs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), s| (l.min(s.lo()), h.max(s.hi())));
         let k = (segs.len() / 4).clamp(1, 256);
         let dv = if hi > lo { (hi - lo) / k as f64 } else { 1.0 };
         let mut lists = vec![Vec::new(); k];
@@ -1172,25 +1061,14 @@ mod tests {
     }
 
     fn geom(f: Figure, band: Option<(Place, f64)>) -> Geom {
-        Geom::build(&GeomSpec {
-            area: vec![f],
-            band,
-            ..GeomSpec::default()
-        })
-        .unwrap()
+        Geom::build(&GeomSpec { area: vec![f], band, ..GeomSpec::default() }).unwrap()
     }
 
     type Ivs = Vec<(f64, f64)>;
 
     fn row(g: &Geom, y: f64) -> (Ivs, Ivs) {
         let (mut e, mut i) = (Vec::new(), Vec::new());
-        g.row(
-            y,
-            &mut RowState::default(),
-            &mut RowBuf::default(),
-            &mut e,
-            &mut i,
-        );
+        g.row(y, &mut RowState::default(), &mut RowBuf::default(), &mut e, &mut i);
         (e, i)
     }
 
@@ -1220,11 +1098,7 @@ mod tests {
         assert_eq!(e, vec![(0.0, 1.0), (2.0, 3.0), (5.0, 6.0), (7.0, 8.0)]);
         assert_eq!(i, vec![(1.0, 2.0), (6.0, 7.0)]);
         // The boundary has no piece where the subtracted box covers it.
-        assert!(
-            g.edges
-                .iter()
-                .all(|e| e.a.0 <= 8.0 + 1e-9 && e.b.0 <= 8.0 + 1e-9)
-        );
+        assert!(g.edges.iter().all(|e| e.a.0 <= 8.0 + 1e-9 && e.b.0 <= 8.0 + 1e-9));
     }
 
     #[test]
@@ -1243,20 +1117,8 @@ mod tests {
     #[test]
     fn rules_differ_on_overlapping_contours() {
         let cs = vec![square(0.0, 0.0, 6.0, 6.0), square(3.0, 0.0, 9.0, 6.0)];
-        let even = geom(
-            Figure {
-                layers: vec![(cs.clone(), Rule::EvenOdd)],
-                ..Figure::default()
-            },
-            None,
-        );
-        let nonzero = geom(
-            Figure {
-                layers: vec![(cs, Rule::NonZero)],
-                ..Figure::default()
-            },
-            None,
-        );
+        let even = geom(Figure { layers: vec![(cs.clone(), Rule::EvenOdd)], ..Figure::default() }, None);
+        let nonzero = geom(Figure { layers: vec![(cs, Rule::NonZero)], ..Figure::default() }, None);
         assert_eq!(row(&even, 3.0).1, vec![(0.0, 3.0), (6.0, 9.0)]);
         assert_eq!(row(&nonzero, 3.0).1, vec![(0.0, 9.0)]);
     }
@@ -1264,24 +1126,15 @@ mod tests {
     #[test]
     fn a_capsule_meets_a_row_in_its_exact_interval() {
         // Horizontal: the body's full width; past the ends, the discs.
-        assert_eq!(
-            capsule_span((0.0, 0.0), (4.0, 0.0), 1.0, 0.0),
-            Some((-1.0, 5.0))
-        );
+        assert_eq!(capsule_span((0.0, 0.0), (4.0, 0.0), 1.0, 0.0), Some((-1.0, 5.0)));
         let s = capsule_span((0.0, 0.0), (4.0, 0.0), 1.0, 0.6).unwrap();
         assert!((s.0 + 0.8).abs() < 1e-12 && (s.1 - 4.8).abs() < 1e-12);
         assert_eq!(capsule_span((0.0, 0.0), (4.0, 0.0), 1.0, 1.5), None);
         // Exactly r away: above counts, below does not.
-        assert_eq!(
-            capsule_span((0.0, 0.0), (4.0, 0.0), 0.5, 0.5),
-            Some((0.0, 4.0))
-        );
+        assert_eq!(capsule_span((0.0, 0.0), (4.0, 0.0), 0.5, 0.5), Some((0.0, 4.0)));
         assert_eq!(capsule_span((0.0, 0.0), (4.0, 0.0), 0.5, -0.5), None);
         // Vertical: one unit wide over its length.
-        assert_eq!(
-            capsule_span((2.0, 0.0), (2.0, 9.0), 0.5, 4.0),
-            Some((1.5, 2.5))
-        );
+        assert_eq!(capsule_span((2.0, 0.0), (2.0, 9.0), 0.5, 4.0), Some((1.5, 2.5)));
         // Diagonal: brute force on a fine grid.
         let (a, b, r) = ((0.0, 0.0), (6.0, 3.0), 1.3);
         for k in 0..60 {
@@ -1291,10 +1144,7 @@ mod tests {
                 let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
                 (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
             };
-            let xs: Vec<f64> = (0..20000)
-                .map(|i| -3.0 + i as f64 * 0.0006)
-                .filter(|&x| d(x) <= r)
-                .collect();
+            let xs: Vec<f64> = (0..20000).map(|i| -3.0 + i as f64 * 0.0006).filter(|&x| d(x) <= r).collect();
             match capsule_span(a, b, r, y) {
                 Some((lo, hi)) => {
                     assert!((xs[0] - lo).abs() < 1e-3 && (xs[xs.len() - 1] - hi).abs() < 1e-3);

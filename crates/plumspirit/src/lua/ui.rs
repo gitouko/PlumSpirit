@@ -31,33 +31,18 @@ pub const IMAGE_LIMIT: u8 = 7;
 fn error(reason: u8) -> mlua::Error {
     match reason {
         CANCELED => stop(Category::Canceled, "The plugin panel job was canceled."),
-        EXPIRED => stop(
-            Category::Expired,
-            "The plugin panel's project or lifecycle expired.",
-        ),
-        TIMEOUT => stop(
-            Category::TimeLimit,
-            "The plugin panel job reached its time limit.",
-        ),
+        EXPIRED => stop(Category::Expired, "The plugin panel's project or lifecycle expired."),
+        TIMEOUT => stop(Category::TimeLimit, "The plugin panel job reached its time limit."),
         IMAGE_LIMIT => stop(
             Category::Budget,
             "The UI image exceeds this renderer's texture limit; create it with a smaller max_side.",
         ),
-        DENIED => stop(
-            Category::Capability,
-            "The plugin panel permission was revoked.",
-        ),
-        _ => stop(
-            Category::Budget,
-            "The plugin panel event or update budget was exhausted.",
-        ),
+        DENIED => stop(Category::Capability, "The plugin panel permission was revoked."),
+        _ => stop(Category::Budget, "The plugin panel event or update budget was exhausted."),
     }
 }
 fn require(lua: &Lua) -> mlua::Result<()> {
-    let granted = lua
-        .app_data_ref::<super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let granted = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&granted, Capability::UiPanels)
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -144,11 +129,7 @@ impl Shared {
                 _ => EXPIRED,
             });
         }
-        if lease.project != current {
-            Some(EXPIRED)
-        } else {
-            None
-        }
+        if lease.project != current { Some(EXPIRED) } else { None }
     }
     pub fn valid(&self, current: Option<ProjectStamp>) -> bool {
         self.lease.upgrade().is_some() && self.invalid_reason(current).is_none()
@@ -184,15 +165,11 @@ impl Shared {
                 InputValue::Expansion { item, .. } => {
                     !item.is_empty()
                         && item.len() <= 64
-                        && item
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                        && item.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
                 }
             }
             && event.pointer.as_ref().is_none_or(|p| {
-                [p.x, p.y, p.width, p.height, p.scroll_x, p.scroll_y, p.time]
-                    .iter()
-                    .all(|n| n.is_finite())
+                [p.x, p.y, p.width, p.height, p.scroll_x, p.scroll_y, p.time].iter().all(|n| n.is_finite())
                     && p.x.abs() <= 1e6
                     && p.y.abs() <= 1e6
                     && (1.0..=2048.0).contains(&p.width)
@@ -248,14 +225,8 @@ impl Shared {
         true
     }
     pub fn fail(&self, reason: u8) {
-        if self
-            .closed
-            .compare_exchange(0, reason, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            let _ = self
-                .fault
-                .compare_exchange(0, reason, Ordering::AcqRel, Ordering::Acquire);
+        if self.closed.compare_exchange(0, reason, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            let _ = self.fault.compare_exchange(0, reason, Ordering::AcqRel, Ordering::Acquire);
             if let Some(lease) = self.lease.upgrade() {
                 lease.cancel_from_surface();
             }
@@ -263,9 +234,7 @@ impl Shared {
         }
     }
     fn release(&self) {
-        let _ = self
-            .closed
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+        let _ = self.closed.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
         if let Ok(mut s) = self.snapshot.lock() {
             s.take();
         }
@@ -285,13 +254,7 @@ pub struct Client {
 }
 pub fn channel(plugin: &str) -> (Client, Receiver<Arc<Shared>>) {
     let (sender, receiver) = mpsc::sync_channel(MAX_PANELS);
-    (
-        Client {
-            plugin: Arc::from(plugin),
-            sender,
-        },
-        receiver,
-    )
+    (Client { plugin: Arc::from(plugin), sender }, receiver)
 }
 #[derive(Default)]
 pub(super) struct Slot {
@@ -328,11 +291,7 @@ pub(super) fn end_run(lua: &Lua) -> mlua::Result<()> {
             reason = fault;
         }
     }
-    if reason > 1 {
-        Err(error(reason))
-    } else {
-        Ok(())
-    }
+    if reason > 1 { Err(error(reason)) } else { Ok(()) }
 }
 fn scope(lua: &Lua, panel: &Shared) -> mlua::Result<Arc<JobLease>> {
     require(lua)?;
@@ -354,9 +313,7 @@ fn scope(lua: &Lua, panel: &Shared) -> mlua::Result<Arc<JobLease>> {
     Ok(lease)
 }
 fn account(lua: &Lua, text: usize) -> mlua::Result<()> {
-    let mut slot = lua
-        .app_data_mut::<Slot>()
-        .ok_or_else(|| stop(Category::Runtime, "UI scope unavailable."))?;
+    let mut slot = lua.app_data_mut::<Slot>().ok_or_else(|| stop(Category::Runtime, "UI scope unavailable."))?;
     if slot.updates >= MAX_UPDATES || slot.text.saturating_add(text) > MAX_JOB_TEXT {
         return Err(error(OVERFLOW));
     }
@@ -368,10 +325,7 @@ struct Panel(Arc<Shared>);
 fn open(lua: &Lua, spec: Table) -> mlua::Result<Panel> {
     require(lua)?;
     notes::check_budget(lua)?;
-    let lease = lua
-        .app_data_ref::<Session>()
-        .and_then(|s| s.lease.clone())
-        .ok_or_else(|| error(EXPIRED))?;
+    let lease = lua.app_data_ref::<Session>().and_then(|s| s.lease.clone()).ok_or_else(|| error(EXPIRED))?;
     lease.check().map_err(|e| e.lua())?;
     if !lease.user_invoked() {
         return Err(stop(
@@ -380,16 +334,12 @@ fn open(lua: &Lua, spec: Table) -> mlua::Result<Panel> {
         ));
     }
     let (client, index, fault) = {
-        let slot = lua
-            .app_data_ref::<Slot>()
-            .ok_or_else(|| stop(Category::Runtime, "UI scope unavailable."))?;
+        let slot = lua.app_data_ref::<Slot>().ok_or_else(|| stop(Category::Runtime, "UI scope unavailable."))?;
         if slot.states.len() >= MAX_PANELS {
             return Err(error(OVERFLOW));
         }
         (
-            slot.client
-                .clone()
-                .ok_or_else(|| stop(Category::Runtime, "Application UI unavailable."))?,
+            slot.client.clone().ok_or_else(|| stop(Category::Runtime, "Application UI unavailable."))?,
             slot.states.len(),
             Arc::clone(&slot.fault),
         )
@@ -420,16 +370,11 @@ fn open(lua: &Lua, spec: Table) -> mlua::Result<Panel> {
         wake: Condvar::new(),
         allocation: Mutex::new(allocation),
     });
-    client.sender.try_send(Arc::clone(&shared)).map_err(|_| {
-        stop(
-            Category::Budget,
-            "A panel request is already pending or the application UI closed.",
-        )
-    })?;
-    lua.app_data_mut::<Slot>()
-        .unwrap()
-        .states
-        .push(Arc::downgrade(&shared));
+    client
+        .sender
+        .try_send(Arc::clone(&shared))
+        .map_err(|_| stop(Category::Budget, "A panel request is already pending or the application UI closed."))?;
+    lua.app_data_mut::<Slot>().unwrap().states.push(Arc::downgrade(&shared));
     Ok(Panel(shared))
 }
 fn event_table(lua: &Lua, e: Event) -> mlua::Result<Table> {
@@ -470,12 +415,7 @@ fn event_table(lua: &Lua, e: Event) -> mlua::Result<Table> {
         }
         pointer.set("buttons", p.buttons)?;
         pointer.set("scroll_unit", p.scroll_unit)?;
-        for (k, v) in [
-            ("shift", p.shift),
-            ("ctrl", p.ctrl),
-            ("alt", p.alt),
-            ("command", p.command),
-        ] {
+        for (k, v) in [("shift", p.shift), ("ctrl", p.ctrl), ("alt", p.alt), ("command", p.command)] {
             pointer.set(k, v)?;
         }
         t.set("pointer", pointer)?;
@@ -492,19 +432,10 @@ impl UserData for Panel {
             let mut snapshot = schema::parse(lua, spec)?;
             account(lua, snapshot.text_bytes)?;
             scope(lua, &this.0)?;
-            let revision = this
-                .0
-                .revision()
-                .checked_add(1)
-                .filter(|n| *n <= i64::MAX as u64)
-                .ok_or_else(|| error(OVERFLOW))?;
+            let revision =
+                this.0.revision().checked_add(1).filter(|n| *n <= i64::MAX as u64).ok_or_else(|| error(OVERFLOW))?;
             snapshot.revision = revision;
-            let old = this
-                .0
-                .snapshot
-                .lock()
-                .map_err(|_| error(EXPIRED))?
-                .replace(Arc::new(snapshot));
+            let old = this.0.snapshot.lock().map_err(|_| error(EXPIRED))?.replace(Arc::new(snapshot));
             this.0.revision.store(revision, Ordering::Release);
             drop(old);
             Ok(revision)
@@ -512,14 +443,9 @@ impl UserData for Panel {
         m.add_method("next_event", |lua, this, timeout: Value| {
             let timeout = match timeout {
                 Value::Nil => None,
-                Value::Integer(n) if (0..=60000).contains(&n) => {
-                    Some(Duration::from_millis(n as u64))
-                }
+                Value::Integer(n) if (0..=60000).contains(&n) => Some(Duration::from_millis(n as u64)),
                 _ => {
-                    return Err(stop(
-                        Category::Runtime,
-                        "Panel timeout must be an integer0–60000milliseconds.",
-                    ));
+                    return Err(stop(Category::Runtime, "Panel timeout must be an integer0–60000milliseconds."));
                 }
             };
             let start = std::time::Instant::now();
@@ -534,14 +460,9 @@ impl UserData for Panel {
                     return Ok(None);
                 }
                 let wait = timeout.map_or(Duration::from_millis(10), |t| {
-                    t.saturating_sub(start.elapsed())
-                        .min(Duration::from_millis(10))
+                    t.saturating_sub(start.elapsed()).min(Duration::from_millis(10))
                 });
-                let _guard = this
-                    .0
-                    .wake
-                    .wait_timeout(queue, wait)
-                    .map_err(|_| error(EXPIRED))?;
+                let _guard = this.0.wake.wait_timeout(queue, wait).map_err(|_| error(EXPIRED))?;
             }
         });
         m.add_method("info", |lua, this, ()| {

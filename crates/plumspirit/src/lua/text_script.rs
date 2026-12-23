@@ -14,19 +14,13 @@ impl Run {
             return (s, true);
         }
         match Script::try_from(self.scripts) {
-            Ok(s) => (
-                s,
-                !matches!(s, Script::Common | Script::Inherited | Script::Unknown),
-            ),
+            Ok(s) => (s, !matches!(s, Script::Common | Script::Inherited | Script::Unknown)),
             Err(_) => (Script::Unknown, false),
         }
     }
 }
 fn runs_controlled(
-    lua: &Lua,
-    value: Value,
-    opts: Option<Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, value: Value, opts: Option<Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let cap = if let Some(t) = opts {
@@ -38,16 +32,12 @@ fn runs_controlled(
     let source = input(value, &mut check)?;
     let _workspace = workspace(lua, source.len())?;
     let mut runs: Vec<Run> = Vec::new();
-    runs.try_reserve_exact(cap)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded script runs."))?;
+    runs.try_reserve_exact(cap).map_err(|_| stop(Category::Memory, "Cannot allocate bounded script runs."))?;
     let mut current: Option<Run> = None;
     let mut scalars = 0usize;
     let push = |runs: &mut Vec<Run>, run| -> mlua::Result<()> {
         if runs.len() == cap {
-            return Err(stop(
-                Category::Budget,
-                "Script runs exceed max_runs; no partial analysis returned.",
-            ));
+            return Err(stop(Category::Budget, "Script runs exceed max_runs; no partial analysis returned."));
         }
         runs.push(run);
         Ok(())
@@ -64,9 +54,7 @@ fn runs_controlled(
             scripts.intersect_with(c.script_extension());
             let script = c.script();
             has_common |= script == Script::Common;
-            if preferred.is_none()
-                && !matches!(script, Script::Common | Script::Inherited | Script::Unknown)
-            {
+            if preferred.is_none() && !matches!(script, Script::Common | Script::Inherited | Script::Unknown) {
                 preferred = Some(script);
             }
         }
@@ -76,16 +64,10 @@ fn runs_controlled(
             scripts = ScriptExtension::from(Script::Common);
         }
         preferred = preferred.filter(|s| scripts.contains_script(*s));
-        let next = Run {
-            first: offset,
-            last: offset + grapheme.len(),
-            scripts,
-            preferred,
-        };
+        let next = Run { first: offset, last: offset + grapheme.len(), scripts, preferred };
         if let Some(mut previous) = current.take() {
             let mut intersection = previous.scripts.intersection(scripts);
-            if intersection.is_inherited() && (previous.scripts.is_common() || scripts.is_common())
-            {
+            if intersection.is_inherited() && (previous.scripts.is_common() || scripts.is_common()) {
                 intersection = ScriptExtension::from(Script::Common);
             }
             if !intersection.is_empty() || (previous.scripts.is_empty() && scripts.is_empty()) {

@@ -1,23 +1,18 @@
-//! Transient previews outside tool windows (v0.7): the Piano Roll's scale
-//! handles and Scale Y with Duplicate / Fill. Both evaluate an exact
-//! [`BoxScale`] kernel over the viewport while the user drags or types, and
-//! commit that same kernel as one undo step. v0.9 (§084, §085): Ctrl /
-//! Ctrl+Shift corner drags preview and commit the exact [`CornerKernel`]
-//! (Skew / Perspective on the shared geometry engine) the same way.
+//! Transient previews outside tool windows (v0.7): the Piano Roll's scale handles and Scale Y with Duplicate / Fill.
+//! Both evaluate an exact [`BoxScale`] kernel over the viewport while the user drags or types, and commit that same
+//! kernel as one undo step. v0.9 (§084, §085): Ctrl / Ctrl+Shift corner drags preview and commit the exact
+//! [`CornerKernel`] (Skew / Perspective on the shared geometry engine) the same way.
 
 use super::dialogs::{Dialog, ScaleAxis};
 use super::{PlumSpiritApp, StatusKind};
-use crate::piano_roll::ToolPreview;
+use crate::piano_roll::{RunNotes, ToolPreview};
 use plumspirit_engine::editor::ExactFactor;
 use plumspirit_engine::midi::group_digits;
 use plumspirit_engine::model::project::KeyRange;
-use plumspirit_engine::transform::geom::{
-    BoxScale, CornerKernel, CornerWarp, Fill, GeomBox, WarpKind,
-};
+use plumspirit_engine::transform::geom::{BoxScale, CornerKernel, CornerWarp, Fill, GeomBox, WarpKind};
 use plumspirit_engine::transform::run::build_operation;
-use plumspirit_engine::transform::{
-    Boundary, Kernel, Limits, PointKernel, Source, TrackScope, TransformRun, run_kernel,
-};
+use plumspirit_engine::transform::{Boundary, Kernel, PointKernel, Source, TrackScope, TransformRun, run_kernel};
+use std::sync::Arc;
 
 /// Selected notes up to which a cleaned transient preview is computed on the
 /// UI thread; above it a worker computes it (B2-F28).
@@ -31,10 +26,10 @@ pub enum TransientKernel {
 }
 
 impl TransientKernel {
-    fn point(&self) -> Option<&dyn PointKernel> {
+    fn point(&self) -> Option<Arc<dyn PointKernel>> {
         match self {
-            TransientKernel::Scale(k) => Some(k),
-            TransientKernel::Corner(k) => Some(k),
+            TransientKernel::Scale(k) => Some(Arc::new(*k)),
+            TransientKernel::Corner(k) => Some(Arc::new(k.clone())),
             TransientKernel::ScaleY(_) => None,
         }
     }
@@ -66,8 +61,7 @@ struct RunWorker {
 }
 impl Drop for RunWorker {
     fn drop(&mut self) {
-        self.cancel
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -81,11 +75,8 @@ pub struct Transient {
     /// Notes outside the project's keys are dropped, as on commit.
     pub boundary: Boundary,
     key: String,
-    /// The cleaned result and its longest note (the renderer's range query
-    /// needs it; computed once, never per frame).
-    run: Option<(TransformRun, u64)>,
-    /// A handle drag's last cleaned result, shown while the next one computes.
-    stale: Option<(TransformRun, u64)>,
+    /// The cleaned result and its longest note (the renderer's range query needs it; computed once, never per frame).
+    run: Option<(Arc<TransformRun>, u64)>,
     worker: Option<RunWorker>,
     error: Option<String>,
 }
@@ -99,7 +90,6 @@ impl Transient {
             match w.rx.try_recv() {
                 Ok(Ok(run)) => {
                     self.run = Some(with_max(run));
-                    self.stale = None;
                     self.worker = None;
                 }
                 Ok(Err(e)) => {
@@ -118,47 +108,35 @@ impl Transient {
     }
 }
 
-fn with_max(run: TransformRun) -> (TransformRun, u64) {
+fn with_max(run: TransformRun) -> (Arc<TransformRun>, u64) {
     let max = run.notes.iter().map(|n| n.dur).max().unwrap_or(0);
-    (run, max)
+    (Arc::new(run), max)
 }
 
 /// The transient preview for the roll's notes `ti`.
-pub fn transient_preview(
-    t: &Option<Transient>,
-    ti: plumspirit_engine::editor::NoteTarget,
-) -> Option<ToolPreview<'_>> {
+pub fn transient_preview(t: &Option<Transient>, ti: plumspirit_engine::editor::NoteTarget) -> Option<ToolPreview<'_>> {
     let t = t.as_ref()?;
     if t.track != ti {
         return None;
     }
-    if let Some((r, max_dur)) = t.run.as_ref().or(t.stale.as_ref()) {
+    use std::hash::{Hash, Hasher};
+    let mut identity = std::collections::hash_map::DefaultHasher::new();
+    t.key.hash(&mut identity);
+    let rev = identity.finish();
+    if let Some((r, max_dur)) = t.run.as_ref() {
         return Some(ToolPreview::Run {
-            notes: &r.notes,
-            extra: &[],
+            notes: RunNotes::Track(r.clone(), 0),
+            extra: None,
             max_dur: *max_dur,
             all: false,
-            rev: 0,
+            rev,
         });
     }
     if t.kernel.needs_run() {
-        // While computing, hide selected source notes instead of displaying
-        // an uncleaned mapping that Apply would never commit.
-        return Some(ToolPreview::Run {
-            notes: &[],
-            extra: &[],
-            max_dur: 0,
-            all: false,
-            rev: 0,
-        });
+        // The cleaned result must match Apply. Keep the original until it is ready.
+        return None;
     }
-    Some(ToolPreview::Lazy {
-        kernel: t.kernel.point()?,
-        boundary: t.boundary,
-        slot: 0,
-        all: false,
-        rev: 0,
-    })
+    Some(ToolPreview::Lazy { kernel: t.kernel.point()?, boundary: t.boundary, slot: 0, all: false, rev })
 }
 
 /// The undo label of a corner gesture.
@@ -177,12 +155,10 @@ fn corner_fill(w: &CornerWarp, alt: bool) -> Option<Fill> {
 }
 
 impl PlumSpiritApp {
-    /// The exact kernel of a scale-handle drag from `from` to `to`.
-    /// Duplicate Notes when Transform → Scale Handles: Duplicate Notes is on
-    /// (B1-0115), reversed for a drag that started with Alt held — with the
-    /// last Scale Y Duplicate Notes options; ordinary scaling stays N → N
-    /// (v0.8 §190). The Scale Y overlap prevention (B1-0116) applies when the
-    /// drag changes the number of rows.
+    /// The exact kernel of a scale-handle drag from `from` to `to`. Duplicate Notes when Transform → Scale Handles:
+    /// Duplicate Notes is on (B1-0115), reversed for a drag that started with Alt held — with the last Scale Y
+    /// Duplicate Notes options; ordinary scaling stays N → N (v0.8 §190). The Scale Y overlap prevention (B1-0116)
+    /// applies when the drag changes the number of rows.
     pub(super) fn handle_kernel(&self, from: GeomBox, to: GeomBox, alt: bool) -> BoxScale {
         let p = &self.settings.scale_y;
         let mut k = BoxScale::plain(from, to);
@@ -208,11 +184,7 @@ impl PlumSpiritApp {
             Some((
                 true,
                 format!("{from:?}|{warp:?}|{alt}"),
-                Ok(TransientKernel::Corner(warp.kernel(
-                    from,
-                    corner_fill(&warp, alt),
-                    keys,
-                ))),
+                Ok(TransientKernel::Corner(warp.kernel(from, corner_fill(&warp, alt), keys))),
             ))
         } else if let Some(Dialog::Scale {
             axis: ScaleAxis::Y,
@@ -231,24 +203,20 @@ impl PlumSpiritApp {
                 cleanup: *cleanup,
             };
             let key = format!("{}|{opts:?}", text.trim());
-            let kernel = self
-                .doc()
-                .ok_or_else(|| "Open a file first.".to_owned())
-                .and_then(|d| {
-                    let t = plumspirit_engine::editor::note_view(d, ti)
-                        .map_err(|e| e.user_message())?;
-                    let f = ExactFactor::parse(text).map_err(|e| e.to_string())?;
-                    plumspirit_engine::editor::scale_y_run_kernel(t, &f, opts, keys)
-                        .map(TransientKernel::ScaleY)
-                        .map_err(|e| e.user_message())
-                });
+            let kernel = self.doc().ok_or_else(|| "Open a file first.".to_owned()).and_then(|d| {
+                let t = plumspirit_engine::editor::note_view(d, ti).map_err(|e| e.user_message())?;
+                let f = ExactFactor::parse(text).map_err(|e| e.to_string())?;
+                plumspirit_engine::editor::scale_y_run_kernel(t, &f, opts, keys)
+                    .map(TransientKernel::ScaleY)
+                    .map_err(|e| e.user_message())
+            });
             Some((false, key, kernel))
         } else {
             None
         };
         // `drag`: a handle / corner drag keeps its last cleaned result on
         // screen while the next position computes (no flicker).
-        let Some((drag, params, kernel)) = spec else {
+        let Some((_drag, params, kernel)) = spec else {
             self.transient = None;
             return;
         };
@@ -256,11 +224,7 @@ impl PlumSpiritApp {
         let key = format!("{params}|{ti:?}|{revision}|{keys:?}");
         if self.transient.as_ref().is_none_or(|t| t.key != key) {
             // Cancel / join the previous generation.
-            let stale = self
-                .transient
-                .take()
-                .filter(|_| drag)
-                .and_then(|t| t.run.or(t.stale));
+            self.transient = None;
             match kernel {
                 Err(e) => {
                     if let Some(Dialog::Scale { summary, .. }) = &mut self.dialog {
@@ -269,65 +233,37 @@ impl PlumSpiritApp {
                     return;
                 }
                 Ok(kernel) => {
-                    let mut t = Transient {
-                        kernel,
-                        track: ti,
-                        boundary,
-                        key,
-                        run: None,
-                        stale,
-                        worker: None,
-                        error: None,
-                    };
+                    let mut t = Transient { kernel, track: ti, boundary, key, run: None, worker: None, error: None };
                     if t.kernel.needs_run() {
                         let doc = self.open.as_ref().map(|o| o.doc.clone());
                         if let Some(doc) = doc {
-                            let limits =
-                                Limits::for_system_memory(crate::platform::total_memory_bytes());
+                            let limits = self.operation_limits();
                             let selected = self.edit_notes().map_or(0, |n| n.selected_count());
                             if selected <= SYNC_PREVIEW_NOTES {
-                                match Source::collect(
-                                    &doc,
-                                    &[TrackScope::of(ti, false)],
-                                    limits.cap(),
-                                )
-                                .and_then(|src| {
-                                    run_kernel(t.kernel.kernel(), &src, boundary, &limits, None)
-                                }) {
+                                match Source::collect(&doc, &[TrackScope::of(ti, false)], limits.source_cap())
+                                    .and_then(|src| run_kernel(t.kernel.kernel(), &src, boundary, &limits, None))
+                                {
                                     Ok(run) => t.run = Some(with_max(run)),
                                     Err(e) => t.error = Some(e.user_message()),
                                 }
                             } else {
                                 let k = match &t.kernel {
                                     TransientKernel::Scale(k) => TransientKernel::Scale(*k),
-                                    TransientKernel::ScaleY(k) => {
-                                        TransientKernel::ScaleY(k.clone())
-                                    }
+                                    TransientKernel::ScaleY(k) => TransientKernel::ScaleY(k.clone()),
                                     _ => unreachable!(),
                                 };
                                 let (tx, rx) = std::sync::mpsc::channel();
-                                let cancel =
-                                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                                 let c = cancel.clone();
                                 let wake = ctx.clone();
                                 let handle = std::thread::spawn(move || {
-                                    let r = Source::collect(
-                                        &doc,
-                                        &[TrackScope::of(ti, false)],
-                                        limits.cap(),
-                                    )
-                                    .and_then(|src| {
-                                        run_kernel(k.kernel(), &src, boundary, &limits, Some(c))
-                                    })
-                                    .map_err(|e| e.user_message());
+                                    let r = Source::collect(&doc, &[TrackScope::of(ti, false)], limits.source_cap())
+                                        .and_then(|src| run_kernel(k.kernel(), &src, boundary, &limits, Some(c)))
+                                        .map_err(|e| e.user_message());
                                     let _ = tx.send(r);
                                     wake.request_repaint();
                                 });
-                                t.worker = Some(RunWorker {
-                                    rx,
-                                    cancel,
-                                    handle: Some(handle),
-                                });
+                                t.worker = Some(RunWorker { rx, cancel, handle: Some(handle) });
                             }
                         }
                     }
@@ -340,45 +276,26 @@ impl PlumSpiritApp {
             t.poll(ctx);
             if let Some(Dialog::Scale { summary, .. }) = &mut self.dialog {
                 *summary = t.error.clone().unwrap_or_else(|| {
-                    t.run.as_ref().map_or_else(
-                        || "Preview: computing cleaned notes…".into(),
-                        |(r, _)| r.summary(),
-                    )
+                    t.run.as_ref().map_or_else(|| "Preview: computing cleaned notes…".into(), |(r, _)| r.summary())
                 });
             }
         }
     }
 
     fn project_keys(&self) -> KeyRange {
-        self.open
-            .as_ref()
-            .map_or_else(KeyRange::default, |o| o.doc.project().keys)
+        self.open.as_ref().map_or_else(KeyRange::default, |o| o.doc.project().keys)
     }
 
     /// Commits a scale-handle drag: the selection's box `from` onto `to`.
     pub(super) fn commit_scale_box(&mut self, from: GeomBox, to: GeomBox, alt: bool) {
         let kernel = self.handle_kernel(from, to, alt);
         let duplicated = kernel.fill.is_some();
-        let size = format!(
-            "{} ticks × {} rows",
-            group_digits(to.t1 - to.t0),
-            u32::from(to.p1 - to.p0) + 1
-        );
-        let label = if duplicated {
-            "Scale Selection (Duplicate Notes)"
-        } else {
-            "Scale Selection"
-        };
+        let size = format!("{} ticks × {} rows", group_digits(to.t1 - to.t0), u32::from(to.p1 - to.p0) + 1);
+        let label = if duplicated { "Scale Selection (Duplicate Notes)" } else { "Scale Selection" };
         self.commit_handle_kernel(&kernel, label, "Scale was not applied.", |r| {
-            let mut s = format!(
-                "Scaled {} note(s) to {size}.",
-                group_digits(r.source_count as u64)
-            );
+            let mut s = format!("Scaled {} note(s) to {size}.", group_digits(r.source_count as u64));
             if duplicated {
-                s.push_str(&format!(
-                    " {} note(s) after duplicating.",
-                    group_digits(r.notes.len() as u64)
-                ));
+                s.push_str(&format!(" {} note(s) after duplicating.", group_digits(r.notes.len() as u64)));
             }
             if r.stats.overlaps_removed > 0 || r.stats.overlaps_trimmed > 0 {
                 s.push_str(&format!(
@@ -388,10 +305,7 @@ impl PlumSpiritApp {
                 ));
             }
             if r.stats.collapsed > 0 {
-                s.push_str(&format!(
-                    " {} duplicate(s) the shrink created removed.",
-                    group_digits(r.stats.collapsed)
-                ));
+                s.push_str(&format!(" {} duplicate(s) the shrink created removed.", group_digits(r.stats.collapsed)));
             }
             s
         });
@@ -403,18 +317,13 @@ impl PlumSpiritApp {
         if warp.kind.is_rotation() {
             let deg = warp.degrees();
             let deg = if deg > 180.0 { deg - 360.0 } else { deg };
-            self.commit_handle_kernel(
-                &kernel,
-                warp_label(&warp),
-                "Rotation was not applied.",
-                |r| {
-                    format!(
-                        "Rotated {} note(s) by {deg:.1}° ({} note(s) after rasterizing).",
-                        group_digits(r.source_count as u64),
-                        group_digits(r.notes.len() as u64)
-                    )
-                },
-            );
+            self.commit_handle_kernel(&kernel, warp_label(&warp), "Rotation was not applied.", |r| {
+                format!(
+                    "Rotated {} note(s) by {deg:.1}° ({} note(s) after rasterizing).",
+                    group_digits(r.source_count as u64),
+                    group_digits(r.notes.len() as u64)
+                )
+            });
             return;
         }
         let (failed, done) = match warp.kind {
@@ -426,14 +335,9 @@ impl PlumSpiritApp {
         });
     }
 
-    /// Runs a handle gesture's kernel over the active track's selection and
-    /// commits it as one undo step `label`.
+    /// Runs a handle gesture's kernel over the active track's selection and commits it as one undo step `label`.
     fn commit_handle_kernel(
-        &mut self,
-        kernel: &dyn Kernel,
-        label: &'static str,
-        failed: &str,
-        status: impl FnOnce(&TransformRun) -> String,
+        &mut self, kernel: &dyn Kernel, label: &'static str, failed: &str, status: impl FnOnce(&TransformRun) -> String,
     ) {
         self.release_preview_worker();
         self.transient = None;
@@ -441,20 +345,17 @@ impl PlumSpiritApp {
         let Some(doc) = self.doc() else {
             return;
         };
-        let limits = Limits::for_system_memory(crate::platform::total_memory_bytes());
+        let limits = self.operation_limits();
         let scope = [TrackScope::of(ti, false)];
-        // The project's keys, as the preview (copies a pitch step apart can
-        // reach past them).
+        // The project's keys, as the preview (copies a pitch step apart can reach past them).
         let boundary = Boundary::default().within(doc.project().keys);
         // B1-0117: the General Note Overlap Prevention, when on.
         let general = self.general_overlap();
         let mut prevented = None;
-        let run = Source::collect(doc, &scope, limits.cap()).and_then(|src| {
+        let run = Source::collect(doc, &scope, limits.source_cap()).and_then(|src| {
             let mut run = run_kernel(kernel, &src, boundary, &limits, None)?;
             if let Some(g) = general {
-                prevented = Some(plumspirit_engine::transform::overlap::prevent_in_run(
-                    doc, &src, &mut run, g,
-                ));
+                prevented = Some(plumspirit_engine::transform::overlap::prevent_in_run(doc, &src, &mut run, g));
             }
             Ok(run)
         });
@@ -488,9 +389,7 @@ mod tests {
     use super::super::commands::Command;
     use super::super::test_support::Harness;
     use super::*;
-    use plumspirit_engine::model::{
-        Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId,
-    };
+    use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId};
     use plumspirit_engine::transform::geom::FillMode;
 
     fn rec(start: u64, pitch: u8) -> NoteRecord {
@@ -507,11 +406,7 @@ mod tests {
     fn harness() -> Harness {
         let mut d = PlumDocument::new_project("b1s38".into(), Bpm::DEFAULT, 960);
         let v: Vec<NoteRecord> = (60..=63).map(|p| rec(0, p)).collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, true)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
         let mut h = Harness::new(d);
         h.app.main_view = super::super::track_list::MainView::PianoRoll;
         h
@@ -521,12 +416,7 @@ mod tests {
         h.doc().track(0).unwrap().notes.len()
     }
 
-    const FROM: GeomBox = GeomBox {
-        t0: 0,
-        t1: 480,
-        p0: 60,
-        p1: 63,
-    };
+    const FROM: GeomBox = GeomBox { t0: 0, t1: 480, p0: 60, p1: 63 };
     /// 4 → 10 rows (×2.5).
     const TALL: GeomBox = GeomBox { p1: 69, ..FROM };
 
@@ -541,8 +431,7 @@ mod tests {
         h.app.commit_scale_box(FROM, TALL, false);
         assert_eq!(count(&h), 4);
         h.app.undo();
-        // On (Transform → Scale Handles: Duplicate Notes): the stretch fills
-        // the added rows; Alt keeps a drag N → N.
+        // On (Transform → Scale Handles: Duplicate Notes): the stretch fills the added rows; Alt keeps a drag N → N.
         assert!(h.command(Command::ToggleScaleYDuplicate));
         assert!(h.app.settings.scale_y.handles_duplicate);
         assert!(h.app.handle_kernel(FROM, TALL, true).fill.is_none());
@@ -551,8 +440,7 @@ mod tests {
         // One undo step.
         h.app.undo();
         assert_eq!(count(&h), 4);
-        // Copy by pitch step (Auto) with prevention: one thickness, the
-        // doubled rows go — the same solid art.
+        // Copy by pitch step (Auto) with prevention: one thickness, the doubled rows go — the same solid art.
         h.app.settings.scale_y.fill.mode = FillMode::Step { step: 1, copies: 0 };
         let k = h.app.handle_kernel(FROM, TALL, false);
         assert!(k.prevent, "the drag changes the rows");
@@ -574,40 +462,20 @@ mod tests {
     fn scale_y_modes_apply_remember_their_options_and_repeat() {
         let mut h = harness();
         let ctx = h.ctx.clone();
-        let step = Fill {
-            mode: FillMode::Step { step: 1, copies: 0 },
-            ..Fill::default()
-        };
-        let opts = plumspirit_engine::editor::ScaleY {
-            fill: Some(step),
-            prevent_overlap: true,
-            cleanup: Default::default(),
-        };
+        let step = Fill { mode: FillMode::Step { step: 1, copies: 0 }, ..Fill::default() };
+        let opts =
+            plumspirit_engine::editor::ScaleY { fill: Some(step), prevent_overlap: true, cleanup: Default::default() };
         h.app.apply_scale(ScaleAxis::Y, "2.5", opts, &ctx).unwrap();
-        // Pivot-centered ×2.5 of 60 – 63 (pivot 61.5): rows 58 – 65, every
-        // row once.
+        // Pivot-centered ×2.5 of 60 – 63 (pivot 61.5): rows 58 – 65, every row once.
         assert_eq!(count(&h), 8);
-        let mut rows: Vec<u8> = h
-            .doc()
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|r| r.attrs.pitch())
-            .collect();
+        let mut rows: Vec<u8> = h.doc().track(0).unwrap().notes.iter().map(|r| r.attrs.pitch()).collect();
         rows.sort_unstable();
         assert_eq!(rows, (58..=65).collect::<Vec<u8>>());
-        // The options the dialog starts from next time; Duplicate Notes
-        // itself is not remembered (§191).
+        // The options the dialog starts from next time; Duplicate Notes itself is not remembered (§191).
         assert_eq!(h.app.settings.scale_y.fill.mode, step.mode);
         assert!(h.command(Command::ScaleY) || h.app.dialog.is_some());
         match &h.app.dialog {
-            Some(Dialog::Scale {
-                fill_on,
-                fill,
-                prevent,
-                ..
-            }) => {
+            Some(Dialog::Scale { fill_on, fill, prevent, .. }) => {
                 assert!(!*fill_on);
                 assert_eq!(fill.mode, step.mode);
                 assert!(*prevent);
@@ -617,9 +485,7 @@ mod tests {
         h.app.dialog = None;
         // Transform existing notes: N → N.
         h.app.undo();
-        h.app
-            .apply_scale(ScaleAxis::Y, "2", Default::default(), &ctx)
-            .unwrap();
+        h.app.apply_scale(ScaleAxis::Y, "2", Default::default(), &ctx).unwrap();
         assert_eq!(count(&h), 4);
         // Repeat Last Tool repeats the recipe with its options.
         assert!(matches!(
@@ -628,27 +494,16 @@ mod tests {
         ));
     }
 
-    /// B2-F28: the Scale Y dialog's live Preview is the cleaned result Apply
-    /// commits (same kernel), in every cleanup mode, with the cleanup counts
-    /// in the summary; Apply is one undo step.
+    /// B2-F28: the Scale Y dialog's live Preview is the cleaned result Apply commits (same kernel), in every cleanup
+    /// mode, with the cleanup counts in the summary; Apply is one undo step.
     #[test]
     fn the_scale_y_preview_shows_what_apply_commits_in_every_cleanup_mode() {
         use plumspirit_engine::transform::geom::ScaleYCleanup;
         for cleanup in ScaleYCleanup::ALL {
             // 60 / 61 meet on one key under ×0.5; 61 / 62 at staggered times.
             let mut d = PlumDocument::new_project("b2s37".into(), Bpm::DEFAULT, 960);
-            let v = vec![
-                rec(0, 60),
-                rec(0, 61),
-                rec(100, 62),
-                rec(150, 63),
-                rec(240, 64),
-            ];
-            d.track_mut(0)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, true)
-                .unwrap();
+            let v = vec![rec(0, 60), rec(0, 61), rec(100, 62), rec(150, 63), rec(240, 64)];
+            d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
             let mut h = Harness::new(d);
             h.app.main_view = super::super::track_list::MainView::PianoRoll;
             let ctx = h.ctx.clone();
@@ -667,24 +522,16 @@ mod tests {
             });
             h.app.update_transient(&ctx);
             let ti = h.app.edit_target();
-            let Some(ToolPreview::Run { notes, .. }) = transient_preview(&h.app.transient, ti)
-            else {
+            let Some(ToolPreview::Run { notes, .. }) = transient_preview(&h.app.transient, ti) else {
                 panic!("{cleanup:?}: a run preview");
             };
-            let mut shown: Vec<(u64, u64, u8)> =
-                notes.iter().map(|n| (n.start, n.dur, n.pitch)).collect();
+            let mut shown: Vec<(u64, u64, u8)> = notes.as_slice().iter().map(|n| (n.start, n.dur, n.pitch)).collect();
             shown.sort_unstable();
-            let Some(Dialog::Scale { summary, .. }) = &h.app.dialog else {
-                panic!()
-            };
+            let Some(Dialog::Scale { summary, .. }) = &h.app.dialog else { panic!() };
             if cleanup == ScaleYCleanup::ExactDuplicates {
                 assert!(summary.contains("Overlaps: 1 removed"), "{summary}");
             }
-            let opts = plumspirit_engine::editor::ScaleY {
-                fill: None,
-                prevent_overlap: true,
-                cleanup,
-            };
+            let opts = plumspirit_engine::editor::ScaleY { fill: None, prevent_overlap: true, cleanup };
             h.app.dialog = None;
             h.app.apply_scale(ScaleAxis::Y, "0.5", opts, &ctx).unwrap();
             let mut got: Vec<(u64, u64, u8)> = h
@@ -714,19 +561,11 @@ mod tests {
         let n = count(&h);
         assert!(n >= 4, "{n}");
         assert_ne!(h.doc().fingerprint(), before);
-        let status = h
-            .app
-            .status
-            .as_ref()
-            .map(|s| s.text.clone())
-            .unwrap_or_default();
+        let status = h.app.status.as_ref().map(|s| s.text.clone()).unwrap_or_default();
         assert!(status.starts_with("Rotated 4 note(s) by 90.0°"), "{status}");
         h.app.undo();
         assert_eq!(h.doc().fingerprint(), before);
         assert_eq!(super::warp_label(&w), "Rotate Selection");
-        assert!(
-            super::corner_fill(&w, true).is_none(),
-            "Alt is the rotate key"
-        );
+        assert!(super::corner_fill(&w, true).is_none(), "Alt is the rotate key");
     }
 }

@@ -39,20 +39,9 @@ impl Drop for Temp {
 
 fn encode(format: ImageFormat) -> Vec<u8> {
     let image = DynamicImage::ImageRgba8(
-        RgbaImage::from_raw(
-            2,
-            2,
-            vec![
-                255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 10, 20, 30, 255,
-            ],
-        )
-        .unwrap(),
+        RgbaImage::from_raw(2, 2, vec![255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 10, 20, 30, 255]).unwrap(),
     );
-    let image = if format == ImageFormat::Jpeg {
-        DynamicImage::ImageRgb8(image.to_rgb8())
-    } else {
-        image
-    };
+    let image = if format == ImageFormat::Jpeg { DynamicImage::ImageRgb8(image.to_rgb8()) } else { image };
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, format).unwrap();
     out.into_inner()
@@ -77,10 +66,7 @@ fn run(path: &Path, source: &str) -> Result<Plain, ScriptError> {
         );
         result
     });
-    ui.recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .respond(None, Some(path.to_owned()))
-        .unwrap();
+    ui.recv_timeout(Duration::from_secs(3)).unwrap().respond(None, Some(path.to_owned())).unwrap();
     worker.join().unwrap()
 }
 
@@ -131,32 +117,19 @@ fn all_six_formats_match_the_previous_builtin_pixel_pipeline() {
         (ImageFormat::Tiff, "tiff"),
     ] {
         let bytes = encode(format);
-        let old = image::ImageReader::new(Cursor::new(&bytes))
-            .with_guessed_format()
-            .unwrap()
-            .decode()
-            .unwrap()
-            .to_rgba8();
+        let old =
+            image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().unwrap().decode().unwrap().to_rgba8();
         let expected: Vec<u8> = old.into_raw();
-        let literal = expected
-            .iter()
-            .map(u8::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
+        let literal = expected.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
         let path = temp.path(&format!("test.{name}"));
         std::fs::write(&path, &bytes).unwrap();
         let source = format!(
             "local f=plum.files.open();local i=plum.images.load(f);assert(i:info().format=='{name}');return i:read{{width=2,height=2}}==string.char({literal})"
         );
         assert_eq!(run(&path, &source).unwrap(), Plain::Boolean(true), "{name}");
-        let shared = crate::image_decode::decode(
-            Cursor::new(bytes),
-            None,
-            crate::image_decode::BUILTIN,
-            |_| Ok(()),
-            || Ok(()),
-        )
-        .unwrap();
+        let shared =
+            crate::image_decode::decode(Cursor::new(bytes), None, crate::image_decode::BUILTIN, |_| Ok(()), || Ok(()))
+                .unwrap();
         assert_eq!(shared.rgba.px.concat(), expected, "built-in {name}");
     }
 }
@@ -194,14 +167,7 @@ fn generated_rgba_and_color_math_have_defined_alpha_and_ranges() {
 
 #[test]
 fn large_region_rejected_but_one_mib_tile_works_with_bounded_lua_memory() {
-    let host = Host::new(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            ..Limits::default()
-        },
-        [],
-    )
-    .unwrap();
+    let host = Host::new(Limits { memory: 16 * 1024 * 1024, ..Limits::default() }, []).unwrap();
     assert_eq!(
         host.run(
             "tile.lua",
@@ -230,36 +196,14 @@ fn large_region_rejected_but_one_mib_tile_works_with_bounded_lua_memory() {
 #[test]
 fn retained_images_expire_and_release_memory_after_success_or_error() {
     let host = Host::new(Limits::default(), []).unwrap();
-    host.run(
-        "one.lua",
-        "held=plum.images.from_rgba(1,1,string.char(1,2,3,4))",
-    )
-    .unwrap();
+    host.run("one.lua", "held=plum.images.from_rgba(1,1,string.char(1,2,3,4))").unwrap();
     host.lua.gc_collect().unwrap();
-    assert_eq!(
-        host.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
-    assert_eq!(
-        host.run("expired.lua", "held:pixel(0,0)")
-            .unwrap_err()
-            .category,
-        Category::Expired
-    );
-    host.run(
-        "bad.lua",
-        "held=plum.images.from_rgba(1,1,string.char(1,2,3,4));error('failure')",
-    )
-    .unwrap_err();
+    assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
+    assert_eq!(host.run("expired.lua", "held:pixel(0,0)").unwrap_err().category, Category::Expired);
+    host.run("bad.lua", "held=plum.images.from_rgba(1,1,string.char(1,2,3,4));error('failure')").unwrap_err();
     host.lua.gc_collect().unwrap();
-    assert_eq!(
-        host.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
-    assert_eq!(
-        host.run("expired.lua", "held:info()").unwrap_err().category,
-        Category::Expired
-    );
+    assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
+    assert_eq!(host.run("expired.lua", "held:info()").unwrap_err().category, Category::Expired);
     host.lua.globals().set("held", Value::Nil).unwrap();
     host.lua.gc_collect().unwrap();
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
@@ -268,29 +212,23 @@ fn retained_images_expire_and_release_memory_after_success_or_error() {
 #[test]
 fn image_counts_dimensions_and_native_quota_fail_before_pixel_allocation() {
     let host = Host::new(Limits::default(), []).unwrap();
-    host.lua.set_app_data(NativeBudget::isolated(
-        super::super::bridge::NATIVE_PLUGIN_BYTES,
-    ));
-    assert_eq!(host.run("count.lua","local images={} for i=1,65 do images[i]=plum.images.from_rgba(1,1,string.char(0,0,0,0)) end").unwrap_err().category,Category::Budget);
-    host.lua.gc_collect().unwrap();
-    assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
-    assert_eq!(
-        host.run("huge.lua", "plum.images.from_rgba(4096,4097,'')")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
-    let budget = host.lua.app_data_ref::<NativeBudget>().unwrap().clone();
-    let held = budget
-        .reserve(super::super::bridge::NATIVE_PLUGIN_BYTES)
-        .unwrap();
+    host.lua.set_app_data(NativeBudget::isolated(super::super::bridge::NATIVE_PLUGIN_BYTES));
     assert_eq!(
         host.run(
-            "native.lua",
-            "plum.images.from_rgba(1,1,string.char(0,0,0,0))"
+            "count.lua",
+            "local images={} for i=1,65 do images[i]=plum.images.from_rgba(1,1,string.char(0,0,0,0)) end"
         )
         .unwrap_err()
         .category,
+        Category::Budget
+    );
+    host.lua.gc_collect().unwrap();
+    assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
+    assert_eq!(host.run("huge.lua", "plum.images.from_rgba(4096,4097,'')").unwrap_err().category, Category::Budget);
+    let budget = host.lua.app_data_ref::<NativeBudget>().unwrap().clone();
+    let held = budget.reserve(super::super::bridge::NATIVE_PLUGIN_BYTES).unwrap();
+    assert_eq!(
+        host.run("native.lua", "plum.images.from_rgba(1,1,string.char(0,0,0,0))").unwrap_err().category,
         Category::Budget
     );
     drop(held);
@@ -339,20 +277,12 @@ fn immutable_crop_resize_and_transform_have_exact_independent_pixels() {
         Plain::Boolean(true)
     );
     host.lua.gc_collect().unwrap();
+    assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
     assert_eq!(
-        host.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
-    assert_eq!(
-        host.run("expired-transform.lua", "held_transform:transform{}")
-            .unwrap_err()
-            .category,
+        host.run("expired-transform.lua", "held_transform:transform{}").unwrap_err().category,
         Category::Expired
     );
-    host.lua
-        .globals()
-        .set("held_transform", Value::Nil)
-        .unwrap();
+    host.lua.globals().set("held_transform", Value::Nil).unwrap();
     host.lua.gc_collect().unwrap();
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
 }
@@ -421,13 +351,7 @@ fn derived_image_workspace_and_handle_quotas_release_after_failure() {
     "#,
         )
         .unwrap_err();
-    assert!(
-        failure
-            .message
-            .contains("deliberate failure after allocations"),
-        "{}",
-        failure.message
-    );
+    assert!(failure.message.contains("deliberate failure after allocations"), "{}", failure.message);
     host.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), HANDLE_BYTES);
     host.lua.globals().set("held_derived", Value::Nil).unwrap();
@@ -483,26 +407,14 @@ fn malformed_truncated_and_oversized_images_fail_cleanly() {
     ] {
         let path = temp.path(name);
         std::fs::write(&path, bytes).unwrap();
-        let error = run(
-            &path,
-            "local f=plum.files.open();return plum.images.load(f)",
-        )
-        .unwrap_err();
+        let error = run(&path, "local f=plum.files.open();return plum.images.load(f)").unwrap_err();
         assert_eq!(error.category, Category::Runtime, "{error}");
         assert!(error.message.starts_with("decode:"), "{error}");
     }
     let path = temp.path("large.png");
-    std::fs::File::create(&path)
-        .unwrap()
-        .set_len(MAX_FILE_BYTES + 1)
-        .unwrap();
+    std::fs::File::create(&path).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
     assert_eq!(
-        run(
-            &path,
-            "local f=plum.files.open();return plum.images.load(f)"
-        )
-        .unwrap_err()
-        .category,
+        run(&path, "local f=plum.files.open();return plum.images.load(f)").unwrap_err().category,
         Category::Budget
     );
 }
@@ -513,21 +425,12 @@ fn animation_uses_first_frame_and_preflight_cancellation_stops_before_pixels() {
     {
         let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);
         for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
-            encoder
-                .encode_frame(image::Frame::new(
-                    RgbaImage::from_raw(1, 1, color.to_vec()).unwrap(),
-                ))
-                .unwrap();
+            encoder.encode_frame(image::Frame::new(RgbaImage::from_raw(1, 1, color.to_vec()).unwrap())).unwrap();
         }
     }
-    let decoded = crate::image_decode::decode(
-        Cursor::new(&bytes),
-        None,
-        crate::image_decode::BUILTIN,
-        |_| Ok(()),
-        || Ok(()),
-    )
-    .unwrap();
+    let decoded =
+        crate::image_decode::decode(Cursor::new(&bytes), None, crate::image_decode::BUILTIN, |_| Ok(()), || Ok(()))
+            .unwrap();
     assert_eq!(decoded.rgba.px, [[255, 0, 0, 255]]);
     let error = crate::image_decode::decode(
         Cursor::new(bytes),
@@ -556,13 +459,7 @@ fn basename_fallback_preserves_existing_bigtiff_support() {
     let temp = Temp::new();
     let path = temp.path("variant.tiff");
     std::fs::write(&path, bigtiff::grayscale_pixel()).unwrap();
-    let old = image::ImageReader::open(&path)
-        .unwrap()
-        .with_guessed_format()
-        .unwrap()
-        .decode()
-        .unwrap()
-        .to_rgba8();
+    let old = image::ImageReader::open(&path).unwrap().with_guessed_format().unwrap().decode().unwrap().to_rgba8();
     assert_eq!(old.into_raw(), [77, 77, 77, 255]);
     assert_eq!(run(&path,"local f=plum.files.open();local i=plum.images.load(f);local r,g,b,a=i:pixel(0,0);return r==77 and g==77 and b==77 and a==255").unwrap(),Plain::Boolean(true));
 }
@@ -572,11 +469,7 @@ fn high_depth_decode_preflight_counts_codec_and_external_raw_buffers() {
     let temp = Temp::new();
     let path = temp.path("large-float.tiff");
     std::fs::write(&path, bigtiff::rgba_float_header(3000, 3000)).unwrap();
-    let error = run(
-        &path,
-        "local f=plum.files.open();return plum.images.load(f)",
-    )
-    .unwrap_err();
+    let error = run(&path, "local f=plum.files.open();return plum.images.load(f)").unwrap_err();
     assert_eq!(error.category, Category::Budget, "{error}");
     assert!(error.message.contains("native memory quota"), "{error}");
 }
@@ -587,9 +480,7 @@ fn header_budget_does_not_prevent_a_larger_valid_pixel_payload() {
     let path = temp.path("large.png");
     let image = RgbaImage::from_pixel(1024, 1024, image::Rgba([7, 17, 29, 31]));
     let mut encoded = Cursor::new(Vec::new());
-    DynamicImage::ImageRgba8(image)
-        .write_to(&mut encoded, ImageFormat::Png)
-        .unwrap();
+    DynamicImage::ImageRgba8(image).write_to(&mut encoded, ImageFormat::Png).unwrap();
     assert!(encoded.get_ref().len() < 1024 * 1024);
     std::fs::write(&path, encoded.into_inner()).unwrap();
     assert_eq!(run(&path,"local f=plum.files.open();local i=plum.images.load(f);local r,g,b,a=i:pixel(1023,1023);return i:info().bytes==4194304 and r==7 and g==17 and b==29 and a==31").unwrap(),Plain::Boolean(true));
@@ -598,10 +489,7 @@ fn header_budget_does_not_prevent_a_larger_valid_pixel_payload() {
 #[test]
 fn sixteen_bit_png_and_tiff_preserve_previous_rgba8_conversion() {
     let temp = Temp::new();
-    for (format, name) in [
-        (ImageFormat::Png, "deep.png"),
-        (ImageFormat::Tiff, "deep.tiff"),
-    ] {
+    for (format, name) in [(ImageFormat::Png, "deep.png"), (ImageFormat::Tiff, "deep.tiff")] {
         let image = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(
             2,
             1,
@@ -609,9 +497,7 @@ fn sixteen_bit_png_and_tiff_preserve_previous_rgba8_conversion() {
         )
         .unwrap();
         let mut encoded = Cursor::new(Vec::new());
-        DynamicImage::ImageRgba16(image)
-            .write_to(&mut encoded, format)
-            .unwrap();
+        DynamicImage::ImageRgba16(image).write_to(&mut encoded, format).unwrap();
         let data = encoded.into_inner();
         let path = temp.path(name);
         std::fs::write(&path, &data).unwrap();
@@ -623,7 +509,11 @@ fn sixteen_bit_png_and_tiff_preserve_previous_rgba8_conversion() {
             .to_rgba8()
             .into_raw();
         let literal = old.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
-        assert_eq!(run(&path,&format!("local f=plum.files.open();return plum.images.load(f):row(0)==string.char({literal})")).unwrap(),Plain::Boolean(true));
+        assert_eq!(
+            run(&path, &format!("local f=plum.files.open();return plum.images.load(f):row(0)==string.char({literal})"))
+                .unwrap(),
+            Plain::Boolean(true)
+        );
     }
 }
 

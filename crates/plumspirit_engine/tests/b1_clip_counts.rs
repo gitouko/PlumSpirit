@@ -1,21 +1,14 @@
-//! v1.0-beta1 B1-0095 (contract §013-A, owner report + image7): a clip moved or
-//! copied to another Track / Subtrack keeps its notes, and every track counts
-//! the notes its clips play — never a false zero for the track that now hosts
+//! v1.0-beta1 B1-0095 (contract §013-A, owner report + image7): a clip moved or copied to another Track / Subtrack
+//! keeps its notes, and every track counts the notes its clips play — never a false zero for the track that now hosts
 //! the clip, never notes a track no longer plays.
 
 use plumspirit_engine::editor::clips::{add_clip, duplicate_clips, move_clips, resize_clip};
 use plumspirit_engine::history::{History, HistoryLimits, Operation};
-use plumspirit_engine::model::{
-    Bpm, ClipId, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, TrackId,
-};
+use plumspirit_engine::model::{Bpm, ClipId, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, TrackId};
 use plumspirit_engine::native::{LupControl, load_project, save_project};
 
 fn note(t: u64, p: u8) -> NoteRecord {
-    NoteRecord::new(
-        t,
-        240,
-        NoteAttrs::new(p, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-    )
+    NoteRecord::new(t, 240, NoteAttrs::new(p, 100, 0, 0, NoteOffKind::NoteOff).unwrap())
 }
 
 /// Track 1 (index 0) with 4,282 notes, its Subtrack 1 (index 1, empty) and a
@@ -23,24 +16,11 @@ fn note(t: u64, p: u8) -> NoteRecord {
 fn song() -> (PlumDocument, History) {
     let mut d = PlumDocument::new_project("clip counts".into(), Bpm::DEFAULT, 960);
     let mut h = History::new(HistoryLimits::default());
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
     d.add_track().unwrap();
     assert_eq!(d.tracks()[1].parent(), Some(d.tracks()[0].id()));
-    let recs: Vec<NoteRecord> = (0..4_282u64)
-        .map(|k| note(k * 30, 30 + (k % 60) as u8))
-        .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    let recs: Vec<NoteRecord> = (0..4_282u64).map(|k| note(k * 30, 30 + (k % 60) as u8)).collect();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     h.reset(true);
     (d, h)
 }
@@ -56,18 +36,13 @@ fn oracle(d: &PlumDocument, i: usize) -> usize {
         .iter()
         .map(|pc| {
             let (lo, hi) = pc.window();
-            pc.notes
-                .iter()
-                .filter(|n| n.start_tick >= lo && n.start_tick < hi)
-                .count()
+            pc.notes.iter().filter(|n| n.start_tick >= lo && n.start_tick < hi).count()
         })
         .sum()
 }
 
 fn counts(d: &PlumDocument) -> Vec<usize> {
-    let each: Vec<usize> = (0..d.track_count())
-        .map(|i| d.placed_note_count(i))
-        .collect();
+    let each: Vec<usize> = (0..d.track_count()).map(|i| d.placed_note_count(i)).collect();
     assert_eq!(d.placed_note_counts(), each, "one pass equals per track");
     each
 }

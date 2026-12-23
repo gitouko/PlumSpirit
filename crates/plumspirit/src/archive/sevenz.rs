@@ -1,24 +1,19 @@
 //! L-D01 (L-S10): 7z archives.
 //!
-//! The entries are decoded by `sevenz-rust2` (Apache-2.0; LZMA, LZMA2,
-//! BCJ / BCJ2 / delta filters and stored data — no AES, no C codecs), but
-//! only after [`survey`] has read the archive's own structure and bounded
-//! everything the crate would allocate from it: the start header is checked,
-//! the (possibly LZMA-compressed) header is at most [`HEADER_CAP`] bytes, the
-//! numbers of files, folders and packed streams are within the entry limit,
-//! and every LZMA / LZMA2 dictionary is within the xz limit before a single
-//! byte of a folder is decoded — a crafted archive cannot make a 2 GB PC
-//! allocate gigabytes. Encrypted folders, methods PlumSpirit does not ship
-//! (PPMd, bzip2, Deflate, Zstandard, …) and oversized dictionaries are
-//! reported per file; the other files still open. Solid folders decode in
-//! order, every entry drained so the next one starts at its own first byte.
+//! The entries are decoded by `sevenz-rust2` (Apache-2.0; LZMA, LZMA2, BCJ / BCJ2 / delta filters and stored data — no
+//! AES, no C codecs), but only after [`survey`] has read the archive's own structure and bounded everything the crate
+//! would allocate from it: the start header is checked, the (possibly LZMA-compressed) header is at most [`HEADER_CAP`]
+//! bytes, the numbers of files, folders and packed streams are within the entry limit, and every LZMA / LZMA2
+//! dictionary is within the xz limit before a single byte of a folder is decoded — a crafted archive cannot make a 2 GB
+//! PC allocate gigabytes. Encrypted folders, methods PlumSpirit does not ship (PPMd, bzip2, Deflate, Zstandard, …) and
+//! oversized dictionaries are reported per file; the other files still open. Solid folders decode in order, every entry
+//! drained so the next one starts at its own first byte.
 
 use super::*;
 use sevenz_rust2::{Archive, BlockDecoder, Password};
 use std::io::{Seek, SeekFrom};
 
-/// Bytes a 7z header may take, stored or decoded (a file list of 200 000
-/// entries with long names fits in a few MB).
+/// Bytes a 7z header may take, stored or decoded (a file list of 200 000 entries with long names fits in a few MB).
 pub const HEADER_CAP: u64 = 64 << 20;
 /// LZMA / LZMA2 dictionary a 7z folder may ask for: the xz limit.
 pub const DICT_CAP: u64 = XZ_MEM_LIMIT_KB as u64 * 1024;
@@ -47,8 +42,7 @@ const ID_COPY: &[u8] = &[0x00];
 const ID_LZMA: &[u8] = &[0x03, 0x01, 0x01];
 const ID_LZMA2: &[u8] = &[0x21];
 const ID_AES: &[u8] = &[0x06, 0xF1, 0x07, 0x01];
-/// Filters the decoder ships (delta, BCJ x86 / BCJ2 / PPC / IA64 / ARM /
-/// ARM-Thumb / SPARC / ARM64 / RISC-V).
+/// Filters the decoder ships (delta, BCJ x86 / BCJ2 / PPC / IA64 / ARM / ARM-Thumb / SPARC / ARM64 / RISC-V).
 const FILTERS: [&[u8]; 10] = [
     &[0x03],
     &[0x03, 0x03, 0x01, 0x03],
@@ -118,9 +112,9 @@ impl Refusal {
             Refusal::Encrypted => {
                 format!("{what} is encrypted (password protected) and was skipped.")
             }
-            Refusal::Method(m) => format!(
-                "{what} uses a compression method PlumSpirit cannot read ({m}) and was skipped."
-            ),
+            Refusal::Method(m) => {
+                format!("{what} uses a compression method PlumSpirit cannot read ({m}) and was skipped.")
+            }
             Refusal::Dictionary(d) => format!(
                 "{what} needs a {} LZMA dictionary, more than the {} PlumSpirit allows, and was skipped.",
                 dict_text(*d),
@@ -132,11 +126,7 @@ impl Refusal {
 
 /// A dictionary size for messages (4 GB − 1 reads "4 GB", not "3 GB").
 fn dict_text(d: u64) -> String {
-    if d >= 1 << 30 {
-        format!("{} GB", d.div_ceil(1 << 30))
-    } else {
-        format!("{} MB", d.div_ceil(1 << 20))
-    }
+    if d >= 1 << 30 { format!("{} GB", d.div_ceil(1 << 30)) } else { format!("{} MB", d.div_ceil(1 << 20)) }
 }
 
 /// The dictionary an LZMA2 property byte declares (bytes).
@@ -158,10 +148,7 @@ impl Folder {
             let id = c.id.as_slice();
             let dict = if id == ID_LZMA {
                 // LZMA allocates no more than the stream it decodes.
-                let d = c
-                    .props
-                    .get(1..5)
-                    .map(|p| u64::from(u32::from_le_bytes([p[0], p[1], p[2], p[3]])));
+                let d = c.props.get(1..5).map(|p| u64::from(u32::from_le_bytes([p[0], p[1], p[2], p[3]])));
                 let out = self.unpack.get(c.out_index).copied().unwrap_or(u64::MAX);
                 d.map(|d| d.min(out))
             } else if id == ID_LZMA2 {
@@ -270,11 +257,7 @@ impl<'a> Cur<'a> {
     /// A digest list for `n` streams; returns which ones are defined.
     fn digests(&mut self, n: u64) -> P<Vec<bool>> {
         let all = self.u8()?;
-        let defined = if all == 0 {
-            self.bits(n)?
-        } else {
-            vec![true; n as usize]
-        };
+        let defined = if all == 0 { self.bits(n)? } else { vec![true; n as usize] };
         let k = defined.iter().filter(|d| **d).count() as u64;
         self.take(k * 4)?;
         Ok(defined)
@@ -343,10 +326,8 @@ fn streams_info(c: &mut Cur) -> P<Streams> {
         let mut next = 0usize;
         for f in &mut s.folders {
             let end = next.saturating_add(f.packed_streams as usize);
-            let sizes = s
-                .pack_sizes
-                .get(next..end)
-                .ok_or(Bad::Damaged("folders read more packed streams than exist"))?;
+            let sizes =
+                s.pack_sizes.get(next..end).ok_or(Bad::Damaged("folders read more packed streams than exist"))?;
             f.packed = sizes.iter().fold(0u64, |a, b| a.saturating_add(*b));
             next = end;
         }
@@ -387,9 +368,7 @@ fn streams_info(c: &mut Cur) -> P<Streams> {
                     c.digests(unknown_crc)?;
                 }
                 _ => {
-                    return Err(Bad::Damaged(
-                        "unexpected data in the sub-stream information",
-                    ));
+                    return Err(Bad::Damaged("unexpected data in the sub-stream information"));
                 }
             }
             t = c.u8()?;
@@ -415,22 +394,14 @@ fn folder(c: &mut Cur) -> P<Folder> {
             return Err(Bad::Damaged("alternative coder methods are not supported"));
         }
         let id = c.take(u64::from(flag & 0x0F))?.to_vec();
-        let (i, o) = if flag & 0x10 != 0 {
-            (c.num()?, c.num()?)
-        } else {
-            (1, 1)
-        };
+        let (i, o) = if flag & 0x10 != 0 { (c.num()?, c.num()?) } else { (1, 1) };
         let props = if flag & 0x20 != 0 {
             let k = c.num()?;
             c.take(k)?.to_vec()
         } else {
             Vec::new()
         };
-        f.coders.push(Coder {
-            id,
-            props,
-            out_index: outs as usize,
-        });
+        f.coders.push(Coder { id, props, out_index: outs as usize });
         ins = ins.saturating_add(i);
         outs = outs.saturating_add(o);
         if ins > MAX_CODERS || outs > MAX_CODERS {
@@ -488,16 +459,12 @@ fn read_at(f: &mut File, pos: u64, buf: &mut [u8]) -> io::Result<()> {
     f.read_exact(buf)
 }
 
-/// Reads and bounds the structure of the 7z archive `f` (`len` bytes)
-/// before anything is decoded with the crate.
+/// Reads and bounds the structure of the 7z archive `f` (`len` bytes) before anything is decoded with the crate.
 pub fn survey(f: &mut File, len: u64, max: u64, what: &str) -> Result<Survey, ArchiveError> {
-    let damaged =
-        |why: &str| ArchiveError::Malformed(format!("{what} is damaged or incomplete ({why})."));
+    let damaged = |why: &str| ArchiveError::Malformed(format!("{what} is damaged or incomplete ({why})."));
     let bad = |b: Bad| match b {
         Bad::Damaged(why) => damaged(why),
-        Bad::TooMany(t) => ArchiveError::Limit(format!(
-            "{what} lists more than {max} {t}; it is not opened."
-        )),
+        Bad::TooMany(t) => ArchiveError::Limit(format!("{what} lists more than {max} {t}; it is not opened.")),
     };
     let io = |e: io::Error| unwrap_io(e, what);
     if len < 32 {
@@ -516,13 +483,11 @@ pub fn survey(f: &mut File, len: u64, max: u64, what: &str) -> Result<Survey, Ar
     }
     let crc = u32::from_le_bytes([start[8], start[9], start[10], start[11]]);
     if crc32fast::hash(&start[12..32]) != crc {
-        return Err(damaged(
-            if crc == 0 && start[12..32].iter().all(|b| *b == 0) {
-                "it was not completely written: the file list is missing"
-            } else {
-                "the start header checksum does not match"
-            },
-        ));
+        return Err(damaged(if crc == 0 && start[12..32].iter().all(|b| *b == 0) {
+            "it was not completely written: the file list is missing"
+        } else {
+            "the start header checksum does not match"
+        }));
     }
     let le64 = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes"));
     let (off, size) = (le64(&start[12..20]), le64(&start[20..28]));
@@ -547,11 +512,7 @@ pub fn survey(f: &mut File, len: u64, max: u64, what: &str) -> Result<Survey, Ar
         return Err(damaged("the file list checksum does not match"));
     }
     if header[0] == K_ENCODED_HEADER {
-        let mut c = Cur {
-            b: &header,
-            p: 1,
-            max,
-        };
+        let mut c = Cur { b: &header, p: 1, max };
         let s = streams_info(&mut c).map_err(bad)?;
         let [fo] = s.folders.as_slice() else {
             return Err(damaged("the compressed file list is not one folder"));
@@ -561,11 +522,7 @@ pub fn survey(f: &mut File, len: u64, max: u64, what: &str) -> Result<Survey, Ar
         }
         let [coder] = fo.coders.as_slice() else {
             return Ok(Survey::HeaderMethod(
-                fo.coders
-                    .iter()
-                    .map(|c| method_name(&c.id))
-                    .collect::<Vec<_>>()
-                    .join(" + "),
+                fo.coders.iter().map(|c| method_name(&c.id)).collect::<Vec<_>>().join(" + "),
             ));
         };
         if let Some(r) = fo.refusal() {
@@ -601,41 +558,22 @@ pub fn survey(f: &mut File, len: u64, max: u64, what: &str) -> Result<Survey, Ar
                 return Err(damaged("the file list's LZMA properties are too short"));
             }
             let dict = u32::from_le_bytes([props[1], props[2], props[3], props[4]]);
-            Box::new(
-                lzma_rust2::LzmaReader::new_with_props(input, unpack, props[0], dict, None)
-                    .map_err(io)?,
-            )
+            Box::new(lzma_rust2::LzmaReader::new_with_props(input, unpack, props[0], dict, None).map_err(io)?)
         } else if coder.id == ID_LZMA2 {
-            let dict = coder
-                .props
-                .first()
-                .copied()
-                .and_then(lzma2_dict)
-                .unwrap_or(0);
-            Box::new(lzma_rust2::Lzma2Reader::new(
-                input,
-                dict.min(u64::from(u32::MAX)) as u32,
-                None,
-            ))
+            let dict = coder.props.first().copied().and_then(lzma2_dict).unwrap_or(0);
+            Box::new(lzma_rust2::Lzma2Reader::new(input, dict.min(u64::from(u32::MAX)) as u32, None))
         } else {
             Box::new(input)
         };
         let mut plain = Vec::with_capacity(unpack as usize);
-        (&mut dec)
-            .take(unpack)
-            .read_to_end(&mut plain)
-            .map_err(io)?;
+        (&mut dec).take(unpack).read_to_end(&mut plain).map_err(io)?;
         if plain.len() as u64 != unpack {
             return Err(damaged("the compressed file list is cut off"));
         }
         drop(dec);
         header = plain;
     }
-    let mut c = Cur {
-        b: &header,
-        p: 0,
-        max,
-    };
+    let mut c = Cur { b: &header, p: 0, max };
     let (folders, files) = plain_header(&mut c).map_err(bad)?;
     Ok(Survey::Listed { folders, files })
 }
@@ -645,9 +583,7 @@ pub fn error(e: sevenz_rust2::Error, what: &str) -> ArchiveError {
     match e {
         sevenz_rust2::Error::Io(e, _) | sevenz_rust2::Error::FileOpen(e, _) => unwrap_io(e, what),
         sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => {
-            ArchiveError::Malformed(format!(
-                "{what} is encrypted (password protected); PlumSpirit cannot open it."
-            ))
+            ArchiveError::Malformed(format!("{what} is encrypted (password protected); PlumSpirit cannot open it."))
         }
         e => ArchiveError::Malformed(format!(
             "{what} is damaged or incomplete ({}).",
@@ -667,12 +603,7 @@ fn is_link(e: &sevenz_rust2::ArchiveEntry) -> bool {
 
 impl Walker<'_, '_> {
     /// The files of a 7z archive.
-    pub(super) fn walk_7z(
-        &mut self,
-        path: &Path,
-        chain: Vec<String>,
-        depth: usize,
-    ) -> Result<(), ArchiveError> {
+    pub(super) fn walk_7z(&mut self, path: &Path, chain: Vec<String>, depth: usize) -> Result<(), ArchiveError> {
         let what = format!("“{}”", chain.join(" › "));
         let mut f = self.open(path, &chain)?;
         let len = f.metadata().map_err(|e| unwrap_io(e, &what))?.len();
@@ -698,8 +629,7 @@ impl Walker<'_, '_> {
             }
         };
         let mut src = BufReader::with_capacity(1 << 16, f);
-        src.seek(SeekFrom::Start(0))
-            .map_err(|e| unwrap_io(e, &what))?;
+        src.seek(SeekFrom::Start(0)).map_err(|e| unwrap_io(e, &what))?;
         let password = Password::empty();
         let archive = Archive::read(&mut src, &password).map_err(|e| error(e, &what))?;
         if archive.blocks.len() != folders.len() {
@@ -716,11 +646,7 @@ impl Walker<'_, '_> {
                 let name = display_name(e.name());
                 let k = seen.entry(name.clone()).or_default();
                 *k += 1;
-                if *k > 1 {
-                    format!("{name} ({k})")
-                } else {
-                    name
-                }
+                if *k > 1 { format!("{name} ({k})") } else { name }
             })
             .collect();
         let chain_of = |k: usize| {
@@ -748,11 +674,7 @@ impl Walker<'_, '_> {
             let walked = dec.for_each_entries(&mut |entry, reader| {
                 let idx = k;
                 k += 1;
-                if entry.is_directory()
-                    || entry.is_anti_item()
-                    || !entry.has_stream()
-                    || entry.size() == 0
-                {
+                if entry.is_directory() || entry.is_anti_item() || !entry.has_stream() || entry.size() == 0 {
                     return Ok(true);
                 }
                 let chain2 = chain_of(idx);
@@ -761,8 +683,7 @@ impl Walker<'_, '_> {
                 m.compressed = Some(Box::new(move || packed));
                 let r = (|| {
                     if is_link(entry) {
-                        self.notes
-                            .push(format!("{what2} is a link and was skipped."));
+                        self.notes.push(format!("{what2} is a link and was skipped."));
                     } else {
                         let head = read_head(&mut m).map_err(|e| unwrap_io(e, &what2))?;
                         let used = detect(&head) != Format::Unknown;

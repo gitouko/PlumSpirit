@@ -14,42 +14,28 @@ pub(super) struct Simulation {
 impl Simulation {
     fn new(packets: Vec<(u32, u32, u64, bool)>) -> Arc<Self> {
         Arc::new(Self {
-            devices: vec![
-                windows::Device::fixture(0, "First"),
-                windows::Device::fixture(3, "Second"),
-            ],
+            devices: vec![windows::Device::fixture(0, "First"), windows::Device::fixture(3, "Second")],
             packets,
             opened: AtomicUsize::new(0),
             contexts: Mutex::new(Vec::new()),
         })
     }
     pub(super) fn open(
-        &self,
-        approved: windows::Approved,
-        capacity: usize,
-        lease: Arc<JobLease>,
-        budget: &NativeBudget,
+        &self, approved: windows::Approved, capacity: usize, lease: Arc<JobLease>, budget: &NativeBudget,
     ) -> Result<runtime::Input, runtime::Error> {
         if !self.devices.contains(approved.device()) {
             return Err(runtime::Error::Native(windows::Error::DeviceChanged));
         }
         let input = runtime::Input::fixture(lease, budget, capacity)?;
         self.opened.fetch_add(1, Ordering::AcqRel);
-        self.contexts
-            .lock()
-            .unwrap()
-            .push(Arc::downgrade(&input.context));
+        self.contexts.lock().unwrap().push(Arc::downgrade(&input.context));
         for &(packet, time, ns, overrun) in &self.packets {
             input.context.capture.ingest(packet, time, ns, overrun);
         }
         Ok(input)
     }
     fn empty(&self) -> bool {
-        self.contexts
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|w| w.upgrade().is_none())
+        self.contexts.lock().unwrap().iter().all(|w| w.upgrade().is_none())
     }
 }
 fn packets() -> Vec<(u32, u32, u64, bool)> {
@@ -61,19 +47,9 @@ fn packets() -> Vec<(u32, u32, u64, bool)> {
     ]
 }
 fn setup(
-    sim: Arc<Simulation>,
-    caps: Vec<Capability>,
-    interactive: bool,
-    client: Option<Client>,
+    sim: Arc<Simulation>, caps: Vec<Capability>, interactive: bool, client: Option<Client>,
 ) -> (Host, NativeBudget) {
-    let host = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Limits::default()
-        },
-        caps,
-    )
-    .unwrap();
+    let host = Host::new(Limits { memory: 8 * 1024 * 1024, ..Limits::default() }, caps).unwrap();
     let budget = NativeBudget::isolated(64 * 1024 * 1024);
     host.lua.set_app_data(budget.clone());
     let (file_client, _) = super::super::bridge::channel("test.midi");
@@ -89,27 +65,14 @@ fn setup(
     }
     (host, budget)
 }
-fn execute(
-    sim: Arc<Simulation>,
-    source: &str,
-    choices: Vec<Option<usize>>,
-) -> Result<Plain, ScriptError> {
+fn execute(sim: Arc<Simulation>, source: &str, choices: Vec<Option<usize>>) -> Result<Plain, ScriptError> {
     let (client, requests) = channel("test.midi");
     let source = source.to_owned();
     let worker_sim = Arc::clone(&sim);
     let worker = std::thread::spawn(move || {
-        let (host, budget) = setup(
-            worker_sim.clone(),
-            vec![Capability::ReadMidiInput],
-            true,
-            Some(client),
-        );
+        let (host, budget) = setup(worker_sim.clone(), vec![Capability::ReadMidiInput], true, Some(client));
         let result = host.run("midi-input.lua", &source);
-        assert_eq!(
-            budget.used(),
-            0,
-            "all scope resources must expire even from Lua globals"
-        );
+        assert_eq!(budget.used(), 0, "all scope resources must expire even from Lua globals");
         assert!(worker_sim.empty());
         result
     });
@@ -123,26 +86,17 @@ fn execute(
 
 #[test]
 fn input_capability_is_explicit_and_discovery_or_open_cannot_run_from_loading_or_other_grants() {
-    assert_eq!(
-        Capability::parse("midi.input"),
-        Some(Capability::ReadMidiInput)
-    );
+    assert_eq!(Capability::parse("midi.input"), Some(Capability::ReadMidiInput));
     assert_eq!(Capability::ALL.len(), 19);
     for (caps, interactive) in [
         (vec![], true),
         (vec![Capability::EmitMidi, Capability::ReadPlayback], true),
         (vec![Capability::ReadMidiInput], false),
     ] {
-        for source in [
-            "return plum.midi_input.devices()",
-            "return plum.midi_input.open()",
-        ] {
+        for source in ["return plum.midi_input.devices()", "return plum.midi_input.open()"] {
             let sim = Simulation::new(packets());
             let (host, budget) = setup(sim.clone(), caps.clone(), interactive, None);
-            assert_eq!(
-                host.run("denied.lua", source).unwrap_err().category,
-                Category::Capability
-            );
+            assert_eq!(host.run("denied.lua", source).unwrap_err().category, Category::Capability);
             assert_eq!(sim.opened.load(Ordering::Acquire), 0);
             assert_eq!(budget.used(), 0);
         }
@@ -176,10 +130,7 @@ fn device_discovery_is_bounded_plain_metadata_and_never_opens_or_confers_open_au
 #[test]
 fn consent_cancel_returns_nil_and_selected_device_receives_exact_packed_typed_time_columns() {
     let sim = Simulation::new(packets());
-    assert_eq!(
-        execute(sim, "return plum.midi_input.open()==nil", vec![None]).unwrap(),
-        Plain::Boolean(true)
-    );
+    assert_eq!(execute(sim, "return plum.midi_input.open()==nil", vec![None]).unwrap(), Plain::Boolean(true));
     let sim = Simulation::new(packets());
     assert_eq!(
         execute(
@@ -241,30 +192,16 @@ fn scope_end_eagerly_releases_native_input_even_when_userdata_is_retained_and_ne
     let sim = Simulation::new(packets());
     let child = sim.clone();
     let worker = std::thread::spawn(move || {
-        let (host, budget) = setup(
-            child.clone(),
-            vec![Capability::ReadMidiInput],
-            true,
-            Some(client),
-        );
-        host.run(
-            "retain.lua",
-            "saved=assert(plum.midi_input.open()); return saved:read(1).count",
-        )
-        .unwrap();
+        let (host, budget) = setup(child.clone(), vec![Capability::ReadMidiInput], true, Some(client));
+        host.run("retain.lua", "saved=assert(plum.midi_input.open()); return saved:read(1).count").unwrap();
         assert!(child.empty());
         assert_eq!(budget.used(), 0);
         assert_eq!(host.run("expired.lua","assert(not pcall(function() saved:read() end)); assert(not pcall(function() saved:info() end)); return not saved:close()").unwrap(),Plain::Boolean(true));
         host.lua.app_data_mut::<Session>().unwrap().interactive = true;
-        host.run("again.lua", "return plum.midi_input.open():read(4).count")
-            .unwrap()
+        host.run("again.lua", "return plum.midi_input.open():read(4).count").unwrap()
     });
     for _ in 0..2 {
-        requests
-            .recv_timeout(Duration::from_secs(4))
-            .unwrap()
-            .respond(None, true, Some(0))
-            .unwrap();
+        requests.recv_timeout(Duration::from_secs(4)).unwrap().respond(None, true, Some(0)).unwrap();
     }
     assert_eq!(worker.join().unwrap(), Plain::Integer(4));
     assert!(sim.empty());
@@ -277,12 +214,7 @@ fn denied_stale_canceled_and_invalid_choices_never_create_a_stream() {
         let sim = Simulation::new(packets());
         let child = sim.clone();
         let worker = std::thread::spawn(move || {
-            let (host, budget) = setup(
-                child.clone(),
-                vec![Capability::ReadMidiInput],
-                true,
-                Some(client),
-            );
+            let (host, budget) = setup(child.clone(), vec![Capability::ReadMidiInput], true, Some(client));
             let result = host.run("choice.lua", "return plum.midi_input.open()");
             assert_eq!(budget.used(), 0);
             result.unwrap_err()
@@ -290,39 +222,23 @@ fn denied_stale_canceled_and_invalid_choices_never_create_a_stream() {
         let request = requests.recv_timeout(Duration::from_secs(4)).unwrap();
         let expected = match mode {
             0 => {
-                assert_eq!(
-                    request.respond(None, false, Some(0)),
-                    Err(BridgeError::NotUserInvoked)
-                );
+                assert_eq!(request.respond(None, false, Some(0)), Err(BridgeError::NotUserInvoked));
                 Category::Capability
             }
             1 => {
                 assert_eq!(
-                    request.respond(
-                        Some(ProjectStamp {
-                            serial: 1,
-                            revision: 1
-                        }),
-                        true,
-                        Some(0)
-                    ),
+                    request.respond(Some(ProjectStamp { serial: 1, revision: 1 }), true, Some(0)),
                     Err(BridgeError::Expired)
                 );
                 Category::Expired
             }
             2 => {
                 request.lease.cancel_from_surface();
-                assert_eq!(
-                    request.respond(None, true, Some(0)),
-                    Err(BridgeError::Canceled)
-                );
+                assert_eq!(request.respond(None, true, Some(0)), Err(BridgeError::Canceled));
                 Category::Canceled
             }
             _ => {
-                assert_eq!(
-                    request.respond(None, true, Some(99)),
-                    Err(BridgeError::Unavailable)
-                );
+                assert_eq!(request.respond(None, true, Some(99)), Err(BridgeError::Unavailable));
                 Category::Runtime
             }
         };
@@ -335,29 +251,15 @@ fn denied_stale_canceled_and_invalid_choices_never_create_a_stream() {
 #[test]
 fn lua_failure_and_canceled_wait_discard_resources_and_never_leave_a_live_global_stream() {
     let sim = Simulation::new(packets());
-    let e = execute(
-        sim,
-        "saved=assert(plum.midi_input.open());error('intentional after open')",
-        vec![Some(0)],
-    )
-    .unwrap_err();
+    let e = execute(sim, "saved=assert(plum.midi_input.open());error('intentional after open')", vec![Some(0)])
+        .unwrap_err();
     assert!(e.message.contains("intentional after open"));
     let sim = Simulation::new(vec![]);
     let (client, requests) = channel("test.midi");
     let child = sim.clone();
     let worker = std::thread::spawn(move || {
-        let (host, budget) = setup(
-            child.clone(),
-            vec![Capability::ReadMidiInput],
-            true,
-            Some(client),
-        );
-        let e = host
-            .run(
-                "wait.lua",
-                "saved=plum.midi_input.open();return saved:read(1,1000)",
-            )
-            .unwrap_err();
+        let (host, budget) = setup(child.clone(), vec![Capability::ReadMidiInput], true, Some(client));
+        let e = host.run("wait.lua", "saved=plum.midi_input.open();return saved:read(1,1000)").unwrap_err();
         assert_eq!(budget.used(), 0);
         assert!(child.empty());
         e
@@ -381,16 +283,15 @@ fn four_discoveries_and_four_open_attempts_are_hard_cumulative_job_limits() {
     let (client, requests) = channel("test.midi");
     let worker = std::thread::spawn(move || {
         let (host, budget) = setup(sim, vec![Capability::ReadMidiInput], true, Some(client));
-        let r=host.run("open-cap.lua","for i=1,4 do assert(plum.midi_input.open()==nil) end;assert(not pcall(plum.midi_input.open));return true");
+        let r = host.run(
+            "open-cap.lua",
+            "for i=1,4 do assert(plum.midi_input.open()==nil) end;assert(not pcall(plum.midi_input.open));return true",
+        );
         assert_eq!(budget.used(), 0);
         r
     });
     for _ in 0..4 {
-        requests
-            .recv_timeout(Duration::from_secs(4))
-            .unwrap()
-            .respond(None, true, None)
-            .unwrap();
+        requests.recv_timeout(Duration::from_secs(4)).unwrap().respond(None, true, None).unwrap();
     }
     assert_eq!(worker.join().unwrap().unwrap(), Plain::Boolean(true));
 }
@@ -407,13 +308,7 @@ fn delivery_budget_closes_stream_without_partial_lua_result_and_shared_prompt_bu
                 "near_limit",
                 host.lua
                     .create_function(|lua, ()| {
-                        lua.app_data_ref::<Slot>()
-                            .unwrap()
-                            .job
-                            .as_ref()
-                            .unwrap()
-                            .delivered
-                            .set(MAX_DELIVERED - 1);
+                        lua.app_data_ref::<Slot>().unwrap().job.as_ref().unwrap().delivered.set(MAX_DELIVERED - 1);
                         Ok(())
                     })
                     .unwrap(),
@@ -423,11 +318,7 @@ fn delivery_budget_closes_stream_without_partial_lua_result_and_shared_prompt_bu
         assert_eq!(budget.used(), 0);
         r
     });
-    requests
-        .recv_timeout(Duration::from_secs(4))
-        .unwrap()
-        .respond(None, true, Some(0))
-        .unwrap();
+    requests.recv_timeout(Duration::from_secs(4)).unwrap().respond(None, true, Some(0)).unwrap();
     assert_eq!(worker.join().unwrap().unwrap(), Plain::Boolean(true));
     let lease = JobLease::fixture("test.midi", None, Duration::from_secs(1), true);
     for i in 0..super::super::bridge::MAX_DIALOGS_PER_JOB {
@@ -440,11 +331,7 @@ fn delivery_budget_closes_stream_without_partial_lua_result_and_shared_prompt_bu
 
 #[test]
 fn maximum_queue_streams_in_small_packed_pages_under_eight_mib_lua_without_event_loss() {
-    let sim = Simulation::new(
-        (0..4096)
-            .map(|i| (0x7f4090, i, i as u64 * 1_000_000, false))
-            .collect(),
-    );
+    let sim = Simulation::new((0..4096).map(|i| (0x7f4090, i, i as u64 * 1_000_000, false)).collect());
     assert_eq!(
         execute(
             sim,
@@ -464,15 +351,24 @@ fn maximum_queue_streams_in_small_packed_pages_under_eight_mib_lua_without_event
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (native MIDI input)")]
 fn real_script_worker_exposes_only_native_consent_and_cancel_before_device_open() {
     use crate::lua::worker::{ScriptJob, ScriptWorker};
-    let mut w = ScriptWorker::spawn(
-        Limits::default(),
-        vec![Capability::ReadMidiInput],
-        &crate::lua::Scripts::default(),
+    let mut w =
+        ScriptWorker::spawn(Limits::default(), vec![Capability::ReadMidiInput], &crate::lua::Scripts::default())
+            .unwrap();
+    w.submit_with_interaction(
+        ScriptJob {
+            file: "native-input-worker.lua".into(),
+            source:
+                "local d=plum.midi_input.devices();assert(type(d.devices)=='table');return plum.midi_input.open()==nil"
+                    .into(),
+            world: None,
+            time_limit: None,
+        },
+        true,
     )
     .unwrap();
-    w.submit_with_interaction(ScriptJob {file:"native-input-worker.lua".into(),source:"local d=plum.midi_input.devices();assert(type(d.devices)=='table');return plum.midi_input.open()==nil".into(),world:None,time_limit:None},true).unwrap();
     let until = Instant::now() + Duration::from_secs(4);
     let request = loop {
         if let Some(r) = w.poll_midi_input_request() {
@@ -503,17 +399,8 @@ fn published_midi_input_command_runs_with_real_host_packed_data_and_controlled_d
         .split("<!-- midi-input-example:end -->")
         .next()
         .unwrap();
-    let source = section
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
-    assert_eq!(
-        execute(Simulation::new(packets()), source, vec![Some(0)]).unwrap(),
-        Plain::Integer(1)
-    );
+    let source = section.split("```lua\n").nth(1).unwrap().split("```").next().unwrap();
+    assert_eq!(execute(Simulation::new(packets()), source, vec![Some(0)]).unwrap(), Plain::Integer(1));
 }
 
 #[path = "midi_input_laboratory_capture_tests.rs"]

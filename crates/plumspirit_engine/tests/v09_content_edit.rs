@@ -1,11 +1,8 @@
-//! V09-S11 step 2b (contract §041, §042; `docs/CLIP_PIANO_ROLL.md`): every
-//! note edit — the direct operations, prepared edits (move, Flip, Quantize,
-//! paste), a transform tool and a controller edit — can target an owned
-//! content edited on a track (`NoteTarget::Content`). The content's one
-//! store changes; the tracks' own notes and other contents never do. Undo /
-//! redo are exact, the journal replays the steps after a restart, linked
-//! placements play the edit, only that content's revision moves, and a
-//! deleted content is refused, changing nothing.
+//! V09-S11 step 2b (contract §041, §042; `docs/CLIP_PIANO_ROLL.md`): every note edit — the direct operations, prepared
+//! edits (move, Flip, Quantize, paste), a transform tool and a controller edit — can target an owned content edited on
+//! a track (`NoteTarget::Content`). The content's one store changes; the tracks' own notes and other contents never do.
+//! Undo / redo are exact, the journal replays the steps after a restart, linked placements play the edit, only that
+//! content's revision moves, and a deleted content is refused, changing nothing.
 
 use plumspirit_engine::editor::clips::{delete_clips, duplicate_clips};
 use plumspirit_engine::editor::{
@@ -14,28 +11,21 @@ use plumspirit_engine::editor::{
 use plumspirit_engine::history::journal::{Journal, identity, path_key};
 use plumspirit_engine::history::{History, HistoryError, HistoryLimits, Operation};
 use plumspirit_engine::model::{
-    Bpm, ClipId, ContentId, ContentRef, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument,
-    RankSetBuilder, Subchannel, SubchannelId,
+    Bpm, ClipId, ContentId, ContentRef, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, RankSetBuilder, Subchannel,
+    SubchannelId,
 };
 use plumspirit_engine::native::{LupControl, load_project, save_project};
 use plumspirit_engine::transform::registry::BuildCtx;
 use plumspirit_engine::transform::run::{build_operation, collect_for};
-use plumspirit_engine::transform::{
-    Ctx, Limits, ParamSet, ParamValue, TrackScope, run_kernel, tool,
-};
+use plumspirit_engine::transform::{Ctx, Limits, ParamSet, ParamValue, TrackScope, run_kernel, tool};
 use std::path::{Path, PathBuf};
 
 fn note(t: u64, p: u8, v: u8) -> NoteRecord {
-    NoteRecord::new(
-        t,
-        240,
-        NoteAttrs::new(p, v, 0, 0, NoteOffKind::NoteOff).unwrap(),
-    )
+    NoteRecord::new(t, 240, NoteAttrs::new(p, v, 0, 0, NoteOffKind::NoteOff).unwrap())
 }
 
-/// Two tracks with notes; track 1's notes are copied into content A (on
-/// track 1 at 10,000, and linked onto track 0 at 20,000), track 2's into
-/// content B (on track 0 at 30,000).
+/// Two tracks with notes; track 1's notes are copied into content A (on track 1 at 10,000, and linked onto track 0 at
+/// 20,000), track 2's into content B (on track 0 at 30,000).
 struct Song {
     doc: PlumDocument,
     a: ContentId,
@@ -46,14 +36,9 @@ fn song(h: &mut History) -> Song {
     let mut d = PlumDocument::new_project("content".into(), Bpm::DEFAULT, 960);
     d.add_track().unwrap();
     for (i, n) in [(0usize, 32u64), (1, 16)] {
-        let recs: Vec<NoteRecord> = (0..n)
-            .map(|k| note(k * 120 + 7, 40 + (k % 24) as u8 + i as u8, 60 + k as u8))
-            .collect();
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        let recs: Vec<NoteRecord> =
+            (0..n).map(|k| note(k * 120 + 7, 40 + (k % 24) as u8 + i as u8, 60 + k as u8)).collect();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     let t0 = d.track(0).unwrap().id();
     let t1 = d.track(1).unwrap().id();
@@ -71,28 +56,11 @@ fn song(h: &mut History) -> Song {
     Song { doc: d, a, b }
 }
 
-/// Everything an edit of content A must leave alone: both tracks' own notes
-/// and content B, as records.
+/// Everything an edit of content A must leave alone: both tracks' own notes and content B, as records.
 fn untouched(d: &PlumDocument, b: ContentId) -> Vec<Vec<NoteRecord>> {
-    let mut v: Vec<Vec<NoteRecord>> = (0..d.track_count())
-        .map(|i| {
-            d.track(i)
-                .unwrap()
-                .notes
-                .iter()
-                .map(|n| n.record())
-                .collect()
-        })
-        .collect();
-    v.push(
-        d.clips()
-            .content(b)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.record())
-            .collect(),
-    );
+    let mut v: Vec<Vec<NoteRecord>> =
+        (0..d.track_count()).map(|i| d.track(i).unwrap().notes.iter().map(|n| n.record()).collect()).collect();
+    v.push(d.clips().content(b).unwrap().notes.iter().map(|n| n.record()).collect());
     v
 }
 
@@ -108,55 +76,30 @@ fn ranks(r: &[usize]) -> plumspirit_engine::model::RankSet {
     b.finish()
 }
 
-/// One edit of the sequence: selection set up first (not undoable state),
-/// then the operation.
+/// One edit of the sequence: selection set up first (not undoable state), then the operation.
 type Step = (&'static str, fn(&mut PlumDocument, NoteTarget) -> Operation);
 
 fn steps() -> Vec<Step> {
     vec![
-        ("draw", |_, t| Operation::InsertNote {
-            track: t,
-            record: note(5_000, 70, 90),
-        }),
+        ("draw", |_, t| Operation::InsertNote { track: t, record: note(5_000, 70, 90) }),
         ("velocity", |d, t| {
             select_all(d, t);
-            Operation::SetVelocity {
-                track: t,
-                velocity: 33,
-            }
+            Operation::SetVelocity { track: t, velocity: 33 }
         }),
-        ("gate", |_, t| Operation::SetDuration {
-            track: t,
-            duration: 100,
+        ("gate", |_, t| Operation::SetDuration { track: t, duration: 100 }),
+        ("resize", |_, t| Operation::Resize { track: t, delta: 20 }),
+        ("channel", |_, t| Operation::SetChannel { track: t, channel: 5 }),
+        ("add subchannel to the host", |_, _| Operation::AddSubchannels {
+            track: 1,
+            subs: vec![Subchannel::new(SubchannelId(1), 3)],
         }),
-        ("resize", |_, t| Operation::Resize {
-            track: t,
-            delta: 20,
-        }),
-        ("channel", |_, t| Operation::SetChannel {
-            track: t,
-            channel: 5,
-        }),
-        ("add subchannel to the host", |_, _| {
-            Operation::AddSubchannels {
-                track: 1,
-                subs: vec![Subchannel::new(SubchannelId(1), 3)],
-            }
-        }),
-        ("subchannel", |_, t| Operation::SetSubchannel {
-            track: t,
-            sub: SubchannelId(1),
-            set_channel: true,
-        }),
+        ("subchannel", |_, t| Operation::SetSubchannel { track: t, sub: SubchannelId(1), set_channel: true }),
         ("velocities", |_, t| Operation::SetVelocities {
             track: t,
             ranks: ranks(&[0, 1, 2]),
             values: vec![10, 20, 30],
         }),
-        ("erase", |_, t| Operation::EraseNotes {
-            track: t,
-            ranks: ranks(&[3, 4]),
-        }),
+        ("erase", |_, t| Operation::EraseNotes { track: t, ranks: ranks(&[3, 4]) }),
         ("move", |d, t| {
             select_all(d, t);
             Operation::Prepared {
@@ -176,11 +119,7 @@ fn steps() -> Vec<Step> {
             edit: editor::prepare_quantize(
                 d,
                 t,
-                &QuantizeSpec {
-                    mode: QuantizeMode::Ticks,
-                    grid: 240,
-                    origin: 0,
-                },
+                &QuantizeSpec { mode: QuantizeMode::Ticks, grid: 240, origin: 0 },
                 EditControl::default(),
             )
             .unwrap(),
@@ -189,10 +128,7 @@ fn steps() -> Vec<Step> {
         ("paste", |d, t| {
             let view = editor::note_view(d, t).unwrap();
             let clip = Clipboard::copy_selected(view).unwrap().unwrap();
-            Operation::Prepared {
-                edit: clip.prepare_paste(d, t, 60_000).unwrap(),
-                label: "Paste",
-            }
+            Operation::Prepared { edit: clip.prepare_paste(d, t, 60_000).unwrap(), label: "Paste" }
         }),
         ("transform tool", |d, t| {
             let def = tool("transpose").unwrap();
@@ -201,42 +137,21 @@ fn steps() -> Vec<Step> {
             let scope = [TrackScope::of(t, false)];
             let src = collect_for(def, d, &scope, 10_000_000).unwrap();
             let ctx = Ctx::simple(960);
-            let b = BuildCtx {
-                ctx: &ctx,
-                stats: &src.stats,
-                tracks: &src.tracks,
-            };
+            let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
             let k = def.kernel(&values, &b).unwrap();
-            let run = run_kernel(
-                k.as_ref(),
-                &src,
-                def.boundary(&values),
-                &Limits::default(),
-                None,
-            )
-            .unwrap();
+            let run =
+                run_kernel(k.as_ref(), &src, def.boundary(&values), &Limits::preview(Some(1 << 30)), None).unwrap();
             build_operation(d, &run, "Transpose").unwrap()
         }),
         ("controller", |d, t| {
             let view = editor::note_view(d, t).unwrap();
             Operation::Events {
-                edit: editor::controllers::prepare_set(
-                    view,
-                    ControllerKind::Cc(7),
-                    0,
-                    None,
-                    480,
-                    100,
-                )
-                .unwrap(),
+                edit: editor::controllers::prepare_set(view, ControllerKind::Cc(7), 0, None, 480, 100).unwrap(),
                 label: "Set Controller",
             }
         }),
         ("delete", |d, t| {
-            editor::notes_mut(d, t)
-                .unwrap()
-                .select_ranks(&ranks(&[0, 5]))
-                .unwrap();
+            editor::notes_mut(d, t).unwrap().select_ranks(&ranks(&[0, 5])).unwrap();
             Operation::DeleteSelected { track: t }
         }),
     ]
@@ -245,10 +160,7 @@ fn steps() -> Vec<Step> {
 /// Runs every step on content A (edited on track 1), checking that each is
 /// one undo step that changes A only; returns the state after each step.
 fn edit_content(s: &mut Song, h: &mut History) -> Vec<u64> {
-    let target = NoteTarget::Content {
-        host: 1,
-        content: s.a,
-    };
+    let target = NoteTarget::Content { host: 1, content: s.a };
     let mut states = vec![s.doc.state_fingerprint()];
     for (name, step) in steps() {
         let keep = untouched(&s.doc, s.b);
@@ -256,32 +168,19 @@ fn edit_content(s: &mut Song, h: &mut History) -> Vec<u64> {
         let rev = s.doc.content_revision(ContentRef::Owned(s.a)).unwrap();
         let others = (
             s.doc.content_revision(ContentRef::Owned(s.b)).unwrap(),
-            s.doc
-                .content_revision(ContentRef::Track(s.doc.track(0).unwrap().id()))
-                .unwrap(),
-            s.doc
-                .content_revision(ContentRef::Track(s.doc.track(1).unwrap().id()))
-                .unwrap(),
+            s.doc.content_revision(ContentRef::Track(s.doc.track(0).unwrap().id())).unwrap(),
+            s.doc.content_revision(ContentRef::Track(s.doc.track(1).unwrap().id())).unwrap(),
         );
         let before = h.undo_len();
         let op = step(&mut s.doc, target);
-        h.apply(&mut s.doc, op)
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        h.apply(&mut s.doc, op).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(h.undo_len(), before + 1, "{name}: one undo step");
-        assert_eq!(
-            untouched(&s.doc, s.b),
-            keep,
-            "{name}: only content A changes"
-        );
+        assert_eq!(untouched(&s.doc, s.b), keep, "{name}: only content A changes");
         assert_eq!(
             (
                 s.doc.content_revision(ContentRef::Owned(s.b)).unwrap(),
-                s.doc
-                    .content_revision(ContentRef::Track(s.doc.track(0).unwrap().id()))
-                    .unwrap(),
-                s.doc
-                    .content_revision(ContentRef::Track(s.doc.track(1).unwrap().id()))
-                    .unwrap(),
+                s.doc.content_revision(ContentRef::Track(s.doc.track(0).unwrap().id())).unwrap(),
+                s.doc.content_revision(ContentRef::Track(s.doc.track(1).unwrap().id())).unwrap(),
             ),
             others,
             "{name}: other contents keep their revision"
@@ -317,15 +216,7 @@ fn undo_redo_exactly(d: &mut PlumDocument, h: &mut History, states: &[u64]) {
 fn every_kind_of_note_edit_changes_only_the_owned_content_with_exact_undo() {
     let mut h = History::default();
     let mut s = song(&mut h);
-    let a0: Vec<NoteRecord> = s
-        .doc
-        .clips()
-        .content(s.a)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| n.record())
-        .collect();
+    let a0: Vec<NoteRecord> = s.doc.clips().content(s.a).unwrap().notes.iter().map(|n| n.record()).collect();
     let states = edit_content(&mut s, &mut h);
     let a = s.doc.clips().content(s.a).unwrap();
     assert_ne!(a.notes.iter().map(|n| n.record()).collect::<Vec<_>>(), a0);
@@ -343,22 +234,8 @@ fn a_track_target_still_edits_the_tracks_own_notes() {
     let mut s = song(&mut h);
     let a = untouched(&s.doc, s.a);
     select_all(&mut s.doc, NoteTarget::Track(0));
-    h.apply(
-        &mut s.doc,
-        Operation::SetVelocity {
-            track: 0.into(),
-            velocity: 11,
-        },
-    )
-    .unwrap();
-    assert!(
-        s.doc
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .all(|n| n.attrs.velocity() == 11)
-    );
+    h.apply(&mut s.doc, Operation::SetVelocity { track: 0.into(), velocity: 11 }).unwrap();
+    assert!(s.doc.track(0).unwrap().notes.iter().all(|n| n.attrs.velocity() == 11));
     let after = untouched(&s.doc, s.a);
     assert_ne!(after[0], a[0]);
     assert_eq!(after[1..], a[1..], "track 1 and content A unchanged");
@@ -382,8 +259,7 @@ fn reopen(file: &Path, jpath: &Path) -> (PlumDocument, History) {
     (doc, h)
 }
 
-/// The journal writes a content host (`2^32 + id`) for every step: after a
-/// restart each one undoes and redoes exactly.
+/// The journal writes a content host (`2^32 + id`) for every step: after a restart each one undoes and redoes exactly.
 #[test]
 fn content_edits_survive_a_restart_in_the_journal() {
     let d0 = dir("restart");
@@ -421,9 +297,7 @@ fn content_edits_survive_a_restart_in_the_journal() {
 /// Notes the exported image plays (every placement flattened).
 fn exported_notes(d: &PlumDocument) -> usize {
     let img = d.materialize_placements();
-    (0..img.track_count())
-        .map(|i| img.track(i).unwrap().notes.len())
-        .sum()
+    (0..img.track_count()).map(|i| img.track(i).unwrap().notes.len()).sum()
 }
 
 #[test]
@@ -433,23 +307,9 @@ fn both_linked_placements_play_an_edit_of_their_content() {
     assert_eq!(s.doc.clips().placements_of(ContentRef::Owned(s.a)).len(), 2);
     let before = exported_notes(&s.doc);
     // Edited through the placement on track 0 this time.
-    let target = NoteTarget::Content {
-        host: 0,
-        content: s.a,
-    };
-    h.apply(
-        &mut s.doc,
-        Operation::InsertNote {
-            track: target,
-            record: note(100, 90, 90),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        exported_notes(&s.doc),
-        before + 2,
-        "the one new note plays in both placements"
-    );
+    let target = NoteTarget::Content { host: 0, content: s.a };
+    h.apply(&mut s.doc, Operation::InsertNote { track: target, record: note(100, 90, 90) }).unwrap();
+    assert_eq!(exported_notes(&s.doc), before + 2, "the one new note plays in both placements");
     let placed: Vec<_> = (0..s.doc.track_count())
         .flat_map(|i| {
             s.doc
@@ -471,57 +331,22 @@ fn both_linked_placements_play_an_edit_of_their_content() {
 fn an_edit_of_a_deleted_content_is_refused_and_changes_nothing() {
     let mut h = History::default();
     let mut s = song(&mut h);
-    let target = NoteTarget::Content {
-        host: 1,
-        content: s.a,
-    };
+    let target = NoteTarget::Content { host: 1, content: s.a };
     select_all(&mut s.doc, target);
     // Prepared before the content goes away.
     let moved = editor::prepare_move(&s.doc, target, 10, 0, EditControl::default()).unwrap();
-    let ids: Vec<ClipId> = s
-        .doc
-        .clips()
-        .placements_of(ContentRef::Owned(s.a))
-        .iter()
-        .map(|p| p.id)
-        .collect();
+    let ids: Vec<ClipId> = s.doc.clips().placements_of(ContentRef::Owned(s.a)).iter().map(|p| p.id).collect();
     let op = delete_clips(&s.doc, &ids).unwrap();
     h.apply(&mut s.doc, op).unwrap();
     assert!(s.doc.clips().content(s.a).is_none(), "no orphan content");
     let fp = s.doc.state_fingerprint();
     let n = h.undo_len();
-    let stale = |r: Result<_, HistoryError>| {
-        assert!(
-            matches!(r, Err(HistoryError::Edit(EditError::Stale))),
-            "{r:?}"
-        )
-    };
-    stale(h.apply(
-        &mut s.doc,
-        Operation::Prepared {
-            edit: moved,
-            label: "Move",
-        },
-    ));
-    stale(h.apply(
-        &mut s.doc,
-        Operation::InsertNote {
-            track: target,
-            record: note(0, 60, 60),
-        },
-    ));
-    stale(h.apply(
-        &mut s.doc,
-        Operation::SetVelocity {
-            track: target,
-            velocity: 5,
-        },
-    ));
+    let stale = |r: Result<_, HistoryError>| assert!(matches!(r, Err(HistoryError::Edit(EditError::Stale))), "{r:?}");
+    stale(h.apply(&mut s.doc, Operation::Prepared { edit: moved, label: "Move" }));
+    stale(h.apply(&mut s.doc, Operation::InsertNote { track: target, record: note(0, 60, 60) }));
+    stale(h.apply(&mut s.doc, Operation::SetVelocity { track: target, velocity: 5 }));
     stale(h.apply(&mut s.doc, Operation::DeleteSelected { track: target }));
-    assert_eq!(
-        editor::note_view(&s.doc, target).err(),
-        Some(EditError::Stale)
-    );
+    assert_eq!(editor::note_view(&s.doc, target).err(), Some(EditError::Stale));
     assert_eq!(s.doc.state_fingerprint(), fp, "nothing changed");
     assert_eq!(h.undo_len(), n, "nothing recorded");
     // Undoing the delete brings the content back, and with it the target.
@@ -529,14 +354,7 @@ fn an_edit_of_a_deleted_content_is_refused_and_changes_nothing() {
     assert!(editor::note_view(&s.doc, target).is_ok());
     // A host track that does not exist is refused like before.
     assert_eq!(
-        editor::note_view(
-            &s.doc,
-            NoteTarget::Content {
-                host: 9,
-                content: s.a
-            }
-        )
-        .err(),
+        editor::note_view(&s.doc, NoteTarget::Content { host: 9, content: s.a }).err(),
         Some(EditError::NoSuchTrack)
     );
 }

@@ -1,12 +1,9 @@
-//! The Tracks / Subtracks / Folders API, reads (v1.0-beta1 B1-0027,
-//! `docs/LUA_API.md` "Tracks").
+//! The Tracks / Subtracks / Folders API, reads (v1.0-beta1 B1-0027, `docs/LUA_API.md` "Tracks").
 //!
-//! Track handles read the track tree in list (depth-first) order: parent,
-//! children, depth, folder, name, label, color, Mute / Solo, collapse and
-//! visibility, note and clip counts, the default MIDI channel and the
-//! subchannels with their MIDI channels (the logical → export mapping: a
-//! note keeps its own channel; a subchannel's channel is what its new notes
-//! get). Folder and subchannel handles read their own fields.
+//! Track handles read the track tree in list (depth-first) order: parent, children, depth, folder, name, label, color,
+//! Mute / Solo, collapse and visibility, note and clip counts, the default MIDI channel and the subchannels with their
+//! MIDI channels (the logical → export mapping: a note keeps its own channel; a subchannel's channel is what its new
+//! notes get). Folder and subchannel handles read their own fields.
 
 use mlua::{Lua, UserDataMethods, Value};
 use plumspirit_engine::model::{PlumDocument, Track, TrackId};
@@ -49,8 +46,7 @@ fn collapsed(w: &World, id: TrackId) -> bool {
     w.info.collapsed.binary_search(&id.0).is_ok()
 }
 
-/// Shown in the Track List: no collapsed ancestor and not in a collapsed
-/// folder.
+/// Shown in the Track List: no collapsed ancestor and not in a collapsed folder.
 fn visible(w: &World, doc: &PlumDocument, index: usize) -> bool {
     let mut i = index;
     let mut guard = doc.track_count();
@@ -71,22 +67,16 @@ fn visible(w: &World, doc: &PlumDocument, index: usize) -> bool {
     folder == 0 || !doc.project().folders_collapsed.contains(&folder)
 }
 
-/// The Track List's rows top to bottom: the Conductor, then tracks with a
-/// folder header before each run of a folder's top-level tracks (an empty
-/// folder before its anchor track, or at the end). `only_visible` leaves out
-/// what collapsed tracks and folded folders hide (the app's own row list).
+/// The Track List's rows top to bottom: the Conductor, then tracks with a folder header before each run of a folder's
+/// top-level tracks (an empty folder before its anchor track, or at the end). `only_visible` leaves out what collapsed
+/// tracks and folded folders hide (the app's own row list).
 fn rows(w: &World, doc: &PlumDocument, only_visible: bool) -> Vec<super::handles::Handle> {
     let mut out = vec![w.conductor()];
     if only_visible {
-        let collapsed: std::collections::HashSet<TrackId> =
-            w.info.collapsed.iter().map(|&id| TrackId(id)).collect();
+        let collapsed: std::collections::HashSet<TrackId> = w.info.collapsed.iter().map(|&id| TrackId(id)).collect();
         let ordinals = doc.track_ordinals();
         for row in crate::app::hierarchy::visible_rows(doc, &collapsed, &ordinals) {
-            let h = if row.header {
-                w.folder(row.folder)
-            } else {
-                w.track_at(row.index)
-            };
+            let h = if row.header { w.folder(row.folder) } else { w.track_at(row.index) };
             out.extend(h);
         }
         return out;
@@ -103,11 +93,7 @@ fn rows(w: &World, doc: &PlumDocument, only_visible: bool) -> Vec<super::handles
     let mut current = 0u32;
     for (i, t) in doc.tracks().iter().enumerate() {
         if t.parent().is_none() {
-            for f in folders
-                .folders()
-                .iter()
-                .filter(|f| !members.contains(&f.id) && f.anchor == Some(t.id()))
-            {
+            for f in folders.folders().iter().filter(|f| !members.contains(&f.id) && f.anchor == Some(t.id())) {
                 out.extend(w.folder(f.id));
                 shown_empty.insert(f.id);
                 current = 0;
@@ -130,8 +116,7 @@ fn rows(w: &World, doc: &PlumDocument, only_visible: bool) -> Vec<super::handles
     out
 }
 
-/// A clip's colour (its own, else its track's) as `{ r, g, b, custom }`;
-/// `None` for other handles.
+/// A clip's colour (its own, else its track's) as `{ r, g, b, custom }`; `None` for other handles.
 fn clip_color(lua: &Lua, this: &LuaHandle) -> mlua::Result<Option<mlua::Table>> {
     if !matches!(this.0.target(), super::handles::Target::Clip(_)) {
         return Ok(None);
@@ -157,13 +142,10 @@ fn clip_color(lua: &Lua, this: &LuaHandle) -> mlua::Result<Option<mlua::Table>> 
     })
 }
 
-/// Registers the track, folder and subchannel methods (and `name` /
-/// `id` for every family that has them).
+/// Registers the track, folder and subchannel methods (and `name` / `id` for every family that has them).
 pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     fn track<R>(
-        lua: &Lua,
-        this: &LuaHandle,
-        name: &str,
+        lua: &Lua, this: &LuaHandle, name: &str,
         f: impl FnOnce(&World, &PlumDocument, usize, &Track) -> mlua::Result<R>,
     ) -> mlua::Result<R> {
         with_world(lua, &this.0, |w, r| match r {
@@ -179,10 +161,9 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
                 Resolved::Track { track, .. } => track.name().unwrap_or("").to_owned(),
                 Resolved::Folder(f) => f.name.clone(),
                 Resolved::Group(g) => g.name.clone().unwrap_or_default(),
-                Resolved::Subchannel { sub, .. } => sub
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("Subchannel {}", sub.id.number())),
+                Resolved::Subchannel { sub, .. } => {
+                    sub.name.clone().unwrap_or_else(|| format!("Subchannel {}", sub.id.number()))
+                }
                 Resolved::Clip(p) => p.name.clone().unwrap_or_default(),
                 Resolved::Content(c) => c.name.clone().unwrap_or_default(),
                 Resolved::Conductor(_) => "Conductor".to_owned(),
@@ -204,26 +185,15 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
     });
 
     // --- tracks
-    m.add_method("label", |lua, this, ()| {
-        track(lua, this, "label", |_, d, i, _| Ok(d.track_label(i)))
-    });
-    m.add_method("index", |lua, this, ()| {
-        track(lua, this, "index", |_, _, i, _| Ok(i as i64 + 1))
-    });
-    m.add_method("depth", |lua, this, ()| {
-        track(lua, this, "depth", |_, d, i, _| Ok(depth_of(d, i) as i64))
-    });
+    m.add_method("label", |lua, this, ()| track(lua, this, "label", |_, d, i, _| Ok(d.track_label(i))));
+    m.add_method("index", |lua, this, ()| track(lua, this, "index", |_, _, i, _| Ok(i as i64 + 1)));
+    m.add_method("depth", |lua, this, ()| track(lua, this, "depth", |_, d, i, _| Ok(depth_of(d, i) as i64)));
     m.add_method("parent", |lua, this, ()| {
-        track(lua, this, "parent", |w, _, _, t| {
-            handle_or_nil(lua, t.parent().and_then(|p| w.track(p)))
-        })
+        track(lua, this, "parent", |w, _, _, t| handle_or_nil(lua, t.parent().and_then(|p| w.track(p))))
     });
     m.add_method("children", |lua, this, ()| {
         track(lua, this, "children", |w, d, i, _| {
-            handle_list(
-                lua,
-                d.children_of(i).into_iter().filter_map(|c| w.track_at(c)),
-            )
+            handle_list(lua, d.children_of(i).into_iter().filter_map(|c| w.track_at(c)))
         })
     });
     m.add_method("folder", |lua, this, ()| {
@@ -239,8 +209,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
         }
         track(lua, this, "color", |w, _, _, t| {
             let custom = t.props().onion_color;
-            let [r, g, b] =
-                custom.unwrap_or_else(|| crate::ui::theme::auto_track_rgb(t.id().0, w.info.dark));
+            let [r, g, b] = custom.unwrap_or_else(|| crate::ui::theme::auto_track_rgb(t.id().0, w.info.dark));
             let c = lua.create_table()?;
             c.set("r", i64::from(r))?;
             c.set("g", i64::from(g))?;
@@ -257,9 +226,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
             _ => Err(not_for("mute", &this.0)),
         })
     });
-    m.add_method("solo", |lua, this, ()| {
-        track(lua, this, "solo", |_, _, _, t| Ok(t.solo))
-    });
+    m.add_method("solo", |lua, this, ()| track(lua, this, "solo", |_, _, _, t| Ok(t.solo)));
     m.add_method("collapsed", |lua, this, ()| {
         with_world(lua, &this.0, |w, r| match r {
             Resolved::Track { track, .. } => Ok(collapsed(w, track.id())),
@@ -267,9 +234,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
             _ => Err(not_for("collapsed", &this.0)),
         })
     });
-    m.add_method("visible", |lua, this, ()| {
-        track(lua, this, "visible", |w, d, i, _| Ok(visible(w, d, i)))
-    });
+    m.add_method("visible", |lua, this, ()| track(lua, this, "visible", |w, d, i, _| Ok(visible(w, d, i))));
     m.add_method("note_count", |lua, this, ()| {
         with_world(lua, &this.0, |w, r| match r {
             // What the track plays: its clips' windows (B1-S06).
@@ -280,29 +245,17 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
         })
     });
     m.add_method("stored_note_count", |lua, this, ()| {
-        track(lua, this, "stored_note_count", |_, _, _, t| {
-            Ok(t.notes.len() as i64)
-        })
+        track(lua, this, "stored_note_count", |_, _, _, t| Ok(t.notes.len() as i64))
     });
     m.add_method("clip_count", |lua, this, ()| {
-        track(lua, this, "clip_count", |_, d, i, _| {
-            Ok(d.placements_on(i).len() as i64)
-        })
+        track(lua, this, "clip_count", |_, d, i, _| Ok(d.placements_on(i).len() as i64))
     });
     m.add_method("default_channel", |lua, this, ()| {
-        track(lua, this, "default_channel", |_, _, _, t| {
-            Ok(i64::from(t.props().default_channel))
-        })
+        track(lua, this, "default_channel", |_, _, _, t| Ok(i64::from(t.props().default_channel)))
     });
     m.add_method("subchannels", |lua, this, ()| {
         track(lua, this, "subchannels", |w, _, _, t| {
-            handle_list(
-                lua,
-                t.subchannels()
-                    .entries()
-                    .iter()
-                    .filter_map(|s| w.subchannel(t.id(), s.id)),
-            )
+            handle_list(lua, t.subchannels().entries().iter().filter_map(|s| w.subchannel(t.id(), s.id)))
         })
     });
 
@@ -320,9 +273,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
                         .filter_map(|t| w.track(t.id())),
                 )
             }
-            Resolved::Project(d) => {
-                handle_list(lua, (0..d.track_count()).filter_map(|i| w.track_at(i)))
-            }
+            Resolved::Project(d) => handle_list(lua, (0..d.track_count()).filter_map(|i| w.track_at(i))),
             _ => Err(not_for("tracks", &this.0)),
         })
     });
@@ -355,11 +306,7 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
                     ));
                 }
             };
-            let color = w
-                .info
-                .note_palette
-                .entry(sub.id.0, velocity, w.info.dark)
-                .fill;
+            let color = w.info.note_palette.entry(sub.id.0, velocity, w.info.dark).fill;
             let out = lua.create_table_with_capacity(0, 3)?;
             out.set("r", color.r())?;
             out.set("g", color.g())?;

@@ -5,42 +5,29 @@ use std::rc::Rc;
 fn inspect(h: &Host, f: impl Fn(&Arc<Resource>) -> mlua::Result<()> + 'static) {
     h.lua
         .globals()
-        .set(
-            "inspect",
-            h.lua
-                .create_function(move |_, u: AnyUserData| f(&u.borrow::<UiImage>()?.0))
-                .unwrap(),
-        )
+        .set("inspect", h.lua.create_function(move |_, u: AnyUserData| f(&u.borrow::<UiImage>()?.0)).unwrap())
         .unwrap();
 }
-const SOURCE: &str = "local src=plum.images.from_rgba(2,2,string.char(255,0,0,255,0,255,0,128,0,0,255,0,10,20,30,255));";
+const SOURCE: &str =
+    "local src=plum.images.from_rgba(2,2,string.char(255,0,0,255,0,255,0,128,0,0,255,0,10,20,30,255));";
 #[test]
 fn ui_image_permission_user_scope_strict_options_and_opaque_primitive_validation() {
     let (h, _) = host(false, true);
     assert_eq!(
-        h.run("denied.lua", &(SOURCE.to_owned() + "plum.ui.image(src)"))
-            .unwrap_err()
-            .category,
+        h.run("denied.lua", &(SOURCE.to_owned() + "plum.ui.image(src)")).unwrap_err().category,
         Category::Capability
     );
     clear(&h);
     let (h, _) = host(true, false);
     assert_eq!(
-        h.run("automatic.lua", &(SOURCE.to_owned() + "plum.ui.image(src)"))
-            .unwrap_err()
-            .category,
+        h.run("automatic.lua", &(SOURCE.to_owned() + "plum.ui.image(src)")).unwrap_err().category,
         Category::Capability
     );
     clear(&h);
     let (h, _) = host(true, true);
     h.lua
         .globals()
-        .set(
-            "validate",
-            h.lua
-                .create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true))
-                .unwrap(),
-        )
+        .set("validate", h.lua.create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true)).unwrap())
         .unwrap();
     run(
         &h,
@@ -72,16 +59,10 @@ fn worker_converts_exact_alpha_once_and_native_texture_is_shared_with_bounded_up
         let data = r.data.lock().unwrap();
         let pixels = &data.as_ref().unwrap().pixels.image;
         assert_eq!(pixels.size, [2, 2]);
-        for (actual, p) in pixels.pixels.iter().zip([
-            [255, 0, 0, 255],
-            [0, 255, 0, 128],
-            [0, 0, 255, 0],
-            [10, 20, 30, 255],
-        ]) {
-            assert_eq!(
-                *actual,
-                Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])
-            );
+        for (actual, p) in
+            pixels.pixels.iter().zip([[255, 0, 0, 255], [0, 255, 0, 128], [0, 0, 255, 0], [10, 20, 30, 255]])
+        {
+            assert_eq!(*actual, Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]));
         }
         drop(data);
         let mut left = 3;
@@ -113,8 +94,7 @@ fn downsampling_uses_native_box_math_and_keeps_aspect_without_upscaling() {
     inspect(&h, |r| {
         assert_eq!((r.width, r.height), (2, 1));
         assert_eq!(r.source, [4, 2]);
-        let src =
-            image_midi::Rgba::new(4, 2, (0..8).map(|i| [i * 30, 10, 200, 128]).collect()).unwrap();
+        let src = image_midi::Rgba::new(4, 2, (0..8).map(|i| [i * 30, 10, 200, 128]).collect()).unwrap();
         let expected = image_midi::box_resize(&src, 2, 1);
         let data = r.data.lock().unwrap();
         let actual = &data.as_ref().unwrap().pixels.image;
@@ -144,19 +124,10 @@ fn image_close_job_expiry_retained_gc_and_frontend_accounting_have_explicit_life
         *copy.borrow_mut() = Some(prepared);
         Ok(())
     });
-    run(
-        &h,
-        &(SOURCE.to_owned() + "retained=plum.ui.image(src);inspect(retained)"),
-    );
+    run(&h, &(SOURCE.to_owned() + "retained=plum.ui.image(src);inspect(retained)"));
     h.lua.gc_collect().unwrap();
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        METADATA_BYTES + 4 * 16
-    );
-    run(
-        &h,
-        "assert(not pcall(function()retained:info()end));assert(not retained:close());retained=nil",
-    );
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), METADATA_BYTES + 4 * 16);
+    run(&h, "assert(not pcall(function()retained:info()end));assert(not retained:close());retained=nil");
     h.lua.gc_collect().unwrap();
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 4 * 16);
     held.borrow_mut().take();
@@ -182,12 +153,7 @@ fn image_creation_count_cumulative_pixel_and_native_preflight_limits_cannot_be_b
     let (h, _) = host(true, true);
     h.lua.set_app_data(NativeBudget::isolated(2048));
     assert_eq!(
-        h.run(
-            "image-quota.lua",
-            &(SOURCE.to_owned() + "plum.ui.image(src)")
-        )
-        .unwrap_err()
-        .category,
+        h.run("image-quota.lua", &(SOURCE.to_owned() + "plum.ui.image(src)")).unwrap_err().category,
         Category::Budget
     );
     clear(&h);
@@ -197,20 +163,13 @@ fn image_creation_count_cumulative_pixel_and_native_preflight_limits_cannot_be_b
 fn cancellation_inside_native_conversion_discards_partial_pixels_and_host_recovers() {
     let (h, _) = host(true, true);
     let hits = Arc::new(AtomicUsize::new(0));
-    h.lua.set_app_data(TestCheckpoint {
-        hits: Arc::clone(&hits),
-        cancel: h.cancel_handle(),
-        at: 3,
-    });
+    h.lua.set_app_data(TestCheckpoint { hits: Arc::clone(&hits), cancel: h.cancel_handle(), at: 3 });
     assert_eq!(h.run("cancel-image.lua",r#"local src=plum.images.from_rgba(1024,1024,string.rep(string.char(1,2,3,255),1024*1024));plum.ui.image(src,{max_side=1024})"#).unwrap_err().category,Category::Canceled);
     assert_eq!(hits.load(Ordering::Relaxed), 3);
     clear(&h);
     h.lua.remove_app_data::<TestCheckpoint>();
     h.lua.app_data_mut::<Session>().unwrap().interactive = true;
-    run(
-        &h,
-        &(SOURCE.to_owned() + "assert(plum.ui.image(src):info().width==2)"),
-    );
+    run(&h, &(SOURCE.to_owned() + "assert(plum.ui.image(src):info().width==2)"));
     clear(&h);
 }
 
@@ -227,10 +186,7 @@ fn renderer_side_limit_becomes_actionable_fatal_budget_error_and_cleans_resource
         Ok(())
     });
     let e = h
-        .run(
-            "small-renderer.lua",
-            &(SOURCE.to_owned() + "local image=plum.ui.image(src);inspect(image)"),
-        )
+        .run("small-renderer.lua", &(SOURCE.to_owned() + "local image=plum.ui.image(src);inspect(image)"))
         .unwrap_err();
     assert_eq!(e.category, Category::Budget);
     assert!(e.message.contains("smaller max_side"));
@@ -264,29 +220,17 @@ fn installed_image_laboratory_command_reuses_resource_for_crop_opacity_and_point
                 {
                     break s;
                 }
-                assert!(
-                    start.elapsed() < Duration::from_secs(3),
-                    "example failed to publish step{step}"
-                );
+                assert!(start.elapsed() < Duration::from_secs(3), "example failed to publish step{step}");
                 std::thread::sleep(Duration::from_millis(1));
             };
             revision = snapshot.revision;
-            let schema::Kind::Column(nodes) = &snapshot.root.kind else {
-                panic!()
-            };
+            let schema::Kind::Column(nodes) = &snapshot.root.kind else { panic!() };
             let canvas = nodes.iter().find(|n| n.id == "canvas").unwrap();
-            let schema::Kind::Canvas { primitives, .. } = &canvas.kind else {
-                panic!()
-            };
+            let schema::Kind::Canvas { primitives, .. } = &canvas.kind else { panic!() };
             let (image, color, uv) = primitives
                 .iter()
                 .find_map(|p| match p {
-                    schema::Primitive::Image {
-                        resource,
-                        color,
-                        uv_min,
-                        ..
-                    } => Some((resource, color, uv_min)),
+                    schema::Primitive::Image { resource, color, uv_min, .. } => Some((resource, color, uv_min)),
                     _ => None,
                 })
                 .unwrap();
@@ -302,9 +246,9 @@ fn installed_image_laboratory_command_reuses_resource_for_crop_opacity_and_point
                 assert_eq!(*uv, [0.2, 0.2]);
             }
             if step >= 3 {
-                assert!(primitives.iter().any(
-                    |p| matches!(p,schema::Primitive::Circle{center,..} if *center==[0.3,0.4])
-                ));
+                assert!(
+                    primitives.iter().any(|p| matches!(p,schema::Primitive::Circle{center,..} if *center==[0.3,0.4]))
+                );
             }
             let mut e = Event {
                 kind: "change",
@@ -325,11 +269,7 @@ fn installed_image_laboratory_command_reuses_resource_for_crop_opacity_and_point
                 }
                 2 | 3 => {
                     e.id = "canvas".into();
-                    e.kind = if step == 2 {
-                        "pointer_down"
-                    } else {
-                        "pointer_up"
-                    };
+                    e.kind = if step == 2 { "pointer_down" } else { "pointer_up" };
                     e.pointer = Some(Pointer {
                         x: 0.3,
                         y: 0.4,
@@ -355,7 +295,10 @@ fn installed_image_laboratory_command_reuses_resource_for_crop_opacity_and_point
         }
     });
     let source = include_str!("../../examples-lua/ui-image-laboratory/main.lua");
-    let result=h.run("image-laboratory.lua",&format!("{source}\nregister(plum.plugin);plum.plugin.__phase('ready');plum.plugin.__run('open',{{}})"));
+    let result = h.run(
+        "image-laboratory.lua",
+        &format!("{source}\nregister(plum.plugin);plum.plugin.__phase('ready');plum.plugin.__run('open',{{}})"),
+    );
     driver.join().unwrap();
     result.unwrap();
     assert!(h.take_commits().is_none());
@@ -393,10 +336,7 @@ fn composite_layers_convert_once_into_one_native_ui_image() {
     inspect(&h, |r| {
         assert_eq!((r.width, r.height), (1, 1));
         let data = r.data.lock().unwrap();
-        assert_eq!(
-            data.as_ref().unwrap().pixels.image.pixels[0],
-            Color32::from_rgba_unmultiplied(127, 0, 128, 255)
-        );
+        assert_eq!(data.as_ref().unwrap().pixels.image.pixels[0], Color32::from_rgba_unmultiplied(127, 0, 128, 255));
         Ok(())
     });
     run(

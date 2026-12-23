@@ -1,10 +1,8 @@
-//! V09-S23 — MIDI export certification (contract §166–§174, §245, §285;
-//! `docs/EXPORT_CERTIFICATION.md`).
+//! V09-S23 — MIDI export certification (contract §166–§174, §245, §285; `docs/EXPORT_CERTIFICATION.md`).
 //!
-//! Step 1: the owner's Kiva report reproduced with an emulation of Kiva's
-//! loader (`tests/common/kiva.rs`), and the velocity bytes checked exactly.
-//! Step 2: the independent digest. Step 3: running / explicit status.
-//! Step 4: notes of one channel and key that overlap, against a model.
+//! Step 1: the owner's Kiva report reproduced with an emulation of Kiva's loader (`tests/common/kiva.rs`), and the
+//! velocity bytes checked exactly. Step 2: the independent digest. Step 3: running / explicit status. Step 4: notes of
+//! one channel and key that overlap, against a model.
 
 mod common;
 
@@ -72,11 +70,7 @@ fn the_fixtures_exports_load_completely_in_the_kiva_emulation_with_every_option(
             let bytes = s.to_bytes().unwrap();
             let k = kiva_load(&bytes);
             assert!(k.clean(), "{what}, {opts}: {:?} {:?}", k.error, k.corrupt());
-            assert_eq!(
-                (k.format, k.division),
-                (s.format_word(), 960),
-                "{what}, {opts}"
-            );
+            assert_eq!((k.format, k.division), (s.format_word(), 960), "{what}, {opts}");
             // Kiva holds exactly the notes the export plan describes (the
             // file has no same-key overlaps, so pairing cannot differ).
             let notes = k.notes();
@@ -176,21 +170,14 @@ fn velocity_bytes_1_2_63_64_126_127_are_written_exactly() {
             ]
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     for (opts, o) in every_option() {
         let s = ExportSnapshot::take(&d, o);
         let bytes = s.to_bytes().unwrap();
         let mut got = note_on_bytes(&bytes);
         got.sort_unstable();
-        let mut want: Vec<(u8, u8, u8)> = VELS
-            .iter()
-            .enumerate()
-            .flat_map(|(i, &v)| [(0, 60 + i as u8, v), (9, 72 + i as u8, v)])
-            .collect();
+        let mut want: Vec<(u8, u8, u8)> =
+            VELS.iter().enumerate().flat_map(|(i, &v)| [(0, 60 + i as u8, v), (9, 72 + i as u8, v)]).collect();
         want.sort_unstable();
         assert_eq!(got, want, "{opts}: the velocity bytes in the file");
         // Kiva and PlumSpirit's import read the same velocities.
@@ -202,16 +189,8 @@ fn velocity_bytes_1_2_63_64_126_127_are_written_exactly() {
         wv.sort_unstable();
         assert_eq!(kv, wv, "{opts}");
         let (back, _) = import_bytes(&bytes).unwrap();
-        let mut bv: Vec<u8> = back
-            .tracks()
-            .iter()
-            .flat_map(|t| {
-                t.notes
-                    .iter()
-                    .map(|n| n.attrs.velocity())
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        let mut bv: Vec<u8> =
+            back.tracks().iter().flat_map(|t| t.notes.iter().map(|n| n.attrs.velocity()).collect::<Vec<_>>()).collect();
         bv.sort_unstable();
         assert_eq!(bv, wv, "{opts}: re-imported");
     }
@@ -219,18 +198,13 @@ fn velocity_bytes_1_2_63_64_126_127_are_written_exactly() {
 
 #[test]
 fn the_kiva_emulation_reproduces_the_loader_hazards_documented_in_the_reference() {
-    // A non-track chunk after a track: Kiva's chunk scan cannot measure it
-    // and the load fails.
+    // A non-track chunk after a track: Kiva's chunk scan cannot measure it and the load fails.
     let mut f = common::smf(1, 480, &[common::TrackBytes::new().eot(0)]);
     f.extend_from_slice(b"XFIH");
     f.extend_from_slice(&4u32.to_be_bytes());
     f.extend_from_slice(&[1, 2, 3, 4]);
     let k = kiva_load(&f);
-    assert!(
-        k.error.as_deref().unwrap().contains("corrupt chunk"),
-        "{:?}",
-        k.error
-    );
+    assert!(k.error.as_deref().unwrap().contains("corrupt chunk"), "{:?}", k.error);
     // Format 2 is refused.
     let k = kiva_load(&common::smf(2, 480, &[common::TrackBytes::new().eot(0)]));
     assert_eq!(k.error.as_deref(), Some("Midi type 2 not supported"));
@@ -242,8 +216,7 @@ fn the_kiva_emulation_reproduces_the_loader_hazards_documented_in_the_reference(
     t.off(480, 0, 60, 0);
     let k = kiva_load(&common::smf(1, 480, &[t.eot(480)]));
     assert!(!k.clean(), "an F7 escape derails the track");
-    // A sequence-number meta of length 0 (valid MIDI) drops the rest of the
-    // track in Kiva.
+    // A sequence-number meta of length 0 (valid MIDI) drops the rest of the track in Kiva.
     let mut t = common::TrackBytes::new();
     t.meta(0, 0x00, &[]);
     t.on(0, 0, 60, 100).off(480, 0, 60, 0);
@@ -257,24 +230,14 @@ fn the_kiva_emulation_reproduces_the_loader_hazards_documented_in_the_reference(
 
 use common::smf_digest::{compare, digest, overlapping_keys, snapshot_digest};
 
-/// Notes on keys 60 (one), 62 (nested overlap) and 64 (staggered overlap),
-/// and a controller.
+/// Notes on keys 60 (one), 62 (nested overlap) and 64 (staggered overlap), and a controller.
 fn overlap_doc() -> PlumDocument {
     let mut d = PlumDocument::new_project("overlaps".into(), Bpm::DEFAULT, 480);
     let n = |s: u64, len: u64, key: u8, vel: u8| {
-        NoteRecord::new(
-            s,
-            len,
-            NoteAttrs::new(key, vel, 0, 0, NoteOffKind::NoteOff).unwrap(),
-        )
+        NoteRecord::new(s, len, NoteAttrs::new(key, vel, 0, 0, NoteOffKind::NoteOff).unwrap())
     };
-    let mut recs = vec![
-        n(0, 480, 60, 100),
-        n(0, 960, 62, 90),
-        n(240, 240, 62, 80),
-        n(0, 480, 64, 70),
-        n(240, 480, 64, 60),
-    ];
+    let mut recs =
+        vec![n(0, 480, 60, 100), n(0, 960, 62, 90), n(240, 240, 62, 80), n(0, 480, 64, 70), n(240, 480, 64, 60)];
     recs.sort_by_key(|r| r.start_tick);
     let t = d.track_mut(0).unwrap();
     t.notes.insert_sorted_batch(&recs, false).unwrap();
@@ -282,10 +245,7 @@ fn overlap_doc() -> PlumDocument {
         .push(plumspirit_engine::model::RawEvent {
             tick: 120,
             anchor: 0,
-            kind: plumspirit_engine::model::RawKind::Channel {
-                status: 0xB0,
-                data: [7, 99],
-            },
+            kind: plumspirit_engine::model::RawKind::Channel { status: 0xB0, data: [7, 99] },
         })
         .unwrap();
     d
@@ -299,9 +259,8 @@ fn the_independent_digest_matches_and_names_the_ambiguous_keys() {
     let plan = snapshot_digest(&s);
     compare(&plan, &file).unwrap();
     assert_eq!(file.note_ons() as u64, s.note_count());
-    // Keys 62 and 64 overlap themselves: Standard MIDI cannot say which
-    // ending belongs to which start, and a first-in-first-out reader pairs
-    // the nested key differently from the plan.
+    // Keys 62 and 64 overlap themselves: Standard MIDI cannot say which ending belongs to which start, and a
+    // first-in-first-out reader pairs the nested key differently from the plan.
     let t = &plan.tracks[plan.tracks.len() - 1];
     let mut keys: Vec<(u8, u8)> = overlapping_keys(t).into_iter().collect();
     keys.sort_unstable();
@@ -348,37 +307,24 @@ fn the_independent_digest_finds_any_changed_byte() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 3: running status and Maximum Compatibility (V09-0050, §069, §246).
-// The golden corpus checks both modes on every export
-// (tests/v09_export_plan.rs); here the supplied fixture, counted.
+// Step 3: running status and Maximum Compatibility (V09-0050, §069, §246). The golden corpus checks both modes on every
+// export (tests/v09_export_plan.rs); here the supplied fixture, counted.
 
 #[test]
 fn both_status_modes_write_the_same_events_and_only_one_uses_running_status() {
     let (d, _) = import_bytes(&fixture("v09/testing_purposes_only.mid")).unwrap();
     let compact = ExportSnapshot::take(&d, ExportOptions::default());
-    let explicit = ExportSnapshot::take(
-        &d,
-        ExportOptions {
-            explicit_status: true,
-            ..ExportOptions::default()
-        },
-    );
+    let explicit = ExportSnapshot::take(&d, ExportOptions { explicit_status: true, ..ExportOptions::default() });
     let (cb, xb) = (compact.to_bytes().unwrap(), explicit.to_bytes().unwrap());
     let (cd, xd) = (digest(&cb, false).unwrap(), digest(&xb, false).unwrap());
     compare(&cd, &xd).unwrap();
     compare(&snapshot_digest(&explicit), &xd).unwrap();
-    let running = |d: &common::smf_digest::Digest| -> usize {
-        d.tracks.iter().map(|t| t.running_status).sum()
-    };
+    let running = |d: &common::smf_digest::Digest| -> usize { d.tracks.iter().map(|t| t.running_status).sum() };
     // The fixture's layer track repeats its status (the owner's file: 910
     // running-status events in track 2, MIDI_EXPORT_FIXTURE.md).
     assert_eq!(running(&cd), 910);
     assert_eq!(running(&xd), 0);
-    assert_eq!(
-        xb.len() - cb.len(),
-        running(&cd),
-        "one status byte per event"
-    );
+    assert_eq!(xb.len() - cb.len(), running(&cd), "one status byte per event");
     assert_eq!(xd.note_ons(), 4_160);
     for b in [&cb, &xb] {
         let k = kiva_load(b);
@@ -388,10 +334,8 @@ fn both_status_modes_write_the_same_events_and_only_one_uses_running_status() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 4: notes of one channel and key that overlap (V09-0102, §172). A Note
-// Off names a key, not a note; the policy (`midi::overlap`) and what each
-// reader rule rebuilds are checked against a brute-force model of the
-// written order.
+// Step 4: notes of one channel and key that overlap (V09-0102, §172). A Note Off names a key, not a note; the policy
+// (`midi::overlap`) and what each reader rule rebuilds are checked against a brute-force model of the written order.
 
 use plumspirit_engine::midi::export::ExportControl;
 use plumspirit_engine::midi::{SameKeyOverlaps, same_key_disclosure, validate_exported_bytes};
@@ -404,27 +348,17 @@ fn doc_of(notes: &[N]) -> PlumDocument {
     let mut recs: Vec<NoteRecord> = notes
         .iter()
         .map(|&(s, len, ch, key, vel)| {
-            NoteRecord::new(
-                s,
-                len,
-                NoteAttrs::new(key, vel, ch, 0, NoteOffKind::NoteOff).unwrap(),
-            )
+            NoteRecord::new(s, len, NoteAttrs::new(key, vel, ch, 0, NoteOffKind::NoteOff).unwrap())
         })
         .collect();
-    // Stable: notes that start together keep the order given (the stored
-    // order the writer starts from).
+    // Stable: notes that start together keep the order given (the stored order the writer starts from).
     recs.sort_by_key(|r| r.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
-/// What a brute-force model of the written order predicts: whether a reader
-/// that ends the oldest open note first (PlumSpirit's import) and one that
-/// ends the newest first (Kiva) rebuild other notes, and the counts.
+/// What a brute-force model of the written order predicts: whether a reader that ends the oldest open note first
+/// (PlumSpirit's import) and one that ends the newest first (Kiva) rebuild other notes, and the counts.
 fn predict(notes: &[N]) -> (bool, bool, SameKeyOverlaps) {
     let mut fifo = false;
     let mut lifo = false;
@@ -433,13 +367,8 @@ fn predict(notes: &[N]) -> (bool, bool, SameKeyOverlaps) {
     keys.sort_unstable();
     keys.dedup();
     for key in keys {
-        // The written order of one channel and key: by start, notes that
-        // start together shortest first (stable).
-        let mut v: Vec<(u64, u64)> = notes
-            .iter()
-            .filter(|n| (n.2, n.3) == key)
-            .map(|n| (n.0, n.0 + n.1))
-            .collect();
+        // The written order of one channel and key: by start, notes that start together shortest first (stable).
+        let mut v: Vec<(u64, u64)> = notes.iter().filter(|n| (n.2, n.3) == key).map(|n| (n.0, n.0 + n.1)).collect();
         v.sort_by_key(|&(s, e)| (s, e));
         for j in 0..v.len() {
             let (sj, ej) = v[j];
@@ -467,31 +396,18 @@ fn doc_notes(d: &PlumDocument) -> Vec<(u64, u64, u8, u8, u8)> {
         .tracks()
         .iter()
         .flat_map(|t| t.notes.iter())
-        .map(|n| {
-            (
-                n.start_tick,
-                n.end_tick(),
-                n.attrs.channel(),
-                n.attrs.pitch(),
-                n.attrs.velocity(),
-            )
-        })
+        .map(|n| (n.start_tick, n.end_tick(), n.attrs.channel(), n.attrs.pitch(), n.attrs.velocity()))
         .collect();
     v.sort_unstable();
     v
 }
 
-/// Exports `notes` and checks every reader against [`predict`]; returns
-/// the disclosure.
+/// Exports `notes` and checks every reader against [`predict`]; returns the disclosure.
 fn check_same_key(name: &str, notes: &[N]) -> Option<String> {
     let (fifo, lifo, counts) = predict(notes);
     let d = doc_of(notes);
     let s = ExportSnapshot::take(&d, ExportOptions::default());
-    let want: Vec<(usize, SameKeyOverlaps)> = if counts.any() {
-        vec![(0, counts)]
-    } else {
-        Vec::new()
-    };
+    let want: Vec<(usize, SameKeyOverlaps)> = if counts.any() { vec![(0, counts)] } else { Vec::new() };
     assert_eq!(s.same_key_overlaps(), want, "{name}: counts");
     let mut cur = std::io::Cursor::new(Vec::new());
     let stats = s.write(&mut cur, ExportControl::default()).unwrap();
@@ -500,15 +416,10 @@ fn check_same_key(name: &str, notes: &[N]) -> Option<String> {
     // The validation pairs as PlumSpirit's import does.
     let v = validate_exported_bytes(s.document(), s.plan(), &bytes).unwrap();
     assert_eq!(v.pairing_differs(), fifo, "{name}: validation");
-    // The independent reader: every event in order, every note exactly
-    // unless a key holds nested notes.
+    // The independent reader: every event in order, every note exactly unless a key holds nested notes.
     let sd = snapshot_digest(&s);
     compare(&sd, &digest(&bytes, false).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
-    assert_eq!(
-        sd.tracks.iter().any(|t| !t.nested_keys.is_empty()),
-        fifo,
-        "{name}: nested keys"
-    );
+    assert_eq!(sd.tracks.iter().any(|t| !t.nested_keys.is_empty()), fifo, "{name}: nested keys");
     // Reopened in PlumSpirit: exactly the notes, unless nested.
     let (back, _) = import_bytes(&bytes).unwrap();
     let planned = doc_notes(&d);
@@ -528,71 +439,18 @@ fn same_key_overlaps_are_written_by_one_policy_and_each_reader_gets_what_the_mod
     // (name, notes, PlumSpirit reopens other lengths, Kiva shows other
     // notes) — the expectation is spelled out, then the model must agree.
     let cases: Vec<(&str, Vec<N>, bool, bool)> = vec![
-        (
-            "nested",
-            vec![(0, 960, 0, 60, 100), (240, 240, 0, 60, 90)],
-            true,
-            false,
-        ),
-        (
-            "staggered",
-            vec![(0, 480, 0, 60, 100), (240, 480, 0, 60, 90)],
-            false,
-            true,
-        ),
-        (
-            "identical",
-            vec![(0, 480, 0, 60, 100), (0, 480, 0, 60, 100)],
-            false,
-            false,
-        ),
-        (
-            "together, longer stored first",
-            vec![(0, 960, 0, 60, 100), (0, 240, 0, 60, 90)],
-            false,
-            true,
-        ),
-        (
-            "zero length inside",
-            vec![(0, 960, 0, 60, 100), (240, 0, 0, 60, 90)],
-            true,
-            false,
-        ),
-        (
-            "zero length at the start",
-            vec![(0, 960, 0, 60, 100), (0, 0, 0, 60, 90)],
-            false,
-            false,
-        ),
-        (
-            "touching",
-            vec![(0, 480, 0, 60, 100), (480, 480, 0, 60, 90)],
-            false,
-            false,
-        ),
-        (
-            "ending together",
-            vec![(0, 960, 0, 60, 100), (240, 720, 0, 60, 90)],
-            false,
-            false,
-        ),
-        (
-            "staggered and nested",
-            vec![
-                (0, 1000, 0, 60, 100),
-                (100, 1000, 0, 60, 90),
-                (200, 50, 0, 60, 80),
-            ],
-            true,
-            true,
-        ),
+        ("nested", vec![(0, 960, 0, 60, 100), (240, 240, 0, 60, 90)], true, false),
+        ("staggered", vec![(0, 480, 0, 60, 100), (240, 480, 0, 60, 90)], false, true),
+        ("identical", vec![(0, 480, 0, 60, 100), (0, 480, 0, 60, 100)], false, false),
+        ("together, longer stored first", vec![(0, 960, 0, 60, 100), (0, 240, 0, 60, 90)], false, true),
+        ("zero length inside", vec![(0, 960, 0, 60, 100), (240, 0, 0, 60, 90)], true, false),
+        ("zero length at the start", vec![(0, 960, 0, 60, 100), (0, 0, 0, 60, 90)], false, false),
+        ("touching", vec![(0, 480, 0, 60, 100), (480, 480, 0, 60, 90)], false, false),
+        ("ending together", vec![(0, 960, 0, 60, 100), (240, 720, 0, 60, 90)], false, false),
+        ("staggered and nested", vec![(0, 1000, 0, 60, 100), (100, 1000, 0, 60, 90), (200, 50, 0, 60, 80)], true, true),
         (
             "other keys and channels",
-            vec![
-                (0, 960, 0, 60, 100),
-                (240, 240, 0, 61, 90),
-                (240, 240, 1, 60, 80),
-            ],
+            vec![(0, 960, 0, 60, 100), (240, 240, 0, 61, 90), (240, 240, 1, 60, 80)],
             false,
             false,
         ),
@@ -601,37 +459,24 @@ fn same_key_overlaps_are_written_by_one_policy_and_each_reader_gets_what_the_mod
         let (pf, pl, _) = predict(notes);
         assert_eq!((pf, pl), (*fifo, *lifo), "{name}: the model");
         let disclosure = check_same_key(name, notes);
-        assert_eq!(
-            disclosure.is_some(),
-            predict(notes).2.any(),
-            "{name}: disclosure"
-        );
+        assert_eq!(disclosure.is_some(), predict(notes).2.any(), "{name}: disclosure");
     }
     // The disclosure of the nested case names what PlumSpirit reopens.
     let s = check_same_key("nested", &cases[0].1).unwrap();
-    assert!(
-        s.starts_with("1 note(s) in track 1 start while a note of the same key and channel"),
-        "{s}"
-    );
-    assert!(
-        s.ends_with("PlumSpirit pairs some notes of track 1 differently, so their lengths change."),
-        "{s}"
-    );
+    assert!(s.starts_with("1 note(s) in track 1 start while a note of the same key and channel"), "{s}");
+    assert!(s.ends_with("PlumSpirit pairs some notes of track 1 differently, so their lengths change."), "{s}");
     let s = check_same_key("staggered", &cases[1].1).unwrap();
     assert!(s.ends_with("PlumSpirit reopens every note exactly."), "{s}");
 }
 
 #[test]
 fn random_same_key_overlaps_match_the_model_for_every_reader() {
-    // Few keys and channels, many overlapping notes: zero lengths, notes
-    // that start together in any stored order, nested and staggered. Every
-    // note's velocity is unique, so a reader that pairs a Note Off with
-    // another Note On is always seen.
+    // Few keys and channels, many overlapping notes: zero lengths, notes that start together in any stored order,
+    // nested and staggered. Every note's velocity is unique, so a reader that pairs a Note Off with another Note On is
+    // always seen.
     let mut seed = 0x5EED_0102_u64;
     let mut rnd = |n: u64| {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         (seed >> 33) % n
     };
     let (mut fifo_seen, mut lifo_seen, mut clean_seen) = (0, 0, 0);
@@ -650,8 +495,5 @@ fn random_same_key_overlaps_match_the_model_for_every_reader() {
         clean_seen += usize::from(!fifo && !lifo);
         check_same_key(&format!("round {round}"), &notes);
     }
-    assert!(
-        fifo_seen > 30 && lifo_seen > 30 && clean_seen > 5,
-        "{fifo_seen} {lifo_seen} {clean_seen}"
-    );
+    assert!(fifo_seen > 30 && lifo_seen > 30 && clean_seen > 5, "{fifo_seen} {lifo_seen} {clean_seen}");
 }

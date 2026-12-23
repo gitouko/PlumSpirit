@@ -61,11 +61,7 @@ impl Message {
         let status = word as u8;
         if (0x80..=0xef).contains(&status) {
             let data1 = (word >> 8) as u8;
-            let data2 = if channel_data_len(status) == 2 {
-                (word >> 16) as u8
-            } else {
-                0
-            };
+            let data2 = if channel_data_len(status) == 2 { (word >> 16) as u8 } else { 0 };
             if data1 > 127 || data2 > 127 {
                 return None;
             }
@@ -80,12 +76,7 @@ impl Message {
                 0xe0 => Kind::PitchBend,
                 _ => return None,
             };
-            Some(Self {
-                status,
-                data1,
-                data2,
-                kind,
-            })
+            Some(Self { status, data1, data2, kind })
         } else {
             let kind = match status {
                 0xf8 => Kind::Clock,
@@ -96,20 +87,14 @@ impl Message {
                 0xff => Kind::Reset,
                 _ => return None,
             };
-            Some(Self {
-                status,
-                data1: 0,
-                data2: 0,
-                kind,
-            })
+            Some(Self { status, data1: 0, data2: 0, kind })
         }
     }
     pub fn channel(self) -> Option<u8> {
         ((0x80..=0xef).contains(&self.status)).then_some(self.status & 15)
     }
     pub fn bend(self) -> Option<i16> {
-        (self.kind == Kind::PitchBend)
-            .then_some((i16::from(self.data2) * 128 + i16::from(self.data1)) - 8192)
+        (self.kind == Kind::PitchBend).then_some((i16::from(self.data2) * 128 + i16::from(self.data1)) - 8192)
     }
     pub fn note_on_zero(self) -> bool {
         self.status & 0xf0 == 0x90 && self.data2 == 0
@@ -153,11 +138,7 @@ struct Rate {
 }
 impl Default for Rate {
     fn default() -> Self {
-        Self {
-            last: 0,
-            tokens: BURST,
-            remainder: 0,
-        }
+        Self { last: 0, tokens: BURST, remainder: 0 }
     }
 }
 impl Rate {
@@ -166,11 +147,7 @@ impl Rate {
             let credit = u128::from(now - self.last) * u128::from(RATE_PER_SECOND) + self.remainder;
             let refill = (credit / SECOND).min(u128::from(BURST)) as u64;
             self.tokens = (self.tokens + refill).min(BURST);
-            self.remainder = if self.tokens == BURST {
-                0
-            } else {
-                credit % SECOND
-            };
+            self.remainder = if self.tokens == BURST { 0 } else { credit % SECOND };
             self.last = now;
         }
         if self.tokens == 0 {
@@ -275,9 +252,7 @@ impl Capture {
             return Err(Error::Capacity);
         }
         let mut queue = VecDeque::new();
-        queue
-            .try_reserve_exact(capacity)
-            .map_err(|_| Error::Allocation)?;
+        queue.try_reserve_exact(capacity).map_err(|_| Error::Allocation)?;
         Ok(Self {
             state: Mutex::new(State {
                 queue,
@@ -302,16 +277,11 @@ impl Capture {
     /// Nonblocking revocation. The worker's next drain discards queued events.
     pub fn close(&self, reason: Status) {
         if reason != Status::Open {
-            let _ =
-                self.status
-                    .compare_exchange(0, reason as u8, Ordering::AcqRel, Ordering::Acquire);
+            let _ = self.status.compare_exchange(0, reason as u8, Ordering::AcqRel, Ordering::Acquire);
         }
     }
     fn atomic_count(&self, counter: &AtomicU64) {
-        if counter
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .is_err()
-        {
+        if counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).is_err() {
             self.close(Status::Exhausted);
         }
     }
@@ -331,13 +301,7 @@ impl Capture {
         }
     }
     /// Callback admission never allocates, takes a blocking lock, calls Lua or a device API.
-    pub fn ingest(
-        &self,
-        word: u32,
-        driver_ms: u32,
-        received_ns: u64,
-        driver_overrun: bool,
-    ) -> Admission {
+    pub fn ingest(&self, word: u32, driver_ms: u32, received_ns: u64, driver_overrun: bool) -> Admission {
         if self.status() != Status::Open {
             return Admission::Closed;
         }
@@ -420,9 +384,7 @@ impl Capture {
             return Err(Error::BatchSize);
         }
         let mut events = Vec::new();
-        events
-            .try_reserve_exact(limit)
-            .map_err(|_| Error::Allocation)?;
+        events.try_reserve_exact(limit).map_err(|_| Error::Allocation)?;
         let mut s = self.state.lock().map_err(|_| {
             self.close(Status::Poisoned);
             Error::Poisoned

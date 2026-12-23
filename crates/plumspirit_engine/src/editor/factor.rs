@@ -1,9 +1,8 @@
 //! Exact scale factors typed by the user.
 //!
-//! A factor such as `12.75`, `-1`, `1e6` or `0.333` is parsed as an exact decimal
-//! rational `m × 10^e` (up to 38 significant digits) — never as a binary float — so
-//! results do not depend on floating-point rounding (in binary, 0.3 × 5 is
-//! 1.4999999999999998, which would round differently from the exact 1.5).
+//! A factor such as `12.75`, `-1`, `1e6` or `0.333` is parsed as an exact decimal rational `m × 10^e` (up to 38
+//! significant digits) — never as a binary float — so results do not depend on floating-point rounding (in binary, 0.3
+//! × 5 is 1.4999999999999998, which would round differently from the exact 1.5).
 //!
 //! There is **no magnitude cap**: any finite decimal is accepted. Whether the result
 //! is representable (fits in MIDI ticks, stays within pitch 0..=127) is decided per
@@ -11,9 +10,8 @@
 //!
 //! # Rounding rule
 //!
-//! Scaled values are rounded to the nearest integer; exact halves are rounded **away
-//! from the pivot**. For Scale X the pivot is the earliest selected start, so this is
-//! "round half up" on the distance from the pivot.
+//! Scaled values are rounded to the nearest integer; exact halves are rounded **away from the pivot**. For Scale X the
+//! pivot is the earliest selected start, so this is "round half up" on the distance from the pivot.
 
 use crate::wide::U256;
 use std::fmt;
@@ -36,10 +34,9 @@ impl fmt::Display for FactorError {
                 f,
                 "\"{s}\" is not a number. Use digits with an optional sign, decimal point and exponent (for example -1, 12.75 or 1e6)."
             ),
-            FactorError::TooManyDigits => write!(
-                f,
-                "The factor has more than {MAX_SIGNIFICANT_DIGITS} significant digits."
-            ),
+            FactorError::TooManyDigits => {
+                write!(f, "The factor has more than {MAX_SIGNIFICANT_DIGITS} significant digits.")
+            }
         }
     }
 }
@@ -76,9 +73,8 @@ enum Rounding {
 }
 
 impl ExactFactor {
-    /// Parses user input such as `2`, `0.5`, `-1`, `+3.25`, `.5`, `12.`, `1e6`,
-    /// `2.5E-3`. Surrounding whitespace is ignored. `inf`, `NaN`, fractions and
-    /// empty input are rejected.
+    /// Parses user input such as `2`, `0.5`, `-1`, `+3.25`, `.5`, `12.`, `1e6`, `2.5E-3`. Surrounding whitespace is
+    /// ignored. `inf`, `NaN`, fractions and empty input are rejected.
     pub fn parse(input: &str) -> Result<Self, FactorError> {
         let s = input.trim();
         if s.is_empty() {
@@ -141,11 +137,7 @@ impl ExactFactor {
         // Normalize: strip leading zeros, move trailing zeros into the exponent.
         let first_nz = digits.iter().position(|&d| d != 0);
         let Some(first_nz) = first_nz else {
-            return Ok(ExactFactor {
-                negative: false,
-                mag: Magnitude::Zero,
-                text: s.to_owned(),
-            });
+            return Ok(ExactFactor { negative: false, mag: Magnitude::Zero, text: s.to_owned() });
         };
         let mut sig: &[u8] = &digits[first_nz..];
         let mut e = exp - frac_len;
@@ -172,14 +164,7 @@ impl ExactFactor {
                     }
                 }
             }
-            if huge {
-                Magnitude::Huge
-            } else {
-                Magnitude::Ratio {
-                    num,
-                    den: U256::ONE,
-                }
-            }
+            if huge { Magnitude::Huge } else { Magnitude::Ratio { num, den: U256::ONE } }
         } else {
             let mut den = U256::ONE;
             let mut tiny = false;
@@ -211,11 +196,7 @@ impl ExactFactor {
                 Magnitude::Ratio { num, den }
             }
         };
-        Ok(ExactFactor {
-            negative,
-            mag,
-            text: s.to_owned(),
-        })
+        Ok(ExactFactor { negative, mag, text: s.to_owned() })
     }
 
     /// The text the user entered (trimmed).
@@ -233,8 +214,7 @@ impl ExactFactor {
 
     /// Exactly +1.
     pub fn is_one(&self) -> bool {
-        !self.negative
-            && matches!(self.mag, Magnitude::Ratio { num, den } if num == U256::ONE && den == U256::ONE)
+        !self.negative && matches!(self.mag, Magnitude::Ratio { num, den } if num == U256::ONE && den == U256::ONE)
     }
 
     /// `|factor| < 1`: the scale brings notes closer together (a shrink).
@@ -248,8 +228,7 @@ impl ExactFactor {
 
     /// Exactly -1.
     pub fn is_minus_one(&self) -> bool {
-        self.negative
-            && matches!(self.mag, Magnitude::Ratio { num, den } if num == U256::ONE && den == U256::ONE)
+        self.negative && matches!(self.mag, Magnitude::Ratio { num, den } if num == U256::ONE && den == U256::ONE)
     }
 
     /// `round(distance × |factor|)` with ties rounded up (away from the pivot), or
@@ -284,9 +263,8 @@ impl ExactFactor {
                     };
                     return u64::try_from(q).ok();
                 }
-                // Slow path: exact 256-bit arithmetic. If the numerator itself
-                // exceeds 128 bits the denominator is 1 (non-negative exponent), so
-                // the result exceeds u64 for any non-zero distance.
+                // Slow path: exact 256-bit arithmetic. If the numerator itself exceeds 128 bits the denominator is 1
+                // (non-negative exponent), so the result exceeds u64 for any non-zero distance.
                 let n = num.to_u128()?;
                 let prod = U256::mul_u64_u128(distance, n);
                 let (q, r) = prod.div_rem(&den);
@@ -331,14 +309,10 @@ mod tests {
 
     #[test]
     fn parses_accepted_forms() {
-        for s in [
-            "0.5", "2", "12.75", "-1", "10000", "1e6", "+3", ".5", "2.", "1E-3", " 7 ", "-0", "0e5",
-        ] {
+        for s in ["0.5", "2", "12.75", "-1", "10000", "1e6", "+3", ".5", "2.", "1E-3", " 7 ", "-0", "0e5"] {
             assert!(ExactFactor::parse(s).is_ok(), "{s}");
         }
-        for s in [
-            "", " ", "abc", "1/2", "inf", "NaN", "1e", "e5", "--1", "1.2.3", "1e5x", "0x10", ".",
-        ] {
+        for s in ["", " ", "abc", "1/2", "inf", "NaN", "1e", "e5", "--1", "1.2.3", "1e5x", "0x10", "."] {
             assert!(ExactFactor::parse(s).is_err(), "{s}");
         }
         assert!(p("1").is_one());
@@ -348,10 +322,7 @@ mod tests {
         assert!(p("-0").is_zero());
         assert!(!p("-0").is_negative());
         assert!(p("-2").is_negative());
-        assert_eq!(
-            ExactFactor::parse("1.234567890123456789012345678901234567891"),
-            Err(FactorError::TooManyDigits)
-        );
+        assert_eq!(ExactFactor::parse("1.234567890123456789012345678901234567891"), Err(FactorError::TooManyDigits));
         // Trailing zeros are not significant.
         assert!(ExactFactor::parse("1000000000000000000000000000000000000000000000").is_ok());
     }

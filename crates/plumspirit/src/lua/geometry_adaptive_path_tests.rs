@@ -1,20 +1,12 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     h
 }
 fn run(h: &Host, s: &str) {
-    h.run("adaptive-path.lua", s)
-        .unwrap_or_else(|e| panic!("{e}"));
+    h.run("adaptive-path.lua", s).unwrap_or_else(|e| panic!("{e}"));
 }
 fn clear(h: &Host) {
     assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
@@ -161,10 +153,7 @@ fn adaptive_path_native_preflight_and_late_failure_release_all_private_buffers()
         clear(&h);
     }
     h.lua.set_app_data(NativeBudget::isolated(4096));
-    run(
-        &h,
-        "assert(plum.geometry.flatten_path({start={x=0,y=0},segments={}},{tolerance=0.001}).count==1)",
-    );
+    run(&h, "assert(plum.geometry.flatten_path({start={x=0,y=0},segments={}},{tolerance=0.001}).count==1)");
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     run(&h, "saved='unchanged'");
@@ -181,23 +170,15 @@ fn adaptive_path_native_preflight_and_late_failure_release_all_private_buffers()
 fn adaptive_path_internal_cancellation_discards_native_subdivision_copy_and_line_prefixes() {
     // Determine native check count so the second case cancels after64 copied samples.
     let mut native_checks = 0;
-    let p = native::flatten_cubic(
-        [(0., 0.), (1., 2.), (2., -2.), (3., 0.)],
-        0.000001,
-        4096,
-        24,
-        || {
-            native_checks += 1;
-            Ok::<_, ()>(())
-        },
-    )
+    let p = native::flatten_cubic([(0., 0.), (1., 2.), (2., -2.), (3., 0.)], 0.000001, 4096, 24, || {
+        native_checks += 1;
+        Ok::<_, ()>(())
+    })
     .unwrap();
     assert!(p.len() > 65);
-    for (phase, target, lines) in [
-        ("subdivision", 5, false),
-        ("copy", native_checks + 4, false),
-        ("line-prefix", 66, true),
-    ] {
+    for (phase, target, lines) in
+        [("subdivision", 5, false), ("copy", native_checks + 4, false), ("line-prefix", 66, true)]
+    {
         let h = host();
         let cancel = h.cancel_handle();
         h.lua
@@ -227,16 +208,9 @@ fn adaptive_path_internal_cancellation_discards_native_subdivision_copy_and_line
         } else {
             "controlled({start={x=0,y=0},segments={{kind='cubic',x1=1,y1=2,x2=2,y2=-2,x=3,y=0}}})"
         };
-        assert_eq!(
-            h.run(phase, source).unwrap_err().category,
-            Category::Canceled,
-            "{phase}"
-        );
+        assert_eq!(h.run(phase, source).unwrap_err().category, Category::Canceled, "{phase}");
         clear(&h);
-        run(
-            &h,
-            "assert(plum.geometry.flatten_path({start={x=0,y=0},segments={}},{tolerance=0.1}).count==1)",
-        );
+        run(&h, "assert(plum.geometry.flatten_path({start={x=0,y=0},segments={}},{tolerance=0.1}).count==1)");
         clear(&h);
     }
 }

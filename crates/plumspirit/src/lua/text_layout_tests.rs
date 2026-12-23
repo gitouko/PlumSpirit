@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(8 * 1024 * 1024));
     h
 }
@@ -106,14 +99,8 @@ fn layout_limits_strict_options_and_native_preflight_are_atomic() {
     );
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(1024));
-    for s in [
-        "plum.text.bidi_runs('abc אבג')",
-        "plum.text.line_breaks('a b c')",
-    ] {
-        assert_eq!(
-            h.run("layout-quota.lua", s).unwrap_err().category,
-            Category::Budget
-        );
+    for s in ["plum.text.bidi_runs('abc אבג')", "plum.text.line_breaks('a b c')"] {
+        assert_eq!(h.run("layout-quota.lua", s).unwrap_err().category, Category::Budget);
         clear(&h);
     }
 }
@@ -151,10 +138,7 @@ fn deep_bidi_and_linebreak_cancellation_discards_private_outputs_and_allows_reus
         } else {
             "saved=string.rep('漢',4096);controlled_layout(saved)"
         };
-        assert_eq!(
-            h.run("layout-cancel.lua", s).unwrap_err().category,
-            Category::Canceled
-        );
+        assert_eq!(h.run("layout-cancel.lua", s).unwrap_err().category, Category::Canceled);
         clear(&h);
         run(
             &h,
@@ -166,32 +150,7 @@ fn deep_bidi_and_linebreak_cancellation_discards_private_outputs_and_allows_reus
 #[test]
 fn actual_vm_output_failures_preserve_original_text_and_native_workspace() {
     let h = host();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     run(
         &h,
         r#"
@@ -208,16 +167,7 @@ fn actual_vm_output_failures_preserve_original_text_and_native_workspace() {
 fn published_author_layout_uses_original_offsets_and_two_native_shaped_baselines() {
     let h = host();
     h.lua.set_app_data(NativeBudget::isolated(64 * 1024 * 1024));
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("### Bidirectional runs and Unicode line breaks (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("### Bidirectional runs and Unicode line breaks (API 0.2)", 1);
     run(&h, source);
     run(
         &h,

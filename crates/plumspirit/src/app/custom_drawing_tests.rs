@@ -207,7 +207,7 @@ capabilities=["project.read","notes.edit","tools.draw"]
                     .result
                     .as_ref()
                     .unwrap()
-                    .notes
+                    .preview_notes()
                     .len(),
                 8 + count as usize
             );
@@ -434,7 +434,9 @@ capabilities=["project.read","notes.edit","tools.draw"]
         });
         let s = h.app.custom_tool.as_ref().unwrap();
         assert!(s.error.is_none(), "{:?}", s.error);
-        s.result.as_ref().unwrap().notes.clone()
+        s.result.as_ref().unwrap().preview_notes().iter().map(|note| {
+            plumspirit_engine::transform::TNote::from_record(&note.record(), 0)
+        }).collect()
     }
     #[test]
     fn five_actual_drawing_studio_algorithms_have_deterministic_preview_apply_and_presets() {
@@ -608,7 +610,13 @@ capabilities=["project.read","notes.edit","tools.draw"]
         let first = mesh(&mut h);
         h.app.open_custom_tool("test.draw", "rectangle");
         let rectangle = studio_preview(&mut h, &points);
-        let second = mesh(&mut h);
+        // A dense preview is drawn on a worker: give a busy machine its time.
+        let late = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut second = mesh(&mut h);
+        while second == first && std::time::Instant::now() < late {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            second = mesh(&mut h);
+        }
         assert_ne!(freehand, rectangle, "author algorithms are different");
         assert_ne!(
             first, second,

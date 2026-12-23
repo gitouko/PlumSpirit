@@ -1,13 +1,10 @@
-//! B1-0026 / B1-0027: the Project API and the Tracks / Subtracks / Folders
-//! API (reads).
+//! B1-0026 / B1-0027: the Project API and the Tracks / Subtracks / Folders API (reads).
 
 use super::handles::{FileType, ProjectInfo};
 use super::*;
 use plumspirit_engine::editor::clips::add_clip;
 use plumspirit_engine::history::{History, HistoryLimits, Operation};
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId};
 use std::sync::Arc;
 
 fn note(start: u64, pitch: u8) -> NoteRecord {
@@ -26,40 +23,14 @@ fn song() -> (PlumDocument, History) {
     let mut d = PlumDocument::new_project("Song".into(), Bpm::DEFAULT, 960);
     d.add_track().unwrap();
     let recs: Vec<NoteRecord> = (0..8u64).map(|k| note(k * 480, 60)).collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     plumspirit_engine::fixtures::set_many_markers(&mut d, 2, 1920);
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
-    let edit = plumspirit_engine::editor::controllers::prepare_rename(d.track(0).unwrap(), "Piano")
-        .unwrap();
-    h.apply(
-        &mut d,
-        Operation::Events {
-            edit,
-            label: "Rename",
-        },
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![Subchannel::new(SubchannelId(1), 4)],
-        },
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap();
+    let edit = plumspirit_engine::editor::controllers::prepare_rename(d.track(0).unwrap(), "Piano").unwrap();
+    h.apply(&mut d, Operation::Events { edit, label: "Rename" }).unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![Subchannel::new(SubchannelId(1), 4)] }).unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
     let op = add_clip(&d, 0, 9600, 960).unwrap();
     h.apply(&mut d, op).unwrap();
     let last = d.track_count() - 1;
@@ -67,14 +38,7 @@ fn song() -> (PlumDocument, History) {
     let mut f = d.project().folders.clone();
     let fid = f.create("Drums", None);
     f.set_member(id, fid);
-    h.apply(
-        &mut d,
-        Operation::SetFolders {
-            folders: Box::new(f),
-            label: "Folder",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::SetFolders { folders: Box::new(f), label: "Folder" }).unwrap();
     (d, h)
 }
 
@@ -83,8 +47,7 @@ fn run_with(d: &PlumDocument, h: &mut History, info: ProjectInfo, src: &str) -> 
     let w = World::new(Arc::new(d.clone()), h.incarnations().snapshot()).with_info(info);
     let host = Host::new(Limits::default(), [Capability::ReadProject]).unwrap();
     host.set_world(Some(w));
-    host.run("api.lua", src)
-        .unwrap_or_else(|e| panic!("{e}\n{}", e.traceback.clone().unwrap_or_default()))
+    host.run("api.lua", src).unwrap_or_else(|e| panic!("{e}\n{}", e.traceback.clone().unwrap_or_default()))
 }
 
 #[test]
@@ -156,11 +119,7 @@ fn a_new_unsaved_project_has_no_file() {
 fn the_tracks_api_reads_the_tree_folders_and_subchannels() {
     let (d, mut h) = song();
     let parent = d.track(0).unwrap().id().0;
-    let info = ProjectInfo {
-        dark: true,
-        collapsed: vec![parent],
-        ..ProjectInfo::default()
-    };
+    let info = ProjectInfo { dark: true, collapsed: vec![parent], ..ProjectInfo::default() };
     let r = run_with(
         &d,
         &mut h,
@@ -211,11 +170,7 @@ fn the_tracks_api_reads_the_tree_folders_and_subchannels() {
 #[test]
 fn no_project_means_no_project_handle() {
     let host = Host::new(Limits::default(), [Capability::ReadProject]).unwrap();
-    assert_eq!(
-        host.run("api.lua", "return plum.project.current() == nil")
-            .unwrap(),
-        Plain::Boolean(true)
-    );
+    assert_eq!(host.run("api.lua", "return plum.project.current() == nil").unwrap(), Plain::Boolean(true));
 }
 
 #[test]
@@ -225,9 +180,7 @@ fn reading_the_project_needs_the_project_read_capability() {
     let w = World::new(Arc::new(d.clone()), h.incarnations().snapshot());
     let host = Host::new(Limits::default(), [Capability::EditNotes]).unwrap();
     host.set_world(Some(w.clone()));
-    let e = host
-        .run("api.lua", "return plum.project.current()")
-        .unwrap_err();
+    let e = host.run("api.lua", "return plum.project.current()").unwrap_err();
     assert_eq!(e.category, Category::Capability, "{e}");
     assert!(e.message.contains("project.read"), "{e}");
     // A handle handed over by the host is no way around it.
@@ -240,10 +193,7 @@ fn reading_the_project_needs_the_project_read_capability() {
 fn rows_list_the_conductor_folders_and_tracks_like_the_track_list() {
     let (d, mut h) = song();
     let parent = d.track(0).unwrap().id().0;
-    let info = ProjectInfo {
-        collapsed: vec![parent],
-        ..ProjectInfo::default()
-    };
+    let info = ProjectInfo { collapsed: vec![parent], ..ProjectInfo::default() };
     let r = run_with(
         &d,
         &mut h,
@@ -271,18 +221,21 @@ fn subchannel_note_color_matches_native_palettes_all_velocities_and_keeps_snapsh
     for mode in NoteColorMode::ALL {
         for dark in [false, true] {
             for seed in [0, 9_123_456] {
-                let palette = Arc::new(NotePalette::new(NoteColorPrefs {
-                    mode,
-                    seed,
-                    manual: vec![[255, 0, 0], [7, 40, 190]],
-                }));
+                let palette =
+                    Arc::new(NotePalette::new(NoteColorPrefs { mode, seed, manual: vec![[255, 0, 0], [7, 40, 190]] }));
                 let mut src = String::from(
                     "local subs=plum.project.current():track(1):subchannels();local s=subs[2];local a=s:note_color();local b=s:note_color(100);assert(a.r==b.r and a.g==b.g and a.b==b.b);a.r=-1;assert(s:note_color().r>=0); ",
                 );
                 for (i, id) in [0, 1].into_iter().enumerate() {
                     for v in 1..=127 {
                         let c = palette.entry(id, v, dark).fill;
-                        src.push_str(&format!("do local c=subs[{}]:note_color({v});assert(c.r=={} and c.g=={} and c.b=={})end;",i+1,c.r(),c.g(),c.b()));
+                        src.push_str(&format!(
+                            "do local c=subs[{}]:note_color({v});assert(c.r=={} and c.g=={} and c.b=={})end;",
+                            i + 1,
+                            c.r(),
+                            c.g(),
+                            c.b()
+                        ));
                     }
                 }
                 src.push_str("return true");
@@ -290,11 +243,7 @@ fn subchannel_note_color_matches_native_palettes_all_velocities_and_keeps_snapsh
                     run_with(
                         &d,
                         &mut history,
-                        ProjectInfo {
-                            dark,
-                            note_palette: palette.clone(),
-                            ..Default::default()
-                        },
+                        ProjectInfo { dark, note_palette: palette.clone(), ..Default::default() },
                         &src
                     ),
                     Plain::Boolean(true)
@@ -331,25 +280,9 @@ fn subchannel_note_color_rejects_invalid_arguments_wrong_family_expiry_and_missi
     let denied = Host::new(Limits::default(), []).unwrap();
     denied.set_world(Some(w));
     denied.set_global_handle("sub", sub).unwrap();
-    assert_eq!(
-        denied
-            .run("denied.lua", "return sub:note_color()")
-            .unwrap_err()
-            .category,
-        Category::Capability
-    );
-    history
-        .apply(&mut d, Operation::DeleteTrack { index: 0 })
-        .unwrap();
+    assert_eq!(denied.run("denied.lua", "return sub:note_color()").unwrap_err().category, Category::Capability);
+    history.apply(&mut d, Operation::DeleteTrack { index: 0 }).unwrap();
     history.observe_ids(&d);
-    host.set_world(Some(World::new(
-        Arc::new(d),
-        history.incarnations().snapshot(),
-    )));
-    assert_eq!(
-        host.run("expired-color.lua", "return sub:note_color()")
-            .unwrap_err()
-            .category,
-        Category::Expired
-    );
+    host.set_world(Some(World::new(Arc::new(d), history.incarnations().snapshot())));
+    assert_eq!(host.run("expired-color.lua", "return sub:note_color()").unwrap_err().category, Category::Expired);
 }

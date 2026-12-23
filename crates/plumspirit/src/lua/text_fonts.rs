@@ -36,24 +36,15 @@ struct Font {
     // Account the small native cell/job reference even from expired userdata.
     _handle: Reservation,
 }
-const _: () = assert!(
-    HANDLE_BYTES
-        >= std::mem::size_of::<JobLease>() + std::mem::size_of::<RefCell<Option<Stored>>>() + 64
-);
+const _: () =
+    assert!(HANDLE_BYTES >= std::mem::size_of::<JobLease>() + std::mem::size_of::<RefCell<Option<Stored>>>() + 64);
 fn bad(message: &str) -> mlua::Error {
     stop(Category::Runtime, message)
 }
 fn font_scope(lua: &Lua, job: &Arc<JobLease>) -> mlua::Result<()> {
     job.check().map_err(|e| e.lua())?;
-    if !lua
-        .app_data_ref::<Session>()
-        .and_then(|s| s.lease.clone())
-        .is_some_and(|s| Arc::ptr_eq(&s, job))
-    {
-        return Err(stop(
-            Category::Expired,
-            "This font belongs to an earlier job; load it again.",
-        ));
+    if !lua.app_data_ref::<Session>().and_then(|s| s.lease.clone()).is_some_and(|s| Arc::ptr_eq(&s, job)) {
+        return Err(stop(Category::Expired, "This font belongs to an earlier job; load it again."));
     }
     notes::check_budget(lua)
 }
@@ -73,27 +64,16 @@ fn context(lua: &Lua) -> mlua::Result<(Arc<JobLease>, NativeBudget)> {
         .and_then(|s| s.lease.clone())
         .ok_or_else(|| stop(Category::Expired, "No font job is active."))?;
     font_scope(lua, &job)?;
-    if lua
-        .app_data_ref::<FontSlot>()
-        .is_none_or(|s| s.0.len() >= MAX_HANDLES)
-    {
-        return Err(stop(
-            Category::Budget,
-            "At most32font handles may be created per job, including closed handles.",
-        ));
+    if lua.app_data_ref::<FontSlot>().is_none_or(|s| s.0.len() >= MAX_HANDLES) {
+        return Err(stop(Category::Budget, "At most32font handles may be created per job, including closed handles."));
     }
-    let budget = lua
-        .app_data_ref::<NativeBudget>()
-        .ok_or_else(|| bad("Font accounting unavailable."))?
-        .clone();
+    let budget = lua.app_data_ref::<NativeBudget>().ok_or_else(|| bad("Font accounting unavailable."))?.clone();
     Ok((job, budget))
 }
 fn index(v: Value, max: u32) -> mlua::Result<u32> {
     match v {
         Value::Integer(n) if n >= 0 && n <= i64::from(max) => Ok(n as u32),
-        _ => Err(bad(
-            "Font face/glyph index must be an in-range Lua integer.",
-        )),
+        _ => Err(bad("Font face/glyph index must be an in-range Lua integer.")),
     }
 }
 fn scalar(v: Value) -> mlua::Result<char> {
@@ -104,80 +84,49 @@ fn scalar(v: Value) -> mlua::Result<char> {
         Value::String(s) if s.as_bytes().len() <= 4 => {
             let s = s.to_str()?;
             let mut chars = s.chars();
-            let ch = chars
-                .next()
-                .ok_or_else(|| bad("Expected one Unicode scalar, not an empty string."))?;
+            let ch = chars.next().ok_or_else(|| bad("Expected one Unicode scalar, not an empty string."))?;
             if chars.next().is_some() {
-                return Err(bad(
-                    "Coverage accepts one Unicode scalar; grapheme clusters require shaping.",
-                ));
+                return Err(bad("Coverage accepts one Unicode scalar; grapheme clusters require shaping."));
             }
             Ok(ch)
         }
-        _ => Err(bad(
-            "Coverage accepts one UTF-8 scalar or integer codepoint, not a shaped grapheme.",
-        )),
+        _ => Err(bad("Coverage accepts one UTF-8 scalar or integer codepoint, not a shaped grapheme.")),
     }
 }
 fn parsed(data: &Stored) -> mlua::Result<FontRef<'_>> {
-    FontRef::from_index(&data.bytes, data.index).map_err(|_| {
-        bad("Unsupported, malformed or unavailable font face; expected raw TTF/OTF/TTC.")
-    })
+    FontRef::from_index(&data.bytes, data.index)
+        .map_err(|_| bad("Unsupported, malformed or unavailable font face; expected raw TTF/OTF/TTC."))
 }
 fn read_bytes<R: std::io::Read + ?Sized>(
-    reader: &mut R,
-    length: usize,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    reader: &mut R, length: usize, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Vec<u8>> {
     if length == 0 || length > MAX_BYTES {
-        return Err(stop(
-            Category::Budget,
-            "Font input must contain1byte–64MiB.",
-        ));
+        return Err(stop(Category::Budget, "Font input must contain1byte–64MiB."));
     }
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(length)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate selected font."))?;
+    bytes.try_reserve_exact(length).map_err(|_| stop(Category::Memory, "Cannot allocate selected font."))?;
     let mut chunk = [0u8; 64 * 1024];
     while bytes.len() < length {
         check()?;
         let n = chunk.len().min(length - bytes.len());
-        reader
-            .read_exact(&mut chunk[..n])
-            .map_err(|_| bad("Selected font could not be read completely."))?;
+        reader.read_exact(&mut chunk[..n]).map_err(|_| bad("Selected font could not be read completely."))?;
         bytes.extend_from_slice(&chunk[..n]);
     }
     check()?;
     Ok(bytes)
 }
 fn store(
-    lua: &Lua,
-    job: Arc<JobLease>,
-    bytes: Vec<u8>,
-    index: u32,
-    kind: &'static str,
-    label: String,
+    lua: &Lua, job: Arc<JobLease>, bytes: Vec<u8>, index: u32, kind: &'static str, label: String,
     allocation: Reservation,
 ) -> mlua::Result<Font> {
     font_scope(lua, &job)?;
     if bytes.starts_with(b"ttcf") {
-        let count = bytes
-            .get(8..12)
-            .and_then(|s| s.try_into().ok())
-            .map(u32::from_be_bytes)
-            .unwrap_or(0);
+        let count = bytes.get(8..12).and_then(|s| s.try_into().ok()).map(u32::from_be_bytes).unwrap_or(0);
         if count == 0 || count > MAX_FACES {
             return Err(stop(Category::Budget, "Font collections allow1–256faces."));
         }
     }
-    let mut stored = Stored {
-        bytes,
-        index,
-        kind,
-        label,
-        _allocation: allocation,
-    };
+    let mut stored = Stored { bytes, index, kind, label, _allocation: allocation };
     let font = parsed(&stored)?;
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());
     if metrics.units_per_em == 0 || metrics.glyph_count == 0 {
@@ -193,38 +142,20 @@ fn store(
         .reserve(HANDLE_BYTES)
         .map_err(|e| e.lua())?;
     let data = Rc::new(RefCell::new(Some(stored)));
-    lua.app_data_mut::<FontSlot>()
-        .ok_or_else(|| bad("No font resource scope."))?
-        .0
-        .push(Rc::downgrade(&data));
-    Ok(Font {
-        job: Arc::downgrade(&job),
-        data,
-        _handle: handle,
-    })
+    lua.app_data_mut::<FontSlot>().ok_or_else(|| bad("No font resource scope."))?.0.push(Rc::downgrade(&data));
+    Ok(Font { job: Arc::downgrade(&job), data, _handle: handle })
 }
 impl Font {
-    fn with<T>(
-        &self,
-        lua: &Lua,
-        f: impl FnOnce(&Stored, FontRef<'_>) -> mlua::Result<T>,
-    ) -> mlua::Result<T> {
-        let job = self.job.upgrade().ok_or_else(|| {
-            stop(
-                Category::Expired,
-                "This font belongs to an earlier job; load it again.",
-            )
-        })?;
+    fn with<T>(&self, lua: &Lua, f: impl FnOnce(&Stored, FontRef<'_>) -> mlua::Result<T>) -> mlua::Result<T> {
+        let job = self
+            .job
+            .upgrade()
+            .ok_or_else(|| stop(Category::Expired, "This font belongs to an earlier job; load it again."))?;
         font_scope(lua, &job)?;
-        let budget = lua
-            .app_data_ref::<NativeBudget>()
-            .ok_or_else(|| bad("Font accounting unavailable."))?
-            .clone();
+        let budget = lua.app_data_ref::<NativeBudget>().ok_or_else(|| bad("Font accounting unavailable."))?.clone();
         let _scratch = budget.reserve(PARSER_WORK).map_err(|e| e.lua())?;
         let data = self.data.borrow();
-        let stored = data
-            .as_ref()
-            .ok_or_else(|| stop(Category::Expired, "This font is closed."))?;
+        let stored = data.as_ref().ok_or_else(|| stop(Category::Expired, "This font is closed."))?;
         if stored.kind == "installed" {
             inventory::require(lua)?;
         }
@@ -267,10 +198,7 @@ impl UserData for Font {
                         "unsupported"
                     },
                 )?;
-                t.set(
-                    "outline_format",
-                    crate::app::spiderweb::fonts::outline_format(&font),
-                )?;
+                t.set("outline_format", crate::app::spiderweb::fonts::outline_format(&font))?;
                 t.set("source_name", data.label.as_str())?;
                 t.set("face_index", data.index)?;
                 t.set("bytes", data.bytes.len())?;
@@ -280,10 +208,7 @@ impl UserData for Font {
                     ("ascent", metrics.ascent),
                     ("descent", metrics.descent),
                     ("line_gap", metrics.leading),
-                    (
-                        "line_height",
-                        metrics.ascent - metrics.descent + metrics.leading,
-                    ),
+                    ("line_height", metrics.ascent - metrics.descent + metrics.leading),
                 ] {
                     let value = f64::from(value) / em;
                     if !value.is_finite() {
@@ -297,16 +222,9 @@ impl UserData for Font {
         m.add_method("glyph_id", |lua, this, ch: Value| {
             let ch = scalar(ch)?;
             this.with(lua, |_, font| {
-                let id = font
-                    .charmap()
-                    .map(ch)
-                    .map(|g| g.to_u32())
-                    .filter(|g| *g != 0);
+                let id = font.charmap().map(ch).map(|g| g.to_u32()).filter(|g| *g != 0);
                 if id.is_some_and(|id| {
-                    id >= u32::from(
-                        font.metrics(Size::unscaled(), LocationRef::default())
-                            .glyph_count,
-                    )
+                    id >= u32::from(font.metrics(Size::unscaled(), LocationRef::default()).glyph_count)
                 }) {
                     return Err(bad("Font maps this scalar to an invalid glyph index."));
                 }
@@ -320,9 +238,7 @@ impl UserData for Font {
                 advance(&font, id)
             })
         });
-        m.add_method("close", |_, this, ()| {
-            Ok(this.data.borrow_mut().take().is_some())
-        });
+        m.add_method("close", |_, this, ()| Ok(this.data.borrow_mut().take().is_some()));
     }
 }
 pub(super) fn install(lua: &Lua, text: &Table) -> mlua::Result<()> {
@@ -345,25 +261,18 @@ pub(super) fn install(lua: &Lua, text: &Table) -> mlua::Result<()> {
                     "monospace" => Some(egui::FontFamily::Monospace),
                     "emoji" => None,
                     _ => {
-                        return Err(bad(
-                            "Builtin font must be proportional, monospace or emoji.",
-                        ));
+                        return Err(bad("Builtin font must be proportional, monospace or emoji."));
                     }
                 },
                 _ => {
-                    return Err(bad(
-                        "Builtin font must be proportional, monospace or emoji.",
-                    ));
+                    return Err(bad("Builtin font must be proportional, monospace or emoji."));
                 }
             };
             let (job, budget) = context(lua)?;
             let _defs = budget.reserve(PARSER_WORK).map_err(|e| e.lua())?;
             let defs = egui::FontDefinitions::default();
             let (name, source) = if let Some(family) = family {
-                let names = defs
-                    .families
-                    .get(&family)
-                    .ok_or_else(|| bad("Bundled font unavailable."))?;
+                let names = defs.families.get(&family).ok_or_else(|| bad("Bundled font unavailable."))?;
                 names
                     .iter()
                     .find_map(|n| defs.font_data.get(n).map(|f| (n, f)))
@@ -377,9 +286,7 @@ pub(super) fn install(lua: &Lua, text: &Table) -> mlua::Result<()> {
             if source.font.len() > MAX_BYTES {
                 return Err(stop(Category::Budget, "Bundled font exceeds64MiB."));
             }
-            let allocation = budget
-                .reserve(source.font.len() * 2 + 1024 * 1024)
-                .map_err(|e| e.lua())?;
+            let allocation = budget.reserve(source.font.len() * 2 + 1024 * 1024).map_err(|e| e.lua())?;
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(source.font.len())
@@ -388,47 +295,22 @@ pub(super) fn install(lua: &Lua, text: &Table) -> mlua::Result<()> {
                 notes::check_budget(lua)?;
                 bytes.extend_from_slice(chunk);
             }
-            store(
-                lua,
-                job,
-                bytes,
-                source.index,
-                "builtin",
-                name.clone(),
-                allocation,
-            )
+            store(lua, job, bytes, source.index, "builtin", name.clone(), allocation)
         })?,
     )?;
     text.set(
         "load_font",
         lua.create_function(|lua, (file, face): (AnyUserData, Value)| {
             let (job, budget) = context(lua)?;
-            let face = if matches!(face, Value::Nil) {
-                0
-            } else {
-                index(face, MAX_FACES - 1)?
-            };
+            let face = if matches!(face, Value::Nil) { 0 } else { index(face, MAX_FACES - 1)? };
             let kind = super::super::files::source_kind(lua, &file)?;
             super::super::files::with_reader(lua, &file, |reader, length, name| {
                 if length == 0 || length > MAX_BYTES as u64 {
-                    return Err(stop(
-                        Category::Budget,
-                        "Font input must contain1byte–64MiB.",
-                    ));
+                    return Err(stop(Category::Budget, "Font input must contain1byte–64MiB."));
                 }
-                let allocation = budget
-                    .reserve(length as usize * 2 + 1024 * 1024)
-                    .map_err(|e| e.lua())?;
+                let allocation = budget.reserve(length as usize * 2 + 1024 * 1024).map_err(|e| e.lua())?;
                 let bytes = read_bytes(reader, length as usize, || notes::check_budget(lua))?;
-                store(
-                    lua,
-                    Arc::clone(&job),
-                    bytes,
-                    face,
-                    kind,
-                    name.chars().take(256).collect(),
-                    allocation,
-                )
+                store(lua, Arc::clone(&job), bytes, face, kind, name.chars().take(256).collect(), allocation)
             })
         })?,
     )?;

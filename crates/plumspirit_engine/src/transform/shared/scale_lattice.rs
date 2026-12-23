@@ -1,9 +1,7 @@
-//! `scale_lattice`: steps on a set of pitch classes — chromatic, a key and
-//! scale, its pentatonic, a chord's tones or a single pitch class (octaves)
-//! — for passing tones, glides, glissandos, scale-degree scatter and
-//! chord-tone generation. A lattice is a 12-bit pitch-class mask; every step
-//! is O(1) (at most 11 semitones are inspected). Pitches are `i64`: callers
-//! clamp to the project's keys.
+//! `scale_lattice`: steps on a set of pitch classes — chromatic, a key and scale, its pentatonic, a chord's tones or a
+//! single pitch class (octaves) — for passing tones, glides, glissandos, scale-degree scatter and chord-tone
+//! generation. A lattice is a 12-bit pitch-class mask; every step is O(1) (at most 11 semitones are inspected). Pitches
+//! are `i64`: callers clamp to the project's keys.
 
 use super::super::theory::Scale;
 
@@ -23,9 +21,7 @@ impl Lattice {
     /// From a pitch-class mask (an empty mask is chromatic).
     pub fn from_mask(mask: u16) -> Lattice {
         let mask = mask & 0xFFF;
-        Lattice {
-            mask: if mask == 0 { 0xFFF } else { mask },
-        }
+        Lattice { mask: if mask == 0 { 0xFFF } else { mask } }
     }
 
     /// The scale's notes.
@@ -33,31 +29,20 @@ impl Lattice {
         Lattice::from_mask(scale.mask())
     }
 
-    /// The scale's pentatonic: of a seven-note scale with a major third
-    /// degrees 1 2 3 5 6, with a minor third degrees 1 3 4 5 7 (C major →
-    /// C D E G A, C minor → C E♭ F G B♭); any other scale as it is.
+    /// The scale's pentatonic: of a seven-note scale with a major third degrees 1 2 3 5 6, with a minor third degrees 1
+    /// 3 4 5 7 (C major → C D E G A, C minor → C E♭ F G B♭); any other scale as it is.
     pub fn pentatonic_of(scale: &Scale) -> Lattice {
         if scale.steps.len() != 7 {
             return Lattice::of_scale(scale);
         }
-        let pick: [usize; 5] = if scale.steps.contains(&4) {
-            [0, 1, 2, 4, 5]
-        } else {
-            [0, 2, 3, 4, 6]
-        };
-        let mask = pick
-            .iter()
-            .fold(0u16, |m, &d| m | 1 << ((scale.root + scale.steps[d]) % 12));
+        let pick: [usize; 5] = if scale.steps.contains(&4) { [0, 1, 2, 4, 5] } else { [0, 2, 3, 4, 6] };
+        let mask = pick.iter().fold(0u16, |m, &d| m | 1 << ((scale.root + scale.steps[d]) % 12));
         Lattice::from_mask(mask)
     }
 
     /// The pitch classes of `pitches` (a chord's tones).
     pub fn of_pitches(pitches: impl IntoIterator<Item = i64>) -> Lattice {
-        Lattice::from_mask(
-            pitches
-                .into_iter()
-                .fold(0u16, |m, p| m | 1 << p.rem_euclid(12)),
-        )
+        Lattice::from_mask(pitches.into_iter().fold(0u16, |m, p| m | 1 << p.rem_euclid(12)))
     }
 
     /// Octaves of `pitch` only.
@@ -76,22 +61,15 @@ impl Lattice {
 
     /// The nearest lattice pitch strictly above `pitch`.
     pub fn above(self, pitch: i64) -> i64 {
-        (1..=12)
-            .map(|d| pitch + d)
-            .find(|&p| self.contains(p))
-            .unwrap_or(pitch + 12)
+        (1..=12).map(|d| pitch + d).find(|&p| self.contains(p)).unwrap_or(pitch + 12)
     }
 
     /// The nearest lattice pitch strictly below `pitch`.
     pub fn below(self, pitch: i64) -> i64 {
-        (1..=12)
-            .map(|d| pitch - d)
-            .find(|&p| self.contains(p))
-            .unwrap_or(pitch - 12)
+        (1..=12).map(|d| pitch - d).find(|&p| self.contains(p)).unwrap_or(pitch - 12)
     }
 
-    /// `pitch` itself when on the lattice, else the nearer neighbour (the
-    /// lower one on a tie).
+    /// `pitch` itself when on the lattice, else the nearer neighbour (the lower one on a tie).
     pub fn nearest(self, pitch: i64) -> i64 {
         if self.contains(pitch) {
             return pitch;
@@ -100,9 +78,8 @@ impl Lattice {
         if up - pitch < pitch - down { up } else { down }
     }
 
-    /// `k` lattice steps from `pitch` (up for `k > 0`): from a pitch off the
-    /// lattice the first step lands on the neighbour in that direction; `k
-    /// = 0` gives [`Lattice::nearest`]. O(|k| mod n + 1).
+    /// `k` lattice steps from `pitch` (up for `k > 0`): from a pitch off the lattice the first step lands on the
+    /// neighbour in that direction; `k = 0` gives [`Lattice::nearest`]. O(|k| mod n + 1).
     pub fn step(self, pitch: i64, k: i64) -> i64 {
         if k == 0 {
             return self.nearest(pitch);
@@ -121,17 +98,12 @@ impl Lattice {
             return p;
         }
         for _ in 0..rest.abs() {
-            p = if rest > 0 {
-                self.above(p)
-            } else {
-                self.below(p)
-            };
+            p = if rest > 0 { self.above(p) } else { self.below(p) };
         }
         p
     }
 
-    /// The lattice pitches strictly between `a` and `b`, from `a` toward
-    /// `b` (empty when they are neighbours or equal).
+    /// The lattice pitches strictly between `a` and `b`, from `a` toward `b` (empty when they are neighbours or equal).
     pub fn between(self, a: i64, b: i64) -> impl Iterator<Item = i64> {
         let up = b > a;
         let mut p = a;
@@ -149,9 +121,7 @@ impl Lattice {
             // Lattice pitches in (lo, hi].
             let full = (hi - lo).div_euclid(12);
             let n = i64::from(self.mask.count_ones());
-            let rem = (lo + 12 * full + 1..=hi)
-                .filter(|&p| self.contains(p))
-                .count() as i64;
+            let rem = (lo + 12 * full + 1..=hi).filter(|&p| self.contains(p)).count() as i64;
             full * n + rem
         };
         if b >= a { count(a, b) } else { -count(b, a) }
@@ -198,24 +168,17 @@ mod tests {
         for l in lattices {
             for pitch in 40..80 {
                 for k in -30..=30 {
-                    assert_eq!(
-                        l.step(pitch, k),
-                        brute_step(l, pitch, k),
-                        "{l:?} {pitch} {k}"
-                    );
+                    assert_eq!(l.step(pitch, k), brute_step(l, pitch, k), "{l:?} {pitch} {k}");
                 }
                 for b in 40..80 {
                     let between: Vec<i64> = l.between(pitch, b).collect();
                     let lo = pitch.min(b) + 1;
-                    let mut want: Vec<i64> =
-                        (lo..pitch.max(b)).filter(|&p| l.contains(p)).collect();
+                    let mut want: Vec<i64> = (lo..pitch.max(b)).filter(|&p| l.contains(p)).collect();
                     if b < pitch {
                         want.reverse();
                     }
                     assert_eq!(between, want, "{l:?} {pitch} → {b}");
-                    let brute = (pitch.min(b) + 1..=pitch.max(b))
-                        .filter(|&p| l.contains(p))
-                        .count() as i64;
+                    let brute = (pitch.min(b) + 1..=pitch.max(b)).filter(|&p| l.contains(p)).count() as i64;
                     let want = if b >= pitch { brute } else { -brute };
                     assert_eq!(l.steps_between(pitch, b), want, "{l:?} {pitch} {b}");
                 }

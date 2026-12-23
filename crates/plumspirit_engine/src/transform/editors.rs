@@ -1,8 +1,6 @@
-//! Semantic parameter editors (v0.8 §185–§188): what a list parameter
-//! *means*, so the tool window can show an editor made for it (bars for an
-//! ordered sequence, cells for a rhythm, colour swatches for subchannel
-//! cycles, a draggable quad for projective corners, …) instead of a comma
-//! string. The comma text stays available as "Edit Raw Values".
+//! Semantic parameter editors (v0.8 §185–§188): what a list parameter *means*, so the tool window can show an editor
+//! made for it (bars for an ordered sequence, cells for a rhythm, colour swatches for subchannel cycles, a draggable
+//! quad for projective corners, …) instead of a comma string. The comma text stays available as "Edit Raw Values".
 //!
 //! Every `List` parameter of every registered tool is listed here; the test
 //! `every_list_parameter_has_a_semantic_editor` fails for a new list that is
@@ -42,9 +40,7 @@ pub enum Labels {
 impl Labels {
     /// Axis label of entry `i` (0-based).
     pub fn label(self, i: usize) -> String {
-        const PC: [&str; 12] = [
-            "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
-        ];
+        const PC: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
         match self {
             Labels::Index => format!("{}", i + 1),
             Labels::Subchannel => format!("Sub {}", i + 1),
@@ -60,9 +56,9 @@ impl Labels {
             Labels::Stroke => format!("Stroke {}", i + 1),
             Labels::Well => format!("Well {}", i + 1),
             Labels::Position => format!("Position {}", i + 1),
-            Labels::Move => ["Stay", "Up", "Down", "Leap"]
-                .get(i)
-                .map_or_else(|| format!("{}", i + 1), |s| (*s).to_owned()),
+            Labels::Move => {
+                ["Stay", "Up", "Down", "Leap"].get(i).map_or_else(|| format!("{}", i + 1), |s| (*s).to_owned())
+            }
             Labels::Motion => ["4th", "5th", "3rd", "Step", "TT", "Med."]
                 .get(i)
                 .map_or_else(|| format!("{}", i + 1), |s| (*s).to_owned()),
@@ -114,16 +110,13 @@ pub enum Editor {
     Points { per: u8, shape: Shape },
     /// One point: x in ‰, y a MIDI pitch.
     PitchPoint,
-    /// Four corners BL, BR, TR, TL (x, y each): offsets from the box corners
-    /// (`offsets`) or positions in ‰ of the box.
+    /// Four corners BL, BR, TR, TL (x, y each): offsets from the box corners (`offsets`) or positions in ‰ of the box.
     Quad { offsets: bool },
     /// One box x0, y0, x1, y1 in ‰.
     Rect,
-    /// Values on a square grid, bottom row first (`angle`: degrees shown as
-    /// arrows).
+    /// Values on a square grid, bottom row first (`angle`: degrees shown as arrows).
     Lattice { angle: bool },
-    /// Node offsets (x, y per node) of a square mesh, row by row from the
-    /// bottom; the side follows the length.
+    /// Node offsets (x, y per node) of a square mesh, row by row from the bottom; the side follows the length.
     Mesh,
     /// A set of pitch classes (an octave of keys).
     PitchClasses,
@@ -141,8 +134,7 @@ pub enum Editor {
     IndexPairs,
     /// A colour (red, green, blue).
     Rgb,
-    /// The four values of a cubic Bézier (start, handle 1, handle 2, end),
-    /// shown as bars with the curve.
+    /// The four values of a cubic Bézier (start, handle 1, handle 2, end), shown as bars with the curve.
     Bezier,
 }
 
@@ -159,28 +151,9 @@ const STROKES: &[&str] = &["Down", "Up", "None"];
 /// Chord Stamp's chord types (theory `CHORDS` order) and "(unlisted)" (its
 /// n01 map; V09-S35).
 const CHORD_TYPES_UNLISTED: &[&str] = &[
-    "Major",
-    "Minor",
-    "Diminished",
-    "Augmented",
-    "Sus2",
-    "Sus4",
-    "Power",
-    "Dominant 7",
-    "Major 7",
-    "Minor 7",
-    "Minor major 7",
-    "Half-diminished",
-    "Diminished 7",
-    "Add 9",
-    "Major 6",
-    "Minor 6",
-    "Dominant 9",
-    "Major 9",
-    "Minor 9",
-    "Dominant 11",
-    "Dominant 13",
-    "(unlisted)",
+    "Major", "Minor", "Diminished", "Augmented", "Sus2", "Sus4", "Power", "Dominant 7", "Major 7", "Minor 7",
+    "Minor major 7", "Half-diminished", "Diminished 7", "Add 9", "Major 6", "Minor 6", "Dominant 9", "Major 9",
+    "Minor 9", "Dominant 11", "Dominant 13", "(unlisted)",
 ];
 const CHORD_TYPES: &[&str] = CHORD_TYPES_UNLISTED.split_at(21).0;
 /// Riff Machine section letters (its n03 form; V09-S35).
@@ -206,6 +179,8 @@ pub fn editor(tool: &str, p: &ParamSpec) -> Editor {
         ("articulate", "a9.ratios") | ("quantize", "groove.vel") => E::Sequence(L::Onset),
         ("articulate", "n02.gates") => E::Sequence(L::Position),
         ("randomize", "n10.weights") | ("randomize", "n10.vel") => E::Sequence(L::Position),
+        // v1.4 (parity S24): Recolor's shares by place among a track's colors.
+        ("recolor", "shares") => E::Sequence(L::Index),
         ("randomize", "n03.chords")
         | ("randomize", "n08.delays")
         | ("randomize", "n09.subs")
@@ -226,6 +201,28 @@ pub fn editor(tool: &str, p: &ParamSpec) -> Editor {
             E::Sequence(L::Slice)
         }
         ("claw", "a1.stages") | ("riff", "a1.order") => E::Sequence(L::Stage),
+        // v1.2 Lines c26 – c29 (Multi-Lines).
+        ("gen.lines", "c26_multi_lines.lines") => E::Points {
+            per: 4,
+            shape: Shape::Free,
+        },
+        // v1.4 P51: each line's push as an (x, y) pair.
+        ("gen.lines", "c30_line_bridges.push") => E::Points {
+            per: 2,
+            shape: Shape::Free,
+        },
+        ("gen.lines", "c26_multi_lines.subs")
+        | ("gen.lines", "c27_line_phase.ticks")
+        | ("gen.lines", "c28_line_repeat.count")
+        | ("gen.lines", "c28_line_repeat.every")
+        | ("gen.lines", "c29_line_envelope.vel")
+        | ("gen.lines", "c29_line_envelope.gate") => E::Sequence(L::Index),
+        // v1.2 Paint Color n12 (subchannel positions in turn).
+        ("paint_color", "n12.pattern") => E::Sequence(L::Index),
+        // v1.2 Slice n13 / n15 / n17 / n23.
+        ("slice", "n13.offsets") => E::Sequence(L::Index),
+        ("slice", "n15.pattern") | ("slice", "n23.lengths") => E::Sequence(L::Step),
+        ("slice", "n17.permille") => E::Sequence(L::Position),
         ("quantize", "a4.grids")
         | ("distort", "a2.top")
         | ("distort", "a2.bottom")
@@ -438,6 +435,33 @@ pub fn editor(tool: &str, p: &ParamSpec) -> Editor {
         | ("gen.growth", "c06_attraction_field.points")
         | ("gen.growth", "c07_repulsion_field.points") => E::Sequence(L::Index),
         ("stretch", "n09.factors") => E::Sequence(L::Bar),
+        // v1.2: Note Outline's dash / gap cells (on, off, …).
+        ("note_outline", "n06.cells") => E::Sequence(L::Index),
+        // v1.2: Text MIDI Art's palette of Subchannel offsets (may be negative).
+        ("gen.text", "c20_palette.subs") => E::Sequence(L::Index),
+        // v1.2: the 3D shape's custom outline.
+        ("gen.box3d", "outline") => E::Points {
+            per: 2,
+            shape: Shape::Polygon,
+        },
+        // v1.2: Funnel bend points (along, open in ‰).
+        ("gen.funnel", "c18_bends.points") => E::Points {
+            per: 2,
+            shape: Shape::Path,
+        },
+        // v1.4: Time Manipulator's pinned positions and segment order.
+        ("time_manipulator", "n06.from") | ("time_manipulator", "n06.to") => {
+            E::Positions(Unit::Percent)
+        }
+        ("time_manipulator", "n19.order") => E::Sequence(L::Index),
+        // v1.2: Math Experimental's instrument Subchannels.
+        ("math_experimental", "n13.subs") => E::Subchannels { set: false },
+        // v1.2: Tumours V2's motif heights and custom path.
+        ("tumours_v2", "n11.motif") => E::Sequence(L::Index),
+        ("tumours_v2", "n09.points") => E::Points {
+            per: 2,
+            shape: Shape::Path,
+        },
         ("group", "a5.rgb") => E::Rgb,
         // v0.8 Paint (`paint.rs`) declares its own.
         _ => super::tools::paint::editor(p.key)
@@ -459,14 +483,9 @@ pub fn misfit(e: Editor, p: &ParamSpec) -> Option<String> {
     match e {
         Editor::Auto => Some("no semantic editor".into()),
         Editor::Sequence(Labels::PitchClass) => need(max_len == 12, "C … B needs 12 entries"),
-        Editor::Sequence(_) | Editor::Intervals(_) | Editor::Bezier => {
-            need(min < max, "empty range")
-        }
+        Editor::Sequence(_) | Editor::Intervals(_) | Editor::Bezier => need(min < max, "empty range"),
         Editor::Steps(_) => need(min == 0 && max == 1, "cells are 0 / 1"),
-        Editor::Choices(c, _) => need(
-            min == 0 && (max as usize) < c.len(),
-            "choice index outside the menu",
-        ),
+        Editor::Choices(c, _) => need(min == 0 && (max as usize) < c.len(), "choice index outside the menu"),
         Editor::Subchannels { .. } => need(min >= 0, "negative subchannel position"),
         Editor::Points { per, .. } => need(
             max_len % usize::from(per) == 0 && def.len() % usize::from(per) == 0,
@@ -490,10 +509,7 @@ pub fn misfit(e: Editor, p: &ParamSpec) -> Option<String> {
             "not a square mesh",
         ),
         Editor::PitchClasses => need(min == 0 && max == 11, "pitch classes are 0 … 11"),
-        Editor::PitchClassMap => need(
-            min == 0 && max == 11 && max_len % 2 == 0,
-            "pitch-class pairs",
-        ),
+        Editor::PitchClassMap => need(min == 0 && max == 11 && max_len % 2 == 0, "pitch-class pairs"),
         // Pitch lists are declared for the standard keyboard and keyed (their
         // top reaches 255 in a 256-Key Mode project, `ParamSpec::range_in`).
         Editor::Ranges(_) => need(
@@ -501,10 +517,9 @@ pub fn misfit(e: Editor, p: &ParamSpec) -> Option<String> {
             "keyed pitch pairs",
         ),
         Editor::Tracks => need(min >= 1, "track numbers are 1-based"),
-        Editor::Positions(Unit::Pitch) => need(
-            min >= 0 && max <= i64::from(MAX_PITCH) && p.keyed == Keyed::Keys,
-            "keyed pitches",
-        ),
+        Editor::Positions(Unit::Pitch) => {
+            need(min >= 0 && max <= i64::from(MAX_PITCH) && p.keyed == Keyed::Keys, "keyed pitches")
+        }
         Editor::Positions(Unit::Percent) => need(min >= 0 && max <= 100, "percent"),
         Editor::Positions(_) => need(min >= 0, "negative position"),
         Editor::NumberSet => need(max - min <= 128, "too many cells"),
@@ -533,8 +548,7 @@ mod tests {
                 }
             }
         }
-        // v0.9 removed Interpolate, LFO, Level Scaling and Advanced Mute
-        // (their list parameters went with them).
+        // v0.9 removed Interpolate, LFO, Level Scaling and Advanced Mute (their list parameters went with them).
         assert!(lists >= 112, "{lists}");
     }
 

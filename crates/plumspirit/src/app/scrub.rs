@@ -1,18 +1,15 @@
-//! Play Selected / Scrub (contract §65): Playback → Play Selected / Scrub…
-//! (F9), a modeless window driving the v0.6 audition synthesizer (its own
-//! voices: it never disturbs the transport). Ten functions:
+//! Play Selected / Scrub (contract §65): Playback → Play Selected / Scrub… (F9), a modeless window driving the v0.6
+//! audition synthesizer (its own voices: it never disturbs the transport). Ten functions:
 //!
 //! 1. play only the selected notes; 2. reverse; 3. variable speed (¼× – 4×);
-//! 4. snap-based scrub (dragging the cursor sounds the notes starting at each
-//!    snap step it crosses); 5. loop the selection; 6. only the active
-//!    subchannel; 7. only a pitch band; 8. audible cursor chase (the notes
-//!    sounding at the cursor are heard while it moves); 9. velocity-normalized
-//!    audition; 10. A / B trail markers (drawn on the roll; Play A→B).
+//! 4. snap-based scrub (dragging the cursor sounds the notes starting at each snap step it crosses); 5. loop the
+//!    selection; 6. only the active subchannel; 7. only a pitch band; 8. audible cursor chase (the notes sounding at
+//!    the cursor are heard while it moves); 9. velocity-normalized audition; 10. A / B trail markers (drawn on the
+//!    roll; Play A→B).
 //!
-//! The note list is planned once per Play (seconds from the tempo map), then
-//! a cursor walks it each frame: O(notes started this frame). Bounded:
-//! [`MAX_PLAY_NOTES`] notes per play, [`MAX_PER_FRAME`] starts per frame,
-//! [`MAX_CHASE`] notes per cursor step.
+//! The note list is planned once per Play (seconds from the tempo map), then a cursor walks it each frame: O(notes
+//! started this frame). Bounded: [`MAX_PLAY_NOTES`] notes per play, [`MAX_PER_FRAME`] starts per frame, [`MAX_CHASE`]
+//! notes per cursor step.
 
 use super::PlumSpiritApp;
 use crate::ui::status_bar::StatusKind;
@@ -23,8 +20,7 @@ pub const MAX_PLAY_NOTES: usize = 50_000;
 const MAX_PER_FRAME: usize = 256;
 const MAX_CHASE: usize = 16;
 
-/// One planned note: start and length in seconds (from the first note), key,
-/// velocity, channel.
+/// One planned note: start and length in seconds (from the first note), key, velocity, channel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Planned {
     pub at: f64,
@@ -35,9 +31,8 @@ pub struct Planned {
     pub tick: u64,
 }
 
-/// Plans a playback of notes given as (start s, length s, key, vel, ch, tick):
-/// relative to the first note, reversed (mirrored in time) when asked,
-/// divided by `speed`, sorted by start.
+/// Plans a playback of notes given as (start s, length s, key, vel, ch, tick): relative to the first note, reversed
+/// (mirrored in time) when asked, divided by `speed`, sorted by start.
 pub fn plan(mut v: Vec<Planned>, reverse: bool, speed: f64) -> (Vec<Planned>, f64) {
     if v.is_empty() {
         return (v, 0.0);
@@ -119,8 +114,7 @@ impl PlumSpiritApp {
         true
     }
 
-    /// Starts playing the selected notes (or, with `range`, every note of the
-    /// active track starting in it).
+    /// Starts playing the selected notes (or, with `range`, every note of the active track starting in it).
     pub(super) fn scrub_play(&mut self, range: Option<(u64, u64)>) {
         let Some(doc) = self.open.as_ref().map(|o| o.doc.clone()) else {
             return;
@@ -154,11 +148,7 @@ impl PlumSpiritApp {
                 at,
                 len,
                 key: n.attrs.pitch(),
-                vel: if self.scrub.norm_on {
-                    self.scrub.norm_vel
-                } else {
-                    n.attrs.velocity()
-                },
+                vel: if self.scrub.norm_on { self.scrub.norm_vel } else { n.attrs.velocity() },
                 ch: n.attrs.channel(),
                 tick: song(n.start_tick),
             });
@@ -205,12 +195,7 @@ impl PlumSpiritApp {
         let (notes, span) = plan(v, self.scrub.reverse, self.scrub.speed.clamp(0.25, 4.0));
         let count = notes.len();
         self.transport.audition_all_off();
-        self.scrub.playing = Some(Playing {
-            notes,
-            next: 0,
-            started: Instant::now(),
-            span,
-        });
+        self.scrub.playing = Some(Playing { notes, next: 0, started: Instant::now(), span });
         self.set_status(
             if skipped > 0 {
                 format!(
@@ -244,9 +229,7 @@ impl PlumSpiritApp {
         };
         let generation = self.doc_generation();
         let ti = self.active_track();
-        if let Err(e) =
-            self.transport
-                .audition_on(&doc, generation, ti, ch, key, vel, tick, Some(len))
+        if let Err(e) = self.transport.audition_on(&doc, generation, ti, ch, key, vel, tick, Some(len))
             && !self.audition_warned
         {
             self.audition_warned = true;
@@ -254,8 +237,7 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Per frame: starts the planned notes that are due, and the cursor chase /
-    /// snap scrub when the edit cursor moved.
+    /// Per frame: starts the planned notes that are due, and the cursor chase / snap scrub when the edit cursor moved.
     pub(super) fn scrub_frame(&mut self, ctx: &egui::Context) {
         // Playback of the plan.
         if let Some(p) = self.scrub.playing.as_mut() {
@@ -267,13 +249,7 @@ impl PlumSpiritApp {
             }
             let finished = p.next >= p.notes.len() && now >= p.span;
             for n in due {
-                self.scrub_sound(
-                    n.key,
-                    n.vel,
-                    n.ch,
-                    n.tick,
-                    Duration::from_secs_f64(n.len.max(0.02)),
-                );
+                self.scrub_sound(n.key, n.vel, n.ch, n.tick, Duration::from_secs_f64(n.len.max(0.02)));
             }
             if finished {
                 if self.scrub.looped {
@@ -308,36 +284,19 @@ impl PlumSpiritApp {
             let (a, b) = (prev_c.min(cur_c), prev_c.max(cur_c));
             notes.query(a, b.saturating_add(1), |_, n| {
                 if hits.len() < MAX_CHASE && n.start_tick > a && n.start_tick <= b {
-                    hits.push((
-                        n.attrs.pitch(),
-                        n.attrs.velocity(),
-                        n.attrs.channel(),
-                        n.sub.0 as u64,
-                    ));
+                    hits.push((n.attrs.pitch(), n.attrs.velocity(), n.attrs.channel(), n.sub.0 as u64));
                 }
             });
         } else if self.scrub.chase {
             notes.query(cur_c, cur_c.saturating_add(1), |_, n| {
                 if hits.len() < MAX_CHASE && n.start_tick <= cur_c && n.end_tick() > cur_c {
-                    hits.push((
-                        n.attrs.pitch(),
-                        n.attrs.velocity(),
-                        n.attrs.channel(),
-                        n.sub.0 as u64,
-                    ));
+                    hits.push((n.attrs.pitch(), n.attrs.velocity(), n.attrs.channel(), n.sub.0 as u64));
                 }
             });
         }
-        let hits: Vec<_> = hits
-            .into_iter()
-            .filter(|h| self.scrub_filter(h.3 as u32, h.0))
-            .collect();
+        let hits: Vec<_> = hits.into_iter().filter(|h| self.scrub_filter(h.3 as u32, h.0)).collect();
         for (key, vel, ch, _) in hits {
-            let vel = if self.scrub.norm_on {
-                self.scrub.norm_vel
-            } else {
-                vel
-            };
+            let vel = if self.scrub.norm_on { self.scrub.norm_vel } else { vel };
             self.scrub_sound(key, vel, ch, cur, Duration::from_millis(160));
         }
     }
@@ -353,11 +312,7 @@ impl PlumSpiritApp {
         let playing = self.scrub.playing.is_some();
         let cursor = self.roll.cursor_tick;
         // v0.9: the pitch band spans the project's keys (0–255 in 256-Key Mode).
-        let top = self
-            .doc()
-            .map_or(plumspirit_engine::model::note::MAX_PITCH, |d| {
-                d.project().keys.max_pitch()
-            });
+        let top = self.doc().map_or(plumspirit_engine::model::note::MAX_PITCH, |d| d.project().keys.max_pitch());
         let mut s = std::mem::take(&mut self.scrub);
         egui::Window::new("Play Selected / Scrub")
             .id(egui::Id::new("plumspirit-scrub"))
@@ -367,20 +322,10 @@ impl PlumSpiritApp {
             .resizable(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .button(if playing {
-                            "Restart"
-                        } else {
-                            "▶ Play Selected"
-                        })
-                        .clicked()
-                    {
+                    if ui.button(if playing { "Restart" } else { "▶ Play Selected" }).clicked() {
                         play = true;
                     }
-                    if ui
-                        .add_enabled(playing, egui::Button::new("■ Stop"))
-                        .clicked()
-                    {
+                    if ui.add_enabled(playing, egui::Button::new("■ Stop")).clicked() {
                         stop = true;
                     }
                 });
@@ -396,64 +341,35 @@ impl PlumSpiritApp {
                 ui.checkbox(&mut s.sub_only, "Only the active subchannel");
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut s.band_on, "Only pitches");
-                    ui.add_enabled(
-                        s.band_on,
-                        crate::ui::stepper::Stepper::new(&mut s.band.0).range(0..=top),
-                    );
+                    ui.add_enabled(s.band_on, crate::ui::stepper::Stepper::new(&mut s.band.0).range(0..=top));
                     ui.label("to");
-                    ui.add_enabled(
-                        s.band_on,
-                        crate::ui::stepper::Stepper::new(&mut s.band.1).range(0..=top),
-                    );
+                    ui.add_enabled(s.band_on, crate::ui::stepper::Stepper::new(&mut s.band.1).range(0..=top));
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut s.norm_on, "Same velocity for all");
-                    ui.add_enabled(
-                        s.norm_on,
-                        crate::ui::stepper::Stepper::new(&mut s.norm_vel).range(1..=127),
-                    );
+                    ui.add_enabled(s.norm_on, crate::ui::stepper::Stepper::new(&mut s.norm_vel).range(1..=127));
                 });
                 ui.separator();
-                ui.checkbox(
-                    &mut s.chase,
-                    "Cursor chase (hear the notes at the cursor while it moves)",
-                );
-                ui.checkbox(
-                    &mut s.snap_scrub,
-                    "Snap scrub (hear notes starting at each step crossed)",
-                );
+                ui.checkbox(&mut s.chase, "Cursor chase (hear the notes at the cursor while it moves)");
+                ui.checkbox(&mut s.snap_scrub, "Snap scrub (hear notes starting at each step crossed)");
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui
-                        .button("Set A")
-                        .on_hover_text("At the edit cursor")
-                        .clicked()
-                    {
+                    if ui.button("Set A").on_hover_text("At the edit cursor").clicked() {
                         set_a = true;
                     }
-                    if ui
-                        .button("Set B")
-                        .on_hover_text("At the edit cursor")
-                        .clicked()
-                    {
+                    if ui.button("Set B").on_hover_text("At the edit cursor").clicked() {
                         set_b = true;
                     }
                     let ok = s.a.zip(s.b).is_some_and(|(a, b)| a != b);
                     if ui.add_enabled(ok, egui::Button::new("Play A→B")).clicked() {
                         play_ab = true;
                     }
-                    if ui
-                        .add_enabled(s.a.is_some() || s.b.is_some(), egui::Button::new("Clear"))
-                        .clicked()
-                    {
+                    if ui.add_enabled(s.a.is_some() || s.b.is_some(), egui::Button::new("Clear")).clicked() {
                         clear_ab = true;
                     }
                 });
                 let fmt = |v: Option<u64>| v.map_or("—".to_owned(), group_digits);
-                ui.label(
-                    egui::RichText::new(format!("A: {}   B: {} (ticks)", fmt(s.a), fmt(s.b)))
-                        .weak(),
-                );
+                ui.label(egui::RichText::new(format!("A: {}   B: {} (ticks)", fmt(s.a), fmt(s.b))).weak());
             });
         if set_a {
             s.a = Some(cursor);
@@ -489,10 +405,7 @@ impl PlumSpiritApp {
         let Some(area) = self.roll.notes_rect() else {
             return;
         };
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("scrub-markers"),
-        ));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("scrub-markers")));
         let p = painter.with_clip_rect(area);
         let pal = &crate::ui::theme::ui_palette(ctx);
         let v = self.roll.view;
@@ -516,24 +429,14 @@ mod tests {
     use super::*;
 
     fn n(at: f64, len: f64, key: u8) -> Planned {
-        Planned {
-            at,
-            len,
-            key,
-            vel: 100,
-            ch: 0,
-            tick: 0,
-        }
+        Planned { at, len, key, vel: 100, ch: 0, tick: 0 }
     }
 
     #[test]
     fn plans_are_relative_reversible_and_scaled_by_speed() {
         let v = vec![n(2.0, 0.5, 60), n(3.0, 1.0, 62), n(2.5, 0.25, 64)];
         let (p, span) = plan(v.clone(), false, 1.0);
-        assert_eq!(
-            p.iter().map(|x| x.key).collect::<Vec<_>>(),
-            vec![60, 64, 62]
-        );
+        assert_eq!(p.iter().map(|x| x.key).collect::<Vec<_>>(), vec![60, 64, 62]);
         assert_eq!(p[0].at, 0.0);
         assert_eq!(span, 2.0);
         // Reverse: the last note to end plays first.

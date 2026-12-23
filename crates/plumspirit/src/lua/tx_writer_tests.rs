@@ -8,48 +8,26 @@ fn fixture(count: usize, limits: Limits) -> (Host, Arc<PlumDocument>, History) {
     let mut doc = PlumDocument::new_project("Writer".into(), Bpm::DEFAULT, 960);
     doc.add_track().unwrap();
     let records: Vec<_> = (0..count).map(|i| record(i as u64 * 10, 60)).collect();
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&records, false)
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&records, false).unwrap();
     let doc = Arc::new(doc);
     let mut history = History::new(HistoryLimits::default());
     history.reset(false);
     history.observe_ids(&doc);
-    let host = Host::new(
-        limits,
-        [
-            Capability::ReadProject,
-            Capability::EditNotes,
-            Capability::EditTracks,
-        ],
-    )
-    .unwrap();
-    host.lua
-        .set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
+    let host = Host::new(limits, [Capability::ReadProject, Capability::EditNotes, Capability::EditTracks]).unwrap();
+    host.lua.set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
     bind(&host, &doc, &history);
     host.lua
         .globals()
-        .set(
-            "native_used",
-            host.lua
-                .create_function(|lua, ()| Ok(budget(lua)?.used()))
-                .unwrap(),
-        )
+        .set("native_used", host.lua.create_function(|lua, ()| Ok(budget(lua)?.used())).unwrap())
         .unwrap();
     (host, doc, history)
 }
 
 fn bind(host: &Host, doc: &Arc<PlumDocument>, history: &History) {
-    host.set_world(Some(World::new(
-        Arc::clone(doc),
-        history.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(doc), history.incarnations().snapshot())));
 }
 fn run(host: &Host, src: &str) -> Plain {
-    host.run("writer.lua", src)
-        .unwrap_or_else(|e| panic!("{e}"))
+    host.run("writer.lua", src).unwrap_or_else(|e| panic!("{e}"))
 }
 fn used(host: &Host) -> usize {
     budget(&host.lua).unwrap().used()
@@ -93,30 +71,16 @@ fn private_staging_one_finish_preview_apply_undo_redo_and_retained_accounting() 
     assert_eq!(commits.steps[0].operations, 1);
     assert_eq!(commits.result().note_count(), 14);
     assert_eq!(commits.apply(&mut history, &mut doc).unwrap(), 1);
-    assert_eq!(
-        Plain::String(format!("{:016x}", doc.export_fingerprint())),
-        preview
-    );
+    assert_eq!(Plain::String(format!("{:016x}", doc.export_fingerprint())), preview);
     drop(commits);
     assert_eq!(used(&host), 0, "Lua retained handle owns no native staging");
-    history
-        .undo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(doc.export_fingerprint(), original);
     assert!(!history.can_undo());
-    history
-        .redo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(doc.note_count(), 14);
     bind(&host, &doc, &history);
-    assert!(
-        host.run("expired.lua", "retained:info()")
-            .unwrap_err()
-            .message
-            .contains("finished job")
-    );
+    assert!(host.run("expired.lua", "retained:info()").unwrap_err().message.contains("finished job"));
     assert_eq!(used(&host), 0);
 }
 
@@ -144,14 +108,7 @@ fn batch_size_independent_stable_order_matches_legacy_and_exact_ticks() {
             ),
         );
         let commits = host.take_commits().unwrap();
-        let got: Vec<_> = commits
-            .result()
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|v| v.record())
-            .collect();
+        let got: Vec<_> = commits.result().track(0).unwrap().notes.iter().map(|v| v.record()).collect();
         let mut legacy: Vec<_> = (1..=257u64)
             .map(|i| NoteRecord {
                 start_tick: 9_007_199_254_740_993 + (i * 7) % 13,
@@ -265,13 +222,7 @@ fn strict_batches_reject_holes_unknown_fields_metatables_nonfinite_and_overflow(
 
 #[test]
 fn output_budget_counts_concurrent_finished_canceled_and_legacy_writes_once() {
-    let (host, _, _) = fixture(
-        0,
-        Limits {
-            max_output_notes: 4,
-            ..Limits::default()
-        },
-    );
+    let (host, _, _) = fixture(0, Limits { max_output_notes: 4, ..Limits::default() });
     run(
         &host,
         r#"
@@ -295,13 +246,7 @@ fn output_budget_counts_concurrent_finished_canceled_and_legacy_writes_once() {
     assert_eq!(commits.result().note_count(), 3);
     drop(commits);
     assert_eq!(used(&host), 0);
-    let (host, _, _) = fixture(
-        0,
-        Limits {
-            max_output_notes: 1,
-            ..Limits::default()
-        },
-    );
+    let (host, _, _) = fixture(0, Limits { max_output_notes: 1, ..Limits::default() });
     run(
         &host,
         r#"
@@ -338,12 +283,8 @@ fn stale_abandoned_wrong_transaction_and_permission_cannot_publish() {
     let restricted = Host::new(Limits::default(), [Capability::ReadProject]).unwrap();
     history.observe_ids(&doc);
     bind(&restricted, &doc, &history);
-    let err = restricted
-        .run(
-            "denied.lua",
-            "plum.transaction{}:note_writer(plum.project.current():track(1))",
-        )
-        .unwrap_err();
+    let err =
+        restricted.run("denied.lua", "plum.transaction{}:note_writer(plum.project.current():track(1))").unwrap_err();
     assert_eq!(err.category, Category::Capability);
 }
 
@@ -377,15 +318,9 @@ fn extended_keys_subtracks_subchannels_and_linked_owned_clip_local_time() {
     commits.apply(&mut history, &mut doc).unwrap();
     drop(commits);
     assert_eq!(doc.stored_note_count(), 2);
-    history
-        .undo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(doc.note_count(), 0);
-    history
-        .redo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(doc.stored_note_count(), 2);
     host.lua.gc_collect().unwrap(); // Drop unreachable transaction-born handle tokens.
     assert_eq!(used(&host), 0);
@@ -396,8 +331,7 @@ fn native_preflight_denial_poison_and_internal_copy_sort_cancellation_are_bounde
     let (host, doc, history) = fixture(0, Limits::default());
     // Enough for metadata and a tiny stage, insufficient for planner peak.
     let metadata = std::mem::size_of::<Entry>() * 4 + 128;
-    host.lua
-        .set_app_data(NativeBudget::isolated(metadata + 64 * RECORD_BYTES));
+    host.lua.set_app_data(NativeBudget::isolated(metadata + 64 * RECORD_BYTES));
     run(
         &host,
         r#"
@@ -420,10 +354,7 @@ fn native_preflight_denial_poison_and_internal_copy_sort_cancellation_are_bounde
     let budget = NativeBudget::isolated(4 * 1024 * 1024);
     let mut builder = Builder {
         target: World::new(Arc::clone(&doc), history.incarnations().snapshot()).project(),
-        host: NoteHost {
-            track: doc.track(0).unwrap().id(),
-            content: None,
-        },
+        host: NoteHost { track: doc.track(0).unwrap().id(), content: None },
         revision: 0,
         channel: 0,
         records: Vec::new(),
@@ -431,18 +362,12 @@ fn native_preflight_denial_poison_and_internal_copy_sort_cancellation_are_bounde
         sorted: false,
     };
     builder.grow(9000, &budget, &|| Ok(())).unwrap();
-    builder
-        .records
-        .extend((0..9000).rev().map(|i| record(i, 60)));
+    builder.records.extend((0..9000).rev().map(|i| record(i, 60)));
     let base = budget.used();
     let calls = Cell::new(0);
     let check = || {
         calls.set(calls.get() + 1);
-        if calls.get() == 3 {
-            Err(stop(Category::Canceled, "controlled checkpoint"))
-        } else {
-            Ok(())
-        }
+        if calls.get() == 3 { Err(stop(Category::Canceled, "controlled checkpoint")) } else { Ok(()) }
     };
     assert!(builder.grow(18000, &budget, &check).is_err());
     assert_eq!(builder.records.len(), 9000);
@@ -466,8 +391,7 @@ fn cancellation_after_native_apply_discards_whole_private_transaction_even_if_ca
             host.lua
                 .create_function(move |lua, ud: AnyUserData| {
                     let writer = ud.borrow::<Writer>()?;
-                    let result =
-                        finish_controlled(lua, &writer, || cancel.store(true, Ordering::Release));
+                    let result = finish_controlled(lua, &writer, || cancel.store(true, Ordering::Release));
                     cancel.store(false, Ordering::Release);
                     result
                 })
@@ -525,14 +449,8 @@ fn overlapping_snapshot_stream_and_multiple_targets_keep_existing_defaults() {
 
 #[test]
 fn one_million_notes_stream_with_eight_mib_vm_and_no_batch_reindexing() {
-    let (host, doc, _) = fixture(
-        0,
-        Limits {
-            memory: 8 * 1024 * 1024,
-            time: Duration::from_secs(60),
-            ..Limits::default()
-        },
-    );
+    let (host, doc, _) =
+        fixture(0, Limits { memory: 8 * 1024 * 1024, time: Duration::from_secs(60), ..Limits::default() });
     run(
         &host,
         r#"
@@ -560,26 +478,14 @@ fn one_million_notes_stream_with_eight_mib_vm_and_no_batch_reindexing() {
 #[test]
 fn published_streaming_example_executes_and_matches_apply() {
     let docs = include_str!("../../../../docs/LUA_API.md").replace("\r\n", "\n");
-    let section = docs
-        .split("### Streaming note writers (API 0.2)")
-        .nth(1)
-        .unwrap();
-    let source = section
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let section = docs.split("### Streaming note writers (API 0.2)").nth(1).unwrap();
+    let source = section.split("```lua\n").nth(1).unwrap().split("```").next().unwrap();
     let (host, mut doc, mut history) = fixture(0, Limits::default());
     let preview = run(&host, source);
     let mut commits = host.take_commits().unwrap();
     assert_eq!(commits.result().stored_note_count(), 4096);
     commits.apply(&mut history, &mut doc).unwrap();
     drop(commits);
-    assert_eq!(
-        Plain::String(format!("{:016x}", doc.export_fingerprint())),
-        preview
-    );
+    assert_eq!(Plain::String(format!("{:016x}", doc.export_fingerprint())), preview);
     assert_eq!(used(&host), 0);
 }

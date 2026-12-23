@@ -3,11 +3,7 @@ use crate::lua::{Limits, Plain, plugin_api::PluginMeta};
 use plumspirit_engine::model::{Bpm, PlumDocument};
 
 fn fixture(owner: &str, caps: &[Capability]) -> (Host, Arc<PlumDocument>, History) {
-    let doc = Arc::new(PlumDocument::new_project(
-        "Metadata".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let doc = Arc::new(PlumDocument::new_project("Metadata".into(), Bpm::DEFAULT, 960));
     let mut h = History::new(HistoryLimits::default());
     h.reset(true);
     h.observe_ids(&doc);
@@ -21,21 +17,16 @@ fn fixture(owner: &str, caps: &[Capability]) -> (Host, Arc<PlumDocument>, Histor
         config_version: 1,
     })
     .unwrap();
-    host.lua
-        .set_app_data(NativeBudget::isolated(32 * 1024 * 1024));
+    host.lua.set_app_data(NativeBudget::isolated(32 * 1024 * 1024));
     bind(&host, &doc, &h);
     (host, doc, h)
 }
 fn bind(host: &Host, doc: &Arc<PlumDocument>, h: &History) {
-    host.set_world(Some(World::new(
-        Arc::clone(doc),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(doc), h.incarnations().snapshot())));
 }
 const CAPS: [Capability; 2] = [Capability::ReadProject, Capability::EditMetadata];
 fn run(host: &Host, s: &str) -> Plain {
-    host.run("metadata.lua", s)
-        .unwrap_or_else(|e| panic!("{e}"))
+    host.run("metadata.lua", s).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[test]
@@ -65,10 +56,7 @@ fn sparse_typed_metadata_has_real_native_apply_undo_redo_lup_and_unchanged_midi(
     plumspirit_engine::native::verify_project(&doc, &b[..], Some(b.len() as u64)).unwrap();
     let (opened, _) = plumspirit_engine::native::project_from_bytes(&b).unwrap();
     assert_eq!(opened.project().metadata, table);
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(&opened).unwrap(),
-        original
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(&opened).unwrap(), original);
     h.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();
     assert!(doc.project().metadata.is_empty());
     assert!(h.is_at_saved_state());
@@ -79,30 +67,23 @@ fn sparse_typed_metadata_has_real_native_apply_undo_redo_lup_and_unchanged_midi(
 #[test]
 fn namespaces_are_private_and_explicit_migration_removal_are_undoable() {
     let (host, mut doc, mut h) = fixture("author.demo", &CAPS);
-    run(
-        &host,
-        "local tx=plum.transaction();tx:set_project_metadata({old=1},{version=1});tx:commit()",
-    );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    run(&host, "local tx=plum.transaction();tx:set_project_metadata({old=1},{version=1});tx:commit()");
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     bind(&host, &doc, &h);
     run(
         &host,
         r#"local d,v=plum.metadata.project();assert(v==1);local tx=plum.transaction();tx:set_project_metadata({new=d.old+1},{version=2,expect_version=v});tx:commit()"#,
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     bind(&host, &doc, &h);
     let before = doc.project().metadata.clone();
-    run(
-        &host,
-        "local d=plum.metadata.project();d.new=999;assert(plum.metadata.project().new==2)",
-    );
-    let e=host.run("stale-version.lua","local tx=plum.transaction();tx:set_project_metadata({}, {version=3,expect_version=1});tx:commit()").unwrap_err();
+    run(&host, "local d=plum.metadata.project();d.new=999;assert(plum.metadata.project().new==2)");
+    let e = host
+        .run(
+            "stale-version.lua",
+            "local tx=plum.transaction();tx:set_project_metadata({}, {version=3,expect_version=1});tx:commit()",
+        )
+        .unwrap_err();
     assert!(e.message.contains("version changed"));
     assert!(host.take_commits().is_none());
     host.set_plugin(PluginMeta {
@@ -118,10 +99,7 @@ fn namespaces_are_private_and_explicit_migration_removal_are_undoable() {
         &host,
         "plum.plugin.id='author.demo';assert(select(2,plum.metadata.project())==nil);local tx=plum.transaction();tx:remove_project_metadata();tx:commit()",
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     assert_eq!(doc.project().metadata, before);
     host.set_plugin(PluginMeta {
         id: "author.demo".into(),
@@ -137,10 +115,7 @@ fn namespaces_are_private_and_explicit_migration_removal_are_undoable() {
         &host,
         "local tx=plum.transaction();tx:remove_project_metadata{expect_version=2};assert(select(2,plum.metadata.project())==nil);tx:commit()",
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     assert!(doc.project().metadata.is_empty());
     host.set_world(None);
     h.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();
@@ -159,56 +134,42 @@ fn invalid_values_denials_canceled_failed_and_stale_jobs_leave_no_metadata() {
         "string.rep('x',16385)",
         "{[2]=1}",
     ] {
-        let s = format!(
-            "local tx=plum.transaction();tx:set_project_metadata({value},{{version=1}});tx:commit()"
-        );
+        let s = format!("local tx=plum.transaction();tx:set_project_metadata({value},{{version=1}});tx:commit()");
         assert!(host.run("invalid.lua", &s).is_err(), "{value}");
         assert!(host.take_commits().is_none());
     }
-    for opts in [
-        "{version=0}",
-        "{version=-1}",
-        "{version=1.5}",
-        "{version=4294967296}",
-        "{version=1,expect_version=1.5}",
-    ] {
+    for opts in
+        ["{version=0}", "{version=-1}", "{version=1.5}", "{version=4294967296}", "{version=1,expect_version=1.5}"]
+    {
         assert!(
             host.run(
                 "bad-version.lua",
-                &format!(
-                    "local tx=plum.transaction();tx:set_project_metadata({{}},{opts});tx:commit()"
-                )
+                &format!("local tx=plum.transaction();tx:set_project_metadata({{}},{opts});tx:commit()")
             )
             .is_err()
         );
         assert!(host.take_commits().is_none());
     }
-    run(
-        &host,
-        "local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:cancel()",
+    run(&host, "local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:cancel()");
+    assert!(host.take_commits().is_none());
+    assert!(
+        host.run(
+            "failed.lua",
+            "local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:commit();error('fail')"
+        )
+        .is_err()
     );
     assert!(host.take_commits().is_none());
-    assert!(host.run("failed.lua","local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:commit();error('fail')").is_err());
-    assert!(host.take_commits().is_none());
-    run(
-        &host,
-        "local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:commit()",
-    );
+    run(&host, "local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:commit()");
     let mut commits = host.take_commits().unwrap();
     host.set_world(None);
     doc = Arc::new((*doc).clone());
-    assert_eq!(
-        commits.apply(&mut h, &mut doc),
-        Err(CommitError::ProjectChanged)
-    );
+    assert_eq!(commits.apply(&mut h, &mut doc), Err(CommitError::ProjectChanged));
     drop(commits);
     assert!(doc.project().metadata.is_empty());
     let (denied, _, _) = fixture("author.demo", &[Capability::ReadProject]);
     let e = denied
-        .run(
-            "denied.lua",
-            "local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:commit()",
-        )
+        .run("denied.lua", "local tx=plum.transaction();tx:set_project_metadata(true,{version=1});tx:commit()")
         .unwrap_err();
     assert_eq!(e.category, Category::Capability);
     assert_eq!(host.lua.app_data_ref::<NativeBudget>().unwrap().used(), 0);
@@ -221,16 +182,10 @@ fn per_job_write_quota_is_bounded_and_resets_and_native_quota_preflights() {
         &host,
         r#"local tx=plum.transaction();for i=1,32 do tx:set_project_metadata(i,{version=1}) end;local ok,e=pcall(function()tx:set_project_metadata(33,{version=1})end);assert(not ok and tostring(e):find('32'));tx:cancel()"#,
     );
-    run(
-        &host,
-        "local tx=plum.transaction();tx:set_project_metadata(1,{version=1});tx:cancel()",
-    );
+    run(&host, "local tx=plum.transaction();tx:set_project_metadata(1,{version=1});tx:cancel()");
     host.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     let e = host
-        .run(
-            "native-quota.lua",
-            "local tx=plum.transaction();tx:set_project_metadata(1,{version=1});tx:commit()",
-        )
+        .run("native-quota.lua", "local tx=plum.transaction();tx:set_project_metadata(1,{version=1});tx:commit()")
         .unwrap_err();
     assert_eq!(e.category, Category::Budget);
     assert!(host.take_commits().is_none());
@@ -240,14 +195,8 @@ fn per_job_write_quota_is_bounded_and_resets_and_native_quota_preflights() {
 #[test]
 fn track_subtrack_targets_delete_cleanup_and_native_undo_redo_are_one_boundary() {
     use plumspirit_engine::model::metadata::Target;
-    let (host, mut doc, mut h) = fixture(
-        "author.demo",
-        &[
-            Capability::ReadProject,
-            Capability::EditMetadata,
-            Capability::EditTracks,
-        ],
-    );
+    let (host, mut doc, mut h) =
+        fixture("author.demo", &[Capability::ReadProject, Capability::EditMetadata, Capability::EditTracks]);
     run(
         &host,
         r#"
@@ -260,10 +209,7 @@ fn track_subtrack_targets_delete_cleanup_and_native_undo_redo_are_one_boundary()
       _G.saved_parent=parent;tx:commit()
     "#,
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     let before = doc.project().metadata.clone();
     assert_eq!(before.len(), 3);
     let parent = doc.track(1).unwrap().id();
@@ -274,10 +220,7 @@ fn track_subtrack_targets_delete_cleanup_and_native_undo_redo_are_one_boundary()
         &host,
         r#"local p=plum.project.current();local t=p:track(2);local tx=plum.transaction{label='Delete attributed subtree'};tx:delete_tracks(t);assert(not pcall(function()plum.metadata.get(t)end));assert(not pcall(function()tx:set_metadata(t,{}, {version=1})end));tx:commit()"#,
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     assert_eq!(doc.track_count(), 1);
     assert_eq!(doc.project().metadata.len(), 1);
     assert_eq!(h.undo_label(), Some("Delete attributed subtree"));
@@ -293,21 +236,13 @@ fn track_subtrack_targets_delete_cleanup_and_native_undo_redo_are_one_boundary()
 fn unsupported_targets_readonly_authority_and_old_handles_cannot_write_other_objects() {
     let (host, mut doc, mut h) = fixture(
         "author.demo",
-        &[
-            Capability::ReadProject,
-            Capability::EditMetadata,
-            Capability::EditTracks,
-            Capability::EditNotes,
-        ],
+        &[Capability::ReadProject, Capability::EditMetadata, Capability::EditTracks, Capability::EditNotes],
     );
     run(
         &host,
         r#"local p=plum.project.current();local tx=plum.transaction();local t=tx:add_track();tx:set_metadata(t,42,{version=1});_G.stale=t;tx:cancel();local other=plum.transaction();local fresh=other:add_track();assert(select(2,plum.metadata.get(fresh))==nil);assert(not stale:valid());assert(not pcall(function()other:set_metadata(stale,1,{version=1})end));other:commit()"#,
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     assert!(doc.project().metadata.is_empty());
     bind(&host, &doc, &h);
     run(
@@ -320,18 +255,9 @@ fn unsupported_targets_readonly_authority_and_old_handles_cannot_write_other_obj
 
 #[test]
 fn transaction_births_survive_success_but_expire_on_implicit_cancel_failure_and_discard() {
-    let (host, mut doc, mut h) = fixture(
-        "author.demo",
-        &[
-            Capability::ReadProject,
-            Capability::EditMetadata,
-            Capability::EditTracks,
-        ],
-    );
-    run(
-        &host,
-        "local tx=plum.transaction();_G.implicit=tx:add_track()",
-    );
+    let (host, mut doc, mut h) =
+        fixture("author.demo", &[Capability::ReadProject, Capability::EditMetadata, Capability::EditTracks]);
+    run(&host, "local tx=plum.transaction();_G.implicit=tx:add_track()");
     run(
         &host,
         "assert(not implicit:valid());local tx=plum.transaction();local t=tx:add_track();assert(not pcall(function()tx:set_metadata(implicit,1,{version=1})end));tx:cancel()",
@@ -341,43 +267,25 @@ fn transaction_births_survive_success_but_expire_on_implicit_cancel_failure_and_
         &host,
         "local tx=plum.transaction();tx:add_track();assert(not failed:valid() and not failed_reacquired:valid());tx:cancel()",
     );
-    run(
-        &host,
-        "local tx=plum.transaction();_G.discarded=tx:add_track();tx:commit()",
-    );
+    run(&host, "local tx=plum.transaction();_G.discarded=tx:add_track();tx:commit()");
     let pending = host.take_commits().unwrap();
     bind(&host, &doc, &h);
-    run(
-        &host,
-        "local tx=plum.transaction();tx:add_track();assert(not discarded:valid());tx:cancel()",
-    );
+    run(&host, "local tx=plum.transaction();tx:add_track();assert(not discarded:valid());tx:cancel()");
     drop(pending);
     run(
         &host,
         "local p=plum.project.current();local tx=plum.transaction();_G.accepted=tx:add_track();tx:commit();_G.reacquired=p:track(2);local next=plum.transaction();next:set_metadata(accepted,{ok=true},{version=1});assert(reacquired:valid());next:commit()",
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     bind(&host, &doc, &h);
-    run(
-        &host,
-        "assert(accepted:valid() and reacquired:valid());assert(plum.metadata.get(accepted).ok)",
-    );
+    run(&host, "assert(accepted:valid() and reacquired:valid());assert(plum.metadata.get(accepted).ok)");
 }
 
 #[test]
 fn permanent_groups_obey_ancestor_locks_and_native_delete_temporary_cleanup() {
     use plumspirit_engine::model::metadata::Target;
-    let (host, mut doc, mut h) = fixture(
-        "author.demo",
-        &[
-            Capability::ReadProject,
-            Capability::EditMetadata,
-            Capability::EditNotes,
-        ],
-    );
+    let (host, mut doc, mut h) =
+        fixture("author.demo", &[Capability::ReadProject, Capability::EditMetadata, Capability::EditNotes]);
     run(
         &host,
         r#"
@@ -392,10 +300,7 @@ fn permanent_groups_obey_ancestor_locks_and_native_delete_temporary_cleanup() {
       tx:edit_group(parent,{locked=false});tx:commit()
     "#,
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     let table = doc.project().metadata.clone();
     assert!(table.get_at("author.demo", Target::Group(2)).is_some());
     bind(&host, &doc, &h);
@@ -403,10 +308,7 @@ fn permanent_groups_obey_ancestor_locks_and_native_delete_temporary_cleanup() {
         &host,
         "local tx=plum.transaction{label='Delete attributed group'};local child=plum.project.current():group(2);tx:delete_group(child);tx:commit()",
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     assert!(doc.project().metadata.is_empty());
     host.set_world(None);
     h.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();
@@ -419,10 +321,7 @@ fn permanent_groups_obey_ancestor_locks_and_native_delete_temporary_cleanup() {
         &host,
         "local tx=plum.transaction();tx:edit_group(plum.project.current():group(2),{temporary=true});assert(select(2,plum.metadata.project())==nil);tx:commit()",
     );
-    host.take_commits()
-        .unwrap()
-        .apply(&mut h, &mut doc)
-        .unwrap();
+    host.take_commits().unwrap().apply(&mut h, &mut doc).unwrap();
     assert!(doc.project().metadata.is_empty());
     host.set_world(None);
     h.undo(Arc::get_mut(&mut doc).unwrap()).unwrap();

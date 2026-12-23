@@ -1,0 +1,7 @@
+# One layout for the whole source: as few lines as rustfmt makes within this width.
+max_width = 120
+use_small_heuristics = "Max"
+use_field_init_shorthand = true
+use_try_shorthand = true
+fn_params_layout = "Compressed"
+short_array_element_width_threshold = 40

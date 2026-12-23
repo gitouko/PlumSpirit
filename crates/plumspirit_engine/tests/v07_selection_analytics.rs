@@ -1,14 +1,11 @@
-//! Selection analytics (contract §132–134, TEST_MATRIX T-SELAN-*): the v0.6
-//! metrics restricted to the selected notes, Peak Poly (instances, may exceed
-//! 128), Unique Pitch Poly and Poly Area — each against brute force.
+//! Selection analytics (contract §132–134, TEST_MATRIX T-SELAN-*): the v0.6 metrics restricted to the selected notes,
+//! Peak Poly (instances, may exceed 128), Unique Pitch Poly and Poly Area — each against brute force.
 
 use plumspirit_engine::analysis::selection::{SelectionAnalysis, SelectionInput};
 use plumspirit_engine::analysis::{AnalysisIndex, Scope, Timing};
 use plumspirit_engine::model::correction::Correction;
 use plumspirit_engine::model::track::GatePercent;
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, SubchannelId};
 
 fn rec(start: u64, dur: u64, pitch: u8) -> NoteRecord {
     NoteRecord {
@@ -24,9 +21,7 @@ fn rec(start: u64, dur: u64, pitch: u8) -> NoteRecord {
 fn noise(n: usize, seed: u64) -> Vec<NoteRecord> {
     let mut x = seed;
     let mut next = move || {
-        x = x
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         x >> 33
     };
     let mut v: Vec<NoteRecord> = (0..n)
@@ -43,38 +38,18 @@ fn noise(n: usize, seed: u64) -> Vec<NoteRecord> {
 
 fn doc(notes: &[NoteRecord]) -> PlumDocument {
     let mut d = PlumDocument::new_project("s".into(), Bpm::DEFAULT, 960);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(notes, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(notes, false).unwrap();
     d
 }
 
 /// Selects every note whose index passes `f` (store order = start order).
 fn select(d: &mut PlumDocument, f: impl Fn(usize, &NoteRecord) -> bool) -> Vec<NoteRecord> {
-    let all: Vec<NoteRecord> = d
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|v| v.record())
-        .collect();
-    let picked: Vec<NoteRecord> = all
-        .iter()
-        .enumerate()
-        .filter(|(i, r)| f(*i, r))
-        .map(|(_, r)| *r)
-        .collect();
+    let all: Vec<NoteRecord> = d.track(0).unwrap().notes.iter().map(|v| v.record()).collect();
+    let picked: Vec<NoteRecord> = all.iter().enumerate().filter(|(i, r)| f(*i, r)).map(|(_, r)| *r).collect();
     let store = &mut d.track_mut(0).unwrap().notes;
     store.clear_selection();
     for r in &picked {
-        store.select_in_region(
-            r.start_tick,
-            r.start_tick + 1,
-            r.attrs.pitch(),
-            r.attrs.pitch(),
-        );
+        store.select_in_region(r.start_tick, r.start_tick + 1, r.attrs.pitch(), r.attrs.pitch());
     }
     picked
 }
@@ -110,10 +85,7 @@ fn counts_peaks_and_poly_area_equal_brute_force() {
     select(&mut d, |i, _| i % 3 == 0);
     let sel: Vec<NoteRecord> = {
         let mut v = Vec::new();
-        d.track(0)
-            .unwrap()
-            .notes
-            .for_each_selected(|n| v.push(n.record()));
+        d.track(0).unwrap().notes.for_each_selected(|n| v.push(n.record()));
         v
     };
     assert!(sel.len() >= 200);
@@ -122,10 +94,7 @@ fn counts_peaks_and_poly_area_equal_brute_force() {
     assert_eq!(a.selected, sel.len() as u64);
     assert_eq!(a.counted, sel.len() as u64);
     // T-SELAN-PEAK / UNIQUE: maxima over every event tick.
-    let mut ticks: Vec<u64> = sel
-        .iter()
-        .flat_map(|r| [r.start_tick, r.start_tick + r.duration_ticks])
-        .collect();
+    let mut ticks: Vec<u64> = sel.iter().flat_map(|r| [r.start_tick, r.start_tick + r.duration_ticks]).collect();
     ticks.sort_unstable();
     ticks.dedup();
     let (mut pp, mut pu) = (0, 0);
@@ -154,10 +123,7 @@ fn position_metrics_equal_the_v06_index_of_the_selected_notes_alone() {
     let mut d = doc(&notes);
     select(&mut d, |i, r| i % 2 == 1 || r.attrs.pitch() > 60);
     let mut sel = Vec::new();
-    d.track(0)
-        .unwrap()
-        .notes
-        .for_each_selected(|n| sel.push(n.record()));
+    d.track(0).unwrap().notes.for_each_selected(|n| sel.push(n.record()));
     // The reference: a project holding only the selected notes, analysed by
     // the unchanged v0.6 index (T-SELAN-NPS / PPS).
     let only = doc(&sel);
@@ -216,14 +182,7 @@ fn muted_and_corrected_notes_count_as_they_play() {
     let mut d = doc(&notes);
     d.track_mut(0).unwrap().notes.select_all();
     // From tick 400: +12 keys, range up to 85 → the note at 80 (→ 92) drops.
-    let c = Correction {
-        from_tick: 400,
-        ticks: 960,
-        keys: 12,
-        gate: GatePercent::IDENTITY,
-        range: (0, 85),
-        top: 127,
-    };
+    let c = Correction { from_tick: 400, ticks: 960, keys: 12, gate: GatePercent::IDENTITY, range: (0, 85), top: 127 };
     let timing = Timing::for_document(&d);
     let a = SelectionAnalysis::build(&input(&d, Some(c)), &timing, None).unwrap();
     assert_eq!(a.selected, 3);
@@ -254,13 +213,7 @@ fn selection_analytics_cost() {
     for n in [100_000usize, 1_000_000, 4_000_000] {
         let notes = {
             let mut v: Vec<NoteRecord> = (0..n as u64)
-                .map(|i| {
-                    rec(
-                        i * 3 + (i * 7919) % 5,
-                        200 + (i * 131) % 3000,
-                        (i * 37 % 128) as u8,
-                    )
-                })
+                .map(|i| rec(i * 3 + (i * 7919) % 5, 200 + (i * 131) % 3000, (i * 37 % 128) as u8))
                 .collect();
             v.sort_by_key(|r| r.start_tick);
             v
@@ -275,9 +228,7 @@ fn selection_analytics_cost() {
         let t1 = std::time::Instant::now();
         let mut s = 0u64;
         for k in 0..10_000u64 {
-            s += a
-                .at(&timing, (k * 7_777_777) % (n as u64 * 3), 1_000_000_000)
-                .nps;
+            s += a.at(&timing, (k * 7_777_777) % (n as u64 * 3), 1_000_000_000).nps;
         }
         let q = t1.elapsed() / 10_000;
         println!(

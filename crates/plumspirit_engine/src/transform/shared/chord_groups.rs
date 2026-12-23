@@ -1,7 +1,6 @@
-//! `chord_groups`: notes grouped into chords — onsets within a tolerance of
-//! the group's first note, in a time-ordered index list (the FL tools'
-//! chord rule) — and each voice's rank in its chord. One flat index list
-//! with group bounds: no allocation per chord or per note.
+//! `chord_groups`: notes grouped into chords — onsets within a tolerance of the group's first note, in a time-ordered
+//! index list (the FL tools' chord rule) — and each voice's rank in its chord. One flat index list with group bounds:
+//! no allocation per chord or per note.
 
 use super::super::TNote;
 
@@ -15,9 +14,8 @@ pub struct ChordGroups {
 }
 
 impl ChordGroups {
-    /// Groups `idx` (indices into `notes`, sorted by start): a note joins
-    /// the current chord when it starts within `tol` ticks of the chord's
-    /// first note, else it begins the next chord.
+    /// Groups `idx` (indices into `notes`, sorted by start): a note joins the current chord when it starts within `tol`
+    /// ticks of the chord's first note, else it begins the next chord.
     pub fn of(notes: &[TNote], idx: &[usize], tol: u64) -> ChordGroups {
         let mut bounds = Vec::new();
         let mut first = None;
@@ -32,10 +30,7 @@ impl ChordGroups {
             }
         }
         bounds.push(idx.len());
-        ChordGroups {
-            idx: idx.to_vec(),
-            bounds,
-        }
+        ChordGroups { idx: idx.to_vec(), bounds }
     }
 
     /// The number of chords.
@@ -69,10 +64,9 @@ impl ChordGroups {
         self.bounds.extend(other.bounds.iter().map(|b| b + base));
     }
 
-    /// Every note's voice rank in its chord, 0 = the lowest: by pitch, then
-    /// subchannel, then start, then index — `ranks[i]` for note index `i`
-    /// (a `notes.len()` table; notes outside the groups get `u32::MAX`).
-    /// The chord sizes come with it: `sizes[i]` = notes in `i`'s chord.
+    /// Every note's voice rank in its chord, 0 = the lowest: by pitch, then subchannel, then start, then index —
+    /// `ranks[i]` for note index `i` (a `notes.len()` table; notes outside the groups get `u32::MAX`). The chord sizes
+    /// come with it: `sizes[i]` = notes in `i`'s chord.
     pub fn voice_ranks(&self, notes: &[TNote]) -> (Vec<u32>, Vec<u32>) {
         let mut ranks = vec![u32::MAX; notes.len()];
         let mut sizes = vec![0; notes.len()];
@@ -89,8 +83,7 @@ impl ChordGroups {
         (ranks, sizes)
     }
 
-    /// The chord holding each note: `chord[i]` for note index `i`
-    /// (`usize::MAX` outside the groups).
+    /// The chord holding each note: `chord[i]` for note index `i` (`usize::MAX` outside the groups).
     pub fn chord_of(&self, n: usize) -> Vec<usize> {
         let mut out = vec![usize::MAX; n];
         for (k, g) in self.iter().enumerate() {
@@ -107,13 +100,7 @@ mod tests {
     use super::*;
 
     fn note(start: u64, pitch: u8) -> TNote {
-        TNote {
-            start,
-            dur: 100,
-            pitch,
-            vel: 100,
-            ..Default::default()
-        }
+        TNote { start, dur: 100, pitch, vel: 100, ..Default::default() }
     }
 
     /// The literal rule, written the old way (one Vec per chord).
@@ -131,19 +118,10 @@ mod tests {
 
     #[test]
     fn chords_follow_the_tolerance_rule_and_rank_voices_by_pitch() {
-        let notes: Vec<TNote> = [
-            (0, 60),
-            (0, 64),
-            (5, 55),
-            (12, 67),
-            (480, 50),
-            (480, 50),
-            (490, 72),
-            (960, 40),
-        ]
-        .iter()
-        .map(|&(s, p)| note(s, p))
-        .collect();
+        let notes: Vec<TNote> = [(0, 60), (0, 64), (5, 55), (12, 67), (480, 50), (480, 50), (490, 72), (960, 40)]
+            .iter()
+            .map(|&(s, p)| note(s, p))
+            .collect();
         let idx: Vec<usize> = (0..notes.len()).collect();
         for tol in [0, 5, 10, 12, 20, 600] {
             let g = ChordGroups::of(&notes, &idx, tol);

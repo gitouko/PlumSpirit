@@ -1,11 +1,9 @@
 //! Track Folder edits (v0.8 §077–§080) planned as undoable operations.
 //!
-//! Every edit that changes where tracks are is a group of
-//! [`Operation::MoveTracks`] followed by one [`Operation::SetFolders`] — one
-//! undo step — so a folder's members stay contiguous in the track list and
-//! the list always shows what export will write (folders never reach MIDI).
-//! Folders hold top-level tracks; a subtrack given to a folder brings its
-//! top-level track (with every subtrack).
+//! Every edit that changes where tracks are is a group of [`Operation::MoveTracks`] followed by one
+//! [`Operation::SetFolders`] — one undo step — so a folder's members stay contiguous in the track list and the list
+//! always shows what export will write (folders never reach MIDI). Folders hold top-level tracks; a subtrack given to a
+//! folder brings its top-level track (with every subtrack).
 
 use crate::history::{Operation, TrackPlace, plan_track_moves};
 use crate::model::{PlumDocument, Track, TrackFolders, TrackId};
@@ -28,11 +26,7 @@ pub fn top_root(doc: &PlumDocument, i: usize) -> usize {
 
 /// The distinct top-level tracks of `tracks`, in document order.
 pub fn top_roots(doc: &PlumDocument, tracks: &[usize]) -> Vec<usize> {
-    let mut v: Vec<usize> = tracks
-        .iter()
-        .filter(|&&i| i < doc.track_count())
-        .map(|&i| top_root(doc, i))
-        .collect();
+    let mut v: Vec<usize> = tracks.iter().filter(|&&i| i < doc.track_count()).map(|&i| top_root(doc, i)).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -53,19 +47,13 @@ pub fn folder_roots(doc: &PlumDocument, id: u32) -> Vec<usize> {
 }
 
 fn with_folders(moves: Option<Operation>, folders: TrackFolders, label: &'static str) -> Operation {
-    let set = Operation::SetFolders {
-        folders: Box::new(folders),
-        label,
-    };
+    let set = Operation::SetFolders { folders: Box::new(folders), label };
     match moves {
         Some(Operation::Group { mut ops, .. }) => {
             ops.push(set);
             Operation::Group { ops, label }
         }
-        Some(op) => Operation::Group {
-            ops: vec![op, set],
-            label,
-        },
+        Some(op) => Operation::Group { ops: vec![op, set], label },
         None => set,
     }
 }
@@ -73,31 +61,22 @@ fn with_folders(moves: Option<Operation>, folders: TrackFolders, label: &'static
 /// Applies the track moves of `op` to a working copy.
 fn apply_moves(doc: &mut PlumDocument, op: &Operation) -> Result<(), String> {
     match op {
-        Operation::MoveTracks { from, to, parent } => doc
-            .move_tracks(*from, *to, *parent)
-            .map(|_| ())
-            .map_err(|e| format!("{e:?}")),
+        Operation::MoveTracks { from, to, parent } => {
+            doc.move_tracks(*from, *to, *parent).map(|_| ()).map_err(|e| format!("{e:?}"))
+        }
         Operation::Group { ops, .. } => ops.iter().try_for_each(|o| apply_moves(doc, o)),
         _ => Ok(()),
     }
 }
 
 fn exists(doc: &PlumDocument, id: u32) -> Result<(), String> {
-    if doc.project().folders.get(id).is_some() {
-        Ok(())
-    } else {
-        Err("That folder no longer exists.".into())
-    }
+    if doc.project().folders.get(id).is_some() { Ok(()) } else { Err("That folder no longer exists.".into()) }
 }
 
-/// New Folder: holding the top-level tracks of `tracks` (gathered right after
-/// the first one, order kept), or empty and shown before `anchor`. Returns the
-/// operation and the new folder's id.
+/// New Folder: holding the top-level tracks of `tracks` (gathered right after the first one, order kept), or empty and
+/// shown before `anchor`. Returns the operation and the new folder's id.
 pub fn plan_create(
-    doc: &PlumDocument,
-    tracks: &[usize],
-    name: &str,
-    anchor: Option<TrackId>,
+    doc: &PlumDocument, tracks: &[usize], name: &str, anchor: Option<TrackId>,
 ) -> Result<(Operation, u32), String> {
     let mut f = doc.project().folders.clone();
     if f.folders().len() >= crate::model::folder::MAX_FOLDERS {
@@ -105,16 +84,8 @@ pub fn plan_create(
     }
     let roots = top_roots(doc, tracks);
     let id = f.create(name, anchor);
-    let moves = if roots.len() > 1 {
-        Some(plan_track_moves(
-            doc,
-            &roots[1..],
-            roots[0],
-            TrackPlace::After,
-        )?)
-    } else {
-        None
-    };
+    let moves =
+        if roots.len() > 1 { Some(plan_track_moves(doc, &roots[1..], roots[0], TrackPlace::After)?) } else { None };
     for &r in &roots {
         if let Some(t) = doc.track(r) {
             f.set_member(t.id(), id);
@@ -147,10 +118,7 @@ pub fn plan_into(doc: &PlumDocument, tracks: &[usize], id: u32) -> Result<Operat
         return Err("Select the tracks to move.".into());
     }
     let mut f = doc.project().folders.clone();
-    let members: Vec<usize> = folder_roots(doc, id)
-        .into_iter()
-        .filter(|r| !roots.contains(r))
-        .collect();
+    let members: Vec<usize> = folder_roots(doc, id).into_iter().filter(|r| !roots.contains(r)).collect();
     let moves = match members.last() {
         Some(&last) => Some(plan_track_moves(doc, &roots, last, TrackPlace::After)?),
         None => {
@@ -160,9 +128,7 @@ pub fn plan_into(doc: &PlumDocument, tracks: &[usize], id: u32) -> Result<Operat
                 .and_then(|a| doc.index_of(a))
                 .filter(|&a| doc.track(a).is_some_and(|t| t.parent().is_none()));
             match anchor {
-                Some(a) if !roots.contains(&a) => {
-                    Some(plan_track_moves(doc, &roots, a, TrackPlace::Before)?)
-                }
+                Some(a) if !roots.contains(&a) => Some(plan_track_moves(doc, &roots, a, TrackPlace::Before)?),
                 Some(_) => None,
                 None => {
                     // At the end of the list.
@@ -187,30 +153,21 @@ pub fn plan_into(doc: &PlumDocument, tracks: &[usize], id: u32) -> Result<Operat
 pub fn plan_out(doc: &PlumDocument, tracks: &[usize]) -> Result<Operation, String> {
     let roots = top_roots(doc, tracks);
     let mut f = doc.project().folders.clone();
-    let leaving: Vec<usize> = roots
-        .iter()
-        .copied()
-        .filter(|&r| doc.track(r).is_some_and(|t| f.folder_of(t.id()) != 0))
-        .collect();
+    let leaving: Vec<usize> =
+        roots.iter().copied().filter(|&r| doc.track(r).is_some_and(|t| f.folder_of(t.id()) != 0)).collect();
     if leaving.is_empty() {
         return Err("These tracks are not in a folder.".into());
     }
     let mut ops: Vec<Operation> = Vec::new();
     // Per folder: move the leaving tracks after the last staying member.
-    let mut folders: Vec<u32> = leaving
-        .iter()
-        .filter_map(|&r| doc.track(r).map(|t| f.folder_of(t.id())))
-        .collect();
+    let mut folders: Vec<u32> = leaving.iter().filter_map(|&r| doc.track(r).map(|t| f.folder_of(t.id()))).collect();
     folders.sort_unstable();
     folders.dedup();
     // Planned on a working copy (chunks are shared, only the list is copied):
     // each folder's moves are planned after the previous ones.
     let mut shape = doc.clone();
     for id in folders {
-        let staying: Vec<usize> = folder_roots(doc, id)
-            .into_iter()
-            .filter(|r| !leaving.contains(r))
-            .collect();
+        let staying: Vec<usize> = folder_roots(doc, id).into_iter().filter(|r| !leaving.contains(r)).collect();
         let these: Vec<TrackId> = leaving
             .iter()
             .filter(|&&r| doc.track(r).is_some_and(|t| f.folder_of(t.id()) == id))
@@ -218,10 +175,7 @@ pub fn plan_out(doc: &PlumDocument, tracks: &[usize]) -> Result<Operation, Strin
             .collect();
         match staying.last() {
             Some(&last) => {
-                let last_id = doc
-                    .track(last)
-                    .map(|t| t.id())
-                    .ok_or("the folder changed")?;
+                let last_id = doc.track(last).map(|t| t.id()).ok_or("the folder changed")?;
                 let idx: Vec<usize> = these.iter().filter_map(|&t| shape.index_of(t)).collect();
                 let target = shape.index_of(last_id).ok_or("the folder changed")?;
                 let op = plan_track_moves(&shape, &idx, target, TrackPlace::After)?;
@@ -240,21 +194,14 @@ pub fn plan_out(doc: &PlumDocument, tracks: &[usize]) -> Result<Operation, Strin
             f.set_member(t, 0);
         }
     }
-    let moves = (!ops.is_empty()).then_some(Operation::Group {
-        ops,
-        label: "Remove from Folder",
-    });
+    let moves = (!ops.is_empty()).then_some(Operation::Group { ops, label: "Remove from Folder" });
     Ok(with_folders(moves, f, "Remove from Folder"))
 }
 
-/// A track drag next to / into `target` that keeps folders consistent: moved
-/// top-level tracks take the folder of a top-level target (none for a target
-/// outside folders); tracks that become subtracks leave their folders.
+/// A track drag next to / into `target` that keeps folders consistent: moved top-level tracks take the folder of a
+/// top-level target (none for a target outside folders); tracks that become subtracks leave their folders.
 pub fn plan_move_next_to(
-    doc: &PlumDocument,
-    tracks: &[usize],
-    target: usize,
-    place: TrackPlace,
+    doc: &PlumDocument, tracks: &[usize], target: usize, place: TrackPlace,
 ) -> Result<Operation, String> {
     let moves = plan_track_moves(doc, tracks, target, place)?;
     let f0 = &doc.project().folders;
@@ -268,10 +215,8 @@ pub fn plan_move_next_to(
         _ => doc.track(target).map_or(0, |t| f.folder_of(t.id())),
     };
     // The top-most moved tracks (not those moving inside a moved subtree).
-    let moved: std::collections::HashSet<TrackId> = tracks
-        .iter()
-        .filter_map(|&i| doc.track(i).map(|t| t.id()))
-        .collect();
+    let moved: std::collections::HashSet<TrackId> =
+        tracks.iter().filter_map(|&i| doc.track(i).map(|t| t.id())).collect();
     for &i in tracks {
         let Some(t) = doc.track(i) else {
             continue;
@@ -285,10 +230,7 @@ pub fn plan_move_next_to(
                 break;
             }
             guard -= 1;
-            p = doc
-                .index_of(pid)
-                .and_then(|k| doc.track(k))
-                .and_then(|x| x.parent());
+            p = doc.index_of(pid).and_then(|k| doc.track(k)).and_then(|x| x.parent());
         }
         if !inside {
             f.set_member(t.id(), folder);
@@ -300,14 +242,8 @@ pub fn plan_move_next_to(
     Ok(with_folders(Some(moves), f, "Move Tracks"))
 }
 
-/// Moves folder `id` with all its tracks before / after `target` (another
-/// folder's whole run when `target` is in one).
-pub fn plan_move_folder(
-    doc: &PlumDocument,
-    id: u32,
-    target: usize,
-    place: TrackPlace,
-) -> Result<Operation, String> {
+/// Moves folder `id` with all its tracks before / after `target` (another folder's whole run when `target` is in one).
+pub fn plan_move_folder(doc: &PlumDocument, id: u32, target: usize, place: TrackPlace) -> Result<Operation, String> {
     exists(doc, id)?;
     if target >= doc.track_count() {
         return Err("That track no longer exists.".into());
@@ -345,32 +281,20 @@ pub fn plan_move_folder(
     }
     let op = plan_track_moves(doc, &roots, t, place)?;
     Ok(match op {
-        Operation::Group { ops, .. } => Operation::Group {
-            ops,
-            label: "Move Folder",
-        },
+        Operation::Group { ops, .. } => Operation::Group { ops, label: "Move Folder" },
         other => other,
     })
 }
 
-/// Tracks dropped just before (`before`) or after folder `id`, outside it:
-/// moved next to the folder's run (an empty folder: before / at its anchor)
-/// and out of every folder.
-pub fn plan_next_to_folder(
-    doc: &PlumDocument,
-    tracks: &[usize],
-    id: u32,
-    before: bool,
-) -> Result<Operation, String> {
+/// Tracks dropped just before (`before`) or after folder `id`, outside it: moved next to the folder's run (an empty
+/// folder: before / at its anchor) and out of every folder.
+pub fn plan_next_to_folder(doc: &PlumDocument, tracks: &[usize], id: u32, before: bool) -> Result<Operation, String> {
     exists(doc, id)?;
     let roots = top_roots(doc, tracks);
     if roots.is_empty() {
         return Err("Select the tracks to move.".into());
     }
-    let run: Vec<usize> = folder_roots(doc, id)
-        .into_iter()
-        .filter(|r| !roots.contains(r))
-        .collect();
+    let run: Vec<usize> = folder_roots(doc, id).into_iter().filter(|r| !roots.contains(r)).collect();
     let (target, place) = match (run.first(), run.last()) {
         (Some(&first), _) if before => (Some(first), TrackPlace::Before),
         (_, Some(&last)) => (Some(last), TrackPlace::After),
@@ -401,44 +325,26 @@ pub fn plan_next_to_folder(
     Ok(with_folders(moves, f, "Move Tracks"))
 }
 
-/// Add Track Below (v0.8 §203–§204): an empty track right after `i`'s
-/// subtree, at `i`'s level. Beside a folder member it joins that folder, so
-/// the folder stays one run in the list (a new track between two members
-/// used to split it). One undo step.
+/// Add Track Below (v0.8 §203–§204): an empty track right after `i`'s subtree, at `i`'s level. Beside a folder member
+/// it joins that folder, so the folder stays one run in the list (a new track between two members used to split it).
+/// One undo step.
 pub fn plan_add_track_below(doc: &PlumDocument, i: usize) -> Result<Operation, String> {
     let t = doc.track(i).ok_or("That track no longer exists.")?;
     let parent = t.parent();
-    let mut ops = vec![
-        Operation::AddTrack,
-        Operation::MoveTracks {
-            from: doc.track_count(),
-            to: doc.subtree_end(i),
-            parent,
-        },
-    ];
+    let mut ops =
+        vec![Operation::AddTrack, Operation::MoveTracks { from: doc.track_count(), to: doc.subtree_end(i), parent }];
     let folders = &doc.project().folders;
-    let folder = if parent.is_none() {
-        folders.folder_of(t.id())
-    } else {
-        0
-    };
+    let folder = if parent.is_none() { folders.folder_of(t.id()) } else { 0 };
     if folder != 0 {
         let mut f = folders.clone();
         f.set_member(TrackId(doc.next_track_id()), folder);
-        ops.push(Operation::SetFolders {
-            folders: Box::new(f),
-            label: "Add Track",
-        });
+        ops.push(Operation::SetFolders { folders: Box::new(f), label: "Add Track" });
     }
-    Ok(Operation::Group {
-        ops,
-        label: "Add Track",
-    })
+    Ok(Operation::Group { ops, label: "Add Track" })
 }
 
-/// Add Track to Folder (the folder header's context): an empty top-level
-/// track after the folder's last track (an empty folder: where it is shown),
-/// made a member. One undo step.
+/// Add Track to Folder (the folder header's context): an empty top-level track after the folder's last track (an empty
+/// folder: where it is shown), made a member. One undo step.
 pub fn plan_add_track_to_folder(doc: &PlumDocument, id: u32) -> Result<Operation, String> {
     exists(doc, id)?;
     let count = doc.track_count();
@@ -448,15 +354,8 @@ pub fn plan_add_track_to_folder(doc: &PlumDocument, id: u32) -> Result<Operation
     Ok(Operation::Group {
         ops: vec![
             Operation::AddTrack,
-            Operation::MoveTracks {
-                from: count,
-                to,
-                parent: None,
-            },
-            Operation::SetFolders {
-                folders: Box::new(f),
-                label: "Add Track to Folder",
-            },
+            Operation::MoveTracks { from: count, to, parent: None },
+            Operation::SetFolders { folders: Box::new(f), label: "Add Track to Folder" },
         ],
         label: "Add Track to Folder",
     })
@@ -478,19 +377,16 @@ fn folder_insert_index(doc: &PlumDocument, id: u32) -> usize {
     }
 }
 
-/// The most tracks and subtracks a project holds: a MIDI file counts its
-/// tracks in 16 bits.
+/// The most tracks and subtracks a project holds: a MIDI file counts its tracks in 16 bits.
 pub const MAX_TRACKS: usize = u16::MAX as usize;
 
 /// Where Add Tracks… (B2-F03, contract §007) puts its tracks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddTracksAt {
-    /// At the end of the track list, top level (the Conductor's context and
-    /// the list's empty space — like Add Track).
+    /// At the end of the track list, top level (the Conductor's context and the list's empty space — like Add Track).
     End,
-    /// Right after track `i` and its subtracks, at `i`'s level: siblings of
-    /// a subtrack under the same parent; beside a folder member, in that
-    /// folder (like Add Track Below).
+    /// Right after track `i` and its subtracks, at `i`'s level: siblings of a subtrack under the same parent; beside a
+    /// folder member, in that folder (like Add Track Below).
     Below(usize),
     /// Inside folder `id`, after its last track (like Add Track to Folder).
     Folder(u32),
@@ -502,18 +398,11 @@ pub fn new_track_bytes() -> usize {
     std::mem::size_of::<Track>() + Track::new(TrackId(1)).heap_bytes()
 }
 
-/// Add Tracks…: `count` empty tracks at `at` in one undo step (one
-/// insertion, plus the folder membership when they join a folder). They
-/// have no clips, so the Piano Roll is locked on them until one is added;
-/// their ids follow the project's next id in order (colours cycle with
-/// the ids). Refused with a sentence, before anything changes, for a count
-/// of 0, more tracks than the project can hold, or a place that no longer
-/// exists.
-pub fn plan_add_tracks(
-    doc: &PlumDocument,
-    at: AddTracksAt,
-    count: usize,
-) -> Result<Operation, String> {
+/// Add Tracks…: `count` empty tracks at `at` in one undo step (one insertion, plus the folder membership when they join
+/// a folder). They have no clips, so the Piano Roll is locked on them until one is added; their ids follow the
+/// project's next id in order (colours cycle with the ids). Refused with a sentence, before anything changes, for a
+/// count of 0, more tracks than the project can hold, or a place that no longer exists.
+pub fn plan_add_tracks(doc: &PlumDocument, at: AddTracksAt, count: usize) -> Result<Operation, String> {
     if count == 0 {
         return Err("Enter a whole number of 1 or more.".into());
     }
@@ -535,11 +424,7 @@ pub fn plan_add_tracks(
         AddTracksAt::Below(i) => {
             let t = doc.track(i).ok_or("That track no longer exists.")?;
             let parent = t.parent();
-            let folder = if parent.is_none() {
-                folders.folder_of(t.id())
-            } else {
-                0
-            };
+            let folder = if parent.is_none() { folders.folder_of(t.id()) } else { 0 };
             (doc.subtree_end(i), parent, folder)
         }
         AddTracksAt::Folder(id) => {
@@ -554,11 +439,7 @@ pub fn plan_add_tracks(
             t
         })
         .collect();
-    let insert = Operation::InsertTracks {
-        index,
-        tracks,
-        label: "Add Tracks",
-    };
+    let insert = Operation::InsertTracks { index, tracks, label: "Add Tracks" };
     if folder == 0 {
         return Ok(insert);
     }
@@ -567,21 +448,14 @@ pub fn plan_add_tracks(
         f.set_member(TrackId(id), folder);
     }
     Ok(Operation::Group {
-        ops: vec![
-            insert,
-            Operation::SetFolders {
-                folders: Box::new(f),
-                label: "Add Tracks",
-            },
-        ],
+        ops: vec![insert, Operation::SetFolders { folders: Box::new(f), label: "Add Tracks" }],
         label: "Add Tracks",
     })
 }
 
-/// Delete Folder and Its Tracks: deletes every track of folder `id` (with
-/// subtracks) and the folder itself in one undo step. `roots` are the
-/// folder's top-level tracks (from [`folder_roots`]); refused when they are
-/// all the tracks of the project (a MIDI file needs one).
+/// Delete Folder and Its Tracks: deletes every track of folder `id` (with subtracks) and the folder itself in one undo
+/// step. `roots` are the folder's top-level tracks (from [`folder_roots`]); refused when they are all the tracks of the
+/// project (a MIDI file needs one).
 pub fn plan_delete_with_tracks(doc: &PlumDocument, id: u32) -> Result<Operation, String> {
     exists(doc, id)?;
     let roots = folder_roots(doc, id);
@@ -592,17 +466,7 @@ pub fn plan_delete_with_tracks(doc: &PlumDocument, id: u32) -> Result<Operation,
     let mut f = doc.project().folders.clone();
     f.delete(id);
     // From the last to the first: earlier indices stay valid.
-    let mut ops: Vec<Operation> = roots
-        .iter()
-        .rev()
-        .map(|&index| Operation::DeleteTrack { index })
-        .collect();
-    ops.push(Operation::SetFolders {
-        folders: Box::new(f),
-        label: "Delete Folder and Tracks",
-    });
-    Ok(Operation::Group {
-        ops,
-        label: "Delete Folder and Tracks",
-    })
+    let mut ops: Vec<Operation> = roots.iter().rev().map(|&index| Operation::DeleteTrack { index }).collect();
+    ops.push(Operation::SetFolders { folders: Box::new(f), label: "Delete Folder and Tracks" });
+    Ok(Operation::Group { ops, label: "Delete Folder and Tracks" })
 }

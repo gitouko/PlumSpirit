@@ -6,12 +6,7 @@ use crate::model::{
 };
 
 fn event(tick: u64, status: u8, data1: u8, data2: u8) -> Event {
-    Event {
-        tick,
-        status,
-        data1,
-        data2,
-    }
+    Event { tick, status, data1, data2 }
 }
 fn cc(tick: u64) -> Event {
     event(tick, 0xB0, 1, 64)
@@ -55,10 +50,7 @@ impl SynthSink for Recorder {
 fn native_validation_cannot_be_bypassed_with_invalid_bytes_order_or_tick_overflow() {
     assert_eq!(compiled_bytes(0), None);
     assert_eq!(compiled_bytes(MAX_EVENTS + 1), None);
-    assert_eq!(
-        compiled_bytes(MAX_EVENTS),
-        Some(MAX_EVENTS * size_of::<FrameEvent>())
-    );
+    assert_eq!(compiled_bytes(MAX_EVENTS), Some(MAX_EVENTS * size_of::<FrameEvent>()));
     assert!(compile(&[]).is_err());
     for bad in [
         event(0, 0x70, 1, 1),
@@ -76,19 +68,8 @@ fn native_validation_cannot_be_bypassed_with_invalid_bytes_order_or_tick_overflo
         assert!(compile(&[bad]).is_err(), "accepted {bad:?}");
     }
     assert!(compile(&[cc(2), cc(1)]).is_err());
-    assert!(
-        Prepared::compile(
-            &[cc(0)],
-            &TempoMap::from_tempos(1, 1, &[]),
-            || Ok::<(), ()>(())
-        )
-        .is_err()
-    );
-    let slow = TempoMap::from_tempos(
-        384_000,
-        1,
-        &[(0, TempoValue::Bpm(Bpm::parse("1").unwrap()))],
-    );
+    assert!(Prepared::compile(&[cc(0)], &TempoMap::from_tempos(1, 1, &[]), || Ok::<(), ()>(())).is_err());
+    let slow = TempoMap::from_tempos(384_000, 1, &[(0, TempoValue::Bpm(Bpm::parse("1").unwrap()))]);
     assert!(Prepared::compile(&[cc(i64::MAX as u64)], &slow, || Ok::<(), ()>(())).is_err());
 }
 #[test]
@@ -110,14 +91,7 @@ fn density_limit_uses_sliding_frames_and_span_limit_accepts_exact_boundary() {
 fn held_key_budget_pairing_and_zero_velocity_note_off_are_checked_before_publication() {
     assert!(compile(&[event(0, 0x90, 60, 100)]).is_err());
     assert!(compile(&[event(0, 0x80, 60, 0)]).is_err());
-    assert!(
-        compile(&[
-            event(0, 0x90, 60, 100),
-            event(1, 0x90, 60, 100),
-            event(2, 0x80, 60, 0)
-        ])
-        .is_err()
-    );
+    assert!(compile(&[event(0, 0x90, 60, 100), event(1, 0x90, 60, 100), event(2, 0x80, 60, 0)]).is_err());
     assert!(compile(&[event(0, 0x91, 60, 100), event(1, 0x90, 60, 0)]).is_err());
     assert!(compile(&[event(0, 0x9F, 127, 127), event(1, 0x9F, 127, 0)]).is_ok());
     let mut events: Vec<_> = (0..128).map(|i| event(i, 0x90, i as u8, 100)).collect();
@@ -149,12 +123,8 @@ fn exact_native_tempo_ramp_speed_and_smpte_maps_are_used_without_float_tick_roun
     let ramp = TempoMap::from_points(48000, 480, &points);
     let fast = TempoMap::from_points_at(48000, 480, &points, Speed::parse("2").unwrap());
     for map in [&ramp, &fast] {
-        let p = Prepared::compile(
-            &[event(0, 0x90, 60, 100), event(480, 0x80, 60, 0)],
-            map,
-            || Ok::<(), ()>(()),
-        )
-        .unwrap();
+        let p =
+            Prepared::compile(&[event(0, 0x90, 60, 100), event(480, 0x80, 60, 0)], map, || Ok::<(), ()>(())).unwrap();
         assert_eq!(p.events()[1].frame, map.frame_at_tick(480));
     }
     assert!((ramp.frame_at_tick(480) as f64 - 48000.0 * 2f64.ln()).abs() < 1.0);
@@ -175,16 +145,9 @@ fn cancellation_during_validation_and_result_copy_never_returns_partial_prepared
         let mut checks = 0;
         let result = Prepared::compile(&input, &tempo(), || {
             checks += 1;
-            if checks == stop_at {
-                Err("canceled")
-            } else {
-                Ok(())
-            }
+            if checks == stop_at { Err("canceled") } else { Ok(()) }
         });
-        assert!(
-            matches!(result, Err(CompileError::Interrupted("canceled"))),
-            "{stop_at}"
-        );
+        assert!(matches!(result, Err(CompileError::Interrupted("canceled"))), "{stop_at}");
         assert_eq!(checks, stop_at);
     }
 }
@@ -206,16 +169,10 @@ fn bounded_cursor_preserves_authored_order_offsets_and_native_song_sink_is_untou
     let before = song.messages.clone();
     let mut plugin = Recorder::default();
     assert_eq!(cursor.advance(0, 64, &mut plugin), Status::Active);
-    assert_eq!(
-        plugin.messages,
-        vec![(0, 0xC0, 3, 0), (0, 0x90, 60, 100), (63, 0xE0, 1, 64)]
-    );
+    assert_eq!(plugin.messages, vec![(0, 0xC0, 3, 0), (0, 0x90, 60, 100), (63, 0xE0, 1, 64)]);
     assert_eq!(cursor.pending(), 3);
     cursor.advance(64, 64, &mut plugin);
-    assert_eq!(
-        &plugin.messages[3..],
-        &[(0, 0x80, 60, 0), (0, 0x90, 60, 90), (63, 0x80, 60, 0)]
-    );
+    assert_eq!(&plugin.messages[3..], &[(0, 0x80, 60, 0), (0, 0x90, 60, 90), (63, 0x80, 60, 0)]);
     assert_eq!(cursor.pending(), 0);
     for frame in (128..release_end).step_by(64) {
         cursor.advance(frame, 64, &mut plugin);
@@ -231,26 +188,15 @@ fn bounded_cursor_preserves_authored_order_offsets_and_native_song_sink_is_untou
 #[test]
 fn canceled_and_discontinuous_clocks_release_owned_voices_once_and_never_restart() {
     for (frame, frames) in [(0, 0), (0, 65), (1, 64), (u64::MAX, 64)] {
-        let mut cursor = Cursor::new(
-            compile(&[event(0, 0x90, 60, 1), event(100, 0x80, 60, 0)]).unwrap(),
-            0,
-        )
-        .unwrap();
+        let mut cursor = Cursor::new(compile(&[event(0, 0x90, 60, 1), event(100, 0x80, 60, 0)]).unwrap(), 0).unwrap();
         let mut sink = Recorder::default();
-        assert_eq!(
-            cursor.advance(frame, frames, &mut sink),
-            Status::ClockChanged
-        );
+        assert_eq!(cursor.advance(frame, frames, &mut sink), Status::ClockChanged);
         cursor.cancel(&mut sink);
         assert_eq!(sink.silences, 1);
         assert_eq!(cursor.advance(0, 64, &mut sink), Status::ClockChanged);
         assert!(sink.messages.is_empty());
     }
-    let mut cursor = Cursor::new(
-        compile(&[event(0, 0x90, 60, 1), event(100, 0x80, 60, 0)]).unwrap(),
-        0,
-    )
-    .unwrap();
+    let mut cursor = Cursor::new(compile(&[event(0, 0x90, 60, 1), event(100, 0x80, 60, 0)]).unwrap(), 0).unwrap();
     let mut sink = Recorder::default();
     cursor.advance(0, 64, &mut sink);
     cursor.cancel(&mut sink);
@@ -272,12 +218,7 @@ fn any_valid_block_dispatch_is_bounded_and_distinct_ticks_that_share_a_frame_kee
         assert!(sink.messages.len() - before <= MAX_BLOCK_EVENTS);
     }
     let compressed = TempoMap::from_tempos(48000, 48000, &[]); // 2 ticks/frame
-    let p = Prepared::compile(
-        &[event(0, 0xC0, 1, 0), event(1, 0xC0, 2, 0)],
-        &compressed,
-        || Ok::<(), ()>(()),
-    )
-    .unwrap();
+    let p = Prepared::compile(&[event(0, 0xC0, 1, 0), event(1, 0xC0, 2, 0)], &compressed, || Ok::<(), ()>(())).unwrap();
     assert_eq!(p.events()[0].frame, p.events()[1].frame);
     let mut cursor = Cursor::new(p, 0).unwrap();
     let mut sink = Recorder::default();

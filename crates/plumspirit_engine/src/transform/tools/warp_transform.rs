@@ -1,27 +1,19 @@
-//! Warp Transform (V09-S44, contract §124 – §131): an original MIDI
-//! adaptation of a video warp-transform (the parameter accounting is in
-//! `docs/references/v0_9/WARP_TRANSFORM.md`). The selection's unit box (u =
-//! time, v = pitch rows, `transform/geom.rs`) goes through one plane
-//! transform: scale about an anchor (centre, a held edge — Anchor Left moves
-//! the right edge, Anchor Right the left one, likewise bottom / top — or the
-//! pivot), shear, rotation about the pivot, shift, then the plane swivelled
-//! (about the pitch axis) and tilted (about the time axis) in front of a
-//! camera at the Z Distance with a lens of the Perspective Amount, and
-//! projected back. It is a homography H of the unit box; the result is
-//! rasterised by the shared geometry engine.
+//! Warp Transform (V09-S44, contract §124 – §131): an original MIDI adaptation of a video warp-transform (the parameter
+//! accounting is in `docs/references/v0_9/WARP_TRANSFORM.md`). The selection's unit box (u = time, v = pitch rows,
+//! `transform/geom.rs`) goes through one plane transform: scale about an anchor (centre, a held edge — Anchor Left
+//! moves the right edge, Anchor Right the left one, likewise bottom / top — or the pivot), shear, rotation about the
+//! pivot, shift, then the plane swivelled (about the pitch axis) and tilted (about the time axis) in front of a camera
+//! at the Z Distance with a lens of the Perspective Amount, and projected back. It is a homography H of the unit box;
+//! the result is rasterised by the shared geometry engine.
 //!
-//! Density is explicit (§129): **Transform Existing** maps N notes to N
-//! notes (each sampled once; Wrap folds a note that leaves the source box
-//! back into it whole — its start wrapped or mirrored, its length cut at the
-//! box's far edge); **Fill / Duplicate** keeps the warped note art covered:
-//! notes split along their paths at the sampling resolution, stretched rows
-//! filled, and with Wrap the warped selection repeats (Tile) or mirrors
-//! (Reflect) over the source box as an image would — a one-direction squeeze
-//! becomes a repeated pattern (wrapped duration, §131), every copy cut at
-//! the box. **Quantized** snaps the final starts and ends to the Piano
-//! Roll's snap; **Unquantized** keeps the continuous map until the final
-//! tick rounding (§130). A Source Region (Crop Input) limits the notes the
-//! warp takes; the others stay as they are.
+//! Density is explicit (§129): **Transform Existing** maps N notes to N notes (each sampled once; Wrap folds a note
+//! that leaves the source box back into it whole — its start wrapped or mirrored, its length cut at the box's far
+//! edge); **Fill / Duplicate** keeps the warped note art covered: notes split along their paths at the sampling
+//! resolution, stretched rows filled, and with Wrap the warped selection repeats (Tile) or mirrors (Reflect) over the
+//! source box as an image would — a one-direction squeeze becomes a repeated pattern (wrapped duration, §131), every
+//! copy cut at the box. **Quantized** snaps the final starts and ends to the Piano Roll's snap; **Unquantized** keeps
+//! the continuous map until the final tick rounding (§130). A Source Region (Crop Input) limits the notes the warp
+//! takes; the others stay as they are.
 
 use super::super::boundary::{self, PitchPolicy};
 use super::super::geom::{Fill, Geom, GeomBox, Raster};
@@ -29,40 +21,22 @@ use super::super::param::*;
 use super::super::preflight::Estimate;
 use super::super::registry::{BuildCtx, Family, ToolDef, ToolSpec};
 use super::super::sweep::note_places;
-use super::super::{
-    Ctx, Growth, Kernel, Output, Source, SourceStats, SourceTrack, TNote, TransformError,
-};
+use super::super::{Ctx, Growth, Kernel, Output, Source, SourceStats, SourceTrack, TNote, TransformError};
 use super::boxed;
 use crate::midi::group_digits;
 
-pub const WARP_TRANSFORM: ToolDef = ToolDef {
-    id: "warp_transform",
-    spec: warp_spec,
-    build: warp_build,
-};
+pub const WARP_TRANSFORM: ToolDef = ToolDef { id: "warp_transform", spec: warp_spec, build: warp_build };
 
-const ANCHORS_X: &[&str] = &[
-    "Center",
-    "Anchor Left (the right edge moves)",
-    "Anchor Right (the left edge moves)",
-    "Pivot",
-];
-const ANCHORS_Y: &[&str] = &[
-    "Center",
-    "Anchor Bottom (the top edge moves)",
-    "Anchor Top (the bottom edge moves)",
-    "Pivot",
-];
+const ANCHORS_X: &[&str] =
+    &["Center", "Anchor Left (the right edge moves)", "Anchor Right (the left edge moves)", "Pivot"];
+const ANCHORS_Y: &[&str] =
+    &["Center", "Anchor Bottom (the top edge moves)", "Anchor Top (the bottom edge moves)", "Pivot"];
 /// Wrap X / Y (§126).
 pub const WRAPS: &[&str] = &["No", "Tile", "Reflect", "Y-Flip Tile", "180°-Tile"];
 /// The density modes (§129).
 pub const DENSITY: &[&str] = &["Transform Existing (N notes → N notes)", "Fill / Duplicate"];
 const QUANT: &[&str] = &["Unquantized (continuous)", "Quantized (to the snap)"];
-const RASTER: &[&str] = &[
-    "Sample the start",
-    "Sample the middle",
-    "Split along the path",
-];
+const RASTER: &[&str] = &["Sample the start", "Sample the middle", "Split along the path"];
 /// Most copies Fill / Duplicate's Tile / Reflect lays over the box (each
 /// axis at most [`AXIS_CAP`]); beyond, a sentence refuses the request.
 pub const COPY_CAP: u64 = 4096;
@@ -73,52 +47,19 @@ const NEAR_CLIP: f64 = 0.05;
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const WARP_TRANSFORM_HELP: &[(&str, &str)] = &[
-    (
-        "scale_x",
-        "How long the selection becomes in time, as a share of its length (negative also mirrors it).",
-    ),
-    (
-        "scale_y",
-        "How tall the selection becomes in pitch, as a share of its range (negative also flips it).",
-    ),
-    (
-        "anchor_x",
-        "What stays in place when scaling in time: the center, the left edge, the right edge, or the pivot.",
-    ),
-    (
-        "anchor_y",
-        "What stays in place when scaling in pitch: the center, the bottom edge, the top edge, or the pivot.",
-    ),
+    ("scale_x", "How long the selection becomes in time, as a share of its length (negative also mirrors it)."),
+    ("scale_y", "How tall the selection becomes in pitch, as a share of its range (negative also flips it)."),
+    ("anchor_x", "What stays in place when scaling in time: the center, the left edge, the right edge, or the pivot."),
+    ("anchor_y", "What stays in place when scaling in pitch: the center, the bottom edge, the top edge, or the pivot."),
     ("shift_x", "Moves the selection in time, in ticks."),
     ("shift_y", "Moves the selection in pitch, in semitones."),
-    (
-        "z_dist",
-        "How far the camera is from the plane; nearer makes swivel and tilt look stronger.",
-    ),
-    (
-        "rotate",
-        "Turns the selection around the pivot, in degrees (counterclockwise).",
-    ),
-    (
-        "swivel",
-        "Turns the plane around the pitch axis, so one side moves away in depth, in degrees.",
-    ),
-    (
-        "tilt",
-        "Tips the plane around the time axis, so the top or bottom moves away in depth, in degrees.",
-    ),
-    (
-        "persp",
-        "How strong the perspective lens is: higher values make the far side shrink more.",
-    ),
-    (
-        "shear_x",
-        "Slants the selection in time by pitch: higher notes move later (negative: earlier).",
-    ),
-    (
-        "shear_y",
-        "Slants the selection in pitch by time: later notes move up (negative: down).",
-    ),
+    ("z_dist", "How far the camera is from the plane; nearer makes swivel and tilt look stronger."),
+    ("rotate", "Turns the selection around the pivot, in degrees (counterclockwise)."),
+    ("swivel", "Turns the plane around the pitch axis, so one side moves away in depth, in degrees."),
+    ("tilt", "Tips the plane around the time axis, so the top or bottom moves away in depth, in degrees."),
+    ("persp", "How strong the perspective lens is: higher values make the far side shrink more."),
+    ("shear_x", "Slants the selection in time by pitch: higher notes move later (negative: earlier)."),
+    ("shear_y", "Slants the selection in pitch by time: later notes move up (negative: down)."),
     (
         "wrap_x",
         "What happens to notes that leave the box in time: nothing, they come back in at the other side (Tile), or they bounce back (Reflect). Odd tiles can instead mirror pitch (Y-Flip Tile) or rotate time and pitch (180°-Tile).",
@@ -127,14 +68,8 @@ const WARP_TRANSFORM_HELP: &[(&str, &str)] = &[
         "wrap_y",
         "What happens to notes that leave the box in pitch: nothing, they come back in at the other side (Tile), or they bounce back (Reflect). Odd tiles can instead mirror pitch (Y-Flip Tile) or rotate time and pitch (180°-Tile).",
     ),
-    (
-        "pivot_x",
-        "The point the selection turns around: its place in time, as a share of the box.",
-    ),
-    (
-        "pivot_y",
-        "The point the selection turns around: its place in pitch, as a share of the box.",
-    ),
+    ("pivot_x", "The point the selection turns around: its place in time, as a share of the box."),
+    ("pivot_y", "The point the selection turns around: its place in pitch, as a share of the box."),
     (
         "density",
         "Transform Existing keeps one note per note; Fill / Duplicate fills stretched areas and repeats the warped selection with Wrap.",
@@ -147,38 +82,14 @@ const WARP_TRANSFORM_HELP: &[(&str, &str)] = &[
         "raster",
         "How each note is placed: by where its start lands, by where its middle lands, or split into pieces along its warped path.",
     ),
-    (
-        "resolution",
-        "How many pieces each note is split into along its path, with Split Along the Path.",
-    ),
-    (
-        "fill_res",
-        "Fills only every n-th row of stretched areas (1 = every row).",
-    ),
-    (
-        "fill_fade",
-        "Makes the filled copies quieter the farther they are from the original notes.",
-    ),
-    (
-        "keep_sub",
-        "Filled rows keep the subchannel of the note they come from.",
-    ),
-    (
-        "crop_left",
-        "Leaves out notes in this share of the selection's left side, so they are not warped.",
-    ),
-    (
-        "crop_right",
-        "Leaves out notes in this share of the selection's right side, so they are not warped.",
-    ),
-    (
-        "crop_bottom",
-        "Leaves out notes in this share of the selection's bottom, so they are not warped.",
-    ),
-    (
-        "crop_top",
-        "Leaves out notes in this share of the selection's top, so they are not warped.",
-    ),
+    ("resolution", "How many pieces each note is split into along its path, with Split Along the Path."),
+    ("fill_res", "Fills only every n-th row of stretched areas (1 = every row)."),
+    ("fill_fade", "Makes the filled copies quieter the farther they are from the original notes."),
+    ("keep_sub", "Filled rows keep the subchannel of the note they come from."),
+    ("crop_left", "Leaves out notes in this share of the selection's left side, so they are not warped."),
+    ("crop_right", "Leaves out notes in this share of the selection's right side, so they are not warped."),
+    ("crop_bottom", "Leaves out notes in this share of the selection's bottom, so they are not warped."),
+    ("crop_top", "Leaves out notes in this share of the selection's top, so they are not warped."),
 ];
 
 fn warp_spec() -> ToolSpec {
@@ -187,56 +98,15 @@ fn warp_spec() -> ToolSpec {
         float("scale_y", "Scale Y", -800.0, 800.0, 100.0, "%"),
         choice("anchor_x", "Scale X from", ANCHORS_X, 0),
         choice("anchor_y", "Scale Y from", ANCHORS_Y, 0),
-        int(
-            "shift_x",
-            "Shift X (ticks)",
-            -1_000_000_000,
-            1_000_000_000,
-            0,
-        ),
+        int("shift_x", "Shift X (ticks)", -1_000_000_000, 1_000_000_000, 0),
         int("shift_y", "Shift Y (semitones)", -255, 255, 0),
         float("z_dist", "Z Distance", 0.001, 100.0, 1.0, "×"),
-        float(
-            "rotate",
-            "Rotate (counter-clockwise)",
-            -3600.0,
-            3600.0,
-            0.0,
-            "°",
-        ),
-        float(
-            "swivel",
-            "Swivel (about the pitch axis)",
-            -360.0,
-            360.0,
-            0.0,
-            "°",
-        ),
-        float(
-            "tilt",
-            "Tilt (about the time axis)",
-            -360.0,
-            360.0,
-            0.0,
-            "°",
-        ),
+        float("rotate", "Rotate (counter-clockwise)", -3600.0, 3600.0, 0.0, "°"),
+        float("swivel", "Swivel (about the pitch axis)", -360.0, 360.0, 0.0, "°"),
+        float("tilt", "Tilt (about the time axis)", -360.0, 360.0, 0.0, "°"),
         float("persp", "Perspective Amount", 0.25, 4.0, 1.0, "×"),
-        float(
-            "shear_x",
-            "Shear X (time by pitch)",
-            -400.0,
-            400.0,
-            0.0,
-            "%",
-        ),
-        float(
-            "shear_y",
-            "Shear Y (pitch by time)",
-            -400.0,
-            400.0,
-            0.0,
-            "%",
-        ),
+        float("shear_x", "Shear X (time by pitch)", -400.0, 400.0, 0.0, "%"),
+        float("shear_y", "Shear Y (pitch by time)", -400.0, 400.0, 0.0, "%"),
         choice("wrap_x", "Wrap X", WRAPS, 0),
         choice("wrap_y", "Wrap Y", WRAPS, 0),
         float("pivot_x", "Pivot X (of the box)", -100.0, 200.0, 50.0, "%"),
@@ -244,40 +114,13 @@ fn warp_spec() -> ToolSpec {
         choice("density", "Density", DENSITY, 0),
         choice("quant", "Quantization", QUANT, 0),
         choice("raster", "Rasterization quality", RASTER, 1),
-        int(
-            "resolution",
-            "Sampling resolution (segments per note)",
-            1,
-            256,
-            8,
-        ),
+        int("resolution", "Sampling resolution (segments per note)", 1, 256, 8),
         int("fill_res", "Fill every n-th row", 1, 12, 1),
         flag("fill_fade", "Filled copies fade with distance", false),
         flag("keep_sub", "Filled rows keep the subchannel", true),
-        float(
-            "crop_left",
-            "Source Region: left inset",
-            0.0,
-            100.0,
-            0.0,
-            "%",
-        ),
-        float(
-            "crop_right",
-            "Source Region: right inset",
-            0.0,
-            100.0,
-            0.0,
-            "%",
-        ),
-        float(
-            "crop_bottom",
-            "Source Region: bottom inset",
-            0.0,
-            100.0,
-            0.0,
-            "%",
-        ),
+        float("crop_left", "Source Region: left inset", 0.0, 100.0, 0.0, "%"),
+        float("crop_right", "Source Region: right inset", 0.0, 100.0, 0.0, "%"),
+        float("crop_bottom", "Source Region: bottom inset", 0.0, 100.0, 0.0, "%"),
         float("crop_top", "Source Region: top inset", 0.0, 100.0, 0.0, "%"),
     ];
     p.extend(boundary::specs(PitchPolicy::Discard));
@@ -362,84 +205,33 @@ pub struct Warp {
 }
 
 impl Warp {
-    /// The homography of the unit box: scale about the anchor, shear about
-    /// the centre, rotate about the pivot, shift; then the plane (centred
-    /// on the box) swivelled and tilted at Z Distance in front of a camera
-    /// of focal length 2 × Perspective Amount (at a Z Distance of 1 and no
-    /// swivel or tilt the plane keeps its size).
+    /// The homography of the unit box: scale about the anchor, shear about the centre, rotate about the pivot, shift;
+    /// then the plane (centred on the box) swivelled and tilted at Z Distance in front of a camera of focal length 2 ×
+    /// Perspective Amount (at a Z Distance of 1 and no swivel or tilt the plane keeps its size).
     pub fn matrix(&self) -> M3 {
         let (ax, ay) = self.anchor;
         let scale = mul(
             &translate(ax, ay),
-            &mul(
-                &[
-                    self.scale.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    self.scale.1,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0,
-                ],
-                &translate(-ax, -ay),
-            ),
+            &mul(&[self.scale.0, 0.0, 0.0, 0.0, self.scale.1, 0.0, 0.0, 0.0, 1.0], &translate(-ax, -ay)),
         );
         let shear = mul(
             &translate(0.5, 0.5),
-            &mul(
-                &[
-                    1.0,
-                    self.shear.0,
-                    0.0,
-                    self.shear.1,
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0,
-                ],
-                &translate(-0.5, -0.5),
-            ),
+            &mul(&[1.0, self.shear.0, 0.0, self.shear.1, 1.0, 0.0, 0.0, 0.0, 1.0], &translate(-0.5, -0.5)),
         );
         let (s, c) = self.rotate.sin_cos();
         let (px, py) = self.pivot;
-        let rot = mul(
-            &translate(px, py),
-            &mul(
-                &[c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0],
-                &translate(-px, -py),
-            ),
-        );
-        let affine = mul(
-            &translate(self.shift.0, self.shift.1),
-            &mul(&rot, &mul(&shear, &scale)),
-        );
-        // The plane (X, Y, 0) about the box's centre: swivel (about the
-        // pitch axis: x toward depth), then tilt (about the time axis: y
-        // toward depth); columns 0 and 1 of the rotation.
+        let rot = mul(&translate(px, py), &mul(&[c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0], &translate(-px, -py)));
+        let affine = mul(&translate(self.shift.0, self.shift.1), &mul(&rot, &mul(&shear, &scale)));
+        // The plane (X, Y, 0) about the box's centre: swivel (about the pitch axis: x toward depth), then tilt (about
+        // the time axis: y toward depth); columns 0 and 1 of the rotation.
         let (ss, cs) = self.swivel.sin_cos();
         let (st, ct) = self.tilt.sin_cos();
         // R = Rtilt · Rswivel applied to (X, Y, 0).
         let r = [[cs, 0.0], [st * ss, ct], [-ct * ss, st]];
         let f = 2.0 * self.persp;
         let d = f * self.z_dist;
-        let proj = [
-            f * r[0][0],
-            f * r[0][1],
-            0.0,
-            f * r[1][0],
-            f * r[1][1],
-            0.0,
-            r[2][0],
-            r[2][1],
-            d,
-        ];
-        mul(
-            &translate(0.5, 0.5),
-            &mul(&proj, &mul(&translate(-0.5, -0.5), &affine)),
-        )
+        let proj = [f * r[0][0], f * r[0][1], 0.0, f * r[1][0], f * r[1][1], 0.0, r[2][0], r[2][1], d];
+        mul(&translate(0.5, 0.5), &mul(&proj, &mul(&translate(-0.5, -0.5), &affine)))
     }
 
     /// The focal length (the projection's near clip is a share of it).
@@ -457,18 +249,13 @@ pub fn apply(m: &M3, near: f64, u: f64, v: f64) -> (f64, f64) {
     (x / w, y / w)
 }
 
-/// `x` folded into [0, 1): tiled (`reflect` false) or mirrored, and the
-/// copy index it came from.
+/// `x` folded into [0, 1): tiled (`reflect` false) or mirrored, and the copy index it came from.
 #[inline]
 fn fold(x: f64, reflect: bool) -> (f64, i64) {
     let k = x.floor();
     let f = x - k;
     let k = k as i64;
-    if reflect && k.rem_euclid(2) == 1 {
-        (1.0 - f, k)
-    } else {
-        (f, k)
-    }
+    if reflect && k.rem_euclid(2) == 1 { (1.0 - f, k) } else { (f, k) }
 }
 
 #[derive(Clone)]
@@ -506,18 +293,10 @@ impl WarpK {
             .zip(&places)
             .map(|(n, &pl)| {
                 let pct = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v * 100.0, n, pl) / 100.0
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v * 100.0, n, pl) / 100.0 } else { v }
                 };
                 let deg = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v.to_degrees(), n, pl).to_radians()
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v.to_degrees(), n, pl).to_radians() } else { v }
                 };
                 let mut x = b;
                 x.scale = (pct("scale_x", b.scale.0), pct("scale_y", b.scale.1));
@@ -525,22 +304,13 @@ impl WarpK {
                     x.shift.0 = sw.int("shift_x", (b.shift.0 * w).round() as i64, n, pl) as f64 / w;
                 }
                 if sw.drives("shift_y") {
-                    x.shift.1 =
-                        sw.int("shift_y", (b.shift.1 * rows).round() as i64, n, pl) as f64 / rows;
+                    x.shift.1 = sw.int("shift_y", (b.shift.1 * rows).round() as i64, n, pl) as f64 / rows;
                 }
-                x.z_dist = if sw.drives("z_dist") {
-                    sw.float("z_dist", b.z_dist, n, pl).max(0.001)
-                } else {
-                    b.z_dist
-                };
+                x.z_dist = if sw.drives("z_dist") { sw.float("z_dist", b.z_dist, n, pl).max(0.001) } else { b.z_dist };
                 x.rotate = deg("rotate", b.rotate);
                 x.swivel = deg("swivel", b.swivel);
                 x.tilt = deg("tilt", b.tilt);
-                x.persp = if sw.drives("persp") {
-                    sw.float("persp", b.persp, n, pl).clamp(0.25, 4.0)
-                } else {
-                    b.persp
-                };
+                x.persp = if sw.drives("persp") { sw.float("persp", b.persp, n, pl).clamp(0.25, 4.0) } else { b.persp };
                 x.shear = (pct("shear_x", b.shear.0), pct("shear_y", b.shear.1));
                 x
             })
@@ -548,17 +318,13 @@ impl WarpK {
     }
 
     fn inside(&self, n: &TNote) -> bool {
-        let (u, v) = self.bbox.to_unit(
-            (n.start as f64 + n.end() as f64) / 2.0,
-            f64::from(n.pitch) + 0.5,
-        );
+        let (u, v) = self.bbox.to_unit((n.start as f64 + n.end() as f64) / 2.0, f64::from(n.pitch) + 0.5);
         let (u0, u1, v0, v1) = self.region;
         u >= u0 && u <= u1 && v >= v0 && v <= v1
     }
 
-    /// The copies (x, y) Fill / Duplicate's Tile / Reflect lays over the
-    /// box for homography `m`: the source-space cells the box's inverse
-    /// image meets (one copy without wrap).
+    /// The copies (x, y) Fill / Duplicate's Tile / Reflect lays over the box for homography `m`: the source-space cells
+    /// the box's inverse image meets (one copy without wrap).
     fn copies(&self, m: &M3) -> Result<(Vec<i64>, Vec<i64>), TransformError> {
         let one = (vec![0], vec![0]);
         if !self.fill || (self.wrap.0 == 0 && self.wrap.1 == 0) {
@@ -569,10 +335,7 @@ impl WarpK {
         };
         // The box's inverse image (sampled along its edges; a horizon
         // inside the box makes it unbounded — capped per axis).
-        let (mut lo, mut hi) = (
-            (f64::INFINITY, f64::INFINITY),
-            (f64::NEG_INFINITY, f64::NEG_INFINITY),
-        );
+        let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
         let k = 16;
         for i in 0..=k {
             let t = f64::from(i) / f64::from(k);
@@ -593,16 +356,8 @@ impl WarpK {
             if wrap == 0 {
                 return Ok(vec![0]);
             }
-            let a = if a.is_finite() {
-                a.floor().max(-1e9) as i64
-            } else {
-                -AXIS_CAP
-            };
-            let b = if b.is_finite() {
-                b.floor().min(1e9) as i64
-            } else {
-                AXIS_CAP
-            };
+            let a = if a.is_finite() { a.floor().max(-1e9) as i64 } else { -AXIS_CAP };
+            let b = if b.is_finite() { b.floor().min(1e9) as i64 } else { AXIS_CAP };
             if b - a + 1 > AXIS_CAP {
                 return Err(TransformError::TooLarge(format!(
                     "Tiling the warped selection over its box would take {} copies across; at most {} are allowed — squeeze less or turn Wrap off.",
@@ -634,15 +389,11 @@ impl WarpK {
         (mx, my)
     }
 
-    /// The source point of copy (i, j) for unit point (u, v): the copy's
-    /// cell, mirrored in odd cells under Reflect.
+    /// The source point of copy (i, j) for unit point (u, v): the copy's cell, mirrored in odd cells under Reflect.
     #[inline]
     fn cell(&self, i: i64, j: i64, u: f64, v: f64) -> (f64, f64) {
         let (mx, my) = self.tile_flips(i, j);
-        (
-            i as f64 + if mx { 1.0 - u } else { u },
-            j as f64 + if my { 1.0 - v } else { v },
-        )
+        (i as f64 + if mx { 1.0 - u } else { u }, j as f64 + if my { 1.0 - v } else { v })
     }
 
     fn geom(&self) -> Geom {
@@ -686,8 +437,7 @@ impl WarpK {
         });
     }
 
-    /// Snaps the notes of `out` from `from` to the snap (starts and ends;
-    /// a note never vanishes: at least one step).
+    /// Snaps the notes of `out` from `from` to the snap (starts and ends; a note never vanishes: at least one step).
     fn snap(&self, out: &mut Output, from: usize) {
         let Some(q) = self.quant else {
             return;
@@ -705,20 +455,14 @@ impl WarpK {
         let per = self.warps(src);
         let g = self.geom();
         let one = (self.base.matrix(), self.copies(&self.base.matrix())?);
-        for (i, n) in src.notes.iter().enumerate() {
+        out.each_note(&src.notes, |i, n, out| {
             out.set_dim(0);
             if !self.inside(n) {
                 // Outside the Source Region: unchanged.
-                if !out.emit(
-                    n.start as i128,
-                    i128::from(n.dur),
-                    i64::from(n.pitch),
-                    i64::from(n.vel),
-                    n,
-                ) {
-                    return out.check();
+                if !out.emit(n.start as i128, i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), n) {
+                    return out.check().map(|()| false);
                 }
-                continue;
+                return Ok(true);
             }
             let swept;
             let (m, (xs, ys)) = match per.get(i) {
@@ -745,7 +489,7 @@ impl WarpK {
                         if !g.rasterize(n, &map, &self.tracks, out) {
                             self.cut(out, from);
                             self.snap(out, from);
-                            return out.check();
+                            return out.check().map(|()| false);
                         }
                     }
                 }
@@ -754,17 +498,12 @@ impl WarpK {
                 // back into the box by the cell of its mapped start (and
                 // row), its length cut at the box's far edge.
                 let (us, v) = self.bbox.to_unit(n.start as f64, f64::from(n.pitch) + 0.5);
-                let (um, _) = self
-                    .bbox
-                    .to_unit((n.start as f64 + n.end() as f64) / 2.0, 0.0);
+                let (um, _) = self.bbox.to_unit((n.start as f64 + n.end() as f64) / 2.0, 0.0);
                 let (xs0, _) = apply(m, near, us, v);
                 let (_, ym) = apply(m, near, um, v);
                 let (_, kx) = fold(xs0, self.wrap.0 == 2);
                 let (_, ky) = fold(ym, self.wrap.1 == 2);
-                let (kx, ky) = (
-                    if self.wrap.0 == 0 { 0 } else { kx },
-                    if self.wrap.1 == 0 { 0 } else { ky },
-                );
+                let (kx, ky) = (if self.wrap.0 == 0 { 0 } else { kx }, if self.wrap.1 == 0 { 0 } else { ky });
                 let (mx, my) = self.tile_flips(kx, ky);
                 let map = |u: f64, v: f64| {
                     let (x, y) = apply(m, near, u, v);
@@ -775,34 +514,29 @@ impl WarpK {
                 if !g.rasterize(n, &map, &self.tracks, out) {
                     self.cut(out, from);
                     self.snap(out, from);
-                    return out.check();
+                    return out.check().map(|()| false);
                 }
             }
             self.cut(out, from);
             self.snap(out, from);
             out.check()?;
-        }
+            Ok(true)
+        })?;
         Ok(())
     }
 }
 
 impl WarpK {
-    /// An upper bound of the notes the run makes with these source notes:
-    /// one a note in Transform Existing; in Fill / Duplicate, per note and
-    /// copy, the raster's segments × the rows its filled row covers (the
-    /// shared Fill's rows at the note's middle, plus its own row) — counted
-    /// like the rasterisation, so a squeeze is not refused by the shared
+    /// An upper bound of the notes the run makes with these source notes: one a note in Transform Existing; in Fill /
+    /// Duplicate, per note and copy, the raster's segments × the rows its filled row covers (the shared Fill's rows at
+    /// the note's middle, plus its own row) — counted like the rasterisation, so a squeeze is not refused by the shared
     /// 129-rows-a-note bound.
     fn bound(&self, src: &Source) -> u64 {
         if !self.fill {
             return src.notes.len() as u64;
         }
         let per = self.warps(src);
-        let segs = if self.raster == Raster::Split {
-            u64::from(self.segments.max(1))
-        } else {
-            1
-        };
+        let segs = if self.raster == Raster::Split { u64::from(self.segments.max(1)) } else { 1 };
         let base_m = self.base.matrix();
         let Ok(base_c) = self.copies(&base_m) else {
             return u64::MAX;
@@ -890,10 +624,7 @@ fn warp_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
     );
     let base = Warp {
         scale: (pct("scale_x"), pct("scale_y")),
-        shift: (
-            p.int("shift_x") as f64 / bbox.width(),
-            p.int("shift_y") as f64 / bbox.rows(),
-        ),
+        shift: (p.int("shift_x") as f64 / bbox.width(), p.int("shift_y") as f64 / bbox.rows()),
         z_dist: p.float("z_dist").max(0.001),
         rotate: p.float("rotate").to_radians(),
         swivel: p.float("swivel").to_radians(),
@@ -922,10 +653,7 @@ fn warp_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
         tracks: b.tracks.to_vec(),
         ctx: b.ctx.clone(),
         base,
-        wrap: (
-            p.choice("wrap_x").min(WRAPS.len() - 1),
-            p.choice("wrap_y").min(WRAPS.len() - 1),
-        ),
+        wrap: (p.choice("wrap_x").min(WRAPS.len() - 1), p.choice("wrap_y").min(WRAPS.len() - 1)),
         fill,
         quant: (p.choice("quant") == 1).then(|| b.ctx.snap.max(1)),
         raster,
@@ -937,12 +665,7 @@ fn warp_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
             merge: true,
             mode: super::super::geom::FillMode::Rows,
         },
-        region: (
-            pct("crop_left"),
-            1.0 - pct("crop_right"),
-            pct("crop_bottom"),
-            1.0 - pct("crop_top"),
-        ),
+        region: (pct("crop_left"), 1.0 - pct("crop_right"), pct("crop_bottom"), 1.0 - pct("crop_top")),
         top: i64::from(p.keys.max_pitch()),
         growth: Growth::Map,
     };
@@ -951,17 +674,10 @@ fn warp_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
     let (xs, ys) = k.copies(&k.base.matrix())?;
     let per_copy = k.geom().per_note();
     let swept = b.ctx.sweeps.as_ref().is_some_and(|s| !s.is_empty());
-    let copies = if swept && k.fill && (k.wrap.0 != 0 || k.wrap.1 != 0) {
-        COPY_CAP
-    } else {
-        (xs.len() * ys.len()) as u64
-    };
+    let copies =
+        if swept && k.fill && (k.wrap.0 != 0 || k.wrap.1 != 0) { COPY_CAP } else { (xs.len() * ys.len()) as u64 };
     let per = per_copy.saturating_mul(copies);
     let mut k = k;
-    k.growth = if per > 1 {
-        Growth::Expand(per)
-    } else {
-        Growth::Map
-    };
+    k.growth = if per > 1 { Growth::Expand(per) } else { Growth::Map };
     boxed(k)
 }

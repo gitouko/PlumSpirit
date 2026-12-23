@@ -1,9 +1,7 @@
-//! v1.0-beta1 B1-0129 (owner: "velocity-1 notes play at normal loudness in a
-//! MIDI player"): the bytes PlumSpirit writes carry each note's velocity
-//! exactly — 1, 2, 64 and 127 — in the normal export, after a `.lup` round
-//! trip and in the strict export, with Note Off or Note On 0 endings as
-//! stored. (The playback side is `audio::tests::velocity_one_is_quieter...`
-//! in the app.) If the file holds velocity 1, a player that sounds it at
+//! v1.0-beta1 B1-0129 (owner: "velocity-1 notes play at normal loudness in a MIDI player"): the bytes PlumSpirit writes
+//! carry each note's velocity exactly — 1, 2, 64 and 127 — in the normal export, after a `.lup` round trip and in the
+//! strict export, with Note Off or Note On 0 endings as stored. (The playback side is
+//! `audio::tests::velocity_one_is_quieter...` in the app.) If the file holds velocity 1, a player that sounds it at
 //! normal loudness does so by its own velocity curve or SoundFont.
 
 use plumspirit_engine::midi::error::{ImportWarning, MidiError};
@@ -45,11 +43,7 @@ impl SmfHandler for Ons {
 
 fn note_ons(bytes: &[u8]) -> Vec<(u64, u8, u8)> {
     let mut h = Ons::default();
-    read_smf(
-        &mut ByteSource::new(bytes, Some(bytes.len() as u64)),
-        &mut h,
-    )
-    .unwrap();
+    read_smf(&mut ByteSource::new(bytes, Some(bytes.len() as u64)), &mut h).unwrap();
     h.0
 }
 
@@ -59,23 +53,12 @@ fn project() -> PlumDocument {
         .iter()
         .enumerate()
         .flat_map(|(i, &v)| {
-            [NoteOffKind::NoteOff, NoteOffKind::NoteOnZero]
-                .into_iter()
-                .enumerate()
-                .map(move |(j, off)| {
-                    NoteRecord::new(
-                        (i * 2 + j) as u64 * 480,
-                        240,
-                        NoteAttrs::new(60 + i as u8, v, 0, 64, off).unwrap(),
-                    )
-                })
+            [NoteOffKind::NoteOff, NoteOffKind::NoteOnZero].into_iter().enumerate().map(move |(j, off)| {
+                NoteRecord::new((i * 2 + j) as u64 * 480, 240, NoteAttrs::new(60 + i as u8, v, 0, 64, off).unwrap())
+            })
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
@@ -105,22 +88,10 @@ fn every_velocity_is_written_exactly_in_every_export() {
     let mid = dir.join("v.mid");
     std::fs::write(&mid, &bytes).unwrap();
     let (imported, _) = import_file(&mid, Default::default()).unwrap();
-    let velocities: Vec<u8> = imported
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| n.attrs.velocity())
-        .collect();
+    let velocities: Vec<u8> = imported.track(0).unwrap().notes.iter().map(|n| n.attrs.velocity()).collect();
     assert_eq!(velocities, vec![1, 1, 2, 2, 64, 64, 127, 127]);
     let out = dir.join("strict.mid");
-    export_strict(
-        &imported,
-        &out,
-        StatusBytes::Running,
-        ExportControl::default(),
-    )
-    .unwrap();
+    export_strict(&imported, &out, StatusBytes::Running, ExportControl::default()).unwrap();
     assert_eq!(note_ons(&std::fs::read(&out).unwrap()), expected());
     assert_eq!(note_ons(&export_to_bytes(&imported).unwrap()), expected());
     let _ = std::fs::remove_dir_all(&dir);
@@ -146,8 +117,7 @@ impl SmfHandler for TrackOns {
             && status & 0xF0 == 0x90
             && data[1] > 0
         {
-            self.ons
-                .push((self.track, tick, status & 0x0F, data[0], data[1]));
+            self.ons.push((self.track, tick, status & 0x0F, data[0], data[1]));
         }
         Ok(())
     }
@@ -162,11 +132,7 @@ impl SmfHandler for TrackOns {
 
 fn track_ons(bytes: &[u8]) -> Vec<(usize, u64, u8, u8, u8)> {
     let mut h = TrackOns::default();
-    read_smf(
-        &mut ByteSource::new(bytes, Some(bytes.len() as u64)),
-        &mut h,
-    )
-    .unwrap();
+    read_smf(&mut ByteSource::new(bytes, Some(bytes.len() as u64)), &mut h).unwrap();
     h.ons
 }
 
@@ -182,19 +148,14 @@ fn histogram(ons: &[(usize, u64, u8, u8, u8)]) -> Vec<(u8, usize)> {
     for o in ons {
         h[o.4 as usize] += 1;
     }
-    (0..128u8)
-        .filter(|&v| h[v as usize] > 0)
-        .map(|v| (v, h[v as usize]))
-        .collect()
+    (0..128u8).filter(|&v| h[v as usize] > 0).map(|v| (v, h[v as usize])).collect()
 }
 
-/// v1.0-beta1 B1-0196: the owner's own velocity-1 test files
-/// (`PLUMSPIRIT_OWNER_VELOCITY="testing purposes only.mid;testing purposes
-/// only.lup" cargo test -p plumspirit_engine --test b1_velocity owner --
-/// --ignored --nocapture`). The `.mid` is imported and written by the normal
-/// export, after a `.lup` round trip and by the strict export: every Note On
-/// keeps its tick, channel, key and velocity (strict: in the same track and
-/// order). The `.lup` opens and exports with the velocities its notes hold.
+/// v1.0-beta1 B1-0196: the owner's own velocity-1 test files (`PLUMSPIRIT_OWNER_VELOCITY="testing purposes
+/// only.mid;testing purposes only.lup" cargo test -p plumspirit_engine --test b1_velocity owner -- --ignored
+/// --nocapture`). The `.mid` is imported and written by the normal export, after a `.lup` round trip and by the strict
+/// export: every Note On keeps its tick, channel, key and velocity (strict: in the same track and order). The `.lup`
+/// opens and exports with the velocities its notes hold.
 #[test]
 #[ignore = "needs the owner's files (PLUMSPIRIT_OWNER_VELOCITY)"]
 fn owner_velocity_fixture_keeps_every_velocity() {
@@ -216,15 +177,10 @@ fn owner_velocity_fixture_keeps_every_velocity() {
                     stored[n.attrs.velocity() as usize] += 1;
                 }
             }
-            let stored: Vec<(u8, usize)> = (0..128u8)
-                .filter(|&v| stored[v as usize] > 0)
-                .map(|v| (v, stored[v as usize]))
-                .collect();
+            let stored: Vec<(u8, usize)> =
+                (0..128u8).filter(|&v| stored[v as usize] > 0).map(|v| (v, stored[v as usize])).collect();
             let out = track_ons(&export_to_bytes(&doc).unwrap());
-            println!(
-                "{path}: stored velocities {stored:?}; exported {:?}",
-                histogram(&out)
-            );
+            println!("{path}: stored velocities {stored:?}; exported {:?}", histogram(&out));
             assert_eq!(histogram(&out), stored, "{path}");
             continue;
         }
@@ -239,13 +195,7 @@ fn owner_velocity_fixture_keeps_every_velocity() {
         let round = track_ons(&export_to_bytes(&re).unwrap());
         assert_eq!(music(&round), music(&src), "{path}: through .lup");
         let strict = dir.join("strict.mid");
-        export_strict(
-            &doc,
-            &strict,
-            StatusBytes::Running,
-            ExportControl::default(),
-        )
-        .unwrap();
+        export_strict(&doc, &strict, StatusBytes::Running, ExportControl::default()).unwrap();
         let st = track_ons(&std::fs::read(&strict).unwrap());
         assert_eq!(st, src, "{path}: strict export, same tracks and order");
         println!(

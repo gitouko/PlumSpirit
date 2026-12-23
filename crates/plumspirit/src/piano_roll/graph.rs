@@ -1,30 +1,24 @@
-//! Event Graphs under the piano roll: two independent graph slots that share the
-//! roll's horizontal axis.
+//! Event Graphs under the piano roll: two independent graph slots that share the roll's horizontal axis.
 //!
 //! Each slot shows one target:
 //!
 //! * **Velocity** — the note-on velocities of the active track's notes (bars tied
 //!   to the notes themselves, see `velocity.rs`);
-//! * **Pitch Bend** and **Control Change 0–127** (named ones such as Modulation,
-//!   Volume, Panpot, Hold, LPF Cutoff / Resonance, or any number as Generic CC) —
-//!   the track's real channel events on the slot's MIDI channel;
-//! * **Master Volume** and **BPM** — the Conductor's global Master Volume and
-//!   tempo map.
+//! * **Pitch Bend** and **Control Change 0–127** (named ones such as Modulation, Volume, Panpot, Hold, LPF Cutoff /
+//!   Resonance, or any number as Generic CC) — the track's real channel events on the slot's MIDI channel;
+//! * **Master Volume** and **BPM** — the Conductor's global Master Volume and tempo map.
 //!
-//! Point targets hold a value until the next point (BPM points can ramp). With
-//! the Edit tool: click empty space to add a point, drag a point to move it
-//! (dragging a selected point moves the whole selection), Ctrl+click toggles a
-//! point in the selection, Shift+drag on empty space box-selects, double-click
-//! or right-click opens a numeric editor. The curve tools (Free-Hand, Line,
-//! Gentle, Fast, S Curve, Random, Custom) draw from the press to the release;
-//! with Anchors on, the two ends stay adjustable until Enter applies the curve.
-//! Every gesture is one undo step, applied by the app.
+//! Point targets hold a value until the next point (BPM points can ramp). With the Edit tool: click empty space to add
+//! a point, drag a point to move it (dragging a selected point moves the whole selection), Ctrl+click toggles a point
+//! in the selection, Shift+drag on empty space box-selects, double-click or right-click opens a numeric editor. The
+//! curve tools (Free-Hand, Line, Gentle, Fast, S Curve, Random, Custom) draw from the press to the release; with
+//! Anchors on, the two ends stay adjustable until Enter applies the curve. Every gesture is one undo step, applied by
+//! the app.
 //!
-//! Only the *active* graph (highlighted header) receives drawing, selection,
-//! deletion and curve generation; clicking a graph activates it. Values come from
-//! indexed, cached data (controller points are collected once per events
-//! revision; Conductor points are read by binary search) and dense views are
-//! aggregated per pixel column — never one widget per event.
+//! Only the *active* graph (highlighted header) receives drawing, selection, deletion and curve generation; clicking a
+//! graph activates it. Values come from indexed, cached data (controller points are collected once per events revision;
+//! Conductor points are read by binary search) and dense views are aggregated per pixel column — never one widget per
+//! event.
 
 use super::velocity::{LaneInput, VelocityLane};
 use super::{KEYS_WIDTH, RollAction, SCROLLBAR};
@@ -35,9 +29,7 @@ use plumspirit_engine::editor::controllers::{
     self, ControllerKind, ControllerPoint, collect_points, graph_controller, graph_short_label,
 };
 use plumspirit_engine::editor::curves::Shape as CurveShape;
-use plumspirit_engine::model::conductor::{
-    Interp, MASTER_VOLUME_MAX, format_master_volume, format_tempo,
-};
+use plumspirit_engine::model::conductor::{Interp, MASTER_VOLUME_MAX, format_master_volume, format_tempo};
 use plumspirit_engine::model::timing::snap_nearest;
 use plumspirit_engine::model::{Bpm, Conductor, GraphTarget, Track};
 use plumspirit_engine::view::TimeAxis;
@@ -50,8 +42,7 @@ const PICK_PX: f32 = 6.0;
 /// Visible points above which a graph draws a per-pixel outline without handles.
 const EXACT_POINTS: usize = 4_000;
 const CLICK_SLOP: f32 = 3.0;
-/// Free-hand pointer samples kept per stroke (they are thinned to the interval
-/// grid anyway).
+/// Free-hand pointer samples kept per stroke (they are thinned to the interval grid anyway).
 const MAX_STROKE_SAMPLES: usize = 100_000;
 
 // ------------------------------------------------------------------ tools
@@ -164,9 +155,7 @@ impl Scale {
     pub fn y(self, v: f64, plot: Rect) -> f32 {
         let t = match self {
             Scale::Linear { lo, hi } => (v - lo) / (hi - lo).max(f64::MIN_POSITIVE),
-            Scale::Log { lo, hi } => {
-                (v.max(f64::MIN_POSITIVE).ln() - lo.ln()) / (hi.ln() - lo.ln())
-            }
+            Scale::Log { lo, hi } => (v.max(f64::MIN_POSITIVE).ln() - lo.ln()) / (hi.ln() - lo.ln()),
         };
         plot.bottom() - t.clamp(-0.05, 1.05) as f32 * plot.height()
     }
@@ -195,14 +184,8 @@ pub fn target_limits(t: GraphTarget) -> Option<(i64, i64)> {
 /// The scale of a target (`bpm` is the BPM graph's range).
 pub fn scale_of(t: GraphTarget, bpm: (f64, f64)) -> Scale {
     match target_limits(t) {
-        Some((lo, hi)) => Scale::Linear {
-            lo: lo as f64,
-            hi: hi as f64,
-        },
-        None => Scale::Log {
-            lo: bpm.0,
-            hi: bpm.1,
-        },
+        Some((lo, hi)) => Scale::Linear { lo: lo as f64, hi: hi as f64 },
+        None => Scale::Log { lo: bpm.0, hi: bpm.1 },
     }
 }
 
@@ -210,17 +193,12 @@ pub fn scale_of(t: GraphTarget, bpm: (f64, f64)) -> Scale {
 pub fn value_text(t: GraphTarget, v: f64) -> String {
     match t {
         GraphTarget::Velocity => format!("Velocity {}", v.round()),
-        GraphTarget::MasterVolume => format!(
-            "Master Volume {}",
-            format_master_volume(v.round().clamp(0.0, 16_383.0) as u16)
-        ),
+        GraphTarget::MasterVolume => {
+            format!("Master Volume {}", format_master_volume(v.round().clamp(0.0, 16_383.0) as u16))
+        }
         GraphTarget::Bpm => format!("{} BPM", fmt4(v)),
         other => match graph_controller(other) {
-            Some(k) => format!(
-                "{} {}",
-                k.label(),
-                k.display(v.round().clamp(0.0, f64::from(k.max())) as u16)
-            ),
+            Some(k) => format!("{} {}", k.label(), k.display(v.round().clamp(0.0, f64::from(k.max())) as u16)),
             None => fmt4(v),
         },
     }
@@ -380,10 +358,7 @@ impl PointLane {
         for p in points {
             let x = plot.left() + time.tick_to_x(p.tick) as f32;
             let d = (x - pos.x).abs().max((p.y - pos.y).abs() * 0.5);
-            if (x - pos.x).abs() <= PICK_PX
-                && (p.y - pos.y).abs() <= PICK_PX * 2.0
-                && best.is_none_or(|b| d < b.0)
-            {
+            if (x - pos.x).abs() <= PICK_PX && (p.y - pos.y).abs() <= PICK_PX * 2.0 && best.is_none_or(|b| d < b.0) {
                 best = Some((d, *p));
             }
         }
@@ -392,15 +367,8 @@ impl PointLane {
 
     #[allow(clippy::too_many_arguments)] // one call site per graph kind
     fn interact(
-        &mut self,
-        ui: &egui::Ui,
-        resp: &egui::Response,
-        plot: Rect,
-        time: &TimeAxis,
-        points: &[GraphPoint],
-        snap: Option<u64>,
-        editable: bool,
-        can_group: bool,
+        &mut self, ui: &egui::Ui, resp: &egui::Response, plot: Rect, time: &TimeAxis, points: &[GraphPoint],
+        snap: Option<u64>, editable: bool, can_group: bool,
     ) -> Vec<PointEvent> {
         let mut out = Vec::new();
         let (pointer, pressed, released, down, escape, secondary, mods) = ui.input(|i| {
@@ -460,9 +428,8 @@ impl PointLane {
                 }
                 None if mods.shift => self.boxing = Some((pos, pos)),
                 _ => {
-                    let group = hit.is_some_and(|p| {
-                        can_group && self.selected.contains(&p.key) && self.selected.len() > 1
-                    });
+                    let group =
+                        hit.is_some_and(|p| can_group && self.selected.contains(&p.key) && self.selected.len() > 1);
                     if !group {
                         self.selected.clear();
                         if let Some(p) = hit {
@@ -525,22 +492,14 @@ impl PointLane {
         {
             self.gesture = None;
             match g.key {
-                None => out.push(PointEvent::Add {
-                    tick: g.tick,
-                    y: g.y,
-                }),
+                None => out.push(PointEvent::Add { tick: g.tick, y: g.y }),
                 Some(_) if g.moved && g.group => out.push(PointEvent::MoveGroup {
                     dtick: (i128::from(g.tick) - i128::from(g.orig_tick))
-                        .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
-                        as i64,
+                        .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
                     from_y: g.orig_y,
                     to_y: g.y,
                 }),
-                Some(key) if g.moved => out.push(PointEvent::Move {
-                    key,
-                    tick: g.tick,
-                    y: g.y,
-                }),
+                Some(key) if g.moved => out.push(PointEvent::Move { key, tick: g.tick, y: g.y }),
                 Some(_) => {}
             }
         }
@@ -550,11 +509,7 @@ impl PointLane {
         {
             self.hover = Self::pick(points, time, plot, pos).map(|p| p.key);
             if editable {
-                ui.ctx().set_cursor_icon(if self.hover.is_some() {
-                    CursorIcon::Grab
-                } else {
-                    CursorIcon::Crosshair
-                });
+                ui.ctx().set_cursor_icon(if self.hover.is_some() { CursorIcon::Grab } else { CursorIcon::Crosshair });
             }
         }
         out
@@ -577,12 +532,7 @@ impl PointLane {
         if let Some((a, b)) = self.boxing {
             let r = Rect::from_two_pos(a, b);
             p.rect_filled(r, 0.0, pal.accent.gamma_multiply(0.12));
-            p.rect_stroke(
-                r,
-                0.0,
-                Stroke::new(1.0, pal.accent),
-                egui::StrokeKind::Inside,
-            );
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
         }
     }
 }
@@ -593,12 +543,7 @@ fn handle(mesh: &mut Mesh, c: Pos2, color: Color32, ring: Option<Color32>, diamo
     let add = |mesh: &mut Mesh, r: f32, col: Color32| {
         if diamond {
             let i = mesh.vertices.len() as u32;
-            for p in [
-                c + Vec2::new(0.0, -r),
-                c + Vec2::new(r, 0.0),
-                c + Vec2::new(0.0, r),
-                c + Vec2::new(-r, 0.0),
-            ] {
+            for p in [c + Vec2::new(0.0, -r), c + Vec2::new(r, 0.0), c + Vec2::new(0.0, r), c + Vec2::new(-r, 0.0)] {
                 mesh.colored_vertex(p, col);
             }
             mesh.add_triangle(i, i + 1, i + 2);
@@ -616,12 +561,7 @@ fn handle(mesh: &mut Mesh, c: Pos2, color: Color32, ring: Option<Color32>, diamo
 fn readout(p: &egui::Painter, plot: Rect, x: f32, text: String, pal: &Palette) {
     let small = FontId::proportional(size::SMALL);
     let galley = p.layout_no_wrap(text, small, pal.text);
-    let pos = Pos2::new(
-        (x + 8.0)
-            .min(plot.right() - galley.size().x - 6.0)
-            .max(plot.left() + 2.0),
-        plot.top() + 2.0,
-    );
+    let pos = Pos2::new((x + 8.0).min(plot.right() - galley.size().x - 6.0).max(plot.left() + 2.0), plot.top() + 2.0);
     let bg = Rect::from_min_size(pos, galley.size()).expand(3.0);
     p.rect_filled(bg, 0.0, pal.overlay_bg);
     p.galley(pos, galley, pal.text);
@@ -657,8 +597,7 @@ fn step_path(pts: &[(f32, f32)], right: f32) -> Vec<Pos2> {
 /// (note host key — `render::host_key` —, events revision, kind, channel).
 type ControllerKey = (u64, u64, ControllerKind, u8);
 
-/// Controller points per (track, events revision, kind, channel), shared
-/// cheaply between frames.
+/// Controller points per (track, events revision, kind, channel), shared cheaply between frames.
 #[derive(Default)]
 struct PointCache {
     entries: Vec<(ControllerKey, Arc<[ControllerPoint]>)>,
@@ -666,23 +605,14 @@ struct PointCache {
 
 impl PointCache {
     fn points(
-        &mut self,
-        track: plumspirit_engine::editor::HostView<'_>,
-        kind: ControllerKind,
-        channel: u8,
+        &mut self, track: plumspirit_engine::editor::HostView<'_>, kind: ControllerKind, channel: u8,
     ) -> Arc<[ControllerPoint]> {
-        let key = (
-            super::render::host_key(track.host()),
-            track.events_revision(),
-            kind,
-            channel,
-        );
+        let key = (super::render::host_key(track.host()), track.events_revision(), kind, channel);
         if let Some((_, p)) = self.entries.iter().find(|(k, _)| *k == key) {
             return Arc::clone(p);
         }
         // Drop stale revisions of this track / kind / channel.
-        self.entries
-            .retain(|(k, _)| !(k.0 == key.0 && k.2 == key.2 && k.3 == key.3));
+        self.entries.retain(|(k, _)| !(k.0 == key.0 && k.2 == key.2 && k.3 == key.3));
         let p: Arc<[ControllerPoint]> = collect_points(track.events(), kind, channel).into();
         self.entries.push((key, Arc::clone(&p)));
         if self.entries.len() > 24 {
@@ -720,8 +650,7 @@ pub fn clean_bpm(b: f64) -> Option<Bpm> {
     if !b.is_finite() || b <= 0.0 {
         return None;
     }
-    // B1-0101: within what a MIDI file can store (3.58 keeps four digits
-    // above the slowest, 3.5762788 BPM).
+    // B1-0101: within what a MIDI file can store (3.58 keeps four digits above the slowest, 3.5762788 BPM).
     let b = b.clamp(3.58, 60_000_000.0);
     let digits = 4 - 1 - b.log10().floor() as i32;
     let text = if digits > 0 {
@@ -730,11 +659,7 @@ pub fn clean_bpm(b: f64) -> Option<Bpm> {
         let scale = 10f64.powi(-digits);
         format!("{}", (b / scale).round() * scale)
     };
-    let text = if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        text
-    };
+    let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_owned() } else { text };
     Bpm::parse(&text).ok()
 }
 
@@ -781,9 +706,8 @@ pub struct HostInput<'a> {
     pub active: bool,
     pub tool: GraphTool,
     pub anchors: bool,
-    /// The notes and events of the active regular track — an opened
-    /// clip's owned content on it (V09-S11) — `None` while the Conductor is
-    /// selected.
+    /// The notes and events of the active regular track — an opened clip's owned content on it (V09-S11) — `None` while
+    /// the Conductor is selected.
     pub track: Option<plumspirit_engine::editor::HostView<'a>>,
     pub conductor: &'a Conductor,
     pub time: TimeAxis,
@@ -849,10 +773,7 @@ impl GraphView {
 
     /// Anchors placed in Anchor mode, waiting for Apply.
     pub fn pending_anchors(&self) -> Option<((u64, f64), (u64, f64))> {
-        self.curve
-            .as_ref()
-            .filter(|c| c.placed)
-            .map(|c| (c.from, c.to))
+        self.curve.as_ref().filter(|c| c.placed).map(|c| (c.from, c.to))
     }
 
     pub fn clear_anchors(&mut self) {
@@ -860,11 +781,7 @@ impl GraphView {
     }
 
     pub fn selected_controllers(&self) -> Vec<usize> {
-        self.controller
-            .selected
-            .iter()
-            .map(|&k| k as usize)
-            .collect()
+        self.controller.selected.iter().map(|&k| k as usize).collect()
     }
 
     pub fn selected_tempo(&self) -> Vec<u32> {
@@ -886,9 +803,7 @@ impl GraphView {
         if !add {
             self.controller.selected.clear();
         }
-        self.controller
-            .selected
-            .extend(keys.into_iter().map(|k| k as u64));
+        self.controller.selected.extend(keys.into_iter().map(|k| k as u64));
     }
 
     pub fn select_tempo(&mut self, ids: impl IntoIterator<Item = u32>, add: bool) {
@@ -921,37 +836,19 @@ impl GraphView {
         }
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        full: Rect,
-        input: HostInput<'_>,
-        cache: &mut GraphCache,
-    ) -> HostOutput {
+    pub fn show(&mut self, ui: &mut egui::Ui, full: Rect, input: HostInput<'_>, cache: &mut GraphCache) -> HostOutput {
         let mut out = HostOutput::default();
         let pal = input.palette;
-        let header =
-            Rect::from_min_max(full.min, Pos2::new(full.left() + KEYS_WIDTH, full.bottom()));
+        let header = Rect::from_min_max(full.min, Pos2::new(full.left() + KEYS_WIDTH, full.bottom()));
         let painter = ui.painter_at(full);
         painter.rect_filled(full, 0.0, pal.roll_bg);
         painter.rect_filled(header, 0.0, pal.ruler_bg);
-        painter.hline(
-            full.x_range(),
-            full.top() + 0.5,
-            Stroke::new(1.0, pal.panel_border),
-        );
-        painter.vline(
-            header.right() - 0.5,
-            full.y_range(),
-            Stroke::new(1.0, pal.panel_border),
-        );
+        painter.hline(full.x_range(), full.top() + 0.5, Stroke::new(1.0, pal.panel_border));
+        painter.vline(header.right() - 0.5, full.y_range(), Stroke::new(1.0, pal.panel_border));
         if input.active {
             // Active graph: accent bar at the header's left edge.
             painter.rect_filled(
-                Rect::from_min_size(
-                    header.min + Vec2::new(0.0, 3.0),
-                    Vec2::new(3.0, header.height() - 6.0),
-                ),
+                Rect::from_min_size(header.min + Vec2::new(0.0, 3.0), Vec2::new(3.0, header.height() - 6.0)),
                 0.0,
                 pal.accent,
             );
@@ -962,21 +859,13 @@ impl GraphView {
             Pos2::new(full.right() - SCROLLBAR, full.bottom()),
         );
         if ui.input(|i| i.pointer.any_pressed())
-            && ui
-                .input(|i| i.pointer.interact_pos())
-                .is_some_and(|p| full.contains(p))
+            && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| full.contains(p))
         {
             out.activate = true;
         }
         if let Some(note) = input.note {
             let p = ui.painter_at(plot_outer);
-            p.text(
-                plot_outer.center(),
-                Align2::CENTER_CENTER,
-                note,
-                FontId::proportional(size::SMALL),
-                pal.text_weak,
-            );
+            p.text(plot_outer.center(), Align2::CENTER_CENTER, note, FontId::proportional(size::SMALL), pal.text_weak);
             return out;
         }
         // Only the active graph edits; the other one is a view until clicked.
@@ -1010,21 +899,10 @@ impl GraphView {
                 }
             }
             GraphTarget::Bpm => self.show_bpm(ui, full, &input, editable && !curve_tool, &mut out),
-            GraphTarget::MasterVolume => {
-                self.show_master(ui, full, &input, editable && !curve_tool, &mut out)
-            }
+            GraphTarget::MasterVolume => self.show_master(ui, full, &input, editable && !curve_tool, &mut out),
             other => {
                 if let (Some(t), Some(kind)) = (input.track, graph_controller(other)) {
-                    self.show_controller(
-                        ui,
-                        full,
-                        t,
-                        kind,
-                        &input,
-                        editable && !curve_tool,
-                        cache,
-                        &mut out,
-                    );
+                    self.show_controller(ui, full, t, kind, &input, editable && !curve_tool, cache, &mut out);
                 }
             }
         }
@@ -1036,13 +914,7 @@ impl GraphView {
         out
     }
 
-    fn header(
-        &mut self,
-        ui: &mut egui::Ui,
-        header: Rect,
-        input: &HostInput<'_>,
-        out: &mut HostOutput,
-    ) {
+    fn header(&mut self, ui: &mut egui::Ui, header: Rect, input: &HostInput<'_>, out: &mut HostOutput) {
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(header.shrink2(Vec2::new(4.0, 3.0)))
@@ -1057,32 +929,30 @@ impl GraphView {
         ui.menu_button(small(&graph_short_label(input.target)), |ui| {
             ui.label(small(&slot_name).strong());
             for t in controllers::NAMED_GRAPH_TARGETS {
-                if ui
-                    .radio(input.target == t, controllers::graph_label(t))
-                    .clicked()
-                {
+                if ui.radio(input.target == t, controllers::graph_label(t)).clicked() {
                     out.target = Some(t);
                     ui.close();
                 }
             }
             ui.menu_button("Generic CC", |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for n in 0..=127u8 {
-                            let t = GraphTarget::Cc(n);
-                            let k = ControllerKind::Cc(n);
-                            let mut text = format!("CC {n} · {}", k.label());
-                            if !controllers::internal_synth_responds(k) {
-                                text.push_str(" *");
-                            }
-                            if ui.radio(input.target == t, text).clicked() {
-                                out.target = Some(t);
-                                ui.close();
-                            }
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for n in 0..=127u8 {
+                        let t = GraphTarget::Cc(n);
+                        let k = ControllerKind::Cc(n);
+                        let mut text = format!("CC {n} · {}", k.label());
+                        if !controllers::internal_synth_responds(k) {
+                            text.push_str(" *");
                         }
-                    });
-                ui.label(small("* not used by the built-in synthesizer (saved, exported and sent to external outputs)").weak());
+                        if ui.radio(input.target == t, text).clicked() {
+                            out.target = Some(t);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.label(
+                    small("* not used by the built-in synthesizer (saved, exported and sent to external outputs)")
+                        .weak(),
+                );
             });
             if input.slot == 1 {
                 ui.separator();
@@ -1099,34 +969,25 @@ impl GraphView {
         ));
         if graph_controller(input.target).is_some() {
             ui.menu_button(small(&format!("Ch {}", input.channel + 1)), |ui| {
-                egui::Grid::new(("graph-channels", input.slot))
-                    .num_columns(4)
-                    .show(ui, |ui| {
-                        for c in 0..16u8 {
-                            if ui
-                                .selectable_label(input.channel == c, format!("{}", c + 1))
-                                .clicked()
-                            {
-                                out.channel = Some(c);
-                                ui.close();
-                            }
-                            if c % 4 == 3 {
-                                ui.end_row();
-                            }
+                egui::Grid::new(("graph-channels", input.slot)).num_columns(4).show(ui, |ui| {
+                    for c in 0..16u8 {
+                        if ui.selectable_label(input.channel == c, format!("{}", c + 1)).clicked() {
+                            out.channel = Some(c);
+                            ui.close();
                         }
-                    });
+                        if c % 4 == 3 {
+                            ui.end_row();
+                        }
+                    }
+                });
             })
             .response
             .on_hover_text("MIDI channel shown and edited (a track can use several channels)");
         }
         let badge = if input.active {
-            egui::RichText::new(format!("{} ●", input.slot + 1))
-                .size(size::SMALL)
-                .color(input.palette.accent)
+            egui::RichText::new(format!("{} ●", input.slot + 1)).size(size::SMALL).color(input.palette.accent)
         } else {
-            egui::RichText::new(format!("{}", input.slot + 1))
-                .size(size::SMALL)
-                .color(input.palette.text_weak)
+            egui::RichText::new(format!("{}", input.slot + 1)).size(size::SMALL).color(input.palette.text_weak)
         };
         ui.label(badge).on_hover_text(if input.active {
             "The active graph: drawing, selection, Delete and curves apply here."
@@ -1135,29 +996,12 @@ impl GraphView {
         });
     }
 
-    fn grid(
-        &mut self,
-        painter: &egui::Painter,
-        plot: Rect,
-        plot_outer: Rect,
-        input: &HostInput<'_>,
-    ) {
+    fn grid(&mut self, painter: &egui::Painter, plot: Rect, plot_outer: Rect, input: &HostInput<'_>) {
         let (t0, t1) = input.time.visible_range(f64::from(plot.width()));
-        input.meter.lines(
-            t0,
-            t1,
-            input.time.pixels_per_tick,
-            7.0,
-            None,
-            &mut self.grid,
-        );
+        input.meter.lines(t0, t1, input.time.pixels_per_tick, 7.0, None, &mut self.grid);
         for l in self.grid.iter().filter(|l| l.kind == LineKind::Major) {
             let x = (plot.left() + input.time.tick_to_x(l.tick) as f32).round() + 0.5;
-            painter.vline(
-                x,
-                plot_outer.y_range(),
-                Stroke::new(1.0, input.palette.grid_minor),
-            );
+            painter.vline(x, plot_outer.y_range(), Stroke::new(1.0, input.palette.grid_minor));
         }
     }
 
@@ -1168,8 +1012,7 @@ impl GraphView {
         }
         let plot = plot_outer.shrink2(Vec2::new(0.0, 6.0));
         let (t0, t1) = input.time.visible_range(f64::from(plot.width()));
-        // L-G05: counted only until the limit (15,000 ghosts are not all
-        // asked when the first few already exceed it).
+        // L-G05: counted only until the limit (15,000 ghosts are not all asked when the first few already exceed it).
         let mut total = 0usize;
         for (t, _) in input.ghosts {
             total += t.notes.estimate_in_range(t0, t1);
@@ -1198,15 +1041,8 @@ impl GraphView {
 
     #[allow(clippy::too_many_arguments)] // one call site
     fn show_controller(
-        &mut self,
-        ui: &mut egui::Ui,
-        full: Rect,
-        track: plumspirit_engine::editor::HostView<'_>,
-        kind: ControllerKind,
-        input: &HostInput<'_>,
-        editable: bool,
-        cache: &mut GraphCache,
-        out: &mut HostOutput,
+        &mut self, ui: &mut egui::Ui, full: Rect, track: plumspirit_engine::editor::HostView<'_>, kind: ControllerKind,
+        input: &HostInput<'_>, editable: bool, cache: &mut GraphCache, out: &mut HostOutput,
     ) {
         let pal = input.palette;
         let plot_outer = Rect::from_min_max(
@@ -1214,27 +1050,15 @@ impl GraphView {
             Pos2::new(full.right() - SCROLLBAR, full.bottom()),
         );
         let plot = plot_outer.shrink2(Vec2::new(0.0, 6.0));
-        let resp = ui.interact(
-            plot_outer,
-            ui.id().with(("graph-controller", input.slot)),
-            Sense::click_and_drag(),
-        );
+        let resp = ui.interact(plot_outer, ui.id().with(("graph-controller", input.slot)), Sense::click_and_drag());
         let channel = input.channel;
         self.controller.reset_if_stale((
             track.events_revision(),
             (super::render::host_key(track.host()) << 8) | u64::from(channel),
         ));
-        let scale = Scale::Linear {
-            lo: 0.0,
-            hi: f64::from(kind.max()),
-        };
+        let scale = Scale::Linear { lo: 0.0, hi: f64::from(kind.max()) };
         let vy = |v: u16| scale.y(f64::from(v), plot);
-        let yv = |y: f32| {
-            scale
-                .value(y, plot)
-                .round()
-                .clamp(0.0, f64::from(kind.max())) as u16
-        };
+        let yv = |y: f32| scale.value(y, plot).round().clamp(0.0, f64::from(kind.max())) as u16;
         let time = input.time;
         let (t0, t1) = time.visible_range(f64::from(plot.width()));
         let all = cache.points.points(track, kind, channel);
@@ -1244,24 +1068,14 @@ impl GraphView {
         let visible_count = last - first;
         self.visible.clear();
         if visible_count <= EXACT_POINTS {
-            self.visible
-                .extend(all[lo..last.min(all.len())].iter().map(|p| GraphPoint {
-                    key: p.index as u64,
-                    tick: p.tick,
-                    y: vy(p.value),
-                    pinned: false,
-                }));
+            self.visible.extend(all[lo..last.min(all.len())].iter().map(|p| GraphPoint {
+                key: p.index as u64,
+                tick: p.tick,
+                y: vy(p.value),
+                pinned: false,
+            }));
         }
-        let events = self.controller.interact(
-            ui,
-            &resp,
-            plot,
-            &time,
-            &self.visible,
-            input.snap,
-            editable,
-            true,
-        );
+        let events = self.controller.interact(ui, &resp, plot, &time, &self.visible, input.snap, editable, true);
         for e in events {
             match e {
                 PointEvent::Add { tick, y } => out.graph_actions.push(GraphAction::SetController {
@@ -1269,26 +1083,16 @@ impl GraphView {
                     channel,
                     target: None,
                     tick,
-                    value: if kind.is_channel_mode() {
-                        kind.command_value()
-                    } else {
-                        yv(y)
-                    },
+                    value: if kind.is_channel_mode() { kind.command_value() } else { yv(y) },
                 }),
-                PointEvent::Move { key, tick, y } => {
-                    out.graph_actions.push(GraphAction::SetController {
-                        kind,
-                        channel,
-                        target: Some(key as usize),
-                        tick,
-                        value: yv(y),
-                    })
-                }
-                PointEvent::MoveGroup {
-                    dtick,
-                    from_y,
-                    to_y,
-                } => out.graph_actions.push(GraphAction::MoveControllers {
+                PointEvent::Move { key, tick, y } => out.graph_actions.push(GraphAction::SetController {
+                    kind,
+                    channel,
+                    target: Some(key as usize),
+                    tick,
+                    value: yv(y),
+                }),
+                PointEvent::MoveGroup { dtick, from_y, to_y } => out.graph_actions.push(GraphAction::MoveControllers {
                     kind,
                     channel,
                     indices: self.selected_controllers(),
@@ -1296,10 +1100,7 @@ impl GraphView {
                     dvalue: i32::from(yv(to_y)) - i32::from(yv(from_y)),
                 }),
                 PointEvent::Edit(key) => {
-                    let tick = all
-                        .iter()
-                        .find(|p| p.index as u64 == key)
-                        .map_or(0, |p| p.tick);
+                    let tick = all.iter().find(|p| p.index as u64 == key).map_or(0, |p| p.tick);
                     out.graph_actions.push(GraphAction::EditController {
                         kind,
                         channel,
@@ -1307,13 +1108,7 @@ impl GraphView {
                         tick,
                     });
                 }
-                PointEvent::Select {
-                    t0,
-                    t1,
-                    y0,
-                    y1,
-                    add,
-                } => {
+                PointEvent::Select { t0, t1, y0, y1, add } => {
                     let (vlo, vhi) = (yv(y1), yv(y0));
                     if !add {
                         self.controller.selected.clear();
@@ -1333,17 +1128,9 @@ impl GraphView {
         let p = ui.painter_at(plot_outer);
         self.grid(&p, plot, plot_outer, input);
         let center_y = vy(kind.center());
-        p.hline(
-            plot.x_range(),
-            center_y.round() + 0.5,
-            Stroke::new(1.0, pal.grid_major),
-        );
+        p.hline(plot.x_range(), center_y.round() + 0.5, Stroke::new(1.0, pal.grid_major));
         for v in [0, kind.max()] {
-            p.hline(
-                plot.x_range(),
-                vy(v).round() + 0.5,
-                Stroke::new(1.0, pal.grid_sub),
-            );
+            p.hline(plot.x_range(), vy(v).round() + 0.5, Stroke::new(1.0, pal.grid_sub));
         }
         let (top, mid, bottom) = match kind {
             ControllerKind::PitchBend => ("+8191", "0", "-8192"),
@@ -1367,26 +1154,15 @@ impl GraphView {
             }
             let pts: Vec<(f32, f32)> = gp[a..b]
                 .iter()
-                .map(|q| {
-                    (
-                        (plot.left() + time.tick_to_x(q.tick) as f32).max(plot.left() - 2.0),
-                        vy(q.value),
-                    )
-                })
+                .map(|q| ((plot.left() + time.tick_to_x(q.tick) as f32).max(plot.left() - 2.0), vy(q.value)))
                 .collect();
             let path = step_path(&pts, plot.right());
             if path.len() >= 2 {
-                p.add(Shape::Path(PathShape::line(
-                    path,
-                    PathStroke::new(1.0, *color),
-                )));
+                p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.0, *color))));
             }
         }
-        let line_color = crate::ui::theme::velocity_palette(
-            &crate::ui::theme::note_palette(ui.ctx()),
-            input.dark,
-        )
-        .fill[100];
+        let line_color =
+            crate::ui::theme::velocity_palette(&crate::ui::theme::note_palette(ui.ctx()), input.dark).fill[100];
         if visible_count > EXACT_POINTS {
             // Dense: one vertical span per pixel column (min–max of the values).
             let ppp = ui.ctx().pixels_per_point();
@@ -1402,10 +1178,7 @@ impl GraphView {
                 if a <= b {
                     let x = plot.left() + c as f32 / ppp;
                     mesh.add_colored_rect(
-                        Rect::from_min_max(
-                            Pos2::new(x, vy(b) - 1.0),
-                            Pos2::new(x + 1.0 / ppp, vy(a) + 1.0),
-                        ),
+                        Rect::from_min_max(Pos2::new(x, vy(b) - 1.0), Pos2::new(x + 1.0 / ppp, vy(a) + 1.0)),
                         line_color,
                     );
                 }
@@ -1414,15 +1187,13 @@ impl GraphView {
             out.aggregated = true;
         } else {
             // Before the first event the channel's default applies (dashed).
-            let first_x = self.visible.first().map_or(plot.right(), |q| {
-                plot.left() + time.tick_to_x(self.controller.shown(q).0) as f32
-            });
+            let first_x = self
+                .visible
+                .first()
+                .map_or(plot.right(), |q| plot.left() + time.tick_to_x(self.controller.shown(q).0) as f32);
             if all.first().is_none_or(|q| q.tick > t0) {
                 p.add(Shape::dashed_line(
-                    &[
-                        Pos2::new(plot.left(), center_y),
-                        Pos2::new(first_x.min(plot.right()), center_y),
-                    ],
+                    &[Pos2::new(plot.left(), center_y), Pos2::new(first_x.min(plot.right()), center_y)],
                     Stroke::new(1.0, pal.text_weak),
                     4.0,
                     3.0,
@@ -1436,17 +1207,11 @@ impl GraphView {
                     (plot.left() + time.tick_to_x(t) as f32, y, q.key)
                 })
                 .collect();
-            let mut sorted: Vec<(f32, f32)> = pts
-                .iter()
-                .map(|&(x, y, _)| (x.max(plot.left() - 2.0), y))
-                .collect();
+            let mut sorted: Vec<(f32, f32)> = pts.iter().map(|&(x, y, _)| (x.max(plot.left() - 2.0), y)).collect();
             sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
             let path = step_path(&sorted, plot.right());
             if path.len() >= 2 {
-                p.add(Shape::Path(PathShape::line(
-                    path,
-                    PathStroke::new(1.5, line_color),
-                )));
+                p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.5, line_color))));
             }
             let mut mesh = Mesh::default();
             for &(x, y, key) in &pts {
@@ -1455,27 +1220,13 @@ impl GraphView {
                 }
                 let sel = self.controller.selected.contains(&key);
                 let hot = self.controller.hover == Some(key);
-                let color = if sel {
-                    pal.note_selected_fill
-                } else {
-                    line_color
-                };
-                let ring = (sel || hot).then_some(if sel {
-                    pal.note_selected_border
-                } else {
-                    pal.note_hover_border
-                });
+                let color = if sel { pal.note_selected_fill } else { line_color };
+                let ring = (sel || hot).then_some(if sel { pal.note_selected_border } else { pal.note_hover_border });
                 handle(&mut mesh, Pos2::new(x, y), color, ring, false);
             }
             if let Some(g) = self.controller.gesture.filter(|g| g.key.is_none()) {
                 let x = plot.left() + time.tick_to_x(g.tick) as f32;
-                handle(
-                    &mut mesh,
-                    Pos2::new(x, g.y),
-                    pal.note_selected_fill,
-                    Some(pal.note_selected_border),
-                    false,
-                );
+                handle(&mut mesh, Pos2::new(x, g.y), pal.note_selected_fill, Some(pal.note_selected_border), false);
             }
             p.add(Shape::mesh(mesh));
         }
@@ -1487,38 +1238,20 @@ impl GraphView {
         let text_of = |v: u16| format!("{} {} · Ch {}", kind.label(), kind.display(v), channel + 1);
         if let Some(g) = self.controller.gesture {
             let x = plot.left() + time.tick_to_x(g.tick) as f32;
-            readout(
-                &p,
-                plot,
-                x,
-                format!("{} · {}", text_of(yv(g.y)), input.meter.describe(g.tick)),
-                pal,
-            );
+            readout(&p, plot, x, format!("{} · {}", text_of(yv(g.y)), input.meter.describe(g.tick)), pal);
         } else if let Some(h) = self.controller.hover
             && let Some(pt) = all.iter().find(|q| q.index as u64 == h)
         {
             let x = plot.left() + time.tick_to_x(pt.tick) as f32;
-            readout(
-                &p,
-                plot,
-                x,
-                format!("{} · {}", text_of(pt.value), input.meter.describe(pt.tick)),
-                pal,
-            );
+            readout(&p, plot, x, format!("{} · {}", text_of(pt.value), input.meter.describe(pt.tick)), pal);
         }
         // Context menu.
         let ctx = self.controller.context;
         let selected = self.selected_controllers();
         resp.context_menu(|ui| match ctx {
             Some(Context::Point(key)) => {
-                if ui
-                    .add_enabled(editable, egui::Button::new("Edit Value…"))
-                    .clicked()
-                {
-                    let tick = all
-                        .iter()
-                        .find(|q| q.index as u64 == key)
-                        .map_or(0, |q| q.tick);
+                if ui.add_enabled(editable, egui::Button::new("Edit Value…")).clicked() {
+                    let tick = all.iter().find(|q| q.index as u64 == key).map_or(0, |q| q.tick);
                     out.graph_actions.push(GraphAction::EditController {
                         kind,
                         channel,
@@ -1533,39 +1266,21 @@ impl GraphView {
                     format!("Delete {} Event", kind.label())
                 };
                 if ui.add_enabled(editable, egui::Button::new(label)).clicked() {
-                    out.graph_actions.push(GraphAction::DeleteControllers(
-                        if selected.is_empty() {
-                            vec![key as usize]
-                        } else {
-                            selected.clone()
-                        },
-                    ));
+                    out.graph_actions.push(GraphAction::DeleteControllers(if selected.is_empty() {
+                        vec![key as usize]
+                    } else {
+                        selected.clone()
+                    }));
                     ui.close();
                 }
             }
             Some(Context::Empty(tick)) => {
-                if ui
-                    .add_enabled(
-                        editable,
-                        egui::Button::new(format!("Add {} Event…", kind.label())),
-                    )
-                    .clicked()
-                {
-                    out.graph_actions.push(GraphAction::EditController {
-                        kind,
-                        channel,
-                        index: None,
-                        tick,
-                    });
+                if ui.add_enabled(editable, egui::Button::new(format!("Add {} Event…", kind.label()))).clicked() {
+                    out.graph_actions.push(GraphAction::EditController { kind, channel, index: None, tick });
                     ui.close();
                 }
-                if ui
-                    .add_enabled(!all.is_empty(), egui::Button::new("Select All in Graph"))
-                    .clicked()
-                {
-                    self.controller
-                        .selected
-                        .extend(all.iter().map(|q| q.index as u64));
+                if ui.add_enabled(!all.is_empty(), egui::Button::new("Select All in Graph")).clicked() {
+                    self.controller.selected.extend(all.iter().map(|q| q.index as u64));
                     ui.close();
                 }
             }
@@ -1574,12 +1289,7 @@ impl GraphView {
     }
 
     fn show_master(
-        &mut self,
-        ui: &mut egui::Ui,
-        full: Rect,
-        input: &HostInput<'_>,
-        editable: bool,
-        out: &mut HostOutput,
+        &mut self, ui: &mut egui::Ui, full: Rect, input: &HostInput<'_>, editable: bool, out: &mut HostOutput,
     ) {
         let pal = input.palette;
         let c = input.conductor;
@@ -1588,24 +1298,12 @@ impl GraphView {
             Pos2::new(full.right() - SCROLLBAR, full.bottom()),
         );
         let plot = plot_outer.shrink2(Vec2::new(0.0, 6.0));
-        let resp = ui.interact(
-            plot_outer,
-            ui.id().with(("graph-master", input.slot)),
-            Sense::click_and_drag(),
-        );
+        let resp = ui.interact(plot_outer, ui.id().with(("graph-master", input.slot)), Sense::click_and_drag());
         let editable = editable && c.master_editable();
         self.master.reset_if_stale((c.master_revision(), 1));
-        let scale = Scale::Linear {
-            lo: 0.0,
-            hi: f64::from(MASTER_VOLUME_MAX),
-        };
+        let scale = Scale::Linear { lo: 0.0, hi: f64::from(MASTER_VOLUME_MAX) };
         let vy = |v: u16| scale.y(f64::from(v), plot);
-        let yv = |y: f32| {
-            scale
-                .value(y, plot)
-                .round()
-                .clamp(0.0, f64::from(MASTER_VOLUME_MAX)) as u16
-        };
+        let yv = |y: f32| scale.value(y, plot).round().clamp(0.0, f64::from(MASTER_VOLUME_MAX)) as u16;
         let time = input.time;
         let (t0, t1) = time.visible_range(f64::from(plot.width()));
         let pts = c.master_volume();
@@ -1615,53 +1313,28 @@ impl GraphView {
         let dense = last - first > EXACT_POINTS;
         self.visible.clear();
         if !dense {
-            self.visible
-                .extend(pts[lo..last.min(pts.len())].iter().map(|p| GraphPoint {
-                    key: u64::from(p.id),
-                    tick: p.tick,
-                    y: vy(p.value),
-                    pinned: false,
-                }));
+            self.visible.extend(pts[lo..last.min(pts.len())].iter().map(|p| GraphPoint {
+                key: u64::from(p.id),
+                tick: p.tick,
+                y: vy(p.value),
+                pinned: false,
+            }));
         }
-        let events = self.master.interact(
-            ui,
-            &resp,
-            plot,
-            &time,
-            &self.visible,
-            input.snap,
-            editable,
-            false,
-        );
+        let events = self.master.interact(ui, &resp, plot, &time, &self.visible, input.snap, editable, false);
         for e in events {
             match e {
-                PointEvent::Add { tick, y } => out.graph_actions.push(GraphAction::SetMaster {
-                    target: None,
-                    tick,
-                    value: yv(y),
-                }),
+                PointEvent::Add { tick, y } => {
+                    out.graph_actions.push(GraphAction::SetMaster { target: None, tick, value: yv(y) })
+                }
                 PointEvent::Move { key, tick, y } => {
-                    out.graph_actions.push(GraphAction::SetMaster {
-                        target: Some(key as u32),
-                        tick,
-                        value: yv(y),
-                    })
+                    out.graph_actions.push(GraphAction::SetMaster { target: Some(key as u32), tick, value: yv(y) })
                 }
                 PointEvent::MoveGroup { .. } => {}
                 PointEvent::Edit(key) => {
                     let tick = c.master_by_id(key as u32).map_or(0, |(_, p)| p.tick);
-                    out.graph_actions.push(GraphAction::EditMaster {
-                        id: Some(key as u32),
-                        tick,
-                    });
+                    out.graph_actions.push(GraphAction::EditMaster { id: Some(key as u32), tick });
                 }
-                PointEvent::Select {
-                    t0,
-                    t1,
-                    y0,
-                    y1,
-                    add,
-                } => {
+                PointEvent::Select { t0, t1, y0, y1, add } => {
                     let (vlo, vhi) = (yv(y1), yv(y0));
                     if !add {
                         self.master.selected.clear();
@@ -1678,11 +1351,7 @@ impl GraphView {
         let p = ui.painter_at(plot_outer);
         self.grid(&p, plot, plot_outer, input);
         for v in [0, MASTER_VOLUME_MAX / 2, MASTER_VOLUME_MAX] {
-            p.hline(
-                plot.x_range(),
-                vy(v).round() + 0.5,
-                Stroke::new(1.0, pal.grid_sub),
-            );
+            p.hline(plot.x_range(), vy(v).round() + 0.5, Stroke::new(1.0, pal.grid_sub));
         }
         scale_label(&p, plot, plot.top() + 5.0, "100%", pal);
         scale_label(&p, plot, vy(MASTER_VOLUME_MAX / 2) - 6.0, "50%", pal);
@@ -1701,10 +1370,7 @@ impl GraphView {
         let first_x = shown.iter().map(|s| s.0).fold(plot.right(), f32::min);
         if pts.first().is_none_or(|q| q.tick > t0) {
             p.add(Shape::dashed_line(
-                &[
-                    Pos2::new(plot.left(), full_y),
-                    Pos2::new(first_x.min(plot.right()), full_y),
-                ],
+                &[Pos2::new(plot.left(), full_y), Pos2::new(first_x.min(plot.right()), full_y)],
                 Stroke::new(1.0, pal.text_weak),
                 4.0,
                 3.0,
@@ -1720,23 +1386,14 @@ impl GraphView {
                     Pos2::new(plot.left() + x, vy(c.master_at(t)))
                 })
                 .collect();
-            p.add(Shape::Path(PathShape::line(
-                path,
-                PathStroke::new(1.5, line_color),
-            )));
+            p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.5, line_color))));
             out.aggregated = true;
         } else {
-            let mut sorted: Vec<(f32, f32)> = shown
-                .iter()
-                .map(|&(x, y, _)| (x.max(plot.left() - 2.0), y))
-                .collect();
+            let mut sorted: Vec<(f32, f32)> = shown.iter().map(|&(x, y, _)| (x.max(plot.left() - 2.0), y)).collect();
             sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
             let path = step_path(&sorted, plot.right());
             if path.len() >= 2 {
-                p.add(Shape::Path(PathShape::line(
-                    path,
-                    PathStroke::new(1.5, line_color),
-                )));
+                p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.5, line_color))));
             }
             let mut mesh = Mesh::default();
             for &(x, y, key) in &shown {
@@ -1745,27 +1402,13 @@ impl GraphView {
                 }
                 let sel = self.master.selected.contains(&key);
                 let hot = self.master.hover == Some(key);
-                let color = if sel {
-                    pal.note_selected_fill
-                } else {
-                    line_color
-                };
-                let ring = (sel || hot).then_some(if sel {
-                    pal.note_selected_border
-                } else {
-                    pal.note_hover_border
-                });
+                let color = if sel { pal.note_selected_fill } else { line_color };
+                let ring = (sel || hot).then_some(if sel { pal.note_selected_border } else { pal.note_hover_border });
                 handle(&mut mesh, Pos2::new(x, y), color, ring, false);
             }
             if let Some(g) = self.master.gesture.filter(|g| g.key.is_none()) {
                 let x = plot.left() + time.tick_to_x(g.tick) as f32;
-                handle(
-                    &mut mesh,
-                    Pos2::new(x, g.y),
-                    pal.note_selected_fill,
-                    Some(pal.note_selected_border),
-                    false,
-                );
+                handle(&mut mesh, Pos2::new(x, g.y), pal.note_selected_fill, Some(pal.note_selected_border), false);
             }
             p.add(Shape::mesh(mesh));
         }
@@ -1785,38 +1428,20 @@ impl GraphView {
         let text_of = |v: u16| format!("Master Volume {}", format_master_volume(v));
         if let Some(g) = self.master.gesture {
             let x = plot.left() + time.tick_to_x(g.tick) as f32;
-            readout(
-                &p,
-                plot,
-                x,
-                format!("{} · {}", text_of(yv(g.y)), input.meter.describe(g.tick)),
-                pal,
-            );
+            readout(&p, plot, x, format!("{} · {}", text_of(yv(g.y)), input.meter.describe(g.tick)), pal);
         } else if let Some(h) = self.master.hover
             && let Some((_, pt)) = c.master_by_id(h as u32)
         {
             let x = plot.left() + time.tick_to_x(pt.tick) as f32;
-            readout(
-                &p,
-                plot,
-                x,
-                format!("{} · {}", text_of(pt.value), input.meter.describe(pt.tick)),
-                pal,
-            );
+            readout(&p, plot, x, format!("{} · {}", text_of(pt.value), input.meter.describe(pt.tick)), pal);
         }
         let ctx = self.master.context;
         let selected = self.selected_master();
         resp.context_menu(|ui| match ctx {
             Some(Context::Point(key)) => {
-                if ui
-                    .add_enabled(editable, egui::Button::new("Edit Master Volume…"))
-                    .clicked()
-                {
+                if ui.add_enabled(editable, egui::Button::new("Edit Master Volume…")).clicked() {
                     let tick = c.master_by_id(key as u32).map_or(0, |(_, p)| p.tick);
-                    out.graph_actions.push(GraphAction::EditMaster {
-                        id: Some(key as u32),
-                        tick,
-                    });
+                    out.graph_actions.push(GraphAction::EditMaster { id: Some(key as u32), tick });
                     ui.close();
                 }
                 let n = selected.len().max(1);
@@ -1831,22 +1456,17 @@ impl GraphView {
                     )
                     .clicked()
                 {
-                    out.graph_actions
-                        .push(GraphAction::DeleteMaster(if selected.is_empty() {
-                            vec![key as u32]
-                        } else {
-                            selected.clone()
-                        }));
+                    out.graph_actions.push(GraphAction::DeleteMaster(if selected.is_empty() {
+                        vec![key as u32]
+                    } else {
+                        selected.clone()
+                    }));
                     ui.close();
                 }
             }
             Some(Context::Empty(tick)) => {
-                if ui
-                    .add_enabled(editable, egui::Button::new("Add Master Volume Point…"))
-                    .clicked()
-                {
-                    out.graph_actions
-                        .push(GraphAction::EditMaster { id: None, tick });
+                if ui.add_enabled(editable, egui::Button::new("Add Master Volume Point…")).clicked() {
+                    out.graph_actions.push(GraphAction::EditMaster { id: None, tick });
                     ui.close();
                 }
             }
@@ -1857,23 +1477,13 @@ impl GraphView {
     fn bpm_scale_range(&mut self, c: &Conductor) -> (f64, f64) {
         let rev = c.tempo_revision();
         // The scale follows the tempo map, but never changes under a drag.
-        if self.bpm_range.is_none_or(|(r, _)| r != rev)
-            && self.bpm.gesture.is_none()
-            && self.curve.is_none()
-        {
+        if self.bpm_range.is_none_or(|(r, _)| r != rev) && self.bpm.gesture.is_none() && self.curve.is_none() {
             self.bpm_range = Some((rev, bpm_range(c)));
         }
         self.bpm_range.map_or((60.0, 240.0), |r| r.1)
     }
 
-    fn show_bpm(
-        &mut self,
-        ui: &mut egui::Ui,
-        full: Rect,
-        input: &HostInput<'_>,
-        editable: bool,
-        out: &mut HostOutput,
-    ) {
+    fn show_bpm(&mut self, ui: &mut egui::Ui, full: Rect, input: &HostInput<'_>, editable: bool, out: &mut HostOutput) {
         let pal = input.palette;
         let c = input.conductor;
         let plot_outer = Rect::from_min_max(
@@ -1881,18 +1491,11 @@ impl GraphView {
             Pos2::new(full.right() - SCROLLBAR, full.bottom()),
         );
         let plot = plot_outer.shrink2(Vec2::new(0.0, 8.0));
-        let resp = ui.interact(
-            plot_outer,
-            ui.id().with(("graph-bpm", input.slot)),
-            Sense::click_and_drag(),
-        );
+        let resp = ui.interact(plot_outer, ui.id().with(("graph-bpm", input.slot)), Sense::click_and_drag());
         let editable = editable && c.timing_editable();
         self.bpm.reset_if_stale((c.tempo_revision(), 0));
         let range = self.bpm_scale_range(c);
-        let scale = Scale::Log {
-            lo: range.0,
-            hi: range.1,
-        };
+        let scale = Scale::Log { lo: range.0, hi: range.1 };
         let by = |b: f64| scale.y(b, plot);
         let yb = |y: f32| clean_bpm(scale.value(y, plot));
         let time = input.time;
@@ -1912,28 +1515,14 @@ impl GraphView {
                 pinned: p.tick == 0 && pts.first().map(|f| f.id) == Some(p.id),
             }));
         }
-        let events = self.bpm.interact(
-            ui,
-            &resp,
-            plot,
-            &time,
-            &self.visible,
-            input.snap,
-            editable,
-            false,
-        );
+        let events = self.bpm.interact(ui, &resp, plot, &time, &self.visible, input.snap, editable, false);
         for e in events {
             match e {
                 PointEvent::Add { tick, y } => {
                     if let Some(bpm) = yb(y) {
                         // A new point continues the shape of the segment it splits.
                         let interp = pts[c.tempo_index_at(tick)].interp;
-                        out.graph_actions.push(GraphAction::SetTempo {
-                            target: None,
-                            tick,
-                            bpm,
-                            interp,
-                        });
+                        out.graph_actions.push(GraphAction::SetTempo { target: None, tick, bpm, interp });
                     }
                 }
                 PointEvent::Move { key, tick, y } => {
@@ -1949,18 +1538,9 @@ impl GraphView {
                 PointEvent::MoveGroup { .. } => {}
                 PointEvent::Edit(key) => {
                     let tick = c.tempo_by_id(key as u32).map_or(0, |(_, p)| p.tick);
-                    out.graph_actions.push(GraphAction::EditTempo {
-                        id: Some(key as u32),
-                        tick,
-                    });
+                    out.graph_actions.push(GraphAction::EditTempo { id: Some(key as u32), tick });
                 }
-                PointEvent::Select {
-                    t0,
-                    t1,
-                    y0,
-                    y1,
-                    add,
-                } => {
+                PointEvent::Select { t0, t1, y0, y1, add } => {
                     let (blo, bhi) = (scale.value(y1, plot), scale.value(y0, plot));
                     if !add {
                         self.bpm.selected.clear();
@@ -1981,11 +1561,7 @@ impl GraphView {
         let (blo, bhi) = range;
         let mid = (blo * bhi).sqrt();
         for b in [blo, mid, bhi] {
-            p.hline(
-                plot.x_range(),
-                by(b).round() + 0.5,
-                Stroke::new(1.0, pal.grid_sub),
-            );
+            p.hline(plot.x_range(), by(b).round() + 0.5, Stroke::new(1.0, pal.grid_sub));
         }
         let fmt = |b: f64| {
             if b >= 100.0 {
@@ -2010,10 +1586,7 @@ impl GraphView {
                     Pos2::new(plot.left() + x, by(c.bpm_at(t)))
                 })
                 .collect();
-            p.add(Shape::Path(PathShape::line(
-                path,
-                PathStroke::new(1.5, line_color),
-            )));
+            p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.5, line_color))));
             out.aggregated = true;
         } else {
             let shown: Vec<(u64, f64, Interp, u64)> = self
@@ -2022,16 +1595,10 @@ impl GraphView {
                 .map(|q| {
                     let (t, y) = self.bpm.shown(q);
                     let b = match self.bpm.gesture {
-                        Some(g) if g.key == Some(q.key) && g.moved => {
-                            yb(y).map_or(0.0, Bpm::to_f64)
-                        }
-                        _ => c
-                            .tempo_by_id(q.key as u32)
-                            .map_or(0.0, |(_, pt)| pt.bpm_f64()),
+                        Some(g) if g.key == Some(q.key) && g.moved => yb(y).map_or(0.0, Bpm::to_f64),
+                        _ => c.tempo_by_id(q.key as u32).map_or(0.0, |(_, pt)| pt.bpm_f64()),
                     };
-                    let interp = c
-                        .tempo_by_id(q.key as u32)
-                        .map_or(Interp::Step, |(_, pt)| pt.interp);
+                    let interp = c.tempo_by_id(q.key as u32).map_or(Interp::Step, |(_, pt)| pt.interp);
                     (t, b, interp, q.key)
                 })
                 .collect();
@@ -2060,10 +1627,7 @@ impl GraphView {
                 }
             }
             if path.len() >= 2 {
-                p.add(Shape::Path(PathShape::line(
-                    path,
-                    PathStroke::new(1.5, line_color),
-                )));
+                p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.5, line_color))));
             }
             let mut mesh = Mesh::default();
             for &(t, b, interp, key) in &shown {
@@ -2073,33 +1637,13 @@ impl GraphView {
                 }
                 let sel = self.bpm.selected.contains(&key);
                 let hot = self.bpm.hover == Some(key);
-                let color = if sel {
-                    pal.note_selected_fill
-                } else {
-                    line_color
-                };
-                let ring = (sel || hot).then_some(if sel {
-                    pal.note_selected_border
-                } else {
-                    pal.note_hover_border
-                });
-                handle(
-                    &mut mesh,
-                    Pos2::new(x, by(b)),
-                    color,
-                    ring,
-                    interp == Interp::Linear,
-                );
+                let color = if sel { pal.note_selected_fill } else { line_color };
+                let ring = (sel || hot).then_some(if sel { pal.note_selected_border } else { pal.note_hover_border });
+                handle(&mut mesh, Pos2::new(x, by(b)), color, ring, interp == Interp::Linear);
             }
             if let Some(g) = self.bpm.gesture.filter(|g| g.key.is_none()) {
                 let x = x_of(g.tick);
-                handle(
-                    &mut mesh,
-                    Pos2::new(x, g.y),
-                    pal.note_selected_fill,
-                    Some(pal.note_selected_border),
-                    false,
-                );
+                handle(&mut mesh, Pos2::new(x, g.y), pal.note_selected_fill, Some(pal.note_selected_border), false);
             }
             p.add(Shape::mesh(mesh));
         }
@@ -2108,29 +1652,14 @@ impl GraphView {
             super::render::draw_playhead(&p, plot_outer, plot.left(), &time, pal, t);
         }
         if !c.timing_editable() {
-            let note = c
-                .scope()
-                .timing_note()
-                .unwrap_or("The tempo of this file cannot be edited here.");
-            p.text(
-                plot.center(),
-                Align2::CENTER_CENTER,
-                note,
-                FontId::proportional(size::SMALL),
-                pal.text_weak,
-            );
+            let note = c.scope().timing_note().unwrap_or("The tempo of this file cannot be edited here.");
+            p.text(plot.center(), Align2::CENTER_CENTER, note, FontId::proportional(size::SMALL), pal.text_weak);
         }
         // Readout.
         if let Some(g) = self.bpm.gesture {
             if let Some(b) = yb(g.y) {
                 let x = plot.left() + time.tick_to_x(g.tick) as f32;
-                readout(
-                    &p,
-                    plot,
-                    x,
-                    format!("{b} BPM · {}", input.meter.describe(g.tick)),
-                    pal,
-                );
+                readout(&p, plot, x, format!("{b} BPM · {}", input.meter.describe(g.tick)), pal);
             }
         } else if let Some(h) = self.bpm.hover
             && let Some((_, pt)) = c.tempo_by_id(h as u32)
@@ -2144,11 +1673,7 @@ impl GraphView {
                 &p,
                 plot,
                 x,
-                format!(
-                    "{} BPM ({shape}) · {}",
-                    format_tempo(pt.value),
-                    input.meter.describe(pt.tick)
-                ),
+                format!("{} BPM ({shape}) · {}", format_tempo(pt.value), input.meter.describe(pt.tick)),
                 pal,
             );
         } else if resp.hovered()
@@ -2157,13 +1682,7 @@ impl GraphView {
         {
             let t = time.x_to_tick(f64::from(pos.x - plot.left()));
             let b = c.bpm_at(t);
-            readout(
-                &p,
-                plot,
-                pos.x,
-                format!("{} BPM at {}", fmt4(b), input.meter.describe(t)),
-                pal,
-            );
+            readout(&p, plot, pos.x, format!("{} BPM at {}", fmt4(b), input.meter.describe(t)), pal);
         }
         // Context menu.
         let ctx = self.bpm.context;
@@ -2175,57 +1694,35 @@ impl GraphView {
                     ui.close();
                     return;
                 };
-                if ui
-                    .add_enabled(editable, egui::Button::new("Edit Tempo…"))
-                    .clicked()
-                {
-                    out.graph_actions.push(GraphAction::EditTempo {
-                        id: Some(id),
-                        tick: pt.tick,
-                    });
+                if ui.add_enabled(editable, egui::Button::new("Edit Tempo…")).clicked() {
+                    out.graph_actions.push(GraphAction::EditTempo { id: Some(id), tick: pt.tick });
                     ui.close();
                 }
                 ui.separator();
                 if ui
                     .add_enabled(
                         editable,
-                        egui::RadioButton::new(
-                            pt.interp == Interp::Step,
-                            "Step (hold until the next point)",
-                        ),
+                        egui::RadioButton::new(pt.interp == Interp::Step, "Step (hold until the next point)"),
                     )
                     .clicked()
                 {
-                    out.graph_actions.push(GraphAction::SetInterp {
-                        id,
-                        interp: Interp::Step,
-                    });
+                    out.graph_actions.push(GraphAction::SetInterp { id, interp: Interp::Step });
                     ui.close();
                 }
                 if ui
                     .add_enabled(
                         editable,
-                        egui::RadioButton::new(
-                            pt.interp == Interp::Linear,
-                            "Linear ramp to the next point",
-                        ),
+                        egui::RadioButton::new(pt.interp == Interp::Linear, "Linear ramp to the next point"),
                     )
                     .clicked()
                 {
-                    out.graph_actions.push(GraphAction::SetInterp {
-                        id,
-                        interp: Interp::Linear,
-                    });
+                    out.graph_actions.push(GraphAction::SetInterp { id, interp: Interp::Linear });
                     ui.close();
                 }
                 ui.separator();
                 let first_id = pts.first().map(|p| p.id);
                 let deletable: Vec<u32> = if selected.len() > 1 {
-                    selected
-                        .iter()
-                        .copied()
-                        .filter(|x| Some(*x) != first_id)
-                        .collect()
+                    selected.iter().copied().filter(|x| Some(*x) != first_id).collect()
                 } else if i > 0 {
                     vec![id]
                 } else {
@@ -2246,12 +1743,8 @@ impl GraphView {
                 }
             }
             Some(Context::Empty(tick)) => {
-                if ui
-                    .add_enabled(editable, egui::Button::new("Add Tempo Change…"))
-                    .clicked()
-                {
-                    out.graph_actions
-                        .push(GraphAction::EditTempo { id: None, tick });
+                if ui.add_enabled(editable, egui::Button::new("Add Tempo Change…")).clicked() {
+                    out.graph_actions.push(GraphAction::EditTempo { id: None, tick });
                     ui.close();
                 }
             }
@@ -2259,46 +1752,21 @@ impl GraphView {
         });
     }
 
-    /// Curve tools: press–drag–release draws from the press to the release (or
-    /// places two anchors in Anchor mode); the preview shows the events the app
-    /// would generate.
+    /// Curve tools: press–drag–release draws from the press to the release (or places two anchors in Anchor mode); the
+    /// preview shows the events the app would generate.
     fn curve_gesture(
-        &mut self,
-        ui: &mut egui::Ui,
-        plot_outer: Rect,
-        input: &HostInput<'_>,
-        drawable: bool,
-        out: &mut HostOutput,
+        &mut self, ui: &mut egui::Ui, plot_outer: Rect, input: &HostInput<'_>, drawable: bool, out: &mut HostOutput,
     ) {
         let pal = input.palette;
-        let plot = plot_outer.shrink2(Vec2::new(
-            0.0,
-            if input.target == GraphTarget::Bpm {
-                8.0
-            } else {
-                6.0
-            },
-        ));
-        let bpm = if input.target == GraphTarget::Bpm {
-            self.bpm_scale_range(input.conductor)
-        } else {
-            (60.0, 240.0)
-        };
+        let plot = plot_outer.shrink2(Vec2::new(0.0, if input.target == GraphTarget::Bpm { 8.0 } else { 6.0 }));
+        let bpm = if input.target == GraphTarget::Bpm { self.bpm_scale_range(input.conductor) } else { (60.0, 240.0) };
         let scale = scale_of(input.target, bpm);
-        let resp = ui.interact(
-            plot_outer,
-            ui.id().with(("graph-curve", input.slot)),
-            Sense::click_and_drag(),
-        );
+        let resp = ui.interact(plot_outer, ui.id().with(("graph-curve", input.slot)), Sense::click_and_drag());
         let time = input.time;
         let tick_at = |x: f32| time.x_to_tick(f64::from(x - plot.left()));
         let freehand = input.tool == GraphTool::FreeHand;
         let snapped = |t: u64| {
-            if freehand {
-                t
-            } else {
-                input.snap.map_or(t, |u| snap_nearest(t, u))
-            }
+            if freehand { t } else { input.snap.map_or(t, |u| snap_nearest(t, u)) }
         };
         let value_at = |y: f32| {
             let v = scale.value(y, plot);
@@ -2332,8 +1800,7 @@ impl GraphView {
             // In Anchor mode, pressing near a placed anchor moves it.
             let grab = self.curve.as_ref().filter(|c| c.placed).and_then(|c| {
                 [c.from, c.to].iter().position(|&(t, v)| {
-                    (x_of(t) - pos.x).abs() <= PICK_PX * 1.5
-                        && (scale.y(v, plot) - pos.y).abs() <= PICK_PX * 2.0
+                    (x_of(t) - pos.x).abs() <= PICK_PX * 1.5 && (scale.y(v, plot) - pos.y).abs() <= PICK_PX * 2.0
                 })
             });
             match grab {
@@ -2358,23 +1825,14 @@ impl GraphView {
         if let (Some(c), Some(pos)) = (self.curve.as_mut(), pointer)
             && down
         {
-            let at = (
-                snapped(tick_at(pos.x)),
-                value_at(pos.y.clamp(plot.top(), plot.bottom())),
-            );
+            let at = (snapped(tick_at(pos.x)), value_at(pos.y.clamp(plot.top(), plot.bottom())));
             match c.moving {
                 Some(0) => c.from = at,
                 Some(_) => c.to = at,
                 None if !c.placed => {
                     c.to = at;
-                    if freehand
-                        && (pos - c.last_px).length() >= 1.0
-                        && c.samples.len() < MAX_STROKE_SAMPLES
-                    {
-                        c.samples.push((
-                            tick_at(pos.x),
-                            scale.value(pos.y.clamp(plot.top(), plot.bottom()), plot),
-                        ));
+                    if freehand && (pos - c.last_px).length() >= 1.0 && c.samples.len() < MAX_STROKE_SAMPLES {
+                        c.samples.push((tick_at(pos.x), scale.value(pos.y.clamp(plot.top(), plot.bottom()), plot)));
                         c.last_px = pos;
                     }
                 }
@@ -2397,10 +1855,7 @@ impl GraphView {
                 } else if input.anchors {
                     c.placed = true;
                 } else {
-                    out.graph_actions.push(GraphAction::Curve {
-                        from: c.from,
-                        to: c.to,
-                    });
+                    out.graph_actions.push(GraphAction::Curve { from: c.from, to: c.to });
                     self.curve = None;
                 }
             }
@@ -2409,17 +1864,12 @@ impl GraphView {
             && input.active
             && let Some(c) = self.curve.as_ref().filter(|c| c.placed)
         {
-            out.graph_actions.push(GraphAction::Curve {
-                from: c.from,
-                to: c.to,
-            });
+            out.graph_actions.push(GraphAction::Curve { from: c.from, to: c.to });
             self.curve = None;
         }
         // ------------------------------------------------------------- paint
         let Some(c) = &self.curve else {
-            let over_point = self.controller.hover.is_some()
-                || self.master.hover.is_some()
-                || self.bpm.hover.is_some();
+            let over_point = self.controller.hover.is_some() || self.master.hover.is_some() || self.bpm.hover.is_some();
             if resp.hovered()
                 && drawable
                 && !over_point
@@ -2430,11 +1880,7 @@ impl GraphView {
                     &ui.painter_at(plot_outer),
                     plot,
                     pos.x,
-                    format!(
-                        "{} · {}",
-                        value_text(input.target, value_at(pos.y)),
-                        input.meter.describe(t)
-                    ),
+                    format!("{} · {}", value_text(input.target, value_at(pos.y)), input.meter.describe(t)),
                     pal,
                 );
             }
@@ -2443,93 +1889,52 @@ impl GraphView {
         let p = ui.painter_at(plot_outer);
         let color = pal.playhead;
         if freehand {
-            let pts: Vec<Pos2> = c
-                .samples
-                .iter()
-                .map(|&(t, v)| Pos2::new(x_of(t), scale.y(v, plot)))
-                .collect();
+            let pts: Vec<Pos2> = c.samples.iter().map(|&(t, v)| Pos2::new(x_of(t), scale.y(v, plot))).collect();
             if pts.len() >= 2 {
-                p.add(Shape::Path(PathShape::line(
-                    pts,
-                    PathStroke::new(1.5, color),
-                )));
+                p.add(Shape::Path(PathShape::line(pts, PathStroke::new(1.5, color))));
             }
             return;
         }
-        let (a, b) = if c.from.0 <= c.to.0 {
-            (c.from, c.to)
-        } else {
-            (c.to, c.from)
-        };
+        let (a, b) = if c.from.0 <= c.to.0 { (c.from, c.to) } else { (c.to, c.from) };
         if a.0 != b.0 {
             let pv = (input.preview)(input.target, c.from, c.to);
             if !pv.points.is_empty() {
-                let pts: Vec<(f32, f32)> = pv
-                    .points
-                    .iter()
-                    .map(|&(t, v)| (x_of(t), scale.y(v, plot)))
-                    .collect();
+                let pts: Vec<(f32, f32)> = pv.points.iter().map(|&(t, v)| (x_of(t), scale.y(v, plot))).collect();
                 let path: Vec<Pos2> = pts.iter().map(|&(x, y)| Pos2::new(x, y)).collect();
                 if path.len() >= 2 {
-                    p.add(Shape::Path(PathShape::line(
-                        path,
-                        PathStroke::new(1.0, color.gamma_multiply(0.7)),
-                    )));
+                    p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.0, color.gamma_multiply(0.7)))));
                 }
                 if pts.len() <= 600 {
                     let mut mesh = Mesh::default();
                     for &(x, y) in &pts {
-                        mesh.add_colored_rect(
-                            Rect::from_center_size(Pos2::new(x, y), Vec2::splat(3.0)),
-                            color,
-                        );
+                        mesh.add_colored_rect(Rect::from_center_size(Pos2::new(x, y), Vec2::splat(3.0)), color);
                     }
                     p.add(Shape::mesh(mesh));
                 }
             } else if !pv.shape.is_empty() {
                 let (x0, x1) = (x_of(c.from.0), x_of(c.to.0));
-                let path: Vec<Pos2> = pv
-                    .shape
-                    .iter()
-                    .map(|&(u, v)| Pos2::new(x0 + (x1 - x0) * u as f32, scale.y(v, plot)))
-                    .collect();
+                let path: Vec<Pos2> =
+                    pv.shape.iter().map(|&(u, v)| Pos2::new(x0 + (x1 - x0) * u as f32, scale.y(v, plot))).collect();
                 if path.len() >= 2 {
-                    p.add(Shape::Path(PathShape::line(
-                        path,
-                        PathStroke::new(1.5, color),
-                    )));
+                    p.add(Shape::Path(PathShape::line(path, PathStroke::new(1.5, color))));
                 }
             }
             if let Some(note) = &pv.note {
                 let col = if pv.error { pal.error } else { pal.text };
                 let galley = p.layout_no_wrap(note.clone(), FontId::proportional(size::SMALL), col);
                 let pos = Pos2::new(plot.left() + 4.0, plot.bottom() - galley.size().y - 2.0);
-                p.rect_filled(
-                    Rect::from_min_size(pos, galley.size()).expand(3.0),
-                    0.0,
-                    pal.overlay_bg,
-                );
+                p.rect_filled(Rect::from_min_size(pos, galley.size()).expand(3.0), 0.0, pal.overlay_bg);
                 p.galley(pos, galley, col);
             }
         }
         // Anchors.
         let mut mesh = Mesh::default();
         for &(t, v) in [&c.from, &c.to] {
-            handle(
-                &mut mesh,
-                Pos2::new(x_of(t), scale.y(v, plot)),
-                color,
-                Some(pal.text),
-                true,
-            );
+            handle(&mut mesh, Pos2::new(x_of(t), scale.y(v, plot)), color, Some(pal.text), true);
         }
         p.add(Shape::mesh(mesh));
         let (t, v) = if c.moving == Some(0) { c.from } else { c.to };
-        let hint = if c.placed {
-            " · Enter applies, Esc cancels, drag an anchor to adjust"
-        } else {
-            ""
-        };
+        let hint = if c.placed { " · Enter applies, Esc cancels, drag an anchor to adjust" } else { "" };
         readout(
             &p,
             plot,
@@ -2552,9 +1957,7 @@ fn target_drawable(input: &HostInput<'_>) -> bool {
         GraphTarget::Bpm => input.conductor.timing_editable(),
         GraphTarget::MasterVolume => input.conductor.master_editable(),
         GraphTarget::Velocity => input.track.is_some(),
-        t => {
-            input.track.is_some() && graph_controller(t).is_some_and(ControllerKind::curve_drawable)
-        }
+        t => input.track.is_some() && graph_controller(t).is_some_and(ControllerKind::curve_drawable),
     }
 }
 
@@ -2601,11 +2004,7 @@ pub fn fmt4(b: f64) -> String {
     }
     let digits = (3 - b.abs().max(1e-12).log10().floor() as i32).clamp(0, 9) as usize;
     let s = format!("{b:.digits$}");
-    if s.contains('.') {
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        s
-    }
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s }
 }
 
 #[cfg(test)]
@@ -2615,11 +2014,7 @@ mod tests {
     #[test]
     fn controller_values_map_to_the_full_range_both_ways() {
         let plot = Rect::from_min_max(Pos2::new(0.0, 10.0), Pos2::new(100.0, 110.0));
-        for t in [
-            GraphTarget::PitchBend,
-            GraphTarget::Cc(10),
-            GraphTarget::MasterVolume,
-        ] {
+        for t in [GraphTarget::PitchBend, GraphTarget::Cc(10), GraphTarget::MasterVolume] {
             let (lo, hi) = target_limits(t).unwrap();
             let s = scale_of(t, (60.0, 240.0));
             assert_eq!(s.value(plot.bottom(), plot).round() as i64, lo);
@@ -2637,10 +2032,7 @@ mod tests {
     #[test]
     fn bpm_scale_is_logarithmic_and_values_are_clean() {
         let plot = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(100.0, 100.0));
-        let s = Scale::Log {
-            lo: 50.0,
-            hi: 200.0,
-        };
+        let s = Scale::Log { lo: 50.0, hi: 200.0 };
         // The geometric middle sits in the middle.
         assert!((s.y(100.0, plot) - 50.0).abs() < 1e-3);
         let b = clean_bpm(s.value(50.0, plot)).unwrap();
@@ -2653,10 +2045,7 @@ mod tests {
                 let b = clean_bpm(s.value(y, plot)).unwrap();
                 let t = b.to_string();
                 let digits = t.chars().filter(char::is_ascii_digit).collect::<String>();
-                assert!(
-                    digits.trim_start_matches('0').trim_end_matches('0').len() <= 4,
-                    "{t}"
-                );
+                assert!(digits.trim_start_matches('0').trim_end_matches('0').len() <= 4, "{t}");
                 let (lo, hi) = (lo.clamp(3.58, 6e7), hi.clamp(3.58, 6e7));
                 assert!(b.to_f64() >= lo * 0.99 && b.to_f64() <= hi * 1.01, "{t}");
                 assert!(b.check_midi().is_ok(), "{t}");
@@ -2678,15 +2067,12 @@ mod tests {
         }
     }
 
-    /// Frame cost of the controller graphs (200,000 events), the BPM graph
-    /// (10,000 tempo points, half of them ramps) and Master Volume at 4 bars and
-    /// over the whole song.
+    /// Frame cost of the controller graphs (200,000 events), the BPM graph (10,000 tempo points, half of them ramps)
+    /// and Master Volume at 4 bars and over the whole song.
     #[test]
     #[ignore = "measurement: run with --release --ignored --nocapture"]
     fn graph_frame_cost() {
-        use plumspirit_engine::fixtures::{
-            FixtureShape, add_dense_controllers, generate, set_dense_tempo,
-        };
+        use plumspirit_engine::fixtures::{FixtureShape, add_dense_controllers, generate, set_dense_tempo};
         use std::time::Instant;
         let mut doc = generate(FixtureShape::Dense, 1_000_000, 960, 42);
         let end = doc.content_end_tick();
@@ -2696,17 +2082,9 @@ mod tests {
         let ctx = egui::Context::default();
         let full = Rect::from_min_size(Pos2::new(0.0, 600.0), Vec2::new(1280.0, 110.0));
         let preview = |_: GraphTarget, _: (u64, f64), _: (u64, f64)| CurvePreview::default();
-        for target in [
-            GraphTarget::Velocity,
-            GraphTarget::PitchBend,
-            GraphTarget::Cc(10),
-            GraphTarget::Bpm,
-        ] {
+        for target in [GraphTarget::Velocity, GraphTarget::PitchBend, GraphTarget::Cc(10), GraphTarget::Bpm] {
             let mut host = GraphHost::default();
-            for (name, ppt) in [
-                ("4 bars", 1200.0 / (960.0 * 16.0)),
-                ("whole song", 1200.0 / end as f64),
-            ] {
+            for (name, ppt) in [("4 bars", 1200.0 / (960.0 * 16.0)), ("whole song", 1200.0 / end as f64)] {
                 let time = TimeAxis::new(0, ppt);
                 let mut times = Vec::new();
                 for _ in 0..5 {

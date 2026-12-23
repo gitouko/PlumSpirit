@@ -9,74 +9,54 @@
 //!                                controllers, master volume) ──► synthesizer / MIDI out
 //! ```
 //!
-//! * **No note copies.** A [`PlaybackIndex`] holds a [`NoteSnapshot`] per track —
-//!   reference-counted pointers to the document's note chunks. Pressing Play or
-//!   editing while playing never copies notes; an edit only copies the chunks it
-//!   touches, so the audio side never sees a half-applied change.
-//! * **Sample-based clock.** Time advances by audio frames. Each block of frames
-//!   is mapped to a tick range with the exact [`TempoMap`] (built at the playback
-//!   speed), and every event whose tick falls in that range is sent before the
-//!   block is rendered (timing resolution = one block, 64 frames ≈ 1.3 ms at
-//!   48 kHz). v1.0-Launch (L-B02): a sink that delivers messages at their own
-//!   times ([`SynthSink::timed`], the external MIDI outputs) is told each
-//!   message's frame offset inside the block ([`SynthSink::at_offset`]), so
-//!   rapid repeated notes keep their exact spacing on a MIDI output.
+//! * **No note copies.** A [`PlaybackIndex`] holds a [`NoteSnapshot`] per track — reference-counted pointers to the
+//!   document's note chunks. Pressing Play or editing while playing never copies notes; an edit only copies the chunks
+//!   it touches, so the audio side never sees a half-applied change.
+//! * **Sample-based clock.** Time advances by audio frames. Each block of frames is mapped to a tick range with the
+//!   exact [`TempoMap`] (built at the playback speed), and every event whose tick falls in that range is sent before
+//!   the block is rendered (timing resolution = one block, 64 frames ≈ 1.3 ms at 48 kHz). v1.0-Launch (L-B02): a sink
+//!   that delivers messages at their own times ([`SynthSink::timed`], the external MIDI outputs) is told each message's
+//!   frame offset inside the block ([`SynthSink::at_offset`]), so rapid repeated notes keep their exact spacing on a
+//!   MIDI output.
 //! * **Order at one tick.** Note-offs of earlier notes, then controller/program
 //!   events, then note-ons — so a program change at tick T applies to notes at T.
-//! * **Bounded work, no silent loss** (v0.8 §131 / §132). At most
-//!   [`SchedulerLimits::max_note_ons_per_block`] notes start per block; the
-//!   rest of a burst is *deferred* — emission stops for that block (keeping
-//!   the order of every event) and continues in the next ones, so dense bursts
-//!   are spread over a few milliseconds instead of being dropped (counted as
-//!   `note_ons_deferred`). Only a note that would start more than
-//!   [`SchedulerLimits::max_lateness_frames`] late — the density is above
-//!   what the budget can render — or that finds
-//!   [`SchedulerLimits::max_pending_offs`] notes already sounding is skipped:
-//!   counted (`note_ons_skipped`, `late_dropped`), never deleted from the
-//!   project, and without its note-off, so nothing can get stuck.
-//! * **Seeking** rebuilds channel state (bank, program, controllers, RPN pitch-bend
-//!   range and tuning, pitch bend, channel pressure) from checkpoints taken every
-//!   [`CHECKPOINT_INTERVAL`] control events, so a seek never rescans the song.
-//!   Notes that are sounding at the seek position are re-struck there with their
-//!   own velocity (deterministic re-articulation; sample envelopes are not
-//!   resumed mid-way).
-//! * **Resume** (v1.0-beta1 B1-0082 / B1-0083). Pause ends every voice (no
-//!   note is left sounding), so playing on from the paused tick is a seek —
-//!   and a seek re-strikes the notes held there, which is heard as a held
-//!   note playing again. [`Scheduler::seek_multi_with`] with `restrike =
-//!   false` positions without re-striking: the held notes stay silent until
-//!   their own end (nothing is queued for them), every later note plays.
-//!   The app uses it for a resume at the paused tick unless the user asked
-//!   for re-striking; any other seek re-strikes, so entering a note late
-//!   still sounds it.
-//! * **Track corrections** (tick / key / gate, key range) are applied as notes
-//!   are scheduled: a corrected track is two sorted runs of its snapshot (before
-//!   and after the correction start) merged by corrected start; channel events
-//!   are shifted when the control index is built. Nothing is copied or changed
-//!   in the document, so corrections are applied exactly once.
-//! * **Mute / Solo** is an eligibility mask per track. A muted (or, while any
-//!   track is soloed, an unsoloed) track starts no notes. Its controller,
-//!   program and pitch-bend events still update the channel state, because MIDI
-//!   channels are shared between tracks: muting one track never changes how
-//!   another track on the same channel sounds. Changing the mask while playing
-//!   ends the newly muted tracks' sounding notes — except a note whose channel
-//!   and key another audible track is also holding (MIDI cannot tell the two
-//!   voices apart, so the other track's note is not cut) — and re-strikes the
-//!   newly audible tracks' sounding notes.
-//! * **Keys above 127** (v0.9 256-Key Mode, as stored or after a key
-//!   correction) are never sent: MIDI keys stop at 127, so a synthesizer or an
-//!   external output never receives a folded or invalid key byte
-//!   ([`SchedulerStats::above_midi`] counts them).
-//! * **Output routes.** Each track plays through one route (0 = the internal
-//!   synthesizer, others = external MIDI outputs); every route has its own
-//!   channel state and control index, so a controller of a track on one route
-//!   never reaches another.
-//! * **Loop.** With a loop range, reaching its end ends every sounding note (with
-//!   its release), moves each channel from its state at the loop end to its state
-//!   at the loop start (sustain released, controllers, programs, bend reset to
-//!   exactly what they are at the start), re-strikes the notes sounding at the
-//!   loop start and continues from there. The wrap is computed on the tick
-//!   timeline, so tempo ramps never drift across iterations.
+//! * **Bounded work, no silent loss** (v0.8 §131 / §132). At most [`SchedulerLimits::max_note_ons_per_block`] notes
+//!   start per block; the rest of a burst is *deferred* — emission stops for that block (keeping the order of every
+//!   event) and continues in the next ones, so dense bursts are spread over a few milliseconds instead of being dropped
+//!   (counted as `note_ons_deferred`). Only a note that would start more than [`SchedulerLimits::max_lateness_frames`]
+//!   late — the density is above what the budget can render — or that finds [`SchedulerLimits::max_pending_offs`] notes
+//!   already sounding is skipped: counted (`note_ons_skipped`, `late_dropped`), never deleted from the project, and
+//!   without its note-off, so nothing can get stuck.
+//! * **Seeking** rebuilds channel state (bank, program, controllers, RPN pitch-bend range and tuning, pitch bend,
+//!   channel pressure) from checkpoints taken every [`CHECKPOINT_INTERVAL`] control events, so a seek never rescans the
+//!   song. Notes that are sounding at the seek position are re-struck there with their own velocity (deterministic
+//!   re-articulation; sample envelopes are not resumed mid-way).
+//! * **Resume** (v1.0-beta1 B1-0082 / B1-0083). Pause ends every voice (no note is left sounding), so playing on from
+//!   the paused tick is a seek — and a seek re-strikes the notes held there, which is heard as a held note playing
+//!   again. [`Scheduler::seek_multi_with`] with `restrike = false` positions without re-striking: the held notes stay
+//!   silent until their own end (nothing is queued for them), every later note plays. The app uses it for a resume at
+//!   the paused tick unless the user asked for re-striking; any other seek re-strikes, so entering a note late still
+//!   sounds it.
+//! * **Track corrections** (tick / key / gate, key range) are applied as notes are scheduled: a corrected track is two
+//!   sorted runs of its snapshot (before and after the correction start) merged by corrected start; channel events are
+//!   shifted when the control index is built. Nothing is copied or changed in the document, so corrections are applied
+//!   exactly once.
+//! * **Mute / Solo** is an eligibility mask per track. A muted (or, while any track is soloed, an unsoloed) track
+//!   starts no notes. Its controller, program and pitch-bend events still update the channel state, because MIDI
+//!   channels are shared between tracks: muting one track never changes how another track on the same channel sounds.
+//!   Changing the mask while playing ends the newly muted tracks' sounding notes — except a note whose channel and key
+//!   another audible track is also holding (MIDI cannot tell the two voices apart, so the other track's note is not
+//!   cut) — and re-strikes the newly audible tracks' sounding notes.
+//! * **Keys above 127** (v0.9 256-Key Mode, as stored or after a key correction) are never sent: MIDI keys stop at 127,
+//!   so a synthesizer or an external output never receives a folded or invalid key byte ([`SchedulerStats::above_midi`]
+//!   counts them).
+//! * **Output routes.** Each track plays through one route (0 = the internal synthesizer, others = external MIDI
+//!   outputs); every route has its own channel state and control index, so a controller of a track on one route never
+//!   reaches another.
+//! * **Loop.** With a loop range, reaching its end ends every sounding note (with its release), moves each channel from
+//!   its state at the loop end to its state at the loop start (sustain released, controllers, programs, bend reset to
+//!   exactly what they are at the start), re-strikes the notes sounding at the loop start and continues from there. The
+//!   wrap is computed on the tick timeline, so tempo ramps never drift across iterations.
 
 pub mod midi_plan;
 
@@ -88,7 +68,7 @@ use crate::model::note::{MAX_PITCH, NoteRecord};
 use crate::model::note_store::{NoteSnapshot, SnapshotPos};
 use crate::model::tempo::TempoMap;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashSet, VecDeque};
 use std::sync::Arc;
 
 /// Control events between two channel-state checkpoints.
@@ -99,22 +79,38 @@ pub const CHECKPOINT_INTERVAL: usize = 2048;
 pub trait SynthSink {
     fn note_on(&mut self, channel: u8, key: u8, velocity: u8);
     fn note_off(&mut self, channel: u8, key: u8);
-    /// Controller, program change, pitch bend or pressure (`status` includes the
-    /// channel).
+    /// Paired score note. A timed destination can decline admission and the scheduler then omits its exact release. Raw
+    /// note messages still use note_on / note_off directly.
+    fn scheduled_note_on(&mut self, channel: u8, key: u8, velocity: u8, _id: u64) -> bool {
+        self.note_on(channel, key, velocity);
+        true
+    }
+    fn scheduled_note_off(&mut self, channel: u8, key: u8, _id: u64) {
+        self.note_off(channel, key);
+    }
+    /// This destination declines every new scored Note On for now. When
+    /// true, the scheduler may count adjacent rejected starts together.
+    fn declining_starts(&self) -> bool {
+        false
+    }
+    fn decline_starts(&mut self, _count: u64) {}
+    /// The shared release table is at its bound. Fidelity destinations may
+    /// explicitly fail the route rather than continue as if every note played.
+    fn release_capacity_exhausted(&mut self) {}
+    /// A loop retires all previous strike IDs after its key-level cleanup.
+    fn finish_note_epoch(&mut self) {}
+    /// Controller, program change, pitch bend or pressure (`status` includes the channel).
     fn channel_message(&mut self, status: u8, d0: u8, d1: u8);
     /// Stops every voice immediately.
     fn silence(&mut self);
-    /// Resets every channel to power-on state (programs, controllers) and stops
-    /// every voice.
+    /// Resets every channel to power-on state (programs, controllers) and stops every voice.
     fn reset(&mut self);
     /// The project's Master Volume (0–16383, 16383 = full level).
     fn master_volume(&mut self, _value: u16) {}
-    /// v1.0-beta2 (B2-F12B): a General MIDI / GS / XG system reset of the
-    /// song (`message`: the complete SysEx, `F0` … `F7`), sent only when
-    /// Event Processing asks for it. Default (the internal synthesizer, which
-    /// takes no SysEx): every channel back to the General MIDI power-on state
-    /// with channel messages; sounding notes go on. An external output sends
-    /// the message itself.
+    /// v1.0-beta2 (B2-F12B): a General MIDI / GS / XG system reset of the song (`message`: the complete SysEx, `F0` …
+    /// `F7`), sent only when Event Processing asks for it. Default (the internal synthesizer, which takes no SysEx):
+    /// every channel back to the General MIDI power-on state with channel messages; sounding notes go on. An external
+    /// output sends the message itself.
     fn system_reset(&mut self, _message: &[u8]) {
         for ch in 0..16u8 {
             for (st, d0, d1) in GM_POWER_ON {
@@ -122,23 +118,19 @@ pub trait SynthSink {
             }
         }
     }
-    /// v1.0-Launch (L-B02): whether this sink delivers each message at its
-    /// own time inside the block (an external MIDI output). The internal
-    /// synthesizer renders whole blocks and says no (the default), so the
-    /// scheduler does no extra work for it.
+    /// v1.0-Launch (L-B02): whether this sink delivers each message at its own time inside the block (an external MIDI
+    /// output). The internal synthesizer renders whole blocks and says no (the default), so the scheduler does no extra
+    /// work for it.
     fn timed(&self) -> bool {
         false
     }
-    /// L-B02: the messages that follow are due `frames` frames after the
-    /// start of the block being scheduled (until the next call). Only
-    /// called on sinks that are [`SynthSink::timed`].
+    /// L-B02: the messages that follow are due `frames` frames after the start of the block being scheduled (until the
+    /// next call). Only called on sinks that are [`SynthSink::timed`].
     fn at_offset(&mut self, _frames: u32) {}
 }
 
-/// The General MIDI power-on state of a channel as channel messages (status
-/// without the channel, data): Reset All Controllers, bank 0, program 1,
-/// pitch bend centred, volume 100, pan centre, expression 127, reverb 40,
-/// chorus 0.
+/// The General MIDI power-on state of a channel as channel messages (status without the channel, data): Reset All
+/// Controllers, bank 0, program 1, pitch bend centred, volume 100, pan centre, expression 127, reverb 40, chorus 0.
 pub const GM_POWER_ON: [(u8, u8, u8); 10] = [
     (0xB0, 121, 0),
     (0xB0, 0, 0),
@@ -161,8 +153,7 @@ pub enum SystemMode {
     Gm2On,
     /// General MIDI System Off (`7E dd 09 02`).
     GmOff,
-    /// Roland GS Reset (`41 dd 42 12 40 00 7F 00 41`) or GS System Mode Set
-    /// (`41 dd 42 12 00 00 7F 0m cs`).
+    /// Roland GS Reset (`41 dd 42 12 40 00 7F 00 41`) or GS System Mode Set (`41 dd 42 12 00 00 7F 0m cs`).
     Gs,
     /// Yamaha XG System On (`43 1n 4C 00 00 7E 00`).
     Xg,
@@ -179,17 +170,8 @@ pub fn classify_reset(payload: &[u8]) -> Option<SystemMode> {
         // Roland: address + data + checksum add up to a multiple of 128.
         [0x41, d, 0x42, 0x12, a0, a1, a2, v, cs]
             if *d < 0x80
-                && matches!(
-                    (a0, a1, a2, v),
-                    (0x40, 0x00, 0x7F, 0x00) | (0x00, 0x00, 0x7F, 0x00 | 0x01)
-                )
-                && (u32::from(*a0)
-                    + u32::from(*a1)
-                    + u32::from(*a2)
-                    + u32::from(*v)
-                    + u32::from(*cs))
-                    % 128
-                    == 0 =>
+                && matches!((a0, a1, a2, v), (0x40, 0x00, 0x7F, 0x00) | (0x00, 0x00, 0x7F, 0x00 | 0x01))
+                && (u32::from(*a0) + u32::from(*a1) + u32::from(*a2) + u32::from(*v) + u32::from(*cs)) % 128 == 0 =>
         {
             Some(SystemMode::Gs)
         }
@@ -216,9 +198,8 @@ pub enum ResetPolicy {
     Skip,
     /// Every reset is sent.
     Send,
-    /// A reset to the mode already set is ignored (the first one is always
-    /// sent). Risk: program and controller changes made before an ignored
-    /// reset stay, where a song may count on the reset to clear them.
+    /// A reset to the mode already set is ignored (the first one is always sent). Risk: program and controller changes
+    /// made before an ignored reset stay, where a song may count on the reset to clear them.
     SendChanged,
 }
 
@@ -232,13 +213,7 @@ impl ResetPolicy {
     }
 
     pub fn from_key(k: &str) -> Option<ResetPolicy> {
-        [
-            ResetPolicy::Skip,
-            ResetPolicy::Send,
-            ResetPolicy::SendChanged,
-        ]
-        .into_iter()
-        .find(|p| p.key() == k)
+        [ResetPolicy::Skip, ResetPolicy::Send, ResetPolicy::SendChanged].into_iter().find(|p| p.key() == k)
     }
 }
 
@@ -420,12 +395,10 @@ impl ChannelState {
         self
     }
 
-    /// Moves a synthesizer channel that is in state `cur` to state `target`
-    /// without stopping voices (loop wrap): every controller, program, RPN,
-    /// bend and pressure that differs is sent — with its General MIDI power-on
-    /// value where `target` has none — so the channel ends up exactly as it is
-    /// at the target position. Sustain is included (a held pedal from the end of
-    /// the loop is released unless it is down at the start).
+    /// Moves a synthesizer channel that is in state `cur` to state `target` without stopping voices (loop wrap): every
+    /// controller, program, RPN, bend and pressure that differs is sent — with its General MIDI power-on value where
+    /// `target` has none — so the channel ends up exactly as it is at the target position. Sustain is included (a held
+    /// pedal from the end of the loop is released unless it is down at the start).
     pub fn transition(cur: &ChannelState, target: &ChannelState, ch: u8, sink: &mut dyn SynthSink) {
         if cur == target {
             return;
@@ -433,9 +406,7 @@ impl ChannelState {
         let cc = 0xB0 | ch;
         let value = |s: &ChannelState, n: usize| (s.cc_set & (1u128 << n) != 0).then(|| s.cc[n]);
         let default = |n: usize| crate::editor::controllers::default_cc_value(n as u8);
-        let bank_changed = [0usize, 32]
-            .iter()
-            .any(|&n| value(cur, n) != value(target, n));
+        let bank_changed = [0usize, 32].iter().any(|&n| value(cur, n) != value(target, n));
         for n in [0usize, 32] {
             if value(cur, n) != value(target, n) {
                 sink.channel_message(cc, n as u8, value(target, n).unwrap_or(default(n)));
@@ -492,11 +463,9 @@ impl ChannelState {
     }
 }
 
-/// Sound-relevant control events of the tracks on one output route, merged,
-/// with channel-state checkpoints for fast seeking. Depends only on the
-/// preserved events (and the tracks' tick corrections), so it is rebuilt only
-/// when tracks are added or removed, their events change, or a correction or
-/// route changes.
+/// Sound-relevant control events of the tracks on one output route, merged, with channel-state checkpoints for fast
+/// seeking. Depends only on the preserved events (and the tracks' tick corrections), so it is rebuilt only when tracks
+/// are added or removed, their events change, or a correction or route changes.
 #[derive(Debug, Default)]
 pub struct ControlIndex {
     events: Vec<ControlEvent>,
@@ -515,9 +484,7 @@ impl ControlIndex {
     /// The tracks for which `include(index)` holds, with their tick corrections
     /// (`corrections[index]`, when present) applied to channel events.
     pub fn build_filtered(
-        doc: &PlumDocument,
-        include: &dyn Fn(usize) -> bool,
-        corrections: &[Option<Correction>],
+        doc: &PlumDocument, include: &dyn Fn(usize) -> bool, corrections: &[Option<Correction>],
     ) -> Self {
         let mut events: Vec<ControlEvent> = Vec::new();
         let mut resets: Vec<SystemReset> = Vec::new();
@@ -541,13 +508,7 @@ impl ControlIndex {
                     }
                     if let RawKind::Channel { status, data } = e.kind {
                         let tick = c.map_or(e.tick, |c| c.shift(e.tick).0);
-                        events.push(ControlEvent {
-                            tick,
-                            track: ti as u32,
-                            status,
-                            d0: data[0],
-                            d1: data[1],
-                        });
+                        events.push(ControlEvent { tick, track: ti as u32, status, d0: data[0], d1: data[1] });
                     }
                 }
                 continue;
@@ -559,6 +520,25 @@ impl ControlIndex {
                     continue;
                 }
                 let lane = Lane::of(ti, &pc);
+                // V112-AUT-CLIP-01: a note-less content (Automation Clip)
+                // carries its controller state into a trimmed window and
+                // plays its end tick.
+                let automation = crate::model::placed::is_automation(pc.events);
+                let closed = crate::model::placed::closes_window(automation, lane.hi);
+                if lane.hi > lane.lo {
+                    for e in crate::model::placed::chase(automation, pc.events, lane.lo) {
+                        if let RawKind::Channel { status, data } = e.kind {
+                            let song = lane.to_song(lane.lo);
+                            events.push(ControlEvent {
+                                tick: c.map_or(song, |c| c.shift(song).0),
+                                track: ti as u32,
+                                status,
+                                d0: data[0],
+                                d1: data[1],
+                            });
+                        }
+                    }
+                }
                 for e in pc.events.events() {
                     if let RawKind::SysEx { payload } = e.kind
                         && e.tick >= lane.lo
@@ -575,17 +555,11 @@ impl ControlIndex {
                     }
                     if let RawKind::Channel { status, data } = e.kind
                         && e.tick >= lane.lo
-                        && e.tick < lane.hi
+                        && (e.tick < lane.hi || (closed && e.tick == lane.hi))
                     {
                         let song = lane.to_song(e.tick);
                         let tick = c.map_or(song, |c| c.shift(song).0);
-                        events.push(ControlEvent {
-                            tick,
-                            track: ti as u32,
-                            status,
-                            d0: data[0],
-                            d1: data[1],
-                        });
+                        events.push(ControlEvent { tick, track: ti as u32, status, d0: data[0], d1: data[1] });
                     }
                 }
             }
@@ -602,11 +576,7 @@ impl ControlIndex {
             state[usize::from(e.status & 0x0F)].apply(e.status, e.d0, e.d1);
         }
         resets.sort_by_key(|r| r.tick);
-        ControlIndex {
-            events,
-            resets,
-            checkpoints,
-        }
+        ControlIndex { events, resets, checkpoints }
     }
 
     /// B2-F12B: the song's system resets on this route, ascending.
@@ -641,9 +611,8 @@ impl ControlIndex {
         end.checked_sub(1).map(|i| self.resets[i].mode)
     }
 
-    /// Channel state before `tick` as the outputs have it under `policy`: a
-    /// sent reset brings every channel to its power-on state, the control
-    /// events after it apply from there (B2-F12B; `Skip` = [`Self::state_before`]).
+    /// Channel state before `tick` as the outputs have it under `policy`: a sent reset brings every channel to its
+    /// power-on state, the control events after it apply from there (B2-F12B; `Skip` = [`Self::state_before`]).
     pub fn state_with_resets(&self, tick: u64, policy: ResetPolicy) -> [ChannelState; 16] {
         match self.last_sent_reset_before(tick, policy) {
             None => self.state_before(tick).0,
@@ -678,17 +647,12 @@ impl ControlIndex {
             + self.checkpoints.capacity() * std::mem::size_of::<[ChannelState; 16]>()
     }
 
-    /// Channel state after every control event before `tick`, and the index of
-    /// the first event at or after `tick`. Starts from the nearest checkpoint,
-    /// so at most [`CHECKPOINT_INTERVAL`] events are replayed.
+    /// Channel state after every control event before `tick`, and the index of the first event at or after `tick`.
+    /// Starts from the nearest checkpoint, so at most [`CHECKPOINT_INTERVAL`] events are replayed.
     pub fn state_before(&self, tick: u64) -> ([ChannelState; 16], usize) {
         let end = self.events.partition_point(|e| e.tick < tick);
         let k = end / CHECKPOINT_INTERVAL;
-        let mut state = self
-            .checkpoints
-            .get(k)
-            .copied()
-            .unwrap_or([ChannelState::default(); 16]);
+        let mut state = self.checkpoints.get(k).copied().unwrap_or([ChannelState::default(); 16]);
         for e in &self.events[(k * CHECKPOINT_INTERVAL).min(end)..end] {
             state[usize::from(e.status & 0x0F)].apply(e.status, e.d0, e.d1);
         }
@@ -707,12 +671,10 @@ fn sysex_message(payload: &[u8]) -> Arc<[u8]> {
     m.into()
 }
 
-/// Which tracks play: not muted, and — while any track is soloed — soloed.
-/// (Explicit Mute wins over Solo.)
+/// Which tracks play: not muted, and — while any track is soloed — soloed. (Explicit Mute wins over Solo.)
 ///
-/// v1.0-Launch L-F09 (contract §016) — the one precedence every consumer
-/// follows (playback, external outputs, Progressor "Audible", keyboard
-/// colors, the track list's audible marks, the MIDI Player):
+/// v1.0-Launch L-F09 (contract §016) — the one precedence every consumer follows (playback, external outputs,
+/// Progressor "Audible", keyboard colors, the track list's audible marks, the MIDI Player):
 ///
 /// 1. **Monitor set** (Play Only Selected Tracks, transient): while set,
 ///    exactly its tracks play — Mute and Solo are ignored, and kept.
@@ -720,26 +682,17 @@ fn sysex_message(payload: &[u8]) -> Arc<[u8]> {
 ///    muted and soloed is muted (its Solo has no effect).
 /// 3. **Solo**: while any unmuted track is soloed, only soloed tracks play.
 ///
-/// Flags are per track: a parent's Mute / Solo concerns its own notes, and
-/// Mute / Solo Subtree set them on a whole subtree. Visibility (Onion,
-/// the Piano Roll) is never changed by any of them.
+/// Flags are per track: a parent's Mute / Solo concerns its own notes, and Mute / Solo Subtree set them on a whole
+/// subtree. Visibility (Onion, the Piano Roll) is never changed by any of them.
 pub fn eligibility(doc: &PlumDocument) -> Vec<bool> {
     if let Some(m) = &doc.project().monitor {
-        return doc
-            .tracks()
-            .iter()
-            .map(|t| m.binary_search(&t.id()).is_ok())
-            .collect();
+        return doc.tracks().iter().map(|t| m.binary_search(&t.id()).is_ok()).collect();
     }
     let any_solo = doc.tracks().iter().any(|t| t.solo && !t.mute);
-    doc.tracks()
-        .iter()
-        .map(|t| !t.mute && (!any_solo || t.solo))
-        .collect()
+    doc.tracks().iter().map(|t| !t.mute && (!any_solo || t.solo)).collect()
 }
 
-/// How a document is played (besides its notes and events): each track's
-/// route, eligibility and correction.
+/// How a document is played (besides its notes and events): each track's route, eligibility and correction.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaybackSetup {
     /// Per track: output route (0 = the internal synthesizer).
@@ -751,8 +704,7 @@ pub struct PlaybackSetup {
 }
 
 impl PlaybackSetup {
-    /// Every track on the internal synthesizer, mute/solo and corrections from
-    /// the document.
+    /// Every track on the internal synthesizer, mute/solo and corrections from the document.
     pub fn for_document(doc: &PlumDocument) -> Self {
         let meter = crate::view::grid::MeterMap::new(doc.division(), &doc.meter_events(0));
         PlaybackSetup {
@@ -781,10 +733,9 @@ impl PlaybackSetup {
     }
 }
 
-/// What one note snapshot of a [`PlaybackIndex`] plays (v0.9 clips): the
-/// track it belongs to (route, Mute / Solo, correction), the content ticks
-/// `[lo, hi)` whose notes start in the clip, and `shift` = song tick −
-/// content tick. Identity: the track itself, everything, no shift.
+/// What one note snapshot of a [`PlaybackIndex`] plays (v0.9 clips): the track it belongs to (route, Mute / Solo,
+/// correction), the content ticks `[lo, hi)` whose notes start in the clip, and `shift` = song tick − content tick.
+/// Identity: the track itself, everything, no shift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lane {
     pub track: u32,
@@ -795,22 +746,12 @@ pub struct Lane {
 
 impl Lane {
     fn identity(track: usize) -> Lane {
-        Lane {
-            track: track as u32,
-            lo: 0,
-            hi: u64::MAX,
-            shift: 0,
-        }
+        Lane { track: track as u32, lo: 0, hi: u64::MAX, shift: 0 }
     }
 
     fn of(track: usize, pc: &crate::model::PlacedContent<'_>) -> Lane {
         let (lo, hi) = pc.window();
-        Lane {
-            track: track as u32,
-            lo,
-            hi,
-            shift: pc.shift(),
-        }
+        Lane { track: track as u32, lo, hi, shift: pc.shift() }
     }
 
     /// Song tick of content tick `c` (`c ≥ lo`, so never negative).
@@ -837,9 +778,8 @@ pub struct PlaybackIndex {
     pub tempo: Arc<TempoMap>,
     /// Control events of each output route (index 0 = internal synthesizer).
     pub controls: Vec<Arc<ControlIndex>>,
-    /// One snapshot per lane: per track (empty tracks included, so indices
-    /// match) while the clips are the identity; otherwise one per unmuted
-    /// placement, described by `lanes`.
+    /// One snapshot per lane: per track (empty tracks included, so indices match) while the clips are the identity;
+    /// otherwise one per unmuted placement, described by `lanes`.
     pub notes: Vec<NoteSnapshot>,
     /// v0.9: what each snapshot plays (empty = lane `i` is track `i`).
     pub lanes: Vec<Lane>,
@@ -847,8 +787,7 @@ pub struct PlaybackIndex {
     pub corrections: Vec<Option<Correction>>,
     /// Per track: output route.
     pub routes: Vec<u16>,
-    /// Per track: plays (mute/solo). The scheduler's own mask can change while
-    /// playing ([`Scheduler::set_eligible`]).
+    /// Per track: plays (mute/solo). The scheduler's own mask can change while playing ([`Scheduler::set_eligible`]).
     pub eligible: Arc<[bool]>,
     /// The Conductor's Master Volume changes `(tick, value)`.
     pub master: Arc<[(u64, u16)]>,
@@ -857,20 +796,13 @@ pub struct PlaybackIndex {
 }
 
 impl PlaybackIndex {
-    /// Builds an index sharing `controls` and `tempo` (rebuild those only when
-    /// tracks, events, corrections, routes or the tempo change) with fresh note
-    /// snapshots (O(chunks)).
+    /// Builds an index sharing `controls` and `tempo` (rebuild those only when tracks, events, corrections, routes or
+    /// the tempo change) with fresh note snapshots (O(chunks)).
     pub fn new(
-        doc: &PlumDocument,
-        controls: Vec<Arc<ControlIndex>>,
-        tempo: Arc<TempoMap>,
-        setup: &PlaybackSetup,
+        doc: &PlumDocument, controls: Vec<Arc<ControlIndex>>, tempo: Arc<TempoMap>, setup: &PlaybackSetup,
     ) -> Self {
         let (notes, lanes): (Vec<NoteSnapshot>, Vec<Lane>) = if doc.clips_are_identity() {
-            (
-                doc.tracks().iter().map(|t| t.notes.snapshot()).collect(),
-                Vec::new(),
-            )
+            (doc.tracks().iter().map(|t| t.notes.snapshot()).collect(), Vec::new())
         } else {
             let mut notes = Vec::new();
             let mut lanes = Vec::new();
@@ -895,10 +827,7 @@ impl PlaybackIndex {
             if let Some(Some(c)) = setup.corrections.get(i) {
                 // Upper bound of the corrected end: shifted later, lengthened.
                 let longer = if c.gate.hundredths() > 10_000 {
-                    c.gate
-                        .apply(snap.max_duration())
-                        .unwrap_or(u64::MAX)
-                        .saturating_sub(snap.max_duration())
+                    c.gate.apply(snap.max_duration()).unwrap_or(u64::MAX).saturating_sub(snap.max_duration())
                 } else {
                     0
                 };
@@ -909,19 +838,10 @@ impl PlaybackIndex {
                 end_tick = end_tick.max(e);
             }
         }
-        let master: Arc<[(u64, u16)]> = doc
-            .conductor()
-            .master_volume()
-            .iter()
-            .map(|p| (p.tick, p.value))
-            .collect();
+        let master: Arc<[(u64, u16)]> = doc.conductor().master_volume().iter().map(|p| (p.tick, p.value)).collect();
         PlaybackIndex {
             tempo,
-            controls: if controls.is_empty() {
-                vec![Arc::new(ControlIndex::default())]
-            } else {
-                controls
-            },
+            controls: if controls.is_empty() { vec![Arc::new(ControlIndex::default())] } else { controls },
             notes,
             lanes,
             corrections: setup.corrections.clone(),
@@ -935,12 +855,7 @@ impl PlaybackIndex {
     /// Convenience: builds every part (internal synthesizer, normal speed).
     pub fn build(doc: &PlumDocument, sample_rate: u32) -> Self {
         let setup = PlaybackSetup::for_document(doc);
-        PlaybackIndex::new(
-            doc,
-            setup.control_indexes(doc),
-            Arc::new(TempoMap::for_document(doc, sample_rate)),
-            &setup,
-        )
+        PlaybackIndex::new(doc, setup.control_indexes(doc), Arc::new(TempoMap::for_document(doc, sample_rate)), &setup)
     }
 
     pub fn note_count(&self) -> usize {
@@ -964,44 +879,35 @@ impl PlaybackIndex {
     /// Track of snapshot `l` (the identity path does no lookup).
     #[inline]
     fn lane_track(&self, l: usize) -> usize {
-        if self.lanes.is_empty() {
-            l
-        } else {
-            self.lanes[l].track as usize
-        }
+        if self.lanes.is_empty() { l } else { self.lanes[l].track as usize }
     }
 
     /// Song tick of content tick `c` of snapshot `l`.
     #[inline]
     fn lane_song(&self, l: usize, c: u64) -> u64 {
-        if self.lanes.is_empty() {
-            c
-        } else {
-            self.lanes[l].to_song(c)
-        }
+        if self.lanes.is_empty() { c } else { self.lanes[l].to_song(c) }
     }
 
     /// Master Volume in effect at `tick`.
     pub fn master_at(&self, tick: u64) -> u16 {
         let i = self.master.partition_point(|p| p.0 <= tick);
-        i.checked_sub(1)
-            .map_or(MASTER_VOLUME_MAX, |j| self.master[j].1)
+        i.checked_sub(1).map_or(MASTER_VOLUME_MAX, |j| self.master[j].1)
     }
 }
 
-/// v1.0-beta2 (B2-F12, contract §011): opt-in event processing on the way
-/// to the synthesizer and the external outputs only — the document, `.lup`,
-/// export, the Player and the Inspector never see it. Off by default (the
-/// delivery is then exactly what it was). A note that is not sent never
-/// gets a Note Off either, so nothing sticks and nothing ends another note.
+/// v1.0-beta2 (B2-F12, contract §011): opt-in event processing on the way to the synthesizer and the external outputs
+/// only — the document, `.lup`, export, the Player and the Inspector never see it. Off by default (the delivery is then
+/// exactly what it was). A note that is not sent never gets a Note Off either, so nothing sticks and nothing ends
+/// another note.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EventProcessing {
-    /// B2-F12A: only keys 21 – 108 (a piano's 88) are sent; the drum
-    /// channel (MIDI channel 10) is exempt.
+    /// B2-F12A: only keys 21 – 108 (a piano's 88) are sent; the drum channel (MIDI channel 10) is exempt.
     pub keys_88: bool,
     /// B2-F12C: notes whose velocity is in this inclusive band (lowest,
     /// highest; 0 – 127, lowest <= highest) are not sent.
     pub velocity_band: Option<(u8, u8)>,
+    /// Note-ons below this velocity are skipped. Zero disables the floor.
+    pub velocity_floor: u8,
     /// B2-F12D: every sent note lasts this long in playback (nanoseconds of
     /// song time, through the tempo map; above 0) instead of its own length.
     pub length_override_ns: Option<u64>,
@@ -1012,9 +918,8 @@ pub struct EventProcessing {
     pub resets: ResetPolicy,
 }
 
-/// B2-F12: what the options would act on in a song (its audible notes as
-/// stored, before key / tick corrections; its system resets), counted in one
-/// pass — the panel's event-count preflight.
+/// B2-F12: what the options would act on in a song (its audible notes as stored, before key / tick corrections; its
+/// system resets), counted in one pass — the panel's event-count preflight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Preflight {
     pub notes: u64,
@@ -1032,6 +937,7 @@ pub struct Preflight {
 pub enum Filtered {
     Keys,
     Velocity,
+    VelocityFloor,
 }
 
 impl EventProcessing {
@@ -1056,6 +962,9 @@ impl EventProcessing {
     pub fn filters(&self, channel: u8, key: u8, velocity: u8) -> Option<Filtered> {
         if self.keys_88 && channel != Self::DRUM_CHANNEL && !Self::KEYS_88.contains(&key) {
             return Some(Filtered::Keys);
+        }
+        if velocity < self.velocity_floor {
+            return Some(Filtered::VelocityFloor);
         }
         match self.velocity_band {
             Some((lo, hi)) if (lo..=hi).contains(&velocity) => Some(Filtered::Velocity),
@@ -1104,15 +1013,12 @@ impl EventProcessing {
         p
     }
 
-    /// The sentence refusing an invalid velocity band (above 127 or lowest
-    /// above highest), or `None` when it is valid.
+    /// The sentence refusing an invalid velocity band (above 127 or lowest above highest), or `None` when it is valid.
     pub fn band_problem(lo: u8, hi: u8) -> Option<String> {
         if lo > 127 || hi > 127 {
             Some("Velocities go from 0 to 127.".into())
         } else if lo > hi {
-            Some(format!(
-                "The lowest velocity ({lo}) must not be above the highest ({hi})."
-            ))
+            Some(format!("The lowest velocity ({lo}) must not be above the highest ({hi})."))
         } else {
             None
         }
@@ -1129,8 +1035,7 @@ pub struct SchedulerLimits {
     /// A deferred note-on later than this (frames) is skipped instead (0: no
     /// deferral — the v0.7 behaviour of skipping beyond the budget).
     pub max_lateness_frames: u64,
-    /// v1.0-beta2 (B2-F12): playback-only event processing (live with
-    /// [`Scheduler::set_limits`]).
+    /// v1.0-beta2 (B2-F12): playback-only event processing (live with [`Scheduler::set_limits`]).
     pub processing: EventProcessing,
 }
 
@@ -1151,6 +1056,7 @@ impl Default for SchedulerLimits {
             processing: EventProcessing {
                 keys_88: false,
                 velocity_band: None,
+                velocity_floor: 0,
                 length_override_ns: None,
                 off_delay_ns: None,
                 resets: ResetPolicy::Skip,
@@ -1160,8 +1066,7 @@ impl Default for SchedulerLimits {
 }
 
 impl SchedulerLimits {
-    /// The v0.7 limits (256 per block, 65,536 sounding, no deferral) —
-    /// regression tests and comparisons.
+    /// The v0.7 limits (256 per block, 65,536 sounding, no deferral) — regression tests and comparisons.
     pub const V07: SchedulerLimits = SchedulerLimits {
         max_note_ons_per_block: 256,
         max_pending_offs: 65_536,
@@ -1169,6 +1074,7 @@ impl SchedulerLimits {
         processing: EventProcessing {
             keys_88: false,
             velocity_band: None,
+            velocity_floor: 0,
             length_override_ns: None,
             off_delay_ns: None,
             resets: ResetPolicy::Skip,
@@ -1180,14 +1086,12 @@ impl SchedulerLimits {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SchedulerStats {
     pub note_ons: u64,
-    /// Notes not started because of the limits (the project is unchanged);
-    /// includes `late_dropped`.
+    /// Notes not started because of the limits (the project is unchanged); includes `late_dropped`.
     pub note_ons_skipped: u64,
     /// Note-ons sent after their own block because a burst exceeded the
     /// per-block budget (they started late but were not lost).
     pub note_ons_deferred: u64,
-    /// Note-ons skipped because they would have started more than
-    /// `max_lateness_frames` late.
+    /// Note-ons skipped because they would have started more than `max_lateness_frames` late.
     pub late_dropped: u64,
     /// Latest deferred note-on, in frames behind its time.
     pub max_lateness: u64,
@@ -1198,25 +1102,22 @@ pub struct SchedulerStats {
     /// Notes not played because a key correction would move them outside 0–127
     /// (reported to the user; the project is unchanged).
     pub correction_skipped: u64,
-    /// v0.9: notes not played because their key (as stored in a 256-Key Mode
-    /// project, or after a key correction there) is above 127 — MIDI keys
-    /// stop at 127, so no synthesizer or output ever receives one.
+    /// v0.9: notes not played because their key (as stored in a 256-Key Mode project, or after a key correction there)
+    /// is above 127 — MIDI keys stop at 127, so no synthesizer or output ever receives one.
     pub above_midi: u64,
     /// Times the loop wrapped.
     pub loop_wraps: u64,
     /// Notes of muted tracks passed over.
     pub muted: u64,
-    /// v1.0-beta2 (B2-F12A): notes not sent because they are outside the 88
-    /// keys (drum channel exempt).
+    /// v1.0-beta2 (B2-F12A): notes not sent because they are outside the 88 keys (drum channel exempt).
     pub filtered_keys: u64,
-    /// v1.0-beta2 (B2-F12C): notes not sent because their velocity is in the
-    /// ignored band.
+    /// v1.0-beta2 (B2-F12C): notes not sent because their velocity is in the ignored band.
     pub filtered_velocity: u64,
+    pub filtered_velocity_floor: u64,
     /// v1.0-beta2 (B2-F12D / E): notes ended early because a newer note
     /// struck their key while the length override or the delay held them.
     pub retriggered: u64,
-    /// v1.0-beta2 (B2-F12B): system resets sent, and ignored because they
-    /// repeated the mode already set.
+    /// v1.0-beta2 (B2-F12B): system resets sent, and ignored because they repeated the mode already set.
     pub resets_sent: u64,
     pub resets_ignored: u64,
 }
@@ -1236,8 +1137,7 @@ struct Stream {
     /// The lane (snapshot) it walks; its track is `index.lane(lane).track`.
     lane: u32,
     pos: SnapshotPos,
-    /// Run end (exclusive): the uncorrected part of a corrected track, or a
-    /// clip's window end.
+    /// Run end (exclusive): the uncorrected part of a corrected track, or a clip's window end.
     end: Option<SnapshotPos>,
     /// Starts are corrected (the part at or after the correction start).
     corrected: bool,
@@ -1267,19 +1167,17 @@ pub struct Scheduler {
     eligible: Arc<[bool]>,
     loop_range: Option<(u64, u64)>,
     stats: SchedulerStats,
-    /// B2-F12: unpaired raw Note Ons kept from an output, per (route,
-    /// channel, key) — their Note Offs are dropped too (first in, first out).
-    raw_filtered: std::collections::HashMap<(u16, u8, u8), u32>,
-    /// B2-F12D / E: the sequence of the note sounding on each (route,
-    /// channel, key) while the length override or the delay is on, and the
-    /// sequences whose Note Off was already sent when a newer note re-struck
-    /// their key (their scheduled Note Off is skipped).
+    /// Raw Note Ons in input order per route, track, channel and key. The boolean records whether that specific onset
+    /// was sent, including when processing settings change while raw notes are held.
+    raw_filtered: std::collections::HashMap<(u16, u32, u8, u8), VecDeque<bool>>,
+    /// B2-F12D / E: the sequence of the note sounding on each (route, channel, key) while the length override or the
+    /// delay is on, and the sequences whose Note Off was already sent when a newer note re-struck their key (their
+    /// scheduled Note Off is skipped).
     held_key: std::collections::HashMap<(u16, u8, u8), u64>,
     cancelled: HashSet<u64>,
-    /// L-B02: inside [`Scheduler::advance_multi`], (frames of the block
-    /// already scheduled before the current segment, playback frame where
-    /// the segment starts, frames in the block) — how timed sinks learn
-    /// each message's offset in the block.
+    /// L-B02: inside [`Scheduler::advance_multi`], (frames of the block already scheduled before the current segment,
+    /// playback frame where the segment starts, frames in the block) — how timed sinks learn each message's offset in
+    /// the block.
     block_origin: Option<(u64, u64, u64)>,
 }
 
@@ -1312,15 +1210,12 @@ impl Scheduler {
         s
     }
 
-    /// v1.0-Launch L-A01: every per-route cursor (control events, system
-    /// resets, the mode the sent resets left) has exactly one entry per route
-    /// of the current index. Called whenever the index is (re)placed, before
-    /// anything indexes them — the route count changes when an output opens
-    /// or closes while playing (Internal ↔ KDMAPI). [`Self::position`] then
-    /// sets each cursor at the playback tick; a new route starts with no mode
-    /// (nothing was sent to it yet). Route-keyed maps (`raw_filtered`,
-    /// `held_key`, `cancelled`) and the sounding notes are cleared by every
-    /// seek, which follows each replacement.
+    /// v1.0-Launch L-A01: every per-route cursor (control events, system resets, the mode the sent resets left) has
+    /// exactly one entry per route of the current index. Called whenever the index is (re)placed, before anything
+    /// indexes them — the route count changes when an output opens or closes while playing (Internal ↔ KDMAPI).
+    /// [`Self::position`] then sets each cursor at the playback tick; a new route starts with no mode (nothing was sent
+    /// to it yet). Route-keyed maps (`raw_filtered`, `held_key`, `cancelled`) and the sounding notes are cleared by
+    /// every seek, which follows each replacement.
     fn reset_route_cursors(&mut self) {
         let routes = self.index.route_count();
         self.control_pos = vec![0; routes];
@@ -1343,10 +1238,7 @@ impl Scheduler {
             let (first, last) = if lane.is_identity() {
                 (SnapshotPos::default(), None)
             } else {
-                (
-                    snap.lower_bound(lane.lo),
-                    (lane.hi != u64::MAX).then(|| snap.lower_bound(lane.hi)),
-                )
+                (snap.lower_bound(lane.lo), (lane.hi != u64::MAX).then(|| snap.lower_bound(lane.hi)))
             };
             let earlier = |a: SnapshotPos, b: Option<SnapshotPos>| match b {
                 Some(b) if pos_after(a, b) => b,
@@ -1361,25 +1253,10 @@ impl Scheduler {
                         let b = snap.lower_bound(lane.to_content(c.from_tick).max(lane.lo));
                         earlier(if pos_after(first, b) { first } else { b }, last)
                     };
-                    self.streams.push(Stream {
-                        lane: l as u32,
-                        pos: first,
-                        end: Some(b),
-                        corrected: false,
-                    });
-                    self.streams.push(Stream {
-                        lane: l as u32,
-                        pos: b,
-                        end: last,
-                        corrected: true,
-                    });
+                    self.streams.push(Stream { lane: l as u32, pos: first, end: Some(b), corrected: false });
+                    self.streams.push(Stream { lane: l as u32, pos: b, end: last, corrected: true });
                 }
-                _ => self.streams.push(Stream {
-                    lane: l as u32,
-                    pos: first,
-                    end: last,
-                    corrected: false,
-                }),
+                _ => self.streams.push(Stream { lane: l as u32, pos: first, end: last, corrected: false }),
             }
         }
     }
@@ -1392,15 +1269,13 @@ impl Scheduler {
         self.stats
     }
 
-    /// New limits while playing (v0.8 Audio Settings); applied from the next
-    /// block.
+    /// New limits while playing (v0.8 Audio Settings); applied from the next block.
     pub fn set_limits(&mut self, limits: SchedulerLimits) {
         self.limits = limits;
     }
 
-    /// B2-F12D / E: the tick a note struck at `start` (its own end `end`)
-    /// ends at in playback — the length override from its start, then the
-    /// delay, through the tempo map; its own end without them.
+    /// B2-F12D / E: the tick a note struck at `start` (its own end `end`) ends at in playback — the length override
+    /// from its start, then the delay, through the tempo map; its own end without them.
     fn playback_end(&self, start: u64, end: Option<u64>) -> u64 {
         let p = &self.limits.processing;
         if !p.times_notes() {
@@ -1408,8 +1283,7 @@ impl Scheduler {
         }
         let tempo = &self.index.tempo;
         let frames = |ns: u64| -> u64 {
-            let f =
-                (u128::from(ns) * u128::from(tempo.sample_rate()) + 500_000_000) / 1_000_000_000;
+            let f = (u128::from(ns) * u128::from(tempo.sample_rate()) + 500_000_000) / 1_000_000_000;
             u64::try_from(f).unwrap_or(u64::MAX)
         };
         let base = match p.length_override_ns.filter(|&n| n > 0) {
@@ -1423,17 +1297,16 @@ impl Scheduler {
         tempo.first_tick_at_or_after_frame(f).max(start)
     }
 
-    /// B2-F12D / E: before a note is struck on `key` while the override or
-    /// the delay is on, the note still held there ends now (its scheduled
-    /// Note Off is skipped later) — a key carries one note at a time, so an
-    /// extended note never cuts a newer one short. `seq` is the new note's.
+    /// B2-F12D / E: before a note is struck on `key` while the override or the delay is on, the note still held there
+    /// ends now (its scheduled Note Off is skipped later) — a key carries one note at a time, so an extended note never
+    /// cuts a newer one short. `seq` is the new note's.
     fn retrigger(&mut self, key: (u16, u8, u8), seq: u64, sink: Option<&mut &mut dyn SynthSink>) {
         if !self.limits.processing.times_notes() {
             return;
         }
         if let Some(prev) = self.held_key.insert(key, seq) {
             if let Some(s) = sink {
-                s.note_off(key.1, key.2);
+                s.scheduled_note_off(key.1, key.2, prev);
             }
             self.cancelled.insert(prev);
             self.stats.note_offs += 1;
@@ -1441,8 +1314,7 @@ impl Scheduler {
         }
     }
 
-    /// A pending Note Off popped: `false` when it was already sent by
-    /// [`Self::retrigger`] (skip it).
+    /// A pending Note Off popped: `false` when it was already sent by [`Self::retrigger`] (skip it).
     fn off_due(&mut self, o: &Off) -> bool {
         if self.cancelled.remove(&o.1) {
             return false;
@@ -1458,6 +1330,7 @@ impl Scheduler {
         match f {
             Filtered::Keys => self.stats.filtered_keys += 1,
             Filtered::Velocity => self.stats.filtered_velocity += 1,
+            Filtered::VelocityFloor => self.stats.filtered_velocity_floor += 1,
         }
     }
 
@@ -1476,8 +1349,7 @@ impl Scheduler {
         self.offs.len()
     }
 
-    /// True once every event of the song has been emitted and every note ended
-    /// (never while a loop keeps playing).
+    /// True once every event of the song has been emitted and every note ended (never while a loop keeps playing).
     pub fn finished(&self) -> bool {
         !self.loop_engaged() && self.tick > self.index.end_tick && self.offs.is_empty()
     }
@@ -1492,9 +1364,8 @@ impl Scheduler {
         })
     }
 
-    /// Sets (or clears) the loop range `[start, end)` in ticks. A loop only
-    /// engages while playback is before its end (starting after it plays on to
-    /// the end of the song).
+    /// Sets (or clears) the loop range `[start, end)` in ticks. A loop only engages while playback is before its end
+    /// (starting after it plays on to the end of the song).
     pub fn set_loop(&mut self, range: Option<(u64, u64)>) {
         self.loop_range = range.filter(|(a, b)| b > a);
     }
@@ -1503,38 +1374,23 @@ impl Scheduler {
         self.loop_range
     }
 
-    /// Replaces the index (after an edit) and continues from `tick`.
-    pub fn set_index(&mut self, index: Arc<PlaybackIndex>, tick: u64, sink: &mut dyn SynthSink) {
-        self.set_index_multi(index, tick, &mut [sink]);
-    }
-
-    pub fn set_index_multi(
-        &mut self,
-        index: Arc<PlaybackIndex>,
-        tick: u64,
-        sinks: &mut [&mut dyn SynthSink],
-    ) {
+    pub fn set_index_multi(&mut self, index: Arc<PlaybackIndex>, tick: u64, sinks: &mut [&mut dyn SynthSink]) {
         self.eligible = Arc::clone(&index.eligible);
         self.index = index;
-        // L-A01: all route-indexed state follows the new route count (only
-        // `control_pos` was resized before, so `position` panicked on
-        // `reset_pos[1]` when an external output opened while playing).
+        // L-A01: all route-indexed state follows the new route count (only `control_pos` was resized before, so
+        // `position` panicked on `reset_pos[1]` when an external output opened while playing).
         self.reset_route_cursors();
         self.build_streams();
         self.seek_multi(tick, sinks);
     }
 
-    /// v1.0-Launch L-B06: route `route`, which heard nothing so far (an
-    /// external output that finished opening after Play, or the internal
-    /// synthesizer once its SoundFont is loaded), joins at the playback
-    /// position without disturbing the other routes: its sink is reset, its
-    /// channels are brought to their state at the position (resets
-    /// included), the master volume is set, and the notes of its tracks held
-    /// there are struck (the seek re-strike rule, within the synthesizer's
-    /// budget on route 0). The sounding notes the scheduler tracked for it
-    /// were never heard: they are forgotten, and the re-struck ones end at
-    /// their own time. Nothing before the position is sent; the stream and
-    /// control cursors are unchanged.
+    /// v1.0-Launch L-B06: route `route`, which heard nothing so far (an external output that finished opening after
+    /// Play, or the internal synthesizer once its SoundFont is loaded), joins at the playback position without
+    /// disturbing the other routes: its sink is reset, its channels are brought to their state at the position (resets
+    /// included), the master volume is set, and the notes of its tracks held there are struck (the seek re-strike rule,
+    /// within the synthesizer's budget on route 0). The sounding notes the scheduler tracked for it were never heard:
+    /// they are forgotten, and the re-struck ones end at their own time. Nothing before the position is sent; the
+    /// stream and control cursors are unchanged.
     pub fn join_route(&mut self, route: usize, sinks: &mut [&mut dyn SynthSink]) {
         let idx = Arc::clone(&self.index);
         if route >= sinks.len() || route >= idx.route_count() {
@@ -1576,9 +1432,8 @@ impl Scheduler {
         self.stats.peak_pending_offs = self.stats.peak_pending_offs.max(self.offs.len());
     }
 
-    /// Positions playback at `tick`: resets the synthesizer, restores channel
-    /// state from the control events before `tick`, and re-strikes notes that
-    /// are sounding at `tick`.
+    /// Positions playback at `tick`: resets the synthesizer, restores channel state from the control events before
+    /// `tick`, and re-strikes notes that are sounding at `tick`.
     pub fn seek(&mut self, tick: u64, sink: &mut dyn SynthSink) {
         self.seek_multi(tick, &mut [sink]);
     }
@@ -1587,15 +1442,9 @@ impl Scheduler {
         self.seek_multi_with(tick, sinks, true);
     }
 
-    /// [`Self::seek_multi`]; `restrike_held = false` leaves the notes sounding
-    /// at `tick` (started before it) silent — a resume after a pause (see the
-    /// module docs). Channel state is restored either way.
-    pub fn seek_multi_with(
-        &mut self,
-        tick: u64,
-        sinks: &mut [&mut dyn SynthSink],
-        restrike_held: bool,
-    ) {
+    /// [`Self::seek_multi`]; `restrike_held = false` leaves the notes sounding at `tick` (started before it) silent — a
+    /// resume after a pause (see the module docs). Channel state is restored either way.
+    pub fn seek_multi_with(&mut self, tick: u64, sinks: &mut [&mut dyn SynthSink], restrike_held: bool) {
         let idx = Arc::clone(&self.index);
         for (r, sink) in sinks.iter_mut().enumerate() {
             sink.reset();
@@ -1616,9 +1465,8 @@ impl Scheduler {
         self.position(tick, sinks, restrike_held);
     }
 
-    /// Cursors, control positions and re-struck notes at `tick` (after the
-    /// channels were brought to their state there; `restrike`: the notes held
-    /// at `tick` sound again).
+    /// Cursors, control positions and re-struck notes at `tick` (after the channels were brought to their state there;
+    /// `restrike`: the notes held at `tick` sound again).
     fn position(&mut self, tick: u64, sinks: &mut [&mut dyn SynthSink], restrike: bool) {
         let idx = Arc::clone(&self.index);
         debug_assert!(self.route_cursors_match(), "route cursors out of date");
@@ -1644,17 +1492,10 @@ impl Scheduler {
             let st = self.streams[si];
             let snap = &idx.notes[st.lane as usize];
             let lane = idx.lane(st.lane as usize);
-            let c = idx
-                .corrections
-                .get(lane.track as usize)
-                .and_then(Option::as_ref);
+            let c = idx.corrections.get(lane.track as usize).and_then(Option::as_ref);
             // Content tick of a song tick, never before the clip's window.
             let content = |song: u64| {
-                if lane.is_identity() {
-                    song
-                } else {
-                    lane.to_content(song).max(lane.lo)
-                }
+                if lane.is_identity() { song } else { lane.to_content(song).max(lane.lo) }
             };
             let p = match (st.corrected, c) {
                 // Corrected start ≥ tick ⇔ source start ≥ tick − shift.
@@ -1691,9 +1532,7 @@ impl Scheduler {
         if let Some(s) = snap.start_at(st.pos) {
             let s = self.index.lane_song(l, s);
             let t = if st.corrected {
-                self.index.corrections[self.index.lane_track(l)]
-                    .as_ref()
-                    .map_or(s, |c| c.shift(s).0)
+                self.index.corrections[self.index.lane_track(l)].as_ref().map_or(s, |c| c.shift(s).0)
             } else {
                 s
             };
@@ -1709,21 +1548,12 @@ impl Scheduler {
         }
         match self.index.corrections.get(t).and_then(Option::as_ref) {
             Some(c) => c.note(rec),
-            None => Corrected::Note {
-                note: rec,
-                clamped: false,
-            },
+            None => Corrected::Note { note: rec, clamped: false },
         }
     }
 
     /// Re-strikes lane `l`'s notes that sound at `tick` (started before it).
-    fn restrike(
-        &mut self,
-        l: usize,
-        tick: u64,
-        budget: &mut usize,
-        sinks: &mut [&mut dyn SynthSink],
-    ) {
+    fn restrike(&mut self, l: usize, tick: u64, budget: &mut usize, sinks: &mut [&mut dyn SynthSink]) {
         let idx = Arc::clone(&self.index);
         let snap = &idx.notes[l];
         if snap.is_empty() {
@@ -1740,10 +1570,7 @@ impl Scheduler {
                 let back = (i128::from(tick) - i128::from(c.ticks.max(0))).max(0) as u64;
                 let fwd = (i128::from(tick) - i128::from(c.ticks.min(0))).max(0) as u64;
                 let extra = if c.gate.hundredths() > 10_000 {
-                    c.gate
-                        .apply(snap.max_duration())
-                        .unwrap_or(u64::MAX)
-                        .saturating_sub(snap.max_duration())
+                    c.gate.apply(snap.max_duration()).unwrap_or(u64::MAX).saturating_sub(snap.max_duration())
                 } else {
                     0
                 };
@@ -1754,16 +1581,9 @@ impl Scheduler {
         // delay may have started (or ended) up to their time before `tick`.
         let q0 = if self.limits.processing.times_notes() {
             let p = &self.limits.processing;
-            let span = p
-                .length_override_ns
-                .unwrap_or(0)
-                .saturating_add(p.off_delay_ns.unwrap_or(0));
-            let ns =
-                (u128::from(span) * u128::from(idx.tempo.sample_rate())).div_ceil(1_000_000_000);
-            let back = idx
-                .tempo
-                .frame_at_tick(tick)
-                .saturating_sub(u64::try_from(ns).unwrap_or(u64::MAX));
+            let span = p.length_override_ns.unwrap_or(0).saturating_add(p.off_delay_ns.unwrap_or(0));
+            let ns = (u128::from(span) * u128::from(idx.tempo.sample_rate())).div_ceil(1_000_000_000);
+            let back = idx.tempo.frame_at_tick(tick).saturating_sub(u64::try_from(ns).unwrap_or(u64::MAX));
             q0.min(idx.tempo.tick_at_frame(back))
         } else {
             q0
@@ -1794,27 +1614,19 @@ impl Scheduler {
                 sounding.push((note, end));
             }
         }
-        // B2-F12D / E: one note per key, the latest struck (what playing
-        // through to `tick` leaves sounding).
+        // B2-F12D / E: one note per key, the latest struck (what playing through to `tick` leaves sounding).
         if self.limits.processing.times_notes() {
             sounding.sort_by_key(|(n, _)| n.start_tick);
             let mut seen: HashSet<(u8, u8)> = HashSet::new();
-            let mut keep: Vec<(NoteRecord, u64)> = sounding
-                .into_iter()
-                .rev()
-                .filter(|(n, _)| seen.insert((n.attrs.channel(), n.attrs.pitch())))
-                .collect();
+            let mut keep: Vec<(NoteRecord, u64)> =
+                sounding.into_iter().rev().filter(|(n, _)| seen.insert((n.attrs.channel(), n.attrs.pitch()))).collect();
             keep.reverse();
             sounding = keep;
         }
         for (note, end) in sounding {
             // B2-F12: a note kept from the outputs is not re-struck either.
             let a = note.attrs;
-            if let Some(f) = self
-                .limits
-                .processing
-                .filters(a.channel(), a.pitch(), a.velocity())
-            {
+            if let Some(f) = self.limits.processing.filters(a.channel(), a.pitch(), a.velocity()) {
                 self.count_filtered(f);
                 continue;
             }
@@ -1826,22 +1638,14 @@ impl Scheduler {
                 let a = note.attrs;
                 self.seq += 1;
                 let seq = self.seq;
-                self.retrigger(
-                    (route as u16, a.channel(), a.pitch()),
-                    seq,
-                    sinks.get_mut(route),
-                );
-                if let Some(s) = sinks.get_mut(route) {
-                    s.note_on(a.channel(), a.pitch(), a.velocity());
+                self.retrigger((route as u16, a.channel(), a.pitch()), seq, sinks.get_mut(route));
+                if let Some(s) = sinks.get_mut(route)
+                    && !s.scheduled_note_on(a.channel(), a.pitch(), a.velocity(), seq)
+                {
+                    self.held_key.remove(&(route as u16, a.channel(), a.pitch()));
+                    continue;
                 }
-                self.offs.push(Reverse((
-                    end,
-                    seq,
-                    a.channel(),
-                    a.pitch(),
-                    t as u32,
-                    route as u16,
-                )));
+                self.offs.push(Reverse((end, seq, a.channel(), a.pitch(), t as u32, route as u16)));
                 self.stats.restruck += 1;
             } else {
                 self.stats.note_ons_skipped += 1;
@@ -1849,9 +1653,8 @@ impl Scheduler {
         }
     }
 
-    /// Changes which tracks play while playing: newly muted tracks' sounding
-    /// notes end (unless another audible track holds the same channel and key on
-    /// the same route), newly audible tracks' sounding notes are re-struck.
+    /// Changes which tracks play while playing: newly muted tracks' sounding notes end (unless another audible track
+    /// holds the same channel and key on the same route), newly audible tracks' sounding notes are re-struck.
     pub fn set_eligible(&mut self, eligible: Arc<[bool]>, sink: &mut dyn SynthSink) {
         self.set_eligible_multi(eligible, &mut [sink]);
     }
@@ -1904,9 +1707,8 @@ impl Scheduler {
         self.advance_multi(frames, &mut [sink])
     }
 
-    /// [`Scheduler::advance`] for several output routes (`sinks[r]` receives
-    /// route `r`'s messages). Handles the loop: returns where in the block the
-    /// (last) wrap happened.
+    /// [`Scheduler::advance`] for several output routes (`sinks[r]` receives route `r`'s messages). Handles the loop:
+    /// returns where in the block the (last) wrap happened.
     pub fn advance_multi(&mut self, frames: u32, sinks: &mut [&mut dyn SynthSink]) -> Option<Wrap> {
         let mut remaining = u64::from(frames);
         let mut wrap = None;
@@ -1939,10 +1741,7 @@ impl Scheduler {
                     self.wrap_to(ls, sinks);
                     done += part;
                     remaining -= part.min(remaining);
-                    wrap = Some(Wrap {
-                        offset: done.min(u64::from(frames)) as u32,
-                        frame: self.frame,
-                    });
+                    wrap = Some(Wrap { offset: done.min(u64::from(frames)) as u32, frame: self.frame });
                     if remaining == 0 {
                         self.block_origin = None;
                         return wrap;
@@ -1960,9 +1759,8 @@ impl Scheduler {
         wrap
     }
 
-    /// L-B02: tells every timed sink that the next messages are due at tick
-    /// `t` (as an offset in the block being scheduled). Messages of earlier
-    /// blocks (deferred) are due at the segment's start.
+    /// L-B02: tells every timed sink that the next messages are due at tick `t` (as an offset in the block being
+    /// scheduled). Messages of earlier blocks (deferred) are due at the segment's start.
     fn time_sinks(&self, t: u64, sinks: &mut [&mut dyn SynthSink]) {
         let Some((done, seg, block)) = self.block_origin else {
             return;
@@ -1976,74 +1774,62 @@ impl Scheduler {
         }
     }
 
-    /// Emits every event with a tick below `end_tick` — or, when a burst uses
-    /// up the note-on budget, every event before the first deferred note-on
-    /// (the rest follows in the next blocks, in order).
+    /// Emits every event with a tick below `end_tick` — or, when a burst uses up the note-on budget, every event before
+    /// the first deferred note-on (the rest follows in the next blocks, in order).
     fn emit_until(&mut self, end_tick: u64, sinks: &mut [&mut dyn SynthSink]) {
         self.emit_until_budget(end_tick, self.limits.max_note_ons_per_block, sinks);
     }
 
-    /// [`Self::emit_until`] with a note-on budget (`usize::MAX` before a loop
-    /// wrap: nothing may be left behind there).
-    fn emit_until_budget(
-        &mut self,
-        end_tick: u64,
-        budget: usize,
-        sinks: &mut [&mut dyn SynthSink],
-    ) {
+    /// [`Self::emit_until`] with a note-on budget (`usize::MAX` before a loop wrap: nothing may be left behind there).
+    fn emit_until_budget(&mut self, end_tick: u64, budget: usize, sinks: &mut [&mut dyn SynthSink]) {
         let idx = Arc::clone(&self.index);
         let mut note_budget = budget;
         // Events before this tick belong to an earlier block (deferred).
         let block_start = self.tick;
-        // The block's end frame, looked up only when a note is deferred or
-        // over budget (v0.8 §256: one tempo lookup per block cost ~10 % of
-        // whole-song scheduling).
+        // The block's end frame, looked up only when a note is deferred or over budget (v0.8 §256: one tempo lookup per
+        // block cost ~10 % of whole-song scheduling).
         let mut end_frame: Option<u64> = None;
+        // Controller and reset cursors are independent of note starts and
+        // releases. Refresh their merge heads only after consuming them.
+        let next_control = |positions: &[usize]| {
+            idx.controls.iter().enumerate().filter_map(|(r, c)| c.events.get(positions[r]).map(|e| (e.tick, r))).min()
+        };
+        let next_reset = |positions: &[usize]| {
+            idx.controls.iter().enumerate().filter_map(|(r, c)| c.resets.get(positions[r]).map(|e| (e.tick, r))).min()
+        };
+        let mut ctl = next_control(&self.control_pos);
+        let mut rst =
+            if self.limits.processing.resets == ResetPolicy::Skip { None } else { next_reset(&self.reset_pos) };
+        let mut stamped_tick = None;
+        let processing = self.limits.processing;
+        let quiet_run = if processing.velocity_floor > 0 {
+            Some((0, processing.velocity_floor - 1, Filtered::VelocityFloor))
+        } else {
+            processing.velocity_band.map(|(lo, hi)| (lo, hi, Filtered::Velocity))
+        };
         loop {
             // Earliest pending tick among the streams.
             let off_t = self.offs.peek().map(|Reverse(o)| o.0);
-            let mut ctl: Option<(u64, usize)> = None;
-            for (r, c) in idx.controls.iter().enumerate() {
-                if let Some(e) = c.events.get(self.control_pos[r])
-                    && ctl.is_none_or(|(t, _)| e.tick < t)
-                {
-                    ctl = Some((e.tick, r));
-                }
-            }
             let ctl_t = ctl.map(|c| c.0);
-            // B2-F12B: the next system reset (only when they are sent).
-            let mut rst: Option<(u64, usize)> = None;
-            if self.limits.processing.resets != ResetPolicy::Skip {
-                for (r, c) in idx.controls.iter().enumerate() {
-                    if let Some(x) = c.resets.get(self.reset_pos[r])
-                        && rst.is_none_or(|(t, _)| x.tick < t)
-                    {
-                        rst = Some((x.tick, r));
-                    }
-                }
-            }
             let rst_t = rst.map(|r| r.0);
             let master_t = idx.master.get(self.master_pos).map(|p| p.0);
             let on_t = self.starts.peek().map(|Reverse((t, _))| *t);
-            let Some(t) = [off_t, ctl_t, master_t, rst_t, on_t]
-                .into_iter()
-                .flatten()
-                .min()
-            else {
+            let Some(t) = [off_t, ctl_t, master_t, rst_t, on_t].into_iter().flatten().min() else {
                 break;
             };
             if t >= end_tick {
                 break;
             }
-            if self.block_origin.is_some() {
+            if self.block_origin.is_some() && stamped_tick != Some(t) {
                 self.time_sinks(t, sinks);
+                stamped_tick = Some(t);
             }
             if off_t == Some(t) {
                 if let Some(Reverse(o)) = self.offs.pop()
                     && self.off_due(&o)
                 {
                     if let Some(s) = sinks.get_mut(usize::from(o.5)) {
-                        s.note_off(o.2, o.3);
+                        s.scheduled_note_off(o.2, o.3, o.1);
                     }
                     self.stats.note_offs += 1;
                 }
@@ -2065,8 +1851,8 @@ impl Scheduler {
                 // track is muted or not (Mute / Solo silence notes only).
                 let x = &idx.controls[r].resets[self.reset_pos[r]];
                 self.reset_pos[r] += 1;
-                let repeat = self.limits.processing.resets == ResetPolicy::SendChanged
-                    && self.modes[r] == Some(x.mode);
+                rst = next_reset(&self.reset_pos);
+                let repeat = self.limits.processing.resets == ResetPolicy::SendChanged && self.modes[r] == Some(x.mode);
                 if repeat {
                     self.stats.resets_ignored += 1;
                 } else {
@@ -2083,6 +1869,7 @@ impl Scheduler {
             {
                 let e = idx.controls[r].events[self.control_pos[r]];
                 self.control_pos[r] += 1;
+                ctl = next_control(&self.control_pos);
                 self.stats.control_events += 1;
                 let audible = self.eligible.get(e.track as usize).copied().unwrap_or(true);
                 let Some(sink) = sinks.get_mut(r) else {
@@ -2094,9 +1881,13 @@ impl Scheduler {
                         if audible {
                             let (ch, key) = (e.status & 0x0F, e.d0);
                             // B2-F12: a kept Note On keeps its Note Off too.
-                            if let Some(f) = self.limits.processing.filters(ch, key, e.d1) {
+                            let filter = processing.filters(ch, key, e.d1);
+                            self.raw_filtered
+                                .entry((r as u16, e.track, ch, key))
+                                .or_default()
+                                .push_back(filter.is_none());
+                            if let Some(f) = filter {
                                 self.count_filtered(f);
-                                *self.raw_filtered.entry((r as u16, ch, key)).or_default() += 1;
                             } else {
                                 sink.note_on(ch, key, e.d1);
                             }
@@ -2105,13 +1896,16 @@ impl Scheduler {
                     // A Note Off, or a Note On of velocity 0 (= a Note Off).
                     0x80 | 0x90 => {
                         if audible {
-                            let k = (r as u16, e.status & 0x0F, e.d0);
-                            match self.raw_filtered.get_mut(&k) {
-                                Some(n) if *n > 1 => *n -= 1,
-                                Some(_) => {
+                            let k = (r as u16, e.track, e.status & 0x0F, e.d0);
+                            let mut send = true;
+                            if let Some(ons) = self.raw_filtered.get_mut(&k) {
+                                send = ons.pop_front().unwrap_or(true);
+                                if ons.is_empty() {
                                     self.raw_filtered.remove(&k);
                                 }
-                                None => sink.note_off(e.status & 0x0F, e.d0),
+                            }
+                            if send {
+                                sink.note_off(e.status & 0x0F, e.d0);
                             }
                         }
                     }
@@ -2125,14 +1919,15 @@ impl Scheduler {
             // costs the worker a queue entry, never synthesis. Budget used up
             // by the synthesizer: defer (stop here, keep the order) unless
             // this note is already too late — then it is skipped below.
-            let internal = self
-                .starts
-                .peek()
-                .map(|Reverse((_, si))| {
-                    let l = self.streams[*si as usize].lane as usize;
-                    idx.route_of(idx.lane_track(l)) == 0
-                })
-                .unwrap_or(true);
+            let Some(&Reverse((_, si))) = self.starts.peek() else {
+                break;
+            };
+            let si = si as usize;
+            let st = self.streams[si];
+            let l = st.lane as usize;
+            let ti = idx.lane_track(l);
+            let route = idx.route_of(ti);
+            let internal = route == 0;
             let late = if t < block_start || (internal && note_budget == 0) {
                 let ef = *end_frame.get_or_insert_with(|| idx.tempo.frame_at_tick(end_tick));
                 ef.saturating_sub(idx.tempo.frame_at_tick(t))
@@ -2143,17 +1938,56 @@ impl Scheduler {
             if internal && note_budget == 0 && !too_late {
                 break;
             }
-            let Some(Reverse((_, si))) = self.starts.pop() else {
-                break;
-            };
-            let si = si as usize;
-            let st = self.streams[si];
-            let l = st.lane as usize;
-            let ti = idx.lane_track(l);
+            self.starts.pop();
             let snap = &idx.notes[l];
             let Some((mut rec, next)) = snap.next_at(st.pos) else {
                 continue;
             };
+            // Uncorrected external track runs have no synthesis budget and
+            // a filtered start has no state or release. Skip adjacent quiet
+            // starts of this tick directly in the snapshot's columns.
+            if !internal
+                && !processing.keys_88
+                && let Some((lo, hi, reason)) = quiet_run
+            {
+                let quiet = |a: crate::model::note::NoteAttrs| {
+                    !a.muted() && a.pitch() <= MAX_PITCH && (lo..=hi).contains(&a.velocity())
+                };
+                if quiet(rec.attrs)
+                    && self.eligible.get(ti).copied().unwrap_or(true)
+                    && idx.corrections.get(ti).is_none_or(Option::is_none)
+                {
+                    let (pos, skipped) = snap.skip_starts_at(next, rec.start_tick, st.end, quiet);
+                    self.streams[si].pos = pos;
+                    self.push_start(si);
+                    match reason {
+                        Filtered::VelocityFloor => self.stats.filtered_velocity_floor += 1 + skipped,
+                        _ => self.stats.filtered_velocity += 1 + skipped,
+                    }
+                    continue;
+                }
+            }
+            // A congested destination can decline onsets while other routes, ordered state and releases continue. Walk
+            // only the start and attribute columns for an uncorrected same-tick run.
+            if !internal
+                && let Some(sink) = sinks.get_mut(route)
+                && sink.declining_starts()
+                && self.eligible.get(ti).copied().unwrap_or(true)
+                && idx.corrections.get(ti).is_none_or(Option::is_none)
+            {
+                let eligible = |a: crate::model::note::NoteAttrs| {
+                    !a.muted()
+                        && a.pitch() <= MAX_PITCH
+                        && processing.filters(a.channel(), a.pitch(), a.velocity()).is_none()
+                };
+                if eligible(rec.attrs) {
+                    let (pos, skipped) = snap.skip_starts_at(next, rec.start_tick, st.end, eligible);
+                    self.streams[si].pos = pos;
+                    self.push_start(si);
+                    sink.decline_starts(1 + skipped);
+                    continue;
+                }
+            }
             rec.start_tick = idx.lane_song(l, rec.start_tick);
             self.streams[si].pos = next;
             self.push_start(si);
@@ -2176,21 +2010,22 @@ impl Scheduler {
             let a = note.attrs;
             // B2-F12: kept from the outputs — never struck, so no Note Off is
             // scheduled for it and nothing it could end is touched.
-            if let Some(f) = self
-                .limits
-                .processing
-                .filters(a.channel(), a.pitch(), a.velocity())
-            {
+            if let Some(f) = self.limits.processing.filters(a.channel(), a.pitch(), a.velocity()) {
                 self.count_filtered(f);
                 continue;
             }
-            let route = idx.route_of(ti);
             if too_late {
                 self.stats.note_ons_skipped += 1;
                 self.stats.late_dropped += 1;
                 continue;
             }
             if (route != 0 || note_budget > 0) && self.offs.len() < self.limits.max_pending_offs {
+                if let Some(sink) = sinks.get_mut(route)
+                    && sink.declining_starts()
+                {
+                    sink.decline_starts(1);
+                    continue;
+                }
                 if route == 0 {
                     note_budget -= 1;
                 }
@@ -2198,13 +2033,12 @@ impl Scheduler {
                 let end = self.playback_end(note.start_tick, note.end_tick());
                 self.seq += 1;
                 let seq = self.seq;
-                self.retrigger(
-                    (route as u16, a.channel(), a.pitch()),
-                    seq,
-                    sinks.get_mut(route),
-                );
-                if let Some(s) = sinks.get_mut(route) {
-                    s.note_on(a.channel(), a.pitch(), a.velocity());
+                self.retrigger((route as u16, a.channel(), a.pitch()), seq, sinks.get_mut(route));
+                if let Some(s) = sinks.get_mut(route)
+                    && !s.scheduled_note_on(a.channel(), a.pitch(), a.velocity(), seq)
+                {
+                    self.held_key.remove(&(route as u16, a.channel(), a.pitch()));
+                    continue;
                 }
                 self.stats.note_ons += 1;
                 if t < block_start {
@@ -2212,25 +2046,22 @@ impl Scheduler {
                     self.stats.max_lateness = self.stats.max_lateness.max(late);
                 }
                 // A zero-length note ends in the same block.
-                self.offs.push(Reverse((
-                    end,
-                    seq,
-                    a.channel(),
-                    a.pitch(),
-                    ti as u32,
-                    route as u16,
-                )));
+                self.offs.push(Reverse((end, seq, a.channel(), a.pitch(), ti as u32, route as u16)));
                 self.stats.peak_pending_offs = self.stats.peak_pending_offs.max(self.offs.len());
             } else {
                 self.stats.note_ons_skipped += 1;
+                if self.offs.len() >= self.limits.max_pending_offs
+                    && let Some(sink) = sinks.get_mut(route)
+                {
+                    sink.release_capacity_exhausted();
+                }
             }
         }
         self.tick = self.tick.max(end_tick);
     }
 
-    /// Loop wrap to `start`: every sounding note is released, every channel is
-    /// moved from its state at the loop end to its state at `start`, and the
-    /// notes sounding at `start` are re-struck (see module docs).
+    /// Loop wrap to `start`: every sounding note is released, every channel is moved from its state at the loop end to
+    /// its state at `start`, and the notes sounding at `start` are re-struck (see module docs).
     fn wrap_to(&mut self, start: u64, sinks: &mut [&mut dyn SynthSink]) {
         let idx = Arc::clone(&self.index);
         let mut sent: HashSet<(u16, u8, u8)> = HashSet::new();
@@ -2245,6 +2076,7 @@ impl Scheduler {
             }
         }
         for (r, sink) in sinks.iter_mut().enumerate() {
+            sink.finish_note_epoch();
             let Some(c) = idx.controls.get(r) else {
                 continue;
             };
@@ -2345,16 +2177,9 @@ mod tests {
         d.track_mut(0)
             .unwrap()
             .notes
-            .insert_sorted_batch(
-                &[note(0, 480, 60, 100, 0), note(960, 480, 64, 30, 0)],
-                false,
-            )
+            .insert_sorted_batch(&[note(0, 480, 60, 100, 0), note(960, 480, 64, 30, 0)], false)
             .unwrap();
-        d.track_mut(1)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[note(480, 960, 36, 127, 9)], false)
-            .unwrap();
+        d.track_mut(1).unwrap().notes.insert_sorted_batch(&[note(480, 960, 36, 127, 9)], false).unwrap();
         let ev = &mut d.track_mut(1).unwrap().events;
         for (tick, status, a, b) in [
             (0u64, 0xC0u8, 5u8, 0u8),
@@ -2365,15 +2190,7 @@ mod tests {
             (700, 0xE0, 0, 80),
             (1000, 0xB0, 64, 127),
         ] {
-            ev.push(RawEvent {
-                tick,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status,
-                    data: [a, b],
-                },
-            })
-            .unwrap();
+            ev.push(RawEvent { tick, anchor: 0, kind: RawKind::Channel { status, data: [a, b] } }).unwrap();
         }
         d
     }
@@ -2385,12 +2202,10 @@ mod tests {
         }
     }
 
-    /// v1.0-Launch L-B06: route 1 (track 1) heard nothing until tick ≈ 800
-    /// (its output was still opening); joining it sends that route alone a
-    /// reset, its channel state at the position (program 5, volume 90, the
-    /// RPN, the pitch bend at 700) and the note held there (key 36, 480 –
-    /// 1440), whose Note Off then comes once at its own end. Nothing earlier
-    /// is sent, and route 0 is untouched.
+    /// v1.0-Launch L-B06: route 1 (track 1) heard nothing until tick ≈ 800 (its output was still opening); joining it
+    /// sends that route alone a reset, its channel state at the position (program 5, volume 90, the RPN, the pitch bend
+    /// at 700) and the note held there (key 36, 480 – 1440), whose Note Off then comes once at its own end. Nothing
+    /// earlier is sent, and route 0 is untouched.
     #[test]
     fn a_route_joining_late_gets_its_state_and_held_notes_only() {
         let d = doc();
@@ -2419,32 +2234,21 @@ mod tests {
         let p = |x: &Msg| m.iter().position(|y| y == x);
         let program = p(&Msg::Ch(0xC0, 5, 0)).unwrap_or_else(|| panic!("program restored: {m:?}"));
         assert!(p(&Msg::Ch(0xB0, 7, 90)).is_some(), "volume restored: {m:?}");
-        assert!(
-            p(&Msg::Ch(0xE0, 0, 80)).is_some(),
-            "pitch bend at 700 restored"
-        );
+        assert!(p(&Msg::Ch(0xE0, 0, 80)).is_some(), "pitch bend at 700 restored");
         let on = p(&Msg::On(9, 36, 127)).expect("held note struck");
         assert!(program < on);
-        assert_eq!(
-            m.iter().filter(|x| matches!(x, Msg::On(..))).count(),
-            1,
-            "only the note held at tick {at}"
-        );
+        assert_eq!(m.iter().filter(|x| matches!(x, Msg::On(..))).count(), 1, "only the note held at tick {at}");
         while !s.finished() {
             s.advance_multi(64, &mut [&mut r0, &mut late]);
         }
         let offs = late.msgs.iter().filter(|x| x.1 == Msg::Off(9, 36)).count();
         assert_eq!(offs, 1, "one Note Off for the re-struck note");
-        assert!(
-            late.msgs.iter().any(|x| x.1 == Msg::Ch(0xB0, 64, 127)),
-            "later events play"
-        );
+        assert!(late.msgs.iter().any(|x| x.1 == Msg::Ch(0xB0, 64, 127)), "later events play");
         assert!(!r0.msgs.iter().any(|x| matches!(x.1, Msg::On(9, ..))));
     }
 
-    /// B1-0138 (audio matrix): zero-length notes and overlapping notes on
-    /// one key send balanced Note On / Off — nothing sounds after the end, a
-    /// seek into the overlap or a pause — in either order of their ends.
+    /// B1-0138 (audio matrix): zero-length notes and overlapping notes on one key send balanced Note On / Off — nothing
+    /// sounds after the end, a seek into the overlap or a pause — in either order of their ends.
     #[test]
     fn zero_length_and_overlapping_same_key_notes_never_stay_sounding() {
         let mut d = PlumDocument::new_project("p".into(), Bpm::DEFAULT, 480);
@@ -2483,25 +2287,13 @@ mod tests {
         s.seek(0, &mut r);
         run(&mut s, &mut r, 3000);
         assert!(s.finished());
-        let ons = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..)))
-            .count();
-        let offs = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::Off(..)))
-            .count();
+        let ons = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).count();
+        let offs = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::Off(..))).count();
         assert_eq!((ons, offs), (6, 6), "{:?}", r.msgs);
         assert!(balance(&r.msgs));
         // A zero-length note is an On then its Off, never the other way round.
-        let c4: Vec<&Msg> = r
-            .msgs
-            .iter()
-            .map(|(_, m)| m)
-            .filter(|m| matches!(m, Msg::On(0, 60, _) | Msg::Off(0, 60)))
-            .collect();
+        let c4: Vec<&Msg> =
+            r.msgs.iter().map(|(_, m)| m).filter(|m| matches!(m, Msg::On(0, 60, _) | Msg::Off(0, 60))).collect();
         assert_eq!(c4, vec![&Msg::On(0, 60, 100), &Msg::Off(0, 60)]);
         // Seek into the overlap, play a little, seek away: nothing left on.
         let mut r = Rec::default();
@@ -2519,12 +2311,8 @@ mod tests {
         let mut r = Rec::default();
         s.seek(0, &mut r);
         run(&mut s, &mut r, 2000); // 128,000 frames = 2,560 ticks
-        let notes: Vec<(u64, Msg)> = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..) | Msg::Off(..)))
-            .cloned()
-            .collect();
+        let notes: Vec<(u64, Msg)> =
+            r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..) | Msg::Off(..))).cloned().collect();
         // Frame of tick t = 50 t; block-quantized to multiples of 64 (event sent
         // at the start of the block that contains its frame).
         let q = |t: u64| (t * 50) / 64 * 64;
@@ -2540,11 +2328,7 @@ mod tests {
             ]
         );
         // Program/volume at tick 0 come before the first note-on.
-        let first_on = r
-            .msgs
-            .iter()
-            .position(|(_, m)| matches!(m, Msg::On(..)))
-            .unwrap();
+        let first_on = r.msgs.iter().position(|(_, m)| matches!(m, Msg::On(..))).unwrap();
         assert!(r.msgs[..first_on].contains(&(0, Msg::Ch(0xC0, 5, 0))));
         assert!(s.finished());
         assert_eq!(s.stats().note_ons, 3);
@@ -2572,18 +2356,13 @@ mod tests {
         assert_eq!(s.frame(), 1100 * 50);
         r.msgs.clear();
         run(&mut s, &mut r, 500);
-        let offs = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::Off(..)))
-            .count();
+        let offs = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::Off(..))).count();
         assert_eq!(offs, 2, "re-struck notes end at their own end");
         assert!(s.finished());
     }
 
-    /// v1.0-beta1 B1-0082 / B1-0083: a resume at the paused tick restores
-    /// the channels but does not strike the held notes again; nothing is
-    /// queued for them, and the next notes play as before.
+    /// v1.0-beta1 B1-0082 / B1-0083: a resume at the paused tick restores the channels but does not strike the held
+    /// notes again; nothing is queued for them, and the next notes play as before.
     #[test]
     fn a_resume_without_restrike_leaves_held_notes_silent() {
         let d = doc();
@@ -2593,10 +2372,7 @@ mod tests {
         s.seek_multi_with(1100, &mut [&mut r], false);
         let msgs: Vec<Msg> = r.msgs.iter().map(|(_, m)| m.clone()).collect();
         assert_eq!(msgs[0], Msg::Reset);
-        assert!(
-            msgs.contains(&Msg::Ch(0xC0, 5, 0)),
-            "channel state is restored"
-        );
+        assert!(msgs.contains(&Msg::Ch(0xC0, 5, 0)), "channel state is restored");
         assert!(!msgs.iter().any(|m| matches!(m, Msg::On(..))), "{msgs:?}");
         assert_eq!(s.stats().restruck, 0);
         r.msgs.clear();
@@ -2611,24 +2387,15 @@ mod tests {
         let mut s = Scheduler::new(idx, SchedulerLimits::default());
         let mut r = Rec::default();
         s.seek_multi_with(1100, &mut [&mut r], true);
-        assert_eq!(
-            r.msgs
-                .iter()
-                .filter(|(_, m)| matches!(m, Msg::On(..)))
-                .count(),
-            2
-        );
+        assert_eq!(r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).count(), 2);
     }
 
-    /// v1.0-beta1 B1-0084: the pause / resume regression matrix. For each
-    /// document — same-key overlaps, a held sustain pedal, a tempo ramp,
-    /// 2,000-note polyphony on every channel — and each pause point (on a
-    /// Note On tick, on a Note Off tick, inside notes, twice in one run), a
-    /// resume without re-strike never strikes a note that started before the
-    /// resume tick, strikes every later note exactly when an uninterrupted
-    /// run does, never sends a Note Off for a note it did not strike, and
-    /// leaves nothing sounding at the end. With re-strike, exactly the notes
-    /// held at the resume tick are struck in addition.
+    /// v1.0-beta1 B1-0084: the pause / resume regression matrix. For each document — same-key overlaps, a held sustain
+    /// pedal, a tempo ramp, 2,000-note polyphony on every channel — and each pause point (on a Note On tick, on a Note
+    /// Off tick, inside notes, twice in one run), a resume without re-strike never strikes a note that started before
+    /// the resume tick, strikes every later note exactly when an uninterrupted run does, never sends a Note Off for a
+    /// note it did not strike, and leaves nothing sounding at the end. With re-strike, exactly the notes held at the
+    /// resume tick are struck in addition.
     #[test]
     fn pause_resume_matrix_never_doubles_a_note_and_never_sticks_one() {
         use crate::model::conductor::Interp;
@@ -2643,25 +2410,14 @@ mod tests {
             d.track_mut(0)
                 .unwrap()
                 .events
-                .push(RawEvent {
-                    tick,
-                    anchor: 0,
-                    kind: RawKind::Channel {
-                        status: 0xB0,
-                        data: [a, b],
-                    },
-                })
+                .push(RawEvent { tick, anchor: 0, kind: RawKind::Channel { status: 0xB0, data: [a, b] } })
                 .unwrap();
         };
         let with = |notes: Vec<NoteRecord>| {
             let mut d = PlumDocument::new_project("m".into(), Bpm::DEFAULT, 480);
             let mut notes = notes;
             notes.sort_by_key(|n| n.start_tick);
-            d.track_mut(0)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&notes, false)
-                .unwrap();
+            d.track_mut(0).unwrap().notes.insert_sorted_batch(&notes, false).unwrap();
             d
         };
         let overlaps = with(vec![
@@ -2671,41 +2427,20 @@ mod tests {
             note(960, 480, 62, 70, 0),
             note(1440, 960, 60, 60, 0),
         ]);
-        let mut sustain = with(
-            (0..12)
-                .map(|k| note(k * 240, 120, 50 + k as u8, 100, 0))
-                .collect(),
-        );
+        let mut sustain = with((0..12).map(|k| note(k * 240, 120, 50 + k as u8, 100, 0)).collect());
         cc(&mut sustain, 100, 64, 127);
         cc(&mut sustain, 2000, 64, 0);
-        let mut ramp = with(
-            (0..24)
-                .map(|k| note(k * 200, 300, 40 + k as u8, 100, 1))
-                .collect(),
-        );
+        let mut ramp = with((0..24).map(|k| note(k * 200, 300, 40 + k as u8, 100, 1)).collect());
         for (tick, bpm, interp) in [(0u64, "60", Interp::Linear), (2400, "240", Interp::Step)] {
             let e = ramp
                 .conductor()
-                .prepare_set_tempo(
-                    None,
-                    tick,
-                    TempoValue::Bpm(Bpm::parse(bpm).unwrap()),
-                    interp,
-                )
+                .prepare_set_tempo(None, tick, TempoValue::Bpm(Bpm::parse(bpm).unwrap()), interp)
                 .unwrap();
             ramp.conductor_mut().apply(&e).unwrap();
         }
         let dense = with(
             (0..2_000u64)
-                .map(|i| {
-                    note(
-                        (i % 7) * 240,
-                        200 + (i % 9) * 120,
-                        (i % 128) as u8,
-                        1 + (i % 127) as u8,
-                        (i % 16) as u8,
-                    )
-                })
+                .map(|i| note((i % 7) * 240, 200 + (i % 9) * 120, (i % 128) as u8, 1 + (i % 127) as u8, (i % 16) as u8))
                 .collect(),
         );
         // Note Ons (frame, channel, key, velocity) and the per-key balance.
@@ -2730,9 +2465,7 @@ mod tests {
                         let h = held.entry((c, k)).or_default();
                         *h -= 1;
                         if *h < 0 {
-                            return Err(format!(
-                                "Note Off ch {c} key {k} at frame {f} without its Note On"
-                            ));
+                            return Err(format!("Note Off ch {c} key {k} at frame {f} without its Note On"));
                         }
                     }
                     _ => {}
@@ -2743,12 +2476,7 @@ mod tests {
                 None => Ok(()),
             }
         }
-        for (name, d) in [
-            ("overlaps", &overlaps),
-            ("sustain", &sustain),
-            ("ramp", &ramp),
-            ("dense", &dense),
-        ] {
+        for (name, d) in [("overlaps", &overlaps), ("sustain", &sustain), ("ramp", &ramp), ("dense", &dense)] {
             let idx = Arc::new(PlaybackIndex::build(d, 48_000));
             // Uninterrupted.
             let mut s = Scheduler::new(Arc::clone(&idx), limits);
@@ -2759,13 +2487,7 @@ mod tests {
             }
             let all = ons(&full.msgs);
             balanced(&full.msgs).unwrap();
-            for pauses in [
-                vec![480u64],
-                vec![960],
-                vec![700],
-                vec![300, 1700],
-                vec![1440, 1441],
-            ] {
+            for pauses in [vec![480u64], vec![960], vec![700], vec![300, 1700], vec![1440, 1441]] {
                 let mut s = Scheduler::new(Arc::clone(&idx), limits);
                 let mut r = Rec::default();
                 s.seek(0, &mut r);
@@ -2787,17 +2509,12 @@ mod tests {
                 // The recorder stamps a block's start frame (64 frames): the
                 // same notes, each within one block of the uninterrupted run.
                 let key = |v: Vec<On>| {
-                    let mut v: Vec<(u8, u8, u8, u64)> =
-                        v.into_iter().map(|o| (o.1, o.2, o.3, o.0)).collect();
+                    let mut v: Vec<(u8, u8, u8, u64)> = v.into_iter().map(|o| (o.1, o.2, o.3, o.0)).collect();
                     v.sort_unstable();
                     v
                 };
                 let (got, exp) = (key(ons(&r.msgs)), key(want.clone()));
-                assert_eq!(
-                    got.len(),
-                    exp.len(),
-                    "{name} {pauses:?}: {got:?} vs {exp:?}"
-                );
+                assert_eq!(got.len(), exp.len(), "{name} {pauses:?}: {got:?} vs {exp:?}");
                 for (g, e) in got.iter().zip(&exp) {
                     assert!(
                         g.0 == e.0 && g.1 == e.1 && g.2 == e.2 && g.3.abs_diff(e.3) < 64,
@@ -2813,11 +2530,7 @@ mod tests {
                 while !s.finished() {
                     run(&mut s, &mut r2, 1);
                 }
-                assert_eq!(
-                    ons(&r2.msgs).len() as u64,
-                    want.len() as u64 + held,
-                    "{name} {pauses:?}"
-                );
+                assert_eq!(ons(&r2.msgs).len() as u64, want.len() as u64 + held, "{name} {pauses:?}");
                 balanced(&r2.msgs).unwrap_or_else(|e| panic!("{name} {pauses:?} re-strike: {e}"));
             }
         }
@@ -2827,21 +2540,9 @@ mod tests {
     fn dense_bursts_are_bounded_without_stuck_notes() {
         let mut d = PlumDocument::new_project("dense".into(), Bpm::DEFAULT, 480);
         let recs: Vec<NoteRecord> = (0..20_000u64)
-            .map(|i| {
-                note(
-                    0,
-                    100 + i % 50,
-                    (i % 128) as u8,
-                    1 + (i % 127) as u8,
-                    (i % 16) as u8,
-                )
-            })
+            .map(|i| note(0, 100 + i % 50, (i % 128) as u8, 1 + (i % 127) as u8, (i % 16) as u8))
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let limits = SchedulerLimits {
             max_note_ons_per_block: 100,
@@ -2858,16 +2559,8 @@ mod tests {
         assert!(st.note_ons <= 100 * 400);
         assert!(st.peak_pending_offs <= 1000);
         // Every started note was ended.
-        let ons = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..)))
-            .count();
-        let offs = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::Off(..)))
-            .count();
+        let ons = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).count();
+        let offs = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::Off(..))).count();
         assert_eq!(ons, offs);
         assert!(s.finished());
     }
@@ -2885,15 +2578,7 @@ mod tests {
                 3 => (0xB0 | ch, 10, ((i * 7) % 128) as u8),
                 _ => (0xB0 | ch, 121, 0),
             };
-            ev.push(RawEvent {
-                tick: i,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status,
-                    data: [a, b],
-                },
-            })
-            .unwrap();
+            ev.push(RawEvent { tick: i, anchor: 0, kind: RawKind::Channel { status, data: [a, b] } }).unwrap();
         }
         let ci = ControlIndex::build(&d);
         for tick in [0u64, 1, 2047, 2048, 2049, 5000, 9999, 10_000, 20_000] {
@@ -2911,28 +2596,14 @@ mod tests {
     fn tempo_changes_move_events() {
         // Division check: SMPTE 25 fps × 40 → 1000 ticks per second.
         let mut d = PlumDocument::new_empty(Division::from_raw(0xE728));
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert(note(1000, 1000, 60, 90, 0), false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert(note(1000, 1000, 60, 90, 0), false).unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let mut s = Scheduler::new(idx, SchedulerLimits::default());
         let mut r = Rec::default();
         s.seek(0, &mut r);
         run(&mut s, &mut r, 2000);
-        let on = r
-            .msgs
-            .iter()
-            .find(|(_, m)| matches!(m, Msg::On(..)))
-            .unwrap()
-            .0;
-        let off = r
-            .msgs
-            .iter()
-            .find(|(_, m)| matches!(m, Msg::Off(..)))
-            .unwrap()
-            .0;
+        let on = r.msgs.iter().find(|(_, m)| matches!(m, Msg::On(..))).unwrap().0;
+        let off = r.msgs.iter().find(|(_, m)| matches!(m, Msg::Off(..))).unwrap().0;
         assert_eq!(on, 48_000 / 64 * 64);
         assert_eq!(off, 96_000 / 64 * 64);
     }
@@ -2940,35 +2611,24 @@ mod tests {
     // ------------------------------------------------------------ v0.4
 
     fn two_tracks(shared_key: bool) -> PlumDocument {
-        // Track 0: a long note (ch 0, key 60). Track 1: a long note on ch 0
-        // with key 60 (shared) or 64.
+        // Track 0: a long note (ch 0, key 60). Track 1: a long note on ch 0 with key 60 (shared) or 64.
         let mut d = PlumDocument::new_project("m".into(), Bpm::DEFAULT, 480);
         d.add_track().unwrap();
         d.track_mut(0)
             .unwrap()
             .notes
-            .insert_sorted_batch(
-                &[note(0, 4800, 60, 100, 0), note(1920, 480, 62, 100, 0)],
-                false,
-            )
+            .insert_sorted_batch(&[note(0, 4800, 60, 100, 0), note(1920, 480, 62, 100, 0)], false)
             .unwrap();
         d.track_mut(1)
             .unwrap()
             .notes
-            .insert_sorted_batch(
-                &[note(0, 4800, if shared_key { 60 } else { 64 }, 90, 0)],
-                false,
-            )
+            .insert_sorted_batch(&[note(0, 4800, if shared_key { 60 } else { 64 }, 90, 0)], false)
             .unwrap();
         d
     }
 
     fn ons(r: &Rec) -> Vec<Msg> {
-        r.msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..)))
-            .map(|(_, m)| m.clone())
-            .collect()
+        r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).map(|(_, m)| m.clone()).collect()
     }
 
     #[test]
@@ -3010,9 +2670,8 @@ mod tests {
         assert_eq!(play(&d).0.len(), 3);
     }
 
-    /// L-F08 / L-F09: a monitor set (Play Only Selected Tracks) plays
-    /// exactly its tracks — over Mute and Solo, which it keeps — switches
-    /// live like a Mute, and is never saved.
+    /// L-F08 / L-F09: a monitor set (Play Only Selected Tracks) plays exactly its tracks — over Mute and Solo, which it
+    /// keeps — switches live like a Mute, and is never saved.
     #[test]
     fn a_monitor_set_plays_exactly_its_tracks_and_keeps_mute_and_solo() {
         let mut d = two_tracks(false);
@@ -3028,8 +2687,7 @@ mod tests {
         d.track_mut(1).unwrap().mute = true;
         d.track_mut(0).unwrap().solo = true;
         assert_eq!(eligibility(&d), vec![true, false]);
-        // Monitor track 1: it plays although it is muted, track 0 (soloed)
-        // does not; the flags stay as they are.
+        // Monitor track 1: it plays although it is muted, track 0 (soloed) does not; the flags stay as they are.
         d.project_mut().monitor = Some(vec![t1]);
         assert_eq!(eligibility(&d), vec![false, true]);
         assert_eq!(play(&d), vec![Msg::On(0, 64, 90)]);
@@ -3084,16 +2742,8 @@ mod tests {
             assert_eq!(ons(&r).len(), 1);
             // Everything that started also ends.
             run(&mut s, &mut r, 5000);
-            let on = r
-                .msgs
-                .iter()
-                .filter(|(_, m)| matches!(m, Msg::On(..)))
-                .count();
-            let off = r
-                .msgs
-                .iter()
-                .filter(|(_, m)| matches!(m, Msg::Off(..)))
-                .count();
+            let on = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).count();
+            let off = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::Off(..))).count();
             assert_eq!(s.pending_offs(), 0);
             assert!(off >= on, "{on} on / {off} off");
         }
@@ -3132,12 +2782,8 @@ mod tests {
         s.seek(0, &mut r);
         run(&mut s, &mut r, 3000);
         let q = |t: u64| (t * 50) / 64 * 64;
-        let notes: Vec<(u64, Msg)> = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..) | Msg::Off(..)))
-            .cloned()
-            .collect();
+        let notes: Vec<(u64, Msg)> =
+            r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..) | Msg::Off(..))).cloned().collect();
         assert_eq!(
             notes,
             vec![
@@ -3172,44 +2818,23 @@ mod tests {
             .unwrap()
             .notes
             .insert_sorted_batch(
-                &[
-                    note(0, 960, 50, 100, 0),
-                    note(960, 240, 60, 100, 0),
-                    note(1800, 600, 70, 100, 0),
-                ],
+                &[note(0, 960, 50, 100, 0), note(960, 240, 60, 100, 0), note(1800, 600, 70, 100, 0)],
                 false,
             )
             .unwrap();
         d.track_mut(0)
             .unwrap()
             .events
-            .push(RawEvent {
-                tick: 1000,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status: 0xB0,
-                    data: [64, 127],
-                },
-            })
+            .push(RawEvent { tick: 1000, anchor: 0, kind: RawKind::Channel { status: 0xB0, data: [64, 127] } })
             .unwrap();
         let e = d
             .conductor()
-            .prepare_set_tempo(
-                None,
-                0,
-                TempoValue::Bpm(Bpm::parse("100").unwrap()),
-                Interp::Linear,
-            )
+            .prepare_set_tempo(None, 0, TempoValue::Bpm(Bpm::parse("100").unwrap()), Interp::Linear)
             .unwrap();
         d.conductor_mut().apply(&e).unwrap();
         let e = d
             .conductor()
-            .prepare_set_tempo(
-                None,
-                2400,
-                TempoValue::Bpm(Bpm::parse("300").unwrap()),
-                Interp::Step,
-            )
+            .prepare_set_tempo(None, 2400, TempoValue::Bpm(Bpm::parse("300").unwrap()), Interp::Step)
             .unwrap();
         d.conductor_mut().apply(&e).unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
@@ -3239,26 +2864,16 @@ mod tests {
             assert_eq!(played, loop_frames);
         }
         assert!(!s.finished(), "a loop keeps playing");
-        // Note 50 (crossing the start) is re-struck every iteration, note 60
-        // plays every iteration, note 70 (crossing the end) starts each time and
-        // is ended at the wrap.
-        let count = |k: u8| {
-            r.msgs
-                .iter()
-                .filter(|(_, m)| *m == Msg::On(0, k, 100))
-                .count()
-        };
+        // Note 50 (crossing the start) is re-struck every iteration, note 60 plays every iteration, note 70 (crossing
+        // the end) starts each time and is ended at the wrap.
+        let count = |k: u8| r.msgs.iter().filter(|(_, m)| *m == Msg::On(0, k, 100)).count();
         // (The iteration running when the test stops may not have reached them.)
         let n = wraps.len();
         assert!(count(50) >= n);
         assert!((n..=n + 1).contains(&count(60)), "{}", count(60));
         assert!((n..=n + 1).contains(&count(70)), "{}", count(70));
         // Sustain from inside the loop is released at every wrap.
-        let releases = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| *m == Msg::Ch(0xB0, 64, 0))
-            .count();
+        let releases = r.msgs.iter().filter(|(_, m)| *m == Msg::Ch(0xB0, 64, 0)).count();
         assert!((n..=n + 1).contains(&releases), "{releases}");
         // Nothing is left sounding when the loop is cleared and the song ends.
         s.set_loop(None);
@@ -3361,18 +2976,10 @@ mod tests {
             let mut r = Rec::default();
             s.seek(0, &mut r);
             run(&mut s, &mut r, 20_000);
-            let first_64 = r
-                .msgs
-                .iter()
-                .find(|(_, m)| *m == Msg::On(0, 64, 30))
-                .unwrap()
-                .0;
+            let first_64 = r.msgs.iter().find(|(_, m)| *m == Msg::On(0, 64, 30)).unwrap().0;
             // Tick 960 = 48,000 frames at 1×.
             let expected = (48_000.0 / factor) as u64;
-            assert!(
-                first_64.abs_diff(expected) <= 64,
-                "{speed}: {first_64} vs {expected}"
-            );
+            assert!(first_64.abs_diff(expected) <= 64, "{speed}: {first_64} vs {expected}");
         }
         assert_eq!(d.tempo_revision(), tempo_rev);
     }
@@ -3402,11 +3009,7 @@ mod tests {
         }
         assert!(ons(&a).iter().all(|m| matches!(m, Msg::On(0, _, _))));
         assert_eq!(ons(&b), vec![Msg::On(9, 36, 127)]);
-        assert!(
-            a.msgs
-                .iter()
-                .all(|(_, m)| !matches!(m, Msg::Ch(0xC0, 5, 0)))
-        );
+        assert!(a.msgs.iter().all(|(_, m)| !matches!(m, Msg::Ch(0xC0, 5, 0))));
         assert!(b.msgs.iter().any(|(_, m)| matches!(m, Msg::Ch(0xC0, 5, 0))));
     }
 
@@ -3416,53 +3019,29 @@ mod tests {
         let mut setup = PlaybackSetup::for_document(d);
         setup.routes = routes.to_vec();
         setup.route_count = count;
-        Arc::new(PlaybackIndex::new(
-            d,
-            setup.control_indexes(d),
-            Arc::new(TempoMap::for_document(d, 48_000)),
-            &setup,
-        ))
+        Arc::new(PlaybackIndex::new(d, setup.control_indexes(d), Arc::new(TempoMap::for_document(d, 48_000)), &setup))
     }
 
-    /// Three tracks of long notes (channels 0 / 1 / 2) with programs and a
-    /// GS reset then an XG reset on track 0, so every route-indexed cursor
-    /// (controls, resets, modes) is used while the routes change.
+    /// Three tracks of long notes (channels 0 / 1 / 2) with programs and a GS reset then an XG reset on track 0, so
+    /// every route-indexed cursor (controls, resets, modes) is used while the routes change.
     fn three_route_doc() -> PlumDocument {
         let mut d = PlumDocument::new_project("routes".into(), Bpm::DEFAULT, 480);
         d.add_track().unwrap();
         d.add_track().unwrap();
         for t in 0..3u8 {
-            let notes: Vec<NoteRecord> = (0..40u64)
-                .map(|i| note(i * 240, 900, 60 + t, 90, t))
-                .collect();
-            d.track_mut(usize::from(t))
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&notes, false)
-                .unwrap();
+            let notes: Vec<NoteRecord> = (0..40u64).map(|i| note(i * 240, 900, 60 + t, 90, t)).collect();
+            d.track_mut(usize::from(t)).unwrap().notes.insert_sorted_batch(&notes, false).unwrap();
             let ev = &mut d.track_mut(usize::from(t)).unwrap().events;
             let sysex = |tick: u64, bytes: &[u8], ev: &mut crate::model::events::EventStore| {
                 let payload = ev.store_payload(bytes).unwrap();
-                ev.push(RawEvent {
-                    tick,
-                    anchor: 0,
-                    kind: RawKind::SysEx { payload },
-                })
-                .unwrap();
+                ev.push(RawEvent { tick, anchor: 0, kind: RawKind::SysEx { payload } }).unwrap();
             };
             if t == 0 {
                 sysex(0, &GS_RESET, ev);
             }
             for (tick, prog) in [(0u64, 10 + t), (2_400, 20 + t)] {
-                ev.push(RawEvent {
-                    tick,
-                    anchor: 0,
-                    kind: RawKind::Channel {
-                        status: 0xC0 | t,
-                        data: [prog, 0],
-                    },
-                })
-                .unwrap();
+                ev.push(RawEvent { tick, anchor: 0, kind: RawKind::Channel { status: 0xC0 | t, data: [prog, 0] } })
+                    .unwrap();
             }
             if t == 0 {
                 sysex(4_800, &XG_ON, ev);
@@ -3487,13 +3066,11 @@ mod tests {
         v
     }
 
-    /// v1.0-Launch L-A01 (contract §003, `plumspirit-flopp.log`: panic at
-    /// playback.rs:1506 "the len is 1 but the index is 1" right after the
-    /// KDMAPI output opened while playing): an index replacement that changes
-    /// the number of routes — 1 → 2 → 3 → 1 → 2, with seeks and a loop wrap
-    /// in between and the resets being sent — rebuilds every route-indexed
-    /// cursor. Nothing panics, each route's notes reach only its own output,
-    /// and no output is left with a sounding note.
+    /// v1.0-Launch L-A01 (contract §003, `plumspirit-flopp.log`: panic at playback.rs:1506 "the len is 1 but the index
+    /// is 1" right after the KDMAPI output opened while playing): an index replacement that changes the number of
+    /// routes — 1 → 2 → 3 → 1 → 2, with seeks and a loop wrap in between and the resets being sent — rebuilds every
+    /// route-indexed cursor. Nothing panics, each route's notes reach only its own output, and no output is left with a
+    /// sounding note.
     #[test]
     fn route_count_changes_while_playing_rebuild_every_route_cursor() {
         let d = three_route_doc();
@@ -3506,10 +3083,8 @@ mod tests {
                 for r in sinks.iter_mut() {
                     r.frame = f;
                 }
-                let mut dynsinks: Vec<&mut dyn SynthSink> = sinks
-                    .iter_mut()
-                    .map(|r| &mut **r as &mut dyn SynthSink)
-                    .collect();
+                let mut dynsinks: Vec<&mut dyn SynthSink> =
+                    sinks.iter_mut().map(|r| &mut **r as &mut dyn SynthSink).collect();
                 s.advance_multi(64, &mut dynsinks);
             }
         };
@@ -3521,20 +3096,13 @@ mod tests {
         (a.frame, b.frame) = (switch1, switch1);
         s.set_index_multi(routed(&d, &[1, 1, 1], 2), tick, &mut [&mut a, &mut b]);
         step(&mut s, &mut [&mut a, &mut b], 300);
-        assert!(
-            channels_struck_after(&a, switch1).is_empty(),
-            "route 0 is silent"
-        );
+        assert!(channels_struck_after(&a, switch1).is_empty(), "route 0 is silent");
         assert_eq!(channels_struck_after(&b, switch1), vec![0, 1, 2]);
         // A second device: track 1 on route 2, track 2 back to the synthesizer.
         let switch2 = s.frame();
         let tick = s.tick();
         (a.frame, b.frame, c.frame) = (switch2, switch2, switch2);
-        s.set_index_multi(
-            routed(&d, &[1, 2, 0], 3),
-            tick,
-            &mut [&mut a, &mut b, &mut c],
-        );
+        s.set_index_multi(routed(&d, &[1, 2, 0], 3), tick, &mut [&mut a, &mut b, &mut c]);
         step(&mut s, &mut [&mut a, &mut b, &mut c], 300);
         assert_eq!(channels_struck_after(&a, switch2), vec![2]);
         assert_eq!(channels_struck_after(&b, switch2), vec![0]);
@@ -3564,10 +3132,7 @@ mod tests {
         for (name, r) in [("route 0", &a), ("route 1", &b), ("route 2", &c)] {
             assert!(balanced(r), "{name} left a note sounding");
         }
-        assert!(
-            s.stats().resets_sent > 0,
-            "the reset cursors were exercised"
-        );
+        assert!(s.stats().resets_sent > 0, "the reset cursors were exercised");
     }
 
     /// A timed recorder: each message at (time of its block + its offset).
@@ -3581,16 +3146,13 @@ mod tests {
 
     impl SynthSink for TimedRec {
         fn note_on(&mut self, c: u8, k: u8, v: u8) {
-            self.msgs
-                .push((self.block + u64::from(self.at), Msg::On(c, k, v)));
+            self.msgs.push((self.block + u64::from(self.at), Msg::On(c, k, v)));
         }
         fn note_off(&mut self, c: u8, k: u8) {
-            self.msgs
-                .push((self.block + u64::from(self.at), Msg::Off(c, k)));
+            self.msgs.push((self.block + u64::from(self.at), Msg::Off(c, k)));
         }
         fn channel_message(&mut self, s: u8, a: u8, b: u8) {
-            self.msgs
-                .push((self.block + u64::from(self.at), Msg::Ch(s, a, b)));
+            self.msgs.push((self.block + u64::from(self.at), Msg::Ch(s, a, b)));
         }
         fn silence(&mut self) {}
         fn reset(&mut self) {}
@@ -3602,8 +3164,7 @@ mod tests {
         }
     }
 
-    /// Plays `blocks` blocks of 64 frames into `r` (times continue across
-    /// loop wraps, like the ring).
+    /// Plays `blocks` blocks of 64 frames into `r` (times continue across loop wraps, like the ring).
     fn run_timed(s: &mut Scheduler, r: &mut TimedRec, blocks: u64) {
         for b in 0..blocks {
             r.block = b * 64;
@@ -3612,11 +3173,9 @@ mod tests {
         }
     }
 
-    /// v1.0-Launch L-B02: a timed sink (external output) learns the exact
-    /// frame of every message inside its 64-frame block — notes 1, 2, 4, 6
-    /// ticks apart (50 frames per tick) arrive at exactly their frames, not
-    /// at their block's start — while an untimed sink (the synthesizer) is
-    /// unchanged: block starts, no extra work.
+    /// v1.0-Launch L-B02: a timed sink (external output) learns the exact frame of every message inside its 64-frame
+    /// block — notes 1, 2, 4, 6 ticks apart (50 frames per tick) arrive at exactly their frames, not at their block's
+    /// start — while an untimed sink (the synthesizer) is unchanged: block starts, no extra work.
     #[test]
     fn timed_sinks_receive_each_message_at_its_own_frame_in_the_block() {
         let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 480);
@@ -3624,115 +3183,65 @@ mod tests {
         d.track_mut(0)
             .unwrap()
             .notes
-            .insert_sorted_batch(
-                &starts
-                    .iter()
-                    .map(|&t| note(t, 1, 60 + t as u8, 100, 0))
-                    .collect::<Vec<_>>(),
-                false,
-            )
+            .insert_sorted_batch(&starts.iter().map(|&t| note(t, 1, 60 + t as u8, 100, 0)).collect::<Vec<_>>(), false)
             .unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let mut s = Scheduler::new(Arc::clone(&idx), SchedulerLimits::default());
         let mut t = TimedRec::default();
         s.seek(0, &mut t);
         run_timed(&mut s, &mut t, 60);
-        let ons: Vec<u64> = t
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..)))
-            .map(|(f, _)| *f)
-            .collect();
+        let ons: Vec<u64> = t.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).map(|(f, _)| *f).collect();
         assert_eq!(ons, starts.iter().map(|t| t * 50).collect::<Vec<_>>());
-        let offs: Vec<u64> = t
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::Off(..)))
-            .map(|(f, _)| *f)
-            .collect();
-        assert_eq!(
-            offs,
-            starts.iter().map(|t| (t + 1) * 50).collect::<Vec<_>>()
-        );
+        let offs: Vec<u64> = t.msgs.iter().filter(|(_, m)| matches!(m, Msg::Off(..))).map(|(f, _)| *f).collect();
+        assert_eq!(offs, starts.iter().map(|t| (t + 1) * 50).collect::<Vec<_>>());
         // The synthesizer path is unchanged: block starts.
         let mut s = Scheduler::new(idx, SchedulerLimits::default());
         let mut r = Rec::default();
         s.seek(0, &mut r);
         run(&mut s, &mut r, 60);
         let ons: Vec<u64> = ons_frames(&r);
-        assert_eq!(
-            ons,
-            starts.iter().map(|t| t * 50 / 64 * 64).collect::<Vec<_>>()
-        );
+        assert_eq!(ons, starts.iter().map(|t| t * 50 / 64 * 64).collect::<Vec<_>>());
     }
 
     fn ons_frames(r: &Rec) -> Vec<u64> {
-        r.msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..)))
-            .map(|(f, _)| *f)
-            .collect()
+        r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).map(|(f, _)| *f).collect()
     }
 
-    /// L-B02: a loop wrap inside a block puts the wrap's note-offs and the
-    /// re-struck / restarted notes at the loop end's offset, so a short
-    /// loop repeats with its exact period on a timed sink (500 frames).
+    /// L-B02: a loop wrap inside a block puts the wrap's note-offs and the re-struck / restarted notes at the loop
+    /// end's offset, so a short loop repeats with its exact period on a timed sink (500 frames).
     #[test]
     fn timed_sinks_keep_the_exact_period_of_a_loop_that_wraps_inside_a_block() {
         let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 480);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[note(0, 4, 60, 100, 0)], false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(0, 4, 60, 100, 0)], false).unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let mut s = Scheduler::new(idx, SchedulerLimits::default());
         s.set_loop(Some((0, 10)));
         let mut t = TimedRec::default();
         s.seek(0, &mut t);
         run_timed(&mut s, &mut t, 40);
-        let ons: Vec<u64> = t
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::On(..)))
-            .map(|(f, _)| *f)
-            .collect();
+        let ons: Vec<u64> = t.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).map(|(f, _)| *f).collect();
         assert!(ons.len() >= 5, "{ons:?}");
         for (i, f) in ons.iter().enumerate() {
             assert_eq!(*f, i as u64 * 500, "start {i}: {ons:?}");
         }
     }
 
-    /// v1.0-Launch L-B04: the per-block note-on budget and the lateness
-    /// bound protect the internal synthesizer only. 6,000 notes at tick 0
-    /// on an external route are all sent in the first block — none deferred,
-    /// none skipped — while the same burst on the synthesizer is spread over
-    /// blocks as before; a mixed project budgets only its route-0 notes.
+    /// v1.0-Launch L-B04: the per-block note-on budget and the lateness bound protect the internal synthesizer only.
+    /// 6,000 notes at tick 0 on an external route are all sent in the first block — none deferred, none skipped — while
+    /// the same burst on the synthesizer is spread over blocks as before; a mixed project budgets only its route-0
+    /// notes.
     #[test]
     fn the_synthesizer_budget_never_defers_or_drops_external_notes() {
         let mut d = PlumDocument::new_project("b".into(), Bpm::DEFAULT, 480);
         d.add_track().unwrap();
-        let burst: Vec<NoteRecord> = (0..6_000usize)
-            .map(|i| note(0, 480, (i % 128) as u8, 100, ((i / 128) % 16) as u8))
-            .collect();
+        let burst: Vec<NoteRecord> =
+            (0..6_000usize).map(|i| note(0, 480, (i % 128) as u8, 100, ((i / 128) % 16) as u8)).collect();
         for t in 0..2 {
-            d.track_mut(t)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&burst, false)
-                .unwrap();
+            d.track_mut(t).unwrap().notes.insert_sorted_batch(&burst, false).unwrap();
         }
-        let limits = SchedulerLimits {
-            max_note_ons_per_block: 256,
-            max_lateness_frames: 64,
-            ..SchedulerLimits::default()
-        };
-        let ons = |r: &Rec| {
-            r.msgs
-                .iter()
-                .filter(|(_, m)| matches!(m, Msg::On(..)))
-                .count()
-        };
+        let limits =
+            SchedulerLimits { max_note_ons_per_block: 256, max_lateness_frames: 64, ..SchedulerLimits::default() };
+        let ons = |r: &Rec| r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(..))).count();
         // Both tracks external (route 1): everything in the first block.
         let mut s = Scheduler::new(routed(&d, &[1, 1], 2), limits);
         let (mut a, mut b) = (Rec::default(), Rec::default());
@@ -3741,10 +3250,7 @@ mod tests {
         assert_eq!(ons(&b), 12_000, "all external notes in the first block");
         assert_eq!(ons(&a), 0);
         let st = s.stats();
-        assert_eq!(
-            (st.note_ons_deferred, st.note_ons_skipped, st.late_dropped),
-            (0, 0, 0)
-        );
+        assert_eq!((st.note_ons_deferred, st.note_ons_skipped, st.late_dropped), (0, 0, 0));
         // Track 0 internal, track 1 external: only route 0 is budgeted.
         let mut s = Scheduler::new(routed(&d, &[0, 1], 2), limits);
         let (mut a, mut b) = (Rec::default(), Rec::default());
@@ -3754,36 +3260,119 @@ mod tests {
         }
         assert_eq!(ons(&b), 6_000, "every external note sent");
         let st = s.stats();
-        assert!(
-            st.note_ons_skipped > 0,
-            "the synthesizer's burst is over budget and late: {st:?}"
-        );
-        assert_eq!(
-            ons(&a) as u64 + st.note_ons_skipped,
-            6_000,
-            "route 0: sent + counted skips = its notes"
-        );
+        assert!(st.note_ons_skipped > 0, "the synthesizer's burst is over budget and late: {st:?}");
+        assert_eq!(ons(&a) as u64 + st.note_ons_skipped, 6_000, "route 0: sent + counted skips = its notes");
     }
 
-    /// L-A01: an index whose route count differs from the scheduler's is
-    /// accepted by every entry point that positions playback — the update
-    /// itself, a later seek, a resume without re-strike and Mute / Solo
-    /// changes — with fewer sinks than routes too (a route's messages are
-    /// then not delivered anywhere; nothing indexes past the end).
+    /// v1.1 V11-AUT-02: an Automation Clip's events are played by the same scheduler as every channel event: each
+    /// written CC value is sent once, in tick order, before the note at the same tick; a seek into the clip's span
+    /// chases the CC to the value in force there (no jump to the start value, no missing state).
+    #[test]
+    fn automation_clip_events_play_in_order_and_chase_on_seek() {
+        use crate::editor::automation::{AutomationClip, Param, plan_apply};
+        let mut d = PlumDocument::new_project("aut".into(), Bpm::DEFAULT, 480);
+        let v = vec![note(960, 240, 60, 100, 0), note(1920, 240, 62, 100, 0)];
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
+        let t = d.track(0).unwrap().id();
+        let mut c = AutomationClip::new(t, 0, Param::Cc(74), 0, 1920, 480);
+        c.step = 120;
+        let (op, rep) = plan_apply(&d, &c).unwrap();
+        let mut h = crate::history::History::new(crate::history::HistoryLimits::default());
+        h.apply(&mut d, op).unwrap();
+        let written = c.sample().0;
+        assert_eq!(written.len(), rep.events);
+        let mut s = Scheduler::new(routed(&d, &[0], 1), SchedulerLimits::default());
+        let mut r = Rec::default();
+        s.seek_multi(0, &mut [&mut r]);
+        for _ in 0..(1920 * 50 / 64 + 100) {
+            s.advance_multi(64, &mut [&mut r]);
+            r.frame += 64;
+        }
+        let sent: Vec<u8> = r
+            .msgs
+            .iter()
+            .filter_map(|(_, m)| match m {
+                Msg::Ch(0xB0, 74, v) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        let want: Vec<u8> = written.iter().map(|&(_, v)| v as u8).collect();
+        assert_eq!(sent, want, "every written value once, in order");
+        // At tick 960 the CC precedes the note.
+        let at = r.msgs.iter().position(|(_, m)| matches!(m, Msg::On(0, 60, _))).unwrap();
+        let cc_before = r.msgs[..at].iter().filter(|(_, m)| matches!(m, Msg::Ch(0xB0, 74, _))).count();
+        let due = written.iter().filter(|&&(t, _)| t <= 960).count();
+        assert_eq!(cc_before, due);
+        // Seek into the middle: the value in force there is chased.
+        let mut s = Scheduler::new(routed(&d, &[0], 1), SchedulerLimits::default());
+        let mut r = Rec::default();
+        s.seek_multi(1000, &mut [&mut r]);
+        let in_force = written.iter().rev().find(|&&(t, _)| t <= 1000).unwrap().1 as u8;
+        let chased: Vec<u8> = r
+            .msgs
+            .iter()
+            .filter_map(|(_, m)| match m {
+                Msg::Ch(0xB0, 74, v) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(chased.last(), Some(&in_force), "{chased:?}");
+    }
+
+    /// v1.1 V11-PLY-02 (Flopp's "vel skip 25"): ignored velocities cost the synthesizer no budget. A dense stream (240
+    /// notes every tick, about 300 per 64-frame block, velocities cycling 1 – 127) is over a 256-note budget: notes of
+    /// every loudness are deferred until too late and skipped. With velocities 1 – 25 ignored, every louder note is
+    /// played and nothing is skipped; the quiet ones are counted as filtered (the project is unchanged). The default
+    /// band stays off (fidelity).
+    #[test]
+    fn quiet_note_band_frees_the_synthesizer_budget() {
+        let mut d = PlumDocument::new_project("q".into(), Bpm::DEFAULT, 480);
+        let mut v = Vec::new();
+        for t in 0..480u64 {
+            for c in 0..240u64 {
+                let i = t * 240 + c;
+                v.push(note(t, 1, (c % 128) as u8, 1 + (i % 127) as u8, (c / 128) as u8));
+            }
+        }
+        v.sort_by_key(|n| (n.start_tick, n.attrs.pitch(), n.attrs.channel()));
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
+        let loud = v.iter().filter(|n| n.attrs.velocity() > 25).count() as u64;
+        let quiet = v.len() as u64 - loud;
+        let run = |band: Option<(u8, u8)>| {
+            let mut limits = SchedulerLimits { max_note_ons_per_block: 256, ..SchedulerLimits::default() };
+            limits.processing.velocity_band = band;
+            let mut s = Scheduler::new(routed(&d, &[0], 1), limits);
+            let mut r = Rec::default();
+            s.seek_multi(0, &mut [&mut r]);
+            for _ in 0..(480 * 50 / 64 + 200) {
+                s.advance_multi(64, &mut [&mut r]);
+                r.frame += 64;
+            }
+            let loud_sent = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::On(_, _, vel) if *vel > 25)).count() as u64;
+            (s.stats(), loud_sent)
+        };
+        let (every, every_loud) = run(None);
+        assert!(every.note_ons_skipped > 0, "over budget: {every:?}");
+        assert!(every_loud < loud, "louder notes are lost too: {every_loud} of {loud}");
+        let (skip, skip_loud) = run(Some((1, 25)));
+        assert_eq!(skip.note_ons_skipped, 0, "{skip:?}");
+        assert_eq!(skip_loud, loud, "every louder note plays");
+        assert_eq!(skip.filtered_velocity, quiet);
+        assert_eq!(skip.note_ons, loud);
+    }
+
+    /// L-A01: an index whose route count differs from the scheduler's is accepted by every entry point that positions
+    /// playback — the update itself, a later seek, a resume without re-strike and Mute / Solo changes — with fewer
+    /// sinks than routes too (a route's messages are then not delivered anywhere; nothing indexes past the end).
     #[test]
     fn every_positioning_entry_point_accepts_a_new_route_count() {
         let d = three_route_doc();
-        for limits in [
-            SchedulerLimits::default(),
-            policy(ResetPolicy::Send),
-            policy(ResetPolicy::SendChanged),
-        ] {
+        for limits in [SchedulerLimits::default(), policy(ResetPolicy::Send), policy(ResetPolicy::SendChanged)] {
             for (from, to) in [(1usize, 2usize), (2, 1), (1, 4), (4, 2), (3, 3)] {
                 let routes = |n: usize| -> Vec<u16> { (0..3).map(|t| (t % n) as u16).collect() };
                 let mut s = Scheduler::new(routed(&d, &routes(from), from), limits);
                 let mut recs: Vec<Rec> = (0..4).map(|_| Rec::default()).collect();
-                let mut sinks: Vec<&mut dyn SynthSink> =
-                    recs.iter_mut().map(|r| r as &mut dyn SynthSink).collect();
+                let mut sinks: Vec<&mut dyn SynthSink> = recs.iter_mut().map(|r| r as &mut dyn SynthSink).collect();
                 s.seek_multi(0, &mut sinks[..from]);
                 for _ in 0..100 {
                     s.advance_multi(64, &mut sinks[..from]);
@@ -3806,35 +3395,22 @@ mod tests {
         }
     }
 
-    /// v0.8 §132 / §229: a burst larger than the per-block budget is spread
-    /// over the next blocks (deferred, in order) instead of being dropped;
-    /// only notes beyond the lateness bound are skipped, and counted.
+    /// v0.8 §132 / §229: a burst larger than the per-block budget is spread over the next blocks (deferred, in order)
+    /// instead of being dropped; only notes beyond the lateness bound are skipped, and counted.
     #[test]
     fn bursts_beyond_the_budget_are_deferred_not_dropped() {
         // 6,000 notes at tick 0 (16 channels × 128 keys, duplicates), 1 beat long.
         let mut d = PlumDocument::new_project("b".into(), Bpm::DEFAULT, 480);
-        let mut v: Vec<NoteRecord> = (0..6_000usize)
-            .map(|i| note(0, 480, (i % 128) as u8, 100, ((i / 128) % 16) as u8))
-            .collect();
+        let mut v: Vec<NoteRecord> =
+            (0..6_000usize).map(|i| note(0, 480, (i % 128) as u8, 100, ((i / 128) % 16) as u8)).collect();
         // A program change at tick 1 must still follow every deferred note-on.
         v.push(note(1, 10, 60, 100, 3));
         v.sort_by_key(|n| n.start_tick);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         d.track_mut(0)
             .unwrap()
             .events
-            .push(RawEvent {
-                tick: 1,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status: 0xC3,
-                    data: [9, 0],
-                },
-            })
+            .push(RawEvent { tick: 1, anchor: 0, kind: RawKind::Channel { status: 0xC3, data: [9, 0] } })
             .unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let limits = SchedulerLimits::default();
@@ -3851,25 +3427,14 @@ mod tests {
         let st = s.stats();
         assert_eq!(st.note_ons, 6_001, "nothing lost");
         assert_eq!(st.note_ons_skipped, 0);
-        assert!(
-            per_block
-                .iter()
-                .all(|&n| n <= limits.max_note_ons_per_block)
-        );
+        assert!(per_block.iter().all(|&n| n <= limits.max_note_ons_per_block));
         assert_eq!(per_block[0], limits.max_note_ons_per_block);
         assert!(st.note_ons_deferred >= 6_001 - limits.max_note_ons_per_block as u64);
         assert!(st.max_lateness <= limits.max_lateness_frames);
         // Order kept: the program change (tick 1) comes after all 6,000
         // tick-0 note-ons, however many blocks they were spread over.
-        let pc = r
-            .msgs
-            .iter()
-            .position(|m| m.1 == Msg::Ch(0xC3, 9, 0))
-            .unwrap();
-        let ons_before = r.msgs[..pc]
-            .iter()
-            .filter(|m| matches!(m.1, Msg::On(..)))
-            .count();
+        let pc = r.msgs.iter().position(|m| m.1 == Msg::Ch(0xC3, 9, 0)).unwrap();
+        let ons_before = r.msgs[..pc].iter().filter(|m| matches!(m.1, Msg::On(..))).count();
         assert_eq!(ons_before, 6_000);
         // Every started note ends.
         assert_eq!(st.note_offs, st.note_ons);
@@ -3883,20 +3448,10 @@ mod tests {
         let mut v = Vec::new();
         for step in 0..40u64 {
             for i in 0..10_000usize {
-                v.push(note(
-                    step * 2,
-                    4,
-                    (i % 128) as u8,
-                    90,
-                    ((i / 128) % 16) as u8,
-                ));
+                v.push(note(step * 2, 4, (i % 128) as u8, 90, ((i / 128) % 16) as u8));
             }
         }
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let limits = SchedulerLimits::default();
         let mut s = Scheduler::new(idx, limits);
@@ -3925,23 +3480,16 @@ mod tests {
         assert!(s.stats().note_ons_skipped > st.note_ons_skipped);
     }
 
-    /// §146: note timing follows the canonical tempo map at extreme BPM
-    /// (step jumps from 2 to 100,000 BPM and a ramp), and a pause / seek /
-    /// resume continues on the same map: every note-on lands in the 64-frame
-    /// block that contains its exact frame.
+    /// §146: note timing follows the canonical tempo map at extreme BPM (step jumps from 2 to 100,000 BPM and a ramp),
+    /// and a pause / seek / resume continues on the same map: every note-on lands in the 64-frame block that contains
+    /// its exact frame.
     #[test]
     fn timing_follows_the_tempo_map_at_extreme_bpm_and_across_seeks() {
         use crate::model::conductor::Interp;
         use crate::model::tempo::TempoValue;
         let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 480);
-        let v: Vec<NoteRecord> = (0..40u64)
-            .map(|i| note(i * 240, 120, 60 + (i % 12) as u8, 90, 0))
-            .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, false)
-            .unwrap();
+        let v: Vec<NoteRecord> = (0..40u64).map(|i| note(i * 240, 120, 60 + (i % 12) as u8, 90, 0)).collect();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         for (tick, bpm, interp) in [
             (0u64, "2", Interp::Step),
             (480, "100000", Interp::Step),
@@ -3949,15 +3497,8 @@ mod tests {
             (4_800, "900", Interp::Step),
             (7_200, "0.5", Interp::Step),
         ] {
-            let e = d
-                .conductor()
-                .prepare_set_tempo(
-                    None,
-                    tick,
-                    TempoValue::Bpm(Bpm::parse(bpm).unwrap()),
-                    interp,
-                )
-                .unwrap();
+            let e =
+                d.conductor().prepare_set_tempo(None, tick, TempoValue::Bpm(Bpm::parse(bpm).unwrap()), interp).unwrap();
             d.conductor_mut().apply(&e).unwrap();
         }
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
@@ -3970,26 +3511,15 @@ mod tests {
         };
         let starts: Vec<u64> = v.iter().map(|n| n.start_tick).collect();
         let check = |r: &Rec, from_tick: u64| {
-            let on_frames: Vec<u64> = r
-                .msgs
-                .iter()
-                .filter(|m| matches!(m.1, Msg::On(..)))
-                .map(|m| m.0)
-                .collect();
+            let on_frames: Vec<u64> = r.msgs.iter().filter(|m| matches!(m.1, Msg::On(..))).map(|m| m.0).collect();
             let expected: Vec<u64> = starts
                 .iter()
-                .filter(|&&t| {
-                    t >= from_tick
-                        && tempo.frame_at_tick(t) < 30 * 48_000 + tempo.frame_at_tick(from_tick)
-                })
+                .filter(|&&t| t >= from_tick && tempo.frame_at_tick(t) < 30 * 48_000 + tempo.frame_at_tick(from_tick))
                 .map(|&t| tempo.frame_at_tick(t))
                 .collect();
             assert_eq!(on_frames.len(), expected.len(), "notes from {from_tick}");
             for (got, want) in on_frames.iter().zip(&expected) {
-                assert!(
-                    *got <= *want && want - got < 64,
-                    "on at {got}, exact frame {want}"
-                );
+                assert!(*got <= *want && want - got < 64, "on at {got}, exact frame {want}");
             }
         };
         // Continuous from the start (30 s of audio).
@@ -4008,9 +3538,8 @@ mod tests {
         check(&r2, 2_640);
     }
 
-    /// v0.9 256-Key Mode (S21 step 4a): keys above 127 — as stored or after a
-    /// key correction — never reach a sink, live or when a seek re-strikes
-    /// sounding notes; key 60 still plays; the skipped notes are counted.
+    /// v0.9 256-Key Mode (S21 step 4a): keys above 127 — as stored or after a key correction — never reach a sink, live
+    /// or when a seek re-strikes sounding notes; key 60 still plays; the skipped notes are counted.
     #[test]
     fn keys_above_127_are_never_sent_to_a_synthesizer_or_output() {
         use crate::model::project::KeyRange;
@@ -4028,21 +3557,11 @@ mod tests {
         d.track_mut(0)
             .unwrap()
             .notes
-            .insert_sorted_batch(
-                &[wide(0, 960, 60), wide(0, 960, 200), wide(480, 960, 255)],
-                false,
-            )
+            .insert_sorted_batch(&[wide(0, 960, 60), wide(0, 960, 200), wide(480, 960, 255)], false)
             .unwrap();
         // Track 1: +100 semitones moves 100 to 200 (kept in a 256-key project).
-        d.track_mut(1)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[wide(0, 960, 20), wide(0, 960, 100)], false)
-            .unwrap();
-        let props = TrackProps {
-            key_correction: 100,
-            ..TrackProps::default()
-        };
+        d.track_mut(1).unwrap().notes.insert_sorted_batch(&[wide(0, 960, 20), wide(0, 960, 100)], false).unwrap();
+        let props = TrackProps { key_correction: 100, ..TrackProps::default() };
         d.track_mut(1).unwrap().set_props(props, None);
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let mut s = Scheduler::new(idx, SchedulerLimits::default());
@@ -4061,11 +3580,7 @@ mod tests {
         let mut played = keys(&r);
         played.sort_unstable();
         played.dedup();
-        assert_eq!(
-            played,
-            vec![60, 120],
-            "60 and 20 + 100 play; 200, 255 and 100 + 100 never"
-        );
+        assert_eq!(played, vec![60, 120], "60 and 20 + 100 play; 200, 255 and 100 + 100 never");
         assert_eq!(s.stats().above_midi, 3);
         // A seek into the middle re-strikes 60 and 120 only.
         let mut r = Rec::default();
@@ -4079,14 +3594,10 @@ mod tests {
     // ---- v1.0-beta2 B2-F12A / B2-F12C: playback-only event processing ----
 
     fn processed(p: EventProcessing) -> SchedulerLimits {
-        SchedulerLimits {
-            processing: p,
-            ..SchedulerLimits::default()
-        }
+        SchedulerLimits { processing: p, ..SchedulerLimits::default() }
     }
 
-    /// Every Note On has its own Note Off on (channel, key), never before it
-    /// (Silence / Reset end everything sounding).
+    /// Every Note On has its own Note Off on (channel, key), never before it (Silence / Reset end everything sounding).
     fn balanced(r: &Rec) -> bool {
         let mut open = std::collections::HashMap::<(u8, u8), i64>::new();
         for (_, m) in &r.msgs {
@@ -4137,21 +3648,9 @@ mod tests {
         let (plain, st) = play(EventProcessing::default());
         assert!(EventProcessing::default().is_off());
         for p in [
-            EventProcessing {
-                keys_88: true,
-                velocity_band: None,
-                ..Default::default()
-            },
-            EventProcessing {
-                keys_88: false,
-                velocity_band: Some((0, 0)),
-                ..Default::default()
-            },
-            EventProcessing {
-                keys_88: true,
-                velocity_band: Some((101, 126)),
-                ..Default::default()
-            },
+            EventProcessing { keys_88: true, velocity_band: None, ..Default::default() },
+            EventProcessing { keys_88: false, velocity_band: Some((0, 0)), ..Default::default() },
+            EventProcessing { keys_88: true, velocity_band: Some((101, 126)), ..Default::default() },
         ] {
             let (got, gst) = play(p);
             assert_eq!(got, plain, "{p:?}");
@@ -4159,10 +3658,8 @@ mod tests {
         }
     }
 
-    /// B2-F12A: keys outside 21 – 108 are never sent — neither their Note On
-    /// nor their Note Off, also when re-struck after a seek or a loop wrap —
-    /// except on the drum channel; overlapping notes on one kept key keep
-    /// their own ends.
+    /// B2-F12A: keys outside 21 – 108 are never sent — neither their Note On nor their Note Off, also when re-struck
+    /// after a seek or a loop wrap — except on the drum channel; overlapping notes on one kept key keep their own ends.
     #[test]
     fn the_88_keys_option_keeps_notes_outside_21_to_108_from_the_outputs_except_drums() {
         let mut d = PlumDocument::new_project("k".into(), Bpm::DEFAULT, 480);
@@ -4179,17 +3676,9 @@ mod tests {
         ];
         let mut sorted = notes.clone();
         sorted.sort_by_key(|n| n.start_tick);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&sorted, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&sorted, false).unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
-        let p = EventProcessing {
-            keys_88: true,
-            velocity_band: None,
-            ..Default::default()
-        };
+        let p = EventProcessing { keys_88: true, velocity_band: None, ..Default::default() };
         let mut s = Scheduler::new(Arc::clone(&idx), processed(p));
         let mut r = Rec::default();
         s.seek(0, &mut r);
@@ -4213,22 +3702,15 @@ mod tests {
         s.seek(500, &mut r);
         run(&mut s, &mut r, 3_000);
         s.silence(&mut r);
-        assert!(
-            keys_of(&r)
-                .iter()
-                .all(|&(c, k)| c == 9 || (21..=108).contains(&k)),
-            "{:?}",
-            keys_of(&r)
-        );
+        assert!(keys_of(&r).iter().all(|&(c, k)| c == 9 || (21..=108).contains(&k)), "{:?}", keys_of(&r));
         assert!(balanced(&r), "nothing sticks across seeks and wraps");
         assert!(s.stats().loop_wraps > 0 && s.stats().filtered_keys > 0);
         // The 256-key model is untouched: the document still holds every note.
         assert_eq!(d.track(0).unwrap().notes.len(), notes.len());
     }
 
-    /// B2-F12C: notes whose velocity is in the inclusive band are not sent,
-    /// with their Note Offs; a kept note on the same key keeps its own end;
-    /// the band's edges are inclusive; invalid bands are refused in words.
+    /// B2-F12C: notes whose velocity is in the inclusive band are not sent, with their Note Offs; a kept note on the
+    /// same key keeps its own end; the band's edges are inclusive; invalid bands are refused in words.
     #[test]
     fn the_velocity_band_keeps_its_notes_and_their_note_offs_from_the_outputs() {
         let mut d = PlumDocument::new_project("v".into(), Bpm::DEFAULT, 480);
@@ -4242,17 +3724,9 @@ mod tests {
             note(240, 240, 60, 100, 0),
         ];
         notes.sort_by_key(|n| n.start_tick);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&notes, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&notes, false).unwrap();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
-        let band = |lo, hi| EventProcessing {
-            keys_88: false,
-            velocity_band: Some((lo, hi)),
-            ..Default::default()
-        };
+        let band = |lo, hi| EventProcessing { keys_88: false, velocity_band: Some((lo, hi)), ..Default::default() };
         let mut s = Scheduler::new(Arc::clone(&idx), processed(band(1, 10)));
         let mut r = Rec::default();
         s.seek(0, &mut r);
@@ -4260,22 +3734,12 @@ mod tests {
         assert_eq!(keys_of(&r), vec![(0, 42), (0, 43), (0, 60)]);
         assert!(balanced(&r));
         assert_eq!(s.stats().filtered_velocity, 3);
-        let on60: Vec<u64> = r
-            .msgs
-            .iter()
-            .filter_map(|(f, m)| matches!(m, Msg::On(0, 60, 100)).then_some(*f))
-            .collect();
-        let off60: Vec<u64> = r
-            .msgs
-            .iter()
-            .filter_map(|(f, m)| matches!(m, Msg::Off(0, 60)).then_some(*f))
-            .collect();
+        let on60: Vec<u64> =
+            r.msgs.iter().filter_map(|(f, m)| matches!(m, Msg::On(0, 60, 100)).then_some(*f)).collect();
+        let off60: Vec<u64> = r.msgs.iter().filter_map(|(f, m)| matches!(m, Msg::Off(0, 60)).then_some(*f)).collect();
         assert_eq!(on60.len(), 1);
         assert_eq!(off60.len(), 1, "only the kept note's Note Off");
-        assert!(
-            off60[0] >= 480 * 50 - 64 && off60[0] <= 480 * 50 + 64,
-            "{off60:?}: at tick 480"
-        );
+        assert!(off60[0] >= 480 * 50 - 64 && off60[0] <= 480 * 50 + 64, "{off60:?}: at tick 480");
         // The top edge alone.
         let mut s = Scheduler::new(Arc::clone(&idx), processed(band(127, 127)));
         let mut r = Rec::default();
@@ -4296,15 +3760,32 @@ mod tests {
             EventProcessing::band_problem(10, 5).as_deref(),
             Some("The lowest velocity (10) must not be above the highest (5).")
         );
-        assert_eq!(
-            EventProcessing::band_problem(0, 128).as_deref(),
-            Some("Velocities go from 0 to 127.")
-        );
+        assert_eq!(EventProcessing::band_problem(0, 128).as_deref(), Some("Velocities go from 0 to 127."));
     }
 
-    /// B2-F12: unpaired note messages of a track (no stored note) follow the
-    /// same rules: a kept Note On keeps the next Note Off on its key (a Note
-    /// On of velocity 0 is a Note Off) and nothing else.
+    #[test]
+    fn the_velocity_floor_preserves_threshold_notes_and_their_releases() {
+        let mut d = PlumDocument::new_project("Floor".into(), Bpm::DEFAULT, 480);
+        let mut notes = vec![note(0, 960, 60, 24, 0); 20_000];
+        notes.extend([note(0, 480, 60, 25, 0), note(0, 480, 62, 26, 0)]);
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&notes, false).unwrap();
+        let mut scheduler = Scheduler::new(
+            routed(&d, &[1], 2),
+            processed(EventProcessing { velocity_floor: 25, velocity_band: Some((26, 30)), ..Default::default() }),
+        );
+        let mut internal = Rec::default();
+        let mut external = Rec::default();
+        scheduler.seek_multi(0, &mut [&mut internal, &mut external]);
+        scheduler.advance_multi(48_000, &mut [&mut internal, &mut external]);
+        assert_eq!(keys_of(&external), vec![(0, 60)]);
+        assert!(balanced(&external));
+        assert_eq!(scheduler.stats().filtered_velocity_floor, 20_000);
+        assert_eq!(scheduler.stats().filtered_velocity, 1);
+        assert_eq!(scheduler.stats().note_offs, 1);
+    }
+
+    /// B2-F12: unpaired note messages of a track (no stored note) follow the same rules: a kept Note On keeps the next
+    /// Note Off on its key (a Note On of velocity 0 is a Note Off) and nothing else.
     #[test]
     fn unpaired_note_messages_keep_their_pairs_under_event_processing() {
         let mut d = PlumDocument::new_project("u".into(), Bpm::DEFAULT, 480);
@@ -4319,24 +3800,12 @@ mod tests {
             (60, 0x99, 5, 100),
             (70, 0x89, 5, 0),
         ] {
-            ev.push(RawEvent {
-                tick,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status,
-                    data: [a, b],
-                },
-            })
-            .unwrap();
+            ev.push(RawEvent { tick, anchor: 0, kind: RawKind::Channel { status, data: [a, b] } }).unwrap();
         }
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
         let mut s = Scheduler::new(
             idx,
-            processed(EventProcessing {
-                keys_88: true,
-                velocity_band: Some((1, 10)),
-                ..Default::default()
-            }),
+            processed(EventProcessing { keys_88: true, velocity_band: Some((1, 10)), ..Default::default() }),
         );
         let mut r = Rec::default();
         s.seek(0, &mut r);
@@ -4387,9 +3856,8 @@ mod tests {
         out
     }
 
-    /// A song at 120 BPM doubling to 240 BPM at tick 960 (480 PPQN, 48 kHz:
-    /// 50 then 25 frames per tick), notes of different lengths on keys 60 –
-    /// 63 and one across the tempo change on 64.
+    /// A song at 120 BPM doubling to 240 BPM at tick 960 (480 PPQN, 48 kHz: 50 then 25 frames per tick), notes of
+    /// different lengths on keys 60 – 63 and one across the tempo change on 64.
     fn timing_doc() -> PlumDocument {
         let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 480);
         let mut notes = vec![
@@ -4400,11 +3868,7 @@ mod tests {
             note(900, 100, 64, 90, 0),
         ];
         notes.sort_by_key(|n| n.start_tick);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&notes, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&notes, false).unwrap();
         let edit = d
             .conductor()
             .prepare_set_tempo(
@@ -4415,20 +3879,13 @@ mod tests {
             )
             .unwrap();
         crate::history::History::default()
-            .apply(
-                &mut d,
-                crate::history::Operation::Conductor {
-                    edit,
-                    label: "Tempo",
-                },
-            )
+            .apply(&mut d, crate::history::Operation::Conductor { edit, label: "Tempo" })
             .unwrap();
         d
     }
 
-    /// B2-F12D: every sent note lasts the override in song time — whatever
-    /// its own length and across a tempo change (through the tempo map) —
-    /// and the original lengths are untouched.
+    /// B2-F12D: every sent note lasts the override in song time — whatever its own length and across a tempo change
+    /// (through the tempo map) — and the original lengths are untouched.
     #[test]
     fn the_length_override_gives_every_sent_note_one_length_through_the_tempo_map() {
         let d = timing_doc();
@@ -4453,11 +3910,7 @@ mod tests {
         run(&mut s, &mut r, 3_000);
         let own = spans_of(&r, 62)[0];
         assert!((own.1 - own.0).abs_diff(48_000) <= 64);
-        assert_eq!(
-            d.track(0).unwrap().notes.len(),
-            5,
-            "the document keeps its notes"
-        );
+        assert_eq!(d.track(0).unwrap().notes.len(), 5, "the document keeps its notes");
     }
 
     /// B2-F12E: Note Offs come the delay later — after the note's own end, or
@@ -4487,17 +3940,12 @@ mod tests {
             let sp = spans_of(&both, key)[0];
             assert!((sp.1 - sp.0).abs_diff(16_800) <= 64 + 50, "{key}");
         }
-        assert_eq!(
-            play(timed(None, Some(0))).msgs,
-            plain.msgs,
-            "a 0 delay is no delay"
-        );
+        assert_eq!(play(timed(None, Some(0))).msgs, plain.msgs, "a 0 delay is no delay");
     }
 
-    /// B2-F12D / E same-key rule: while the override or the delay holds a
-    /// note, a newer note on its channel and key ends it first (its own
-    /// later Note Off is skipped) — the newer note always sounds its full
-    /// time; without the options overlapping notes behave as before.
+    /// B2-F12D / E same-key rule: while the override or the delay holds a note, a newer note on its channel and key
+    /// ends it first (its own later Note Off is skipped) — the newer note always sounds its full time; without the
+    /// options overlapping notes behave as before.
     #[test]
     fn a_held_note_ends_when_its_key_is_struck_again() {
         let mut d = PlumDocument::new_project("k".into(), Bpm::DEFAULT, 480);
@@ -4515,37 +3963,23 @@ mod tests {
         assert!(balanced(&r));
         let sp = spans_of(&r, 60);
         assert_eq!(sp.len(), 2);
-        assert!(
-            sp[0].1.abs_diff(480 * 50) <= 64,
-            "ended when struck again: {sp:?}"
-        );
-        assert!(
-            (sp[1].1 - sp[1].0).abs_diff(48_000) <= 64 + 50,
-            "the newer note's full second"
-        );
+        assert!(sp[0].1.abs_diff(480 * 50) <= 64, "ended when struck again: {sp:?}");
+        assert!((sp[1].1 - sp[1].0).abs_diff(48_000) <= 64 + 50, "the newer note's full second");
         assert_eq!(s.stats().retriggered, 1);
-        let offs = r
-            .msgs
-            .iter()
-            .filter(|(_, m)| matches!(m, Msg::Off(0, 60)))
-            .count();
+        let offs = r.msgs.iter().filter(|(_, m)| matches!(m, Msg::Off(0, 60))).count();
         assert_eq!(offs, 2, "no extra Note Off");
     }
 
-    /// Seek and pause: the notes struck at a position are exactly the ones
-    /// playing through to it leaves sounding — notes held past their end by
-    /// the override / delay included, notes shortened by it excluded, one per
-    /// key; a loop repeats the same messages every time round.
+    /// Seek and pause: the notes struck at a position are exactly the ones playing through to it leaves sounding —
+    /// notes held past their end by the override / delay included, notes shortened by it excluded, one per key; a loop
+    /// repeats the same messages every time round.
     #[test]
     fn seeks_and_loops_are_deterministic_with_the_override_and_the_delay() {
         let d = timing_doc();
         let idx = Arc::new(PlaybackIndex::build(&d, 48_000));
-        for limits in [
-            timed(Some(1_500), None),
-            timed(Some(5), None),
-            timed(None, Some(700)),
-            timed(Some(300), Some(400)),
-        ] {
+        for limits in
+            [timed(Some(1_500), None), timed(Some(5), None), timed(None, Some(700)), timed(Some(300), Some(400))]
+        {
             for at in [100u64, 500, 970, 1_300, 2_000] {
                 // Playing through to `at`: what is sounding there.
                 let mut s = Scheduler::new(Arc::clone(&idx), limits);
@@ -4563,11 +3997,7 @@ mod tests {
                         _ => {}
                     }
                 }
-                let mut through: Vec<u8> = held
-                    .into_iter()
-                    .filter(|&(_, n)| n > 0)
-                    .map(|(k, _)| k)
-                    .collect();
+                let mut through: Vec<u8> = held.into_iter().filter(|&(_, n)| n > 0).map(|(k, _)| k).collect();
                 through.sort_unstable();
                 // A seek to `at` strikes the same keys.
                 let mut s = Scheduler::new(Arc::clone(&idx), limits);
@@ -4585,13 +4015,7 @@ mod tests {
                 // Advancing one frame at a time crosses at most a tick, so a
                 // note starting exactly at `at` may already be on.
                 let starting: Vec<u8> = (60..=64)
-                    .filter(|k| {
-                        d.track(0)
-                            .unwrap()
-                            .notes
-                            .iter()
-                            .any(|n| n.attrs.pitch() == *k && n.start_tick == at)
-                    })
+                    .filter(|k| d.track(0).unwrap().notes.iter().any(|n| n.attrs.pitch() == *k && n.start_tick == at))
                     .collect();
                 through.retain(|k| !starting.contains(k));
                 assert_eq!(struck, through, "{limits:?} at {at}");
@@ -4641,18 +4065,9 @@ mod tests {
             (&[0x7E, 0x7F, 0x09, 0x02, 0xF7][..], Some(GmOff)),
             (&[0x7E, 0x7F, 0x09, 0x03, 0xF7][..], Some(Gm2On)),
             (&GS_RESET[..], Some(Gs)),
-            (
-                &[0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7F, 0x00, 0x01, 0xF7][..],
-                Some(Gs),
-            ),
-            (
-                &[0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7F, 0x01, 0x00, 0xF7][..],
-                Some(Gs),
-            ),
-            (
-                &[0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x42, 0xF7][..],
-                None,
-            ),
+            (&[0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7F, 0x00, 0x01, 0xF7][..], Some(Gs)),
+            (&[0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7F, 0x01, 0x00, 0xF7][..], Some(Gs)),
+            (&[0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x42, 0xF7][..], None),
             (&XG_ON[..], Some(Xg)),
             (&[0x43, 0x20, 0x4C, 0x00, 0x00, 0x7E, 0x00, 0xF7][..], None),
             (&[0x7F, 0x7F, 0x04, 0x01, 0x00, 0x7F, 0xF7][..], None),
@@ -4661,44 +4076,23 @@ mod tests {
         ] {
             assert_eq!(classify_reset(bytes), want, "{bytes:02X?}");
         }
-        assert_eq!(
-            ResetPolicy::from_key("send_changed"),
-            Some(ResetPolicy::SendChanged)
-        );
+        assert_eq!(ResetPolicy::from_key("send_changed"), Some(ResetPolicy::SendChanged));
         assert_eq!(ResetPolicy::from_key("never"), None);
         assert_eq!(ResetPolicy::default(), ResetPolicy::Skip);
     }
 
-    /// A song with a GS reset at 0 and 200, an XG reset at 300 and 400,
-    /// program 11 on channel 1 at 0 (after the first reset) and at 100,
-    /// program 21 at 250 — and notes so it plays.
+    /// A song with a GS reset at 0 and 200, an XG reset at 300 and 400, program 11 on channel 1 at 0 (after the first
+    /// reset) and at 100, program 21 at 250 — and notes so it plays.
     fn reset_doc() -> PlumDocument {
         let mut d = PlumDocument::new_project("r".into(), Bpm::DEFAULT, 480);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[note(0, 600, 60, 90, 0)], false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(0, 600, 60, 90, 0)], false).unwrap();
         let ev = &mut d.track_mut(0).unwrap().events;
         let sysex = |tick: u64, bytes: &[u8], ev: &mut crate::model::events::EventStore| {
             let payload = ev.store_payload(bytes).unwrap();
-            ev.push(RawEvent {
-                tick,
-                anchor: 0,
-                kind: RawKind::SysEx { payload },
-            })
-            .unwrap();
+            ev.push(RawEvent { tick, anchor: 0, kind: RawKind::SysEx { payload } }).unwrap();
         };
         let ch = |tick: u64, st: u8, a: u8, ev: &mut crate::model::events::EventStore| {
-            ev.push(RawEvent {
-                tick,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status: st,
-                    data: [a, 0],
-                },
-            })
-            .unwrap();
+            ev.push(RawEvent { tick, anchor: 0, kind: RawKind::Channel { status: st, data: [a, 0] } }).unwrap();
         };
         sysex(0, &GS_RESET, ev);
         ch(0, 0xC0, 10, ev);
@@ -4711,10 +4105,7 @@ mod tests {
     }
 
     fn policy(p: ResetPolicy) -> SchedulerLimits {
-        processed(EventProcessing {
-            resets: p,
-            ..EventProcessing::default()
-        })
+        processed(EventProcessing { resets: p, ..EventProcessing::default() })
     }
 
     fn system_msgs(r: &Rec) -> Vec<(u64, Vec<u8>)> {
@@ -4727,9 +4118,8 @@ mod tests {
             .collect()
     }
 
-    /// B2-F12B: by default no reset is sent (as before); `Send` sends every
-    /// one as it is (before the channel events of its tick); `SendChanged`
-    /// sends the first and every change of mode and ignores repeats.
+    /// B2-F12B: by default no reset is sent (as before); `Send` sends every one as it is (before the channel events of
+    /// its tick); `SendChanged` sends the first and every change of mode and ignores repeats.
     #[test]
     fn system_resets_are_skipped_by_default_and_sent_when_asked() {
         let d = reset_doc();
@@ -4752,36 +4142,23 @@ mod tests {
         assert_eq!(sent[0].1, gs, "the message itself, F0 ... F7");
         assert_eq!((st.resets_sent, st.resets_ignored), (4, 0));
         // The reset at tick 0 comes before the program change at tick 0.
-        let first = send
-            .msgs
-            .iter()
-            .position(|(_, m)| matches!(m, Msg::System(_)))
-            .unwrap();
-        let prog = send
-            .msgs
-            .iter()
-            .position(|(_, m)| *m == Msg::Ch(0xC0, 10, 0))
-            .unwrap();
+        let first = send.msgs.iter().position(|(_, m)| matches!(m, Msg::System(_))).unwrap();
+        let prog = send.msgs.iter().position(|(_, m)| *m == Msg::Ch(0xC0, 10, 0)).unwrap();
         assert!(first < prog);
         let (changed, st) = play(policy(ResetPolicy::SendChanged));
         assert_eq!(system_msgs(&changed).len(), 2, "GS at 0, XG at 300");
         assert_eq!((st.resets_sent, st.resets_ignored), (2, 2));
         // Notes and controllers are the same in every case.
         let rest = |r: &Rec| -> Vec<Msg> {
-            r.msgs
-                .iter()
-                .filter(|(_, m)| !matches!(m, Msg::System(_)))
-                .map(|(_, m)| m.clone())
-                .collect()
+            r.msgs.iter().filter(|(_, m)| !matches!(m, Msg::System(_))).map(|(_, m)| m.clone()).collect()
         };
         assert_eq!(rest(&send), rest(&skip));
         assert_eq!(rest(&changed), rest(&skip));
     }
 
-    /// B2-F12B, before / after state: a seek or a loop wrap restores the
-    /// channel state the outputs have — a sent reset clears the programs set
-    /// before it (`Send`), an ignored repeat keeps them (`SendChanged`, the
-    /// stated risk), and without resets the state is as before.
+    /// B2-F12B, before / after state: a seek or a loop wrap restores the channel state the outputs have — a sent reset
+    /// clears the programs set before it (`Send`), an ignored repeat keeps them (`SendChanged`, the stated risk), and
+    /// without resets the state is as before.
     #[test]
     fn seeks_and_loops_restore_the_state_the_sent_resets_leave() {
         let d = reset_doc();
@@ -4800,48 +4177,22 @@ mod tests {
         };
         // At 220: Skip keeps program 11; Send's GS reset at 200 cleared it;
         // SendChanged ignored that repeat, so 11 stays.
-        assert_eq!(
-            programs_after_seek(SchedulerLimits::default(), 220),
-            vec![11]
-        );
-        assert_eq!(
-            programs_after_seek(policy(ResetPolicy::Send), 220),
-            Vec::<u8>::new()
-        );
-        assert_eq!(
-            programs_after_seek(policy(ResetPolicy::SendChanged), 220),
-            vec![11]
-        );
+        assert_eq!(programs_after_seek(SchedulerLimits::default(), 220), vec![11]);
+        assert_eq!(programs_after_seek(policy(ResetPolicy::Send), 220), Vec::<u8>::new());
+        assert_eq!(programs_after_seek(policy(ResetPolicy::SendChanged), 220), vec![11]);
         // At 350: the XG reset at 300 is a change, sent by both: program 20
         // (set at 250) is gone; without resets it stays.
-        assert_eq!(
-            programs_after_seek(SchedulerLimits::default(), 350),
-            vec![20]
-        );
-        assert_eq!(
-            programs_after_seek(policy(ResetPolicy::Send), 350),
-            Vec::<u8>::new()
-        );
-        assert_eq!(
-            programs_after_seek(policy(ResetPolicy::SendChanged), 350),
-            Vec::<u8>::new()
-        );
+        assert_eq!(programs_after_seek(SchedulerLimits::default(), 350), vec![20]);
+        assert_eq!(programs_after_seek(policy(ResetPolicy::Send), 350), Vec::<u8>::new());
+        assert_eq!(programs_after_seek(policy(ResetPolicy::SendChanged), 350), Vec::<u8>::new());
         let c = &idx.controls[0];
         assert_eq!(c.mode_before(350), Some(SystemMode::Xg));
-        assert_eq!(
-            c.last_sent_reset_before(250, ResetPolicy::SendChanged),
-            Some(0)
-        );
+        assert_eq!(c.last_sent_reset_before(250, ResetPolicy::SendChanged), Some(0));
         assert_eq!(c.last_sent_reset_before(250, ResetPolicy::Send), Some(200));
-        // A loop from 350 back to 150 moves the channel to its state at 150
-        // under each policy (program 11 there with Skip / SendChanged; with
-        // Send too, as 150 is before the second reset) and repeats the
-        // resets in the loop each time round.
-        for p in [
-            ResetPolicy::Skip,
-            ResetPolicy::Send,
-            ResetPolicy::SendChanged,
-        ] {
+        // A loop from 350 back to 150 moves the channel to its state at 150 under each policy (program 11 there with
+        // Skip / SendChanged; with Send too, as 150 is before the second reset) and repeats the resets in the loop each
+        // time round.
+        for p in [ResetPolicy::Skip, ResetPolicy::Send, ResetPolicy::SendChanged] {
             let mut s = Scheduler::new(Arc::clone(&idx), policy(p));
             let mut r = Rec::default();
             s.set_loop(Some((150, 350)));
@@ -4857,14 +4208,8 @@ mod tests {
                 s.advance(64, &mut r);
             }
             let second: Vec<Msg> = r.msgs[at_wrap..].iter().map(|(_, m)| m.clone()).collect();
-            assert!(
-                second.contains(&Msg::Ch(0xC0, 11, 0)),
-                "{p:?}: program 11 back at the loop start"
-            );
-            let resets = second
-                .iter()
-                .filter(|m| matches!(m, Msg::System(_)))
-                .count();
+            assert!(second.contains(&Msg::Ch(0xC0, 11, 0)), "{p:?}: program 11 back at the loop start");
+            let resets = second.iter().filter(|m| matches!(m, Msg::System(_))).count();
             let want = match p {
                 ResetPolicy::Skip => 0,
                 ResetPolicy::Send => 2,
@@ -4874,41 +4219,22 @@ mod tests {
         }
     }
 
-    /// B2-F12 preflight: one pass over what playback hears — notes outside
-    /// the 88 keys off the drum channel, notes in a band, resets and repeats;
-    /// muted notes are not counted.
+    /// B2-F12 preflight: one pass over what playback hears — notes outside the 88 keys off the drum channel, notes in a
+    /// band, resets and repeats; muted notes are not counted.
     #[test]
     fn the_preflight_counts_what_each_option_would_act_on() {
         let mut d = reset_doc(); // key 60 v90 at 0, GS GS XG XG
-        let mut extra = vec![
-            note(10, 10, 15, 5, 0),
-            note(20, 10, 15, 5, 9),
-            note(30, 10, 110, 127, 0),
-        ];
+        let mut extra = vec![note(10, 10, 15, 5, 0), note(20, 10, 15, 5, 9), note(30, 10, 110, 127, 0)];
         extra[2].attrs = extra[2].attrs.with_muted(true);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&extra, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&extra, false).unwrap();
         let p = EventProcessing::preflight(&d, (1, 10));
-        assert_eq!(
-            p,
-            Preflight {
-                notes: 3,
-                outside_keys: 1,
-                in_band: 2,
-                resets: 4,
-                repeated_resets: 2,
-            }
-        );
+        assert_eq!(p, Preflight { notes: 3, outside_keys: 1, in_band: 2, resets: 4, repeated_resets: 2 });
         assert_eq!(EventProcessing::preflight(&d, (90, 90)).in_band, 1);
     }
 }
 
-/// V09-S07: placements play exactly like the same music written into plain
-/// tracks ("flattened"): moved, windowed, muted, removed and linked clips,
-/// owned contents, track corrections, seeks, loops and Mute / Solo changes.
+/// V09-S07: placements play exactly like the same music written into plain tracks ("flattened"): moved, windowed,
+/// muted, removed and linked clips, owned contents, track corrections, seeks, loops and Mute / Solo changes.
 #[cfg(test)]
 mod clip_tests {
     use super::*;
@@ -5004,8 +4330,7 @@ mod clip_tests {
     #[test]
     fn corrections_apply_after_placement() {
         let mut d = clipped();
-        // Track 3 (hosting a linked instance) gets a tick, key and gate
-        // correction from measure 2.
+        // Track 3 (hosting a linked instance) gets a tick, key and gate correction from measure 2.
         let t = d.track_mut(2).unwrap();
         let end = t.end_of_track_tick;
         let props = TrackProps {
@@ -5026,10 +4351,7 @@ mod clip_tests {
         let mut named = d.clone();
         // A named primary at the identity is a record, but plays the same.
         let t0 = named.track(0).unwrap().id();
-        named.clips_mut().set_placement(ClipPlacement {
-            name: Some("Intro".into()),
-            ..ClipPlacement::primary(t0)
-        });
+        named.clips_mut().set_placement(ClipPlacement { name: Some("Intro".into()), ..ClipPlacement::primary(t0) });
         assert!(PlaybackIndex::build(&d, 48_000).lanes.is_empty());
         assert_eq!(run(&d, &script()), run(&named, &script()));
     }

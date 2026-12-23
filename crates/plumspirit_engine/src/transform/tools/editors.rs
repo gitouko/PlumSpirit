@@ -1,8 +1,8 @@
 //! PlumSpirit note editors on the platform: Humanize, Transpose (Wave B) and the
 //! other editors (Note Properties, Legato, Join, Group, Note Repeat — Wave H).
 
-use super::super::boundary::{self, Boundary, PitchPolicy};
-use super::super::output::{Lane, MAX_EVENTS, Mark};
+use super::super::boundary::{self, PitchPolicy};
+use super::super::output::{Lane, Mark};
 use super::super::param::*;
 use super::super::registry::{BuildCtx, Family, FunctionSpec, ToolDef, ToolSpec};
 use super::super::rng::{Distribution, Rng, hash, note_key, salt};
@@ -15,18 +15,13 @@ use super::super::shared::tempo_time::TempoTime;
 use super::super::sweep::{PerLevel, Rebuild};
 use super::super::theory::{KEY_NAMES, Scale, SnapMode, scale_names};
 use super::super::{Ctx, FLAG_MUTED, Growth, Kernel, Output, Source, TNote, TransformError};
-use super::{
-    Contextual, Pointwise, art_grid_values, boxed, note_value, per_track, pos, smooth_noise,
-};
+use super::{Contextual, Pointwise, art_grid_values, boxed, note_value, per_track, pos, smooth_noise};
+use crate::transform::shared::fast_hash::{FastMap, FastSet};
 use crate::view::grid::MeterMap;
 
 // ================================================================ Humanize
 
-pub const HUMANIZE: ToolDef = ToolDef {
-    id: "humanize",
-    spec: humanize_spec,
-    build: humanize_build,
-};
+pub const HUMANIZE: ToolDef = ToolDef { id: "humanize", spec: humanize_spec, build: humanize_build };
 
 const GATE_UNITS: &[&str] = &["Ticks", "Percent of length"];
 /// n01: where the rubato warp returns to the written time.
@@ -41,278 +36,101 @@ const HUMANIZE_HELP: &[(&str, &str)] = &[
         "The earliest a note may move, in ticks (negative = earlier); each note's offset is drawn between Min and Max.",
     ),
     ("tick.max", "The latest a note may move, in ticks."),
-    (
-        "gate.unit",
-        "Whether the length corrections below are in ticks or in percent of each note's length.",
-    ),
-    (
-        "gate.min",
-        "The most a note may be shortened (negative) or the least it is lengthened.",
-    ),
+    ("gate.unit", "Whether the length corrections below are in ticks or in percent of each note's length."),
+    ("gate.min", "The most a note may be shortened (negative) or the least it is lengthened."),
     ("gate.max", "The most a note may be lengthened."),
     ("vel.min", "The lowest velocity change (negative = softer)."),
     ("vel.max", "The highest velocity change."),
-    (
-        "a1",
-        "Draws the random offsets in steps, so they land on multiples of the steps below.",
-    ),
-    (
-        "a1.step",
-        "Timing offsets are rounded to multiples of this many ticks.",
-    ),
-    (
-        "a1.vstep",
-        "Velocity changes are rounded to multiples of this.",
-    ),
-    (
-        "a2",
-        "Draws the offsets from a bell curve: most notes change a little, few a lot.",
-    ),
-    (
-        "a2.sigma",
-        "How wide the bell is, as a share of half the range (small = most notes stay close to the middle).",
-    ),
-    (
-        "a3",
-        "Draws the offsets from a triangle, peaking at a chosen place in the range.",
-    ),
-    (
-        "a3.mode",
-        "Where the triangle peaks: −1 = at Min, 0 = in the middle, 1 = at Max.",
-    ),
+    ("a1", "Draws the random offsets in steps, so they land on multiples of the steps below."),
+    ("a1.step", "Timing offsets are rounded to multiples of this many ticks."),
+    ("a1.vstep", "Velocity changes are rounded to multiples of this."),
+    ("a2", "Draws the offsets from a bell curve: most notes change a little, few a lot."),
+    ("a2.sigma", "How wide the bell is, as a share of half the range (small = most notes stay close to the middle)."),
+    ("a3", "Draws the offsets from a triangle, peaking at a chosen place in the range."),
+    ("a3.mode", "Where the triangle peaks: −1 = at Min, 0 = in the middle, 1 = at Max."),
     (
         "a4",
         "Makes the offsets drift smoothly over time, so neighboring notes move alike (like a player's tempo wander).",
     ),
-    (
-        "a4.len",
-        "How many ticks the drift takes to change course (longer = slower, smoother wander).",
-    ),
-    (
-        "a4.mix",
-        "Blends independent random offsets (0) with the smooth drift (1).",
-    ),
-    (
-        "a5",
-        "Gives every note of a chord the same random offsets, so chords stay together.",
-    ),
-    (
-        "a5.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "a6",
-        "Varies dense passages more (or less) than sparse ones.",
-    ),
-    (
-        "a6.window",
-        "The time, in ticks, around each note over which density is measured.",
-    ),
-    (
-        "a6.amount",
-        "+ gives denser passages more variation; − less.",
-    ),
+    ("a4.len", "How many ticks the drift takes to change course (longer = slower, smoother wander)."),
+    ("a4.mix", "Blends independent random offsets (0) with the smooth drift (1)."),
+    ("a5", "Gives every note of a chord the same random offsets, so chords stay together."),
+    ("a5.tol", "Notes that start within this many ticks of each other count as one chord."),
+    ("a6", "Varies dense passages more (or less) than sparse ones."),
+    ("a6.window", "The time, in ticks, around each note over which density is measured."),
+    ("a6.amount", "+ gives denser passages more variation; − less."),
     ("a7", "Makes louder notes looser in time (or tighter)."),
-    (
-        "a7.amount",
-        "+ makes loud notes vary more in time and soft ones less; − the reverse.",
-    ),
-    (
-        "a8",
-        "Changes the amount of variation across the selection.",
-    ),
-    (
-        "a8.curve",
-        "The amount from the selection's start (left) to its end (right): 0 = none, 1 = the full ranges.",
-    ),
-    (
-        "a9",
-        "Gives each subchannel its own timing bias and amount of variation.",
-    ),
-    (
-        "a9.bias",
-        "A fixed timing offset for each subchannel in turn, in ticks (+ later, − earlier).",
-    ),
-    (
-        "a9.scale",
-        "The amount of variation for each subchannel in turn, in percent (100 = as set).",
-    ),
+    ("a7.amount", "+ makes loud notes vary more in time and soft ones less; − the reverse."),
+    ("a8", "Changes the amount of variation across the selection."),
+    ("a8.curve", "The amount from the selection's start (left) to its end (right): 0 = none, 1 = the full ranges."),
+    ("a9", "Gives each subchannel its own timing bias and amount of variation."),
+    ("a9.bias", "A fixed timing offset for each subchannel in turn, in ticks (+ later, − earlier)."),
+    ("a9.scale", "The amount of variation for each subchannel in turn, in percent (100 = as set)."),
     (
         "a10",
         "Repeats the same random feel every period: notes at the same place in the period (and the same pitch class) get the same offsets.",
     ),
-    (
-        "a10.period",
-        "The length, in ticks, after which the random feel repeats.",
-    ),
+    ("a10.period", "The length, in ticks, after which the random feel repeats."),
     (
         "n01",
         "Speeds up and slows down the music smoothly in real time (rubato), returning to the written time at anchors.",
     ),
-    (
-        "n01.depth",
-        "The most a note is pushed early or late by the rubato, in milliseconds.",
-    ),
+    ("n01.depth", "The most a note is pushed early or late by the rubato, in milliseconds."),
     ("n01.period", "How long one rubato swell lasts, in ticks."),
     (
         "n01.anchor",
         "Where the rubato is back in time: at bar lines, at phrase ends (rests of a beat or more), or nowhere.",
     ),
-    (
-        "n01.shape",
-        "Smooth Noise wanders at random (seeded); Drawn Curve follows the curve below.",
-    ),
-    (
-        "n01.curve",
-        "For Drawn Curve: the push over one period (½ = in time, 1 = latest, 0 = earliest).",
-    ),
-    (
-        "n02",
-        "Plays the low and high hands with their own timing, like a pianist.",
-    ),
-    (
-        "n02.split",
-        "The lowest key of the high hand; lower notes belong to the low hand.",
-    ),
-    (
-        "n02.low",
-        "The low hand's timing offset, in ticks (+ later).",
-    ),
-    (
-        "n02.high",
-        "The high hand's timing offset, in ticks (+ later).",
-    ),
-    (
-        "n02.spread",
-        "A random timing spread for each hand, in ticks.",
-    ),
-    (
-        "n03",
-        "Shapes each phrase's velocities in an arc, like a phrase rising and falling.",
-    ),
-    (
-        "n03.depth",
-        "How many velocity steps the arc adds at its peak (and takes away where the shape is low).",
-    ),
+    ("n01.shape", "Smooth Noise wanders at random (seeded); Drawn Curve follows the curve below."),
+    ("n01.curve", "For Drawn Curve: the push over one period (½ = in time, 1 = latest, 0 = earliest)."),
+    ("n02", "Plays the low and high hands with their own timing, like a pianist."),
+    ("n02.split", "The lowest key of the high hand; lower notes belong to the low hand."),
+    ("n02.low", "The low hand's timing offset, in ticks (+ later)."),
+    ("n02.high", "The high hand's timing offset, in ticks (+ later)."),
+    ("n02.spread", "A random timing spread for each hand, in ticks."),
+    ("n03", "Shapes each phrase's velocities in an arc, like a phrase rising and falling."),
+    ("n03.depth", "How many velocity steps the arc adds at its peak (and takes away where the shape is low)."),
     (
         "n03.shape",
         "The arc across each phrase (½ = unchanged, 1 = the full depth added, 0 = the full depth taken away).",
     ),
-    (
-        "n03.rest",
-        "A silence at least this long, in ticks, begins a new phrase.",
-    ),
-    (
-        "n03.vary",
-        "How much the arc's depth varies from phrase to phrase (seeded).",
-    ),
-    (
-        "n04",
-        "Accents notes by their place in the bar: each grid position adds or removes velocity.",
-    ),
+    ("n03.rest", "A silence at least this long, in ticks, begins a new phrase."),
+    ("n03.vary", "How much the arc's depth varies from phrase to phrase (seeded)."),
+    ("n04", "Accents notes by their place in the bar: each grid position adds or removes velocity."),
     ("n04.grid", "The grid the bar is divided into."),
-    (
-        "n04.accents",
-        "The velocity change of each grid position in turn, from the bar line; the list repeats.",
-    ),
-    (
-        "n04.spread",
-        "A random velocity spread added to every accent.",
-    ),
-    (
-        "n05",
-        "Tires on fast repeated notes of a key: each repeat gets softer and looser until a rest.",
-    ),
-    (
-        "n05.rate",
-        "Repeats faster than this many per second count as tiring.",
-    ),
+    ("n04.accents", "The velocity change of each grid position in turn, from the bar line; the list repeats."),
+    ("n04.spread", "A random velocity spread added to every accent."),
+    ("n05", "Tires on fast repeated notes of a key: each repeat gets softer and looser until a rest."),
+    ("n05.rate", "Repeats faster than this many per second count as tiring."),
     ("n05.loss", "The velocity lost with each tiring repeat."),
-    (
-        "n05.loose",
-        "How much the timing variation grows with each tiring repeat.",
-    ),
-    (
-        "n05.rest",
-        "A rest at least this long, in ticks, on that key restores full strength.",
-    ),
-    (
-        "n06",
-        "Adds copies of the notes as extra players, each with its own timing and velocity.",
-    ),
-    (
-        "n06.players",
-        "How many extra players copy the part (the original notes stay as they are).",
-    ),
-    (
-        "n06.spread",
-        "The most a copy's timing differs from the original, in ticks.",
-    ),
-    (
-        "n06.vel",
-        "The most a copy's velocity differs from the original.",
-    ),
-    (
-        "n06.step",
-        "Puts each player this many subchannels further along, so players can be colored apart.",
-    ),
-    (
-        "n07",
-        "Makes notes after a big leap land a little off, by the size of the leap.",
-    ),
+    ("n05.loose", "How much the timing variation grows with each tiring repeat."),
+    ("n05.rest", "A rest at least this long, in ticks, on that key restores full strength."),
+    ("n06", "Adds copies of the notes as extra players, each with its own timing and velocity."),
+    ("n06.players", "How many extra players copy the part (the original notes stay as they are)."),
+    ("n06.spread", "The most a copy's timing differs from the original, in ticks."),
+    ("n06.vel", "The most a copy's velocity differs from the original."),
+    ("n06.step", "Puts each player this many subchannels further along, so players can be colored apart."),
+    ("n07", "Makes notes after a big leap land a little off, by the size of the leap."),
     ("n07.per", "The timing error per octave of leap, in ticks."),
     ("n07.dir", "Late only, or early or late at random."),
     ("n07.most", "The largest timing error, in ticks."),
-    (
-        "n08",
-        "Varies notes on the grid less than notes off it (or the reverse).",
-    ),
+    ("n08", "Varies notes on the grid less than notes off it (or the reverse)."),
     ("n08.grid", "The grid that decides which notes are on it."),
-    (
-        "n08.on",
-        "The amount of variation for notes on the grid (100 % = as set).",
-    ),
+    ("n08.on", "The amount of variation for notes on the grid (100 % = as set)."),
     ("n08.off", "The amount of variation for notes off the grid."),
-    (
-        "n09",
-        "Lets the swing drift slowly between two amounts over time.",
-    ),
+    ("n09", "Lets the swing drift slowly between two amounts over time."),
     ("n09.unit", "The note value whose pairs are swung."),
-    (
-        "n09.lo",
-        "The straightest the swing gets (50 % = straight).",
-    ),
-    (
-        "n09.hi",
-        "The heaviest the swing gets (66 % = triplet swing).",
-    ),
-    (
-        "n09.period",
-        "How long, in ticks, the swing takes to drift from one end toward the other.",
-    ),
-    (
-        "n10",
-        "Overlaps small steps between consecutive notes a little, as fingers do in legato playing.",
-    ),
+    ("n09.lo", "The straightest the swing gets (50 % = straight)."),
+    ("n09.hi", "The heaviest the swing gets (66 % = triplet swing)."),
+    ("n09.period", "How long, in ticks, the swing takes to drift from one end toward the other."),
+    ("n10", "Overlaps small steps between consecutive notes a little, as fingers do in legato playing."),
     ("n10.short", "The shortest overlap, in ticks."),
     ("n10.long", "The longest overlap, in ticks."),
     ("n10.steps", "Only steps up to this many semitones overlap."),
-    (
-        "n11",
-        "Rolls chords slightly, so their notes start a few ticks apart.",
-    ),
-    (
-        "n11.spread",
-        "The longest roll, in ticks, from the chord's first note to its last.",
-    ),
-    (
-        "n11.up",
-        "The chance a chord rolls upward (from its lowest note) rather than downward.",
-    ),
-    (
-        "n11.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
+    ("n11", "Rolls chords slightly, so their notes start a few ticks apart."),
+    ("n11.spread", "The longest roll, in ticks, from the chord's first note to its last."),
+    ("n11.up", "The chance a chord rolls upward (from its lowest note) rather than downward."),
+    ("n11.tol", "Notes that start within this many ticks of each other count as one chord."),
 ];
 
 fn humanize_spec() -> ToolSpec {
@@ -339,43 +157,13 @@ fn humanize_spec() -> ToolSpec {
         ticks("a5.tol", "Chord tolerance", 0, 1_000_000, 0).adv(5),
         adv_switch(6, "Density-aware variance"),
         ticks("a6.window", "Density window", 1, u64::MAX >> 2, 960).adv(6),
-        float(
-            "a6.amount",
-            "Denser → more (+) / less (−)",
-            -1.0,
-            1.0,
-            0.5,
-            "",
-        )
-        .adv(6),
+        float("a6.amount", "Denser → more (+) / less (−)", -1.0, 1.0, 0.5, "").adv(6),
         adv_switch(7, "Velocity-linked timing"),
-        float(
-            "a7.amount",
-            "Louder → looser (+) / tighter (−)",
-            -1.0,
-            1.0,
-            0.5,
-            "",
-        )
-        .adv(7),
+        float("a7.amount", "Louder → looser (+) / tighter (−)", -1.0, 1.0, 0.5, "").adv(7),
         adv_switch(8, "Envelope over time"),
-        curve(
-            "a8.curve",
-            "Amount across the selection",
-            Curve::line(0.0, 1.0),
-        )
-        .overshoot()
-        .adv(8),
+        curve("a8.curve", "Amount across the selection", Curve::line(0.0, 1.0)).overshoot().adv(8),
         adv_switch(9, "Per-subchannel profiles"),
-        list(
-            "a9.bias",
-            "Tick bias by subchannel",
-            -1_000_000,
-            1_000_000,
-            4096,
-            &[],
-        )
-        .adv(9),
+        list("a9.bias", "Tick bias by subchannel", -1_000_000, 1_000_000, 4096, &[]).adv(9),
         list("a9.scale", "Amount % by subchannel", 0, 1000, 4096, &[]).adv(9),
         adv_switch(10, "Transferable fingerprint"),
         ticks("a10.period", "Fingerprint period", 1, u64::MAX >> 2, 3840).adv(10),
@@ -397,43 +185,18 @@ fn humanize_spec() -> ToolSpec {
         ticks("n02.spread", "Hand spread", 0, 1 << 30, 10),
         flag("n03", "Phrase dynamics", false),
         int("n03.depth", "Arc depth", 0, 64, 16),
-        curve(
-            "n03.shape",
-            "Arc shape (½ = unchanged)",
-            Curve::smooth(vec![(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]),
-        )
-        .overshoot(),
+        curve("n03.shape", "Arc shape (½ = unchanged)", Curve::smooth(vec![(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]))
+            .overshoot(),
         ticks("n03.rest", "Phrase split rest", 0, 1 << 40, 480),
-        float(
-            "n03.vary",
-            "Variation between phrases",
-            0.0,
-            100.0,
-            25.0,
-            "%",
-        ),
+        float("n03.vary", "Variation between phrases", 0.0, 100.0, 25.0, "%"),
         flag("n04", "Metric accents", false),
         choice("n04.grid", "Accent grid", art_grid_values(), 2),
-        list(
-            "n04.accents",
-            "Accent per position",
-            -64,
-            64,
-            64,
-            &[10, -4, 4, -4],
-        ),
+        list("n04.accents", "Accent per position", -64, 64, 64, &[10, -4, 4, -4]),
         int("n04.spread", "Accent spread", 0, 32, 4),
         flag("n05", "Repetition fatigue", false),
         float("n05.rate", "Rate threshold", 1.0, 100.0, 8.0, "/s"),
         float("n05.loss", "Velocity loss per repeat", 0.0, 20.0, 2.0, ""),
-        float(
-            "n05.loose",
-            "Looseness gain per repeat",
-            0.0,
-            50.0,
-            10.0,
-            "%",
-        ),
+        float("n05.loose", "Looseness gain per repeat", 0.0, 50.0, 10.0, "%"),
         ticks("n05.rest", "Recovery rest", 0, 1 << 40, 480),
         flag("n06", "Ensemble copies", false),
         int("n06.players", "Players", 1, 8, 2),
@@ -471,15 +234,8 @@ fn humanize_spec() -> ToolSpec {
         summary: "Randomly varies start times, lengths and velocities within the given ranges (repeatable with the seed).",
         params: p,
         advanced: vec![
-            "Uniform, stepped",
-            "Gaussian",
-            "Triangular",
-            "Correlated random walk",
-            "Chord lock",
-            "Density-aware variance",
-            "Velocity-linked timing",
-            "Envelope over time",
-            "Per-subchannel profiles",
+            "Uniform, stepped", "Gaussian", "Triangular", "Correlated random walk", "Chord lock",
+            "Density-aware variance", "Velocity-linked timing", "Envelope over time", "Per-subchannel profiles",
             "Transferable fingerprint",
         ],
         // Orders = the run order (docs/TRANSFORM_ENGINE.md "Humanize"):
@@ -506,9 +262,8 @@ fn humanize_spec() -> ToolSpec {
     }
 }
 
-/// Humanize's v0.9 functions declared by id (TOOL_CATALOG `humanize` n01 …
-/// n11). `None` = switched off; with every one off the kernel is the v0.8
-/// one.
+/// Humanize's v0.9 functions declared by id (TOOL_CATALOG `humanize` n01 … n11). `None` = switched off; with every one
+/// off the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct HumNew {
     /// n01: the monotone real-time warp.
@@ -546,35 +301,14 @@ impl HumNew {
         HumNew {
             rubato: p.flag("n01").then(|| Rubato::new(p, ctx)),
             hands: p.flag("n02").then(|| {
-                (
-                    p.int("n02.split").clamp(0, 255) as u8,
-                    p.int("n02.low"),
-                    p.int("n02.high"),
-                    p.ticks("n02.spread"),
-                )
+                (p.int("n02.split").clamp(0, 255) as u8, p.int("n02.low"), p.int("n02.high"), p.ticks("n02.spread"))
             }),
-            arc: p.flag("n03").then(|| {
-                (
-                    p.int("n03.depth") as f64,
-                    p.curve("n03.shape"),
-                    p.ticks("n03.rest"),
-                    pct("n03.vary"),
-                )
-            }),
-            accents: p.flag("n04").then(|| {
-                (
-                    grid("n04.grid"),
-                    p.list("n04.accents"),
-                    p.int("n04.spread") as f64,
-                )
-            }),
+            arc: p
+                .flag("n03")
+                .then(|| (p.int("n03.depth") as f64, p.curve("n03.shape"), p.ticks("n03.rest"), pct("n03.vary"))),
+            accents: p.flag("n04").then(|| (grid("n04.grid"), p.list("n04.accents"), p.int("n04.spread") as f64)),
             fatigue: p.flag("n05").then(|| {
-                (
-                    1e6 / p.float("n05.rate").max(1.0),
-                    p.float("n05.loss"),
-                    pct("n05.loose"),
-                    p.ticks("n05.rest"),
-                )
+                (1e6 / p.float("n05.rate").max(1.0), p.float("n05.loss"), pct("n05.loose"), p.ticks("n05.rest"))
             }),
             ensemble: p.flag("n06").then(|| {
                 (
@@ -584,16 +318,8 @@ impl HumNew {
                     p.int("n06.step"),
                 )
             }),
-            leap: p.flag("n07").then(|| {
-                (
-                    p.ticks("n07.per"),
-                    p.choice("n07.dir") == 1,
-                    p.ticks("n07.most"),
-                )
-            }),
-            grid: p
-                .flag("n08")
-                .then(|| (grid("n08.grid"), pct("n08.on"), pct("n08.off"))),
+            leap: p.flag("n07").then(|| (p.ticks("n07.per"), p.choice("n07.dir") == 1, p.ticks("n07.most"))),
+            grid: p.flag("n08").then(|| (grid("n08.grid"), pct("n08.on"), pct("n08.off"))),
             swing: p.flag("n09").then(|| {
                 let (a, b) = (pct("n09.lo"), pct("n09.hi"));
                 (grid("n09.unit"), a.min(b), a.max(b), p.ticks("n09.period"))
@@ -602,9 +328,7 @@ impl HumNew {
                 let (a, b) = (p.ticks("n10.short"), p.ticks("n10.long"));
                 (a.min(b), a.max(b), p.int("n10.steps").clamp(0, 12) as u8)
             }),
-            roll: p
-                .flag("n11")
-                .then(|| (p.ticks("n11.spread"), pct("n11.up"), p.ticks("n11.tol"))),
+            roll: p.flag("n11").then(|| (p.ticks("n11.spread"), pct("n11.up"), p.ticks("n11.tol"))),
             rubato_first: p.sequence(crate::transform::order::HUMANIZE_TIME.members)[0] == "n01",
         }
     }
@@ -626,9 +350,7 @@ impl HumNew {
     /// Whether every switched-on function is a per-note rule (the lazy
     /// viewport preview): the others read the notes around each note.
     fn pointwise(&self) -> bool {
-        self.rubato
-            .as_ref()
-            .is_none_or(|r| r.anchor != ANCHOR_PHRASES)
+        self.rubato.as_ref().is_none_or(|r| r.anchor != ANCHOR_PHRASES)
             && self.arc.is_none()
             && self.fatigue.is_none()
             && self.leap.is_none()
@@ -647,9 +369,7 @@ impl HumNew {
             r = r.saturating_add(unit.saturating_mul(3) / 5 + 1);
         }
         if let Some((_, lo, hi, spread)) = self.hands {
-            r = r
-                .saturating_add(lo.unsigned_abs().max(hi.unsigned_abs()))
-                .saturating_add(spread);
+            r = r.saturating_add(lo.unsigned_abs().max(hi.unsigned_abs())).saturating_add(spread);
         }
         if let Some((_, spread, ..)) = self.ensemble {
             r = r.saturating_add(spread);
@@ -662,10 +382,9 @@ impl HumNew {
 const ANCHOR_BARS: usize = 0;
 const ANCHOR_PHRASES: usize = 1;
 
-/// n01: a warp of performed time that never changes the order of notes —
-/// a displacement of up to the depth (real time) that returns to zero at
-/// every anchor, its amplitude capped so that time plus displacement stays
-/// strictly increasing at the song's fastest tempo.
+/// n01: a warp of performed time that never changes the order of notes — a displacement of up to the depth (real time)
+/// that returns to zero at every anchor, its amplitude capped so that time plus displacement stays strictly increasing
+/// at the song's fastest tempo.
 #[derive(Clone)]
 struct Rubato {
     depth_us: f64,
@@ -704,17 +423,11 @@ impl Rubato {
         at(u) - ((1.0 - u) * at(0.0) + u * at(1.0))
     }
 
-    /// The time of `t` after the warp (`phrase` = the phrase holding `t`
-    /// with phrase anchors: its first start and latest end; `bar` = the bar
-    /// of the last call, reused while `t` lies in it — a note's end mostly
-    /// shares its start's bar).
+    /// The time of `t` after the warp (`phrase` = the phrase holding `t` with phrase anchors: its first start and
+    /// latest end; `bar` = the bar of the last call, reused while `t` lies in it — a note's end mostly shares its
+    /// start's bar).
     fn warp(
-        &self,
-        seed: u64,
-        meter: &MeterMap,
-        tt: &mut TempoTime,
-        t: u64,
-        phrase: Option<(u64, u64)>,
+        &self, seed: u64, meter: &MeterMap, tt: &mut TempoTime, t: u64, phrase: Option<(u64, u64)>,
         bar: &mut Option<(u64, u64)>,
     ) -> u64 {
         use std::f64::consts::PI;
@@ -731,40 +444,24 @@ impl Rubato {
                 Some((a, b)) if b > a && t >= a && t < b => Some((a, b - a)),
                 _ => return t,
             },
-            _ => self
-                .curve
-                .as_ref()
-                .map(|_| (t - t % self.period, self.period)),
+            _ => self.curve.as_ref().map(|_| (t - t % self.period, self.period)),
         };
         let salt = salt_of("n01");
         // The displacement shape in [-1, 1] and its slope bound per tick.
         let (g, slope) = match (&self.curve, seg) {
             (Some(c), Some((a, len))) => {
                 let u = (t - a) as f64 / len as f64;
-                (
-                    Rubato::drawn(c, u).clamp(-1.0, 1.0),
-                    self.slope_u / len as f64 + 2.0 * self.jump,
-                )
+                (Rubato::drawn(c, u).clamp(-1.0, 1.0), self.slope_u / len as f64 + 2.0 * self.jump)
             }
             (None, Some((a, len))) => {
                 let u = (t - a) as f64 / len as f64;
-                (
-                    smooth_noise(seed, salt, t, self.period) * (PI * u).sin(),
-                    PI / self.period as f64 + PI / len as f64,
-                )
+                (smooth_noise(seed, salt, t, self.period) * (PI * u).sin(), PI / self.period as f64 + PI / len as f64)
             }
-            _ => (
-                smooth_noise(seed, salt, t, self.period),
-                PI / self.period as f64,
-            ),
+            _ => (smooth_noise(seed, salt, t, self.period), PI / self.period as f64),
         };
         // Neighbouring ticks are at least 1 / tpus µs apart: a displacement
         // changing by less than that per tick keeps time increasing.
-        let cap = if slope > 0.0 {
-            0.9 / (slope * self.tpus.max(f64::MIN_POSITIVE))
-        } else {
-            f64::INFINITY
-        };
+        let cap = if slope > 0.0 { 0.9 / (slope * self.tpus.max(f64::MIN_POSITIVE)) } else { f64::INFINITY };
         let d = self.depth_us.min(cap) * g;
         if d == 0.0 || !d.is_finite() {
             return t;
@@ -774,10 +471,9 @@ impl Rubato {
     }
 }
 
-/// The slope bound of a drawn rubato per unit of its segment: the curve's
-/// steepest path (a straight segment's slope, the monotone cubic at most
-/// three times its neighbouring secants) doubled (2y − 1) plus the line
-/// through the ends (≤ 2), and the jump where a Repeat curve wraps.
+/// The slope bound of a drawn rubato per unit of its segment: the curve's steepest path (a straight segment's slope,
+/// the monotone cubic at most three times its neighbouring secants) doubled (2y − 1) plus the line through the ends (≤
+/// 2), and the jump where a Repeat curve wraps.
 fn rubato_slope(c: &Curve) -> (f64, f64) {
     let p = &c.points;
     let mut secant: f64 = 0.0;
@@ -793,11 +489,9 @@ fn rubato_slope(c: &Curve) -> (f64, f64) {
     (6.0 * secant + 2.0, jump)
 }
 
-/// n09: `t` on a swung grid — cells of two units from the bar line, the
-/// second unit's start moved to `2 · unit · swing`, the swing wandering
-/// between its bounds by smooth seeded noise over the drift period (one
-/// value per cell). Partial cells at a bar's end stay straight; the map
-/// never changes the order of notes.
+/// n09: `t` on a swung grid — cells of two units from the bar line, the second unit's start moved to `2 · unit ·
+/// swing`, the swing wandering between its bounds by smooth seeded noise over the drift period (one value per cell).
+/// Partial cells at a bar's end stay straight; the map never changes the order of notes.
 fn hum_swing(seed: u64, meter: &MeterMap, t: u64, sw: (u64, f64, f64, u64)) -> u64 {
     let (unit, lo, hi, period) = sw;
     let unit = unit.max(1);
@@ -809,11 +503,7 @@ fn hum_swing(seed: u64, meter: &MeterMap, t: u64, sw: (u64, f64, f64, u64)) -> u
     }
     let a = lo + (hi - lo) * (smooth_noise(seed, salt_of("n09"), cs, period) + 1.0) / 2.0;
     let (o, u) = ((t - cs) as f64, unit as f64);
-    let o2 = if o < u {
-        o * 2.0 * a
-    } else {
-        2.0 * u * a + (o - u) * (2.0 - 2.0 * a)
-    };
+    let o2 = if o < u { o * 2.0 * a } else { 2.0 * u * a + (o - u) * (2.0 - 2.0 * a) };
     cs.saturating_add((o2.round().max(0.0) as u64).min(cell))
 }
 
@@ -830,8 +520,7 @@ fn hum_grid_amount(meter: &MeterMap, t: u64, g: (u64, f64, f64)) -> f64 {
     on + (off - on) * d
 }
 
-/// The entry of `sorted` (ascending by pitch) nearest to `p` (ties: the
-/// lower pitch).
+/// The entry of `sorted` (ascending by pitch) nearest to `p` (ties: the lower pitch).
 fn nearest_pitch(sorted: &[(u8, u32)], p: u8) -> Option<(u8, u32)> {
     let k = sorted.partition_point(|e| e.0 < p);
     match (k.checked_sub(1).map(|j| sorted[j]), sorted.get(k)) {
@@ -856,16 +545,11 @@ fn onset_bounds(notes: &[TNote], idx: &[usize]) -> Vec<usize> {
 /// The unmuted notes of an onset as (pitch, index), sorted.
 fn onset_pitches(notes: &[TNote], g: &[usize], into: &mut Vec<(u8, u32)>) {
     into.clear();
-    into.extend(
-        g.iter()
-            .filter(|&&i| notes[i].flags & FLAG_MUTED == 0)
-            .map(|&i| (notes[i].pitch, i as u32)),
-    );
+    into.extend(g.iter().filter(|&&i| notes[i].flags & FLAG_MUTED == 0).map(|&i| (notes[i].pitch, i as u32)));
     into.sort_unstable();
 }
 
-/// What the whole-source functions found around each note (vectors only
-/// for the functions switched on).
+/// What the whole-source functions found around each note (vectors only for the functions switched on).
 #[derive(Default)]
 struct HumCx {
     /// n01 phrase anchors: the first start and latest end of the phrase.
@@ -941,19 +625,14 @@ impl Humanize {
     /// target is a function's control): `None` without sweeps.
     fn levels(&self, src: &Source) -> Option<PerLevel<Humanize>> {
         let r = self.swept.as_ref()?;
-        Some(r.levels(&self.ctx, src, |p, b| Humanize {
-            new: HumNew::from(p, b.ctx),
-            ..self.clone()
-        }))
+        Some(r.levels(&self.ctx, src, |p, b| Humanize { new: HumNew::from(p, b.ctx), ..self.clone() }))
     }
 
     /// A value in [-1, 1] for property `salt` of note `n`.
     fn draw(&self, n: &TNote, s: u64) -> f64 {
         let key = match (self.fingerprint, self.chord_tol) {
             (Some(period), _) => hash(&[n.start % period, u64::from(n.pitch % 12), 0xF1]),
-            (None, Some(tol)) if s == salt::TICK => {
-                hash(&[n.start / (tol + 1), u64::from(n.track), 0xC4])
-            }
+            (None, Some(tol)) if s == salt::TICK => hash(&[n.start / (tol + 1), u64::from(n.track), 0xC4]),
             _ => note_key(n),
         };
         let mut r = Rng::new(hash(&[self.seed, s, key]));
@@ -961,11 +640,7 @@ impl Humanize {
             // Triangular on [-1, 1] with its peak at m.
             let c = (m + 1.0) / 2.0;
             let u = r.unit();
-            let x = if u < c {
-                (u * c).sqrt()
-            } else {
-                1.0 - ((1.0 - u) * (1.0 - c)).sqrt()
-            };
+            let x = if u < c { (u * c).sqrt() } else { 1.0 - ((1.0 - u) * (1.0 - c)).sqrt() };
             2.0 * x - 1.0
         } else if self.dist == Distribution::Gaussian {
             (r.normal() * self.sigma).clamp(-1.0, 1.0)
@@ -982,16 +657,12 @@ impl Humanize {
     }
 
     fn sub_index(&self, n: &TNote) -> usize {
-        self.subs
-            .get(usize::from(n.track))
-            .and_then(|t| t.iter().position(|s| s.0 == n.sub))
-            .unwrap_or(0)
+        self.subs.get(usize::from(n.track)).and_then(|t| t.iter().position(|s| s.0 == n.sub)).unwrap_or(0)
     }
 
-    /// The frozen (v0.8) jitter of `n`: the tick offset (with the
-    /// subchannel bias), the gate change (ticks or %) and the velocity
-    /// change. `density_scale` scales every amount, `tick_mult` (V09-S36
-    /// n05) the timing amount; at 1 the arithmetic is v0.8's.
+    /// The frozen (v0.8) jitter of `n`: the tick offset (with the subchannel bias), the gate change (ticks or %) and
+    /// the velocity change. `density_scale` scales every amount, `tick_mult` (V09-S36 n05) the timing amount; at 1 the
+    /// arithmetic is v0.8's.
     #[inline(always)]
     fn draws(&self, n: &TNote, density_scale: f64, tick_mult: f64) -> (i64, f64, i64) {
         let mut scale = density_scale;
@@ -1002,11 +673,7 @@ impl Humanize {
         if !self.sub_scale.is_empty() {
             scale *= self.sub_scale[si % self.sub_scale.len()] as f64 / 100.0;
         }
-        let bias = if self.sub_bias.is_empty() {
-            0
-        } else {
-            self.sub_bias[si % self.sub_bias.len()]
-        };
+        let bias = if self.sub_bias.is_empty() { 0 } else { self.sub_bias[si % self.sub_bias.len()] };
         let value = |range: (i64, i64), u: f64, extra: f64| -> f64 {
             let (lo, hi) = (range.0.min(range.1) as f64, range.0.max(range.1) as f64);
             let c = (lo + hi) / 2.0;
@@ -1014,21 +681,14 @@ impl Humanize {
             c + u * h * scale * extra
         };
         let quant = |v: f64, step: i64| -> i64 {
-            if step <= 1 {
-                v.round() as i64
-            } else {
-                ((v / step as f64).round() as i64) * step
-            }
+            if step <= 1 { v.round() as i64 } else { ((v / step as f64).round() as i64) * step }
         };
         let tick_extra = match self.vel_link {
             Some(a) => (1.0 + a * (f64::from(n.vel) / 127.0 * 2.0 - 1.0)).max(0.0),
             None => 1.0,
         } * tick_mult;
         let (tstep, vstep) = self.step.unwrap_or((1, 1));
-        let dt = quant(
-            value(self.tick, self.draw(n, salt::TICK), tick_extra),
-            tstep,
-        ) + bias;
+        let dt = quant(value(self.tick, self.draw(n, salt::TICK), tick_extra), tstep) + bias;
         let dg = value(self.gate, self.draw(n, salt::GATE), 1.0);
         let dv = quant(value(self.vel, self.draw(n, salt::VELOCITY), 1.0), vstep);
         (dt, dg, dv)
@@ -1056,11 +716,9 @@ impl Humanize {
         );
     }
 
-    /// The v0.9 pipeline of one note (docs/TRANSFORM_ENGINE.md
-    /// "Humanize"): the frozen jitter with n08 / n05 setting its amounts,
-    /// then the time maps n09 and n01 on the performed note, the offsets
-    /// (n02, and n07 / n11 from `cx`), the velocity shapes (n03 from `cx`,
-    /// n04, n05).
+    /// The v0.9 pipeline of one note (docs/TRANSFORM_ENGINE.md "Humanize"): the frozen jitter with n08 / n05 setting
+    /// its amounts, then the time maps n09 and n01 on the performed note, the offsets (n02, and n07 / n11 from `cx`),
+    /// the velocity shapes (n03 from `cx`, n04, n05).
     fn plan(&self, n: &TNote, density: f64, cx: &NoteCx, tt: &mut TempoTime) -> HumPlan {
         let nw = &self.new;
         let meter = &self.ctx.meter;
@@ -1085,18 +743,14 @@ impl Humanize {
                     let mut bar = None;
                     let s2 = r.warp(self.seed, meter, tt, s, cx.phrase, &mut bar);
                     let e2 = match u64::try_from(end) {
-                        Ok(e) if dur > 0 => {
-                            i128::from(r.warp(self.seed, meter, tt, e, cx.phrase, &mut bar))
-                        }
+                        Ok(e) if dur > 0 => i128::from(r.warp(self.seed, meter, tt, e, cx.phrase, &mut bar)),
                         _ => i128::from(s2) + dur,
                     };
                     (s2, e2)
                 }
                 None => (s, end),
             };
-            let s3 = nw
-                .swing
-                .map_or(s2, |sw| hum_swing(self.seed, meter, s2, sw));
+            let s3 = nw.swing.map_or(s2, |sw| hum_swing(self.seed, meter, s2, sw));
             start = i128::from(s3);
             end = e2 + i128::from(s3) - i128::from(s2);
         } else if (nw.swing.is_some() || nw.rubato.is_some())
@@ -1111,9 +765,7 @@ impl Humanize {
                     let mut bar = None;
                     let s3 = r.warp(self.seed, meter, tt, s2, cx.phrase, &mut bar);
                     let e3 = match u64::try_from(e2) {
-                        Ok(e) if dur > 0 => {
-                            i128::from(r.warp(self.seed, meter, tt, e, cx.phrase, &mut bar))
-                        }
+                        Ok(e) if dur > 0 => i128::from(r.warp(self.seed, meter, tt, e, cx.phrase, &mut bar)),
                         _ => i128::from(s3) + dur,
                     };
                     (s3, e3)
@@ -1126,14 +778,8 @@ impl Humanize {
         let mut off = cx.dt;
         if let Some((split, lo, hi, spread)) = nw.hands {
             let high = n.pitch >= split;
-            let u = stream(
-                self.seed,
-                salt_of("n02"),
-                &[u64::from(n.track), u64::from(high), n.start],
-            )
-            .unit()
-                * 2.0
-                - 1.0;
+            let u =
+                stream(self.seed, salt_of("n02"), &[u64::from(n.track), u64::from(high), n.start]).unit() * 2.0 - 1.0;
             off += if high { hi } else { lo } + (spread as f64 * u).round() as i64;
         }
         start += i128::from(off);
@@ -1153,8 +799,7 @@ impl Humanize {
         HumPlan { start, end, vel }
     }
 
-    /// n06: the subchannel `steps` table positions after the note's
-    /// (wrapping) and its MIDI channel.
+    /// n06: the subchannel `steps` table positions after the note's (wrapping) and its MIDI channel.
     fn sub_step(&self, n: &TNote, steps: i64) -> (u32, u8) {
         match self.subs.get(usize::from(n.track)) {
             Some(t) if !t.is_empty() && steps != 0 => {
@@ -1165,17 +810,10 @@ impl Humanize {
         }
     }
 
-    /// Emits note `n` through the v0.9 pipeline: [`Humanize::plan`], n10's
-    /// end (`next` = the planned start and pitch of the next onset's
-    /// nearest note), n06's copies.
+    /// Emits note `n` through the v0.9 pipeline: [`Humanize::plan`], n10's end (`next` = the planned start and pitch of
+    /// the next onset's nearest note), n06's copies.
     fn emit9(
-        &self,
-        n: &TNote,
-        density: f64,
-        cx: &NoteCx,
-        next: Option<(i128, u8)>,
-        tt: &mut TempoTime,
-        out: &mut Output,
+        &self, n: &TNote, density: f64, cx: &NoteCx, next: Option<(i128, u8)>, tt: &mut TempoTime, out: &mut Output,
     ) {
         let mut p = self.plan(n, density, cx, tt);
         if let (Some((short, long, steps)), Some((ns, np))) = (self.new.overlap, next) {
@@ -1209,8 +847,7 @@ impl Humanize {
         }
     }
 
-    /// What the whole-source functions read around each note (`lv`: each
-    /// note's settings under Control Sweeps, E0422).
+    /// What the whole-source functions read around each note (`lv`: each note's settings under Control Sweeps, E0422).
     fn context(&self, src: &Source, lv: Option<&PerLevel<Humanize>>) -> HumCx {
         let notes = &src.notes;
         let count = notes.len();
@@ -1218,11 +855,7 @@ impl Humanize {
         let nw_at = |i: usize| lv.map_or(nw, |l| &l.at(i).new);
         let tracks = per_track(src);
         let mut cx = HumCx::default();
-        if nw
-            .rubato
-            .as_ref()
-            .is_some_and(|r| r.anchor == ANCHOR_PHRASES)
-        {
+        if nw.rubato.as_ref().is_some_and(|r| r.anchor == ANCHOR_PHRASES) {
             // Phrase ends: rests of a beat or more (phrase_detect).
             cx.phrase = vec![(0, 0); count];
             for idx in &tracks {
@@ -1246,11 +879,7 @@ impl Humanize {
                     for &i in g {
                         let depth = nw_at(i).arc.as_ref().map_or(0.0, |x| x.0);
                         let d = (depth * (1.0 + vary * r)).max(0.0);
-                        let u = if z > a {
-                            (notes[i].start - a) as f64 / (z - a) as f64
-                        } else {
-                            0.5
-                        };
+                        let u = if z > a { (notes[i].start - a) as f64 / (z - a) as f64 } else { 0.5 };
                         cx.vel[i] = (d * (2.0 * shape.eval(u) - 1.0)).round() as i32;
                     }
                 }
@@ -1300,8 +929,7 @@ impl Humanize {
                             let per = nw_at(i).leap.map_or(0, |x| x.0);
                             let leap = u128::from(n.pitch.abs_diff(q));
                             let err = ((u128::from(per) * leap + 6) / 12).min(u128::from(most));
-                            let late = !both
-                                || stream(self.seed, salt_of("n07"), &[note_key(n)]).unit() < 0.5;
+                            let late = !both || stream(self.seed, salt_of("n07"), &[note_key(n)]).unit() < 0.5;
                             let err = err as i64;
                             cx.dt[i] += if late { err } else { -err };
                         }
@@ -1370,12 +998,7 @@ impl Humanize {
     }
 
     /// The whole-source v0.9 run.
-    fn run9(
-        &self,
-        src: &Source,
-        density: Option<(u64, f64)>,
-        out: &mut Output,
-    ) -> Result<(), TransformError> {
+    fn run9(&self, src: &Source, density: Option<(u64, f64)>, out: &mut Output) -> Result<(), TransformError> {
         let notes = &src.notes;
         let lv = self.levels(src);
         // Note i's settings (its level's with sweeps).
@@ -1398,18 +1021,13 @@ impl Humanize {
         let mut tt = TempoTime::new(&self.ctx);
         // n10 reads where the next note was planned to start.
         let starts: Vec<i128> = if self.new.overlap.is_some() {
-            (0..notes.len())
-                .map(|i| h(i).plan(&notes[i], scale(i), &cx.at(i), &mut tt).start)
-                .collect()
+            (0..notes.len()).map(|i| h(i).plan(&notes[i], scale(i), &cx.at(i), &mut tt).start).collect()
         } else {
             Vec::new()
         };
         for (i, n) in notes.iter().enumerate() {
-            let next = cx
-                .next
-                .get(i)
-                .filter(|&&j| j != u32::MAX)
-                .map(|&j| (starts[j as usize], notes[j as usize].pitch));
+            let next =
+                cx.next.get(i).filter(|&&j| j != u32::MAX).map(|&j| (starts[j as usize], notes[j as usize].pitch));
             h(i).emit9(n, scale(i), &cx.at(i), next, &mut tt, out);
             out.check()?;
         }
@@ -1425,27 +1043,15 @@ fn humanize_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transform
         vel: (p.int("vel.min"), p.int("vel.max")),
         seed: p.seed("seed"),
         step: p.adv(1).then(|| (p.int("a1.step"), p.int("a1.vstep"))),
-        dist: if p.adv(2) {
-            Distribution::Gaussian
-        } else {
-            Distribution::Uniform
-        },
+        dist: if p.adv(2) { Distribution::Gaussian } else { Distribution::Uniform },
         sigma: p.float("a2.sigma"),
         tri_mode: p.adv(3).then(|| p.float("a3.mode")),
         walk: p.adv(4).then(|| (p.ticks("a4.len"), p.float("a4.mix"))),
         chord_tol: p.adv(5).then(|| p.ticks("a5.tol")),
         vel_link: p.adv(7).then(|| p.float("a7.amount")),
         envelope: p.adv(8).then(|| p.curve("a8.curve")),
-        sub_bias: if p.adv(9) {
-            p.list("a9.bias")
-        } else {
-            Vec::new()
-        },
-        sub_scale: if p.adv(9) {
-            p.list("a9.scale")
-        } else {
-            Vec::new()
-        },
+        sub_bias: if p.adv(9) { p.list("a9.bias") } else { Vec::new() },
+        sub_scale: if p.adv(9) { p.list("a9.scale") } else { Vec::new() },
         fingerprint: p.adv(10).then(|| p.ticks("a10.period").max(1)),
         stats: b.stats.clone(),
         subs: b.tracks.iter().map(|t| t.subs.clone()).collect(),
@@ -1457,23 +1063,12 @@ fn humanize_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transform
     h.swept = Rebuild::of(p, b);
     let swept = h.swept.is_some();
     let reach = |r: (i64, i64)| r.0.unsigned_abs().max(r.1.unsigned_abs());
-    let bias = h
-        .sub_bias
-        .iter()
-        .map(|v| v.unsigned_abs())
-        .max()
-        .unwrap_or(0);
+    let bias = h.sub_bias.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
     let scale_max = 4 * h.sub_scale.iter().copied().max().unwrap_or(100).max(100) as u64 / 100;
     let ahead = reach(h.tick).saturating_mul(scale_max).saturating_add(bias);
-    let gate = if h.gate_pct {
-        b.stats.max_dur.saturating_mul(reach(h.gate)) / 100
-    } else {
-        reach(h.gate)
-    };
+    let gate = if h.gate_pct { b.stats.max_dur.saturating_mul(reach(h.gate)) / 100 } else { reach(h.gate) };
     let behind = ahead.saturating_add(gate.saturating_mul(scale_max));
-    let density = p
-        .adv(6)
-        .then(|| (p.ticks("a6.window").max(1), p.float("a6.amount")));
+    let density = p.adv(6).then(|| (p.ticks("a6.window").max(1), p.float("a6.amount")));
     if h.new.any() || swept {
         // V09-S36: the v0.9 pipeline (n06 adds a copy per player); with
         // Control Sweeps always the whole-source run (E0422).
@@ -1484,15 +1079,10 @@ fn humanize_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transform
         if h.new.pointwise() && density.is_none() && !swept {
             // The jitter grows by n05 / n08's largest amount (n08 ≤ 2×), the
             // rubato, swing, hands and copies move notes further.
-            let more = h
-                .new
-                .grid
-                .map_or(1, |g| g.1.max(g.2).ceil().max(1.0) as u64);
+            let more = h.new.grid.map_or(1, |g| g.1.max(g.2).ceil().max(1.0) as u64);
             let extra = h.new.reach(b.ctx);
             let ahead = ahead.saturating_mul(more).saturating_add(extra);
-            let behind = behind
-                .saturating_mul(more)
-                .saturating_add(extra.saturating_mul(2));
+            let behind = behind.saturating_mul(more).saturating_add(extra.saturating_mul(2));
             return boxed(Pointwise {
                 f: move |n: &TNote, out: &mut Output| {
                     let mut tt = TempoTime::new(&h.ctx);
@@ -1514,24 +1104,21 @@ fn humanize_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transform
             f: move |src: &Source, out: &mut Output| {
                 let d = local_density(&src.notes, window);
                 let mean = d.iter().map(|&c| c as f64).sum::<f64>() / d.len().max(1) as f64;
-                for (n, &c) in src.notes.iter().zip(&d) {
+                out.each_note(&src.notes, |i, n, out| {
+                    let c = d[i];
                     let rel = if mean > 0.0 { c as f64 / mean } else { 1.0 };
                     let s = (1.0 + amount * (rel - 1.0)).clamp(0.0, 4.0);
                     h.apply(n, s, out);
                     out.check()?;
-                }
+                    Ok(true)
+                })?;
                 Ok(())
             },
             growth: Growth::Map,
             estimate: None,
         });
     }
-    boxed(Pointwise {
-        f: move |n: &TNote, out: &mut Output| h.apply(n, 1.0, out),
-        ahead,
-        behind,
-        growth: Growth::Map,
-    })
+    boxed(Pointwise { f: move |n: &TNote, out: &mut Output| h.apply(n, 1.0, out), ahead, behind, growth: Growth::Map })
 }
 
 /// For each note (time-sorted), the number of notes starting within ±window/2.
@@ -1555,18 +1142,10 @@ pub fn local_density(notes: &[TNote], window: u64) -> Vec<u32> {
 
 // ================================================================ Transpose
 
-pub const TRANSPOSE: ToolDef = ToolDef {
-    id: "transpose",
-    spec: transpose_spec,
-    build: transpose_build,
-};
+pub const TRANSPOSE: ToolDef = ToolDef { id: "transpose", spec: transpose_spec, build: transpose_build };
 
-pub const TRANSPOSE_SCOPES: &[&str] = &[
-    "Selected notes",
-    "Active track",
-    "Active track and its subtracks",
-    "Whole project",
-];
+pub const TRANSPOSE_SCOPES: &[&str] =
+    &["Selected notes", "Active track", "Active track and its subtracks", "Whole project"];
 
 /// n02: what the intervals are measured from.
 const TR_REFERENCES: &[&str] = &["First note", "Lowest note", "Pitch"];
@@ -1598,8 +1177,7 @@ const ADV_BEAT: usize = 2;
 const SPREAD_ONSET: usize = 0;
 const SPREAD_ALTERNATING: usize = 1;
 const SPREAD_PITCH_CLASS: usize = 2;
-/// n08: the pitch of a shifted frequency of 0 Hz or below (outside every
-/// key range: the boundary policy decides).
+/// n08: the pitch of a shifted frequency of 0 Hz or below (outside every key range: the boundary policy decides).
 const NO_FREQUENCY: i64 = -1024;
 /// n03: MIDI channel 10 (index 9), which General MIDI keeps for drums.
 const DRUM_CHANNEL: u8 = 9;
@@ -1611,20 +1189,11 @@ const TRANSPOSE_HELP: &[(&str, &str)] = &[
         "Which notes move: the selected notes, the active track, the active track with its subtracks, or the whole project.",
     ),
     ("semis", "How many semitones the notes move (+ up, − down)."),
-    (
-        "octaves",
-        "How many octaves the notes move, on top of the semitones.",
-    ),
+    ("octaves", "How many octaves the notes move, on top of the semitones."),
     ("key", "The key used by the scale-degree functions."),
     ("scale", "The scale used by the scale-degree functions."),
-    (
-        "a1",
-        "Moves the notes by scale degrees of the key and scale, so they stay in key.",
-    ),
-    (
-        "a1.deg",
-        "How many scale degrees the notes move (+ up, − down).",
-    ),
+    ("a1", "Moves the notes by scale degrees of the key and scale, so they stay in key."),
+    ("a1.deg", "How many scale degrees the notes move (+ up, − down)."),
     (
         "a2",
         "Moves the notes by scale degrees but keeps their accidentals: notes outside the scale stay the same distance from it.",
@@ -1632,95 +1201,41 @@ const TRANSPOSE_HELP: &[(&str, &str)] = &[
     ("a2.deg", "How many scale degrees the notes move."),
     ("a3", "Mirrors the notes upside down around an axis key."),
     ("a3.axis", "The key the notes are mirrored around."),
-    (
-        "a4",
-        "Folds notes into a range by octaves, so none goes below the lowest or above the highest key.",
-    ),
+    ("a4", "Folds notes into a range by octaves, so none goes below the lowest or above the highest key."),
     ("a4.lo", "The lowest key; lower notes move up by octaves."),
-    (
-        "a4.hi",
-        "The highest key; higher notes move down by octaves.",
-    ),
+    ("a4.hi", "The highest key; higher notes move down by octaves."),
     ("a5", "Moves each subchannel's notes by its own interval."),
     (
         "a5.table",
         "The semitones for each subchannel in turn (the first entry = the track's first subchannel); the list repeats.",
     ),
-    (
-        "a6",
-        "Moves the notes by an amount that follows a curve across the selection.",
-    ),
-    (
-        "a6.curve",
-        "The share of Depth from the selection's start (left) to its end (right).",
-    ),
-    (
-        "a6.depth",
-        "The move, in semitones, where the curve is at 1.",
-    ),
-    (
-        "a7",
-        "Moves each chord's root by scale degrees and keeps the chord's own shape (major stays major).",
-    ),
+    ("a6", "Moves the notes by an amount that follows a curve across the selection."),
+    ("a6.curve", "The share of Depth from the selection's start (left) to its end (right)."),
+    ("a6.depth", "The move, in semitones, where the curve is at 1."),
+    ("a7", "Moves each chord's root by scale degrees and keeps the chord's own shape (major stays major)."),
     ("a7.deg", "How many scale degrees each chord's root moves."),
-    (
-        "a8",
-        "Moves the notes by whole octaves so they fit inside a range.",
-    ),
+    ("a8", "Moves the notes by whole octaves so they fit inside a range."),
     ("a8.lo", "The lowest key of the range."),
     ("a8.hi", "The highest key of the range."),
-    (
-        "a9",
-        "Moves each onset by the next interval of a list, in turn.",
-    ),
-    (
-        "a9.seq",
-        "The semitones for each onset in turn; the list repeats.",
-    ),
-    (
-        "a10",
-        "Replaces pitch classes by others, in pairs (from, to).",
-    ),
-    (
-        "a10.map",
-        "Pairs of pitch classes, 0 = C … 11 = B (1 2 6 7 turns C♯ into D and F♯ into G).",
-    ),
-    (
-        "n01",
-        "Maps the notes from one key and scale onto another, degree by degree (major to minor, say).",
-    ),
+    ("a9", "Moves each onset by the next interval of a list, in turn."),
+    ("a9.seq", "The semitones for each onset in turn; the list repeats."),
+    ("a10", "Replaces pitch classes by others, in pairs (from, to)."),
+    ("a10.map", "Pairs of pitch classes, 0 = C … 11 = B (1 2 6 7 turns C♯ into D and F♯ into G)."),
+    ("n01", "Maps the notes from one key and scale onto another, degree by degree (major to minor, say)."),
     ("n01.from_key", "The key the notes are in."),
     ("n01.from_scale", "The scale the notes are in."),
     ("n01.to_key", "The key the notes are mapped to."),
     ("n01.to_scale", "The scale the notes are mapped to."),
-    (
-        "n01.offset",
-        "Moves the mapped notes by this many degrees of the target scale.",
-    ),
-    (
-        "n02",
-        "Scales the intervals from a reference: ×2 doubles every distance, −1 turns the melody upside down.",
-    ),
-    (
-        "n02.factor",
-        "The factor every interval from the reference is multiplied by.",
-    ),
-    (
-        "n02.ref",
-        "What the intervals are measured from: the first note, the lowest note, or the pitch below.",
-    ),
+    ("n01.offset", "Moves the mapped notes by this many degrees of the target scale."),
+    ("n02", "Scales the intervals from a reference: ×2 doubles every distance, −1 turns the melody upside down."),
+    ("n02.factor", "The factor every interval from the reference is multiplied by."),
+    ("n02.ref", "What the intervals are measured from: the first note, the lowest note, or the pitch below."),
     ("n02.pitch", "For Pitch: the reference key."),
-    (
-        "n02.snap",
-        "Where the scaled pitches land: on any semitone, or on the key and scale below.",
-    ),
+    ("n02.snap", "Where the scaled pitches land: on any semitone, or on the key and scale below."),
     ("n02.key", "For Key and Scale: the key."),
     ("n02.scale", "For Key and Scale: the scale."),
     ("n03", "Tunes the notes by cents with pitch bend events."),
-    (
-        "n03.cents",
-        "How many cents the notes are bent (+ sharp, − flat).",
-    ),
+    ("n03.cents", "How many cents the notes are bent (+ sharp, − flat)."),
     (
         "n03.range",
         "The synthesizer's pitch bend range, in semitones, used to compute the bend value (2 for most General MIDI players).",
@@ -1729,112 +1244,46 @@ const TRANSPOSE_HELP: &[(&str, &str)] = &[
         "n03.channels",
         "Keep leaves each note on its channel (the bend then affects every note sounding there); Allocate moves each bent note to a free channel of its own.",
     ),
-    (
-        "n04",
-        "Reorders the pitches of the notes while their rhythm stays.",
-    ),
-    (
-        "n04.perm",
-        "How the pitches are reordered: reversed, rotated, sorted up, sorted down, or outside in.",
-    ),
-    (
-        "n04.rotate",
-        "For Rotate: how many places the pitches shift.",
-    ),
-    (
-        "n04.scope",
-        "What one reordering spans: the whole selection, each bar, or each phrase.",
-    ),
-    (
-        "n05",
-        "Transposes successive parts by a list of roots, like a chord progression.",
-    ),
-    (
-        "n05.roots",
-        "The transposition of each part in turn; the list repeats.",
-    ),
-    (
-        "n05.per",
-        "When the next root is used: each chord, each bar, or each beat.",
-    ),
-    (
-        "n05.unit",
-        "Whether the roots count semitones or scale degrees.",
-    ),
+    ("n04", "Reorders the pitches of the notes while their rhythm stays."),
+    ("n04.perm", "How the pitches are reordered: reversed, rotated, sorted up, sorted down, or outside in."),
+    ("n04.rotate", "For Rotate: how many places the pitches shift."),
+    ("n04.scope", "What one reordering spans: the whole selection, each bar, or each phrase."),
+    ("n05", "Transposes successive parts by a list of roots, like a chord progression."),
+    ("n05.roots", "The transposition of each part in turn; the list repeats."),
+    ("n05.per", "When the next root is used: each chord, each bar, or each beat."),
+    ("n05.unit", "Whether the roots count semitones or scale degrees."),
     ("n05.key", "For Scale Degrees: the key."),
     ("n05.scale", "For Scale Degrees: the scale."),
-    (
-        "n06",
-        "Spreads the notes over several octaves of a range, keeping their pitch classes.",
-    ),
+    ("n06", "Spreads the notes over several octaves of a range, keeping their pitch classes."),
     ("n06.lo", "The lowest key of the spread."),
     ("n06.hi", "The highest key of the spread."),
     (
         "n06.mode",
         "By Onset steps up an octave per onset; Alternating jumps between low and high octaves; By Pitch Class places each pitch class in its own octave.",
     ),
-    (
-        "n07",
-        "Moves chords to a new root with the smoothest voice leading, each voice moving as little as it can.",
-    ),
+    ("n07", "Moves chords to a new root with the smoothest voice leading, each voice moving as little as it can."),
     ("n07.shift", "How far the root moves."),
-    (
-        "n07.unit",
-        "Whether the shift counts semitones or scale degrees.",
-    ),
-    (
-        "n07.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
+    ("n07.unit", "Whether the shift counts semitones or scale degrees."),
+    ("n07.tol", "Notes that start within this many ticks of each other count as one chord."),
     ("n07.key", "For Scale Degrees: the key."),
     ("n07.scale", "For Scale Degrees: the scale."),
-    (
-        "n08",
-        "Shifts every note's frequency by a fixed number of hertz, which bends the harmony (a frequency shifter).",
-    ),
-    (
-        "n08.hz",
-        "The frequency shift (+ higher, − lower); the result is rounded to the nearest key.",
-    ),
-    (
-        "n08.a4",
-        "The tuning of A4 used to turn keys into frequencies.",
-    ),
-    (
-        "n09",
-        "Pulls every note toward the nearest overtone of a fundamental.",
-    ),
-    (
-        "n09.fund",
-        "The fundamental whose overtones the notes snap to.",
-    ),
+    ("n08", "Shifts every note's frequency by a fixed number of hertz, which bends the harmony (a frequency shifter)."),
+    ("n08.hz", "The frequency shift (+ higher, − lower); the result is rounded to the nearest key."),
+    ("n08.a4", "The tuning of A4 used to turn keys into frequencies."),
+    ("n09", "Pulls every note toward the nearest overtone of a fundamental."),
+    ("n09.fund", "The fundamental whose overtones the notes snap to."),
     ("n09.partials", "The highest overtone used."),
-    (
-        "n09.strength",
-        "How far each note moves toward its overtone (100 % = onto it).",
-    ),
+    ("n09.strength", "How far each note moves toward its overtone (100 % = onto it)."),
     (
         "n10",
         "Makes the notes rise (or fall) endlessly inside a band, as octave layers fading at the edges (a Shepard tone).",
     ),
-    (
-        "n10.rise",
-        "How many semitones the notes rise per bar (negative = fall).",
-    ),
+    ("n10.rise", "How many semitones the notes rise per bar (negative = fall)."),
     ("n10.lo", "The band's lowest key."),
-    (
-        "n10.hi",
-        "The band's highest key (the band is whole octaves from Band Low).",
-    ),
+    ("n10.hi", "The band's highest key (the band is whole octaves from Band Low)."),
     ("n10.layers", "How many octave layers each note plays."),
-    (
-        "n10.fade",
-        "How many semitones from the band's edges the layers fade out.",
-    ),
-    (
-        "n11",
-        "Makes notes moved up softer and notes moved down louder (or the reverse), to keep the loudness even.",
-    ),
+    ("n10.fade", "How many semitones from the band's edges the layers fade out."),
+    ("n11", "Makes notes moved up softer and notes moved down louder (or the reverse), to keep the loudness even."),
     (
         "n11.per",
         "The velocity taken away per octave a note moves up (and added per octave down); negative reverses it.",
@@ -1860,53 +1309,19 @@ fn transpose_spec() -> ToolSpec {
         pitch("a4.lo", "Lowest", 48).adv(4),
         pitch("a4.hi", "Highest", 72).adv(4),
         adv_switch(5, "Per-subchannel intervals"),
-        list(
-            "a5.table",
-            "Semitones by subchannel",
-            -127,
-            127,
-            4096,
-            &[0, 12],
-        )
-        .keyed()
-        .adv(5),
+        list("a5.table", "Semitones by subchannel", -127, 127, 4096, &[0, 12]).keyed().adv(5),
         adv_switch(6, "Time envelope"),
-        curve(
-            "a6.curve",
-            "Shape across the selection",
-            Curve::line(0.0, 1.0),
-        )
-        .overshoot()
-        .adv(6),
-        int("a6.depth", "Depth (semitones)", -127, 127, 12)
-            .keyed()
-            .adv(6),
+        curve("a6.curve", "Shape across the selection", Curve::line(0.0, 1.0)).overshoot().adv(6),
+        int("a6.depth", "Depth (semitones)", -127, 127, 12).keyed().adv(6),
         adv_switch(7, "Chord-preserving harmonic transpose"),
         int("a7.deg", "Chord roots by scale degrees", -70, 70, 1).adv(7),
         adv_switch(8, "Register fit"),
         pitch("a8.lo", "Range low", 36).adv(8),
         pitch("a8.hi", "Range high", 84).adv(8),
         adv_switch(9, "Alternating interval sequence"),
-        list(
-            "a9.seq",
-            "Semitones per onset",
-            -127,
-            127,
-            256,
-            &[0, 7, 0, -5],
-        )
-        .keyed()
-        .adv(9),
+        list("a9.seq", "Semitones per onset", -127, 127, 256, &[0, 7, 0, -5]).keyed().adv(9),
         adv_switch(10, "Pitch substitution table"),
-        list(
-            "a10.map",
-            "Pitch-class pairs (from, to, …)",
-            0,
-            11,
-            24,
-            &[1, 2, 6, 7],
-        )
-        .adv(10),
+        list("a10.map", "Pitch-class pairs (from, to, …)", 0, 11, 24, &[1, 2, 6, 7]).adv(10),
         // V09-S36: functions declared by stable id (TOOL_CATALOG n01 … n11).
         flag("n01", "Key-to-key map", false),
         choice("n01.from_key", "Source key", &KEY_NAMES, 0),
@@ -1972,22 +1387,13 @@ fn transpose_spec() -> ToolSpec {
         summary: "Moves notes by semitones and octaves; notes that would leave the project's keys (0–127, or 0–255 in 256-Key Mode) follow the boundary policy (refused by default).",
         params: p,
         advanced: vec![
-            "Scale-degree transpose",
-            "Diatonic transpose (keep accidentals)",
-            "Pitch-axis inversion",
-            "Octave fold",
-            "Per-subchannel intervals",
-            "Time envelope",
-            "Chord-preserving harmonic transpose",
-            "Register fit",
-            "Alternating interval sequence",
-            "Pitch substitution table",
+            "Scale-degree transpose", "Diatonic transpose (keep accidentals)", "Pitch-axis inversion", "Octave fold",
+            "Per-subchannel intervals", "Time envelope", "Chord-preserving harmonic transpose", "Register fit",
+            "Alternating interval sequence", "Pitch substitution table",
         ],
-        // Orders = the run order (docs/TRANSFORM_ENGINE.md "Transpose"):
-        // after the v0.8 pitch, the notes' order and roots (n04, n05, n07),
-        // the per-note pitch maps (n01, n02, n08, n09, n06), the band (n10),
-        // velocity (n11) as each note is emitted, then the emitted notes'
-        // channels and bends (n03).
+        // Orders = the run order (docs/TRANSFORM_ENGINE.md "Transpose"): after the v0.8 pitch, the notes' order and
+        // roots (n04, n05, n07), the per-note pitch maps (n01, n02, n08, n09, n06), the band (n10), velocity (n11) as
+        // each note is emitted, then the emitted notes' channels and bends (n03).
         functions: [
             ("n01", "Key-to-key map", 140),
             ("n02", "Interval scaling", 150),
@@ -2009,14 +1415,9 @@ fn transpose_spec() -> ToolSpec {
     }
 }
 
-/// Collects the unselected notes sounding while the selection does when n03
-/// allocates channels (a channel is free for a note while none of them
-/// sounds on it).
-pub fn transpose_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-) -> Result<(), TransformError> {
+/// Collects the unselected notes sounding while the selection does when n03 allocates channels (a channel is free for a
+/// note while none of them sounds on it).
+pub fn transpose_prepare(doc: &crate::model::PlumDocument, p: &Params, src: &mut Source) -> Result<(), TransformError> {
     if src.stats.is_empty() || !p.flag("n03") || p.choice("n03.channels") != 1 {
         return Ok(());
     }
@@ -2026,10 +1427,9 @@ pub fn transpose_prepare(
     Ok(())
 }
 
-/// n01: degree `k` of the source scale → degree `round(k·m / n)` of the
-/// target scale (the same degree when both have as many notes), octaves and
-/// accidentals kept, plus the degree offset; the target's tonic lies within
-/// a tritone of the source's (C major → A minor maps C4 to A3).
+/// n01: degree `k` of the source scale → degree `round(k·m / n)` of the target scale (the same degree when both have as
+/// many notes), octaves and accidentals kept, plus the degree offset; the target's tonic lies within a tritone of the
+/// source's (C major → A minor maps C4 to A3).
 #[derive(Clone)]
 struct KeyMap {
     from: Scale,
@@ -2043,12 +1443,7 @@ impl KeyMap {
     fn new(from: Scale, to: Scale, offset: i64) -> KeyMap {
         let raw = i64::from(to.root) - i64::from(from.root);
         let near = (raw + 6).rem_euclid(12) - 6;
-        KeyMap {
-            from,
-            to,
-            offset,
-            octave: near - raw,
-        }
+        KeyMap { from, to, offset, octave: near - raw }
     }
 
     fn map(&self, p: i64) -> i64 {
@@ -2084,8 +1479,7 @@ impl Shepard {
             return 0;
         }
         let (bar, start, len) = bar_place(meter, tick);
-        let bars = bar.saturating_sub(self.first_bar) as f64
-            + tick.saturating_sub(start) as f64 / len.max(1) as f64;
+        let bars = bar.saturating_sub(self.first_bar) as f64 + tick.saturating_sub(start) as f64 / len.max(1) as f64;
         (self.rise as f64 * bars).trunc() as i64
     }
 
@@ -2106,27 +1500,23 @@ impl Shepard {
     }
 }
 
-/// Transpose's v0.9 functions declared by id (TOOL_CATALOG `transpose` n01 …
-/// n11). `None` = switched off; with every one off the kernel is the v0.8
-/// one.
+/// Transpose's v0.9 functions declared by id (TOOL_CATALOG `transpose` n01 … n11). `None` = switched off; with every
+/// one off the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct TrNew {
     /// n01: the key-to-key map.
     keymap: Option<KeyMap>,
-    /// n02: factor, reference (`TR_REFERENCES`), reference pitch, snap
-    /// lattice (`None` = chromatic).
+    /// n02: factor, reference (`TR_REFERENCES`), reference pitch, snap lattice (`None` = chromatic).
     scaling: Option<(f64, usize, i64, Option<Lattice>)>,
     /// n03: cents, bend range (semitones), allocate free channels.
     cents: Option<(i64, i64, bool)>,
     /// n04: permutation, rotation, scope.
     perm: Option<(usize, i64, usize)>,
-    /// n05: roots, advance per (`TR_ADVANCE`), scale of degree roots
-    /// (`None` = semitones).
+    /// n05: roots, advance per (`TR_ADVANCE`), scale of degree roots (`None` = semitones).
     roots: Option<(Vec<i64>, usize, Option<Scale>)>,
     /// n06: lowest key, highest key, mode.
     spread: Option<(i64, i64, usize)>,
-    /// n07: root shift, scale of degree shifts (`None` = semitones), chord
-    /// tolerance.
+    /// n07: root shift, scale of degree shifts (`None` = semitones), chord tolerance.
     lead: Option<(i64, Option<Scale>, u64)>,
     /// n08: shift (Hz), reference A4 (Hz).
     freq: Option<(f64, f64)>,
@@ -2139,9 +1529,8 @@ struct TrNew {
     /// n05: the bar and beat of the selection's first note (song indices).
     first_bar: u64,
     first_beat: Option<u64>,
-    /// B2-F01: the switched-on pitch maps (n01, n02, n08, n09, n06) in run
-    /// order (`order::TRANSPOSE_PITCH`; declared order unless the user chose
-    /// one).
+    /// B2-F01: the switched-on pitch maps (n01, n02, n08, n09, n06) in run order (`order::TRANSPOSE_PITCH`; declared
+    /// order unless the user chose one).
     order: Vec<PitchMap>,
 }
 
@@ -2173,35 +1562,20 @@ impl TrNew {
         };
         TrNew {
             keymap: p.flag("n01").then(|| {
-                KeyMap::new(
-                    sc("n01.from_key", "n01.from_scale"),
-                    sc("n01.to_key", "n01.to_scale"),
-                    p.int("n01.offset"),
-                )
+                KeyMap::new(sc("n01.from_key", "n01.from_scale"), sc("n01.to_key", "n01.to_scale"), p.int("n01.offset"))
             }),
             scaling: p.flag("n02").then(|| {
                 (
                     p.float("n02.factor"),
                     p.choice("n02.ref"),
                     p.int("n02.pitch"),
-                    (p.choice("n02.snap") == 1)
-                        .then(|| Lattice::of_scale(&sc("n02.key", "n02.scale"))),
+                    (p.choice("n02.snap") == 1).then(|| Lattice::of_scale(&sc("n02.key", "n02.scale"))),
                 )
             }),
-            cents: p.flag("n03").then(|| {
-                (
-                    p.int("n03.cents"),
-                    p.int("n03.range").max(1),
-                    p.choice("n03.channels") == 1,
-                )
-            }),
-            perm: p.flag("n04").then(|| {
-                (
-                    p.choice("n04.perm"),
-                    p.int("n04.rotate"),
-                    p.choice("n04.scope"),
-                )
-            }),
+            cents: p
+                .flag("n03")
+                .then(|| (p.int("n03.cents"), p.int("n03.range").max(1), p.choice("n03.channels") == 1)),
+            perm: p.flag("n04").then(|| (p.choice("n04.perm"), p.int("n04.rotate"), p.choice("n04.scope"))),
             roots: (p.flag("n05") && !p.list("n05.roots").is_empty()).then(|| {
                 (
                     p.list("n05.roots"),
@@ -2220,9 +1594,7 @@ impl TrNew {
                     p.ticks("n07.tol"),
                 )
             }),
-            freq: p
-                .flag("n08")
-                .then(|| (p.float("n08.hz"), p.float("n08.a4").max(1.0))),
+            freq: p.flag("n08").then(|| (p.float("n08.hz"), p.float("n08.a4").max(1.0))),
             overtone: p.flag("n09").then(|| {
                 let f = p.int("n09.fund") as f64;
                 let mut keys: Vec<i64> = (1..=p.int("n09.partials").clamp(1, 64))
@@ -2263,9 +1635,7 @@ impl TrNew {
                 "n01" if self.keymap.is_some() => Some(PitchMap::KeyMap),
                 "n02" if self.scaling.is_some() => Some(PitchMap::Scaling),
                 "n08" if self.freq.is_some() => Some(PitchMap::Freq),
-                "n09" if self.overtone.as_ref().is_some_and(|o| !o.0.is_empty()) => {
-                    Some(PitchMap::Overtone)
-                }
+                "n09" if self.overtone.as_ref().is_some_and(|o| !o.0.is_empty()) => Some(PitchMap::Overtone),
                 "n06" if self.spread.is_some() => Some(PitchMap::Spread),
                 _ => None,
             })
@@ -2287,13 +1657,10 @@ impl TrNew {
             || self.loud.is_some()
     }
 
-    /// Whether every switched-on function is a per-note rule (the lazy
-    /// viewport preview): the others read the notes around each note or
-    /// write pitch bends.
+    /// Whether every switched-on function is a per-note rule (the lazy viewport preview): the others read the notes
+    /// around each note or write pitch bends.
     fn pointwise(&self) -> bool {
-        self.scaling
-            .as_ref()
-            .is_none_or(|s| s.1 != REF_FIRST && s.1 != REF_LOWEST)
+        self.scaling.as_ref().is_none_or(|s| s.1 != REF_FIRST && s.1 != REF_LOWEST)
             && self.cents.is_none_or(|c| c.0 == 0)
             && self.perm.is_none()
             && self.roots.as_ref().is_none_or(|r| r.1 != ADV_CHORD)
@@ -2312,11 +1679,7 @@ fn nearest_real(lat: Lattice, x: f64) -> i64 {
     let fl = x.floor() as i64;
     let down = if lat.contains(fl) { fl } else { lat.below(fl) };
     let up = lat.above(fl);
-    if x - down as f64 <= up as f64 - x {
-        down
-    } else {
-        up
-    }
+    if x - down as f64 <= up as f64 - x { down } else { up }
 }
 
 /// n04: `ps` reordered.
@@ -2326,45 +1689,30 @@ fn permuted(ps: &[i64], perm: usize, k: i64) -> Vec<i64> {
     sorted.sort_unstable();
     match perm {
         PERM_REVERSE => ps.iter().rev().copied().collect(),
-        PERM_ROTATE => (0..m)
-            .map(|j| ps[(j as i64 - k).rem_euclid(m as i64) as usize])
-            .collect(),
+        PERM_ROTATE => (0..m).map(|j| ps[(j as i64 - k).rem_euclid(m as i64) as usize]).collect(),
         PERM_SORT_UP => sorted,
         PERM_SORT_DOWN => sorted.into_iter().rev().collect(),
         // Outside in: lowest, highest, second lowest, second highest, …
-        _ => (0..m)
-            .map(|j| {
-                if j % 2 == 0 {
-                    sorted[j / 2]
-                } else {
-                    sorted[m - 1 - j / 2]
-                }
-            })
-            .collect(),
+        _ => (0..m).map(|j| if j % 2 == 0 { sorted[j / 2] } else { sorted[m - 1 - j / 2] }).collect(),
     }
 }
 
-/// n07's working memory, reused from chord to chord (no allocation per
-/// chord or per voice).
+/// n07's working memory, reused from chord to chord (no allocation per chord or per voice).
 #[derive(Default)]
 struct LeadScratch {
-    /// Every voice's candidate keys, flat; voice `i`'s are
-    /// `cand[at[i]..at[i + 1]]`.
+    /// Every voice's candidate keys, flat; voice `i`'s are `cand[at[i]..at[i + 1]]`.
     cand: Vec<i64>,
     at: Vec<usize>,
-    /// The least total movement ending at each candidate, and the previous
-    /// voice's candidate it came from.
+    /// The least total movement ending at each candidate, and the previous voice's candidate it came from.
     cost: Vec<u64>,
     back: Vec<u32>,
     out: Vec<i64>,
 }
 
-/// n07: targets for `voices` (ascending pitches) on the pitch classes of
-/// `tones` — each within an octave of its voice, in the voices' order
-/// (distinct voices stay distinct), moving the voices least in total (ties:
-/// the lower pitches) — in `s.out`; false when no such assignment exists.
-/// A single voice takes the nearest key of its tone directly; a chord runs
-/// a dynamic programme over the candidates. O(voices × candidates).
+/// n07: targets for `voices` (ascending pitches) on the pitch classes of `tones` — each within an octave of its voice,
+/// in the voices' order (distinct voices stay distinct), moving the voices least in total (ties: the lower pitches) —
+/// in `s.out`; false when no such assignment exists. A single voice takes the nearest key of its tone directly; a chord
+/// runs a dynamic programme over the candidates. O(voices × candidates).
 fn voice_lead(voices: &[i64], tones: u16, s: &mut LeadScratch) -> bool {
     s.out.clear();
     if let [v] = voices {
@@ -2379,8 +1727,7 @@ fn voice_lead(voices: &[i64], tones: u16, s: &mut LeadScratch) -> bool {
     s.at.clear();
     for &v in voices {
         s.at.push(s.cand.len());
-        s.cand
-            .extend((v - 12..=v + 12).filter(|&q| lat.contains(q)));
+        s.cand.extend((v - 12..=v + 12).filter(|&q| lat.contains(q)));
     }
     s.at.push(s.cand.len());
     const NONE: u64 = u64::MAX;
@@ -2433,9 +1780,7 @@ fn voice_lead(voices: &[i64], tones: u16, s: &mut LeadScratch) -> bool {
 
 /// The bend value of `cents` at a bend range of `range` semitones.
 fn cents_bend(cents: i64, range: i64) -> i64 {
-    (8192.0 + cents as f64 / (100.0 * range as f64) * 8192.0)
-        .round()
-        .clamp(0.0, 16383.0) as i64
+    (8192.0 + cents as f64 / (100.0 * range as f64) * 8192.0).round().clamp(0.0, 16383.0) as i64
 }
 
 struct Transpose {
@@ -2454,8 +1799,7 @@ struct Transpose {
     /// V09-S36: the functions declared by id.
     new: TrNew,
     ctx: Ctx,
-    /// With Control Sweeps (E0422): what each level's settings are built
-    /// from.
+    /// With Control Sweeps (E0422): what each level's settings are built from.
     swept: Option<std::sync::Arc<Rebuild>>,
 }
 
@@ -2476,11 +1820,7 @@ impl Transpose {
         }
         p += self.offset + extra;
         if !self.table.is_empty() {
-            let si = self
-                .subs
-                .get(usize::from(n.track))
-                .and_then(|t| t.iter().position(|s| s.0 == n.sub))
-                .unwrap_or(0);
+            let si = self.subs.get(usize::from(n.track)).and_then(|t| t.iter().position(|s| s.0 == n.sub)).unwrap_or(0);
             p += self.table[si % self.table.len()];
         }
         if let Some((c, depth)) = &self.envelope {
@@ -2501,13 +1841,7 @@ impl Transpose {
     }
 
     fn emit(&self, n: &TNote, p: i64, out: &mut Output) {
-        out.emit(
-            i128::from(n.start),
-            i128::from(n.dur),
-            p,
-            i64::from(n.vel),
-            n,
-        );
+        out.emit(i128::from(n.start), i128::from(n.dur), p, i64::from(n.vel), n);
     }
 
     /// n05: the root list's entry for a note at `start` advancing per bar
@@ -2540,8 +1874,7 @@ impl Transpose {
         }
     }
 
-    /// n07: `p` moved by the root shift (semitones, or degrees keeping the
-    /// accidental).
+    /// n07: `p` moved by the root shift (semitones, or degrees keeping the accidental).
     fn lead_step(&self, p: i64) -> i64 {
         match &self.new.lead {
             Some((d, Some(sc), _)) => {
@@ -2553,10 +1886,9 @@ impl Transpose {
         }
     }
 
-    /// One pitch map of the group (B2-F01: n01, n02, n08, n09, n06 run in
-    /// `TrNew::order`) on pitch `p`; a switched-off map leaves it.
-    /// `reference` = n02's reference, `onset` = the note's onset number on
-    /// its track (n06's onset spreads).
+    /// One pitch map of the group (B2-F01: n01, n02, n08, n09, n06 run in `TrNew::order`) on pitch `p`; a switched-off
+    /// map leaves it. `reference` = n02's reference, `onset` = the note's onset number on its track (n06's onset
+    /// spreads).
     fn map_stage(&self, m: PitchMap, mut p: i64, reference: i64, onset: u64) -> i64 {
         let w = &self.new;
         match m {
@@ -2577,11 +1909,7 @@ impl Transpose {
             PitchMap::Freq => {
                 if let Some((hz, a4)) = w.freq {
                     let f = a4 * ((p - 69) as f64 / 12.0).exp2() + hz;
-                    p = if f > 0.0 {
-                        (69.0 + 12.0 * (f / a4).log2()).round() as i64
-                    } else {
-                        NO_FREQUENCY
-                    };
+                    p = if f > 0.0 { (69.0 + 12.0 * (f / a4).log2()).round() as i64 } else { NO_FREQUENCY };
                 }
             }
             PitchMap::Overtone => {
@@ -2642,37 +1970,24 @@ impl Transpose {
         }
     }
 
-    /// Emits `n` at pitch `p` and velocity `vel`, n11 compensating the
-    /// distance from its written pitch (to the key the boundary policy
-    /// gives it).
+    /// Emits `n` at pitch `p` and velocity `vel`, n11 compensating the distance from its written pitch (to the key the
+    /// boundary policy gives it).
     #[inline]
     fn emit9(&self, n: &TNote, p: i64, vel: i64, out: &mut Output) {
         let vel = match self.new.loud {
             Some((per, lo, hi)) => {
                 let landed = out.boundary.pitch(p).0.map_or(p, i64::from);
                 let d = landed - i64::from(n.pitch);
-                if d == 0 {
-                    vel
-                } else {
-                    (vel - (per as f64 * d as f64 / 12.0).round() as i64).clamp(lo, hi)
-                }
+                if d == 0 { vel } else { (vel - (per as f64 * d as f64 / 12.0).round() as i64).clamp(lo, hi) }
             }
             None => vel,
         };
         out.emit(i128::from(n.start), i128::from(n.dur), p, vel, n);
     }
 
-    /// The v0.9 pipeline over the whole source: the v0.8 pitch (with the a7
-    /// chord roots and the a9 sequence per onset), n04, n05, n07 and n01 for
-    /// every note, n02's reference, then each note's tail, then n03's
-    /// channels and bends.
-    fn run9(
-        &self,
-        src: &Source,
-        chord_deg: Option<i64>,
-        seq: &[i64],
-        out: &mut Output,
-    ) -> Result<(), TransformError> {
+    /// The v0.9 pipeline over the whole source: the v0.8 pitch (with the a7 chord roots and the a9 sequence per onset),
+    /// n04, n05, n07 and n01 for every note, n02's reference, then each note's tail, then n03's channels and bends.
+    fn run9(&self, src: &Source, chord_deg: Option<i64>, seq: &[i64], out: &mut Output) -> Result<(), TransformError> {
         let w = &self.new;
         // Each note's frozen settings and a7 degree under Control Sweeps
         // (E0422; every Transpose target is a frozen or base control).
@@ -2693,8 +2008,8 @@ impl Transpose {
         };
         let tracks = per_track(src);
         let n = src.notes.len();
-        let onsets = w.roots.as_ref().is_some_and(|r| r.1 == ADV_CHORD)
-            || w.spread.is_some_and(|s| s.2 != SPREAD_PITCH_CLASS);
+        let onsets =
+            w.roots.as_ref().is_some_and(|r| r.1 == ADV_CHORD) || w.spread.is_some_and(|s| s.2 != SPREAD_PITCH_CLASS);
         let mut pitch = vec![0i64; n];
         let mut onset: Vec<u32> = if onsets { vec![0; n] } else { Vec::new() };
         for idx in &tracks {
@@ -2708,17 +2023,9 @@ impl Transpose {
                     z += 1;
                 }
                 let group = &idx[a..z];
-                let seq_off = if seq.is_empty() {
-                    0
-                } else {
-                    seq[gi % seq.len()]
-                };
+                let seq_off = if seq.is_empty() { 0 } else { seq[gi % seq.len()] };
                 let root = || {
-                    let root = group
-                        .iter()
-                        .map(|&i| i64::from(src.notes[i].pitch))
-                        .min()
-                        .unwrap_or(0);
+                    let root = group.iter().map(|&i| i64::from(src.notes[i].pitch)).min().unwrap_or(0);
                     let snapped = self.scale.snap(root, SnapMode::Nearest);
                     (snapped, self.scale.degree_of(snapped).0)
                 };
@@ -2745,11 +2052,7 @@ impl Transpose {
         }
         if let Some((_, per, _)) = &w.roots {
             for (i, nt) in src.notes.iter().enumerate() {
-                let k = if *per == ADV_CHORD {
-                    u64::from(onset[i])
-                } else {
-                    self.root_index(nt.start)
-                };
+                let k = if *per == ADV_CHORD { u64::from(onset[i]) } else { self.root_index(nt.start) };
                 pitch[i] = self.root_step(pitch[i], k);
             }
         }
@@ -2763,9 +2066,7 @@ impl Transpose {
                     voices.clear();
                     voices.extend(chord.iter().map(|&i| (pitch[i], i)));
                     voices.sort_unstable();
-                    let tones = voices
-                        .iter()
-                        .fold(0u16, |m, v| m | 1 << self.lead_step(v.0).rem_euclid(12));
+                    let tones = voices.iter().fold(0u16, |m, v| m | 1 << self.lead_step(v.0).rem_euclid(12));
                     ps.clear();
                     ps.extend(voices.iter().map(|v| v.0));
                     if voice_lead(&ps, tones, &mut scratch) {
@@ -2784,12 +2085,10 @@ impl Transpose {
         // reference is read from the pitches as the maps before it left them.
         for &m in &w.order {
             let reference = match w.scaling {
-                Some((_, REF_FIRST, ..)) if m == PitchMap::Scaling => (0..n)
-                    .min_by_key(|&i| (src.notes[i].start, pitch[i]))
-                    .map_or(0, |i| pitch[i]),
-                Some((_, REF_LOWEST, ..)) if m == PitchMap::Scaling => {
-                    pitch.iter().copied().min().unwrap_or(0)
+                Some((_, REF_FIRST, ..)) if m == PitchMap::Scaling => {
+                    (0..n).min_by_key(|&i| (src.notes[i].start, pitch[i])).map_or(0, |i| pitch[i])
                 }
+                Some((_, REF_LOWEST, ..)) if m == PitchMap::Scaling => pitch.iter().copied().min().unwrap_or(0),
                 Some((_, _, r, _)) => r,
                 None => 0,
             };
@@ -2815,19 +2114,10 @@ impl Transpose {
         Ok(())
     }
 
-    /// n04: reorders the pitches of track `idx` (time order) within each
-    /// scope — the selection, each bar or each phrase (split by rests of a
-    /// beat or more) — keeping the times: the notes in time order (a
-    /// chord's notes by pitch) take the reordered pitches.
-    fn permute_track(
-        &self,
-        src: &Source,
-        idx: &[usize],
-        scope: usize,
-        perm: usize,
-        k: i64,
-        pitch: &mut [i64],
-    ) {
+    /// n04: reorders the pitches of track `idx` (time order) within each scope — the selection, each bar or each phrase
+    /// (split by rests of a beat or more) — keeping the times: the notes in time order (a chord's notes by pitch) take
+    /// the reordered pitches.
+    fn permute_track(&self, src: &Source, idx: &[usize], scope: usize, perm: usize, k: i64, pitch: &mut [i64]) {
         let mut apply = |part: &[usize]| {
             let mut order = part.to_vec();
             order.sort_unstable_by_key(|&i| (src.notes[i].start, pitch[i], i));
@@ -2861,22 +2151,11 @@ impl Transpose {
         }
     }
 
-    /// n03: bends the notes emitted since `mark` (`from` in `out.notes`) to
-    /// `value` — on their own channels, or (allocating) each on the first
-    /// channel from its own (round the sixteen, skipping the drum channel)
-    /// on which no unselected note sounds while it does; a note finding none
-    /// keeps its channel and is not bent. Then per track and channel a bend
-    /// at each bent note's start and the centre after each run of
-    /// overlapping bent notes.
-    fn bend_cents(
-        &self,
-        src: &Source,
-        out: &mut Output,
-        mark: Mark,
-        from: usize,
-        value: i64,
-        allocate: bool,
-    ) {
+    /// n03: bends the notes emitted since `mark` (`from` in `out.notes`) to `value` — on their own channels, or
+    /// (allocating) each on the first channel from its own (round the sixteen, skipping the drum channel) on which no
+    /// unselected note sounds while it does; a note finding none keeps its channel and is not bent. Then per track and
+    /// channel a bend at each bent note's start and the centre after each run of overlapping bent notes.
+    fn bend_cents(&self, src: &Source, out: &mut Output, mark: Mark, from: usize, value: i64, allocate: bool) {
         let notes = &out.notes[from..];
         let mut chans: Vec<u8> = notes.iter().map(|n| n.ch).collect();
         let mut bent = vec![true; notes.len()];
@@ -2884,16 +2163,14 @@ impl Transpose {
         if allocate {
             // Unselected notes per (track, channel): starts ascending with
             // the running latest end.
-            let mut busy: std::collections::HashMap<(u16, u8), (Vec<u64>, Vec<u64>)> =
-                Default::default();
+            let mut busy: FastMap<(u16, u8), (Vec<u64>, Vec<u64>)> = Default::default();
             for c in src.context.iter() {
                 let e = busy.entry((c.track, c.ch)).or_default();
                 e.0.push(c.start);
                 e.1.push(c.end());
             }
             for (starts, ends) in busy.values_mut() {
-                let mut v: Vec<(u64, u64)> =
-                    starts.iter().copied().zip(ends.iter().copied()).collect();
+                let mut v: Vec<(u64, u64)> = starts.iter().copied().zip(ends.iter().copied()).collect();
                 v.sort_unstable();
                 let mut run = 0;
                 *starts = v.iter().map(|x| x.0).collect();
@@ -2958,10 +2235,8 @@ impl Transpose {
             out.emit_event(track, Lane::PitchBend, ch, i128::from(until), 8192);
         }
         if lost > 0 && out.message.is_none() {
-            out.message = Some(format!(
-                "{} note(s) found no free channel and were not bent.",
-                crate::midi::group_digits(lost)
-            ));
+            out.message =
+                Some(format!("{} note(s) found no free channel and were not bent.", crate::midi::group_digits(lost)));
         }
     }
 }
@@ -2985,11 +2260,7 @@ fn transpose_of(p: &Params, b: &BuildCtx) -> (Transpose, Option<i64>, Vec<i64>) 
         diatonic: (p.adv(2) && !p.adv(1)).then(|| p.int("a2.deg")),
         axis: p.adv(3).then(|| p.int("a3.axis")),
         fold: p.adv(4).then(|| (p.int("a4.lo"), p.int("a4.hi"))),
-        table: if p.adv(5) {
-            p.list("a5.table")
-        } else {
-            Vec::new()
-        },
+        table: if p.adv(5) { p.list("a5.table") } else { Vec::new() },
         envelope: p.adv(6).then(|| (p.curve("a6.curve"), p.int("a6.depth"))),
         fit_shift: 0,
         pc_map,
@@ -3010,11 +2281,7 @@ fn transpose_of(p: &Params, b: &BuildCtx) -> (Transpose, Option<i64>, Vec<i64>) 
         t.fit_shift = (((centre - mid) / 12.0).round() as i64) * 12;
     }
     let chord_deg = p.adv(7).then(|| p.int("a7.deg"));
-    let seq = if p.adv(9) {
-        p.list("a9.seq")
-    } else {
-        Vec::new()
-    };
+    let seq = if p.adv(9) { p.list("a9.seq") } else { Vec::new() };
     (t, chord_deg, seq)
 }
 
@@ -3025,25 +2292,7 @@ fn transpose_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transfor
         // V09-S36: the v0.9 pipeline (n10 adds a note per layer); with
         // Control Sweeps always the whole-source run (E0422).
         let copies = t.new.copies();
-        let growth = if copies > 1 {
-            Growth::Expand(copies)
-        } else {
-            Growth::Map
-        };
-        if let Some((cents, ..)) = t.new.cents
-            && cents != 0
-        {
-            // A bend at each note's start and at most one centre per note.
-            let events = (b.stats.count as u64)
-                .saturating_mul(copies)
-                .saturating_mul(2);
-            if events > MAX_EVENTS as u64 {
-                return Err(TransformError::TooLarge(format!(
-                    "The cents would write about {} pitch-bend events; select fewer notes or use fewer Shepard layers.",
-                    crate::midi::group_digits(events)
-                )));
-            }
-        }
+        let growth = if copies > 1 { Growth::Expand(copies) } else { Growth::Map };
         if t.new.pointwise() && chord_deg.is_none() && seq.is_empty() && t.swept.is_none() {
             let reference = t.new.scaling.as_ref().map_or(0, |s| s.2);
             return boxed(Pointwise {
@@ -3078,15 +2327,10 @@ fn transpose_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transfor
                     let notes: Vec<TNote> = idx.iter().map(|&i| src.notes[i]).collect();
                     for (gi, (a, len)) in Source::onset_groups(&notes, 0).into_iter().enumerate() {
                         let group = &notes[a..a + len];
-                        let seq_off = if seq.is_empty() {
-                            0
-                        } else {
-                            seq[gi % seq.len()]
-                        };
+                        let seq_off = if seq.is_empty() { 0 } else { seq[gi % seq.len()] };
                         let chord_off = match chord_deg {
                             Some(d) => {
-                                let root =
-                                    group.iter().map(|n| i64::from(n.pitch)).min().unwrap_or(0);
+                                let root = group.iter().map(|n| i64::from(n.pitch)).min().unwrap_or(0);
                                 let snapped = t.scale.snap(root, SnapMode::Nearest);
                                 let (deg, _) = t.scale.degree_of(snapped);
                                 t.scale.pitch_of(deg + d) - snapped
@@ -3113,18 +2357,9 @@ fn transpose_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Transfor
     })
 }
 
-/// Boundary from params, for tools that use the standard controls.
-pub fn boundary_of(p: &Params) -> Boundary {
-    Boundary::from_params(p)
-}
-
 // ================================================================ Legato
 
-pub const LEGATO: ToolDef = ToolDef {
-    id: "legato",
-    spec: legato_spec,
-    build: legato_build,
-};
+pub const LEGATO: ToolDef = ToolDef { id: "legato", spec: legato_spec, build: legato_build };
 
 /// n01: what happens to rests longer than the threshold.
 const LEG_LONG_RESTS: &[&str] = &["Leave them", "Shrink to the gap"];
@@ -3169,151 +2404,46 @@ const ROLE_REMOVED: u8 = 3;
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const LEGATO_HELP: &[(&str, &str)] = &[
-    (
-        "context",
-        "Lets the track's unselected notes count as the next note a selected note is extended to.",
-    ),
-    (
-        "a1",
-        "Ends every note exactly where the next one starts, shortening notes that overlap it.",
-    ),
-    (
-        "a2",
-        "Ends every note a fixed amount after the next one starts, so neighbors overlap.",
-    ),
-    (
-        "a2.ticks",
-        "How far each note runs past the next note's start, in ticks.",
-    ),
-    (
-        "a3",
-        "Ends every note a fixed amount before the next one starts, leaving a small gap.",
-    ),
-    (
-        "a3.ticks",
-        "How long the gap before the next note is, in ticks.",
-    ),
-    (
-        "a4",
-        "Sets the overlap as a share of the distance to the next note (negative leaves a gap).",
-    ),
-    (
-        "a4.pct",
-        "How far past the next note's start each note ends, as a share of the distance to it.",
-    ),
-    (
-        "a5",
-        "Extends notes only to the next chord, skipping single notes in between.",
-    ),
-    (
-        "a5.min",
-        "How many notes must start together to count as a chord.",
-    ),
-    (
-        "a6",
-        "Extends each note only to the next note on the same key.",
-    ),
-    (
-        "a7",
-        "Extends each note to the next note close to it in pitch, so each voice joins its own line.",
-    ),
-    (
-        "a7.max",
-        "How many semitones away the next note of the voice may be.",
-    ),
-    (
-        "a8",
-        "Extends each note only to the next note on the same subchannel.",
-    ),
-    (
-        "a9",
-        "Changes the overlap gradually across the selection, following a curve.",
-    ),
-    (
-        "a9.curve",
-        "How the overlap changes over the selection's time, from Overlap at 0 to Overlap at 1.",
-    ),
-    (
-        "a9.min",
-        "The overlap in ticks where the curve is at 0 (negative leaves a gap).",
-    ),
-    (
-        "a9.max",
-        "The overlap in ticks where the curve is at 1 (negative leaves a gap).",
-    ),
-    (
-        "a10",
-        "Keeps notes from getting shorter (or longer) than they were written.",
-    ),
-    (
-        "a10.mode",
-        "Never Shorter only lengthens notes; Never Longer only shortens them.",
-    ),
-    (
-        "n01",
-        "Fills only short rests; longer rests are left alone or shrunk.",
-    ),
+    ("context", "Lets the track's unselected notes count as the next note a selected note is extended to."),
+    ("a1", "Ends every note exactly where the next one starts, shortening notes that overlap it."),
+    ("a2", "Ends every note a fixed amount after the next one starts, so neighbors overlap."),
+    ("a2.ticks", "How far each note runs past the next note's start, in ticks."),
+    ("a3", "Ends every note a fixed amount before the next one starts, leaving a small gap."),
+    ("a3.ticks", "How long the gap before the next note is, in ticks."),
+    ("a4", "Sets the overlap as a share of the distance to the next note (negative leaves a gap)."),
+    ("a4.pct", "How far past the next note's start each note ends, as a share of the distance to it."),
+    ("a5", "Extends notes only to the next chord, skipping single notes in between."),
+    ("a5.min", "How many notes must start together to count as a chord."),
+    ("a6", "Extends each note only to the next note on the same key."),
+    ("a7", "Extends each note to the next note close to it in pitch, so each voice joins its own line."),
+    ("a7.max", "How many semitones away the next note of the voice may be."),
+    ("a8", "Extends each note only to the next note on the same subchannel."),
+    ("a9", "Changes the overlap gradually across the selection, following a curve."),
+    ("a9.curve", "How the overlap changes over the selection's time, from Overlap at 0 to Overlap at 1."),
+    ("a9.min", "The overlap in ticks where the curve is at 0 (negative leaves a gap)."),
+    ("a9.max", "The overlap in ticks where the curve is at 1 (negative leaves a gap)."),
+    ("a10", "Keeps notes from getting shorter (or longer) than they were written."),
+    ("a10.mode", "Never Shorter only lengthens notes; Never Longer only shortens them."),
+    ("n01", "Fills only short rests; longer rests are left alone or shrunk."),
     ("n01.max", "The longest rest that is filled, in ticks."),
-    (
-        "n01.long",
-        "What happens to longer rests: they are left as they are, or shrunk to the gap below.",
-    ),
-    (
-        "n01.gap",
-        "The rest left before the next note when a longer rest is shrunk, in ticks.",
-    ),
-    (
-        "n02",
-        "Stops notes from being extended across a beat, a bar line or a grid line.",
-    ),
-    (
-        "n02.at",
-        "The line a note may not cross: the next beat, the next bar line, or the next grid line.",
-    ),
-    (
-        "n02.grid",
-        "The grid used when the boundary is Grid (it restarts at each bar line).",
-    ),
-    (
-        "n02.offset",
-        "Moves the boundary lines earlier (negative) or later, in ticks.",
-    ),
-    (
-        "n03",
-        "Holds notes like a sustain pedal until the pedal lifts.",
-    ),
-    (
-        "n03.at",
-        "Where the pedal lifts: at every bar line, every few beats, or at each chord change.",
-    ),
-    (
-        "n03.beats",
-        "How many beats the pedal is held, used with Every N Beats.",
-    ),
+    ("n01.long", "What happens to longer rests: they are left as they are, or shrunk to the gap below."),
+    ("n01.gap", "The rest left before the next note when a longer rest is shrunk, in ticks."),
+    ("n02", "Stops notes from being extended across a beat, a bar line or a grid line."),
+    ("n02.at", "The line a note may not cross: the next beat, the next bar line, or the next grid line."),
+    ("n02.grid", "The grid used when the boundary is Grid (it restarts at each bar line)."),
+    ("n02.offset", "Moves the boundary lines earlier (negative) or later, in ticks."),
+    ("n03", "Holds notes like a sustain pedal until the pedal lifts."),
+    ("n03.at", "Where the pedal lifts: at every bar line, every few beats, or at each chord change."),
+    ("n03.beats", "How many beats the pedal is held, used with Every N Beats."),
     (
         "n03.mode",
         "Extend the Notes makes the notes themselves longer; Write CC 64 adds sustain pedal events and leaves the notes as written.",
     ),
-    (
-        "n03.gap",
-        "How long after each lift the pedal goes down again, in ticks (Write CC 64).",
-    ),
-    (
-        "n04",
-        "Limits how many notes may sound at once, so extensions never make the music too thick.",
-    ),
-    (
-        "n04.most",
-        "The most notes that may sound at the same time.",
-    ),
-    (
-        "n04.over",
-        "When a note would pass the limit: its extension stops there, or it keeps its written length.",
-    ),
-    (
-        "n04.first",
-        "Which notes get their extension first: the lowest voices, the highest, or the earliest notes.",
-    ),
+    ("n03.gap", "How long after each lift the pedal goes down again, in ticks (Write CC 64)."),
+    ("n04", "Limits how many notes may sound at once, so extensions never make the music too thick."),
+    ("n04.most", "The most notes that may sound at the same time."),
+    ("n04.over", "When a note would pass the limit: its extension stops there, or it keeps its written length."),
+    ("n04.first", "Which notes get their extension first: the lowest voices, the highest, or the earliest notes."),
     (
         "n05",
         "Fills a rest from both sides: the note before is extended and the note after starts earlier, meeting in the middle.",
@@ -3322,84 +2452,39 @@ const LEGATO_HELP: &[(&str, &str)] = &[
         "n05.split",
         "Where in the rest the two notes meet (0 % = at the earlier note's end, 100 % = at the later note's start).",
     ),
-    (
-        "n05.most",
-        "The farthest a note's start may move earlier, in ticks.",
-    ),
-    (
-        "n06",
-        "Leaves a short gap before a note when the same key plays again, so it is heard again.",
-    ),
-    (
-        "n06.gap",
-        "How long the gap before the repeated key is, in ticks.",
-    ),
+    ("n05.most", "The farthest a note's start may move earlier, in ticks."),
+    ("n06", "Leaves a short gap before a note when the same key plays again, so it is heard again."),
+    ("n06.gap", "How long the gap before the repeated key is, in ticks."),
     (
         "n06.key",
         "What counts as the same key: only the pitch, the pitch and the MIDI channel, or the pitch and the subchannel.",
     ),
-    (
-        "n07",
-        "Ties a chord tone that the next chord repeats, so it holds instead of playing again.",
-    ),
+    ("n07", "Ties a chord tone that the next chord repeats, so it holds instead of playing again."),
     (
         "n07.tie",
         "Merge Into One Note joins the two (with the louder velocity); the other choice holds the first note and removes the repeat.",
     ),
-    (
-        "n07.tol",
-        "Notes starting within this many ticks of each other count as one chord.",
-    ),
-    (
-        "n08",
-        "Extends only notes of certain lengths; the others keep their written length.",
-    ),
-    (
-        "n08.short",
-        "Only notes shorter than this are extended, in ticks.",
-    ),
-    (
-        "n08.long",
-        "Only notes longer than this are extended, in ticks (0 = no lower limit).",
-    ),
-    (
-        "n09",
-        "Makes a single legato line from the top or bottom voice of the music.",
-    ),
-    (
-        "n09.voice",
-        "The voice that becomes the legato line: the highest notes or the lowest.",
-    ),
+    ("n07.tol", "Notes starting within this many ticks of each other count as one chord."),
+    ("n08", "Extends only notes of certain lengths; the others keep their written length."),
+    ("n08.short", "Only notes shorter than this are extended, in ticks."),
+    ("n08.long", "Only notes longer than this are extended, in ticks (0 = no lower limit)."),
+    ("n09", "Makes a single legato line from the top or bottom voice of the music."),
+    ("n09.voice", "The voice that becomes the legato line: the highest notes or the lowest."),
     (
         "n09.others",
         "What happens to the other voices: kept as they are, shortened to the gap before the next note, or removed.",
     ),
-    (
-        "n09.gap",
-        "The gap left before the next note when the other voices are shortened, in ticks.",
-    ),
-    (
-        "n10",
-        "Connects each note to the next note above or below it, instead of simply the next note.",
-    ),
+    ("n09.gap", "The gap left before the next note when the other voices are shortened, in ticks."),
+    ("n10", "Connects each note to the next note above or below it, instead of simply the next note."),
     (
         "n10.to",
         "Next Higher connects to the next higher note; Next Lower to the next lower; Same Direction keeps going the way the line moved.",
     ),
     ("n10.range", "How many semitones away the next note may be."),
-    (
-        "n10.window",
-        "How far ahead to look for the next note, in ticks.",
-    ),
-    (
-        "n11",
-        "Holds each note over several following note starts instead of just to the next one.",
-    ),
+    ("n10.window", "How far ahead to look for the next note, in ticks."),
+    ("n11", "Holds each note over several following note starts instead of just to the next one."),
     ("n11.n", "How many note starts each note holds over."),
-    (
-        "n11.of",
-        "Whose note starts are counted: the note's track, its subchannel, or all selected notes.",
-    ),
+    ("n11.of", "Whose note starts are counted: the note's track, its subchannel, or all selected notes."),
 ];
 
 fn legato_spec() -> ToolSpec {
@@ -3411,15 +2496,7 @@ fn legato_spec() -> ToolSpec {
         adv_switch(3, "Fixed gap"),
         ticks("a3.ticks", "Gap", 1, 1 << 40, 30).adv(3),
         adv_switch(4, "Percentage overlap"),
-        float(
-            "a4.pct",
-            "Overlap (of the distance to the next onset)",
-            -90.0,
-            200.0,
-            25.0,
-            "%",
-        )
-        .adv(4),
+        float("a4.pct", "Overlap (of the distance to the next onset)", -90.0, 200.0, 25.0, "%").adv(4),
         adv_switch(5, "Chord-aware legato"),
         int("a5.min", "Smallest chord", 2, 16, 2).adv(5),
         adv_switch(6, "Same-pitch-only legato"),
@@ -3427,23 +2504,11 @@ fn legato_spec() -> ToolSpec {
         int("a7.max", "Largest voice step (semitones)", 0, 24, 4).adv(7),
         adv_switch(8, "Subchannel-isolated legato"),
         adv_switch(9, "Overlap envelope"),
-        curve(
-            "a9.curve",
-            "Overlap across the selection",
-            Curve::line(0.0, 1.0),
-        )
-        .overshoot()
-        .adv(9),
+        curve("a9.curve", "Overlap across the selection", Curve::line(0.0, 1.0)).overshoot().adv(9),
         int("a9.min", "Overlap at 0", -1_000_000, 1_000_000, -60).adv(9),
         int("a9.max", "Overlap at 1", -1_000_000, 1_000_000, 120).adv(9),
         adv_switch(10, "Preserve-original-end constraint"),
-        choice(
-            "a10.mode",
-            "Constraint",
-            &["Never shorter than written", "Never longer than written"],
-            0,
-        )
-        .adv(10),
+        choice("a10.mode", "Constraint", &["Never shorter than written", "Never longer than written"], 0).adv(10),
         // V09-S36: functions declared by stable id (TOOL_CATALOG n01 … n11).
         flag("n01", "Gap threshold", false),
         ticks("n01.max", "Largest rest filled", 0, 1 << 40, 480),
@@ -3495,21 +2560,13 @@ fn legato_spec() -> ToolSpec {
         summary: "Extends notes to the next onset (filling gaps); advanced modes set exact touch, overlaps, gaps, chords, voices and subchannels.",
         params: p,
         advanced: vec![
-            "Exact touch",
-            "Fixed overlap",
-            "Fixed gap",
-            "Percentage overlap",
-            "Chord-aware legato",
-            "Same-pitch-only legato",
-            "Nearest-voice legato",
-            "Subchannel-isolated legato",
-            "Overlap envelope",
+            "Exact touch", "Fixed overlap", "Fixed gap", "Percentage overlap", "Chord-aware legato",
+            "Same-pitch-only legato", "Nearest-voice legato", "Subchannel-isolated legato", "Overlap envelope",
             "Preserve-original-end constraint",
         ],
-        // Orders = the run order (docs/TRANSFORM_ENGINE.md "Legato"): the
-        // onset each note connects to (n11, n10, n02, n03), which notes
-        // connect (n08, n09), the rests (n01, n05), then ties (n07), the
-        // polyphony bound (n04) and the retrigger gap (n06).
+        // Orders = the run order (docs/TRANSFORM_ENGINE.md "Legato"): the onset each note connects to (n11, n10, n02,
+        // n03), which notes connect (n08, n09), the rests (n01, n05), then ties (n07), the polyphony bound (n04) and
+        // the retrigger gap (n06).
         functions: [
             ("n01", "Gap threshold", 170),
             ("n02", "Metric boundary", 130),
@@ -3534,8 +2591,7 @@ fn legato_spec() -> ToolSpec {
 /// A next-onset key ([`LegV08::key`]) and the onset's tick.
 type LegOnset = ((u16, u32, u8), u64);
 
-/// Legato's v0.8 rules (the base switch and the frozen functions), shared
-/// by the v0.8 kernel and the v0.9 pipeline.
+/// Legato's v0.8 rules (the base switch and the frozen functions), shared by the v0.8 kernel and the v0.9 pipeline.
 #[derive(Clone)]
 struct LegV08 {
     use_ctx: bool,
@@ -3564,26 +2620,18 @@ impl LegV08 {
             same_pitch: p.adv(6),
             voice: p.adv(7).then(|| p.int("a7.max")),
             by_sub: p.adv(8),
-            env: p
-                .adv(9)
-                .then(|| (p.curve("a9.curve"), p.int("a9.min"), p.int("a9.max"))),
+            env: p.adv(9).then(|| (p.curve("a9.curve"), p.int("a9.min"), p.int("a9.max"))),
             constraint: p.adv(10).then(|| p.choice("a10.mode")),
             stats: stats.clone(),
         }
     }
 
-    /// The next-onset key: the track, its subchannel ([a8]), its pitch
-    /// ([a6]).
+    /// The next-onset key: the track, its subchannel ([a8]), its pitch ([a6]).
     fn key(&self, n: &TNote) -> (u16, u32, u8) {
-        (
-            n.track,
-            if self.by_sub { n.sub } else { 0 },
-            if self.same_pitch { n.pitch } else { 0 },
-        )
+        (n.track, if self.by_sub { n.sub } else { 0 }, if self.same_pitch { n.pitch } else { 0 })
     }
 
-    /// Each note's next onset (the v0.8 rule: by key, then [a5]'s chords or
-    /// [a7]'s voices).
+    /// Each note's next onset (the v0.8 rule: by key, then [a5]'s chords or [a7]'s voices).
     fn next(&self, notes: &[TNote], ctx: &[TNote]) -> Vec<Option<u64>> {
         let mut next = super::next_onsets(notes, ctx, |n| self.key(n));
         if let Some(min) = self.chord_min {
@@ -3609,8 +2657,7 @@ impl LegV08 {
             }
         }
         if let Some(max) = self.voice {
-            // The next onset group (same track) holding a note within `max`
-            // semitones; look ahead at most 64 groups.
+            // The next onset group (same track) holding a note within `max` semitones; look ahead at most 64 groups.
             let all: Vec<TNote> = {
                 let mut v: Vec<TNote> = notes.iter().chain(ctx.iter()).copied().collect();
                 v.sort_by_key(|n| (n.track, n.start, n.pitch));
@@ -3640,9 +2687,8 @@ impl LegV08 {
         next
     }
 
-    /// The end of note `n` connecting to `next` (v0.8; before the [a10]
-    /// constraint): to the onset (positioned by [a1] – [a4], [a9]) or, with
-    /// none of those, never shorter than written.
+    /// The end of note `n` connecting to `next` (v0.8; before the [a10] constraint): to the onset (positioned by [a1] –
+    /// [a4], [a9]) or, with none of those, never shorter than written.
     #[inline]
     fn end(&self, n: &TNote, next: Option<u64>) -> i128 {
         let start = i128::from(n.start);
@@ -3688,20 +2734,17 @@ impl LegV08 {
     }
 }
 
-/// Legato's v0.9 functions declared by id (TOOL_CATALOG `legato` n01 …
-/// n11). `None` = switched off; with every one off the kernel is the v0.8
-/// one.
+/// Legato's v0.9 functions declared by id (TOOL_CATALOG `legato` n01 … n11). `None` = switched off; with every one off
+/// the kernel is the v0.8 one.
 #[derive(Clone, Default)]
 struct LegNew {
     /// n01: largest rest filled, shrink longer rests (else leave them), gap.
     rests: Option<(u64, bool, u64)>,
     /// n02: boundary (`LEG_BOUNDARIES`), grid ticks, offset.
     metric: Option<(usize, u64, i64)>,
-    /// n03: release at (`LEG_RELEASES`), beats, write CC 64 (else extend),
-    /// re-pedal gap.
+    /// n03: release at (`LEG_RELEASES`), beats, write CC 64 (else extend), re-pedal gap.
     pedal: Option<(usize, u64, bool, u64)>,
-    /// n04: most sounding notes, stop the extension (else keep the written
-    /// length), extend first (`LEG_FIRST`).
+    /// n04: most sounding notes, stop the extension (else keep the written length), extend first (`LEG_FIRST`).
     poly: Option<(u32, bool, usize)>,
     /// n05: split (fraction of the rest), largest start move.
     meet: Option<(f64, u64)>,
@@ -3722,21 +2765,11 @@ struct LegNew {
 impl LegNew {
     fn from(p: &Params, ctx: &Ctx) -> LegNew {
         LegNew {
-            rests: p.flag("n01").then(|| {
-                (
-                    p.ticks("n01.max"),
-                    p.choice("n01.long") == 1,
-                    p.ticks("n01.gap"),
-                )
-            }),
+            rests: p.flag("n01").then(|| (p.ticks("n01.max"), p.choice("n01.long") == 1, p.ticks("n01.gap"))),
             metric: p.flag("n02").then(|| {
                 (
                     p.choice("n02.at"),
-                    note_value(
-                        p.choice("n02.grid").min(art_grid_values().len() - 1),
-                        1,
-                        ctx,
-                    ),
+                    note_value(p.choice("n02.grid").min(art_grid_values().len() - 1), 1, ctx),
                     p.int("n02.offset"),
                 )
             }),
@@ -3749,44 +2782,17 @@ impl LegNew {
                 )
             }),
             poly: p.flag("n04").then(|| {
-                (
-                    p.int("n04.most").clamp(1, 1_000_000) as u32,
-                    p.choice("n04.over") == 0,
-                    p.choice("n04.first"),
-                )
+                (p.int("n04.most").clamp(1, 1_000_000) as u32, p.choice("n04.over") == 0, p.choice("n04.first"))
             }),
-            meet: p.flag("n05").then(|| {
-                (
-                    (p.float("n05.split") / 100.0).clamp(0.0, 1.0),
-                    p.ticks("n05.most"),
-                )
-            }),
-            retrigger: p
-                .flag("n06")
-                .then(|| (p.ticks("n06.gap"), p.choice("n06.key"))),
-            ties: p
-                .flag("n07")
-                .then(|| (p.choice("n07.tie") == 1, p.ticks("n07.tol"))),
-            lengths: p
-                .flag("n08")
-                .then(|| (p.ticks("n08.short"), p.ticks("n08.long"))),
-            mono: p.flag("n09").then(|| {
-                (
-                    p.choice("n09.voice") == 1,
-                    p.choice("n09.others"),
-                    p.ticks("n09.gap"),
-                )
-            }),
-            direction: p.flag("n10").then(|| {
-                (
-                    p.choice("n10.to"),
-                    p.int("n10.range").clamp(1, 48) as u8,
-                    p.ticks("n10.window"),
-                )
-            }),
-            hold: p
-                .flag("n11")
-                .then(|| (p.int("n11.n").clamp(1, 64) as u64, p.choice("n11.of"))),
+            meet: p.flag("n05").then(|| ((p.float("n05.split") / 100.0).clamp(0.0, 1.0), p.ticks("n05.most"))),
+            retrigger: p.flag("n06").then(|| (p.ticks("n06.gap"), p.choice("n06.key"))),
+            ties: p.flag("n07").then(|| (p.choice("n07.tie") == 1, p.ticks("n07.tol"))),
+            lengths: p.flag("n08").then(|| (p.ticks("n08.short"), p.ticks("n08.long"))),
+            mono: p.flag("n09").then(|| (p.choice("n09.voice") == 1, p.choice("n09.others"), p.ticks("n09.gap"))),
+            direction: p
+                .flag("n10")
+                .then(|| (p.choice("n10.to"), p.int("n10.range").clamp(1, 48) as u8, p.ticks("n10.window"))),
+            hold: p.flag("n11").then(|| (p.int("n11.n").clamp(1, 64) as u64, p.choice("n11.of"))),
         }
     }
 
@@ -3814,11 +2820,9 @@ impl LegNew {
 enum Pedal {
     /// Every bar line.
     Bars,
-    /// Every `n` beats from the selection's first beat (`first`; bars
-    /// without musical timing).
+    /// Every `n` beats from the selection's first beat (`first`; bars without musical timing).
     Beats { n: u64, first: Option<u64> },
-    /// Per track, the starts of chords whose pitch classes differ from the
-    /// chord before (ascending).
+    /// Per track, the starts of chords whose pitch classes differ from the chord before (ascending).
     Chords(Vec<Vec<u64>>),
 }
 
@@ -3826,29 +2830,18 @@ struct Legato {
     v08: LegV08,
     new: LegNew,
     ctx: Ctx,
-    /// With Control Sweeps (E0422): what each level's settings are built
-    /// from.
+    /// With Control Sweeps (E0422): what each level's settings are built from.
     swept: Option<std::sync::Arc<Rebuild>>,
 }
 
-/// n11: each note's N-th following onset (distinct start) of its track, its
-/// subchannel or all the notes.
-fn hold_next(
-    notes: &[TNote],
-    ctx: &[TNote],
-    count: impl Fn(usize) -> u64,
-    of: usize,
-) -> Vec<Option<u64>> {
+/// n11: each note's N-th following onset (distinct start) of its track, its subchannel or all the notes.
+fn hold_next(notes: &[TNote], ctx: &[TNote], count: impl Fn(usize) -> u64, of: usize) -> Vec<Option<u64>> {
     let key = |n: &TNote| match of {
         0 => (n.track, 0u32),
         1 => (n.track, n.sub),
         _ => (0, 0),
     };
-    let mut all: Vec<((u16, u32), u64)> = notes
-        .iter()
-        .chain(ctx.iter())
-        .map(|n| (key(n), n.start))
-        .collect();
+    let mut all: Vec<((u16, u32), u64)> = notes.iter().chain(ctx.iter()).map(|n| (key(n), n.start)).collect();
     all.sort_unstable();
     all.dedup();
     notes
@@ -3863,17 +2856,11 @@ fn hold_next(
         .collect()
 }
 
-/// n10: each note's next onset of its track holding a key above (below, or
-/// continuing the step from the previous onset's nearest note — either way
-/// for the first onset and repeats) within `range`, at most `window` ticks
-/// after its start. A backward sweep over the onsets with each key's
-/// earliest later start: O(n × range).
+/// n10: each note's next onset of its track holding a key above (below, or continuing the step from the previous
+/// onset's nearest note — either way for the first onset and repeats) within `range`, at most `window` ticks after its
+/// start. A backward sweep over the onsets with each key's earliest later start: O(n × range).
 fn directional_next(
-    notes: &[TNote],
-    ctx: &[TNote],
-    to: usize,
-    range: impl Fn(usize) -> u8,
-    window: u64,
+    notes: &[TNote], ctx: &[TNote], to: usize, range: impl Fn(usize) -> u8, window: u64,
 ) -> Vec<Option<u64>> {
     let mut out = vec![None; notes.len()];
     // (track, start, pitch, note index or MAX for context).
@@ -3915,11 +2902,7 @@ fn directional_next(
                     DIRECTION_DOWN => -1,
                     _ => prev.map_or(0, |pg| {
                         // The previous onset's nearest note (the lower on a tie).
-                        let q = pg
-                            .iter()
-                            .map(|x| i64::from(x.2))
-                            .min_by_key(|&q| (q.abs_diff(p), q))
-                            .unwrap_or(p);
+                        let q = pg.iter().map(|x| i64::from(x.2)).min_by_key(|&q| (q.abs_diff(p), q)).unwrap_or(p);
                         (p - q).signum()
                     }),
                 };
@@ -3947,23 +2930,19 @@ fn directional_next(
 }
 
 impl Legato {
-    /// n02: the first beat line, bar line or grid line (restarting at bar
-    /// lines) after `s`.
+    /// n02: the first beat line, bar line or grid line (restarting at bar lines) after `s`.
     fn boundary(&self, s: u64, at: usize, grid: u64) -> u64 {
         let meter = &self.ctx.meter;
         let (bs, bl) = bar_bounds(meter, s);
         let bar_end = bs.saturating_add(bl);
         match at {
-            BOUNDARY_BEAT => meter
-                .beat_at(s)
-                .and_then(|(i, _)| meter.beat_start(i + 1))
-                .filter(|&t| t > s)
-                .unwrap_or(bar_end),
+            BOUNDARY_BEAT => {
+                meter.beat_at(s).and_then(|(i, _)| meter.beat_start(i + 1)).filter(|&t| t > s).unwrap_or(bar_end)
+            }
             BOUNDARY_BAR => bar_end,
             _ => {
                 let g = grid.max(1);
-                bs.saturating_add(((s - bs) / g + 1).saturating_mul(g))
-                    .min(bar_end)
+                bs.saturating_add(((s - bs) / g + 1).saturating_mul(g)).min(bar_end)
             }
         }
     }
@@ -3971,19 +2950,16 @@ impl Legato {
     /// n03: where the pedal lifts.
     fn pedal(&self, src: &Source, at: usize, beats: u64) -> Pedal {
         match at {
-            RELEASE_BEATS => Pedal::Beats {
-                n: beats.max(1),
-                first: self.ctx.meter.beat_at(src.stats.min_start).map(|(i, _)| i),
-            },
+            RELEASE_BEATS => {
+                Pedal::Beats { n: beats.max(1), first: self.ctx.meter.beat_at(src.stats.min_start).map(|(i, _)| i) }
+            }
             RELEASE_CHORDS => {
                 let mut lists = Vec::with_capacity(src.tracks.len());
                 for idx in per_track(src) {
                     let mut out = Vec::new();
                     let mut prev: Option<u16> = None;
                     for chord in ChordGroups::of(&src.notes, &idx, 0).iter() {
-                        let mask = chord
-                            .iter()
-                            .fold(0u16, |m, &i| m | 1 << (src.notes[i].pitch % 12));
+                        let mask = chord.iter().fold(0u16, |m, &i| m | 1 << (src.notes[i].pitch % 12));
                         if prev.is_some_and(|p| p != mask) {
                             out.push(src.notes[chord[0]].start);
                         }
@@ -3997,8 +2973,7 @@ impl Legato {
         }
     }
 
-    /// n03: the first release after `s` on `track` (the selection's latest
-    /// end when none comes before it).
+    /// n03: the first release after `s` on `track` (the selection's latest end when none comes before it).
     fn release_after(&self, pedal: &Pedal, track: u16, s: u64, last: u64) -> u64 {
         let meter = &self.ctx.meter;
         let bar = || {
@@ -4010,9 +2985,7 @@ impl Legato {
             Pedal::Beats { n, first } => match (first, meter.beat_at(s)) {
                 (Some(f), Some((i, _))) => {
                     let k = i.saturating_sub(*f) / n + 1;
-                    meter
-                        .beat_start(f.saturating_add(k.saturating_mul(*n)))
-                        .unwrap_or_else(bar)
+                    meter.beat_start(f.saturating_add(k.saturating_mul(*n))).unwrap_or_else(bar)
                 }
                 _ => bar(),
             },
@@ -4028,9 +3001,7 @@ impl Legato {
     /// v0.9 settings of its level; `None` without sweeps.
     fn levels(&self, src: &Source) -> Option<PerLevel<(LegV08, LegNew)>> {
         let r = self.swept.as_ref()?;
-        Some(r.levels(&self.ctx, src, |p, b| {
-            (LegV08::from(p, b.stats), LegNew::from(p, b.ctx))
-        }))
+        Some(r.levels(&self.ctx, src, |p, b| (LegV08::from(p, b.stats), LegNew::from(p, b.ctx))))
     }
 
     /// The v0.9 pipeline over the whole source.
@@ -4049,10 +3020,7 @@ impl Legato {
     /// [`Legato::run9`] with note `k`'s settings `at(k)`.
     #[inline]
     fn run9_at<'a>(
-        &'a self,
-        src: &Source,
-        out: &mut Output,
-        at: impl Fn(usize) -> (&'a LegV08, &'a LegNew),
+        &'a self, src: &Source, out: &mut Output, at: impl Fn(usize) -> (&'a LegV08, &'a LegNew),
     ) -> Result<(), TransformError> {
         let (v, w) = (&self.v08, &self.new);
         let notes = &src.notes[..];
@@ -4066,27 +3034,17 @@ impl Legato {
             next = hold_next(notes, ctx, |k| at(k).1.hold.map_or(1, |h| h.0), of);
         }
         if let Some((to, _, window)) = w.direction {
-            next = directional_next(
-                notes,
-                ctx,
-                to,
-                |k| at(k).1.direction.map_or(1, |d| d.1),
-                window,
-            );
+            next = directional_next(notes, ctx, to, |k| at(k).1.direction.map_or(1, |d| d.1), window);
         }
         if let Some((at_b, grid, _)) = w.metric {
             for (k, nt) in notes.iter().enumerate() {
                 let offset = at(k).1.metric.map_or(0, |m| m.2);
                 let b = self.boundary(nt.start, at_b, grid);
                 let t = next[k].map_or(b, |x| x.min(b));
-                next[k] = Some(
-                    (i128::from(t) + i128::from(offset)).clamp(0, i128::from(u64::MAX)) as u64,
-                );
+                next[k] = Some((i128::from(t) + i128::from(offset)).clamp(0, i128::from(u64::MAX)) as u64);
             }
         }
-        let pedal = w
-            .pedal
-            .map(|(at_r, beats, cc, gap)| (self.pedal(src, at_r, beats), cc, gap));
+        let pedal = w.pedal.map(|(at_r, beats, cc, gap)| (self.pedal(src, at_r, beats), cc, gap));
         if let Some((pd, false, _)) = &pedal {
             for (k, nt) in notes.iter().enumerate() {
                 let gap = at(k).1.pedal.map_or(0, |p| p.3);
@@ -4110,9 +3068,7 @@ impl Legato {
                     let line = if bottom {
                         chord.iter().min_by_key(|&&i| (notes[i].pitch, i))
                     } else {
-                        chord
-                            .iter()
-                            .max_by_key(|&&i| (notes[i].pitch, std::cmp::Reverse(i)))
+                        chord.iter().max_by_key(|&&i| (notes[i].pitch, std::cmp::Reverse(i)))
                     };
                     for &i in chord {
                         if Some(&i) != line {
@@ -4138,11 +3094,7 @@ impl Legato {
                 if let Some(t) = next[k] {
                     let (e0, t) = (i128::from(nt.end()), i128::from(t));
                     if t - e0 > i128::from(max) {
-                        fixed[k] = Some(if shrink {
-                            e0.max(t - i128::from(gap))
-                        } else {
-                            e0
-                        });
+                        fixed[k] = Some(if shrink { e0.max(t - i128::from(gap)) } else { e0 });
                     }
                 }
             }
@@ -4186,25 +3138,10 @@ impl Legato {
             self.tie(src, &mut role, &start, &mut end, &mut vel, hold_first, tol);
         }
         if let Some((_, partial, first)) = w.poly {
-            self.bound(
-                src,
-                &role,
-                &start,
-                &mut end,
-                |k| at(k).1.poly.map_or(1, |p| p.0),
-                partial,
-                first,
-            );
+            self.bound(src, &role, &start, &mut end, |k| at(k).1.poly.map_or(1, |p| p.0), partial, first);
         }
         if let Some((_, same)) = w.retrigger {
-            self.retrigger(
-                src,
-                &role,
-                &start,
-                &mut end,
-                |k| at(k).1.retrigger.map_or(0, |r| r.0),
-                same,
-            );
+            self.retrigger(src, &role, &start, &mut end, |k| at(k).1.retrigger.map_or(0, |r| r.0), same);
         }
         for (k, nt) in notes.iter().enumerate() {
             if role[k] == ROLE_REMOVED {
@@ -4223,36 +3160,24 @@ impl Legato {
         Ok(())
     }
 
-    /// n05: per key and next onset S, the notes connecting to S (still the
-    /// v0.8 onset, not decided by n01) whose latest written end E leaves a
-    /// rest: they meet the notes starting at S (selected, connecting) at
-    /// `max(E + split·rest, S − most)` — those start there, these end there.
+    /// n05: per key and next onset S, the notes connecting to S (still the v0.8 onset, not decided by n01) whose latest
+    /// written end E leaves a rest: they meet the notes starting at S (selected, connecting) at `max(E + split·rest, S
+    /// − most)` — those start there, these end there.
     #[allow(clippy::too_many_arguments)]
     fn meet(
-        &self,
-        notes: &[TNote],
-        base: &[Option<u64>],
-        next: &[Option<u64>],
-        role: &[u8],
-        fixed: &[Option<i128>],
-        split: impl Fn(usize) -> f64,
-        most: u64,
-        start: &mut [u64],
-        target: &mut [Option<u64>],
+        &self, notes: &[TNote], base: &[Option<u64>], next: &[Option<u64>], role: &[u8], fixed: &[Option<i128>],
+        split: impl Fn(usize) -> f64, most: u64, start: &mut [u64], target: &mut [Option<u64>],
     ) {
-        use std::collections::HashMap;
         let v = &self.v08;
-        let eligible =
-            |k: usize| role[k] == ROLE_LEGATO && fixed[k].is_none() && next[k] == base[k];
-        let movers: std::collections::HashSet<((u16, u32, u8), u64)> = notes
+        let eligible = |k: usize| role[k] == ROLE_LEGATO && fixed[k].is_none() && next[k] == base[k];
+        let movers: FastSet<((u16, u32, u8), u64)> = notes
             .iter()
             .enumerate()
             .filter(|(k, _)| role[*k] == ROLE_LEGATO)
             .map(|(_, nt)| (v.key(nt), nt.start))
             .collect();
-        // Per key and onset: the latest written end and (with a sweep) the
-        // note holding it, whose split is used.
-        let mut latest: HashMap<LegOnset, (u64, usize)> = HashMap::new();
+        // Per key and onset: the latest written end and (with a sweep) the note holding it, whose split is used.
+        let mut latest: FastMap<LegOnset, (u64, usize)> = FastMap::default();
         for (k, nt) in notes.iter().enumerate() {
             if let Some(s) = next[k]
                 && eligible(k)
@@ -4264,7 +3189,7 @@ impl Legato {
                 }
             }
         }
-        let mut meet_at: HashMap<((u16, u32, u8), u64), u64> = HashMap::new();
+        let mut meet_at: FastMap<((u16, u32, u8), u64), u64> = FastMap::default();
         for (&(key, s), &(e, by)) in &latest {
             if e < s {
                 let m = e + ((s - e) as f64 * split(by)).round() as u64;
@@ -4288,29 +3213,19 @@ impl Legato {
         }
     }
 
-    /// n07: per track, a tone of a chord (`chord_groups`, the tolerance)
-    /// repeated by the next chord while it still sounds is tied: the first
-    /// note lasts to the repeat's end and the repeat goes — merged with the
-    /// loudest velocity of the tie, or held at the first's.
+    /// n07: per track, a tone of a chord (`chord_groups`, the tolerance) repeated by the next chord while it still
+    /// sounds is tied: the first note lasts to the repeat's end and the repeat goes — merged with the loudest velocity
+    /// of the tie, or held at the first's.
     #[allow(clippy::too_many_arguments)]
     fn tie(
-        &self,
-        src: &Source,
-        role: &mut [u8],
-        start: &[u64],
-        end: &mut [i128],
-        vel: &mut [u8],
-        hold_first: bool,
+        &self, src: &Source, role: &mut [u8], start: &[u64], end: &mut [i128], vel: &mut [u8], hold_first: bool,
         tol: u64,
     ) {
         let notes = &src.notes;
         let mut prev: Vec<(u8, usize)> = Vec::new();
         let mut cur: Vec<(u8, usize)> = Vec::new();
         for idx in per_track(src) {
-            let idx: Vec<usize> = idx
-                .into_iter()
-                .filter(|&k| role[k] == ROLE_LEGATO)
-                .collect();
+            let idx: Vec<usize> = idx.into_iter().filter(|&k| role[k] == ROLE_LEGATO).collect();
             prev.clear();
             for chord in ChordGroups::of(notes, &idx, tol).iter() {
                 cur.clear();
@@ -4341,18 +3256,11 @@ impl Legato {
         }
     }
 
-    /// n04: the extensions beyond the written ends (`density_window::
-    /// capped_extensions`) granted in the chosen order while at most `cap`
-    /// notes — written parts and the unselected notes included — sound.
+    /// n04: the extensions beyond the written ends (`density_window:: capped_extensions`) granted in the chosen order
+    /// while at most `cap` notes — written parts and the unselected notes included — sound.
     #[allow(clippy::too_many_arguments)]
     fn bound(
-        &self,
-        src: &Source,
-        role: &[u8],
-        start: &[u64],
-        end: &mut [i128],
-        cap: impl Fn(usize) -> u32,
-        partial: bool,
+        &self, src: &Source, role: &[u8], start: &[u64], end: &mut [i128], cap: impl Fn(usize) -> u32, partial: bool,
         first: usize,
     ) {
         let notes = &src.notes;
@@ -4374,43 +3282,24 @@ impl Legato {
         base.extend(src.context.iter().map(|c| (c.start, c.end())));
         let mut order: Vec<usize> = (0..who.len()).collect();
         match first {
-            FIRST_LOWEST => {
-                order.sort_unstable_by_key(|&j| (notes[who[j]].pitch, notes[who[j]].start, j))
+            FIRST_LOWEST => order.sort_unstable_by_key(|&j| (notes[who[j]].pitch, notes[who[j]].start, j)),
+            FIRST_HIGHEST => {
+                order.sort_unstable_by_key(|&j| (std::cmp::Reverse(notes[who[j]].pitch), notes[who[j]].start, j))
             }
-            FIRST_HIGHEST => order.sort_unstable_by_key(|&j| {
-                (
-                    std::cmp::Reverse(notes[who[j]].pitch),
-                    notes[who[j]].start,
-                    j,
-                )
-            }),
             _ => order.sort_unstable_by_key(|&j| (notes[who[j]].start, notes[who[j]].pitch, j)),
         }
-        let granted = super::super::shared::density_window::capped_extensions_by(
-            &base,
-            &ext,
-            &order,
-            |j| cap(who[j]),
-            partial,
-        );
+        let granted =
+            super::super::shared::density_window::capped_extensions_by(&base, &ext, &order, |j| cap(who[j]), partial);
         for (j, &k) in who.iter().enumerate() {
             end[k] = i128::from(granted[j]);
         }
     }
 
-    /// n06: a connecting note reaching the next start of the same key (its
-    /// track and key, plus its channel or subchannel) ends the gap before
-    /// it (at least one tick long); unselected notes count. One sort by
-    /// (packed key, start) and a backward pass giving every note the next
-    /// later start of its key.
+    /// n06: a connecting note reaching the next start of the same key (its track and key, plus its channel or
+    /// subchannel) ends the gap before it (at least one tick long); unselected notes count. One sort by (packed key,
+    /// start) and a backward pass giving every note the next later start of its key.
     fn retrigger(
-        &self,
-        src: &Source,
-        role: &[u8],
-        start: &[u64],
-        end: &mut [i128],
-        gap: impl Fn(usize) -> u64,
-        same: usize,
+        &self, src: &Source, role: &[u8], start: &[u64], end: &mut [i128], gap: impl Fn(usize) -> u64, same: usize,
     ) {
         let key = |n: &TNote| {
             u64::from(n.track) << 40
@@ -4462,17 +3351,10 @@ impl Legato {
         }
     }
 
-    /// n03 (CC 64): per track and channel of the notes, the pedal down at
-    /// the selection's first start, up at each release and down again the
-    /// re-pedal gap after it, up at the latest end. Refused (a sentence)
-    /// before writing more than `MAX_EVENTS` events.
+    /// n03 (CC 64): per track and channel of the notes, the pedal down at the selection's first start, up at each
+    /// release and down again the re-pedal gap after it, up at the latest end.
     fn pedal_events(
-        &self,
-        src: &Source,
-        role: &[u8],
-        pedal: &Pedal,
-        gap: u64,
-        out: &mut Output,
+        &self, src: &Source, role: &[u8], pedal: &Pedal, gap: u64, out: &mut Output,
     ) -> Result<(), TransformError> {
         let (t0, t1) = (src.stats.min_start, src.stats.max_end);
         let mut chans: Vec<(u16, u8)> = src
@@ -4484,17 +3366,11 @@ impl Legato {
             .collect();
         chans.sort_unstable();
         chans.dedup();
-        let budget = (MAX_EVENTS / 2 / chans.len().max(1)).max(1);
-        let too_many = || {
-            TransformError::TooLarge(
-                "The pedal would write more than 8,000,000 CC 64 events; release less often or select fewer notes.".into(),
-            )
-        };
         let lists: Vec<Vec<u64>> = match pedal {
             Pedal::Chords(lists) => lists.clone(),
             _ => {
                 // The release lines between the first start and the latest
-                // end, counted against the budget as they are walked.
+                // end.
                 let mut v = Vec::new();
                 let mut t = t0;
                 loop {
@@ -4502,8 +3378,9 @@ impl Legato {
                     if r <= t || r >= t1 {
                         break;
                     }
-                    if v.len() >= budget {
-                        return Err(too_many());
+                    if v.len() == v.capacity() {
+                        out.poll()?;
+                        v.try_reserve(v.len().max(64)).map_err(|_| TransformError::out_of_memory(v.len()))?;
                     }
                     v.push(r);
                     t = r;
@@ -4511,20 +3388,6 @@ impl Legato {
                 vec![v]
             }
         };
-        let total: usize = chans
-            .iter()
-            .map(|&(track, _)| {
-                let l = if matches!(pedal, Pedal::Chords(_)) {
-                    lists.get(usize::from(track)).map_or(0, Vec::len)
-                } else {
-                    lists[0].len()
-                };
-                2 * l + 2
-            })
-            .sum();
-        if total > MAX_EVENTS {
-            return Err(too_many());
-        }
         let lane = Lane::Cc(64);
         let down = gap.max(1);
         for &(track, ch) in &chans {
@@ -4551,41 +3414,24 @@ fn legato_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformEr
     let new = LegNew::from(p, b.ctx);
     let swept = Rebuild::of(p, b);
     if new.any() || swept.is_some() {
-        // V09-S36: the v0.9 pipeline (n07 / n09 may remove notes); with
-        // Control Sweeps (E0422) each note's settings come from its level,
-        // the passes see the whole selection.
-        let growth = if new.thins() {
-            Growth::Thin
-        } else {
-            Growth::Map
-        };
-        let l = Legato {
-            v08: v,
-            new,
-            ctx: b.ctx.clone(),
-            swept,
-        };
-        return boxed(Contextual {
-            f: move |src: &Source, out: &mut Output| l.run9(src, out),
-            growth,
-            estimate: None,
-        });
+        // V09-S36: the v0.9 pipeline (n07 / n09 may remove notes); with Control Sweeps (E0422) each note's settings
+        // come from its level, the passes see the whole selection.
+        let growth = if new.thins() { Growth::Thin } else { Growth::Map };
+        let l = Legato { v08: v, new, ctx: b.ctx.clone(), swept };
+        return boxed(Contextual { f: move |src: &Source, out: &mut Output| l.run9(src, out), growth, estimate: None });
     }
     boxed(Contextual {
         f: move |src: &Source, out: &mut Output| {
-            let ctx: Vec<TNote> = if v.use_ctx {
-                src.context.to_vec()
-            } else {
-                Vec::new()
-            };
+            let ctx: Vec<TNote> = if v.use_ctx { src.context.to_vec() } else { Vec::new() };
             let next = v.next(&src.notes, &ctx);
-            for (k, n) in src.notes.iter().enumerate() {
+            out.each_note(&src.notes, |k, n, out| {
                 let start = i128::from(n.start);
                 let orig_end = start + i128::from(n.dur);
                 let end = v.constrain(v.end(n, next[k]), orig_end);
                 out.emit(start, end - start, i64::from(n.pitch), i64::from(n.vel), n);
                 out.check()?;
-            }
+                Ok(true)
+            })?;
             Ok(())
         },
         growth: Growth::Map,

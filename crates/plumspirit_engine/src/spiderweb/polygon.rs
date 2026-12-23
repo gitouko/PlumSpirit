@@ -91,9 +91,7 @@ pub fn polygon_loops(d: &Value) -> Vec<Vec<P>> {
             let g = gcd(n, k);
             let mut loops = Vec::new();
             for first in 0..g {
-                let mut lp: Vec<P> = (0..n / g)
-                    .map(|j| corners[((first + j * k) % n) as usize])
-                    .collect();
+                let mut lp: Vec<P> = (0..n / g).map(|j| corners[((first + j * k) % n) as usize]).collect();
                 lp.push(lp[0]);
                 loops.push(lp);
             }
@@ -117,30 +115,15 @@ pub fn polygon_loops(d: &Value) -> Vec<Vec<P>> {
 pub fn polygon_strokes(d: &Value) -> Vec<Value> {
     let loops = polygon_loops(d);
     let pts: Vec<P> = loops.iter().flatten().copied().collect();
-    let x0 = pts
-        .iter()
-        .map(|p| p[0])
-        .fold(f64::INFINITY, |a, b| if b < a { b } else { a });
-    let y0 = pts
-        .iter()
-        .map(|p| p[1])
-        .fold(f64::INFINITY, |a, b| if b < a { b } else { a });
-    let x1 = pts
-        .iter()
-        .map(|p| p[0])
-        .fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
-    let y1 = pts
-        .iter()
-        .map(|p| p[1])
-        .fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
+    let x0 = pts.iter().map(|p| p[0]).fold(f64::INFINITY, |a, b| if b < a { b } else { a });
+    let y0 = pts.iter().map(|p| p[1]).fold(f64::INFINITY, |a, b| if b < a { b } else { a });
+    let x1 = pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
+    let y1 = pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
     let w = (x1 - x0).max(1e-9);
     let h = (y1 - y0).max(1e-9);
     let mut out = Vec::new();
     for lp in loops {
-        let mut q: Vec<P> = lp
-            .iter()
-            .map(|p| [pyround((p[0] - x0) / w, 9), pyround((p[1] - y0) / h, 9)])
-            .collect();
+        let mut q: Vec<P> = lp.iter().map(|p| [pyround((p[0] - x0) / w, 9), pyround((p[1] - y0) / h, 9)]).collect();
         let last = q.len() - 1;
         q[last] = q[0];
         let mut st = Value::obj();

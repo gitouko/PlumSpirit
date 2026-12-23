@@ -1,6 +1,5 @@
-//! v1.0-Launch L-C01: a byte-level and semantic Standard MIDI File analyzer
-//! (developer tool), and single-factor variants of a file for player
-//! compatibility checks (L-C02, Kiva).
+//! v1.0-Launch L-C01: a byte-level and semantic Standard MIDI File analyzer (developer tool), and single-factor
+//! variants of a file for player compatibility checks (L-C02, Kiva).
 //!
 //! ```text
 //! cargo run -p plumspirit_engine --example smf_analyze -- song.mid            # report
@@ -9,29 +8,22 @@
 //! cargo run -p plumspirit_engine --example smf_analyze -- song.mid --variants OUT_DIR
 //! ```
 //!
-//! The reader here is its own (it does not use the importer), so it can
-//! disagree with it: it walks every chunk and event and reports the header
-//! (format, track count, division), every MTrk's offset and length, VLQ
-//! sizes (and non-minimal or over-long ones), running-status use, meta
-//! lengths, Note On / Off pairing per track, channel and key (orphan Note
-//! Offs, same-key overlaps, notes left hanging at End of Track, zero-length
-//! notes, same-tick On-before-Off), a raw Note On velocity histogram, Note
-//! Off kinds and release velocities, controllers / programs / pitch bend /
-//! pressure by channel, absolute ticks, End of Track, tempo / time / key
-//! signatures, names and text, `FF 7F` sequencer-specific records, SysEx, and
-//! anomalies with their byte offsets.
+//! The reader here is its own (it does not use the importer), so it can disagree with it: it walks every chunk and
+//! event and reports the header (format, track count, division), every MTrk's offset and length, VLQ sizes (and
+//! non-minimal or over-long ones), running-status use, meta lengths, Note On / Off pairing per track, channel and key
+//! (orphan Note Offs, same-key overlaps, notes left hanging at End of Track, zero-length notes, same-tick
+//! On-before-Off), a raw Note On velocity histogram, Note Off kinds and release velocities, controllers / programs /
+//! pitch bend / pressure by channel, absolute ticks, End of Track, tempo / time / key signatures, names and text, `FF
+//! 7F` sequencer-specific records, SysEx, and anomalies with their byte offsets.
 //!
-//! "Raw vs decoded": the file is also imported by PlumSpirit and the decoded
-//! notes (count, velocity histogram, channels) are compared with the raw
-//! ones. For a `.lup` project the bytes are PlumSpirit's own export of it
-//! ("plan vs reparsed output"): the project's notes are compared with what
-//! the exported bytes contain.
+//! "Raw vs decoded": the file is also imported by PlumSpirit and the decoded notes (count, velocity histogram,
+//! channels) are compared with the raw ones. For a `.lup` project the bytes are PlumSpirit's own export of it ("plan vs
+//! reparsed output"): the project's notes are compared with what the exported bytes contain.
 //!
-//! `--variants DIR` writes single-factor variants of the file (each differs
-//! from the input in one respect; `identity` re-encodes it unchanged and must
-//! equal it byte for byte) with a manifest of SHA-256 sums, so a player crash
-//! can be pinned on one factor instead of calling the file corrupt.
-//! Exit code: 0 = no anomaly, 2 = anomalies found, 1 = unreadable / error.
+//! `--variants DIR` writes single-factor variants of the file (each differs from the input in one respect; `identity`
+//! re-encodes it unchanged and must equal it byte for byte) with a manifest of SHA-256 sums, so a player crash can be
+//! pinned on one factor instead of calling the file corrupt. Exit code: 0 = no anomaly, 2 = anomalies found, 1 =
+//! unreadable / error.
 
 use plumspirit_engine::midi;
 use plumspirit_engine::model::PlumDocument;
@@ -153,9 +145,7 @@ impl Smf {
         }
         if n > 4 {
             self.vlq_over_long += 1;
-            self.anomalies.push(format!(
-                "@{at:#x}: variable-length quantity of {n} bytes (SMF allows 4)"
-            ));
+            self.anomalies.push(format!("@{at:#x}: variable-length quantity of {n} bytes (SMF allows 4)"));
         }
     }
 
@@ -169,21 +159,16 @@ impl Smf {
             return Err(format!("MThd length {} (< 6)", s.header_len));
         }
         if s.header_len != 6 {
-            s.anomalies.push(format!(
-                "MThd length {} (6 expected; extra bytes skipped)",
-                s.header_len
-            ));
+            s.anomalies.push(format!("MThd length {} (6 expected; extra bytes skipped)", s.header_len));
         }
         s.format = u16::from_be_bytes([bytes[8], bytes[9]]);
         s.ntrks = u16::from_be_bytes([bytes[10], bytes[11]]);
         s.division = u16::from_be_bytes([bytes[12], bytes[13]]);
         if s.format > 2 {
-            s.anomalies
-                .push(format!("format {} (0, 1 or 2 expected)", s.format));
+            s.anomalies.push(format!("format {} (0, 1 or 2 expected)", s.format));
         }
         if s.format == 0 && s.ntrks != 1 {
-            s.anomalies
-                .push(format!("format 0 with {} tracks declared", s.ntrks));
+            s.anomalies.push(format!("format 0 with {} tracks declared", s.ntrks));
         }
         if s.division == 0 {
             s.anomalies.push("division 0".into());
@@ -192,10 +177,7 @@ impl Smf {
         while pos < bytes.len() {
             if bytes.len() - pos < 8 {
                 s.trailing = bytes.len() - pos;
-                s.anomalies.push(format!(
-                    "@{pos:#x}: {} trailing bytes after the last chunk",
-                    s.trailing
-                ));
+                s.anomalies.push(format!("@{pos:#x}: {} trailing bytes after the last chunk", s.trailing));
                 break;
             }
             let id = &bytes[pos..pos + 4];
@@ -214,8 +196,7 @@ impl Smf {
                 let t = s.parse_track(bytes, pos, len, body, end);
                 s.tracks.push(t);
             } else {
-                s.other_chunks
-                    .push((pos, String::from_utf8_lossy(id).into_owned(), len));
+                s.other_chunks.push((pos, String::from_utf8_lossy(id).into_owned(), len));
             }
             pos = end;
         }
@@ -229,40 +210,23 @@ impl Smf {
         Ok(s)
     }
 
-    fn parse_track(
-        &mut self,
-        bytes: &[u8],
-        offset: usize,
-        length: u32,
-        body: usize,
-        end: usize,
-    ) -> TrackData {
-        let mut t = TrackData {
-            offset,
-            length,
-            ..Default::default()
-        };
+    fn parse_track(&mut self, bytes: &[u8], offset: usize, length: u32, body: usize, end: usize) -> TrackData {
+        let mut t = TrackData { offset, length, ..Default::default() };
         let ti = self.tracks.len();
-        let mut c = Cursor {
-            b: &bytes[..end],
-            pos: body,
-        };
+        let mut c = Cursor { b: &bytes[..end], pos: body };
         let mut tick = 0u64;
         let mut running: Option<u8> = None;
         let mut eot = false;
         while c.pos < end {
             let at = c.pos;
             let Some((delta, n, minimal)) = c.vlq() else {
-                self.anomalies
-                    .push(format!("@{at:#x}: track {ti}: unreadable delta time"));
+                self.anomalies.push(format!("@{at:#x}: track {ti}: unreadable delta time"));
                 break;
             };
             self.note_vlq(n, minimal, at);
             tick += delta;
             let Some(first) = c.byte() else {
-                self.anomalies.push(format!(
-                    "@{at:#x}: track {ti}: event cut off after its delta"
-                ));
+                self.anomalies.push(format!("@{at:#x}: track {ti}: event cut off after its delta"));
                 break;
             };
             let (status, was_running) = if first & 0x80 != 0 {
@@ -271,9 +235,8 @@ impl Smf {
                 c.pos -= 1;
                 (r, true)
             } else {
-                self.anomalies.push(format!(
-                    "@{at:#x}: track {ti}: data byte {first:#04x} without a status (no running status)"
-                ));
+                self.anomalies
+                    .push(format!("@{at:#x}: track {ti}: data byte {first:#04x} without a status (no running status)"));
                 break;
             };
             let kind = match status {
@@ -291,10 +254,7 @@ impl Smf {
                         ));
                         break;
                     };
-                    Kind::Meta {
-                        kind,
-                        data: data.to_vec(),
-                    }
+                    Kind::Meta { kind, data: data.to_vec() }
                 }
                 0xF0 | 0xF7 => {
                     running = None;
@@ -304,37 +264,25 @@ impl Smf {
                     };
                     self.note_vlq(n, minimal, lat);
                     let Some(data) = c.take(len as usize) else {
-                        self.anomalies.push(format!(
-                            "@{at:#x}: track {ti}: SysEx declares {len} bytes past the chunk end"
-                        ));
+                        self.anomalies
+                            .push(format!("@{at:#x}: track {ti}: SysEx declares {len} bytes past the chunk end"));
                         break;
                     };
-                    Kind::Sysex {
-                        status,
-                        data: data.to_vec(),
-                    }
+                    Kind::Sysex { status, data: data.to_vec() }
                 }
                 0x80..=0xEF => {
                     running = Some(status);
                     let Some(data) = c.take(data_len(status)) else {
-                        self.anomalies
-                            .push(format!("@{at:#x}: track {ti}: channel message cut off"));
+                        self.anomalies.push(format!("@{at:#x}: track {ti}: channel message cut off"));
                         break;
                     };
                     if let Some(b) = data.iter().find(|b| **b & 0x80 != 0) {
-                        self.anomalies.push(format!(
-                            "@{at:#x}: track {ti}: data byte {b:#04x} with the high bit set"
-                        ));
+                        self.anomalies.push(format!("@{at:#x}: track {ti}: data byte {b:#04x} with the high bit set"));
                     }
-                    Kind::Channel {
-                        status,
-                        data: data.to_vec(),
-                    }
+                    Kind::Channel { status, data: data.to_vec() }
                 }
                 _ => {
-                    self.anomalies.push(format!(
-                        "@{at:#x}: track {ti}: system message {status:#04x} inside a track"
-                    ));
+                    self.anomalies.push(format!("@{at:#x}: track {ti}: system message {status:#04x} inside a track"));
                     running = None;
                     continue;
                 }
@@ -343,33 +291,20 @@ impl Smf {
                 self.running_status_events += 1;
             }
             if eot {
-                self.anomalies
-                    .push(format!("@{at:#x}: track {ti}: event after End of Track"));
+                self.anomalies.push(format!("@{at:#x}: track {ti}: event after End of Track"));
             }
             let is_eot = matches!(kind, Kind::Meta { kind: 0x2F, .. });
             if let Kind::Meta { kind: 0x2F, data } = &kind
                 && !data.is_empty()
             {
-                self.anomalies.push(format!(
-                    "@{at:#x}: track {ti}: End of Track with {} data bytes",
-                    data.len()
-                ));
+                self.anomalies.push(format!("@{at:#x}: track {ti}: End of Track with {} data bytes", data.len()));
             }
-            t.events.push(Event {
-                tick,
-                delta,
-                offset: at,
-                running: was_running,
-                kind,
-            });
+            t.events.push(Event { tick, delta, offset: at, running: was_running, kind });
             if is_eot {
                 eot = true;
                 t.after_eot = end - c.pos;
                 if t.after_eot > 0 {
-                    self.anomalies.push(format!(
-                        "@{:#x}: track {ti}: {} bytes after End of Track",
-                        c.pos, t.after_eot
-                    ));
+                    self.anomalies.push(format!("@{:#x}: track {ti}: {} bytes after End of Track", c.pos, t.after_eot));
                 }
                 break;
             }
@@ -459,13 +394,7 @@ fn analyze(s: &Smf) -> (Stats, Vec<TrackSummary>) {
     let mut st = Stats::default();
     let mut tracks = Vec::new();
     for t in &s.tracks {
-        let mut sum = TrackSummary {
-            name: None,
-            notes: 0,
-            channels: 0,
-            eot: None,
-            events: t.events.len(),
-        };
+        let mut sum = TrackSummary { name: None, notes: 0, channels: 0, eot: None, events: t.events.len() };
         // (channel, key) -> start ticks of sounding notes (first in, first out).
         let mut open: BTreeMap<(u8, u8), Vec<u64>> = BTreeMap::new();
         // (channel, key) -> tick of the last Note On (same-tick order).
@@ -518,27 +447,19 @@ fn analyze(s: &Smf) -> (Stats, Vec<TrackSummary>) {
                         0xE0 => {
                             st.bends += 1;
                             let v = u16::from(data[0]) | (u16::from(data[1]) << 7);
-                            st.bend_range =
-                                Some(st.bend_range.map_or((v, v), |(a, b)| (a.min(v), b.max(v))));
+                            st.bend_range = Some(st.bend_range.map_or((v, v), |(a, b)| (a.min(v), b.max(v))));
                         }
                         _ => st.pressure += 1,
                     }
                 }
                 Kind::Meta { kind, data } => match kind {
                     0x2F => sum.eot = Some(e.tick),
-                    0x51 if data.len() == 3 => st.tempos.push((
-                        e.tick,
-                        u32::from(data[0]) << 16 | u32::from(data[1]) << 8 | u32::from(data[2]),
-                    )),
-                    0x58 if data.len() == 4 => st
-                        .time_sigs
-                        .push((e.tick, [data[0], data[1], data[2], data[3]])),
+                    0x51 if data.len() == 3 => st
+                        .tempos
+                        .push((e.tick, u32::from(data[0]) << 16 | u32::from(data[1]) << 8 | u32::from(data[2]))),
+                    0x58 if data.len() == 4 => st.time_sigs.push((e.tick, [data[0], data[1], data[2], data[3]])),
                     0x59 => st.key_sigs += 1,
-                    0x7F => st.ff7f.push((
-                        e.offset,
-                        data.len(),
-                        data.iter().take(12).copied().collect(),
-                    )),
+                    0x7F => st.ff7f.push((e.offset, data.len(), data.iter().take(12).copied().collect())),
                     0x01..=0x0F => {
                         *st.texts.entry(*kind).or_default() += 1;
                         if data.iter().any(|b| *b >= 0x80) {
@@ -671,33 +592,18 @@ fn variants(s: &Smf) -> Vec<(&'static str, &'static str, Vec<u8>)> {
         })
     };
     let mut out = vec![
-        (
-            "identity",
-            "re-encoded unchanged (must equal the input byte for byte)",
-            encode(s, false),
-        ),
+        ("identity", "re-encoded unchanged (must equal the input byte for byte)", encode(s, false)),
         (
             "vel15",
             "Note On velocities below 15 raised to 15 (Kiva's default Audio Note Threshold)",
             encode(&note_on_vel(|v| v.max(15)), false),
         ),
-        (
-            "vel64",
-            "every Note On velocity 64",
-            encode(&note_on_vel(|_| 64), false),
-        ),
-        (
-            "explicit-status",
-            "no running status (every channel message has its status byte)",
-            encode(s, true),
-        ),
+        ("vel64", "every Note On velocity 64", encode(&note_on_vel(|_| 64), false)),
+        ("explicit-status", "no running status (every channel message has its status byte)", encode(s, true)),
         (
             "no-ff7f",
             "every FF 7F sequencer-specific record removed",
-            encode(
-                &map(&|e: &mut Event| !matches!(e.kind, Kind::Meta { kind: 0x7F, .. })),
-                false,
-            ),
+            encode(&map(&|e: &mut Event| !matches!(e.kind, Kind::Meta { kind: 0x7F, .. })), false),
         ),
         (
             "off-vel64",
@@ -735,11 +641,7 @@ fn variants(s: &Smf) -> Vec<(&'static str, &'static str, Vec<u8>)> {
             "bytes >= 0x80 in text / name metas replaced by '?'",
             encode(
                 &map(&|e: &mut Event| {
-                    if let Kind::Meta {
-                        kind: 0x01..=0x0F,
-                        data,
-                    } = &mut e.kind
-                    {
+                    if let Kind::Meta { kind: 0x01..=0x0F, data } = &mut e.kind {
                         for b in data.iter_mut().filter(|b| **b >= 0x80) {
                             *b = b'?';
                         }
@@ -763,15 +665,10 @@ fn variants(s: &Smf) -> Vec<(&'static str, &'static str, Vec<u8>)> {
             }
         }
     }
-    out.push((
-        "one-loud",
-        "only the first Note On at velocity 100",
-        encode(&loud, false),
-    ));
-    // One control event: Program Change 0 (the General MIDI default, so
-    // nothing sounds different) on the first channel used, at tick 0 of the
-    // first track — a file whose only channel events are notes gets a
-    // non-empty control-event set (Kiva merges control and audio events).
+    out.push(("one-loud", "only the first Note On at velocity 100", encode(&loud, false)));
+    // One control event: Program Change 0 (the General MIDI default, so nothing sounds different) on the first channel
+    // used, at tick 0 of the first track — a file whose only channel events are notes gets a non-empty control-event
+    // set (Kiva merges control and audio events).
     let mut prog = s.clone();
     let ch = s
         .tracks
@@ -786,9 +683,7 @@ fn variants(s: &Smf) -> Vec<(&'static str, &'static str, Vec<u8>)> {
         let at = t
             .events
             .iter()
-            .position(|e| {
-                e.tick > 0 || matches!(e.kind, Kind::Channel { .. } | Kind::Meta { kind: 0x2F, .. })
-            })
+            .position(|e| e.tick > 0 || matches!(e.kind, Kind::Channel { .. } | Kind::Meta { kind: 0x2F, .. }))
             .unwrap_or(t.events.len());
         t.events.insert(
             at,
@@ -797,10 +692,7 @@ fn variants(s: &Smf) -> Vec<(&'static str, &'static str, Vec<u8>)> {
                 delta: 0,
                 offset: 0,
                 running: false,
-                kind: Kind::Channel {
-                    status: 0xC0 | ch,
-                    data: vec![0],
-                },
+                kind: Kind::Channel { status: 0xC0 | ch, data: vec![0] },
             },
         );
         // The event after it keeps its own status byte.
@@ -818,43 +710,23 @@ fn variants(s: &Smf) -> Vec<(&'static str, &'static str, Vec<u8>)> {
     let mut all: Vec<Event> = s
         .tracks
         .iter()
-        .flat_map(|t| {
-            t.events
-                .iter()
-                .filter(|e| !matches!(e.kind, Kind::Meta { kind: 0x2F, .. }))
-                .cloned()
-        })
+        .flat_map(|t| t.events.iter().filter(|e| !matches!(e.kind, Kind::Meta { kind: 0x2F, .. })).cloned())
         .collect();
     all.sort_by_key(|e| e.tick);
-    let end = s
-        .tracks
-        .iter()
-        .flat_map(|t| t.events.last().map(|e| e.tick))
-        .max()
-        .unwrap_or(0);
+    let end = s.tracks.iter().flat_map(|t| t.events.last().map(|e| e.tick)).max().unwrap_or(0);
     all.push(Event {
         tick: end,
         delta: 0,
         offset: 0,
         running: false,
-        kind: Kind::Meta {
-            kind: 0x2F,
-            data: Vec::new(),
-        },
+        kind: Kind::Meta { kind: 0x2F, data: Vec::new() },
     });
     for e in &mut all {
         e.running = false;
     }
     f0.format = 0;
-    f0.tracks = vec![TrackData {
-        events: all,
-        ..Default::default()
-    }];
-    out.push((
-        "format0",
-        "all tracks merged into one (format 0)",
-        encode(&f0, false),
-    ));
+    f0.tracks = vec![TrackData { events: all, ..Default::default() }];
+    out.push(("format0", "all tracks merged into one (format 0)", encode(&f0, false)));
     out
 }
 
@@ -863,21 +735,17 @@ fn variants(s: &Smf) -> Vec<(&'static str, &'static str, Vec<u8>)> {
 fn sha256_hex(bytes: &[u8]) -> String {
     // FIPS 180-4, for the manifest (std only).
     const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+        0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+        0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+        0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
         0xc67178f2,
     ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
+    let mut h: [u32; 8] =
+        [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
     let mut msg = bytes.to_vec();
     let bits = (bytes.len() as u64).wrapping_mul(8);
     msg.push(0x80);
@@ -888,43 +756,22 @@ fn sha256_hex(bytes: &[u8]) -> String {
     for block in msg.chunks(64) {
         let mut w = [0u32; 64];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[4 * i],
-                block[4 * i + 1],
-                block[4 * i + 2],
-                block[4 * i + 3],
-            ]);
+            w[i] = u32::from_be_bytes([block[4 * i], block[4 * i + 1], block[4 * i + 2], block[4 * i + 3]]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
         let mut v = h;
         for i in 0..64 {
             let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
             let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
-            let t1 = v[7]
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
+            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
             let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
             let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
             let t2 = s0.wrapping_add(maj);
-            v = [
-                t1.wrapping_add(t2),
-                v[0],
-                v[1],
-                v[2],
-                v[3].wrapping_add(t1),
-                v[4],
-                v[5],
-                v[6],
-            ];
+            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
         }
         for (a, b) in h.iter_mut().zip(v) {
             *a = a.wrapping_add(b);
@@ -991,8 +838,7 @@ fn run(args: &[String]) -> Result<bool, String> {
     let json = args.iter().any(|a| a == "--json");
     let p = Path::new(path);
     let (bytes, project) = if native::has_lup_signature(p) {
-        let (doc, _) =
-            native::load_project(p, LupControl::default()).map_err(|e| e.user_message())?;
+        let (doc, _) = native::load_project(p, LupControl::default()).map_err(|e| e.user_message())?;
         let b = midi::export_to_bytes(&doc).map_err(|e| e.user_message())?;
         (b, Some(doc))
     } else {
@@ -1003,42 +849,24 @@ fn run(args: &[String]) -> Result<bool, String> {
     let mut anomalies = s.anomalies.clone();
     anomalies.extend(meta_anomalies(&s));
     if st.orphan_offs > 0 {
-        anomalies.push(format!(
-            "{} Note Offs without a sounding note",
-            st.orphan_offs
-        ));
+        anomalies.push(format!("{} Note Offs without a sounding note", st.orphan_offs));
     }
     if st.hanging > 0 {
-        anomalies.push(format!(
-            "{} notes still sounding at End of Track",
-            st.hanging
-        ));
+        anomalies.push(format!("{} notes still sounding at End of Track", st.hanging));
     }
     // Raw vs decoded, and (projects) plan vs reparsed.
     let mut checks: Vec<(String, bool)> = Vec::new();
     match decoded(&bytes) {
         Ok((n, h)) => {
-            checks.push((
-                format!("importer decodes {n} notes, raw has {}", st.notes),
-                n == st.notes,
-            ));
-            checks.push((
-                "importer velocity histogram equals the raw one".into(),
-                h == st.velocity,
-            ));
+            checks.push((format!("importer decodes {n} notes, raw has {}", st.notes), n == st.notes));
+            checks.push(("importer velocity histogram equals the raw one".into(), h == st.velocity));
         }
         Err(e) => checks.push((format!("importer refused the bytes: {e}"), false)),
     }
     if let Some(doc) = &project {
         let (n, h) = doc_notes(doc);
-        checks.push((
-            format!("project plays {n} notes, the export has {}", st.notes),
-            n == st.notes,
-        ));
-        checks.push((
-            "project velocity histogram equals the export's".into(),
-            h == st.velocity,
-        ));
+        checks.push((format!("project plays {n} notes, the export has {}", st.notes), n == st.notes));
+        checks.push(("project velocity histogram equals the export's".into(), h == st.velocity));
     }
     for (c, ok) in &checks {
         if !ok {
@@ -1050,30 +878,16 @@ fn run(args: &[String]) -> Result<bool, String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("file");
         let mut manifest = String::new();
-        let _ = writeln!(
-            manifest,
-            "# Single-factor variants of {path} (sha256 {})",
-            sha256_hex(&bytes)
-        );
+        let _ = writeln!(manifest, "# Single-factor variants of {path} (sha256 {})", sha256_hex(&bytes));
         for (name, what, b) in variants(&s) {
             if name == "identity" && b != bytes {
-                anomalies
-                    .push("the re-encoder does not reproduce the input (identity differs)".into());
+                anomalies.push("the re-encoder does not reproduce the input (identity differs)".into());
             }
             let f = format!("{stem}.{name}.mid");
             std::fs::write(Path::new(dir).join(&f), &b).map_err(|e| e.to_string())?;
-            let _ = writeln!(
-                manifest,
-                "{}  {f}  {} bytes — {what}",
-                sha256_hex(&b),
-                b.len()
-            );
+            let _ = writeln!(manifest, "{}  {f}  {} bytes — {what}", sha256_hex(&b), b.len());
         }
-        std::fs::write(
-            Path::new(dir).join(format!("{stem}.variants.txt")),
-            &manifest,
-        )
-        .map_err(|e| e.to_string())?;
+        std::fs::write(Path::new(dir).join(format!("{stem}.variants.txt")), &manifest).map_err(|e| e.to_string())?;
         eprint!("{manifest}");
     }
     let ticks_per = if s.division & 0x8000 == 0 {
@@ -1104,22 +918,13 @@ fn run(args: &[String]) -> Result<bool, String> {
             "}},\"running_status_events\":{},\"ff7f\":{},\"anomalies\":[{}]}}",
             s.running_status_events,
             st.ff7f.len(),
-            anomalies
-                .iter()
-                .map(|a| json_str(a))
-                .collect::<Vec<_>>()
-                .join(",")
+            anomalies.iter().map(|a| json_str(a)).collect::<Vec<_>>().join(",")
         );
         println!("{o}");
         return Ok(anomalies.is_empty());
     }
     let mut r = String::new();
-    let _ = writeln!(
-        r,
-        "{path}: {} bytes, sha256 {}",
-        bytes.len(),
-        sha256_hex(&bytes)
-    );
+    let _ = writeln!(r, "{path}: {} bytes, sha256 {}", bytes.len(), sha256_hex(&bytes));
     if project.is_some() {
         let _ = writeln!(r, "  (PlumSpirit's export of the project, in memory)");
     }
@@ -1129,10 +934,8 @@ fn run(args: &[String]) -> Result<bool, String> {
         s.header_len, s.format, s.ntrks
     );
     for (i, (t, sum)) in s.tracks.iter().zip(&tracks).enumerate() {
-        let chans: Vec<String> = (0..16)
-            .filter(|c| sum.channels & (1 << c) != 0)
-            .map(|c| (c + 1).to_string())
-            .collect();
+        let chans: Vec<String> =
+            (0..16).filter(|c| sum.channels & (1 << c) != 0).map(|c| (c + 1).to_string()).collect();
         let _ = writeln!(
             r,
             "  MTrk {i} @{:#x} length {}: {} events, {} notes, channels [{}], EOT tick {}, name {}",
@@ -1170,31 +973,18 @@ fn run(args: &[String]) -> Result<bool, String> {
     let _ = writeln!(
         r,
         "Pairing: orphan Note Offs {}, same-key overlaps {}, hanging at EOT {}, zero-length {}, On-before-Off at one tick {}",
-        st.orphan_offs,
-        st.same_key_overlaps,
-        st.hanging,
-        st.zero_length,
-        st.on_before_off_same_tick
+        st.orphan_offs, st.same_key_overlaps, st.hanging, st.zero_length, st.on_before_off_same_tick
     );
     let _ = writeln!(
         r,
         "Channel events by channel: {:?}",
-        st.channels
-            .iter()
-            .map(|(c, n)| (c + 1, *n))
-            .collect::<Vec<_>>()
+        st.channels.iter().map(|(c, n)| (c + 1, *n)).collect::<Vec<_>>()
     );
     let _ = writeln!(
         r,
         "Controllers (channel, cc): {:?}; programs {:?}; pitch bends {} (range {:?}); pressure {}",
-        st.controllers
-            .iter()
-            .map(|((c, k), n)| ((c + 1, *k), *n))
-            .collect::<Vec<_>>(),
-        st.programs
-            .iter()
-            .map(|((c, p), n)| ((c + 1, *p), *n))
-            .collect::<Vec<_>>(),
+        st.controllers.iter().map(|((c, k), n)| ((c + 1, *k), *n)).collect::<Vec<_>>(),
+        st.programs.iter().map(|((c, p), n)| ((c + 1, *p), *n)).collect::<Vec<_>>(),
         st.bends,
         st.bend_range,
         st.pressure
@@ -1258,26 +1048,14 @@ mod tests {
     #[test]
     fn running_status_pairing_and_velocities_are_read_from_the_bytes() {
         // On 60 v1, (running) On 62 v1, delta 0x81 0x00 = 128: Off 60, (running) Off 62 v0.
-        let t: &[u8] = &[
-            0x00, 0x90, 60, 1, 0x00, 62, 1, 0x81, 0x00, 0x80, 60, 0, 0x00, 62, 0, 0x00, 0xFF, 0x2F,
-            0x00,
-        ];
+        let t: &[u8] = &[0x00, 0x90, 60, 1, 0x00, 62, 1, 0x81, 0x00, 0x80, 60, 0, 0x00, 62, 0, 0x00, 0xFF, 0x2F, 0x00];
         let b = smf(&[t]);
         let s = Smf::parse(&b).unwrap();
         assert!(s.anomalies.is_empty(), "{:?}", s.anomalies);
         assert_eq!(s.running_status_events, 2);
         assert_eq!(s.vlq_max_len, 2);
         let (st, tr) = analyze(&s);
-        assert_eq!(
-            (
-                st.notes,
-                st.velocity[1],
-                st.off_80,
-                st.orphan_offs,
-                st.hanging
-            ),
-            (2, 2, 2, 0, 0)
-        );
+        assert_eq!((st.notes, st.velocity[1], st.off_80, st.orphan_offs, st.hanging), (2, 2, 2, 0, 0));
         assert_eq!(tr[0].eot, Some(128));
         assert_eq!(encode(&s, false), b, "identity");
         let explicit = encode(&s, true);
@@ -1290,11 +1068,7 @@ mod tests {
     fn malformed_bytes_are_named_with_their_offsets() {
         // Data byte without status, missing EOT.
         let s = Smf::parse(&smf(&[&[0x00, 0x3C, 0x40]])).unwrap();
-        assert!(
-            s.anomalies.iter().any(|a| a.contains("without a status")),
-            "{:?}",
-            s.anomalies
-        );
+        assert!(s.anomalies.iter().any(|a| a.contains("without a status")), "{:?}", s.anomalies);
         assert!(s.anomalies.iter().any(|a| a.contains("no End of Track")));
         // A meta that runs past the chunk, a non-minimal and an over-long VLQ.
         let s = Smf::parse(&smf(&[&[0x80, 0x00, 0xFF, 0x01, 0x09, b'a']])).unwrap();
@@ -1303,30 +1077,21 @@ mod tests {
         let s = Smf::parse(&smf(&[&[0x81, 0x80, 0x80, 0x80, 0x00, 0xFF, 0x2F, 0x00]])).unwrap();
         assert_eq!(s.vlq_over_long, 1);
         // Event after EOT and an orphan Note Off.
-        let s = Smf::parse(&smf(&[&[
-            0x00, 0x80, 1, 0, 0x00, 0xFF, 0x2F, 0x00, 0x00, 0x90,
-        ]]))
-        .unwrap();
+        let s = Smf::parse(&smf(&[&[0x00, 0x80, 1, 0, 0x00, 0xFF, 0x2F, 0x00, 0x00, 0x90]])).unwrap();
         assert!(s.anomalies.iter().any(|a| a.contains("after End of Track")));
         let (st, _) = analyze(&s);
         assert_eq!(st.orphan_offs, 1);
         // Declared track count differs.
         let mut b = smf(&[&[0x00, 0xFF, 0x2F, 0x00]]);
         b[11] = 2;
-        assert!(
-            Smf::parse(&b)
-                .unwrap()
-                .anomalies
-                .iter()
-                .any(|a| a.contains("declares 2 tracks"))
-        );
+        assert!(Smf::parse(&b).unwrap().anomalies.iter().any(|a| a.contains("declares 2 tracks")));
     }
 
     #[test]
     fn variants_change_one_factor_each() {
         let t: &[u8] = &[
-            0x00, 0xFF, 0x03, 0x03, b'T', 0xE2, 0x80, 0x00, 0x90, 60, 1, 0x60, 0x80, 60, 0, 0x00,
-            0xFF, 0x7F, 0x02, 0x7D, 0x01, 0x00, 0xFF, 0x2F, 0x00,
+            0x00, 0xFF, 0x03, 0x03, b'T', 0xE2, 0x80, 0x00, 0x90, 60, 1, 0x60, 0x80, 60, 0, 0x00, 0xFF, 0x7F, 0x02,
+            0x7D, 0x01, 0x00, 0xFF, 0x2F, 0x00,
         ];
         let b = smf(&[t, t]);
         let s = Smf::parse(&b).unwrap();
@@ -1353,13 +1118,7 @@ mod tests {
 
     #[test]
     fn sha256_matches_known_digests() {
-        assert_eq!(
-            sha256_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

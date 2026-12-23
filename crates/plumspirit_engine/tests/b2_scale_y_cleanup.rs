@@ -1,19 +1,13 @@
-//! v1.0-beta2 B2-F28 (contract §022): Scale Y "Clean up Scale Y overlaps" — a
-//! destructive cleanup of the selection's results by a labelled mode (exact
-//! duplicates by default; trim or remove for broader overlaps), the same in
-//! Preview and Apply, one undo step, other keys / layers / unselected notes
-//! untouched, never a zero-length result.
+//! v1.0-beta2 B2-F28 (contract §022): Scale Y "Clean up Scale Y overlaps" — a destructive cleanup of the selection's
+//! results by a labelled mode (exact duplicates by default; trim or remove for broader overlaps), the same in Preview
+//! and Apply, one undo step, other keys / layers / unselected notes untouched, never a zero-length result.
 
 use plumspirit_engine::editor::{self, ExactFactor, ScaleY, ScaleYKernel, scale_y_run_kernel};
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::model::project::KeyRange;
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, NoteStore, PlumDocument, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, NoteStore, PlumDocument, SubchannelId};
 use plumspirit_engine::transform::geom::{ScaleYCleanup, clean_scale_y};
-use plumspirit_engine::transform::{
-    Boundary, Limits, Source, TNote, TrackScope, TransformRun, run_kernel,
-};
+use plumspirit_engine::transform::{Boundary, Limits, Source, TNote, TrackScope, TransformRun, run_kernel};
 
 fn rec(start: u64, dur: u64, pitch: u8, vel: u8, ch: u8, sub: u32) -> NoteRecord {
     NoteRecord {
@@ -29,22 +23,16 @@ fn rec(start: u64, dur: u64, pitch: u8, vel: u8, ch: u8, sub: u32) -> NoteRecord
 fn doc(keys: KeyRange, selected: &[NoteRecord], other: &[NoteRecord]) -> PlumDocument {
     let mut d = PlumDocument::new_project("b2s37".into(), Bpm::DEFAULT, 960);
     d.project_mut().keys = keys;
-    let mut v: Vec<(NoteRecord, bool)> = selected
-        .iter()
-        .map(|r| (*r, true))
-        .chain(other.iter().map(|r| (*r, false)))
-        .collect();
+    let mut v: Vec<(NoteRecord, bool)> =
+        selected.iter().map(|r| (*r, true)).chain(other.iter().map(|r| (*r, false))).collect();
     v.sort_by_key(|(r, _)| r.start_tick);
     let records: Vec<NoteRecord> = v.iter().map(|(r, _)| *r).collect();
     let mut s = NoteStore::from_sorted_records(&records, false).unwrap();
     let mut locs = Vec::new();
-    s.query(0, u64::MAX, |loc, n| {
-        locs.push((loc, n.start_tick, n.attrs.pitch(), n.attrs.velocity()))
-    });
+    s.query(0, u64::MAX, |loc, n| locs.push((loc, n.start_tick, n.attrs.pitch(), n.attrs.velocity())));
     for (loc, start, pitch, vel) in locs {
-        let sel = v.iter().any(|(r, on)| {
-            *on && (r.start_tick, r.attrs.pitch(), r.attrs.velocity()) == (start, pitch, vel)
-        });
+        let sel =
+            v.iter().any(|(r, on)| *on && (r.start_tick, r.attrs.pitch(), r.attrs.velocity()) == (start, pitch, vel));
         s.set_selected(loc, sel);
     }
     d.track_mut(0).unwrap().notes = s;
@@ -70,52 +58,29 @@ fn notes(d: &PlumDocument) -> Vec<(u64, u64, u8, u8, u8, u32, bool)> {
 }
 
 fn opts(cleanup: ScaleYCleanup) -> ScaleY {
-    ScaleY {
-        fill: None,
-        prevent_overlap: true,
-        cleanup,
-    }
+    ScaleY { fill: None, prevent_overlap: true, cleanup }
 }
 
 fn shrink(d: &PlumDocument, factor: &str, cleanup: ScaleYCleanup) -> PlumDocument {
     let f = ExactFactor::parse(factor).unwrap();
-    let e = editor::prepare_scale_y_with(d, 0, &f, opts(cleanup), &Limits::default()).unwrap();
+    let e = editor::prepare_scale_y_with(d, 0, &f, opts(cleanup), &Limits::preview(Some(1 << 30))).unwrap();
     let mut out = d.clone();
     editor::commit(&mut out, e).unwrap();
     out
 }
 
 fn t(start: u64, dur: u64, pitch: u8, vel: u8) -> TNote {
-    TNote {
-        start,
-        dur,
-        pitch,
-        vel,
-        ..TNote::default()
-    }
+    TNote { start, dur, pitch, vel, ..TNote::default() }
 }
 
 #[test]
 fn other_layers_and_keys_are_never_cleanup_partners() {
-    // Same start, length and key — but another channel or subchannel, or
-    // another key: every mode keeps them all.
+    // Same start, length and key — but another channel or subchannel, or another key: every mode keeps them all.
     let base = vec![
-        TNote {
-            ch: 0,
-            ..t(0, 100, 60, 90)
-        },
-        TNote {
-            ch: 1,
-            ..t(0, 100, 60, 80)
-        },
-        TNote {
-            sub: 2,
-            ..t(0, 100, 60, 70)
-        },
-        TNote {
-            track: 1,
-            ..t(0, 100, 60, 60)
-        },
+        TNote { ch: 0, ..t(0, 100, 60, 90) },
+        TNote { ch: 1, ..t(0, 100, 60, 80) },
+        TNote { sub: 2, ..t(0, 100, 60, 70) },
+        TNote { track: 1, ..t(0, 100, 60, 60) },
         t(0, 100, 61, 50),
     ];
     for mode in ScaleYCleanup::ALL {
@@ -178,37 +143,20 @@ fn zero_length_notes_are_never_made_and_go_only_as_partners() {
 fn a_shrink_cleans_only_the_selection_and_one_undo_restores_it() {
     // Selected: 60 and 61 at the same time collapse onto one key on a ×0.5
     // shrink. Not selected: the same key and time, and a chord partner.
-    let sel = [
-        rec(0, 480, 60, 100, 0, 0),
-        rec(0, 480, 61, 90, 0, 0),
-        rec(0, 480, 64, 80, 0, 0),
-    ];
+    let sel = [rec(0, 480, 60, 100, 0, 0), rec(0, 480, 61, 90, 0, 0), rec(0, 480, 64, 80, 0, 0)];
     let other = [rec(0, 480, 61, 70, 0, 0), rec(0, 480, 67, 60, 0, 0)];
     let d = doc(KeyRange::Standard, &sel, &other);
     let before = notes(&d);
     let f = ExactFactor::parse("0.5").unwrap();
-    let e = editor::prepare_scale_y_with(
-        &d,
-        0,
-        &f,
-        opts(ScaleYCleanup::ExactDuplicates),
-        &Limits::default(),
-    )
-    .unwrap();
+    let e =
+        editor::prepare_scale_y_with(&d, 0, &f, opts(ScaleYCleanup::ExactDuplicates), &Limits::preview(Some(1 << 30)))
+            .unwrap();
     let mut d2 = d.clone();
     let fp = d.fingerprint();
     let mut h = History::default();
-    h.apply(
-        &mut d2,
-        Operation::Prepared {
-            edit: e,
-            label: "Scale Y",
-        },
-    )
-    .unwrap();
+    h.apply(&mut d2, Operation::Prepared { edit: e, label: "Scale Y" }).unwrap();
     let got = notes(&d2);
-    // 60 / 61 → one note (the first, velocity 100); 64 moves; the unselected
-    // 61 and 67 are untouched.
+    // 60 / 61 → one note (the first, velocity 100); 64 moves; the unselected 61 and 67 are untouched.
     let selected: Vec<_> = got.iter().filter(|n| n.6).map(|n| (n.2, n.3)).collect();
     assert_eq!(selected.len(), 2, "{got:?}");
     assert!(selected.iter().any(|&(_, v)| v == 100));
@@ -231,14 +179,7 @@ fn preview(d: &PlumDocument, factor: &str, o: ScaleY) -> TransformRun {
     let view = editor::note_view(d, 0).unwrap();
     let k: ScaleYKernel = scale_y_run_kernel(view, &f, o, d.project().keys).unwrap();
     let src = Source::collect(d, &[TrackScope::of(0usize.into(), false)], 10_000_000).unwrap();
-    run_kernel(
-        &k,
-        &src,
-        Boundary::default().within(d.project().keys),
-        &Limits::default(),
-        None,
-    )
-    .unwrap()
+    run_kernel(&k, &src, Boundary::default().within(d.project().keys), &Limits::preview(Some(1 << 30)), None).unwrap()
 }
 
 #[test]
@@ -250,29 +191,17 @@ fn the_preview_shows_exactly_what_apply_commits() {
         .collect();
     let d = doc(KeyRange::Standard, &sel, &[]);
     for mode in ScaleYCleanup::ALL {
-        for (factor, fill) in [
-            ("0.5", None),
-            ("0.25", None),
-            ("2", Some(Default::default())),
-        ] {
-            let o = ScaleY {
-                fill,
-                prevent_overlap: true,
-                cleanup: mode,
-            };
+        for (factor, fill) in [("0.5", None), ("0.25", None), ("2", Some(Default::default()))] {
+            let o = ScaleY { fill, prevent_overlap: true, cleanup: mode };
             let run = preview(&d, factor, o);
-            let mut want: Vec<(u64, u64, u8, u8)> = run
-                .notes
-                .iter()
-                .map(|n| (n.start, n.dur, n.pitch, n.vel))
-                .collect();
+            let mut want: Vec<(u64, u64, u8, u8)> =
+                run.notes.iter().map(|n| (n.start, n.dur, n.pitch, n.vel)).collect();
             want.sort_unstable();
             let f = ExactFactor::parse(factor).unwrap();
-            let e = editor::prepare_scale_y_with(&d, 0, &f, o, &Limits::default()).unwrap();
+            let e = editor::prepare_scale_y_with(&d, 0, &f, o, &Limits::preview(Some(1 << 30))).unwrap();
             let mut d2 = d.clone();
             editor::commit(&mut d2, e).unwrap();
-            let got: Vec<(u64, u64, u8, u8)> =
-                notes(&d2).iter().map(|n| (n.0, n.1, n.2, n.3)).collect();
+            let got: Vec<(u64, u64, u8, u8)> = notes(&d2).iter().map(|n| (n.0, n.1, n.2, n.3)).collect();
             assert_eq!(got, want, "{mode:?} ×{factor} fill {}", fill.is_some());
             // The summary names what the cleanup did.
             let s = run.summary();
@@ -286,13 +215,8 @@ fn the_preview_shows_exactly_what_apply_commits() {
 
 #[test]
 fn the_cleanup_works_on_the_keys_of_a_256_key_project() {
-    // The standard-key case moved up 140 keys: 200 / 201 meet on 201 under
-    // ×0.5 (pivot 202), 204 → 203.
-    let sel = [
-        rec(0, 100, 200, 100, 0, 0),
-        rec(0, 100, 201, 90, 0, 0),
-        rec(0, 100, 204, 80, 0, 0),
-    ];
+    // The standard-key case moved up 140 keys: 200 / 201 meet on 201 under ×0.5 (pivot 202), 204 → 203.
+    let sel = [rec(0, 100, 200, 100, 0, 0), rec(0, 100, 201, 90, 0, 0), rec(0, 100, 204, 80, 0, 0)];
     let d = doc(KeyRange::Extended256, &sel, &[]);
     let d2 = shrink(&d, "0.5", ScaleYCleanup::ExactDuplicates);
     let got: Vec<(u8, u8)> = notes(&d2).iter().map(|n| (n.2, n.3)).collect();
@@ -321,11 +245,8 @@ fn a_large_stack_on_one_key_cleans_in_one_pass() {
 fn scale_y_cleanup_cost() {
     for n in [1_000_000u64, 4_000_000] {
         for mode in ScaleYCleanup::ALL {
-            // Black MIDI art: 128 rows of staggered long notes, every row a
-            // stack of 4 (the worst case for every mode).
-            let mut v: Vec<TNote> = (0..n)
-                .map(|i| t((i / 512) * 10, 400, (i % 128) as u8, 90))
-                .collect();
+            // Black MIDI art: 128 rows of staggered long notes, every row a stack of 4 (the worst case for every mode).
+            let mut v: Vec<TNote> = (0..n).map(|i| t((i / 512) * 10, 400, (i % 128) as u8, 90)).collect();
             let started = std::time::Instant::now();
             let r = clean_scale_y(&mut v, mode);
             println!(

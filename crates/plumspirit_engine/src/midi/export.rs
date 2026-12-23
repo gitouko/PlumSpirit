@@ -4,54 +4,43 @@
 //!
 //! For each track, events are produced in tick order. At a single tick `T`:
 //!
-//! 1. Note terminations of notes that started before `T` and end at `T`, ordered by
-//!    the note's start (then stored order). Ending first means a note that ends at
-//!    `T` never cuts off a same-pitch note that starts at `T`.
-//! 2. Note starts at `T` in stored order, except that notes of the same channel
-//!    and key that start together are written shortest first
-//!    ([`NoteWriteOrder`](super::overlap::NoteWriteOrder)). A zero-duration note
-//!    writes its Note On immediately followed by its termination.
+//! 1. Note terminations of notes that started before `T` and end at `T`, ordered by the note's start (then stored
+//!    order). Ending first means a note that ends at `T` never cuts off a same-pitch note that starts at `T`.
+//! 2. Note starts at `T` in stored order, except that notes of the same channel and key that start together are written
+//!    shortest first ([`NoteWriteOrder`](super::overlap::NoteWriteOrder)). A zero-duration note writes its Note On
+//!    immediately followed by its termination.
 //! 3. Preserved events are interleaved using their `anchor` (the number of note
 //!    events that preceded them at this tick in the source file); an anchor larger
 //!    than the number of note events now at `T` places the event after all of them.
 //! 4. The first track also carries the Conductor's events (tempo, time signatures,
 //!    markers), merged with its own events as the [`ExportPlan`] places them.
 //!
-//! Because the importer pairs notes first-in-first-out and this order ends older
-//! notes first, an unchanged document re-imports to exactly the same notes —
-//! unless a note starts after another of the same channel and key and ends
-//! before it (nested), which no Standard MIDI file can express for such a
-//! reader. The policy, what other readers (Kiva) get, and the disclosure:
-//! [`super::overlap`], `docs/EXPORT_CERTIFICATION.md`.
+//! Because the importer pairs notes first-in-first-out and this order ends older notes first, an unchanged document
+//! re-imports to exactly the same notes — unless a note starts after another of the same channel and key and ends
+//! before it (nested), which no Standard MIDI file can express for such a reader. The policy, what other readers (Kiva)
+//! get, and the disclosure: [`super::overlap`], `docs/EXPORT_CERTIFICATION.md`.
 //!
 //! # Memory
 //!
-//! Export streams: note starts come from the (already sorted) note store and pending
-//! note ends live in a min-heap whose size is the track's maximum polyphony, not its
-//! note count. Track chunk lengths are patched by seeking back, so no track is
-//! buffered in memory.
+//! Export streams: note starts come from the (already sorted) note store and pending note ends live in a min-heap whose
+//! size is the track's maximum polyphony, not its note count. Track chunk lengths are patched by seeking back, so no
+//! track is buffered in memory.
 //!
 //! # Limits
 //!
-//! A delta time (the gap between consecutive events in a track) cannot exceed
-//! `0x0FFF_FFFF` ticks in a Standard MIDI File. Longer gaps (very long notes or
-//! silences) are bridged with PlumSpirit *gap filler* events — Sequencer-Specific
-//! meta events that other programs ignore and PlumSpirit drops on import — so any
-//! tick position can be exported exactly. A track chunk cannot exceed 4 GiB and a
-//! file cannot hold more than 65,535 tracks; export reports these as errors (and the
-//! plan refuses spans that would need an absurd number of fillers) instead of
-//! writing an invalid file.
+//! A delta time (the gap between consecutive events in a track) cannot exceed `0x0FFF_FFFF` ticks in a Standard MIDI
+//! File. Longer gaps (very long notes or silences) are bridged with PlumSpirit *gap filler* events — Sequencer-Specific
+//! meta events that other programs ignore and PlumSpirit drops on import — so any tick position can be exported
+//! exactly. A track chunk cannot exceed 4 GiB and a file cannot hold more than 65,535 tracks; export reports these as
+//! errors (and the plan refuses spans that would need an absurd number of fillers) instead of writing an invalid file.
 //!
 //! # Running status
 //!
-//! By default a channel message omits its status byte when it repeats the
-//! previous one (MIDI running status, the compact form some tools call
-//! "compressed"); the status is written again after every meta, SysEx or
-//! system event (SMF 1.0) and for every note above key 127 in the
-//! experimental 256-key file. With [`ExportOptions::explicit_status`]
-//! ("Maximum Compatibility") every channel message carries its status byte.
-//! Both are valid Standard MIDI and hold the same events
-//! (`tests/v09_export_certification.rs`).
+//! By default a channel message omits its status byte when it repeats the previous one (MIDI running status, the
+//! compact form some tools call "compressed"); the status is written again after every meta, SysEx or system event (SMF
+//! 1.0) and for every note above key 127 in the experimental 256-key file. With [`ExportOptions::explicit_status`]
+//! ("Maximum Compatibility") every channel message carries its status byte. Both are valid Standard MIDI and hold the
+//! same events (`tests/v09_export_certification.rs`).
 //!
 //! [`ExportOptions::explicit_status`]: super::plan::ExportOptions::explicit_status
 
@@ -95,14 +84,12 @@ pub enum OutEvent<'a> {
     Raw(&'a RawKind),
     /// A Conductor tempo event (`FF 51 03 tt tt tt`).
     Tempo(u32),
-    /// A meta event whose payload is not in the track's arena (Conductor
-    /// signatures and markers, gap fillers).
+    /// A meta event whose payload is not in the track's arena (Conductor signatures and markers, gap fillers).
     Meta {
         meta_type: u8,
         payload: &'a [u8],
     },
-    /// A SysEx event (`F0 len payload`) that is not in the track's arena
-    /// (Conductor Master Volume).
+    /// A SysEx event (`F0 len payload`) that is not in the track's arena (Conductor Master Volume).
     SysEx {
         payload: &'a [u8],
     },
@@ -118,33 +105,20 @@ impl OutEvent<'_> {
                 NoteOffKind::NoteOnZero => 0x90 | channel,
             }),
             OutEvent::Raw(RawKind::Channel { status, .. }) => Some(*status),
-            OutEvent::Raw(_)
-            | OutEvent::Tempo(_)
-            | OutEvent::Meta { .. }
-            | OutEvent::SysEx { .. } => None,
+            OutEvent::Raw(_) | OutEvent::Tempo(_) | OutEvent::Meta { .. } | OutEvent::SysEx { .. } => None,
         }
     }
 
     /// Data bytes of channel messages.
     pub fn channel_data(&self) -> [u8; 2] {
         match *self {
-            OutEvent::NoteOn {
-                pitch, velocity, ..
-            } => [pitch, velocity],
-            OutEvent::NoteOff {
-                pitch,
-                velocity,
-                kind,
-                ..
-            } => match kind {
+            OutEvent::NoteOn { pitch, velocity, .. } => [pitch, velocity],
+            OutEvent::NoteOff { pitch, velocity, kind, .. } => match kind {
                 NoteOffKind::NoteOff => [pitch, velocity],
                 NoteOffKind::NoteOnZero => [pitch, 0],
             },
             OutEvent::Raw(RawKind::Channel { data, .. }) => *data,
-            OutEvent::Raw(_)
-            | OutEvent::Tempo(_)
-            | OutEvent::Meta { .. }
-            | OutEvent::SysEx { .. } => [0, 0],
+            OutEvent::Raw(_) | OutEvent::Tempo(_) | OutEvent::Meta { .. } | OutEvent::SysEx { .. } => [0, 0],
         }
     }
 }
@@ -153,11 +127,10 @@ impl OutEvent<'_> {
 /// Marks the End of Track in a chunk digest ([`hash_out_event`]).
 pub(crate) const EOT_DIGEST_MARK: u64 = 0xE0F_2F00;
 
-/// v1.0-beta1 (B1-0162): mixes `ev` at `tick` into a chunk digest the way a
-/// reader decodes it back (`compare::hash_token`'s encoding of the token the
-/// written bytes give: unused data bytes zero, tempo as `FF 51`). The writer
-/// keeps one digest per chunk; validation re-reads the file and must get the
-/// same digest from the decoded tokens ([`super::validate::validate_written_file`]).
+/// v1.0-beta1 (B1-0162): mixes `ev` at `tick` into a chunk digest the way a reader decodes it back
+/// (`compare::hash_token`'s encoding of the token the written bytes give: unused data bytes zero, tempo as `FF 51`).
+/// The writer keeps one digest per chunk; validation re-reads the file and must get the same digest from the decoded
+/// tokens ([`super::validate::validate_written_file`]).
 pub(crate) fn hash_out_event(h: &mut WordHash, tick: u64, ev: &OutEvent<'_>, track: &Track) {
     use super::compare::hash_token;
     use super::reader::Token;
@@ -171,63 +144,27 @@ pub(crate) fn hash_out_event(h: &mut WordHash, tick: u64, ev: &OutEvent<'_>, tra
     }
     match *ev {
         OutEvent::Raw(kind) => match *kind {
-            RawKind::Meta { meta_type, payload } => hash_token(
-                h,
-                &Token::Meta {
-                    tick,
-                    meta_type,
-                    payload: track.events.payload(payload),
-                },
-            ),
-            RawKind::SysEx { payload } => hash_token(
-                h,
-                &Token::SysEx {
-                    tick,
-                    payload: track.events.payload(payload),
-                },
-            ),
-            RawKind::SysExEscape { payload } => hash_token(
-                h,
-                &Token::SysExEscape {
-                    tick,
-                    payload: track.events.payload(payload),
-                },
-            ),
+            RawKind::Meta { meta_type, payload } => {
+                hash_token(h, &Token::Meta { tick, meta_type, payload: track.events.payload(payload) })
+            }
+            RawKind::SysEx { payload } => hash_token(h, &Token::SysEx { tick, payload: track.events.payload(payload) }),
+            RawKind::SysExEscape { payload } => {
+                hash_token(h, &Token::SysExEscape { tick, payload: track.events.payload(payload) })
+            }
             RawKind::System { status, data } => {
                 let n = system_data_len(status).unwrap_or(0).min(2);
                 let mut d = [0u8; 2];
                 d[..n].copy_from_slice(&data[..n]);
-                hash_token(
-                    h,
-                    &Token::System {
-                        tick,
-                        status,
-                        data: d,
-                    },
-                );
+                hash_token(h, &Token::System { tick, status, data: d });
             }
             // Channel messages have a status (handled above).
             RawKind::Channel { .. } => {}
         },
         OutEvent::Tempo(us) => {
             let b = us.to_be_bytes();
-            hash_token(
-                h,
-                &Token::Meta {
-                    tick,
-                    meta_type: 0x51,
-                    payload: &[b[1], b[2], b[3]],
-                },
-            );
+            hash_token(h, &Token::Meta { tick, meta_type: 0x51, payload: &[b[1], b[2], b[3]] });
         }
-        OutEvent::Meta { meta_type, payload } => hash_token(
-            h,
-            &Token::Meta {
-                tick,
-                meta_type,
-                payload,
-            },
-        ),
+        OutEvent::Meta { meta_type, payload } => hash_token(h, &Token::Meta { tick, meta_type, payload }),
         OutEvent::SysEx { payload } => hash_token(h, &Token::SysEx { tick, payload }),
         OutEvent::NoteOn { .. } | OutEvent::NoteOff { .. } => {}
     }
@@ -238,9 +175,8 @@ pub fn encode_tempo(micros: u32, out: &mut Vec<u8>) {
     out.extend_from_slice(&[0xFF, 0x51, 0x03, b[1], b[2], b[3]]);
 }
 
-/// End-of-Track tick of track `index` in document ticks: the explicit end or
-/// the (corrected) content end, whichever is later, and for the first track
-/// also the last Conductor event.
+/// End-of-Track tick of track `index` in document ticks: the explicit end or the (corrected) content end, whichever is
+/// later, and for the first track also the last Conductor event.
 pub fn planned_eot_unmapped(track: &Track, index: usize, plan: &ExportPlan) -> u64 {
     let mut end = match plan.corrected_content_end(index) {
         Some(c) => track.end_of_track_tick.unwrap_or(0).max(c),
@@ -261,9 +197,7 @@ pub fn planned_eot(track: &Track, index: usize, plan: &ExportPlan) -> u64 {
 /// `model::correction`) when the plan applies the track's corrections, and
 /// (v0.9) with keys above 127 handled by the plan's [`WideKeys`](super::plan::WideKeys) policy.
 pub fn export_notes<'a>(
-    track: &'a Track,
-    index: usize,
-    plan: &'a ExportPlan,
+    track: &'a Track, index: usize, plan: &'a ExportPlan,
 ) -> Box<dyn Iterator<Item = NoteView> + 'a> {
     keyed(export_notes_as_stored(track, index, plan), plan)
 }
@@ -271,8 +205,7 @@ pub fn export_notes<'a>(
 /// Applies the plan's [`WideKeys`](super::plan::WideKeys) policy to notes above key 127 (nothing to
 /// do — and no extra work — when the export meets none).
 fn keyed<'a>(
-    notes: Box<dyn Iterator<Item = NoteView> + 'a>,
-    plan: &ExportPlan,
+    notes: Box<dyn Iterator<Item = NoteView> + 'a>, plan: &ExportPlan,
 ) -> Box<dyn Iterator<Item = NoteView> + 'a> {
     if plan.wide.notes == 0 {
         return notes;
@@ -291,9 +224,7 @@ fn keyed<'a>(
 /// [`export_notes`] before the [`WideKeys`](super::plan::WideKeys) policy: corrected, keys as they
 /// would sound (0–255 in a 256-Key Mode project).
 pub fn export_notes_as_stored<'a>(
-    track: &'a Track,
-    index: usize,
-    plan: &'a ExportPlan,
+    track: &'a Track, index: usize, plan: &'a ExportPlan,
 ) -> Box<dyn Iterator<Item = NoteView> + 'a> {
     use crate::model::correction::{CorrectedNotes, CorrectedRuns};
     use crate::model::placed::PlacedNotes;
@@ -301,11 +232,7 @@ pub fn export_notes_as_stored<'a>(
         (Some(c), None) => Box::new(CorrectedNotes::new(track.notes.snapshot(), *c).map(view)),
         (None, None) => Box::new(track.notes.iter_audible()),
         // v0.9 clips: the placements' notes, read in place.
-        (None, Some(p)) => Box::new(
-            PlacedNotes::new(&p.lanes)
-                .filter(|r| !r.attrs.muted())
-                .map(view),
-        ),
+        (None, Some(p)) => Box::new(PlacedNotes::new(&p.lanes).filter(|r| !r.attrs.muted()).map(view)),
         (Some(c), Some(p)) => Box::new(
             CorrectedRuns::from_runs(
                 PlacedNotes::range(&p.lanes, 0, c.from_tick),
@@ -330,37 +257,25 @@ fn view(r: crate::model::NoteRecord) -> NoteView {
     }
 }
 
-/// The notes one output chunk carries: [`export_notes`] limited to the chunk's
-/// (MIDI channel, subchannel) pairs.
+/// The notes one output chunk carries: [`export_notes`] limited to the chunk's (MIDI channel, subchannel) pairs.
 pub fn output_notes<'a>(
-    track: &'a Track,
-    out: &'a OutputTrack,
-    plan: &'a ExportPlan,
+    track: &'a Track, out: &'a OutputTrack, plan: &'a ExportPlan,
 ) -> Box<dyn Iterator<Item = NoteView> + 'a> {
     if out.slots.is_none() {
         return export_notes(track, out.track, plan);
     }
     if plan.correction(out.track).is_none() && plan.placed(out.track).is_none() {
-        // Uncorrected: test the channel/subchannel columns before building
-        // each note (one cheap pass per layer).
-        return keyed(
-            Box::new(
-                track
-                    .notes
-                    .iter_where_audible(move |ch, sub| out.carries(ch, sub)),
-            ),
-            plan,
-        );
+        // Uncorrected: test the channel/subchannel columns before building each note (one cheap pass per layer).
+        return keyed(Box::new(track.notes.iter_where_audible(move |ch, sub| out.carries(ch, sub))), plan);
     }
     let all = export_notes(track, out.track, plan);
     Box::new(all.filter(move |n| out.carries(n.attrs.channel(), n.sub.0)))
 }
 
-/// A track's events as they are written to the file: [`TrackEventStream`] with the
-/// [`ExportPlan`] applied (ticks mapped to the export resolution, Conductor events
-/// merged into the first track) and gap fillers inserted wherever consecutive
-/// events — or the last event and End of Track — are further apart than a delta
-/// time can express. Events keep their order; only ticks change.
+/// A track's events as they are written to the file: [`TrackEventStream`] with the [`ExportPlan`] applied (ticks mapped
+/// to the export resolution, Conductor events merged into the first track) and gap fillers inserted wherever
+/// consecutive events — or the last event and End of Track — are further apart than a delta time can express. Events
+/// keep their order; only ticks change.
 pub struct PlannedStream<'a> {
     inner: TrackEventStream<'a>,
     plan: &'a ExportPlan,
@@ -399,18 +314,9 @@ impl<'a> PlannedStream<'a> {
         let index = out.track;
         let own = out.layer == 0;
         let extra: &'a [PlanEvent] = if own && index == 0 { &plan.events } else { &[] };
-        let raw = if own {
-            plan.events_of(track, index)
-        } else {
-            ExportEvents::Slice([].iter())
-        };
+        let raw = if own { plan.events_of(track, index) } else { ExportEvents::Slice([].iter()) };
         PlannedStream {
-            inner: TrackEventStream::with_parts(
-                output_notes(track, out, plan),
-                raw,
-                extra,
-                &plan.arena,
-            ),
+            inner: TrackEventStream::with_parts(output_notes(track, out, plan), raw, extra, &plan.arena),
             plan,
             last: 0,
             eot: planned_eot(track, index, plan),
@@ -424,17 +330,12 @@ impl<'a> PlannedStream<'a> {
         self.inner.peak_polyphony()
     }
 
-    /// Also counts same-key overlaps (the writer does; readers of the
-    /// events need not).
+    /// Also counts same-key overlaps (the writer does; readers of the events need not).
     pub fn counting_overlaps(self) -> Self {
-        PlannedStream {
-            inner: self.inner.counting_overlaps(),
-            ..self
-        }
+        PlannedStream { inner: self.inner.counting_overlaps(), ..self }
     }
 
-    /// Same-key overlaps in this chunk ([`SameKeyOverlaps`]; complete once
-    /// the stream is exhausted, zero unless
+    /// Same-key overlaps in this chunk ([`SameKeyOverlaps`]; complete once the stream is exhausted, zero unless
     /// [`PlannedStream::counting_overlaps`]).
     pub fn same_key_overlaps(&self) -> SameKeyOverlaps {
         self.inner.same_key_overlaps()
@@ -447,13 +348,7 @@ impl<'a> PlannedStream<'a> {
 
     fn filler(&mut self) -> (u64, OutEvent<'a>) {
         self.last += MAX_DELTA_TICKS;
-        (
-            self.last,
-            OutEvent::Meta {
-                meta_type: seqspec::META_SEQUENCER_SPECIFIC,
-                payload: &seqspec::GAP_FILLER,
-            },
-        )
+        (self.last, OutEvent::Meta { meta_type: seqspec::META_SEQUENCER_SPECIFIC, payload: &seqspec::GAP_FILLER })
     }
 }
 
@@ -463,20 +358,11 @@ impl<'a> Iterator for PlannedStream<'a> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if let Some(name) = self.prefix.take() {
-            return Some((
-                0,
-                OutEvent::Meta {
-                    meta_type: crate::model::events::meta::TRACK_NAME,
-                    payload: name,
-                },
-            ));
+            return Some((0, OutEvent::Meta { meta_type: crate::model::events::meta::TRACK_NAME, payload: name }));
         }
         let next = match self.pending.take() {
             Some(p) => Some(p),
-            None => self
-                .inner
-                .next()
-                .map(|(tick, ev)| (self.plan.map_tick(tick), ev)),
+            None => self.inner.next().map(|(tick, ev)| (self.plan.map_tick(tick), ev)),
         };
         match next {
             Some((tick, ev)) => {
@@ -494,13 +380,7 @@ impl<'a> Iterator for PlannedStream<'a> {
                 }
                 let record = self.suffix.take()?;
                 self.last = self.eot.max(self.last);
-                Some((
-                    self.last,
-                    OutEvent::Meta {
-                        meta_type: seqspec::META_SEQUENCER_SPECIFIC,
-                        payload: record,
-                    },
-                ))
+                Some((self.last, OutEvent::Meta { meta_type: seqspec::META_SEQUENCER_SPECIFIC, payload: record }))
             }
         }
     }
@@ -515,9 +395,8 @@ fn off_event(attrs: NoteAttrs) -> OutEvent<'static> {
     }
 }
 
-/// A track's events for [`RawSource`]: a slice read by index (a track's own
-/// events, or the plan's corrected copy — the common case, as cheap as
-/// before clips) or a clip track's streamed events.
+/// A track's events for [`RawSource`]: a slice read by index (a track's own events, or the plan's corrected copy — the
+/// common case, as cheap as before clips) or a clip track's streamed events.
 enum RawEvents<'a> {
     Slice {
         ev: &'a [RawEvent],
@@ -530,10 +409,7 @@ enum RawEvents<'a> {
 impl<'a> RawEvents<'a> {
     fn new(e: ExportEvents<'a>) -> Self {
         match e {
-            ExportEvents::Slice(it) => RawEvents::Slice {
-                ev: it.as_slice(),
-                i: 0,
-            },
+            ExportEvents::Slice(it) => RawEvents::Slice { ev: it.as_slice(), i: 0 },
             ExportEvents::Placed(p) => RawEvents::Placed(Box::new(p.peekable())),
         }
     }
@@ -562,9 +438,8 @@ impl<'a> RawEvents<'a> {
     }
 }
 
-/// A track's preserved events merged with planned (Conductor) events, in the
-/// order they are written. Within one tick the order is by anchor, then planned
-/// events before the track event they were ranked in front of.
+/// A track's preserved events merged with planned (Conductor) events, in the order they are written. Within one tick
+/// the order is by anchor, then planned events before the track event they were ranked in front of.
 struct RawSource<'a> {
     /// The track's events as written: (document tick, event).
     raw: RawEvents<'a>,
@@ -579,8 +454,7 @@ struct RawSource<'a> {
 }
 
 impl<'a> RawSource<'a> {
-    /// Loads the next tick's events into `buf` (called when `buf` is used up;
-    /// leaves it empty when no event remains).
+    /// Loads the next tick's events into `buf` (called when `buf` is used up; leaves it empty when no event remains).
     #[inline(never)]
     fn fill(&mut self) {
         self.buf.clear();
@@ -609,47 +483,26 @@ impl<'a> RawSource<'a> {
         while let Some(p) = self.plan.get(self.plan_i).filter(|p| p.tick == t) {
             let ev = match p.kind {
                 PlanKind::Tempo(us) => OutEvent::Tempo(us),
-                PlanKind::Meta {
-                    meta_type,
-                    offset,
-                    len,
-                } => OutEvent::Meta {
-                    meta_type,
-                    payload: &arena[offset as usize..offset as usize + len as usize],
-                },
-                PlanKind::SysEx { offset, len } => OutEvent::SysEx {
-                    payload: &arena[offset as usize..offset as usize + len as usize],
-                },
-                PlanKind::DefaultProgram(ch) => {
-                    OutEvent::Raw(&super::plan::DEFAULT_PROGRAM[usize::from(ch & 0x0F)])
+                PlanKind::Meta { meta_type, offset, len } => {
+                    OutEvent::Meta { meta_type, payload: &arena[offset as usize..offset as usize + len as usize] }
                 }
-                PlanKind::VolumeZero(ch) => {
-                    OutEvent::Raw(&super::plan::VOLUME_ZERO[usize::from(ch & 0x0F)])
+                PlanKind::SysEx { offset, len } => {
+                    OutEvent::SysEx { payload: &arena[offset as usize..offset as usize + len as usize] }
                 }
-                PlanKind::ReferenceOn { channel, key } => OutEvent::NoteOn {
-                    channel,
-                    pitch: key,
-                    velocity: 127,
-                },
-                PlanKind::ReferenceOff { channel, key } => OutEvent::NoteOff {
-                    channel,
-                    pitch: key,
-                    velocity: 0,
-                    kind: NoteOffKind::NoteOff,
-                },
+                PlanKind::DefaultProgram(ch) => OutEvent::Raw(&super::plan::DEFAULT_PROGRAM[usize::from(ch & 0x0F)]),
+                PlanKind::VolumeZero(ch) => OutEvent::Raw(&super::plan::VOLUME_ZERO[usize::from(ch & 0x0F)]),
+                PlanKind::ReferenceOn { channel, key } => OutEvent::NoteOn { channel, pitch: key, velocity: 127 },
+                PlanKind::ReferenceOff { channel, key } => {
+                    OutEvent::NoteOff { channel, pitch: key, velocity: 0, kind: NoteOffKind::NoteOff }
+                }
             };
-            let key = if p.rank == u32::MAX {
-                u64::MAX
-            } else {
-                2 * u64::from(p.rank)
-            };
+            let key = if p.rank == u32::MAX { u64::MAX } else { 2 * u64::from(p.rank) };
             items.push((p.anchor, key, ev));
             self.plan_i += 1;
         }
         // Stable: planned events with equal keys keep the plan's order.
         items.sort_by_key(|(anchor, key, _)| (*anchor, *key));
-        self.buf
-            .extend(items.into_iter().map(|(anchor, _, ev)| (t, anchor, ev)));
+        self.buf.extend(items.into_iter().map(|(anchor, _, ev)| (t, anchor, ev)));
     }
 
     /// Tick and anchor of the next event. Called several times per note event,
@@ -657,8 +510,7 @@ impl<'a> RawSource<'a> {
     #[inline]
     fn peek(&mut self) -> Option<(u64, u32)> {
         if self.buf_i >= self.buf.len() {
-            // Once every event is written, a track's remaining notes pay one
-            // test per call.
+            // Once every event is written, a track's remaining notes pay one test per call.
             if self.done {
                 return None;
             }
@@ -707,27 +559,15 @@ impl<'a> TrackEventStream<'a> {
         )
     }
 
-    /// A stream over `notes` (sorted by start) and `raw` events (sorted by tick)
-    /// plus planned events.
+    /// A stream over `notes` (sorted by start) and `raw` events (sorted by tick) plus planned events.
     pub fn with_parts(
-        notes: Box<dyn Iterator<Item = NoteView> + 'a>,
-        raw: ExportEvents<'a>,
-        plan: &'a [PlanEvent],
-        arena: &'a [u8],
+        notes: Box<dyn Iterator<Item = NoteView> + 'a>, raw: ExportEvents<'a>, plan: &'a [PlanEvent], arena: &'a [u8],
     ) -> Self {
         TrackEventStream {
             notes: NoteWriteOrder::new(notes),
             ends: BinaryHeap::new(),
             seq: 0,
-            raw: RawSource {
-                raw: RawEvents::new(raw),
-                plan,
-                plan_i: 0,
-                arena,
-                buf: Vec::new(),
-                buf_i: 0,
-                done: false,
-            },
+            raw: RawSource { raw: RawEvents::new(raw), plan, plan_i: 0, arena, buf: Vec::new(), buf_i: 0, done: false },
             tick: None,
             note_events_at_tick: 0,
             pending_zero_off: None,
@@ -742,10 +582,7 @@ impl<'a> TrackEventStream<'a> {
 
     /// Also counts same-key overlaps ([`NoteWriteOrder::counting`]).
     pub fn counting_overlaps(self) -> Self {
-        TrackEventStream {
-            notes: self.notes.counting(),
-            ..self
-        }
+        TrackEventStream { notes: self.notes.counting(), ..self }
     }
 
     /// Same-key overlaps among the notes read so far (all of them once the
@@ -806,20 +643,12 @@ impl<'a> Iterator for TrackEventStream<'a> {
                 if n.duration_ticks == 0 {
                     self.pending_zero_off = Some(n.attrs);
                 } else {
-                    self.ends
-                        .push(Reverse((n.end_tick(), self.seq, n.attrs.raw())));
+                    self.ends.push(Reverse((n.end_tick(), self.seq, n.attrs.raw())));
                     self.max_heap = self.max_heap.max(self.ends.len());
                 }
                 self.seq += 1;
                 let a = n.attrs;
-                return Some((
-                    t,
-                    OutEvent::NoteOn {
-                        channel: a.channel(),
-                        pitch: a.pitch(),
-                        velocity: a.velocity(),
-                    },
-                ));
+                return Some((t, OutEvent::NoteOn { channel: a.channel(), pitch: a.pitch(), velocity: a.velocity() }));
             }
             // (e) remaining preserved events at this tick
             if let Some((et, _)) = self.raw.peek()
@@ -866,33 +695,26 @@ pub enum ExportError {
 
 impl ExportError {
     pub(crate) fn io(stage: ExportStage, e: io::Error) -> Self {
-        ExportError::Io {
-            stage,
-            kind: e.kind(),
-            message: e.to_string(),
-        }
+        ExportError::Io { stage, kind: e.kind(), message: e.to_string() }
     }
 
-    /// Concise user-facing explanation. Always states whether the destination was
-    /// touched (it never is on failure).
+    /// Concise user-facing explanation. Always states whether the destination was touched (it never is on failure).
     pub fn user_message(&self) -> String {
         match self {
-            ExportError::TooManyTracks(n) => format!(
-                "A MIDI file can hold at most 65,535 tracks; this project has {}.",
-                group_digits(*n as u64)
-            ),
+            ExportError::TooManyTracks(n) => {
+                format!("A MIDI file can hold at most 65,535 tracks; this project has {}.", group_digits(*n as u64))
+            }
             ExportError::Blocked(why) => format!("{why} Nothing was written."),
-            ExportError::TrackTooLarge { track } => format!(
-                "Track {} is larger than the 4 GB a MIDI track can hold.",
-                track + 1
-            ),
+            ExportError::TrackTooLarge { track } => {
+                format!("Track {} is larger than the 4 GB a MIDI track can hold.", track + 1)
+            }
             ExportError::Io { stage, message, .. } => match stage {
                 ExportStage::CreateTemp => format!(
                     "PlumSpirit could not create a temporary file next to the destination: {message}. Nothing was changed."
                 ),
-                ExportStage::Write | ExportStage::Flush => format!(
-                    "Writing the MIDI failed: {message}. Your previous destination file was not replaced."
-                ),
+                ExportStage::Write | ExportStage::Flush => {
+                    format!("Writing the MIDI failed: {message}. Your previous destination file was not replaced.")
+                }
                 ExportStage::Validate => format!(
                     "PlumSpirit wrote the temporary MIDI but could not read it back: {message}. Your previous destination file was not replaced."
                 ),
@@ -903,9 +725,7 @@ impl ExportError {
             ExportError::Validation { detail } => format!(
                 "PlumSpirit wrote the temporary MIDI, but validation failed ({detail}). Your previous destination file was not replaced."
             ),
-            ExportError::Cancelled => {
-                "Export was canceled. Your previous destination file was not replaced.".into()
-            }
+            ExportError::Cancelled => "Export was canceled. Your previous destination file was not replaced.".into(),
         }
     }
 }
@@ -929,22 +749,17 @@ pub struct WriteStats {
     pub notes: usize,
     pub preserved_events: usize,
     pub format_word: u16,
-    /// Most note-offs one track's writer held pending at once (a bound on
-    /// the export buffer, per track, as written) — not the Poly metric of
-    /// `analysis::canonical`.
+    /// Most note-offs one track's writer held pending at once (a bound on the export buffer, per track, as written) —
+    /// not the Poly metric of `analysis::canonical`.
     pub peak_polyphony: usize,
-    /// (v0.9 V09-0102) Document tracks whose chunks hold notes that start
-    /// inside a note of the same channel and key, with their counts (summed
-    /// over a track's chunks), by track. See [`super::overlap`].
+    /// (v0.9 V09-0102) Document tracks whose chunks hold notes that start inside a note of the same channel and key,
+    /// with their counts (summed over a track's chunks), by track. See [`super::overlap`].
     pub same_key: Vec<(usize, SameKeyOverlaps)>,
-    /// v1.0-beta1 (B1-0123): status bytes running status left out (0 with
-    /// `ExportOptions::explicit_status`).
+    /// v1.0-beta1 (B1-0123): status bytes running status left out (0 with `ExportOptions::explicit_status`).
     pub status_bytes_saved: u64,
-    /// v1.0-Launch L-C02: the highest Note On velocity written (0 without
-    /// notes). Piano From Above scales every velocity by up to 127 ÷ this
-    /// (its volume correction), so a file whose loudest note is quiet plays
-    /// loud there although its bytes are exact
-    /// (`docs/references/v1_0_launch/KIVA_NOTES.md`).
+    /// v1.0-Launch L-C02: the highest Note On velocity written (0 without notes). Piano From Above scales every
+    /// velocity by up to 127 ÷ this (its volume correction), so a file whose loudest note is quiet plays loud there
+    /// although its bytes are exact (`docs/references/v1_0_launch/KIVA_NOTES.md`).
     pub max_note_velocity: u8,
 }
 
@@ -981,55 +796,153 @@ fn check_plan(doc: &PlumDocument, plan: &ExportPlan) -> Result<(), ExportError> 
 /// Serializes `doc` into `w` according to `plan` (see [`plan_export`]). `w` must be
 /// seekable because track chunk lengths are patched after each track is streamed.
 pub fn write_document<W: Write + Seek>(
-    doc: &PlumDocument,
-    plan: &ExportPlan,
-    w: &mut W,
-    control: ExportControl<'_>,
+    doc: &PlumDocument, plan: &ExportPlan, w: &mut W, control: ExportControl<'_>,
 ) -> Result<WriteStats, ExportError> {
     // About the size of the file: what decides whether workers pay off.
     let estimate = (2 * doc.note_count() as u64 + doc.preserved_event_count() as u64) * 4;
     let threads = super::workers::threads_for(Some(estimate));
-    write_document_threads(
-        doc,
-        plan,
-        w,
-        control,
-        threads,
-        super::workers::window_for(threads),
-    )
+    write_document_threads(doc, plan, w, control, threads, super::workers::window_for(threads))
 }
 
-/// Upper bound of one output chunk's data bytes: every event at most 7 bytes
-/// (a 4-byte delta, status, two data bytes) plus the payload arena; drives
-/// the worker window only.
+/// Estimate for the parallel writer's worker window.
 fn chunk_estimate(track: &Track, out: &OutputTrack, plan: &ExportPlan) -> u64 {
     let notes = plan.stored_notes(track, out.track) as u64;
-    let events = plan.event_count(track, out.track) as u64
-        + if out.track == 0 {
-            plan.events.len() as u64
-        } else {
-            0
-        };
+    let events = plan.event_count(track, out.track) as u64 + if out.track == 0 { plan.events.len() as u64 } else { 0 };
     (2 * notes + events + 16) * 7 + track.events.heap_bytes() as u64
+}
+
+/// Checks the byte limits on the actual output layout before committing an edit that promises a Standard MIDI File. The
+/// ordinary case uses bounds; an output near the chunk limit uses the writer without an output file.
+pub(crate) fn check_chunk_capacity(
+    doc: &PlumDocument, plan: &ExportPlan, cancel: Option<&AtomicBool>,
+) -> Result<(), ExportError> {
+    let layout = plan.layout(doc);
+    if layout.len() > usize::from(u16::MAX) {
+        return Err(ExportError::TooManyTracks(layout.len()));
+    }
+    let limit = u64::from(u32::MAX);
+    for c in doc.extra_chunks() {
+        if c.data.len() as u64 > limit {
+            return Err(ExportError::TrackTooLarge { track: c.after_track_chunks.min(doc.track_count()) });
+        }
+    }
+    for (index, out) in layout.iter().enumerate() {
+        check_chunk_size(&doc.tracks()[out.track], out, index, plan, limit, cancel)?;
+    }
+    Ok(())
+}
+
+fn raw_payload_len(kind: RawKind) -> u64 {
+    match kind {
+        RawKind::Meta { payload, .. } | RawKind::SysEx { payload } | RawKind::SysExEscape { payload } => {
+            u64::from(payload.len)
+        }
+        _ => 0,
+    }
+}
+
+fn checked_payload_len(len: u64, track: usize) -> Result<u64, ExportError> {
+    if len > MAX_DELTA_TICKS {
+        return Err(ExportError::Blocked(format!(
+            "Track {} contains a MIDI event with a {}-byte payload. Standard MIDI allows at most {} bytes in an event payload.",
+            track + 1,
+            len,
+            MAX_DELTA_TICKS,
+        )));
+    }
+    Ok(len)
+}
+
+fn check_chunk_size(
+    track: &Track, out: &OutputTrack, index: usize, plan: &ExportPlan, limit: u64, cancel: Option<&AtomicBool>,
+) -> Result<(), ExportError> {
+    let check_cancel = || {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(ExportError::Cancelled);
+        }
+        Ok(())
+    };
+    check_cancel()?;
+    let own = out.layer == 0;
+    let raw_count = if own {
+        plan.corrected_events
+            .get(out.track)
+            .and_then(Option::as_ref)
+            .map_or_else(|| plan.event_count(track, out.track), Vec::len) as u64
+    } else {
+        0
+    };
+    let planned = if own && out.track == 0 { &plan.events[..] } else { &[] };
+    let raw_arena = if own { track.events.arena_len() as u64 } else { 0 };
+    let plan_arena = if planned.is_empty() { 0 } else { plan.arena.len() as u64 };
+    let mut payloads = 0u64;
+    let mut structural = 0u64;
+    for bytes in [&out.name, &out.record].into_iter().flatten() {
+        payloads += checked_payload_len(bytes.len() as u64, out.track)?;
+        structural += 1;
+    }
+    // Note-on/off need at most seven bytes each. Other events need up
+    // to ten before payload (delta, status/type and length). Each
+    // filler advances by MAX_DELTA_TICKS from the last written tick.
+    let fillers = planned_eot(track, out.track, plan) / MAX_DELTA_TICKS;
+    let overhead = (plan.stored_notes(track, out.track) as u64)
+        .saturating_mul(14)
+        .saturating_add(raw_count.saturating_add(planned.len() as u64 + structural).saturating_mul(10))
+        .saturating_add(fillers.saturating_mul(10 + seqspec::GAP_FILLER.len() as u64))
+        .saturating_add(7);
+    let bound = overhead
+        .saturating_add(payloads)
+        .saturating_add(raw_count.saturating_mul(raw_arena))
+        .saturating_add((planned.len() as u64).saturating_mul(plan_arena));
+    if bound <= limit && raw_arena.max(plan_arena) <= MAX_DELTA_TICKS {
+        return Ok(());
+    }
+
+    if raw_arena > 0 {
+        // Placed lanes contribute channel messages only. Their track's own
+        // meta and SysEx are the only raw messages with variable payloads.
+        let events = plan.corrected_events.get(out.track).and_then(Option::as_deref);
+        for (i, e) in events.unwrap_or_else(|| track.events.events()).iter().enumerate() {
+            if i.is_multiple_of(65_536) {
+                check_cancel()?;
+            }
+            payloads = payloads.saturating_add(checked_payload_len(raw_payload_len(e.kind), out.track)?);
+        }
+    }
+    for e in planned {
+        if let PlanKind::Meta { len, .. } | PlanKind::SysEx { len, .. } = e.kind {
+            payloads = payloads.saturating_add(checked_payload_len(u64::from(len), out.track)?);
+        }
+    }
+    if payloads > limit {
+        return Err(ExportError::TrackTooLarge { track: index });
+    }
+    if overhead.saturating_add(payloads) <= limit {
+        return Ok(());
+    }
+    let mut bytes = 0u64;
+    let control = ExportControl { cancel, progress_notes: None };
+    encode_chunk(track, out, plan, &mut 0, control, &mut |data| {
+        bytes += data.len() as u64;
+        if bytes > limit {
+            return Err(ExportError::TrackTooLarge { track: index });
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// The extra chunks and the statistics that come before output chunk `oi`.
 fn before_chunk<W: Write>(
-    doc: &PlumDocument,
-    plan: &ExportPlan,
-    out: &OutputTrack,
-    w: &mut W,
-    stats: &mut WriteStats,
+    doc: &PlumDocument, plan: &ExportPlan, out: &OutputTrack, w: &mut W, stats: &mut WriteStats,
 ) -> Result<(), ExportError> {
     let ti = out.track;
-    let track = doc.track(ti).ok_or(ExportError::Blocked(
-        "The export plan refers to a track that no longer exists.".into(),
-    ))?;
+    let track =
+        doc.track(ti).ok_or(ExportError::Blocked("The export plan refers to a track that no longer exists.".into()))?;
     if out.layer == 0 {
         stats.bytes += write_extra_chunks(doc, ti, w)?;
         stats.notes += plan.stored_notes(track, ti);
-        stats.preserved_events +=
-            plan.event_count(track, ti) + if ti == 0 { plan.events.len() } else { 0 };
+        stats.preserved_events += plan.event_count(track, ti) + if ti == 0 { plan.events.len() } else { 0 };
     }
     Ok(())
 }
@@ -1049,18 +962,12 @@ fn after_chunk(stats: &mut WriteStats, ti: usize, n: TrackWriteStats) {
 /// A chunk encoded on a worker: its data, statistics and notes written.
 type Encoded = Result<(Vec<u8>, TrackWriteStats, u64), ExportError>;
 
-/// [`write_document`] with `threads` encoding workers (0 = every chunk in
-/// place). Chunks whose estimate fits the `window` are encoded on the
-/// workers into memory and written in chunk order by this thread; a larger
-/// chunk is encoded in place, streaming. The bytes, the statistics and the
-/// first error are the same as with one thread (v1.0-beta1 B1-0162).
+/// [`write_document`] with `threads` encoding workers (0 = every chunk in place). Chunks whose estimate fits the
+/// `window` are encoded on the workers into memory and written in chunk order by this thread; a larger chunk is encoded
+/// in place, streaming. The bytes, the statistics and the first error are the same as with one thread (v1.0-beta1
+/// B1-0162).
 pub(crate) fn write_document_threads<W: Write + Seek>(
-    doc: &PlumDocument,
-    plan: &ExportPlan,
-    w: &mut W,
-    control: ExportControl<'_>,
-    threads: usize,
-    window: u64,
+    doc: &PlumDocument, plan: &ExportPlan, w: &mut W, control: ExportControl<'_>, threads: usize, window: u64,
 ) -> Result<WriteStats, ExportError> {
     check_document_limits(doc)?;
     check_plan(doc, plan)?;
@@ -1070,16 +977,11 @@ pub(crate) fn write_document_threads<W: Write + Seek>(
     if layout.len() > usize::from(u16::MAX) {
         return Err(ExportError::TooManyTracks(layout.len()));
     }
-    let mut stats = WriteStats {
-        format_word: format.word(),
-        tracks: layout.len(),
-        ..WriteStats::default()
-    };
+    let mut stats = WriteStats { format_word: format.word(), tracks: layout.len(), ..WriteStats::default() };
     w.write_all(b"MThd").map_err(wr)?;
     w.write_all(&6u32.to_be_bytes()).map_err(wr)?;
     w.write_all(&format.word().to_be_bytes()).map_err(wr)?;
-    w.write_all(&(layout.len() as u16).to_be_bytes())
-        .map_err(wr)?;
+    w.write_all(&(layout.len() as u16).to_be_bytes()).map_err(wr)?;
     w.write_all(&plan.division_word.to_be_bytes()).map_err(wr)?;
     stats.bytes = 14;
 
@@ -1099,13 +1001,9 @@ pub(crate) fn write_document_threads<W: Write + Seek>(
             let track = &doc.tracks()[out.track];
             let mut data: Vec<u8> = Vec::new();
             let mut done = 0u64;
-            let quiet = ExportControl {
-                cancel,
-                progress_notes: None,
-            };
+            let quiet = ExportControl { cancel, progress_notes: None };
             let n = encode_chunk(track, out, plan, &mut done, quiet, &mut |b: &[u8]| {
-                data.try_reserve(b.len())
-                    .map_err(|_| ExportError::TrackTooLarge { track: oi })?;
+                data.try_reserve(b.len()).map_err(|_| ExportError::TrackTooLarge { track: oi })?;
                 data.extend_from_slice(b);
                 Ok(())
             })?;
@@ -1125,9 +1023,7 @@ pub(crate) fn write_document_threads<W: Write + Seek>(
                     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                         ExportError::Cancelled
                     } else {
-                        ExportError::Blocked(
-                            "An export worker stopped unexpectedly. Nothing was written.".into(),
-                        )
+                        ExportError::Blocked("An export worker stopped unexpectedly. Nothing was written.".into())
                     }
                 })?;
                 let (data, mut n, done) = r?;
@@ -1135,8 +1031,7 @@ pub(crate) fn write_document_threads<W: Write + Seek>(
                 n.bytes += 8;
                 let out = &layout_ref[oi];
                 before_chunk(doc, plan, out, w, stats)?;
-                let len32 = u32::try_from(data.len())
-                    .map_err(|_| ExportError::TrackTooLarge { track: oi })?;
+                let len32 = u32::try_from(data.len()).map_err(|_| ExportError::TrackTooLarge { track: oi })?;
                 w.write_all(b"MTrk").map_err(wr)?;
                 w.write_all(&len32.to_be_bytes()).map_err(wr)?;
                 w.write_all(&data).map_err(wr)?;
@@ -1176,9 +1071,7 @@ pub(crate) fn write_document_threads<W: Write + Seek>(
 }
 
 /// Sorts per-chunk overlap counts by document track and sums each track's.
-pub(crate) fn merge_by_track(
-    mut v: Vec<(usize, SameKeyOverlaps)>,
-) -> Vec<(usize, SameKeyOverlaps)> {
+pub(crate) fn merge_by_track(mut v: Vec<(usize, SameKeyOverlaps)>) -> Vec<(usize, SameKeyOverlaps)> {
     v.sort_by_key(|&(t, _)| t);
     let mut out: Vec<(usize, SameKeyOverlaps)> = Vec::with_capacity(v.len());
     for (t, o) in v {
@@ -1190,11 +1083,7 @@ pub(crate) fn merge_by_track(
     out
 }
 
-fn write_extra_chunks<W: Write>(
-    doc: &PlumDocument,
-    before_track: usize,
-    w: &mut W,
-) -> Result<u64, ExportError> {
+fn write_extra_chunks<W: Write>(doc: &PlumDocument, before_track: usize, w: &mut W) -> Result<u64, ExportError> {
     let wr = |e: io::Error| ExportError::io(ExportStage::Write, e);
     let mut bytes = 0;
     for c in doc.extra_chunks() {
@@ -1202,9 +1091,7 @@ fn write_extra_chunks<W: Write>(
         if pos != before_track {
             continue;
         }
-        let len = u32::try_from(c.data.len()).map_err(|_| ExportError::TrackTooLarge {
-            track: before_track,
-        })?;
+        let len = u32::try_from(c.data.len()).map_err(|_| ExportError::TrackTooLarge { track: before_track })?;
         w.write_all(&c.chunk_type).map_err(wr)?;
         w.write_all(&len.to_be_bytes()).map_err(wr)?;
         w.write_all(&c.data).map_err(wr)?;
@@ -1223,21 +1110,14 @@ struct TrackWriteStats {
 }
 
 fn write_track<W: Write + Seek>(
-    track: &Track,
-    out: &OutputTrack,
-    index: usize,
-    plan: &ExportPlan,
-    w: &mut W,
-    notes_done: &mut u64,
+    track: &Track, out: &OutputTrack, index: usize, plan: &ExportPlan, w: &mut W, notes_done: &mut u64,
     control: ExportControl<'_>,
 ) -> Result<TrackWriteStats, ExportError> {
     let wr = |e: io::Error| ExportError::io(ExportStage::Write, e);
     w.write_all(b"MTrk").map_err(wr)?;
     let len_pos = w.stream_position().map_err(wr)?;
     w.write_all(&[0, 0, 0, 0]).map_err(wr)?;
-    let mut n = encode_chunk(track, out, plan, notes_done, control, &mut |b: &[u8]| {
-        w.write_all(b).map_err(wr)
-    })?;
+    let mut n = encode_chunk(track, out, plan, notes_done, control, &mut |b: &[u8]| w.write_all(b).map_err(wr))?;
     let data_len = n.bytes;
     let len32 = u32::try_from(data_len).map_err(|_| ExportError::TrackTooLarge { track: index })?;
     let end_pos = w.stream_position().map_err(wr)?;
@@ -1248,15 +1128,10 @@ fn write_track<W: Write + Seek>(
     Ok(n)
 }
 
-/// Encodes output chunk `index`'s data (its events and End of Track, no
-/// chunk header), handing it to `sink` in pieces of about 60 KiB. The
-/// returned `bytes` counts the data only; a writer adds the 8 header bytes.
+/// Encodes output chunk `index`'s data (its events and End of Track, no chunk header), handing it to `sink` in pieces
+/// of about 60 KiB. The returned `bytes` counts the data only; a writer adds the 8 header bytes.
 fn encode_chunk(
-    track: &Track,
-    out: &OutputTrack,
-    plan: &ExportPlan,
-    notes_done: &mut u64,
-    control: ExportControl<'_>,
+    track: &Track, out: &OutputTrack, plan: &ExportPlan, notes_done: &mut u64, control: ExportControl<'_>,
     sink: &mut dyn FnMut(&[u8]) -> Result<(), ExportError>,
 ) -> Result<TrackWriteStats, ExportError> {
     let mut buf: Vec<u8> = Vec::with_capacity(64 * 1024);
@@ -1288,15 +1163,8 @@ fn encode_chunk(
         if let Some(status) = ev.channel_status() {
             let data = ev.channel_data();
             // `hash_out_event` for a channel message, without decoding it again.
-            let d1 = if channel_data_len(status) < 2 {
-                0
-            } else {
-                data[1]
-            };
-            digest.pair(
-                tick,
-                u64::from_le_bytes([status, data[0], d1, 0, 0, 0, 0, 1]),
-            );
+            let d1 = if channel_data_len(status) < 2 { 0 } else { data[1] };
+            digest.pair(tick, u64::from_le_bytes([status, data[0], d1, 0, 0, 0, 0, 1]));
             if data[0] > 0x7F {
                 // v0.9: a key above 127. A Standard MIDI file never gets one
                 // (the plan's WideKeys policy maps or drops such notes before
@@ -1326,6 +1194,7 @@ fn encode_chunk(
                 max_velocity = max_velocity.max(velocity);
             }
         } else if let OutEvent::Raw(kind) = ev {
+            checked_payload_len(raw_payload_len(*kind), out.track)?;
             hash_out_event(&mut digest, tick, &ev, track);
             // Meta, SysEx and system messages cancel running status (SMF 1.0).
             running = None;
@@ -1337,6 +1206,7 @@ fn encode_chunk(
             running = None;
             encode_tempo(us, &mut buf);
         } else if let OutEvent::Meta { meta_type, payload } = ev {
+            checked_payload_len(payload.len() as u64, out.track)?;
             hash_out_event(&mut digest, tick, &ev, track);
             running = None;
             buf.push(0xFF);
@@ -1344,6 +1214,7 @@ fn encode_chunk(
             write_vlq(payload.len() as u64, &mut buf);
             buf.extend_from_slice(payload);
         } else if let OutEvent::SysEx { payload } = ev {
+            checked_payload_len(payload.len() as u64, out.track)?;
             hash_out_event(&mut digest, tick, &ev, track);
             running = None;
             buf.push(0xF0);
@@ -1409,11 +1280,27 @@ pub struct ExportReport {
     pub validation: ValidationReport,
     /// The conversions that were applied (tempo, resolution).
     pub plan: ExportPlan,
-    /// True when a Format 0 source was written as Format 1 because it now has
-    /// several tracks.
+    /// True when a Format 0 source was written as Format 1 because it now has several tracks.
     pub promoted_to_format1: bool,
     pub write_duration: Duration,
     pub validate_duration: Duration,
+}
+
+/// A new temporary file next to `dest`, with the guard that removes it on failure.
+pub(super) fn create_temp(dest: &Path) -> Result<(TempGuard, File, PathBuf), ExportError> {
+    for attempt in 0..16 {
+        let path = temp_path_for(dest, attempt);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((TempGuard { path: Some(path.clone()) }, file, path)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(ExportError::io(ExportStage::CreateTemp, e)),
+        }
+    }
+    Err(ExportError::Io {
+        stage: ExportStage::CreateTemp,
+        kind: io::ErrorKind::AlreadyExists,
+        message: "too many leftover temporary files".into(),
+    })
 }
 
 /// Removes the temporary file unless disarmed.
@@ -1424,28 +1311,17 @@ pub(crate) struct TempGuard {
 impl Drop for TempGuard {
     fn drop(&mut self) {
         if let Some(p) = self.path.take() {
-            // Best effort: if removal fails the temp file is left behind, but the
-            // destination is untouched either way.
+            // Best effort: if removal fails the temp file is left behind, but the destination is untouched either way.
             let _ = fs::remove_file(p);
         }
     }
 }
 
 pub(crate) fn temp_path_for(dest: &Path, attempt: u32) -> PathBuf {
-    let dir = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     let mut name = OsString::from(".");
-    name.push(
-        dest.file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("export")),
-    );
-    name.push(format!(
-        ".plumspirit-{}-{}.tmp",
-        std::process::id(),
-        attempt
-    ));
+    name.push(dest.file_name().unwrap_or_else(|| std::ffi::OsStr::new("export")));
+    name.push(format!(".plumspirit-{}-{}.tmp", std::process::id(), attempt));
     dir.join(name)
 }
 
@@ -1458,43 +1334,16 @@ pub(crate) fn temp_path_for(dest: &Path, attempt: u32) -> PathBuf {
 ///
 /// On any failure the temporary file is removed and the destination is untouched.
 pub fn export_to_path(
-    doc: &PlumDocument,
-    plan: &ExportPlan,
-    dest: &Path,
-    control: ExportControl<'_>,
+    doc: &PlumDocument, plan: &ExportPlan, dest: &Path, control: ExportControl<'_>,
 ) -> Result<ExportReport, ExportError> {
     check_document_limits(doc)?;
     check_plan(doc, plan)?;
     let started = Instant::now();
-    let mut guard = TempGuard { path: None };
-    let mut file = None;
-    for attempt in 0..16 {
-        let p = temp_path_for(dest, attempt);
-        match OpenOptions::new().write(true).create_new(true).open(&p) {
-            Ok(f) => {
-                guard.path = Some(p);
-                file = Some(f);
-                break;
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(ExportError::io(ExportStage::CreateTemp, e)),
-        }
-    }
-    let Some(file) = file else {
-        return Err(ExportError::Io {
-            stage: ExportStage::CreateTemp,
-            kind: io::ErrorKind::AlreadyExists,
-            message: "too many leftover temporary files".into(),
-        });
-    };
-    let temp = guard.path.clone().expect("set with file");
+    let (mut guard, file, temp) = create_temp(dest)?;
     let mut w = BufWriter::with_capacity(1 << 20, file);
     let stats = write_document(doc, plan, &mut w, control)?;
-    let file: File = w
-        .into_inner()
-        .map_err(|e| ExportError::io(ExportStage::Flush, e.into_error()))?;
-    file.sync_all()
-        .map_err(|e| ExportError::io(ExportStage::Flush, e))?;
+    let file: File = w.into_inner().map_err(|e| ExportError::io(ExportStage::Flush, e.into_error()))?;
+    file.sync_all().map_err(|e| ExportError::io(ExportStage::Flush, e))?;
     drop(file);
     let write_duration = started.elapsed();
 
@@ -1519,9 +1368,8 @@ pub fn export_to_path(
     })
 }
 
-/// V09-S07: a document with clips exports what plays — the same notes and
-/// controllers as the flattened twin — and validates; without clips (or with
-/// only identity records) the bytes are exactly v0.8's.
+/// V09-S07: a document with clips exports what plays — the same notes and controllers as the flattened twin — and
+/// validates; without clips (or with only identity records) the bytes are exactly v0.8's.
 #[cfg(test)]
 mod clip_export_tests {
     use super::*;
@@ -1529,8 +1377,32 @@ mod clip_export_tests {
     use crate::model::clip::test_support::{base, clipped, flatten};
     use crate::model::events::RawKind;
 
-    /// (start, length, key, velocity, channel) of every note; (tick, status,
-    /// data) of every channel message.
+    #[test]
+    fn capacity_check_agrees_with_the_real_chunk_size() {
+        let mut doc = base();
+        let track = doc.track_mut(0).unwrap();
+        let payload = track.events.store_payload(&[0x7e, 0x7f, 0xf7]).unwrap();
+        let start = track.events.last_tick().unwrap_or(0);
+        for tick in [start, start + MAX_DELTA_TICKS + 20] {
+            track.events.push(RawEvent { tick, anchor: 0, kind: RawKind::SysEx { payload } }).unwrap();
+        }
+        let plan = plan_export(&doc);
+        let layout = plan.layout(&doc);
+        let track = &doc.tracks()[0];
+        let out = &layout[0];
+        let file = export_to_bytes_with(&doc, &plan).unwrap();
+        assert_eq!(&file[14..18], b"MTrk");
+        let bytes = u64::from(u32::from_be_bytes(file[18..22].try_into().unwrap()));
+        check_chunk_size(track, out, 0, &plan, bytes, None).unwrap();
+        assert!(matches!(
+            check_chunk_size(track, out, 0, &plan, bytes - 1, None),
+            Err(ExportError::TrackTooLarge { track: 0 })
+        ));
+        assert!(checked_payload_len(MAX_DELTA_TICKS, 0).is_ok());
+        assert!(checked_payload_len(MAX_DELTA_TICKS + 1, 0).is_err());
+    }
+
+    /// (start, length, key, velocity, channel) of every note; (tick, status, data) of every channel message.
     type Music = (Vec<(u64, u64, u8, u8, u8)>, Vec<(u64, u8, u8, u8)>);
 
     /// Every note and every channel message of a document, sorted.
@@ -1540,13 +1412,7 @@ mod clip_export_tests {
         for t in d.tracks() {
             for n in t.notes.iter() {
                 let a = n.attrs;
-                notes.push((
-                    n.start_tick,
-                    n.duration_ticks,
-                    a.pitch(),
-                    a.velocity(),
-                    a.channel(),
-                ));
+                notes.push((n.start_tick, n.duration_ticks, a.pitch(), a.velocity(), a.channel()));
             }
             for e in t.events.events() {
                 if let RawKind::Channel { status, data } = e.kind {
@@ -1590,52 +1456,32 @@ mod clip_export_tests {
         });
         assert!(!named.clips_are_identity());
         assert_eq!(export_to_bytes(&named).unwrap(), plain);
-        assert!(matches!(
-            d.materialize_placements(),
-            std::borrow::Cow::Borrowed(_)
-        ));
+        assert!(matches!(d.materialize_placements(), std::borrow::Cow::Borrowed(_)));
     }
 }
 
-/// B1-0162: writing with workers gives the bytes and statistics of one
-/// thread; the digest validation gives the full validation's report, on
-/// workers too, and the full validation's error for a damaged file.
+/// B1-0162: writing with workers gives the bytes and statistics of one thread; the digest validation gives the full
+/// validation's report, on workers too, and the full validation's error for a damaged file.
 #[cfg(test)]
 mod worker_tests {
     use super::*;
     use crate::midi::test_smf::{mutations, rich};
-    use crate::midi::validate::{
-        check_digests_threads, validate_exported_bytes, validate_written_bytes,
-    };
+    use crate::midi::validate::{check_digests_threads, validate_exported_bytes, validate_written_bytes};
     use crate::model::clip::test_support::{base, clipped};
 
     fn docs() -> Vec<PlumDocument> {
         let mut out = vec![base(), clipped()];
         let mut files = vec![rich()];
         files.extend(mutations(&rich(), 400));
-        out.extend(
-            files
-                .iter()
-                .filter_map(|f| crate::midi::import_bytes(f).ok().map(|(d, _)| d)),
-        );
+        out.extend(files.iter().filter_map(|f| crate::midi::import_bytes(f).ok().map(|(d, _)| d)));
         out
     }
 
     fn write(
-        doc: &PlumDocument,
-        plan: &ExportPlan,
-        threads: usize,
-        window: u64,
+        doc: &PlumDocument, plan: &ExportPlan, threads: usize, window: u64,
     ) -> Result<(Vec<u8>, WriteStats), ExportError> {
         let mut cur = io::Cursor::new(Vec::new());
-        let stats = write_document_threads(
-            doc,
-            plan,
-            &mut cur,
-            ExportControl::default(),
-            threads,
-            window,
-        )?;
+        let stats = write_document_threads(doc, plan, &mut cur, ExportControl::default(), threads, window)?;
         Ok((cur.into_inner(), stats))
     }
 
@@ -1651,10 +1497,7 @@ mod worker_tests {
             let Ok((bytes, stats)) = one else { continue };
             written += 1;
             let full = validate_exported_bytes(&doc, &plan, &bytes);
-            assert_eq!(
-                validate_written_bytes(&doc, &plan, &bytes, &stats.chunk_digests),
-                full
-            );
+            assert_eq!(validate_written_bytes(&doc, &plan, &bytes, &stats.chunk_digests), full);
             let Ok(report) = full else { continue };
             for (threads, window) in [(0, 0), (2, 1), (3, 64)] {
                 let fast = check_digests_threads(
@@ -1673,10 +1516,7 @@ mod worker_tests {
                 let mut bad = bytes.clone();
                 bad[at] ^= 0x01;
                 if let Err(e) = validate_exported_bytes(&doc, &plan, &bad) {
-                    assert_eq!(
-                        validate_written_bytes(&doc, &plan, &bad, &stats.chunk_digests),
-                        Err(e)
-                    );
+                    assert_eq!(validate_written_bytes(&doc, &plan, &bad, &stats.chunk_digests), Err(e));
                 }
             }
         }

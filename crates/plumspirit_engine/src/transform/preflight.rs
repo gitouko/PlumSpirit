@@ -1,6 +1,8 @@
-//! Resource preflight (contract §25, §141): before a kernel allocates anything,
-//! its output size is bounded from the source statistics and the parameters,
-//! and the operation is refused when it cannot fit.
+//! Operation estimates and the user's optional operation limits.
+//!
+//! Before a kernel runs, its output size is bounded from the source statistics and the parameters. The bound words a
+//! warning for costly work; it never refuses it. A run is refused only by a limit the user switched on (Settings →
+//! Performance / Memory) or by memory that is really missing.
 
 use super::SourceStats;
 use crate::midi::group_digits;
@@ -30,18 +32,20 @@ pub struct Estimate {
     pub temp_bytes: u64,
     /// Undo memory (removed + inserted compact records), bytes.
     pub undo_bytes: u64,
+    /// `notes` is where counting stopped, not a bound.
+    pub open: bool,
 }
 
 /// Bytes per note while transforming: TNote source + TNote output + NoteRecord.
-pub const TEMP_BYTES_PER_NOTE: u64 = 32 + 32 + 24;
+pub const TEMP_BYTES_PER_NOTE: u64 = 32 + 32 + 32;
 /// Typical compact undo cost per note (varint start delta, length, attributes).
 pub const UNDO_BYTES_PER_NOTE: u64 = 9;
-/// The typical whole-run cost of one output note (kernel, rasterisation,
-/// the output's sort, the commit and its undo record) on the reference
-/// 2-vCPU VM — V09-S43 / S44 measured 0.2 – 1.4 µs per note for geometry
-/// tools. The runtime estimate (§135, V09-S45) is an order of magnitude, so
-/// a huge request is understood before it runs.
+/// The typical whole-run cost of one output note (kernel, rasterisation, the output's sort, the commit and its undo
+/// record) on the reference 2-vCPU VM — V09-S43 / S44 measured 0.2 – 1.4 µs per note for geometry tools. The runtime
+/// estimate (§135, V09-S45) is an order of magnitude, so a huge request is understood before it runs.
 pub const RUNTIME_NS_PER_NOTE: u64 = 500;
+/// Results above this many notes are announced before Apply.
+pub const WARN_NOTES: u64 = 2_000_000;
 
 impl Estimate {
     /// The estimated runtime (ms) of making [`Estimate::notes`] notes.
@@ -63,55 +67,63 @@ impl Estimate {
     pub fn for_notes(source: u64, out: u64) -> Estimate {
         Estimate {
             notes: out,
-            temp_bytes: source
-                .saturating_mul(32)
-                .saturating_add(out.saturating_mul(TEMP_BYTES_PER_NOTE - 32)),
-            undo_bytes: source
-                .saturating_add(out)
-                .saturating_mul(UNDO_BYTES_PER_NOTE),
+            temp_bytes: source.saturating_mul(32).saturating_add(out.saturating_mul(TEMP_BYTES_PER_NOTE - 32)),
+            undo_bytes: source.saturating_add(out).saturating_mul(UNDO_BYTES_PER_NOTE),
+            open: false,
         }
     }
 }
 
-/// Caps for one operation.
+/// The user's safeguards for one operation. `None` = off: nothing is refused
+/// for its size. They count the whole logical operation, never its parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Hard cap on output notes.
-    pub max_notes: u64,
+    /// The most notes an operation may read (the notes in scope).
+    pub max_source: Option<u64>,
+    /// The most notes an operation may make.
+    pub max_notes: Option<u64>,
     /// Above this the window warns (Apply still allowed).
     pub warn_notes: u64,
-    /// Temporary memory available for the operation, bytes.
-    pub memory: u64,
+    /// Memory the system can still hand out, bytes (`None`: unknown).
+    pub available: Option<u64>,
+    /// Hold a run whose estimate is above `available`, or has no end, back ([`super::TransformError::Held`]) instead of
+    /// trying it: for work nobody asked for yet (a preview after every settings change). An Apply tries.
+    pub hold: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits {
-            max_notes: 50_000_000,
-            warn_notes: 2_000_000,
-            memory: 1 << 30,
-        }
+        Limits { max_source: None, max_notes: None, warn_notes: WARN_NOTES, available: None, hold: false }
     }
 }
 
+/// Where the user changes an operation limit (ends the limit sentences).
+pub const LIMIT_SETTING: &str = "Settings → Performance / Memory";
+
 impl Limits {
-    /// Limits for a machine with `total` bytes of RAM: the operation may use a
-    /// quarter of it (min 256 MB, max 4 GB).
-    pub fn for_system_memory(total: Option<u64>) -> Limits {
-        let mem = total
-            .map(|t| (t / 4).clamp(256 << 20, 4 << 30))
-            .unwrap_or(1 << 30);
-        Limits {
-            max_notes: (mem / TEMP_BYTES_PER_NOTE).min(50_000_000),
-            warn_notes: 2_000_000,
-            memory: mem,
-        }
+    /// Limits of a preview with `available` bytes of memory left.
+    pub fn preview(available: Option<u64>) -> Limits {
+        Limits { available, hold: true, ..Limits::default() }
     }
 
-    /// The largest number of output notes the sink may accept.
-    pub fn cap(&self) -> usize {
-        self.max_notes.min(usize::MAX as u64) as usize
+    /// Whether `e` is held back.
+    pub fn holds(&self, e: &Estimate) -> bool {
+        self.hold && (e.open || self.available.is_some_and(|a| e.temp_bytes > a))
     }
+
+    /// The most output notes the sink accepts.
+    pub fn cap(&self) -> usize {
+        cap(self.max_notes)
+    }
+
+    /// The most source notes a collection accepts.
+    pub fn source_cap(&self) -> usize {
+        cap(self.max_source)
+    }
+}
+
+fn cap(limit: Option<u64>) -> usize {
+    limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX))
 }
 
 /// Verdict of a preflight.
@@ -120,8 +132,6 @@ pub enum Verdict {
     Ok,
     /// Allowed, with a warning sentence.
     Warn(String),
-    /// Refused before allocation (full sentence).
-    Refuse(String),
 }
 
 /// A runtime for a sentence ("about 3 s", "about 2 min").
@@ -134,69 +144,73 @@ pub fn runtime_words(ms: u64) -> String {
     }
 }
 
+/// Words an estimate that deserves a warning. The estimate is an upper bound, so a user's output limit is checked while
+/// the notes are made ([`super::Output`]), never against the bound.
 pub fn check(e: &Estimate, l: &Limits) -> Verdict {
-    if e.notes > l.max_notes {
-        return Verdict::Refuse(format!(
-            "This would create up to {} notes (the limit is {}; {} of work). Reduce the settings or select fewer notes.",
-            group_digits(e.notes),
-            group_digits(l.max_notes),
-            runtime_words(e.runtime_ms())
-        ));
+    let short = l.available.is_some_and(|a| e.temp_bytes > a);
+    if e.notes <= l.warn_notes && !short {
+        return Verdict::Ok;
     }
-    if e.temp_bytes > l.memory {
-        return Verdict::Refuse(format!(
-            "This would need about {} MB of memory (the limit is {} MB). Reduce the settings or select fewer notes.",
-            group_digits(e.temp_bytes >> 20),
-            group_digits(l.memory >> 20)
-        ));
-    }
-    if e.notes > l.warn_notes {
-        return Verdict::Warn(format!(
-            "Up to {} notes will be created (about {} MB while applying, {} MB of undo, {} of work).",
+    let mut s = if e.notes >= u64::MAX / 4 {
+        "This may create a very large number of notes; the settings give no useful estimate.".to_owned()
+    } else {
+        format!(
+            "{} {} notes will be created (about {} MB while applying, {} MB of undo, {} of work).",
+            if e.open { "More than" } else { "Up to" },
             group_digits(e.notes),
             group_digits((e.temp_bytes >> 20).max(1)),
             group_digits((e.undo_bytes >> 20).max(1)),
             runtime_words(e.runtime_ms())
+        )
+    };
+    if let Some(a) = l.available.filter(|_| short) {
+        s.push_str(&format!(
+            " That may be more than the {} MB of memory left; the operation stops without changing anything if it runs out.",
+            group_digits(a >> 20)
         ));
     }
-    Verdict::Ok
+    Verdict::Warn(s)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn stats(n: usize) -> SourceStats {
+        SourceStats { count: n, ..SourceStats::default() }
+    }
+
     #[test]
-    fn explosive_growth_is_refused_before_allocation() {
-        let s = SourceStats {
-            count: 1_000_000,
-            ..SourceStats::default()
-        };
-        let e = Estimate::from_growth(Growth::Expand(1_000), &s);
-        assert!(matches!(check(&e, &Limits::default()), Verdict::Refuse(_)));
-        let e = Estimate::from_growth(Growth::Expand(3), &s);
-        assert!(matches!(check(&e, &Limits::default()), Verdict::Warn(_)));
-        let e = Estimate::from_growth(Growth::Map, &s);
-        assert_eq!(check(&e, &Limits::default()), Verdict::Ok);
-        let e = Estimate::from_growth(Growth::Expand(u64::MAX), &s);
+    fn nothing_is_limited_until_the_user_asks() {
+        let l = Limits::default();
+        assert_eq!((l.cap(), l.source_cap()), (usize::MAX, usize::MAX));
+        assert_eq!(check(&Estimate::from_growth(Growth::Map, &stats(1_000_000)), &l), Verdict::Ok);
+        // Far past the former 50,000,000-note and 1 GB ceilings: a warning.
+        let e = Estimate::from_growth(Growth::Expand(100), &stats(5_000_000));
+        match check(&e, &l) {
+            Verdict::Warn(m) => {
+                assert!(m.contains("500,000,000 notes") && m.contains("about 5 min of work"), "{m}");
+                assert!(!m.contains("memory left"), "{m}");
+            }
+            v => panic!("{v:?}"),
+        }
+        let e = Estimate::from_growth(Growth::Expand(u64::MAX), &stats(1_000_000));
         assert_eq!(e.notes, u64::MAX);
-        let l = Limits::for_system_memory(Some(2 << 30));
-        assert_eq!(l.memory, 512 << 20);
+        assert!(matches!(check(&e, &l), Verdict::Warn(_)));
+    }
+
+    #[test]
+    fn a_warning_names_missing_memory() {
+        let l = Limits { available: Some(100 << 20), ..Limits::default() };
+        match check(&Estimate::from_growth(Growth::Map, &stats(1_500_000)), &l) {
+            Verdict::Warn(m) => assert!(m.contains("the 100 MB of memory left"), "{m}"),
+            v => panic!("{v:?}"),
+        }
     }
 
     #[test]
     fn sentences_carry_the_runtime_estimate() {
-        let s = |n: usize| SourceStats {
-            count: n,
-            ..SourceStats::default()
-        };
-        // 5M notes × 100 trails: refused, with the work it would take.
-        let e = Estimate::from_growth(Growth::Expand(100), &s(5_000_000));
-        match check(&e, &Limits::default()) {
-            Verdict::Refuse(m) => assert!(m.contains("about 5 min of work"), "{m}"),
-            v => panic!("{v:?}"),
-        }
-        let e = Estimate::from_growth(Growth::Expand(4), &s(1_000_000));
+        let e = Estimate::from_growth(Growth::Expand(4), &stats(1_000_000));
         match check(&e, &Limits::default()) {
             Verdict::Warn(m) => assert!(m.ends_with("about 2 s of work)."), "{m}"),
             v => panic!("{v:?}"),

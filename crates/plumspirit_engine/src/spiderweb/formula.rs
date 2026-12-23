@@ -1,17 +1,14 @@
-//! Spiderweb's formula language (`files/mathexpr.py` `formula`): a Python
-//! expression subset with Python's own numbers — exact integers, floats,
-//! and the complex numbers a negative number to a fractional power makes —
-//! so a formula gives exactly what it gives in Spiderweb.
+//! Spiderweb's formula language (`files/mathexpr.py` `formula`): a Python expression subset with Python's own numbers —
+//! exact integers, floats, and the complex numbers a negative number to a fractional power makes — so a formula gives
+//! exactly what it gives in Spiderweb.
 //!
-//! Text: `×` → `*`, `^` → `**`. Allowed: numeric literals (also `True` /
-//! `False`), the variable (`x`, or `t` for shapes), `pi`, `e`, other names
-//! (numbers given when it is worked out, when `named`), `+ - * / // % **`,
-//! unary `+ -`, calls of [`FUNCS`]. `**` with |exponent| > 64 is an error.
+//! Text: `×` → `*`, `^` → `**`. Allowed: numeric literals (also `True` / `False`), the variable (`x`, or `t` for
+//! shapes), `pi`, `e`, other names (numbers given when it is worked out, when `named`), `+ - * / // % **`, unary `+ -`,
+//! calls of [`FUNCS`]. `**` with |exponent| > 64 is an error.
 //!
-//! Deviations (documented in SPIDERWEB.md): identifiers are ASCII or Unicode
-//! letters without NFKC normalisation; expressions nested deeper than
-//! [`MAX_DEPTH`] and integers past [`pyint::MAX_BITS`] are errors (Python
-//! would crash or take minutes).
+//! Deviations (documented in SPIDERWEB.md): identifiers are ASCII or Unicode letters without NFKC normalisation;
+//! expressions nested deeper than [`MAX_DEPTH`] and integers past [`pyint::MAX_BITS`] are errors (Python would crash or
+//! take minutes).
 
 use std::cmp::Ordering;
 
@@ -20,8 +17,8 @@ use super::pyint::{Int, IntError};
 
 /// Functions a formula may call.
 pub const FUNCS: [&str; 22] = [
-    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt", "exp", "log",
-    "ln", "log10", "log2", "abs", "min", "max", "floor", "ceil", "round", "pow",
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt", "exp", "log", "ln", "log10", "log2",
+    "abs", "min", "max", "floor", "ceil", "round", "pow",
 ];
 
 /// Deepest expression accepted.
@@ -30,10 +27,9 @@ pub const MAX_DEPTH: usize = 900;
 const MAX_PARENS: usize = 200;
 
 const KEYWORDS: [&str; 35] = [
-    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
-    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
-    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
-    "with", "yield",
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+    "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal",
+    "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
 ];
 
 fn is_func(s: &str) -> bool {
@@ -123,11 +119,7 @@ fn c_pow(a: (f64, f64), b: (f64, f64)) -> R<Num> {
             }
             r
         };
-        if n > 0 {
-            powu(n)
-        } else {
-            c_quot((1.0, 0.0), powu(-n)).ok_or(Fail)?
-        }
+        if n > 0 { powu(n) } else { c_quot((1.0, 0.0), powu(-n)).ok_or(Fail)? }
     } else if b.0 == 0.0 && b.1 == 0.0 {
         (1.0, 0.0)
     } else if a.0 == 0.0 && a.1 == 0.0 {
@@ -420,9 +412,7 @@ fn py_round(args: &[Num]) -> R<Num> {
                 if !x.is_finite() {
                     return Ok(Num::F(x));
                 }
-                let nd = n
-                    .to_i64()
-                    .unwrap_or(if n.is_neg() { i64::MIN } else { i64::MAX });
+                let nd = n.to_i64().unwrap_or(if n.is_neg() { i64::MIN } else { i64::MAX });
                 if nd > 323 {
                     return Ok(Num::F(x));
                 }
@@ -580,11 +570,7 @@ fn call(name: &str, args: &[Num]) -> R<Num> {
             if args.len() < 2 {
                 return Err(Fail);
             }
-            let want = if name == "max" {
-                Ordering::Greater
-            } else {
-                Ordering::Less
-            };
+            let want = if name == "max" { Ordering::Greater } else { Ordering::Less };
             let mut best = &args[0];
             for a in &args[1..] {
                 if compare(a, best)? == Some(want) {
@@ -595,11 +581,7 @@ fn call(name: &str, args: &[Num]) -> R<Num> {
         }
         "floor" | "ceil" => match args {
             [Num::I(i)] => Ok(Num::I(i.clone())),
-            [Num::F(f)] => Ok(Num::I(Int::from_f64(if name == "floor" {
-                f.floor()
-            } else {
-                f.ceil()
-            })?)),
+            [Num::F(f)] => Ok(Num::I(Int::from_f64(if name == "floor" { f.floor() } else { f.ceil() })?)),
             _ => Err(Fail),
         },
         "round" => py_round(args),
@@ -645,8 +627,7 @@ fn nfkc_name(s: &str) -> String {
         .collect()
 }
 
-/// Python's tokenizer for the parts a formula can use. Err: SyntaxError
-/// (or a token no formula accepts).
+/// Python's tokenizer for the parts a formula can use. Err: SyntaxError (or a token no formula accepts).
 fn tokenize(text: &str) -> Result<Vec<Tok>, ()> {
     let c: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
@@ -691,9 +672,7 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ()> {
         if ch.is_ascii_digit() || (ch == '.' && c.get(i + 1).is_some_and(char::is_ascii_digit)) {
             let (tok, n) = number(&c[i..])?;
             i += n;
-            if c.get(i)
-                .is_some_and(|&x| ident_char(x) || (!x.is_ascii() && !py_space(x)))
-            {
+            if c.get(i).is_some_and(|&x| ident_char(x) || (!x.is_ascii() && !py_space(x))) {
                 return Err(()); // invalid decimal literal
             }
             out.push(tok);
@@ -858,9 +837,8 @@ enum Node {
     Call(String, Vec<Node>),
 }
 
-/// Recursive descent over Python's expression grammar (the parts formulas
-/// use; everything else is refused). Every function returns the node and
-/// its height, refused past [`MAX_DEPTH`].
+/// Recursive descent over Python's expression grammar (the parts formulas use; everything else is refused). Every
+/// function returns the node and its height, refused past [`MAX_DEPTH`].
 struct Parser {
     t: Vec<Tok>,
     i: usize,
@@ -899,12 +877,7 @@ impl Parser {
 
     fn term(&mut self) -> Parsed {
         let (mut left, mut d) = self.factor()?;
-        let ops = [
-            ("*", Op::Mul),
-            ("/", Op::Div),
-            ("//", Op::FloorDiv),
-            ("%", Op::Mod),
-        ];
+        let ops = [("*", Op::Mul), ("/", Op::Div), ("//", Op::FloorDiv), ("%", Op::Mod)];
         while let Some(op) = self.take(&ops) {
             let (right, e) = self.factor()?;
             d = deeper(d.max(e) + 1)?;
@@ -932,11 +905,7 @@ impl Parser {
         }
         while let Some(op) = signs.pop() {
             d = deeper(d + 1)?;
-            n = if op == Op::Sub {
-                Node::Neg(Box::new(n))
-            } else {
-                Node::Pos(Box::new(n))
-            };
+            n = if op == Op::Sub { Node::Neg(Box::new(n)) } else { Node::Pos(Box::new(n)) };
         }
         Ok((n, d))
     }
@@ -1018,7 +987,6 @@ pub struct Formula {
 /// Why a formula can't be read (sentences for the window).
 pub const TYPE_A_FORMULA: &str = "Type a formula.";
 pub const CANT_READ: &str = "PlumSpirit can't read it (check the brackets and signs).";
-pub const ONLY: &str = "Only numbers, x, + - * / ^ and functions like sin( ) work.";
 
 fn check(n: &Node, named: bool, var: &str, names: &mut Vec<String>) -> Result<Code, String> {
     Ok(match n {
@@ -1032,9 +1000,7 @@ fn check(n: &Node, named: bool, var: &str, names: &mut Vec<String>) -> Result<Co
                 Code::Known(std::f64::consts::E)
             } else {
                 if !named || is_func(id) {
-                    return Err(format!(
-                        "Unknown name \u{201c}{id}\u{201d} (use {var} for the position)."
-                    ));
+                    return Err(format!("Unknown name \u{201c}{id}\u{201d} (use {var} for the position)."));
                 }
                 let k = match names.iter().position(|m| m == id) {
                     Some(k) => k,
@@ -1098,13 +1064,9 @@ impl Formula {
         }
     }
 
-    /// Values for [`Formula::names`] from `(name, value)` pairs (None: one
-    /// is missing — Python's KeyError).
+    /// Values for [`Formula::names`] from `(name, value)` pairs (None: one is missing — Python's KeyError).
     pub fn bind(&self, vars: &[(String, f64)]) -> Option<Vec<f64>> {
-        self.names
-            .iter()
-            .map(|n| vars.iter().find(|(m, _)| m == n).map(|(_, v)| *v))
-            .collect()
+        self.names.iter().map(|n| vars.iter().find(|(m, _)| m == n).map(|(_, v)| *v)).collect()
     }
 }
 
@@ -1178,23 +1140,8 @@ mod tests {
         assert_eq!(at("x # comment", 4.0), Some(4.0));
         assert_eq!(at("(x\n + 1)", 4.0), Some(5.0));
         for bad in [
-            "",
-            "2x",
-            "x[0]",
-            "x.y",
-            "lambda",
-            "(x, 1)",
-            "sin",
-            "foo(x)",
-            "0123",
-            "1__0",
-            "1j",
-            "x if x else 1",
-            "x\n+1",
-            "()",
-            "x(2)",
-            "None",
-            "'a'",
+            "", "2x", "x[0]", "x.y", "lambda", "(x, 1)", "sin", "foo(x)", "0123", "1__0", "1j", "x if x else 1",
+            "x\n+1", "()", "x(2)", "None", "'a'",
         ] {
             assert!(Formula::parse(bad, true, "x").is_err(), "{bad}");
         }

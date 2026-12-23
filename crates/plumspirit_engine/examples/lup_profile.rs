@@ -4,11 +4,9 @@
 //! cargo run --release -p plumspirit_engine --example lup_profile -- [--reps N] [--out DIR] a.mid …
 //! ```
 //!
-//! Imports each MIDI file, then per repetition saves it as a project the way
-//! the app does (`save_project`: write to a temporary file + sync, re-read and
-//! verify every note, event and setting, rename — write and verify timed
-//! separately) and loads it back (`load_project`), checking the loaded
-//! document's export fingerprint against the saved one.
+//! Imports each MIDI file, then per repetition saves it as a project the way the app does (`save_project`: write to a
+//! temporary file + sync, re-read and verify every note, event and setting, rename — write and verify timed separately)
+//! and loads it back (`load_project`), checking the loaded document's export fingerprint against the saved one.
 
 use plumspirit_engine::midi::{ImportControl, import_file};
 use plumspirit_engine::native::{LupControl, load_project, save_project};
@@ -46,9 +44,7 @@ fn main() {
     }
     for f in &files {
         let path = Path::new(f);
-        let name = path
-            .file_name()
-            .map_or(f.clone(), |n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map_or(f.clone(), |n| n.to_string_lossy().into_owned());
         let (doc, _) = import_file(path, ImportControl::default()).expect("import");
         let fp = doc.export_fingerprint();
         println!("{name}: {} notes, fingerprint {fp:016x}", doc.note_count());

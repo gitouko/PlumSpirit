@@ -10,19 +10,17 @@
 //! [`super::profile::test_soundfont`].) Each voice count runs two deterministic fixtures
 //! with Voices set to that count and the other synthesis settings at their defaults:
 //!
-//! * **held**: notes struck in one block on a sustaining organ (GM 19) and held, so the
-//!   voice count stays the same for the whole run. RustySynth starts one voice per
-//!   matching preset × instrument region, so the SoundFont's regions say how many voices
-//!   each note takes; only keys that take the same number are used, and the bank's
-//!   per-shard demand says whether any shard was asked for more than its voices.
+//! * **held**: notes struck in one block on a sustaining organ (GM 19) and held, so the voice count stays the same for
+//!   the whole run. RustySynth starts one voice per matching preset × instrument region, so the SoundFont's regions say
+//!   how many voices each note takes; only keys that take the same number are used, and the bank's per-shard demand
+//!   says whether any shard was asked for more than its voices.
 //! * **burst**: [`super::profile::bursts`] (as many notes as voices, all starting on
 //!   every beat, piano) through the Scheduler: event dispatch, deferral, voice turnover.
 //!
-//! A block's cost is the worker's audio work for it: events, `SynthBank::render`,
-//! `MasterBus::process`. The table gives p50 / p95 / p99 / max, the share of the
-//! 64-frame budget used (mean, p99), the blocks over budget (offline, so these are the
-//! blocks a device would risk an underrun on, not underruns), process RSS and the output
-//! peak / RMS after the master bus.
+//! A block's cost is the worker's audio work for it: events, `SynthBank::render`, `MasterBus::process`. The table gives
+//! p50 / p95 / p99 / max, the share of the 64-frame budget used (mean, p99), the blocks over budget (offline, so these
+//! are the blocks a device would risk an underrun on, not underruns), process RSS and the output peak / RMS after the
+//! master bus.
 
 use super::engine::{BLOCK, BankSink, limits_for};
 use super::synth::{MasterBus, SynthBank, SynthConfig};
@@ -39,25 +37,19 @@ pub const VELOCITY: u8 = 100;
 pub const SAMPLE_RATE: u32 = 48_000;
 const DRUMS: u8 = 9;
 
-/// The preset RustySynth plays for `program` on a melodic channel (bank 0): its
-/// own lookup — the last preset with that bank and patch, else the preset with
-/// the lowest bank / patch.
+/// The preset RustySynth plays for `program` on a melodic channel (bank 0): its own lookup — the last preset with that
+/// bank and patch, else the preset with the lowest bank / patch.
 fn preset_for(font: &SoundFont, program: u8) -> Option<&rustysynth::Preset> {
     let presets = font.get_presets();
     presets
         .iter()
         .rev()
         .find(|p| p.get_bank_number() == 0 && p.get_patch_number() == i32::from(program))
-        .or_else(|| {
-            presets
-                .iter()
-                .min_by_key(|p| (p.get_bank_number() << 16) | p.get_patch_number())
-        })
+        .or_else(|| presets.iter().min_by_key(|p| (p.get_bank_number() << 16) | p.get_patch_number()))
 }
 
-/// Voices RustySynth starts for one note: the preset regions holding the key and
-/// velocity, times the instrument regions holding them. `None` when a region has
-/// an exclusive class (such a note reuses a voice instead of starting one).
+/// Voices RustySynth starts for one note: the preset regions holding the key and velocity, times the instrument regions
+/// holding them. `None` when a region has an exclusive class (such a note reuses a voice instead of starting one).
 pub fn voices_per_note(font: &SoundFont, program: u8, key: u8, velocity: u8) -> Option<usize> {
     let (k, v) = (i32::from(key), i32::from(velocity));
     let mut n = 0;
@@ -93,9 +85,8 @@ impl HeldPlan {
     }
 }
 
-/// Notes on `program` that start `voices` voices (or the most that fit under it):
-/// keys whose notes start the most common number of voices, over the 15 melodic
-/// channels, key by key; past 15 × keys notes the same keys sound again.
+/// Notes on `program` that start `voices` voices (or the most that fit under it): keys whose notes start the most
+/// common number of voices, over the 15 melodic channels, key by key; past 15 × keys notes the same keys sound again.
 pub fn held_plan(font: &SoundFont, program: u8, voices: usize) -> HeldPlan {
     let counts: Vec<(u8, usize)> = (0..128u8)
         .filter_map(|k| Some((k, voices_per_note(font, program, k, VELOCITY)?)))
@@ -106,14 +97,8 @@ pub fn held_plan(font: &SoundFont, program: u8, voices: usize) -> HeldPlan {
         tally[n.min(63)] += 1;
     }
     // The most common count; ties: the smaller.
-    let per_note = (1..64)
-        .max_by_key(|&n| (tally[n], usize::MAX - n))
-        .unwrap_or(1);
-    let keys: Vec<u8> = counts
-        .iter()
-        .filter(|&&(_, n)| n == per_note)
-        .map(|&(k, _)| k)
-        .collect();
+    let per_note = (1..64).max_by_key(|&n| (tally[n], usize::MAX - n)).unwrap_or(1);
+    let keys: Vec<u8> = counts.iter().filter(|&&(_, n)| n == per_note).map(|&(k, _)| k).collect();
     let mut notes = Vec::new();
     if !keys.is_empty() {
         'fill: loop {
@@ -141,9 +126,8 @@ pub struct Row {
     pub notes: u64,
     /// Held: voices the notes start (SoundFont regions). Burst: 0 (not uniform).
     pub voices_requested: usize,
-    /// Held: voices asked of shards beyond their voices (RustySynth steals its
-    /// lowest-priority voice for each). Burst: blocks × shards in which a shard's
-    /// held notes exceeded its voices (`SynthBank::overflow_blocks`).
+    /// Held: voices asked of shards beyond their voices (RustySynth steals its lowest-priority voice for each). Burst:
+    /// blocks × shards in which a shard's held notes exceeded its voices (`SynthBank::overflow_blocks`).
     pub over_capacity: u64,
     pub blocks: usize,
     /// Nanoseconds: the strike (held: the block with every note-on).
@@ -184,11 +168,7 @@ struct Meter {
 
 impl Meter {
     fn new() -> Meter {
-        Meter {
-            peak: 0.0,
-            sum_sq: 0.0,
-            samples: 0,
-        }
+        Meter { peak: 0.0, sum_sq: 0.0, samples: 0 }
     }
     fn add(&mut self, block: &[f32]) {
         for &s in block {
@@ -226,22 +206,14 @@ fn max_rss(a: Option<u64>) -> Option<u64> {
 
 /// The held fixture: strike, then `blocks` blocks of the held voices.
 pub fn run_held(font: &Arc<SoundFont>, voices: usize, blocks: usize) -> Row {
-    run_held_on(font, voices, blocks, |cfg| {
-        SynthBank::new(font, SAMPLE_RATE, cfg).expect("bank")
-    })
+    run_held_on(font, voices, blocks, |cfg| SynthBank::new(font, SAMPLE_RATE, cfg).expect("bank"))
 }
 
 /// [`run_held`] on a bank `build` makes from the configuration.
 pub fn run_held_on(
-    font: &Arc<SoundFont>,
-    voices: usize,
-    blocks: usize,
-    build: impl FnOnce(&SynthConfig) -> SynthBank,
+    font: &Arc<SoundFont>, voices: usize, blocks: usize, build: impl FnOnce(&SynthConfig) -> SynthBank,
 ) -> Row {
-    let cfg = SynthConfig {
-        max_voices: voices,
-        ..SynthConfig::default()
-    };
+    let cfg = SynthConfig { max_voices: voices, ..SynthConfig::default() };
     let mut bank = build(&cfg);
     let mut master = MasterBus::new(SAMPLE_RATE, &cfg);
     let plan = held_plan(font, ORGAN, voices);
@@ -260,11 +232,8 @@ pub fn run_held_on(
     meter.add(&out);
     let shards = bank.shard_demand().len();
     let per_shard = bank.capacity() / shards;
-    let over_capacity = bank
-        .shard_demand()
-        .iter()
-        .map(|&n| (n as usize * plan.per_note).saturating_sub(per_shard) as u64)
-        .sum();
+    let over_capacity =
+        bank.shard_demand().iter().map(|&n| (n as usize * plan.per_note).saturating_sub(per_shard) as u64).sum();
     let mut rss = max_rss(None);
     let mut costs = Vec::with_capacity(blocks);
     for b in 0..blocks {
@@ -295,21 +264,12 @@ pub fn run_held_on(
 /// The burst fixture: `voices` notes starting on every beat for `beats` beats
 /// (120 BPM), each an eighth note long, through the Scheduler.
 pub fn run_burst(font: &Arc<SoundFont>, voices: usize, beats: u64) -> Row {
-    run_burst_on(voices, beats, |cfg| {
-        SynthBank::new(font, SAMPLE_RATE, cfg).expect("bank")
-    })
+    run_burst_on(voices, beats, |cfg| SynthBank::new(font, SAMPLE_RATE, cfg).expect("bank"))
 }
 
 /// [`run_burst`] on a bank `build` makes from the configuration.
-pub fn run_burst_on(
-    voices: usize,
-    beats: u64,
-    build: impl FnOnce(&SynthConfig) -> SynthBank,
-) -> Row {
-    let cfg = SynthConfig {
-        max_voices: voices,
-        ..SynthConfig::default()
-    };
+pub fn run_burst_on(voices: usize, beats: u64, build: impl FnOnce(&SynthConfig) -> SynthBank) -> Row {
+    let cfg = SynthConfig { max_voices: voices, ..SynthConfig::default() };
     let mut bank = build(&cfg);
     let mut master = MasterBus::new(SAMPLE_RATE, &cfg);
     let doc = super::profile::bursts(voices, beats, 240);
@@ -369,9 +329,7 @@ fn db(x: f32) -> f64 {
 
 fn print_row(r: &Row) {
     let b = budget_ns();
-    let rss = r
-        .rss_bytes
-        .map_or("n/a".into(), |x| format!("{:.0}", x as f64 / 1_048_576.0));
+    let rss = r.rss_bytes.map_or("n/a".into(), |x| format!("{:.0}", x as f64 / 1_048_576.0));
     println!(
         "| {} | {} | {} / {} | {} | {} | {} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.1} % | {:.1} % | {} / {} | {} | {:+.1} / {:+.1} | {} |",
         r.fixture,
@@ -379,11 +337,7 @@ fn print_row(r: &Row) {
         r.shards,
         r.render_threads,
         r.notes,
-        if r.fixture == "held" {
-            r.voices_requested.to_string()
-        } else {
-            "—".into()
-        },
+        if r.fixture == "held" { r.voices_requested.to_string() } else { "—".into() },
         r.over_capacity,
         r.first_block_ns as f64 / 1e3,
         r.p50_ns as f64 / 1e3,
@@ -420,8 +374,7 @@ mod tests {
     #[ignore = "measurement: release, explicit SoundFont, one test thread"]
     fn voice_policy_ab() {
         use crate::audio::synth::VoicePolicy;
-        let (path, font) =
-            super::super::profile::test_soundfont_with_path().expect("test SoundFont");
+        let (path, font) = super::super::profile::test_soundfont_with_path().expect("test SoundFont");
         println!(
             "Voice policies: {} / {} / {} CPUs / font {} / {} Hz / {} frames",
             std::env::consts::OS,
@@ -504,10 +457,7 @@ mod tests {
         for voices in [256, 3_000] {
             let held = run_held(&font, voices, 16);
             assert_eq!(held.voices, voices);
-            assert_eq!(
-                held.voices_requested, voices,
-                "the tiny font: one voice a note"
-            );
+            assert_eq!(held.voices_requested, voices, "the tiny font: one voice a note");
             assert_eq!(held.over_capacity, 0, "{voices}: no shard over its voices");
             assert_eq!(held.blocks, 16);
             assert!(held.p50_ns <= held.p99_ns && held.p99_ns <= held.max_ns);
@@ -533,21 +483,14 @@ mod tests {
             "Render lanes A/B (B2-S33): {cpus} CPUs, {}; held organ, 1,500 blocks a run, {ROUNDS} interleaved rounds, medians",
             cpu_model()
         );
-        println!(
-            "| voices | shards | lanes | p50 µs | p95 µs | p99 µs | mean use | blocks over budget |"
-        );
+        println!("| voices | shards | lanes | p50 µs | p95 µs | p99 µs | mean use | blocks over budget |");
         println!("|---|---|---|---|---|---|---|---|");
         let med = |mut v: Vec<f64>| {
             v.sort_by(f64::total_cmp);
             v[v.len() / 2]
         };
         for voices in [512usize, 1_024, 2_048, 4_096] {
-            let shards = SynthConfig {
-                max_voices: voices,
-                ..SynthConfig::default()
-            }
-            .shards()
-            .0;
+            let shards = SynthConfig { max_voices: voices, ..SynthConfig::default() }.shards().0;
             let lanes: Vec<usize> = (1..=cpus.min(4).min(shards)).collect();
             let mut rows: Vec<Vec<Row>> = vec![Vec::new(); lanes.len()];
             for round in 0..ROUNDS {
@@ -567,11 +510,7 @@ mod tests {
                 let f = |g: fn(&Row) -> f64| med(r.iter().map(g).collect());
                 println!(
                     "| {voices} | {shards} | {l}{} | {:.0} | {:.0} | {:.0} | {:.1} % | {:.0} |",
-                    if l == crate::audio::synth::render_lanes(shards, cpus) {
-                        " (today)"
-                    } else {
-                        ""
-                    },
+                    if l == crate::audio::synth::render_lanes(shards, cpus) { " (today)" } else { "" },
                     f(|r| r.p50_ns as f64) / 1e3,
                     f(|r| r.p95_ns as f64) / 1e3,
                     f(|r| r.p99_ns as f64) / 1e3,
@@ -584,16 +523,12 @@ mod tests {
         println!("\n| silent bank, voices | shards | lanes | p50 µs | p99 µs | mean use |");
         println!("|---|---|---|---|---|---|");
         for voices in [512usize, 1_024] {
-            let cfg = SynthConfig {
-                max_voices: voices,
-                ..SynthConfig::default()
-            };
+            let cfg = SynthConfig { max_voices: voices, ..SynthConfig::default() };
             let shards = cfg.shards().0;
             for l in 1..=cpus.min(4).min(shards) {
                 let mut runs = Vec::new();
                 for _ in 0..ROUNDS {
-                    let mut bank =
-                        SynthBank::with_lanes(&font, SAMPLE_RATE, &cfg, l).expect("bank");
+                    let mut bank = SynthBank::with_lanes(&font, SAMPLE_RATE, &cfg, l).expect("bank");
                     let mut master = MasterBus::new(SAMPLE_RATE, &cfg);
                     let mut out = [0f32; BLOCK * 2];
                     let mut costs = Vec::with_capacity(3_000);

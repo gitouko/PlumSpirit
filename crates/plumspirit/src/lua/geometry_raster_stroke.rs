@@ -12,9 +12,7 @@ impl Options {
         keys(t, &["width_cells", "closed", "join", "cap"])?;
         let width = coordinate(t.raw_get("width_cells")?)?;
         if width <= 0. || width / 2. == 0. {
-            return Err(bad(
-                "Stroke width_cells must be finite, positive and representable.",
-            ));
+            return Err(bad("Stroke width_cells must be finite, positive and representable."));
         }
         let closed = match t.raw_get::<Value>("closed")? {
             Value::Nil => false,
@@ -40,20 +38,11 @@ impl Options {
             "square" => Cap::Square,
             _ => return Err(bad("Stroke cap must be round, butt or square.")),
         };
-        Ok(Self {
-            half: width / 2.,
-            closed,
-            join,
-            cap,
-        })
+        Ok(Self { half: width / 2., closed, join, cap })
     }
 }
 fn controlled(
-    lua: &Lua,
-    points_table: &Table,
-    grid_table: &Table,
-    options: &Table,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, points_table: &Table, grid_table: &Table, options: &Table, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let grid = Grid::read(grid_table)?;
@@ -74,21 +63,15 @@ fn controlled(
         .reserve(source.len() * 2048 + grid.cap * std::mem::size_of::<Span>() + 32768)
         .map_err(|e| e.lua())?;
     let mut xy = Vec::new();
-    xy.try_reserve_exact(source.len())
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded stroke points."))?;
+    xy.try_reserve_exact(source.len()).map_err(|_| stop(Category::Memory, "Cannot allocate bounded stroke points."))?;
     let mut magnitude = 1f64;
     for (i, p) in source.iter().enumerate() {
         if i.is_multiple_of(64) {
             check()?;
         }
-        let (x, y) = (
-            (p.x - grid.origin.0) / grid.cell.0,
-            (p.y - grid.origin.1) / grid.cell.1,
-        );
+        let (x, y) = ((p.x - grid.origin.0) / grid.cell.0, (p.y - grid.origin.1) / grid.cell.1);
         if !x.is_finite() || !y.is_finite() || x.abs() > 1e12 || y.abs() > 1e12 {
-            return Err(bad(
-                "Stroke grid coordinates exceed finite +/-1e12; use local offsets or larger cells.",
-            ));
+            return Err(bad("Stroke grid coordinates exceed finite +/-1e12; use local offsets or larger cells."));
         }
         magnitude = magnitude.max(x.abs()).max(y.abs());
         xy.push((x, y));
@@ -114,9 +97,7 @@ pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
     g.set(
         "rasterize_stroke",
         lua.create_function(|lua, (p, grid, options): (Table, Table, Table)| {
-            controlled(lua, &p, &grid, &options, || {
-                crate::lua::notes::check_budget(lua)
-            })
+            controlled(lua, &p, &grid, &options, || crate::lua::notes::check_budget(lua))
         })?,
     )
 }

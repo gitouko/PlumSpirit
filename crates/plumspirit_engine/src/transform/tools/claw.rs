@@ -1,20 +1,16 @@
 //! Claw Machine (docs/references/v0_7/CLAW_REFERENCE.md).
 //!
-//! Within each period `[p0, p0 + P)` every note start and end is remapped by
-//! `g_a(u) = (e^{a·u} − 1)/(e^a − 1)`, `u = (t − p0)/P`, `a = −3.93 · d/100`
-//! (fitted to the owner's FL Studio video at the knob extremes; intermediate
-//! values are PlumSpirit's interpolation). Trash every, stretch to compensate
-//! and remove short notes follow the documented purpose with PlumSpirit rules.
+//! Within each period `[p0, p0 + P)` every note start and end is remapped by `g_a(u) = (e^{a·u} − 1)/(e^a − 1)`, `u =
+//! (t − p0)/P`, `a = −3.93 · d/100` (fitted to the owner's FL Studio video at the knob extremes; intermediate values
+//! are PlumSpirit's interpolation). Trash every, stretch to compensate and remove short notes follow the documented
+//! purpose with PlumSpirit rules.
 //!
-//! v0.9 (V09-S34, TOOL_CATALOG `claw` n01 … n11): the periods come from one
-//! [`Grid`] — uniform (v0.8), a cycled sequence (n03), morphed across the
-//! selection (n01), drifting (n08); the map of a period is the frozen one
-//! after the onset equalizer (n10), blended toward map B (n04); n09 rescales
-//! every period and closes up the timeline, n05 moves slices; n06 trashes
-//! slices by what they hold, n07 refills trashed slices, n02 shapes velocity
-//! and length by the map's slope, n11 keeps the dry notes beside the wet
-//! ones. With every one off the kernel computes what v0.8 computed. The
-//! pipeline: docs/TRANSFORM_ENGINE.md "Claw Machine".
+//! v0.9 (V09-S34, TOOL_CATALOG `claw` n01 … n11): the periods come from one [`Grid`] — uniform (v0.8), a cycled
+//! sequence (n03), morphed across the selection (n01), drifting (n08); the map of a period is the frozen one after the
+//! onset equalizer (n10), blended toward map B (n04); n09 rescales every period and closes up the timeline, n05 moves
+//! slices; n06 trashes slices by what they hold, n07 refills trashed slices, n02 shapes velocity and length by the
+//! map's slope, n11 keeps the dry notes beside the wet ones. With every one off the kernel computes what v0.8 computed.
+//! The pipeline: docs/TRANSFORM_ENGINE.md "Claw Machine".
 
 use super::super::boundary::{self, PitchPolicy};
 use super::super::param::*;
@@ -26,27 +22,17 @@ use super::super::{Growth, Kernel, Output, Source, TNote, TransformError};
 use super::xgeom::{sub_stepped, vel_scaled};
 use super::{Contextual, boxed, warp};
 
-pub const CLAW: ToolDef = ToolDef {
-    id: "claw",
-    spec: claw_spec,
-    build: claw_build,
-};
+pub const CLAW: ToolDef = ToolDef { id: "claw", spec: claw_spec, build: claw_build };
 
 /// |a| at ±100 % (fitted, CLAW_REFERENCE.md).
 pub const CLAW_A_MAX: f64 = 3.93;
 
-/// Most periods one run lays out across the selection (n01 / n08 tables:
-/// 16 bytes each, so at most 64 MB).
-pub const MAX_PERIODS: usize = 1 << 22;
+/// v1.2 (contract §030): the Multi-Stage Distortion Curve has no four-stage cap. A stage list holds up to this many
+/// entries — a bound of the list editor and the preset format (16,384 × "-100," is 82 KB of a 256 KB preset), not of
+/// the mathematics: g(u) finds a note's stage in O(1) whatever the count. One to four stages run exactly as in v1.1.2.
+pub const MAX_STAGES: usize = 16_384;
 
-const PERIODS: &[&str] = &[
-    "Beat",
-    "2 beats",
-    "4 beats",
-    "8 beats",
-    "16 beats",
-    "Custom ticks",
-];
+const PERIODS: &[&str] = &["Beat", "2 beats", "4 beats", "8 beats", "16 beats", "Custom ticks"];
 const TRASH: &[&str] = &["(none)", "1/2", "1/3", "1/4", "1/6", "1/8", "1/16"];
 const MORPH_SNAP: &[&str] = &["Ticks", "Grid", "Beats"];
 const SEQ_UNIT: &[&str] = &["Beats", "1/16 notes", "Ticks"];
@@ -58,16 +44,41 @@ const ANCHOR: &[&str] = &["Start", "Center", "End"];
 const LENGTHS: &[&str] = &["Scale", "Keep"];
 const EQ_PER: &[&str] = &["Period", "Period and key", "Period and subchannel"];
 
+/// v1.4 n12 (parity S21): Spiderweb 1.8.3's claw modes.
+const SPW_CLAW_MODES: &[&str] = &["By time", "Every few notes", "Every few keys", "Every few chords", "Random"];
+const SPW_CLAW_MODE_IDS: [&str; 5] = ["time", "notes", "keys", "chords", "random"];
+
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const CLAW_HELP: &[(&str, &str)] = &[
     (
-        "period",
-        "The span time is warped within, repeating through the selection.",
+        "n12",
+        "Spiderweb's claw on each track's notes (counted from its first note), replacing the settings above: by time, or keeping and dropping notes, keys or chords in turn, or at random.",
     ),
     (
-        "period.ticks",
-        "For Custom Ticks: the period's length, in ticks.",
+        "n12.mode",
+        "By time: periods cut into slices, one thrown away. Every few notes / keys / chords: keep some, drop some, in turn. Random: keep about a share, seeded.",
     ),
+    ("n12.period", "The period in beats (By time)."),
+    (
+        "n12.trash",
+        "Throws away slice k of the n slices of each period; notes across its edges are cut there and the gap closes.",
+    ),
+    ("n12.trash.k", "Which slice is thrown away (1 = the first)."),
+    ("n12.trash.n", "How many slices each period has."),
+    (
+        "n12.dist",
+        "Bends time inside each period-long stretch: + long notes first, getting faster; − the other way round.",
+    ),
+    ("n12.stretch", "Stretches the result back to the notes' first length (the notes get longer too)."),
+    ("n12.short", "Removes notes the claw left shorter than 1/24 beat (notes that were that short already stay)."),
+    ("n12.keep", "Notes, keys or chords kept in a row."),
+    ("n12.skip", "Then this many dropped (0 changes nothing)."),
+    ("n12.pct", "About this share of the notes is kept (Random)."),
+    ("n12.seed", "Picks which notes Random keeps (the same pick every time)."),
+    ("n12.shorten", "The notes picked to go stay, shortened to Length kept (counting and Random modes)."),
+    ("n12.cut", "Their length kept, in percent (at least 1 tick)."),
+    ("period", "The span time is warped within, repeating through the selection."),
+    ("period.ticks", "For Custom Ticks: the period's length, in ticks."),
     (
         "trash",
         "Cuts each period into this many slices and removes the notes starting in the last slice of each group ((none) removes nothing).",
@@ -80,214 +91,76 @@ const CLAW_HELP: &[(&str, &str)] = &[
         "stretch",
         "After trashing, lengthens the remaining notes to the next remaining onset (or the period's end), so no gap is left.",
     ),
-    (
-        "short",
-        "Removes notes made shorter than the length below by the warp.",
-    ),
-    (
-        "short.ticks",
-        "Notes shorter than this, in ticks, are removed.",
-    ),
-    (
-        "origin",
-        "Whether periods count from bar 1 of the song or from the selection's first note.",
-    ),
-    (
-        "a1",
-        "Warps each period in several stages, each part with its own distortion.",
-    ),
+    ("short", "Removes notes made shorter than the length below by the warp."),
+    ("short.ticks", "Notes shorter than this, in ticks, are removed."),
+    ("origin", "Whether periods count from bar 1 of the song or from the selection's first note."),
+    ("a1", "Warps each period in several stages, each part with its own distortion."),
     (
         "a1.stages",
-        "The distortion of each stage in turn, in percent (+ toward the stage's end, − toward its start).",
+        "The distortion of each stage in turn, in percent (+ toward the stage's end, − toward its start). Any number of stages, up to 16,384.",
     ),
-    (
-        "a2",
-        "Warps time by your own drawn map instead of the distortion knob.",
-    ),
-    (
-        "a2.curve",
-        "Where each position in the period moves to (left = position, up = new position).",
-    ),
+    ("a2", "Warps time by your own drawn map instead of the distortion knob."),
+    ("a2.curve", "Where each position in the period moves to (left = position, up = new position)."),
     ("a3", "Warps every other period in the opposite direction."),
     ("a4", "Applies the warp again inside smaller sub-periods."),
     ("a4.parts", "How many sub-periods each period is cut into."),
     ("a4.depth", "How many levels of sub-periods."),
     ("a5", "Removes or keeps slices of each period by a pattern."),
-    (
-        "a5.mask",
-        "Keep (1) or remove (0) for each slice in turn; the list's length is the number of slices.",
-    ),
-    (
-        "a6",
-        "Shifts the period for each subchannel, so layers warp out of step.",
-    ),
-    (
-        "a6.phase",
-        "The period shift for each subchannel in turn, as a percentage of the period.",
-    ),
-    (
-        "a7",
-        "Warps high notes more (or less) than low ones around a pivot key.",
-    ),
+    ("a5.mask", "Keep (1) or remove (0) for each slice in turn; the list's length is the number of slices."),
+    ("a6", "Shifts the period for each subchannel, so layers warp out of step."),
+    ("a6.phase", "The period shift for each subchannel in turn, as a percentage of the period."),
+    ("a7", "Warps high notes more (or less) than low ones around a pivot key."),
     ("a7.pivot", "The key where the distortion is as set."),
-    (
-        "a7.amount",
-        "How much the distortion changes per octave above the pivot (and the opposite below).",
-    ),
-    (
-        "a8",
-        "Thins notes where the warp packs them together (seeded), so density stays even.",
-    ),
-    (
-        "a9",
-        "Warps symmetrically: the first half toward the period's start, the second half mirrored toward its end.",
-    ),
-    (
-        "a10",
-        "Places the slice starts at listed positions in the period instead of a curve.",
-    ),
+    ("a7.amount", "How much the distortion changes per octave above the pivot (and the opposite below)."),
+    ("a8", "Thins notes where the warp packs them together (seeded), so density stays even."),
+    ("a9", "Warps symmetrically: the first half toward the period's start, the second half mirrored toward its end."),
+    ("a10", "Places the slice starts at listed positions in the period instead of a curve."),
     (
         "a10.map",
         "Where each slice start lands, in thousandths of the period (the list's length is the number of slices).",
     ),
-    (
-        "n01",
-        "Changes the period across the selection, from the main period to an end period.",
-    ),
+    ("n01", "Changes the period across the selection, from the main period to an end period."),
     ("n01.end", "The period at the selection's end, in ticks."),
-    (
-        "n01.curve",
-        "How the period moves from the main one to the end period.",
-    ),
-    (
-        "n01.snap",
-        "Round each period to whole ticks, to the snap grid, or to whole beats.",
-    ),
-    (
-        "n02",
-        "Makes the warp change velocity and length where it compresses or stretches time.",
-    ),
-    (
-        "n02.vel",
-        "How much compressed (rushed) notes get louder (+) or softer (−).",
-    ),
-    (
-        "n02.len",
-        "How much compressed notes get shorter (+) or longer (−).",
-    ),
-    (
-        "n02.curve",
-        "How strongly the effect follows the compression (left = none, right = 4× rushed).",
-    ),
+    ("n01.curve", "How the period moves from the main one to the end period."),
+    ("n01.snap", "Round each period to whole ticks, to the snap grid, or to whole beats."),
+    ("n02", "Makes the warp change velocity and length where it compresses or stretches time."),
+    ("n02.vel", "How much compressed (rushed) notes get louder (+) or softer (−)."),
+    ("n02.len", "How much compressed notes get shorter (+) or longer (−)."),
+    ("n02.curve", "How strongly the effect follows the compression (left = none, right = 4× rushed)."),
     ("n03", "Uses a sequence of different periods in turn."),
-    (
-        "n03.periods",
-        "The period lengths in turn; the list repeats.",
-    ),
-    (
-        "n03.unit",
-        "Whether the periods are in beats, 1/16 notes or ticks.",
-    ),
-    (
-        "n04",
-        "Morphs the warp from the main map (A) to a second map (B) across the selection.",
-    ),
-    (
-        "n04.map",
-        "Map B: where each position in the period moves to.",
-    ),
-    (
-        "n04.curve",
-        "How far the morph has gone along the selection (0 = map A, 1 = map B).",
-    ),
+    ("n03.periods", "The period lengths in turn; the list repeats."),
+    ("n03.unit", "Whether the periods are in beats, 1/16 notes or ticks."),
+    ("n04", "Morphs the warp from the main map (A) to a second map (B) across the selection."),
+    ("n04.map", "Map B: where each position in the period moves to."),
+    ("n04.curve", "How far the morph has gone along the selection (0 = map A, 1 = map B)."),
     ("n05", "Reorders the slices inside each period."),
     ("n05.slices", "How many slices each period is cut into."),
-    (
-        "n05.order",
-        "The slot each slice moves to (0 = the first slot); the list's order is the slices' order.",
-    ),
-    (
-        "n05.shuffle",
-        "Use the list, shuffle each period differently (seeded), or shuffle once for all periods.",
-    ),
-    (
-        "n06",
-        "Trashes slices by what they hold: keeps the densest, sparsest, loudest or highest slices.",
-    ),
+    ("n05.order", "The slot each slice moves to (0 = the first slot); the list's order is the slices' order."),
+    ("n05.shuffle", "Use the list, shuffle each period differently (seeded), or shuffle once for all periods."),
+    ("n06", "Trashes slices by what they hold: keeps the densest, sparsest, loudest or highest slices."),
     ("n06.slices", "How many slices each period is cut into."),
     ("n06.keep", "How many slices of each period are kept."),
-    (
-        "n06.by",
-        "Which slices are kept: the densest, the sparsest, the loudest or the highest.",
-    ),
+    ("n06.by", "Which slices are kept: the densest, the sparsest, the loudest or the highest."),
     ("n07", "Refills trashed slices with copies of other slices."),
-    (
-        "n07.from",
-        "The copy comes from the previous slice, the period's first slice, or the next slice.",
-    ),
-    (
-        "n07.vel",
-        "The refill's velocity as a share of the copied notes'.",
-    ),
+    ("n07.from", "The copy comes from the previous slice, the period's first slice, or the next slice."),
+    ("n07.vel", "The refill's velocity as a share of the copied notes'."),
     ("n07.semis", "Transposes the refill by this many semitones."),
-    (
-        "n08",
-        "Shifts the period grid a little more every period, so the warp drifts against the music.",
-    ),
+    ("n08", "Shifts the period grid a little more every period, so the warp drifts against the music."),
     ("n08.drift", "How many ticks the grid moves per period."),
-    (
-        "n08.mode",
-        "Wrap the drift within the period, or let it accumulate.",
-    ),
-    (
-        "n08.curve",
-        "How much of the drift applies across the selection.",
-    ),
-    (
-        "n09",
-        "Rescales every period to a new length, closing up the timeline.",
-    ),
+    ("n08.mode", "Wrap the drift within the period, or let it accumulate."),
+    ("n08.curve", "How much of the drift applies across the selection."),
+    ("n09", "Rescales every period to a new length, closing up the timeline."),
     ("n09.period", "The new period length, in ticks."),
-    (
-        "n09.anchor",
-        "The point of each period that stays in place: its start, center or end.",
-    ),
-    (
-        "n09.lengths",
-        "Scale the notes' lengths with the period, or keep them.",
-    ),
-    (
-        "n10",
-        "Evens out the note onsets inside each period, so they spread uniformly.",
-    ),
-    (
-        "n10.strength",
-        "How far the onsets move toward even spacing (100 % = fully).",
-    ),
-    (
-        "n10.bins",
-        "How finely each period is divided when measuring the onsets.",
-    ),
-    (
-        "n10.per",
-        "Equalize per period, per period and key, or per period and subchannel.",
-    ),
-    (
-        "n11",
-        "Keeps the original notes (dry) beside the warped ones (wet).",
-    ),
-    (
-        "n11.dry",
-        "The original notes' velocity, as a share of their own.",
-    ),
-    (
-        "n11.wet",
-        "The warped notes' velocity, as a share of their own.",
-    ),
-    (
-        "n11.sub",
-        "Moves the dry notes this many subchannels, so the layers can be colored apart.",
-    ),
+    ("n09.anchor", "The point of each period that stays in place: its start, center or end."),
+    ("n09.lengths", "Scale the notes' lengths with the period, or keep them."),
+    ("n10", "Evens out the note onsets inside each period, so they spread uniformly."),
+    ("n10.strength", "How far the onsets move toward even spacing (100 % = fully)."),
+    ("n10.bins", "How finely each period is divided when measuring the onsets."),
+    ("n10.per", "Equalize per period, per period and key, or per period and subchannel."),
+    ("n11", "Keeps the original notes (dry) beside the warped ones (wet)."),
+    ("n11.dry", "The original notes' velocity, as a share of their own."),
+    ("n11.wet", "The warped notes' velocity, as a share of their own."),
+    ("n11.sub", "Moves the dry notes this many subchannels, so the layers can be colored apart."),
 ];
 
 fn claw_spec() -> ToolSpec {
@@ -299,23 +172,10 @@ fn claw_spec() -> ToolSpec {
         flag("stretch", "Stretch to compensate", false),
         flag("short", "Remove short notes", false),
         ticks("short.ticks", "Shorter than", 1, 1 << 30, 60),
-        choice(
-            "origin",
-            "Periods start at",
-            &["Bar 1 (song grid)", "The selection's start"],
-            0,
-        ),
+        choice("origin", "Periods start at", &["Bar 1 (song grid)", "The selection's start"], 0),
         seed("seed"),
         adv_switch(1, "Multi-stage distortion curve"),
-        list(
-            "a1.stages",
-            "Distortion % per stage",
-            -100,
-            100,
-            4,
-            &[100, -100],
-        )
-        .adv(1),
+        list("a1.stages", "Distortion % per stage", -100, 100, MAX_STAGES, &[100, -100]).adv(1),
         adv_switch(2, "Editable distortion spline"),
         curve(
             "a2.curve",
@@ -328,57 +188,26 @@ fn claw_spec() -> ToolSpec {
         int("a4.parts", "Sub-periods", 2, 8, 2).adv(4),
         int("a4.depth", "Depth", 1, 3, 1).adv(4),
         adv_switch(5, "Selective removal mask"),
-        list(
-            "a5.mask",
-            "Keep (1) / remove (0) per slice",
-            0,
-            1,
-            64,
-            &[1, 0, 1, 1],
-        )
-        .adv(5),
+        list("a5.mask", "Keep (1) / remove (0) per slice", 0, 1, 64, &[1, 0, 1, 1]).adv(5),
         adv_switch(6, "Subchannel-specific claw phase"),
-        list(
-            "a6.phase",
-            "Phase % of the period by subchannel",
-            0,
-            100,
-            4096,
-            &[0, 50],
-        )
-        .adv(6),
+        list("a6.phase", "Phase % of the period by subchannel", 0, 100, 4096, &[0, 50]).adv(6),
         adv_switch(7, "Pitch-controlled distortion"),
         pitch("a7.pivot", "Pivot", 60).adv(7),
         float("a7.amount", "Change per octave", -100.0, 100.0, 40.0, "%").adv(7),
         adv_switch(8, "Density compensation"),
         adv_switch(9, "Symmetric center claw"),
         adv_switch(10, "Distortion map (numeric)"),
-        list(
-            "a10.map",
-            "Target of each slice start (‰ of the period)",
-            0,
-            1000,
-            64,
-            &[0, 50, 150, 300, 500, 700],
-        )
-        .adv(10),
+        list("a10.map", "Target of each slice start (‰ of the period)", 0, 1000, 64, &[0, 50, 150, 300, 500, 700])
+            .adv(10),
         // V09-S34: functions declared by stable id (TOOL_CATALOG n01 … n11).
         flag("n01", "Period morph", false),
         ticks("n01.end", "End period", 1, 1 << 40, 1920),
-        curve(
-            "n01.curve",
-            "Period → end period across the selection",
-            Curve::line(0.0, 1.0),
-        ),
+        curve("n01.curve", "Period → end period across the selection", Curve::line(0.0, 1.0)),
         choice("n01.snap", "Snap periods to", MORPH_SNAP, 0),
         flag("n02", "Warp dynamics", false),
         float("n02.vel", "Velocity amount", -100.0, 100.0, 50.0, "%"),
         float("n02.len", "Length amount", -100.0, 100.0, 50.0, "%"),
-        curve(
-            "n02.curve",
-            "Response (compression → effect)",
-            Curve::line(0.0, 1.0),
-        ),
+        curve("n02.curve", "Response (compression → effect)", Curve::line(0.0, 1.0)),
         flag("n03", "Period sequence", false),
         list("n03.periods", "Periods", 1, 4096, 64, &[3, 3, 2]),
         choice("n03.unit", "Unit", SEQ_UNIT, 1),
@@ -388,21 +217,10 @@ fn claw_spec() -> ToolSpec {
             "Map B: position in the period → new position",
             Curve::smooth(vec![(0.0, 0.0), (0.5, 0.85), (1.0, 1.0)]),
         ),
-        curve(
-            "n04.curve",
-            "A → B across the selection",
-            Curve::line(0.0, 1.0),
-        ),
+        curve("n04.curve", "A → B across the selection", Curve::line(0.0, 1.0)),
         flag("n05", "Slice permutation", false),
         int("n05.slices", "Slices per period", 2, 64, 4),
-        list(
-            "n05.order",
-            "Order (slot of each slice)",
-            0,
-            63,
-            64,
-            &[0, 2, 1, 3],
-        ),
+        list("n05.order", "Order (slot of each slice)", 0, 63, 64, &[0, 2, 1, 3]),
         choice("n05.shuffle", "Shuffle", SHUFFLE, 0),
         flag("n06", "Content-aware trash", false),
         int("n06.slices", "Slices per period", 2, 64, 8),
@@ -413,13 +231,7 @@ fn claw_spec() -> ToolSpec {
         float("n07.vel", "Fill velocity", 1.0, 150.0, 70.0, "%"),
         int("n07.semis", "Fill transposition", -48, 48, 0),
         flag("n08", "Phase drift", false),
-        int(
-            "n08.drift",
-            "Drift per period (ticks)",
-            -100_000,
-            100_000,
-            120,
-        ),
+        int("n08.drift", "Drift per period (ticks)", -100_000, 100_000, 120),
         choice("n08.mode", "Drift", DRIFT_MODE, 0),
         curve("n08.curve", "Drift curve", Curve::flat(1.0)),
         flag("n09", "Period rescale", false),
@@ -434,6 +246,22 @@ fn claw_spec() -> ToolSpec {
         float("n11.dry", "Dry velocity", 0.0, 150.0, 100.0, "%"),
         float("n11.wet", "Wet velocity", 0.0, 150.0, 100.0, "%"),
         int("n11.sub", "Dry subchannel offset", -4095, 4095, 1),
+        // v1.4 (parity S21): Spiderweb 1.8.3's claw.
+        flag("n12", "Spiderweb claw rules", false),
+        choice("n12.mode", "Claw", SPW_CLAW_MODES, 0),
+        float("n12.period", "Period (beats)", 0.001, 1000.0, 1.0, ""),
+        flag("n12.trash", "Trash a slice", true),
+        int("n12.trash.k", "Slice", 1, 1000, 1),
+        int("n12.trash.n", "Slices per period", 1, 1000, 4),
+        float("n12.dist", "Time bend", -100.0, 100.0, 0.0, ""),
+        flag("n12.stretch", "Stretch back", false),
+        flag("n12.short", "Remove short notes", false),
+        int("n12.keep", "Keep", 1, 1000, 1),
+        int("n12.skip", "Skip", 0, 1000, 1),
+        float("n12.pct", "Keep about", 0.0, 100.0, 50.0, "%"),
+        int("n12.seed", "Seed", 0, 1_000_000_000, 1),
+        flag("n12.shorten", "Shorten instead", false),
+        float("n12.cut", "Length kept", 1.0, 99.0, 25.0, "%"),
     ];
     p.extend(boundary::specs(PitchPolicy::Discard));
     with_help(&mut p, CLAW_HELP);
@@ -444,16 +272,9 @@ fn claw_spec() -> ToolSpec {
         summary: "Warps time inside each period toward its start or end (bouncing-ball, rush), trashes slices, stretches or removes short notes.",
         params: p,
         advanced: vec![
-            "Multi-stage distortion curve",
-            "Editable distortion spline",
-            "Alternating direction per period",
-            "Nested period subdivision",
-            "Selective removal mask",
-            "Subchannel-specific claw phase",
-            "Pitch-controlled distortion",
-            "Density compensation",
-            "Symmetric center claw",
-            "Distortion map (numeric)",
+            "Multi-stage distortion curve", "Editable distortion spline", "Alternating direction per period",
+            "Nested period subdivision", "Selective removal mask", "Subchannel-specific claw phase",
+            "Pitch-controlled distortion", "Density compensation", "Symmetric center claw", "Distortion map (numeric)",
         ],
         functions: [
             ("n01", "Period morph", 110),
@@ -467,6 +288,7 @@ fn claw_spec() -> ToolSpec {
             ("n09", "Period rescale", 180),
             ("n10", "Onset equalizer", 190),
             ("n11", "Dry / wet layers", 600),
+            ("n12", "Spiderweb claw rules", 610),
         ]
         .into_iter()
         .map(|(id, name, order)| FunctionSpec { id, name, order })
@@ -490,10 +312,7 @@ impl Period {
     /// The same period in coordinates shifted by `sh` (a6 phase).
     #[inline]
     fn shifted(self, sh: i128) -> Period {
-        Period {
-            p0: self.p0 + sh,
-            ..self
-        }
+        Period { p0: self.p0 + sh, ..self }
     }
 }
 
@@ -518,13 +337,7 @@ impl Cycle {
             s += l;
             prefix.push(s);
         }
-        Cycle {
-            anchor,
-            k0,
-            lens,
-            prefix,
-            total: s,
-        }
+        Cycle { anchor, k0, lens, prefix, total: s }
     }
 
     /// The period holding tick `t`.
@@ -534,11 +347,7 @@ impl Cycle {
         if self.lens.len() == 1 {
             let len = self.total;
             let c = floor_div(d, len);
-            return Period {
-                k: self.k0 + c,
-                p0: self.anchor + c * len,
-                len,
-            };
+            return Period { k: self.k0 + c, p0: self.anchor + c * len, len };
         }
         self.locate_in_cycle(d)
     }
@@ -562,18 +371,13 @@ impl Cycle {
         let d = k - self.k0;
         let c = d.div_euclid(m);
         let j = d.rem_euclid(m) as usize;
-        Period {
-            k,
-            p0: self.anchor + c * self.total + self.prefix[j],
-            len: self.lens[j],
-        }
+        Period { k, p0: self.anchor + c * self.total + self.prefix[j], len: self.lens[j] }
     }
 }
 
-/// The run's periods (unshifted): a cycle before the selection, a table of
-/// period starts across it when the lengths change there (n01 morph, n08
-/// drift), and a cycle after it (the lengths at the selection's end, the
-/// drift offset reached there).
+/// The run's periods (unshifted): a cycle before the selection, a table of period starts across it when the lengths
+/// change there (n01 morph, n08 drift), and a cycle after it (the lengths at the selection's end, the drift offset
+/// reached there).
 #[derive(Clone, Debug)]
 struct Grid {
     head: Cycle,
@@ -600,11 +404,7 @@ impl Grid {
             tail.locate(t)
         } else {
             let i = self.table.partition_point(|&x| x <= t) - 1;
-            Period {
-                k: self.kt0 + i as i128,
-                p0: self.table[i],
-                len: self.table[i + 1] - self.table[i],
-            }
+            Period { k: self.kt0 + i as i128, p0: self.table[i], len: self.table[i + 1] - self.table[i] }
         }
     }
 
@@ -619,11 +419,7 @@ impl Grid {
             tail.period(k)
         } else {
             let i = (k - self.kt0) as usize;
-            Period {
-                k,
-                p0: self.table[i],
-                len: self.table[i + 1] - self.table[i],
-            }
+            Period { k, p0: self.table[i], len: self.table[i + 1] - self.table[i] }
         }
     }
 }
@@ -651,8 +447,7 @@ struct Dynamics {
 #[derive(Clone)]
 struct Permute {
     slices: usize,
-    /// The list's permutation (List) or the one seeded shuffle (Seeded
-    /// once); `None` = a seeded shuffle per period.
+    /// The list's permutation (List) or the one seeded shuffle (Seeded once); `None` = a seeded shuffle per period.
     fixed: Option<Vec<u8>>,
 }
 
@@ -664,8 +459,7 @@ struct Content {
     by: usize,
 }
 
-/// n07: where a trashed slice's copy comes from, its velocity and
-/// transposition.
+/// n07: where a trashed slice's copy comes from, its velocity and transposition.
 #[derive(Clone, Copy)]
 struct Refill {
     from: usize,
@@ -725,8 +519,7 @@ struct ClawNew {
     seed: u64,
 }
 
-/// Internal mark of an n07 copy among the kept notes (cleared before it is
-/// emitted; TNote flags use bits 0 and 1 only).
+/// Internal mark of an n07 copy among the kept notes (cleared before it is emitted; TNote flags use bits 0 and 1 only).
 const COPY: u8 = 0x80;
 
 /// Trashing schemes (n07 refills a slice of the scheme that trashed it).
@@ -734,8 +527,7 @@ const BY_TRASH: u8 = 0;
 const BY_MASK: u8 = 1;
 const BY_CONTENT: u8 = 2;
 
-/// A trashed slice: (slot — a shift of a grid, [`Levels::slot`] —, scheme,
-/// period, slice).
+/// A trashed slice: (slot — a shift of a grid, [`Levels::slot`] —, scheme, period, slice).
 type SliceKey = (u32, u8, i128, u16);
 
 #[derive(Clone)]
@@ -847,8 +639,7 @@ fn floor_div(d: i128, len: i128) -> i128 {
     }
 }
 
-/// `x as f64` without the 128-bit conversion call while `x` fits in 64 bits
-/// (the same correctly rounded value).
+/// `x as f64` without the 128-bit conversion call while `x` fits in 64 bits (the same correctly rounded value).
 #[inline]
 fn f64_of(x: i128) -> f64 {
     match i64::try_from(x) {
@@ -857,16 +648,11 @@ fn f64_of(x: i128) -> f64 {
     }
 }
 
-/// `x.round() as i128`, through a 64-bit conversion while in range (the same
-/// value).
+/// `x.round() as i128`, through a 64-bit conversion while in range (the same value).
 #[inline]
 fn round_i128(x: f64) -> i128 {
     let r = x.round();
-    if r.abs() < 9.0e18 {
-        i128::from(r as i64)
-    } else {
-        r as i128
-    }
+    if r.abs() < 9.0e18 { i128::from(r as i64) } else { r as i128 }
 }
 
 /// Rounded `a × b / c` (`c > 0`).
@@ -875,9 +661,8 @@ fn mul_div_round(a: i128, b: i128, c: i128) -> i128 {
     (2 * a * b + c).div_euclid(2 * c)
 }
 
-/// A slot per slice from a list cycled in blocks of its own length (so
-/// `1 0` swaps pairs), each slot used once; slices left over take the free
-/// slots in order.
+/// A slot per slice from a list cycled in blocks of its own length (so `1 0` swaps pairs), each slot used once; slices
+/// left over take the free slots in order.
 fn perm_from_list(order: &[i64], m: usize) -> Vec<u8> {
     let mut used = vec![false; m];
     let mut perm = vec![u8::MAX; m];
@@ -938,11 +723,7 @@ impl Claw {
             return (i as f64 + warp(local, aa)) / s as f64;
         }
         if self.symmetric {
-            return if u < 0.5 {
-                warp(2.0 * u, a) / 2.0
-            } else {
-                1.0 - warp(2.0 * (1.0 - u), a) / 2.0
-            };
+            return if u < 0.5 { warp(2.0 * u, a) / 2.0 } else { 1.0 - warp(2.0 * (1.0 - u), a) / 2.0 };
         }
         warp(u, a)
     }
@@ -962,8 +743,7 @@ impl Claw {
         }
     }
 
-    /// The unit map's slope at `u` (central difference, as v0.8's density
-    /// compensation measures it).
+    /// The unit map's slope at `u` (central difference, as v0.8's density compensation measures it).
     fn slope(&self, u: f64, k: i128, n: &TNote, w: f64, eq: Option<(&EqTable, &[u16])>) -> f64 {
         let h = 1e-3;
         let (lo, hi) = ((u - h).max(0.0), (u + h).min(1.0));
@@ -990,17 +770,9 @@ impl Claw {
         r
     }
 
-    /// Maps tick `t` inside period `per` (shifted): the unit map, then the
-    /// nested subdivision (a4).
+    /// Maps tick `t` inside period `per` (shifted): the unit map, then the nested subdivision (a4).
     #[inline]
-    fn map_top(
-        &self,
-        t: i128,
-        n: &TNote,
-        per: &Period,
-        w: f64,
-        eq: Option<(&EqTable, &[u16])>,
-    ) -> i128 {
+    fn map_top(&self, t: i128, n: &TNote, per: &Period, w: f64, eq: Option<(&EqTable, &[u16])>) -> i128 {
         let len = f64_of(per.len);
         let u = f64_of(t - per.p0) / len;
         let v = self.unit(u, per.k, n, w, eq);
@@ -1016,8 +788,7 @@ impl Claw {
         r
     }
 
-    /// n04's weight of map B in a period (by the period's place in the
-    /// selection).
+    /// n04's weight of map B in a period (by the period's place in the selection).
     #[inline]
     fn weight(&self, per: &Period) -> f64 {
         match &self.new.map_b {
@@ -1030,21 +801,14 @@ impl Claw {
     #[inline]
     fn sel_u(&self, t: i128) -> f64 {
         let (a, b) = (i128::from(self.sel.0), i128::from(self.sel.1));
-        if b <= a {
-            0.0
-        } else {
-            ((t - a) as f64 / (b - a) as f64).clamp(0.0, 1.0)
-        }
+        if b <= a { 0.0 } else { ((t - a) as f64 / (b - a) as f64).clamp(0.0, 1.0) }
     }
 
     // -------------------------------------------------------- the grid
 
     /// The base lengths of the cycle: n03's sequence or the period.
     fn base_lens(&self) -> Vec<i128> {
-        self.new
-            .sequence
-            .clone()
-            .unwrap_or_else(|| vec![i128::from(self.period.max(1))])
+        self.new.sequence.clone().unwrap_or_else(|| vec![i128::from(self.period.max(1))])
     }
 
     /// n01: base length `b` at selection position `u` (snapped).
@@ -1077,19 +841,13 @@ impl Claw {
             .collect()
     }
 
-    /// Lays the periods out (unshifted), covering the selection's starts
-    /// from `max_shift` before the first one.
+    /// Lays the periods out (unshifted), covering the selection's starts from `max_shift` before the first one.
     fn grid(&self, max_shift: i128) -> Result<Grid, TransformError> {
         let base = self.base_lens();
         let origin = i128::from(self.origin);
         let head = Cycle::new(origin, 0, self.lens_at(&base, 0.0, 0));
         if self.new.morph.is_none() && self.new.drift.is_none() {
-            return Ok(Grid {
-                head,
-                table: Vec::new(),
-                kt0: 0,
-                tail: None,
-            });
+            return Ok(Grid { head, table: Vec::new(), kt0: 0, tail: None });
         }
         let m = base.len() as i128;
         let len_of = |k: i128, u: f64| -> i128 {
@@ -1101,20 +859,11 @@ impl Claw {
         };
         let lo = i128::from(self.sel.0) - max_shift;
         let hi = i128::from(self.sel.1);
-        let too_many = || {
-            TransformError::TooLarge(format!(
-                "Laying out the periods across the selection would take more than {} periods, so nothing was changed. Choose a longer period, a longer end period or a smaller drift.",
-                crate::midi::group_digits(MAX_PERIODS as u64)
-            ))
-        };
+        let too_many = || TransformError::no_room_for("periods");
         // Refuse at once when even the longest possible steps need too many
         // periods (no loop of millions of steps before the refusal).
         let reach = |c: &Curve| {
-            c.points
-                .iter()
-                .map(|q| q.1)
-                .chain([c.eval(0.0), c.eval(1.0)])
-                .fold(1.0f64, |a, y| a.max(y.abs()))
+            c.points.iter().map(|q| q.1).chain([c.eval(0.0), c.eval(1.0)]).fold(1.0f64, |a, y| a.max(y.abs()))
         };
         let longest = *base.iter().max().unwrap_or(&1) as f64
             * match &self.new.morph {
@@ -1125,13 +874,8 @@ impl Claw {
                 None => 1.0,
             }
             + self.ppq.max(self.snap) as f64;
-        let step = 2.0 * longest
-            + self
-                .new
-                .drift
-                .as_ref()
-                .map_or(0.0, |d| d.per.abs() * reach(&d.curve));
-        if (hi - lo) as f64 / step > MAX_PERIODS as f64 {
+        let step = 2.0 * longest + self.new.drift.as_ref().map_or(0.0, |d| d.per.abs() * reach(&d.curve));
+        if !crate::memory::room_for::<i128>(((hi - lo) as f64 / step) as u64) {
             return Err(too_many());
         }
         let first = head.locate(lo);
@@ -1145,12 +889,11 @@ impl Claw {
                 _ => acc,
             };
             let s = b + off;
-            table.push(s);
+            if !crate::memory::try_push(&mut table, s) {
+                return Err(too_many());
+            }
             if s > hi {
                 break;
-            }
-            if table.len() > MAX_PERIODS {
-                return Err(too_many());
             }
             b += len;
             k += 1;
@@ -1166,26 +909,16 @@ impl Claw {
         let kt0 = first.k;
         let kk = kt0 + table.len() as i128 - 1;
         let tail = Cycle::new(table[table.len() - 1], kk, self.lens_at(&base, 1.0, kk));
-        Ok(Grid {
-            head,
-            table,
-            kt0,
-            tail: Some(tail),
-        })
+        Ok(Grid { head, table, kt0, tail: Some(tail) })
     }
 
-    /// The a6 shift of note `n`: its subchannel's phase % of the first
-    /// period length.
+    /// The a6 shift of note `n`: its subchannel's phase % of the first period length.
     #[inline]
     fn shift_of(&self, n: &TNote, l0: i128) -> i128 {
         if self.sub_phase.is_empty() {
             return 0;
         }
-        let si = self
-            .subs
-            .get(usize::from(n.track))
-            .and_then(|t| t.iter().position(|s| s.0 == n.sub))
-            .unwrap_or(0);
+        let si = self.subs.get(usize::from(n.track)).and_then(|t| t.iter().position(|s| s.0 == n.sub)).unwrap_or(0);
         l0 * i128::from(self.sub_phase[si % self.sub_phase.len()]) / 100
     }
 
@@ -1194,10 +927,7 @@ impl Claw {
         let mut shs: Vec<i128> = if self.sub_phase.is_empty() {
             vec![0]
         } else {
-            self.sub_phase
-                .iter()
-                .map(|&p| l0 * i128::from(p) / 100)
-                .collect()
+            self.sub_phase.iter().map(|&p| l0 * i128::from(p) / 100).collect()
         };
         shs.sort_unstable();
         shs.dedup();
@@ -1215,20 +945,10 @@ impl Claw {
                     },
                     None => 0,
                 };
-                Shift {
-                    sh,
-                    k_ref: r.k,
-                    o_ref: r.p0 + sh,
-                    aoff,
-                }
+                Shift { sh, k_ref: r.k, o_ref: r.p0 + sh, aoff }
             })
             .collect();
-        Ok(RunCx {
-            grid,
-            l0,
-            shifts,
-            eq: std::cell::OnceCell::new(),
-        })
+        Ok(RunCx { grid, l0, shifts, eq: std::cell::OnceCell::new() })
     }
 
     #[inline]
@@ -1269,10 +989,7 @@ impl Claw {
     /// n09: where tick `r` of period `per` lands in the closed-up timeline.
     #[inline]
     fn rescaled(&self, rs: &Rescale, r: i128, per: &Period, sh: &Shift) -> i128 {
-        sh.o_ref
-            + (per.k - sh.k_ref) * rs.period
-            + sh.aoff
-            + mul_div_round(r - per.p0, rs.period, per.len)
+        sh.o_ref + (per.k - sh.k_ref) * rs.period + sh.aoff + mul_div_round(r - per.p0, rs.period, per.len)
     }
 
     /// n05: how far the slice holding mapped start `r` moves.
@@ -1283,11 +1000,7 @@ impl Claw {
             Some(p) => i128::from(p[j as usize]),
             None => {
                 if cache.k != Some(per.k) || cache.perm.len() != pm.slices {
-                    cache.perm = perm_seeded(
-                        self.new.seed,
-                        &[per.k as u64, (per.k >> 64) as u64],
-                        pm.slices,
-                    );
+                    cache.perm = perm_seeded(self.new.seed, &[per.k as u64, (per.k >> 64) as u64], pm.slices);
                     cache.k = Some(per.k);
                 }
                 i128::from(cache.perm[j as usize])
@@ -1302,14 +1015,7 @@ impl Claw {
 
     /// Note `n` starting at `s` mapped: (start, end, note with its new
     /// velocity), or `None` when density compensation (a8) thins it.
-    fn place(
-        &self,
-        n: &TNote,
-        s: i128,
-        sidx: usize,
-        cx: &RunCx,
-        cache: &mut PermCache,
-    ) -> Option<(i128, i128, TNote)> {
+    fn place(&self, n: &TNote, s: i128, sidx: usize, cx: &RunCx, cache: &mut PermCache) -> Option<(i128, i128, TNote)> {
         let eq = cx.eq.get();
         let shift = &cx.shifts[sidx];
         let sh = shift.sh;
@@ -1326,11 +1032,7 @@ impl Claw {
             let eqe = eq.and_then(|t| t.group(sidx, pe.k, n).map(|g| (t, g)));
             self.map_top(e, n, &pe, self.weight(&pe), eqe)
         };
-        let u = if self.density || self.new.dynamics.is_some() {
-            f64_of(s - per.p0) / f64_of(per.len)
-        } else {
-            0.0
-        };
+        let u = if self.density || self.new.dynamics.is_some() { f64_of(s - per.p0) / f64_of(per.len) } else { 0.0 };
         if self.density {
             // Thin where the map compresses time (keep ∝ local slope).
             let slope = self.slope(u, per.k, n, w, eqs);
@@ -1342,11 +1044,7 @@ impl Claw {
         let (mut ns, mut ne) = match &self.new.rescale {
             Some(rs) => {
                 let ns = self.rescaled(rs, ns0, &per, shift);
-                let ne = if rs.keep_lengths {
-                    ns + (ne0 - ns0)
-                } else {
-                    self.rescaled(rs, ne0, &pe, shift)
-                };
+                let ne = if rs.keep_lengths { ns + (ne0 - ns0) } else { self.rescaled(rs, ne0, &pe, shift) };
                 (ns, ne)
             }
             None => (ns0, ne0),
@@ -1392,16 +1090,11 @@ impl Claw {
 
     // -------------------------------------------------- whole-source passes
 
-    /// n06: per (slot, period) the slices kept (bit `j`; empty slices
-    /// count as kept) among `survivors` ((note, slot): a slot is a shift of
-    /// a level's grid, [`Levels::slot`]), sorted by (slot, period). Under
-    /// Control Sweeps a period keeps its first note's count (E0422).
+    /// n06: per (slot, period) the slices kept (bit `j`; empty slices count as kept) among `survivors` ((note, slot): a
+    /// slot is a shift of a level's grid, [`Levels::slot`]), sorted by (slot, period). Under Control Sweeps a period
+    /// keeps its first note's count (E0422).
     fn content_masks<L: Levels>(
-        &self,
-        c: &Content,
-        src: &Source,
-        l: &L,
-        survivors: &[(u32, u32)],
+        &self, c: &Content, src: &Source, l: &L, survivors: &[(u32, u32)],
     ) -> Vec<(u32, i128, u64)> {
         let m = c.slices;
         #[derive(Clone)]
@@ -1413,14 +1106,7 @@ impl Claw {
             vel: Vec<u64>,
             pitch: Vec<u64>,
         }
-        let fresh = Acc {
-            k: 0,
-            live: false,
-            keep: c.keep,
-            count: vec![0; m],
-            vel: vec![0; m],
-            pitch: vec![0; m],
-        };
+        let fresh = Acc { k: 0, live: false, keep: c.keep, count: vec![0; m], vel: vec![0; m], pitch: vec![0; m] };
         let mut accs = vec![fresh; l.slots()];
         let mut out = Vec::new();
         let finish = |slot: usize, a: &mut Acc, out: &mut Vec<(u32, i128, u64)>| {
@@ -1430,8 +1116,7 @@ impl Claw {
             let mut filled: Vec<usize> = (0..m).filter(|&j| a.count[j] > 0).collect();
             let cmp_mean = |x: &[u64], i: usize, j: usize| {
                 // x_i / count_i vs x_j / count_j without division.
-                (u128::from(x[j]) * u128::from(a.count[i]))
-                    .cmp(&(u128::from(x[i]) * u128::from(a.count[j])))
+                (u128::from(x[j]) * u128::from(a.count[i])).cmp(&(u128::from(x[i]) * u128::from(a.count[j])))
             };
             filled.sort_by(|&i, &j| {
                 let o = match c.by {
@@ -1442,9 +1127,7 @@ impl Claw {
                 };
                 o.then(i.cmp(&j))
             });
-            let mut mask: u64 = (0..m)
-                .filter(|&j| a.count[j] == 0)
-                .fold(0, |acc, j| acc | 1 << j);
+            let mut mask: u64 = (0..m).filter(|&j| a.count[j] == 0).fold(0, |acc, j| acc | 1 << j);
             for &j in filled.iter().take(a.keep) {
                 mask |= 1 << j;
             }
@@ -1467,11 +1150,7 @@ impl Claw {
             }
             if !a.live {
                 // The period's first note's count (its level's, E0422).
-                a.keep = l
-                    .claw(l.tag(i as usize))
-                    .new
-                    .content
-                    .map_or(c.keep, |x| x.keep);
+                a.keep = l.claw(l.tag(i as usize)).new.content.map_or(c.keep, |x| x.keep);
             }
             a.k = per.k;
             a.live = true;
@@ -1486,15 +1165,9 @@ impl Claw {
         out
     }
 
-    /// n07: one copy of a neighbouring kept slice per trashed slice (each
-    /// copy with its source note's level, E0422).
+    /// n07: one copy of a neighbouring kept slice per trashed slice (each copy with its source note's level, E0422).
     fn refill_copies<L: Levels>(
-        &self,
-        r: &Refill,
-        src: &Source,
-        l: &L,
-        survivors: &[(u32, u32)],
-        mut keys: Vec<SliceKey>,
+        &self, r: &Refill, src: &Source, l: &L, survivors: &[(u32, u32)], mut keys: Vec<SliceKey>,
         masks: &[(u32, i128, u64)],
     ) -> Vec<(TNote, i128, u32, L::Tag)> {
         keys.sort_unstable();
@@ -1511,15 +1184,10 @@ impl Claw {
             match scheme {
                 BY_TRASH => j != i128::from(self.trash) - 1,
                 BY_MASK => self.mask[j as usize] != 0,
-                _ => masks
-                    .binary_search_by_key(&(slot, k), |x| (x.0, x.1))
-                    .map_or(true, |i| masks[i].2 & 1 << j != 0),
+                _ => masks.binary_search_by_key(&(slot, k), |x| (x.0, x.1)).map_or(true, |i| masks[i].2 & 1 << j != 0),
             }
         };
-        let starts: Vec<u64> = survivors
-            .iter()
-            .map(|&(i, _)| src.notes[i as usize].start)
-            .collect();
+        let starts: Vec<u64> = survivors.iter().map(|&(i, _)| src.notes[i as usize].start).collect();
         let mut copies = Vec::new();
         for (slot, scheme, k, j) in keys {
             let m = slices(scheme);
@@ -1578,26 +1246,13 @@ impl Claw {
         copies
     }
 
-    /// n10: the onset bins of the `survivors` of grid `g` per (shift,
-    /// period, key).
-    fn eq_table<L: Levels>(
-        &self,
-        e: &Equalize,
-        src: &Source,
-        l: &L,
-        g: usize,
-        survivors: &[(u32, u32)],
-    ) -> EqTable {
+    /// n10: the onset bins of the `survivors` of grid `g` per (shift, period, key).
+    fn eq_table<L: Levels>(&self, e: &Equalize, src: &Source, l: &L, g: usize, survivors: &[(u32, u32)]) -> EqTable {
         let cx = l.grid(g);
         let max_shift = cx.shifts.last().map_or(0, |s| s.sh);
         let k_base = cx.grid.locate(i128::from(self.sel.0) - max_shift).k;
-        let mut t = EqTable {
-            dir: Vec::new(),
-            bins: Vec::with_capacity(survivors.len()),
-            b: e.bins,
-            per: e.per,
-            k_base,
-        };
+        let mut t =
+            EqTable { dir: Vec::new(), bins: Vec::with_capacity(survivors.len()), b: e.bins, per: e.per, k_base };
         let mut keys: Vec<u128> = survivors
             .iter()
             .filter_map(|&(i, slot)| {
@@ -1631,33 +1286,19 @@ impl Claw {
         self.run_in(&One { c: self, cx }, src, out)
     }
 
-    /// The run under Control Sweeps (E0422): each note with its level's
-    /// settings (`lv`) and grid — levels whose grid settings agree (n01,
-    /// n08, n09: the swept ones) share one — while n06's ranks, n07's
-    /// copies and n10's histograms see every note of a grid.
-    fn run_swept(
-        &self,
-        lv: &PerLevel<Claw>,
-        src: &Source,
-        out: &mut Output,
-    ) -> Result<(), TransformError> {
+    /// The run under Control Sweeps (E0422): each note with its level's settings (`lv`) and grid — levels whose grid
+    /// settings agree (n01, n08, n09: the swept ones) share one — while n06's ranks, n07's copies and n10's histograms
+    /// see every note of a grid.
+    fn run_swept(&self, lv: &PerLevel<Claw>, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         let mut keys: Vec<GridKey> = Vec::new();
         let mut grids: Vec<RunCx> = Vec::new();
         let mut grid_of = Vec::with_capacity(lv.all().len());
-        let mut periods = 0usize;
         for c in lv.all() {
             let k = c.grid_key();
             let g = match keys.iter().position(|x| *x == k) {
                 Some(g) => g,
                 None => {
                     let cx = c.prepare()?;
-                    periods = periods.saturating_add(cx.grid.table.len());
-                    if periods > MAX_PERIODS {
-                        return Err(TransformError::TooLarge(format!(
-                            "Laying out the periods of every Control Sweep level would take more than {} periods in all, so nothing was changed. Sweep the end period, the drift or the new period over a narrower range, or choose a longer period.",
-                            crate::midi::group_digits(MAX_PERIODS as u64)
-                        )));
-                    }
                     keys.push(k);
                     grids.push(cx);
                     grids.len() - 1
@@ -1673,24 +1314,10 @@ impl Claw {
             at += cx.shifts.len() as u32;
         }
         base.push(at);
-        self.run_in(
-            &Swept {
-                lv,
-                grid_of,
-                grids,
-                base,
-            },
-            src,
-            out,
-        )
+        self.run_in(&Swept { lv, grid_of, grids, base }, src, out)
     }
 
-    fn run_in<L: Levels>(
-        &self,
-        l: &L,
-        src: &Source,
-        out: &mut Output,
-    ) -> Result<(), TransformError> {
+    fn run_in<L: Levels>(&self, l: &L, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         let mut cache = PermCache::default();
         let nw = &self.new;
         let mut kept: Vec<(i128, i128, TNote, L::Tag)> = Vec::with_capacity(src.notes.len());
@@ -1761,10 +1388,7 @@ impl Claw {
                 let n = &src.notes[i as usize];
                 let tg = l.tag(i as usize);
                 let (g, si) = l.slot(slot);
-                if let Some((s, e, t)) =
-                    l.claw(tg)
-                        .place(n, i128::from(n.start), si, l.grid(g), &mut cache)
-                {
+                if let Some((s, e, t)) = l.claw(tg).place(n, i128::from(n.start), si, l.grid(g), &mut cache) {
                     kept.push((s, e, t, tg));
                 }
             }
@@ -1782,10 +1406,7 @@ impl Claw {
             let n = kept.len();
             for i in 0..n {
                 let (s, e, note, tg) = kept[i];
-                let next = kept[i + 1..]
-                    .iter()
-                    .find(|x| x.2.track == note.track && x.0 > s)
-                    .map(|x| x.0);
+                let next = kept[i + 1..].iter().find(|x| x.2.track == note.track && x.0 > s).map(|x| x.0);
                 let pend = l.claw(tg).period_end_out(s, &note, l.cx(tg));
                 let target = next.unwrap_or(pend).min(pend.max(e));
                 if target > e {
@@ -1857,12 +1478,10 @@ impl Claw {
 /// [`Claw::grid_key`].
 type GridKey = (Option<u64>, Option<u64>, Option<i128>);
 
-/// Each note's settings and grid in a run: one of each without Control
-/// Sweeps ([`One`]), its level's under them ([`Swept`], E0422). A slot is
-/// one shift (a6) of one grid; the whole-source passes group by slot.
+/// Each note's settings and grid in a run: one of each without Control Sweeps ([`One`]), its level's under them
+/// ([`Swept`], E0422). A slot is one shift (a6) of one grid; the whole-source passes group by slot.
 trait Levels {
-    /// What a placed note carries to find its level again (nothing
-    /// without sweeps).
+    /// What a placed note carries to find its level again (nothing without sweeps).
     type Tag: Copy;
     const SWEPT: bool;
     fn tag(&self, i: usize) -> Self::Tag;
@@ -1975,14 +1594,8 @@ fn claw_of(p: &Params, b: &BuildCtx) -> (Claw, Growth) {
         6 => 16,
         _ => 0,
     };
-    let mut map: Vec<f64> = if p.adv(10) {
-        p.list("a10.map")
-            .iter()
-            .map(|&x| x as f64 / 1000.0)
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut map: Vec<f64> =
+        if p.adv(10) { p.list("a10.map").iter().map(|&x| x as f64 / 1000.0).collect() } else { Vec::new() };
     for i in 1..map.len() {
         map[i] = map[i].max(map[i - 1]);
     }
@@ -1996,11 +1609,7 @@ fn claw_of(p: &Params, b: &BuildCtx) -> (Claw, Growth) {
         c
     };
     let seed = p.seed("seed");
-    let mask = if p.adv(5) {
-        p.list("a5.mask")
-    } else {
-        Vec::new()
-    };
+    let mask = if p.adv(5) { p.list("a5.mask") } else { Vec::new() };
     let new = ClawNew {
         morph: p.flag("n01").then(|| Morph {
             end: p.ticks("n01.end").max(1) as f64,
@@ -2021,15 +1630,10 @@ fn claw_of(p: &Params, b: &BuildCtx) -> (Claw, Growth) {
                     _ => 1,
                 }
                 .max(1);
-                p.list("n03.periods")
-                    .iter()
-                    .map(|&x| i128::from(x.max(1)) * i128::from(unit))
-                    .collect::<Vec<i128>>()
+                p.list("n03.periods").iter().map(|&x| i128::from(x.max(1)) * i128::from(unit)).collect::<Vec<i128>>()
             })
             .filter(|v| !v.is_empty()),
-        map_b: p
-            .flag("n04")
-            .then(|| (monotone(p.curve("n04.map")), p.curve("n04.curve"))),
+        map_b: p.flag("n04").then(|| (monotone(p.curve("n04.map")), p.curve("n04.curve"))),
         permute: p.flag("n05").then(|| {
             let m = p.int("n05.slices").clamp(2, 64) as usize;
             Permute {
@@ -2043,11 +1647,7 @@ fn claw_of(p: &Params, b: &BuildCtx) -> (Claw, Growth) {
         }),
         content: p.flag("n06").then(|| {
             let m = p.int("n06.slices").clamp(2, 64) as usize;
-            Content {
-                slices: m,
-                keep: (p.int("n06.keep").max(1) as usize).min(m),
-                by: p.choice("n06.by"),
-            }
+            Content { slices: m, keep: (p.int("n06.keep").max(1) as usize).min(m), by: p.choice("n06.by") }
         }),
         refill: p.flag("n07").then(|| Refill {
             from: p.choice("n07.from"),
@@ -2076,10 +1676,9 @@ fn claw_of(p: &Params, b: &BuildCtx) -> (Claw, Growth) {
         }),
         seed,
     };
-    // Preflight bound: n07 copies a kept slice into at most the trashed
-    // slices that walk back (or forward) to it — Trash every 1 per period,
-    // a5 its removed slices, n06 twice its trashed slices (two periods'
-    // runs meet) —; n11 adds the dry notes.
+    // Preflight bound: n07 copies a kept slice into at most the trashed slices that walk back (or forward) to it —
+    // Trash every 1 per period, a5 its removed slices, n06 twice its trashed slices (two periods' runs meet) —; n11
+    // adds the dry notes.
     let growth = if new.refill.is_some() || new.layers.is_some() {
         let mut copies = 0u64;
         if new.refill.is_some() {
@@ -2099,35 +1698,19 @@ fn claw_of(p: &Params, b: &BuildCtx) -> (Claw, Growth) {
     };
     let c = Claw {
         period,
-        origin: if p.choice("origin") == 1 && !b.stats.is_empty() {
-            b.stats.min_start
-        } else {
-            0
-        },
+        origin: if p.choice("origin") == 1 && !b.stats.is_empty() { b.stats.min_start } else { 0 },
         a: -CLAW_A_MAX * p.float("dist") / 100.0,
         trash,
         stretch: p.flag("stretch"),
         short: p.flag("short").then(|| p.ticks("short.ticks")),
         seed,
-        stages: if p.adv(1) {
-            p.list("a1.stages").iter().map(|&x| x as f64).collect()
-        } else {
-            Vec::new()
-        },
+        stages: if p.adv(1) { p.list("a1.stages").iter().map(|&x| x as f64).collect() } else { Vec::new() },
         spline: p.adv(2).then(|| monotone(p.curve("a2.curve"))),
         alternate: p.adv(3),
-        nested: p
-            .adv(4)
-            .then(|| (p.int("a4.parts") as u64, p.int("a4.depth") as u32)),
+        nested: p.adv(4).then(|| (p.int("a4.parts") as u64, p.int("a4.depth") as u32)),
         mask,
-        sub_phase: if p.adv(6) {
-            p.list("a6.phase")
-        } else {
-            Vec::new()
-        },
-        pitch_ctl: p
-            .adv(7)
-            .then(|| (p.int("a7.pivot") as f64, p.float("a7.amount"))),
+        sub_phase: if p.adv(6) { p.list("a6.phase") } else { Vec::new() },
+        pitch_ctl: p.adv(7).then(|| (p.int("a7.pivot") as f64, p.float("a7.amount"))),
         density: p.adv(8),
         symmetric: p.adv(9),
         map,
@@ -2141,11 +1724,75 @@ fn claw_of(p: &Params, b: &BuildCtx) -> (Claw, Growth) {
     (c, growth)
 }
 
+/// v1.4 n12 (parity S21): the settings as Spiderweb's claw object.
+fn spiderweb_claw_value(p: &Params) -> Option<crate::json::Value> {
+    use crate::json::Value;
+    let mut v = Value::obj();
+    let mode = SPW_CLAW_MODE_IDS[p.choice("n12.mode").min(4)];
+    v.set("mode", Value::Str(mode.to_string()));
+    v.set("period", Value::Num(p.float("n12.period")));
+    v.set(
+        "trash",
+        if p.flag("n12.trash") {
+            Value::Arr(vec![Value::Num(p.int("n12.trash.k") as f64), Value::Num(p.int("n12.trash.n") as f64)])
+        } else {
+            Value::Null
+        },
+    );
+    for (k, key) in [("dist", "n12.dist"), ("pct", "n12.pct"), ("cut", "n12.cut")] {
+        v.set(k, Value::Num(p.float(key)));
+    }
+    for (k, key) in [("keep", "n12.keep"), ("skip", "n12.skip"), ("seed", "n12.seed")] {
+        v.set(k, Value::Num(p.int(key) as f64));
+    }
+    for (k, key) in [("stretch", "n12.stretch"), ("short", "n12.short"), ("shorten", "n12.shorten")] {
+        v.set(k, Value::Bool(p.flag(key)));
+    }
+    crate::spiderweb::after::clean_claw(Some(&v))
+}
+
+/// v1.4 n12 (parity S21): Spiderweb 1.8.3's claw (`spiderweb::after:: apply_claw`), each track's notes as one shape.
+fn claw_spiderweb_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
+    use crate::spiderweb::after::{Row, apply_claw};
+    let claw = spiderweb_claw_value(p);
+    let ppq = b.ctx.ppq.clamp(1, u64::from(u32::MAX)) as u32;
+    boxed(Contextual {
+        f: move |src: &Source, out: &mut Output| {
+            let mut tracks: std::collections::BTreeMap<u16, Vec<Row>> = Default::default();
+            for (i, n) in src.notes.iter().enumerate() {
+                let s = n.start.min(i64::MAX as u64 / 4) as i64;
+                tracks.entry(n.track).or_default().push([
+                    s,
+                    s.saturating_add(n.dur.min(i64::MAX as u64 / 4) as i64),
+                    i64::from(n.pitch),
+                    i64::from(n.vel),
+                    i as i64,
+                ]);
+            }
+            for (_, rows) in tracks {
+                let rows = match &claw {
+                    Some(c) => apply_claw(rows, c, ppq),
+                    None => rows,
+                };
+                for r in rows {
+                    out.emit(i128::from(r[0]), i128::from(r[1] - r[0]), r[2], r[3], &src.notes[r[4] as usize]);
+                }
+                out.check()?;
+            }
+            Ok(())
+        },
+        growth: Growth::Thin,
+        estimate: None,
+    })
+}
+
 fn claw_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
+    if p.flag("n12") {
+        return claw_spiderweb_build(p, b);
+    }
     let (c, mut growth) = claw_of(p, b);
-    // With Control Sweeps (E0422) each note takes its level's settings;
-    // n07's copies are bounded at the swept ranges' corners (n06's fewest
-    // kept slices).
+    // With Control Sweeps (E0422) each note takes its level's settings; n07's copies are bounded at the swept ranges'
+    // corners (n06's fewest kept slices).
     let swept = Rebuild::of(p, b);
     if let Some(rb) = &swept {
         for (_, g) in rb.corners(b.ctx, claw_of) {
@@ -2175,14 +1822,7 @@ mod tests {
     #[test]
     fn cycles_locate_and_number_periods_both_ways() {
         let c = Cycle::new(100, 0, vec![30, 30, 20]);
-        assert_eq!(
-            c.locate(100),
-            Period {
-                k: 0,
-                p0: 100,
-                len: 30
-            }
-        );
+        assert_eq!(c.locate(100), Period { k: 0, p0: 100, len: 30 });
         assert_eq!(c.locate(179).k, 2);
         assert_eq!(c.locate(180).p0, 180);
         assert_eq!(c.locate(180).k, 3);

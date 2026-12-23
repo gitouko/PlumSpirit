@@ -1,6 +1,5 @@
-//! Tiny uncompressed grayscale BigTIFF fixture, using inline single-value tags.
-//! Exercises the existing TIFF decoder's basename-hint fallback without adding
-//! another codec dependency to the application or test build.
+//! Tiny uncompressed grayscale BigTIFF fixture, using inline single-value tags. Exercises the existing TIFF decoder's
+//! basename-hint fallback without adding another codec dependency to the application or test build.
 pub fn grayscale_pixel() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"II");

@@ -37,8 +37,7 @@ pub struct Metadata(BTreeMap<(String, Target), Record>);
 
 fn id_ok(s: &str) -> bool {
     (3..=64).contains(&s.len())
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
 }
 impl Metadata {
     pub fn is_empty(&self) -> bool {
@@ -49,9 +48,7 @@ impl Metadata {
     }
     /// Native read-only review in canonical namespace/target order; no copies.
     pub fn records(&self) -> impl ExactSizeIterator<Item = (&str, Target, &Record)> {
-        self.0
-            .iter()
-            .map(|((owner, target), record)| (owner.as_str(), *target, record))
+        self.0.iter().map(|((owner, target), record)| (owner.as_str(), *target, record))
     }
     pub fn get(&self, owner: &str) -> Option<&Record> {
         self.get_at(owner, Target::Project)
@@ -63,12 +60,7 @@ impl Metadata {
         self.set_at(owner, Target::Project, record)
     }
     /// Full prospective validation before replacement; owner cannot cross namespaces.
-    pub fn set_at(
-        &mut self,
-        owner: &str,
-        target: Target,
-        record: Option<Record>,
-    ) -> Result<(), String> {
+    pub fn set_at(&mut self, owner: &str, target: Target, record: Option<Record>) -> Result<(), String> {
         if !id_ok(owner) {
             return Err("Invalid metadata owner namespace.".into());
         }
@@ -120,16 +112,11 @@ impl Metadata {
             return None;
         }
         let ids: BTreeSet<_> = ids.iter().copied().collect();
-        if !self
-            .0
-            .keys()
-            .any(|(_, t)| matches!(t,Target::Track(id) if ids.contains(id)))
-        {
+        if !self.0.keys().any(|(_, t)| matches!(t,Target::Track(id) if ids.contains(id))) {
             return None;
         }
         let mut next = self.clone();
-        next.0
-            .retain(|(_, t), _| !matches!(t,Target::Track(id) if ids.contains(id)));
+        next.0.retain(|(_, t), _| !matches!(t,Target::Track(id) if ids.contains(id)));
         Some(next)
     }
     /// Deleted or newly temporary Groups lose associations with the same Undo step.
@@ -146,17 +133,12 @@ impl Metadata {
         fn value(v: &Value) -> usize {
             match v {
                 Value::Text(s) => s.capacity(),
-                Value::Array(a) => {
-                    a.capacity() * std::mem::size_of::<Value>() + a.iter().map(value).sum::<usize>()
-                }
+                Value::Array(a) => a.capacity() * std::mem::size_of::<Value>() + a.iter().map(value).sum::<usize>(),
                 Value::Object(a) => a.iter().map(|(k, v)| 128 + k.capacity() + value(v)).sum(),
                 _ => 0,
             }
         }
-        self.0
-            .iter()
-            .map(|((k, _), r)| 144 + k.capacity() + value(&r.value))
-            .sum()
+        self.0.iter().map(|((k, _), r)| 144 + k.capacity() + value(&r.value)).sum()
     }
     pub fn validate(&self) -> Result<(), String> {
         self.encode().map(|_| ())
@@ -265,11 +247,7 @@ impl Metadata {
     }
 }
 fn put_u32(out: &mut Vec<u8>, n: usize) -> Result<(), String> {
-    out.extend(
-        u32::try_from(n)
-            .map_err(|_| "Metadata length overflow.")?
-            .to_le_bytes(),
-    );
+    out.extend(u32::try_from(n).map_err(|_| "Metadata length overflow.")?.to_le_bytes());
     Ok(())
 }
 fn put_text(out: &mut Vec<u8>, s: &str) -> Result<(), String> {
@@ -277,12 +255,7 @@ fn put_text(out: &mut Vec<u8>, s: &str) -> Result<(), String> {
     out.extend(s.as_bytes());
     Ok(())
 }
-fn encode_value(
-    out: &mut Vec<u8>,
-    v: &Value,
-    depth: usize,
-    nodes: &mut usize,
-) -> Result<(), String> {
+fn encode_value(out: &mut Vec<u8>, v: &Value, depth: usize, nodes: &mut usize) -> Result<(), String> {
     *nodes += 1;
     if depth > MAX_DEPTH || *nodes > MAX_NODES || out.len() > MAX_BYTES {
         return Err("Metadata structure budget exceeded.".into());
@@ -341,11 +314,7 @@ struct Reader<'a> {
 }
 impl Reader<'_> {
     fn take(&mut self, n: usize) -> Result<&[u8], String> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .filter(|e| *e <= self.bytes.len())
-            .ok_or("Truncated metadata.")?;
+        let end = self.pos.checked_add(n).filter(|e| *e <= self.bytes.len()).ok_or("Truncated metadata.")?;
         let s = &self.bytes[self.pos..end];
         self.pos = end;
         Ok(s)
@@ -415,24 +384,14 @@ mod tests {
     #[test]
     fn targeted_codec_keeps_legacy_project_bytes_and_bounds4096_sparse_records() {
         let mut old = Metadata::default();
-        old.set(
-            "author.demo",
-            Some(Record {
-                version: 1,
-                value: Value::Null,
-            }),
-        )
-        .unwrap();
+        old.set("author.demo", Some(Record { version: 1, value: Value::Null })).unwrap();
         let legacy = old.encode().unwrap();
         assert_eq!(&legacy[..4], &1u32.to_le_bytes());
         assert_eq!(Metadata::decode(&legacy).unwrap(), old);
         old.set_at(
             "author.demo",
             Target::Track(TrackId(7)),
-            Some(Record {
-                version: 2,
-                value: Value::Integer(i64::MAX),
-            }),
+            Some(Record { version: 2, value: Value::Integer(i64::MAX) }),
         )
         .unwrap();
         let b = old.encode().unwrap();
@@ -455,15 +414,8 @@ mod tests {
         assert_eq!(full.len(), MAX_RECORDS);
         let saved = full.clone();
         assert!(
-            full.set_at(
-                "author.demo",
-                Target::Track(TrackId(4096)),
-                Some(Record {
-                    version: 1,
-                    value: Value::Null
-                })
-            )
-            .is_err()
+            full.set_at("author.demo", Target::Track(TrackId(4096)), Some(Record { version: 1, value: Value::Null }))
+                .is_err()
         );
         assert_eq!(full, saved);
         bytes[4..8].copy_from_slice(&4097u32.to_le_bytes());
@@ -481,32 +433,13 @@ mod tests {
             Value::Null,
             Value::Object(BTreeMap::new()),
         ]);
-        m.set("author.demo", Some(Record { version: 7, value }))
-            .unwrap();
+        m.set("author.demo", Some(Record { version: 7, value })).unwrap();
         let bytes = m.encode().unwrap();
         assert_eq!(Metadata::decode(&bytes).unwrap(), m);
         let old = m.clone();
-        assert!(
-            m.set(
-                "author.demo",
-                Some(Record {
-                    version: 0,
-                    value: Value::Null
-                })
-            )
-            .is_err()
-        );
+        assert!(m.set("author.demo", Some(Record { version: 0, value: Value::Null })).is_err());
         assert_eq!(m, old);
-        assert!(
-            m.set(
-                "other",
-                Some(Record {
-                    version: 1,
-                    value: Value::Number(f64::NAN.to_bits())
-                })
-            )
-            .is_err()
-        );
+        assert!(m.set("other", Some(Record { version: 1, value: Value::Number(f64::NAN.to_bits()) })).is_err());
         assert_eq!(m, old);
         m.set("author.demo", None).unwrap();
         assert!(m.is_empty());
@@ -514,14 +447,7 @@ mod tests {
     #[test]
     fn malformed_truncation_depth_counts_and_bytes_are_bounded() {
         let mut m = Metadata::default();
-        m.set(
-            "author.demo",
-            Some(Record {
-                version: 1,
-                value: Value::Integer(i64::MIN),
-            }),
-        )
-        .unwrap();
+        m.set("author.demo", Some(Record { version: 1, value: Value::Integer(i64::MIN) })).unwrap();
         let b = m.encode().unwrap();
         for end in 0..b.len() {
             assert!(Metadata::decode(&b[..end]).is_err());
@@ -535,35 +461,11 @@ mod tests {
         for _ in 0..10 {
             v = Value::Array(vec![v]);
         }
+        assert!(m.set("author.demo", Some(Record { version: 1, value: v })).is_err());
         assert!(
-            m.set(
-                "author.demo",
-                Some(Record {
-                    version: 1,
-                    value: v
-                })
-            )
-            .is_err()
+            m.set("author.demo", Some(Record { version: 1, value: Value::Array(vec![Value::Null; MAX_NODES]) }))
+                .is_err()
         );
-        assert!(
-            m.set(
-                "author.demo",
-                Some(Record {
-                    version: 1,
-                    value: Value::Array(vec![Value::Null; MAX_NODES])
-                })
-            )
-            .is_err()
-        );
-        assert!(
-            m.set(
-                "author.demo",
-                Some(Record {
-                    version: 1,
-                    value: Value::Text("x".repeat(16385))
-                })
-            )
-            .is_err()
-        );
+        assert!(m.set("author.demo", Some(Record { version: 1, value: Value::Text("x".repeat(16385)) })).is_err());
     }
 }

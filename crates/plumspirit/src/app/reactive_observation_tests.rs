@@ -16,14 +16,8 @@ struct Rig {
 }
 impl Rig {
     fn new() -> Self {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "plumspirit-reactive-app-{}-{nonce}",
-            std::process::id()
-        ));
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("plumspirit-reactive-app-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let mut doc = PlumDocument::new_project("Reactive integration".into(), Bpm::DEFAULT, 960);
         let records: Vec<_> = (0..2)
@@ -35,24 +29,12 @@ impl Rig {
                 group: 0,
             })
             .collect();
-        doc.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&records, false)
-            .unwrap();
+        doc.track_mut(0).unwrap().notes.insert_sorted_batch(&records, false).unwrap();
         let mut h = Harness::new(doc);
         let mut manager = PluginManager::new(Some(root.join("plugins")), Scripts::default());
-        let mut prefs = PluginPrefs {
-            folder: Some(root.join("plugins")),
-            ..Default::default()
-        };
-        manager
-            .install_example(crate::lua::examples::by_id(ID).unwrap(), &mut prefs)
-            .unwrap();
-        assert_eq!(
-            prefs.installed[ID].origin,
-            crate::lua::package::Origin::Example
-        );
+        let mut prefs = PluginPrefs { folder: Some(root.join("plugins")), ..Default::default() };
+        manager.install_example(crate::lua::examples::by_id(ID).unwrap(), &mut prefs).unwrap();
+        assert_eq!(prefs.installed[ID].origin, crate::lua::package::Origin::Example);
         for cap in ["project.read", "project.observe"] {
             manager.set_granted(ID, cap, true, &mut prefs);
         }
@@ -62,14 +44,7 @@ impl Rig {
         h.app.lua_plugins_started = true;
         let mut rig = Self { h, root };
         rig.until(|r| {
-            r.h.app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(ID)
-                .unwrap()
-                .status
-                == Status::Ready
+            r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().status == Status::Ready
                 && !r.h.app.lua_plugins.as_ref().unwrap().is_busy()
         });
         // Initialize a baseline after subscriptions finish loading; no event replay assumption.
@@ -97,17 +72,7 @@ impl Rig {
         }
     }
     fn log(&self) -> Vec<String> {
-        self.h
-            .app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .log
-            .lines()
-            .map(|l| l.text.clone())
-            .collect()
+        self.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().log.lines().map(|l| l.text.clone()).collect()
     }
     fn count(&self, kind: &str) -> usize {
         let prefix = format!("OBS {kind} ");
@@ -124,16 +89,8 @@ impl Drop for Rig {
             drop(m);
         }
         let root = self.root.canonicalize().unwrap();
-        assert_eq!(
-            root.parent(),
-            Some(std::env::temp_dir().canonicalize().unwrap().as_path())
-        );
-        assert!(
-            root.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("plumspirit-reactive-app-")
-        );
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with("plumspirit-reactive-app-"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -150,18 +107,10 @@ fn actual_app_sources_deliver_selection_content_tracks_clips_view_and_history() 
         .notes
         .select_in_region(0, 1, 60, 60);
     r.wait_new("selection_changed", before);
-    assert!(
-        r.log()
-            .iter()
-            .any(|s| s.starts_with("OBS selection_changed ") && s.ends_with("notes=1"))
-    );
+    assert!(r.log().iter().any(|s| s.starts_with("OBS selection_changed ") && s.ends_with("notes=1")));
     // Same selected count, different rank must still invalidate.
     let before = r.count("selection_changed");
-    let notes = &mut Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc)
-        .unwrap()
-        .track_mut(0)
-        .unwrap()
-        .notes;
+    let notes = &mut Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc).unwrap().track_mut(0).unwrap().notes;
     notes.clear_selection();
     notes.select_in_region(960, 961, 60, 60);
     r.wait_new("selection_changed", before);
@@ -179,11 +128,7 @@ fn actual_app_sources_deliver_selection_content_tracks_clips_view_and_history() 
     r.wait_new("redo", redo);
     assert_eq!(r.h.doc().track_count(), 2);
     let clips = r.count("clips_changed");
-    r.h.clip(ClipIntent::Add {
-        track: 0,
-        start: 1920,
-        length: 960,
-    });
+    r.h.clip(ClipIntent::Add { track: 0, start: 1920, length: 960 });
     r.wait_new("clips_changed", clips);
     let view = r.count("view_changed");
     r.h.app.roll.view.time.origin_tick = u64::MAX - 33;
@@ -191,31 +136,21 @@ fn actual_app_sources_deliver_selection_content_tracks_clips_view_and_history() 
     r.h.app.roll.view.pitch.scroll_rows = 32.25;
     r.h.app.roll.view.pitch.row_height = 17.5;
     r.wait_new("view_changed", view);
-    assert!(
-        r.log()
-            .iter()
-            .any(|s| s.contains("origin=18446744073709551582 zoom=0.125"))
-    );
+    assert!(r.log().iter().any(|s| s.contains("origin=18446744073709551582 zoom=0.125")));
     assert_eq!(Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc), 1);
 }
 
 #[test]
 fn successful_native_save_delivers_event_and_failed_save_does_not() {
     let mut r = Rig::new();
-    r.h.app.open.as_mut().unwrap().source =
-        super::super::DocSource::Project(r.root.join("actual.lup"));
+    r.h.app.open.as_mut().unwrap().source = super::super::DocSource::Project(r.root.join("actual.lup"));
     let count = r.count("saved");
     assert!(r.h.command(Command::Save));
     r.wait_new("saved", count);
     assert!(r.root.join("actual.lup").metadata().unwrap().len() > 0);
-    assert!(
-        r.log()
-            .iter()
-            .any(|s| s.contains("Observed successful lup save."))
-    );
+    assert!(r.log().iter().any(|s| s.contains("Observed successful lup save.")));
     let count = r.count("saved");
-    r.h.app.open.as_mut().unwrap().source =
-        super::super::DocSource::Project(r.root.join("missing/failed.lup"));
+    r.h.app.open.as_mut().unwrap().source = super::super::DocSource::Project(r.root.join("missing/failed.lup"));
     assert!(r.h.command(Command::Save));
     r.until(|r| r.h.app.job.is_none());
     let start = Instant::now();
@@ -235,15 +170,8 @@ fn app_delivery_rechecks_revision_and_lifecycle_after_manager_poll() {
         views: [None, None],
         playback: None,
         id: "monitor".into(),
-        event: crate::lua::reactive::Event::new(
-            Kind::ContentChanged,
-            stamp,
-            1,
-            Data::Content {
-                previous_revision: 0,
-            },
-        )
-        .unwrap(),
+        event: crate::lua::reactive::Event::new(Kind::ContentChanged, stamp, 1, Data::Content { previous_revision: 0 })
+            .unwrap(),
         fence: crate::lua::reactive::Fence::live(),
         lifecycle: crate::lua::reactive::Fence::live(),
         dropped: 0,
@@ -288,11 +216,7 @@ fn actual_project_close_reopen_and_midi_export_have_native_owner_events() {
     });
     r.wait_new("saved", saved);
     assert!(r.root.join("actual.mid").metadata().unwrap().len() > 14);
-    assert!(
-        r.log()
-            .iter()
-            .any(|s| s.contains("Observed successful midi save."))
-    );
+    assert!(r.log().iter().any(|s| s.contains("Observed successful midi save.")));
     let closed = r.count("project_closed");
     r.h.app.request_close_project();
     assert!(r.h.app.open.is_none());
@@ -300,8 +224,7 @@ fn actual_project_close_reopen_and_midi_export_have_native_owner_events() {
     let opened = r.count("project_opened");
     let mut doc = PlumDocument::new_project("Replacement".into(), Bpm::DEFAULT, 960);
     doc.project_mut().keys = plumspirit_engine::model::project::KeyRange::Extended256;
-    r.h.app
-        .install_document(doc, super::super::DocSource::New, true);
+    r.h.app.install_document(doc, super::super::DocSource::New, true);
     r.wait_new("project_opened", opened);
     assert_eq!(r.h.app.lua_observation_facts().unwrap().keys, 256);
 }
@@ -328,27 +251,17 @@ fn metadata_sampling_cost_is_independent_of_dense_note_payloads() {
             group: 0,
         })
         .collect();
-    doc.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&records, false)
-        .unwrap();
+    doc.track_mut(0).unwrap().notes.insert_sorted_batch(&records, false).unwrap();
     drop(records);
     let dense = Harness::new(doc);
-    println!(
-        "one-million-note one-track metadata sample {:?}",
-        measure(&dense)
-    );
+    println!("one-million-note one-track metadata sample {:?}", measure(&dense));
     assert_eq!(Arc::strong_count(&dense.app.open.as_ref().unwrap().doc), 1);
     let mut tracks = PlumDocument::new_project("Track metadata timing".into(), Bpm::DEFAULT, 960);
     for _ in 1..65_535 {
         tracks.add_track().unwrap();
     }
     let tracks = Harness::new(tracks);
-    println!(
-        "65,535 empty-track complete metadata scan {:?}",
-        measure(&tracks)
-    );
+    println!("65,535 empty-track complete metadata scan {:?}", measure(&tracks));
     let mut sampler = Sampler::new(Context::read(&tracks.app).unwrap());
     let mut steps = 0;
     let mut maximum = Duration::ZERO;
@@ -392,10 +305,7 @@ fn metadata_steps_bound_track_and_selection_visits_and_keep_no_document_referenc
     assert!(steps >= 8);
     h.app.apply_op(Operation::AddTrack).unwrap();
     assert_ne!(Context::read(&h.app).unwrap(), context);
-    assert!(
-        std::mem::size_of::<Sampler>() < 512,
-        "sampler has fixed metadata state"
-    );
+    assert!(std::mem::size_of::<Sampler>() < 512, "sampler has fixed metadata state");
 }
 
 impl Rig {
@@ -424,10 +334,7 @@ capabilities=["project.read","project.observe","project.automate","notes.edit"]
         let manager = app.lua_plugins.as_mut().unwrap();
         if let Some(example) = crate::lua::examples::by_id(id) {
             manager.install_example(example, prefs).unwrap();
-            assert_eq!(
-                prefs.installed[id].origin,
-                crate::lua::package::Origin::Example
-            );
+            assert_eq!(prefs.installed[id].origin, crate::lua::package::Origin::Example);
         } else {
             manager.install(folder, false, prefs).unwrap();
         }
@@ -439,23 +346,8 @@ capabilities=["project.read","project.observe","project.automate","notes.edit"]
         }
         manager.set_enabled(id, true, prefs);
         self.until(|r| {
-            r.h.app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(id)
-                .unwrap()
-                .status
-                == Status::Ready
-                && !r
-                    .h
-                    .app
-                    .lua_plugins
-                    .as_ref()
-                    .unwrap()
-                    .plugin(id)
-                    .unwrap()
-                    .is_busy()
+            r.h.app.lua_plugins.as_ref().unwrap().plugin(id).unwrap().status == Status::Ready
+                && !r.h.app.lua_plugins.as_ref().unwrap().plugin(id).unwrap().is_busy()
         });
     }
     fn poll_for(&mut self, time: Duration) {
@@ -466,41 +358,21 @@ capabilities=["project.read","project.observe","project.automate","notes.edit"]
         }
     }
     fn all_velocities(&self, value: u8) -> bool {
-        self.h
-            .doc()
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .all(|n| n.attrs.velocity() == value)
+        self.h.doc().track(0).unwrap().notes.iter().all(|n| n.attrs.velocity() == value)
     }
 }
 
 #[test]
 fn installable_velocity_response_applies_once_and_undo_redo_do_not_retrigger_it() {
     let mut r = Rig::new();
-    let example =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples-lua/reactive-velocity-guard");
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples-lua/reactive-velocity-guard");
     r.install_package(&example, "plumspirit.example.reactive-velocity", true);
-    Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc)
-        .unwrap()
-        .track_mut(0)
-        .unwrap()
-        .notes
-        .select_all();
-    r.h.app
-        .apply_op(Operation::SetVelocity {
-            track: 0.into(),
-            velocity: 121,
-        })
-        .unwrap();
+    Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc).unwrap().track_mut(0).unwrap().notes.select_all();
+    r.h.app.apply_op(Operation::SetVelocity { track: 0.into(), velocity: 121 }).unwrap();
     r.until(|r| r.all_velocities(100));
     let applied = r.h.app.open.as_ref().unwrap().history.current_state();
     r.poll_for(Duration::from_millis(700));
-    assert_eq!(
-        r.h.app.open.as_ref().unwrap().history.current_state(),
-        applied
-    );
+    assert_eq!(r.h.app.open.as_ref().unwrap().history.current_state(), applied);
     r.h.app.undo();
     assert!(r.all_velocities(121));
     r.poll_for(Duration::from_millis(650));
@@ -509,12 +381,7 @@ fn installable_velocity_response_applies_once_and_undo_redo_do_not_retrigger_it(
     assert!(r.all_velocities(100));
     r.poll_for(Duration::from_millis(650));
     assert!(r.all_velocities(100));
-    r.h.app
-        .apply_op(Operation::SetVelocity {
-            track: 0.into(),
-            velocity: 122,
-        })
-        .unwrap();
+    r.h.app.apply_op(Operation::SetVelocity { track: 0.into(), velocity: 122 }).unwrap();
     r.until(|r| r.all_velocities(100));
     assert_eq!(Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc), 1);
 }
@@ -541,11 +408,7 @@ fn two_plugins_cannot_form_a_recursive_automatic_edit_loop() {
     r.h.app.apply_op(Operation::AddTrack).unwrap();
     r.until(|r| r.h.doc().note_count() > notes);
     r.poll_for(Duration::from_millis(1200));
-    assert_eq!(
-        r.h.doc().note_count(),
-        notes + 1,
-        "only one child edit is accepted across all plugins"
-    );
+    assert_eq!(r.h.doc().note_count(), notes + 1, "only one child edit is accepted across all plugins");
     for id in ["test.reactive-a", "test.reactive-b"] {
         assert!(
             r.h.app
@@ -588,16 +451,9 @@ fn actual_edit_and_disable_while_response_calculates_discard_the_staged_result()
             .is_some_and(|p| p.fraction == Some(0.5))
     });
     assert_eq!(Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc), 1);
-    assert!(
-        r.h.app.apply_op(Operation::AddTrack).is_some(),
-        "native edits proceed during detached Lua calculation"
-    );
+    assert!(r.h.app.apply_op(Operation::AddTrack).is_some(), "native edits proceed during detached Lua calculation");
     let app = &mut r.h.app;
-    app.lua_plugins.as_mut().unwrap().set_enabled(
-        "test.reactive-slow",
-        false,
-        &mut app.settings.lua_plugins,
-    );
+    app.lua_plugins.as_mut().unwrap().set_enabled("test.reactive-slow", false, &mut app.settings.lua_plugins);
     r.poll_for(Duration::from_millis(450));
     assert_eq!(r.h.doc().note_count(), notes);
     assert!(
@@ -616,8 +472,7 @@ fn actual_edit_and_disable_while_response_calculates_discard_the_staged_result()
 #[test]
 fn a_later_external_selection_can_start_another_response_without_a_music_revision() {
     let mut r = Rig::new();
-    let source =
-        recursive_plugin().replace("events={'content_changed'}", "events={'selection_changed'}");
+    let source = recursive_plugin().replace("events={'content_changed'}", "events={'selection_changed'}");
     r.install_response("test.reactive-selection", &source);
     let before = r.h.doc().note_count();
     Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc)
@@ -630,17 +485,10 @@ fn a_later_external_selection_can_start_another_response_without_a_music_revisio
     r.poll_for(Duration::from_millis(700));
     assert_eq!(r.h.doc().note_count(), before + 1);
     let state = r.h.app.open.as_ref().unwrap().history.current_state();
-    let notes = &mut Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc)
-        .unwrap()
-        .track_mut(0)
-        .unwrap()
-        .notes;
+    let notes = &mut Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc).unwrap().track_mut(0).unwrap().notes;
     notes.clear_selection();
     notes.select_in_region(960, 961, 60, 60);
-    assert_eq!(
-        r.h.app.open.as_ref().unwrap().history.current_state(),
-        state
-    );
+    assert_eq!(r.h.app.open.as_ref().unwrap().history.current_state(), state);
     r.until(|r| r.h.doc().note_count() == before + 2);
     r.poll_for(Duration::from_millis(700));
     assert_eq!(r.h.doc().note_count(), before + 2);
@@ -674,20 +522,10 @@ fn same_revision_selection_change_discards_both_response_edits_and_notices() {
             .progress()
             .is_some_and(|p| p.fraction == Some(0.5))
     });
-    Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc)
-        .unwrap()
-        .track_mut(0)
-        .unwrap()
-        .notes
-        .select_all();
+    Arc::get_mut(&mut r.h.app.open.as_mut().unwrap().doc).unwrap().track_mut(0).unwrap().notes.select_all();
     r.poll_for(Duration::from_millis(450));
     assert_eq!(r.h.doc().note_count(), notes);
-    assert!(
-        !r.h.app
-            .status
-            .as_ref()
-            .is_some_and(|s| s.text.contains("SAME-REVISION STALE NOTICE"))
-    );
+    assert!(!r.h.app.status.as_ref().is_some_and(|s| s.text.contains("SAME-REVISION STALE NOTICE")));
     assert!(
         r.h.app
             .lua_plugins

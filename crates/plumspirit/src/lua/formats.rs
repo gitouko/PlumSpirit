@@ -21,23 +21,20 @@ impl Mode {
         }
     }
     fn allowed(self, c: Capability) -> bool {
-        // Plain-data services retain the caller's narrowed authority. Providers
-        // stay noninteractive/pure under the existing native broker; no file or
-        // transaction handle crosses its structured payload boundary.
-        matches!(
-            c,
-            Capability::ReadProject | Capability::ListFonts | Capability::CallServices
-        ) || match self {
-            Self::Import => matches!(
-                c,
-                Capability::ReadUserFile
-                    | Capability::EditNotes
-                    | Capability::EditTracks
-                    | Capability::EditConductor
-                    | Capability::EditMetadata
-            ),
-            Self::Export => c == Capability::WriteUserFile,
-        }
+        // Plain-data services retain the caller's narrowed authority. Providers stay noninteractive/pure under the
+        // existing native broker; no file or transaction handle crosses its structured payload boundary.
+        matches!(c, Capability::ReadProject | Capability::ListFonts | Capability::CallServices)
+            || match self {
+                Self::Import => matches!(
+                    c,
+                    Capability::ReadUserFile
+                        | Capability::EditNotes
+                        | Capability::EditTracks
+                        | Capability::EditConductor
+                        | Capability::EditMetadata
+                ),
+                Self::Export => c == Capability::WriteUserFile,
+            }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,14 +70,10 @@ fn bad(s: &str) -> mlua::Error {
     stop(Category::Runtime, s)
 }
 pub(super) fn active(lua: &Lua) -> bool {
-    lua.app_data_ref::<Scope>()
-        .is_some_and(|s| s.request.is_some())
+    lua.app_data_ref::<Scope>().is_some_and(|s| s.request.is_some())
 }
 pub(super) fn check_open(lua: &Lua) -> mlua::Result<()> {
-    if lua
-        .app_data_ref::<Scope>()
-        .is_some_and(|s| s.request.is_some() && !s.opening_tx)
-    {
+    if lua.app_data_ref::<Scope>().is_some_and(|s| s.request.is_some() && !s.opening_tx) {
         return Err(stop(
             Category::Capability,
             "Format imports use only their host-owned ctx.tx; exports cannot open musical transactions.",
@@ -89,14 +82,8 @@ pub(super) fn check_open(lua: &Lua) -> mlua::Result<()> {
     Ok(())
 }
 pub(super) fn check_write(lua: &Lua) -> mlua::Result<()> {
-    if lua
-        .app_data_ref::<Scope>()
-        .is_some_and(|s| s.request.as_ref().is_some_and(|r| r.mode == Mode::Export))
-    {
-        return Err(stop(
-            Category::Capability,
-            "Format export reads the project without musical edits.",
-        ));
+    if lua.app_data_ref::<Scope>().is_some_and(|s| s.request.as_ref().is_some_and(|r| r.mode == Mode::Export)) {
+        return Err(stop(Category::Capability, "Format export reads the project without musical edits."));
     }
     Ok(())
 }
@@ -111,36 +98,18 @@ pub(super) fn check_config_write(lua: &Lua) -> mlua::Result<()> {
 }
 pub(super) fn enter(lua: &Lua, request: Option<Request>) {
     // Native workers call this before every job, including failed/replaced work.
-    if let Some(grants) = lua
-        .app_data_mut::<Scope>()
-        .and_then(|mut s| s.grants.take())
-    {
+    if let Some(grants) = lua.app_data_mut::<Scope>().and_then(|mut s| s.grants.take()) {
         lua.set_app_data(super::handles::Granted(grants));
     }
-    let grants = request.as_ref().and_then(|_| {
-        lua.app_data_ref::<super::handles::Granted>()
-            .map(|g| Arc::clone(&g.0))
-    });
+    let grants = request.as_ref().and_then(|_| lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)));
     if let (Some(r), Some(g)) = (&request, &grants) {
-        lua.set_app_data(super::handles::Granted(Arc::new(
-            g.iter().copied().filter(|c| r.mode.allowed(*c)).collect(),
-        )));
+        lua.set_app_data(super::handles::Granted(Arc::new(g.iter().copied().filter(|c| r.mode.allowed(*c)).collect())));
     }
-    lua.set_app_data(Scope {
-        request,
-        grants,
-        ..Default::default()
-    });
+    lua.set_app_data(Scope { request, grants, ..Default::default() });
 }
 pub(super) fn end_run(lua: &Lua, ok: bool) -> mlua::Result<()> {
-    let output = lua
-        .app_data_mut::<Scope>()
-        .and_then(|mut s| s.output.take());
-    let result = if ok {
-        output.map_or(Ok(()), |file| super::files::publish_format(lua, &file))
-    } else {
-        Ok(())
-    };
+    let output = lua.app_data_mut::<Scope>().and_then(|mut s| s.output.take());
+    let result = if ok { output.map_or(Ok(()), |file| super::files::publish_format(lua, &file)) } else { Ok(()) };
     enter(lua, None);
     result
 }
@@ -150,8 +119,7 @@ fn strict(t: &Table, allowed: &[&str]) -> mlua::Result<()> {
     }
     for p in t.clone().pairs::<Value, Value>() {
         let (k, _) = p?;
-        if !matches!(k,Value::String(s)if s.as_bytes().len()<=32 && allowed.contains(&s.to_str()?.as_ref()))
-        {
+        if !matches!(k,Value::String(s)if s.as_bytes().len()<=32 && allowed.contains(&s.to_str()?.as_ref())) {
             return Err(bad("Unknown format declaration field."));
         }
     }
@@ -181,9 +149,7 @@ fn declaration(t: &Table) -> mlua::Result<(FormatDecl, Table)> {
     let name = name.to_string();
     let extensions: Table = t.raw_get("extensions")?;
     if extensions.metatable().is_some() || !(1..=16).contains(&extensions.raw_len()) {
-        return Err(bad(
-            "Format extensions need a plain dense array of1–16extensions.",
-        ));
+        return Err(bad("Format extensions need a plain dense array of1–16extensions."));
     }
     let mut count = 0;
     for p in extensions.clone().pairs::<Value, Value>() {
@@ -203,15 +169,11 @@ fn declaration(t: &Table) -> mlua::Result<(FormatDecl, Table)> {
         };
         let bytes = s.as_bytes();
         if bytes.is_empty() || bytes.len() > 16 || !bytes.iter().all(u8::is_ascii_alphanumeric) {
-            return Err(bad(
-                "Format extensions must contain1–16ASCII letters/digits, without dots or paths.",
-            ));
+            return Err(bad("Format extensions must contain1–16ASCII letters/digits, without dots or paths."));
         }
         let s = s.to_str()?.to_ascii_lowercase();
         if ["lup", "mid", "midi", "rmi"].contains(&s.as_str()) {
-            return Err(bad(
-                "Native LUP/MIDI extensions cannot be registered by plugins.",
-            ));
+            return Err(bad("Native LUP/MIDI extensions cannot be registered by plugins."));
         }
         if names.contains(&s) {
             return Err(bad("Format extensions must be unique ignoring case."));
@@ -223,9 +185,7 @@ fn declaration(t: &Table) -> mlua::Result<(FormatDecl, Table)> {
         match t.raw_get::<Value>(key)? {
             Value::Nil => Ok(false),
             Value::Function(_) => Ok(true),
-            _ => Err(bad(
-                "Format import/export fields must be functions or absent.",
-            )),
+            _ => Err(bad("Format import/export fields must be functions or absent.")),
         }
     };
     let import = callback("import")?;
@@ -233,31 +193,17 @@ fn declaration(t: &Table) -> mlua::Result<(FormatDecl, Table)> {
     if !import && !export {
         return Err(bad("A format needs an import or export function."));
     }
-    Ok((
-        FormatDecl {
-            id,
-            name,
-            extensions: names,
-            import,
-            export,
-        },
-        handlers,
-    ))
+    Ok((FormatDecl { id, name, extensions: names, import, export }, handlers))
 }
 fn invoke(lua: &Lua) -> mlua::Result<bool> {
     super::notes::check_budget(lua)?;
     let request = {
-        let mut s = lua
-            .app_data_mut::<Scope>()
-            .ok_or_else(|| bad("No native format job is active."))?;
+        let mut s = lua.app_data_mut::<Scope>().ok_or_else(|| bad("No native format job is active."))?;
         if s.dispatched {
             return Err(bad("A native format job cannot dispatch twice."));
         }
         let r = s.request.clone().ok_or_else(|| {
-            stop(
-                Category::Capability,
-                "Only a native user-invoked format job can dispatch an adapter.",
-            )
+            stop(Category::Capability, "Only a native user-invoked format job can dispatch an adapter.")
         })?;
         s.dispatched = true;
         r
@@ -268,45 +214,24 @@ fn invoke(lua: &Lua) -> mlua::Result<bool> {
         .ok_or_else(|| bad("No native format job lease."))?;
     lease.check().map_err(|e| e.lua())?;
     if !lease.user_invoked() {
-        return Err(stop(
-            Category::Capability,
-            "Format selection requires explicit user invocation.",
-        ));
+        return Err(stop(Category::Capability, "Format selection requires explicit user invocation."));
     }
     let decl = lua
         .app_data_ref::<PluginSlot>()
-        .and_then(|s| {
-            s.decls
-                .formats
-                .iter()
-                .find(|d| d.id == request.id && d.supports(request.mode))
-                .cloned()
-        })
+        .and_then(|s| s.decls.formats.iter().find(|d| d.id == request.id && d.supports(request.mode)).cloned())
         .ok_or_else(|| bad("The requested format operation is not registered."))?;
-    let granted = lua
-        .app_data_ref::<super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let granted = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&granted, Capability::ReadProject)?;
     Host::require(
         &granted,
-        if request.mode == Mode::Import {
-            Capability::ReadUserFile
-        } else {
-            Capability::WriteUserFile
-        },
+        if request.mode == Mode::Import { Capability::ReadUserFile } else { Capability::WriteUserFile },
     )?;
     if request.mode == Mode::Import {
         Host::require(&granted, Capability::EditNotes)?;
     }
-    let world = super::handles::current_world(lua)
-        .ok_or_else(|| bad("Open a project before invoking a format adapter."))?;
-    let file = super::files::choose_format(
-        lua,
-        request.mode == Mode::Export,
-        &decl.name,
-        &decl.extensions,
-    )?;
+    let world =
+        super::handles::current_world(lua).ok_or_else(|| bad("Open a project before invoking a format adapter."))?;
+    let file = super::files::choose_format(lua, request.mode == Mode::Export, &decl.name, &decl.extensions)?;
     let Some(file) = file else {
         return Ok(false);
     };
@@ -317,10 +242,7 @@ fn invoke(lua: &Lua) -> mlua::Result<bool> {
     ctx.raw_set("format", decl.id.as_str())?;
     ctx.raw_set("mode", request.mode.name())?;
     ctx.raw_set("file", file.clone())?;
-    ctx.raw_set(
-        "project",
-        lua.create_userdata(super::handles::LuaHandle(world.project()))?,
-    )?;
+    ctx.raw_set("project", lua.create_userdata(super::handles::LuaHandle(world.project()))?)?;
     ctx.raw_set("keys", u16::from(world.doc.project().keys.max_pitch()) + 1)?;
     let tx = if request.mode == Mode::Import {
         lua.app_data_mut::<Scope>().unwrap().opening_tx = true;
@@ -353,25 +275,18 @@ pub(super) fn install(lua: &Lua, plugin: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, t: Table| {
             require_loading(lua, "A format adapter")?;
             let (decl, handlers) = declaration(&t)?;
-            let mut slot = lua
-                .app_data_mut::<PluginSlot>()
-                .ok_or_else(|| bad("Formats belong to plugins."))?;
+            let mut slot = lua.app_data_mut::<PluginSlot>().ok_or_else(|| bad("Formats belong to plugins."))?;
             if slot.decls.formats.len() == MAX_FORMATS {
-                return Err(stop(
-                    Category::Budget,
-                    "At most32formats may be registered per plugin.",
-                ));
+                return Err(stop(Category::Budget, "At most32formats may be registered per plugin."));
             }
             if slot.decls.formats.iter().any(|d| d.id == decl.id) {
                 return Err(bad("This format id is already registered."));
             }
             let id = decl.id.clone();
-            slot.decls.formats.try_reserve(1).map_err(|_| {
-                stop(
-                    Category::Memory,
-                    "Cannot reserve bounded format declaration.",
-                )
-            })?;
+            slot.decls
+                .formats
+                .try_reserve(1)
+                .map_err(|_| stop(Category::Memory, "Cannot reserve bounded format declaration."))?;
             drop(slot);
             let table: Table = lua.named_registry_value(HANDLERS)?;
             // Copy just the functions; later author mutation of its declaration has no effect.

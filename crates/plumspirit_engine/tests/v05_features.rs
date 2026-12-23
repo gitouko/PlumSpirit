@@ -54,8 +54,7 @@ fn channel_statuses(smf: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut pos = 14;
     while pos + 8 <= smf.len() {
-        let len =
-            u32::from_be_bytes([smf[pos + 4], smf[pos + 5], smf[pos + 6], smf[pos + 7]]) as usize;
+        let len = u32::from_be_bytes([smf[pos + 4], smf[pos + 5], smf[pos + 6], smf[pos + 7]]) as usize;
         let body = &smf[pos + 8..pos + 8 + len];
         if &smf[pos..pos + 4] == b"MTrk" {
             let mut i = 0;
@@ -104,11 +103,7 @@ fn channel_statuses(smf: &[u8]) -> Vec<u8> {
                     running
                 };
                 out.push(status);
-                i += if matches!(status & 0xF0, 0xC0 | 0xD0) {
-                    1
-                } else {
-                    2
-                };
+                i += if matches!(status & 0xF0, 0xC0 | 0xD0) { 1 } else { 2 };
             }
         }
         pos += 8 + len;
@@ -120,11 +115,7 @@ fn multiset(d: &PlumDocument) -> Vec<(u64, u64, u32)> {
     let mut v: Vec<(u64, u64, u32)> = d
         .tracks()
         .iter()
-        .flat_map(|t| {
-            t.notes
-                .iter()
-                .map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw()))
-        })
+        .flat_map(|t| t.notes.iter().map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw())))
         .collect();
     v.sort_unstable();
     v
@@ -138,78 +129,36 @@ fn subchannels_are_unlimited_ids_separate_from_midi_channels() {
     let ids = d.track(0).unwrap().subchannels().free_ids(1000).unwrap();
     let subs: Vec<Subchannel> = ids.iter().map(|id| sub(id.0, 4)).collect();
     let before = d.state_fingerprint();
-    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs })
-        .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs }).unwrap();
     assert_eq!(h.undo_len(), 1, "a batch is one undo step");
     let t = d.track(0).unwrap();
     assert_eq!(t.subchannels().len(), 1001);
     assert_eq!(t.subchannels().max_id(), SubchannelId(1000));
-    assert!(
-        t.subchannels()
-            .entries()
-            .iter()
-            .all(|s| s.midi_channel <= 15)
-    );
+    assert!(t.subchannels().entries().iter().all(|s| s.midi_channel <= 15));
     // Stable ids: undo removes them, redo restores the same ids.
     h.undo(&mut d).unwrap();
     assert_eq!(d.state_fingerprint(), before);
     h.redo(&mut d).unwrap();
     assert_eq!(d.track(0).unwrap().subchannels().len(), 1001);
-    assert!(
-        d.track(0)
-            .unwrap()
-            .subchannels()
-            .contains(SubchannelId(777))
-    );
+    assert!(d.track(0).unwrap().subchannels().contains(SubchannelId(777)));
     // An invalid MIDI channel (17 → index 16) is refused and changes nothing.
     let fp = d.state_fingerprint();
     let bad = Subchannel::new(SubchannelId(5000), 16);
-    assert!(
-        h.apply(
-            &mut d,
-            Operation::AddSubchannels {
-                track: 0,
-                subs: vec![bad]
-            }
-        )
-        .is_err()
-    );
+    assert!(h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![bad] }).is_err());
     assert_eq!(d.state_fingerprint(), fp);
     // Duplicates are refused.
-    assert!(
-        h.apply(
-            &mut d,
-            Operation::AddSubchannels {
-                track: 0,
-                subs: vec![sub(3, 0)]
-            }
-        )
-        .is_err()
-    );
+    assert!(h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![sub(3, 0)] }).is_err());
 }
 
 #[test]
 fn notes_keep_their_subchannel_and_midi_channel_through_save_and_undo() {
     let mut d = project();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: (1..40).map(|i| sub(i, (i % 16) as u8)).collect(),
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: (1..40).map(|i| sub(i, (i % 16) as u8)).collect() })
+        .unwrap();
     for i in 0..40u32 {
         let r = note(u64::from(i) * 10, 60 + (i % 12) as u8, (i % 16) as u8, i);
-        h.apply(
-            &mut d,
-            Operation::InsertNote {
-                track: 0.into(),
-                record: r,
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::InsertNote { track: 0.into(), record: r }).unwrap();
     }
     let t = d.track(0).unwrap();
     for (i, n) in t.notes.iter().enumerate() {
@@ -234,31 +183,14 @@ fn notes_keep_their_subchannel_and_midi_channel_through_save_and_undo() {
 fn main_subchannel_notes_cost_no_extra_memory() {
     let mut d = project();
     let recs: Vec<NoteRecord> = (0..100_000u64).map(|i| note(i, 60, 0, 0)).collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let plain = d.track(0).unwrap().notes.heap_bytes();
     let mut e = project();
-    let recs: Vec<NoteRecord> = (0..100_000u64)
-        .map(|i| note(i, 60, 0, (i % 2) as u32))
-        .collect();
+    let recs: Vec<NoteRecord> = (0..100_000u64).map(|i| note(i, 60, 0, (i % 2) as u32)).collect();
     e.track_mut(0).unwrap().subchannels();
     let mut h = History::default();
-    h.apply(
-        &mut e,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![sub(1, 0)],
-        },
-    )
-    .unwrap();
-    e.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    h.apply(&mut e, Operation::AddSubchannels { track: 0, subs: vec![sub(1, 0)] }).unwrap();
+    e.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mixed = e.track(0).unwrap().notes.heap_bytes();
     let per_note_plain = plain as f64 / 100_000.0;
     let per_note_mixed = mixed as f64 / 100_000.0;
@@ -271,32 +203,12 @@ fn main_subchannel_notes_cost_no_extra_memory() {
 fn deleting_a_subchannel_deletes_its_notes_and_undo_restores_both() {
     let mut d = project();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![sub(1, 3), sub(2, 3)],
-        },
-    )
-    .unwrap();
-    let recs: Vec<NoteRecord> = (0..300u64)
-        .map(|i| note(i, 60, 3, (i % 3) as u32))
-        .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![sub(1, 3), sub(2, 3)] }).unwrap();
+    let recs: Vec<NoteRecord> = (0..300u64).map(|i| note(i, 60, 3, (i % 3) as u32)).collect();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let before = d.state_fingerprint();
     assert_eq!(d.track(0).unwrap().notes.count_in_sub(SubchannelId(1)), 100);
-    h.apply(
-        &mut d,
-        Operation::DeleteSubchannel {
-            track: 0,
-            id: SubchannelId(1),
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::DeleteSubchannel { track: 0, id: SubchannelId(1) }).unwrap();
     let t = d.track(0).unwrap();
     assert_eq!(t.notes.len(), 200);
     assert!(!t.subchannels().contains(SubchannelId(1)));
@@ -308,61 +220,26 @@ fn deleting_a_subchannel_deletes_its_notes_and_undo_restores_both() {
     assert_eq!(d.track(0).unwrap().notes.len(), 200);
     // The last subchannel cannot be deleted.
     let mut one = project();
-    assert!(
-        h.apply(
-            &mut one,
-            Operation::DeleteSubchannel {
-                track: 0,
-                id: SubchannelId::MAIN
-            }
-        )
-        .is_err()
-    );
+    assert!(h.apply(&mut one, Operation::DeleteSubchannel { track: 0, id: SubchannelId::MAIN }).is_err());
 }
 
 #[test]
 fn editing_a_subchannel_channel_can_move_its_notes() {
     let mut d = project();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![sub(1, 0)],
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![sub(1, 0)] }).unwrap();
     let recs: Vec<NoteRecord> = (0..10u64).map(|i| note(i, 60, 0, (i % 2) as u32)).collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let before = d.state_fingerprint();
     let mut s = sub(1, 9);
     s.name = Some("Drums".into());
-    h.apply(
-        &mut d,
-        Operation::EditSubchannel {
-            track: 0,
-            sub: s,
-            move_notes: true,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::EditSubchannel { track: 0, sub: s, move_notes: true }).unwrap();
     let t = d.track(0).unwrap();
     for n in t.notes.iter() {
         let want = if n.sub.0 == 1 { 9 } else { 0 };
         assert_eq!(n.attrs.channel(), want);
     }
-    assert_eq!(
-        t.subchannels()
-            .get(SubchannelId(1))
-            .unwrap()
-            .name
-            .as_deref(),
-        Some("Drums")
-    );
+    assert_eq!(t.subchannels().get(SubchannelId(1)).unwrap().name.as_deref(), Some("Drums"));
     h.undo(&mut d).unwrap();
     assert_eq!(d.state_fingerprint(), before);
 }
@@ -371,38 +248,13 @@ fn editing_a_subchannel_channel_can_move_its_notes() {
 fn moving_selected_notes_between_subchannels_is_one_undo_step() {
     let mut d = project();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![sub(7, 6)],
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![sub(7, 6)] }).unwrap();
     let recs: Vec<NoteRecord> = (0..50u64).map(|i| note(i, 60, 0, 0)).collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let before = d.state_fingerprint();
     d.track_mut(0).unwrap().notes.select_all();
-    h.apply(
-        &mut d,
-        Operation::SetSubchannel {
-            track: 0.into(),
-            sub: SubchannelId(7),
-            set_channel: true,
-        },
-    )
-    .unwrap();
-    assert!(
-        d.track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .all(|n| n.sub == SubchannelId(7) && n.attrs.channel() == 6)
-    );
+    h.apply(&mut d, Operation::SetSubchannel { track: 0.into(), sub: SubchannelId(7), set_channel: true }).unwrap();
+    assert!(d.track(0).unwrap().notes.iter().all(|n| n.sub == SubchannelId(7) && n.attrs.channel() == 6));
     h.undo(&mut d).unwrap();
     assert_eq!(d.state_fingerprint(), before);
     h.redo(&mut d).unwrap();
@@ -416,51 +268,18 @@ fn paste_into_another_track_creates_missing_subchannels_once() {
     h.apply(&mut d, Operation::AddTrack).unwrap();
     let mut s = sub(4, 2);
     s.name = Some("Lead".into());
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![s],
-        },
-    )
-    .unwrap();
-    let recs: Vec<NoteRecord> = (0..8u64)
-        .map(|i| note(i, 60, 2, (i % 2) as u32 * 4))
-        .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, true)
-        .unwrap();
-    let clip = Clipboard::copy_selected(d.track(0).unwrap())
-        .unwrap()
-        .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![s] }).unwrap();
+    let recs: Vec<NoteRecord> = (0..8u64).map(|i| note(i, 60, 2, (i % 2) as u32 * 4)).collect();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
+    let clip = Clipboard::copy_selected(d.track(0).unwrap()).unwrap().unwrap();
     let before = d.state_fingerprint();
     for round in 0..2 {
         let e = clip.prepare_paste(&d, 1, 1000 * (round + 1)).unwrap();
-        h.apply(
-            &mut d,
-            Operation::Prepared {
-                edit: e,
-                label: "Paste",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::Prepared { edit: e, label: "Paste" }).unwrap();
     }
     let t = d.track(1).unwrap();
-    assert_eq!(
-        t.subchannels().len(),
-        2,
-        "created once, reused by the second paste"
-    );
-    assert_eq!(
-        t.subchannels()
-            .get(SubchannelId(4))
-            .unwrap()
-            .name
-            .as_deref(),
-        Some("Lead")
-    );
+    assert_eq!(t.subchannels().len(), 2, "created once, reused by the second paste");
+    assert_eq!(t.subchannels().get(SubchannelId(4)).unwrap().name.as_deref(), Some("Lead"));
     assert_eq!(t.notes.count_in_sub(SubchannelId(4)), 8);
     h.undo(&mut d).unwrap();
     h.undo(&mut d).unwrap();
@@ -474,16 +293,7 @@ fn subtracks_nest_batch_add_and_delete_as_whole_subtrees() {
     h.apply(&mut d, Operation::AddTrack).unwrap(); // track 1, top level
     let empty = d.fingerprint();
     // 100 subtracks under track 0 in one step.
-    let first = match h
-        .apply(
-            &mut d,
-            Operation::AddSubtracks {
-                parent: 0,
-                count: 100,
-            },
-        )
-        .unwrap()
-    {
+    let first = match h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 100 }).unwrap() {
         Outcome::Track(i) => i,
         o => panic!("{o:?}"),
     };
@@ -493,14 +303,7 @@ fn subtracks_nest_batch_add_and_delete_as_whole_subtrees() {
     assert_eq!(d.track(1).unwrap().display_name(1), "Subtrack 1");
     assert_eq!(d.track(100).unwrap().display_name(100), "Subtrack 100");
     // Nested: 3 grandchildren under Subtrack 2 (index 2).
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 2,
-            count: 3,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 2, count: 3 }).unwrap();
     d.validate_hierarchy().unwrap();
     let rows = d.tree_rows();
     assert_eq!(rows[0], (0, true));
@@ -508,23 +311,11 @@ fn subtracks_nest_batch_add_and_delete_as_whole_subtrees() {
     assert_eq!(rows[3].0, 2);
     assert_eq!(d.subtree_end(0), 104);
     assert_eq!(d.children_of(2), vec![3, 4, 5]);
-    assert_eq!(
-        d.path_names(3),
-        vec![
-            "Track 1".to_string(),
-            "Subtrack 2".into(),
-            "Subtrack 1".into()
-        ]
-    );
+    assert_eq!(d.path_names(3), vec!["Track 1".to_string(), "Subtrack 2".into(), "Subtrack 1".into()]);
     // Notes in a grandchild, then delete the top parent: the whole subtree goes.
-    d.track_mut(4)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(0, 60, 0, 0)], false)
-        .unwrap();
+    d.track_mut(4).unwrap().notes.insert_sorted_batch(&[note(0, 60, 0, 0)], false).unwrap();
     let full = d.state_fingerprint();
-    h.apply(&mut d, Operation::DeleteTrack { index: 0 })
-        .unwrap();
+    h.apply(&mut d, Operation::DeleteTrack { index: 0 }).unwrap();
     assert_eq!(d.track_count(), 1, "only the other top-level track remains");
     d.validate_hierarchy().unwrap();
     h.undo(&mut d).unwrap();
@@ -536,8 +327,7 @@ fn subtracks_nest_batch_add_and_delete_as_whole_subtrees() {
     while h.undo(&mut d).unwrap().is_some() {}
     assert_eq!(d.track_count(), 1);
     h.redo(&mut d).unwrap();
-    // Musically identical (the next free track id stays higher: ids are never
-    // reused).
+    // Musically identical (the next free track id stays higher: ids are never reused).
     assert_eq!(d.fingerprint(), empty);
     assert_eq!(d.track_count(), 2);
 }
@@ -547,8 +337,7 @@ fn deep_hierarchies_are_handled_without_recursion() {
     let mut d = project();
     let mut h = History::default();
     for parent in 0..5_000 {
-        h.apply(&mut d, Operation::AddSubtracks { parent, count: 1 })
-            .unwrap();
+        h.apply(&mut d, Operation::AddSubtracks { parent, count: 1 }).unwrap();
     }
     assert_eq!(d.track_count(), 5_001);
     d.validate_hierarchy().unwrap();
@@ -556,8 +345,7 @@ fn deep_hierarchies_are_handled_without_recursion() {
     assert_eq!(d.subtree_end(0), 5_001);
     let back = roundtrip_lup(&d);
     assert_eq!(back.track_count(), 5_001);
-    h.apply(&mut d, Operation::DeleteTrack { index: 1 })
-        .unwrap();
+    h.apply(&mut d, Operation::DeleteTrack { index: 1 }).unwrap();
     assert_eq!(d.track_count(), 1);
 }
 
@@ -606,21 +394,11 @@ fn malformed_hierarchies_in_lup_files_are_refused_without_panicking() {
     let mut d = project();
     let mut h = History::default();
     h.apply(&mut d, Operation::AddTrack).unwrap(); // id 1
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap(); // id 2, child of 0, stored at index 1
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap(); // id 2, child of 0, stored at index 1
     let bytes = project_to_bytes(&d).unwrap();
     // The helper itself leaves a valid file valid.
     let same = set_parent_in_file(&bytes, 1, Some(0));
-    assert_eq!(
-        project_from_bytes(&same).unwrap().0.state_fingerprint(),
-        d.state_fingerprint()
-    );
+    assert_eq!(project_from_bytes(&same).unwrap().0.state_fingerprint(), d.state_fingerprint());
     // A → B and B → A: track 0 (id 0) names its own child (id 2) as parent.
     let cycle = set_parent_in_file(&bytes, 0, Some(2));
     assert!(project_from_bytes(&cycle).is_err());
@@ -653,13 +431,9 @@ fn legacy_v04_projects_migrate_to_top_level_tracks_with_inferred_subchannels() {
     single.on(0, 2, 60, 100).off(10, 2, 60, 0);
     let u = single.eot(20);
     let (doc, summary) = import_bytes(&smf(1, 480, &[t, u])).unwrap();
-    // The Open MIDI mapping summary (§72) reports what the file holds and what
-    // it became.
+    // The Open MIDI mapping summary (§72) reports what the file holds and what it became.
     assert_eq!(summary.source_chunks, 2);
-    assert_eq!(
-        summary.channels_used,
-        (1 << 0) | (1 << 2) | (1 << 4) | (1 << 9)
-    );
+    assert_eq!(summary.channels_used, (1 << 0) | (1 << 2) | (1 << 4) | (1 << 9));
     assert_eq!((summary.subchannel_count, summary.subtrack_count), (4, 0));
     assert_eq!(
         summary.structure_lines(),
@@ -671,12 +445,7 @@ fn legacy_v04_projects_migrate_to_top_level_tracks_with_inferred_subchannels() {
     assert_eq!(summary.structure_short(), "4 subchannel(s), 0 subtrack(s)");
     let a = doc.track(0).unwrap();
     assert_eq!(a.subchannels().len(), 3);
-    let chans: Vec<u8> = a
-        .subchannels()
-        .entries()
-        .iter()
-        .map(|e| e.midi_channel)
-        .collect();
+    let chans: Vec<u8> = a.subchannels().entries().iter().map(|e| e.midi_channel).collect();
     assert_eq!(chans, vec![0, 4, 9]);
     for n in a.notes.iter() {
         let want = match n.attrs.channel() {
@@ -712,54 +481,16 @@ fn structured_doc() -> PlumDocument {
     let mut d = project();
     let mut h = History::default();
     // Track 0: subchannels 0..20, several sharing MIDI channel 1.
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: (1..20).map(|i| sub(i, (i % 3) as u8)).collect(),
-        },
-    )
-    .unwrap();
-    let recs: Vec<NoteRecord> = (0..2000u64)
-        .map(|i| {
-            note(
-                i * 7,
-                40 + (i % 50) as u8,
-                ((i % 20) % 3) as u8,
-                (i % 20) as u32,
-            )
-        })
-        .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: (1..20).map(|i| sub(i, (i % 3) as u8)).collect() })
         .unwrap();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 3,
-        },
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 2,
-            count: 2,
-        },
-    )
-    .unwrap();
+    let recs: Vec<NoteRecord> =
+        (0..2000u64).map(|i| note(i * 7, 40 + (i % 50) as u8, ((i % 20) % 3) as u8, (i % 20) as u32)).collect();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 3 }).unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 2, count: 2 }).unwrap();
     for i in 1..d.track_count() {
-        let recs: Vec<NoteRecord> = (0..100u64)
-            .map(|k| note(k * 11 + i as u64, 60, (i % 16) as u8, 0))
-            .collect();
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        let recs: Vec<NoteRecord> = (0..100u64).map(|k| note(k * 11 + i as u64, 60, (i % 16) as u8, 0)).collect();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     d.validate_hierarchy().unwrap();
     d
@@ -780,44 +511,25 @@ fn structured_export_keeps_every_note_valid_channels_and_restores_exactly() {
         assert!((0x80..=0xEF).contains(&s), "{s:#x}");
     }
     let (back, summary) = import_bytes(&bytes).unwrap();
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .any(|w| w.user_message().contains("restored")),
-        "{:?}",
-        summary.warnings
-    );
+    assert!(summary.warnings.iter().any(|w| w.user_message().contains("restored")), "{:?}", summary.warnings);
     assert_eq!(back.track_count(), d.track_count());
     assert_eq!(back.tree_rows(), d.tree_rows());
     assert_eq!(multiset(&back), multiset(&d));
-    // The mapping summary counts the restored structure, and the file's chunks
-    // (extra layers included) as the source.
+    // The mapping summary counts the restored structure, and the file's chunks (extra layers included) as the source.
     let subs: usize = d.tracks().iter().map(|t| t.subchannels().len()).sum();
     let subtracks = d.tracks().iter().filter(|t| t.parent().is_some()).count();
     assert_eq!(summary.subchannel_count, subs);
     assert_eq!(summary.subtrack_count, subtracks);
     assert_eq!(summary.source_chunks, d.track_count() + 6);
     assert!(
-        summary.structure_lines()[1].contains(&format!(
-            "{} top-level track(s)",
-            d.track_count() - subtracks
-        )),
+        summary.structure_lines()[1].contains(&format!("{} top-level track(s)", d.track_count() - subtracks)),
         "{:?}",
         summary.structure_lines()
     );
     for (a, b) in back.tracks().iter().zip(d.tracks()) {
         assert_eq!(a.subchannels(), b.subchannels());
-        let mut x: Vec<(u64, u32, u32)> = a
-            .notes
-            .iter()
-            .map(|n| (n.start_tick, n.attrs.raw(), n.sub.0))
-            .collect();
-        let mut y: Vec<(u64, u32, u32)> = b
-            .notes
-            .iter()
-            .map(|n| (n.start_tick, n.attrs.raw(), n.sub.0))
-            .collect();
+        let mut x: Vec<(u64, u32, u32)> = a.notes.iter().map(|n| (n.start_tick, n.attrs.raw(), n.sub.0)).collect();
+        let mut y: Vec<(u64, u32, u32)> = b.notes.iter().map(|n| (n.start_tick, n.attrs.raw(), n.sub.0)).collect();
         x.sort_unstable();
         y.sort_unstable();
         assert_eq!(x, y, "every note keeps its subchannel");
@@ -832,26 +544,14 @@ fn structured_export_keeps_every_note_valid_channels_and_restores_exactly() {
 #[test]
 fn without_structure_data_the_same_file_opens_as_flat_tracks_with_all_notes() {
     let d = structured_doc();
-    let bytes = export(
-        &d,
-        ExportOptions {
-            structure_metadata: false,
-            ..ExportOptions::default()
-        },
-    );
+    let bytes = export(&d, ExportOptions { structure_metadata: false, ..ExportOptions::default() });
     let (back, _) = import_bytes(&bytes).unwrap();
     // Layers become their own tracks; nothing is nested; nothing is lost.
     assert_eq!(back.track_count(), d.track_count() + 6);
     assert!(back.tracks().iter().all(|t| t.parent().is_none()));
     assert_eq!(multiset(&back), multiset(&d));
     // Not keeping subchannels apart: one chunk per track, still every note.
-    let merged = export(
-        &d,
-        ExportOptions {
-            split_subchannels: false,
-            ..ExportOptions::default()
-        },
-    );
+    let merged = export(&d, ExportOptions { split_subchannels: false, ..ExportOptions::default() });
     let (m, _) = import_bytes(&merged).unwrap();
     assert_eq!(m.track_count(), d.track_count());
     assert_eq!(multiset(&m), multiset(&d));
@@ -868,20 +568,14 @@ fn damaged_structure_data_is_ignored_not_trusted() {
     let mut starts = Vec::new();
     while pos + 8 <= bytes.len() {
         starts.push(pos);
-        let len = u32::from_be_bytes([
-            bytes[pos + 4],
-            bytes[pos + 5],
-            bytes[pos + 6],
-            bytes[pos + 7],
-        ]) as usize;
+        let len = u32::from_be_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
         pos += 8 + len;
     }
     let mut cut = bytes[..*starts.last().unwrap()].to_vec();
     let n = u16::from_be_bytes([cut[10], cut[11]]) - 1;
     cut[10..12].copy_from_slice(&n.to_be_bytes());
-    // Re-number: point the second record at a node that does not exist by
-    // removing the parent chunk instead would also work; here a subtrack's
-    // parent is still present, so remove the FIRST chunk instead.
+    // Re-number: point the second record at a node that does not exist by removing the parent chunk instead would also
+    // work; here a subtrack's parent is still present, so remove the FIRST chunk instead.
     let first = starts[0];
     let second = starts[1];
     let mut no_first = bytes[..first].to_vec();
@@ -889,14 +583,7 @@ fn damaged_structure_data_is_ignored_not_trusted() {
     let n2 = u16::from_be_bytes([no_first[10], no_first[11]]) - 1;
     no_first[10..12].copy_from_slice(&n2.to_be_bytes());
     let (back, summary) = import_bytes(&no_first).unwrap();
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .any(|w| w.user_message().contains("ignored")),
-        "{:?}",
-        summary.warnings
-    );
+    assert!(summary.warnings.iter().any(|w| w.user_message().contains("ignored")), "{:?}", summary.warnings);
     assert!(back.tracks().iter().all(|t| t.parent().is_none()));
     back.validate_hierarchy().unwrap();
     // Foreign files never get a fabricated hierarchy.
@@ -909,8 +596,7 @@ fn damaged_structure_data_is_ignored_not_trusted() {
 
 use plumspirit_engine::midi::merge::{ConductorPolicy, MergeMode, MergeOptions, prepare_merge};
 
-/// Source: Track A (ch 1), Track B (ch 1), Track C (ch 2 and 3), with a tempo
-/// change and a marker in the tempo track.
+/// Source: Track A (ch 1), Track B (ch 1), Track C (ch 2 and 3), with a tempo change and a marker in the tempo track.
 fn source_smf(ppqn: u16) -> Vec<u8> {
     let p = u64::from(ppqn);
     let mut tempo = TrackBytes::new();
@@ -920,10 +606,7 @@ fn source_smf(ppqn: u16) -> Vec<u8> {
     let t0 = tempo.eot(p * 8);
     let mut a = TrackBytes::new();
     a.meta(0, 0x03, b"Lead");
-    a.on(0, 0, 60, 100)
-        .off(p, 0, 60, 0)
-        .on(p, 0, 62, 90)
-        .off(p * 2, 0, 62, 0);
+    a.on(0, 0, 60, 100).off(p, 0, 60, 0).on(p, 0, 62, 90).off(p * 2, 0, 62, 0);
     let ta = a.eot(p * 2);
     let mut b = TrackBytes::new();
     b.meta(0, 0x03, b"Bass");
@@ -931,9 +614,7 @@ fn source_smf(ppqn: u16) -> Vec<u8> {
     let tb = b.eot(p * 2);
     let mut c = TrackBytes::new();
     c.meta(0, 0x03, b"Pad");
-    c.on(3, 1, 64, 80)
-        .on(3, 2, 67, 80)
-        .ev(p / 2, &[0xB1, 7, 90]);
+    c.on(3, 1, 64, 80).on(3, 2, 67, 80).ev(p / 2, &[0xB1, 7, 90]);
     c.off(p * 3, 1, 64, 0).off(p * 3, 2, 67, 0);
     let tc = c.eot(p * 3);
     smf(1, ppqn, &[t0, ta, tb, tc])
@@ -941,11 +622,7 @@ fn source_smf(ppqn: u16) -> Vec<u8> {
 
 fn dest_project(ppqn: u32) -> PlumDocument {
     let mut d = PlumDocument::new_project("Merge".into(), Bpm::DEFAULT, ppqn);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(0, 72, 5, 0)], false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(0, 72, 5, 0)], false).unwrap();
     d
 }
 
@@ -955,17 +632,9 @@ fn import_into_track_as_subtracks_creates_one_child_per_source_track() {
     let mut d = dest_project(960);
     let before = d.state_fingerprint();
     let music = d.fingerprint();
-    let p = prepare_merge(
-        &d,
-        0,
-        &src,
-        MergeOptions {
-            mode: MergeMode::AsSubtracks,
-            policy: ConductorPolicy::Keep,
-            at: 0,
-        },
-    )
-    .unwrap();
+    let p =
+        prepare_merge(&d, 0, &src, MergeOptions { mode: MergeMode::AsSubtracks, policy: ConductorPolicy::Keep, at: 0 })
+            .unwrap();
     // Preparing changed nothing (Cancel = drop the prepared result).
     assert_eq!(d.state_fingerprint(), before);
     assert_eq!(p.summary.new_subtracks, 3, "{:?}", p.summary);
@@ -976,9 +645,7 @@ fn import_into_track_as_subtracks_creates_one_child_per_source_track() {
     assert_eq!(h.undo_len(), 1, "one undo step");
     assert_eq!(d.track_count(), 4);
     assert_eq!(d.children_of(0), vec![1, 2, 3]);
-    let names: Vec<String> = (1..4)
-        .map(|i| d.track(i).unwrap().display_name(i))
-        .collect();
+    let names: Vec<String> = (1..4).map(|i| d.track(i).unwrap().display_name(i)).collect();
     assert_eq!(names, ["Lead", "Bass", "Pad"]);
     // Pad has two subchannels (channels 2 and 3).
     assert_eq!(d.track(3).unwrap().subchannels().len(), 2);
@@ -987,8 +654,7 @@ fn import_into_track_as_subtracks_creates_one_child_per_source_track() {
     assert_eq!(d.conductor().tempo_points().len(), 1);
     assert_eq!(d.conductor().markers().len(), 1);
     h.undo(&mut d).unwrap();
-    // Everything inserted is gone (track ids are never reused, so only the
-    // next free id differs).
+    // Everything inserted is gone (track ids are never reused, so only the next free id differs).
     assert_eq!(d.fingerprint(), music);
     assert_eq!(d.track_count(), 1);
     assert!(d.conductor().markers().is_empty());
@@ -1006,11 +672,7 @@ fn import_into_track_as_subchannels_keeps_sources_apart_and_channels_intact() {
         &d,
         0,
         &src,
-        MergeOptions {
-            mode: MergeMode::AsSubchannels,
-            policy: ConductorPolicy::Ignore,
-            at: 0,
-        },
+        MergeOptions { mode: MergeMode::AsSubchannels, policy: ConductorPolicy::Ignore, at: 0 },
     )
     .unwrap();
     assert_eq!(p.summary.new_subchannels, 4);
@@ -1020,10 +682,8 @@ fn import_into_track_as_subchannels_keeps_sources_apart_and_channels_intact() {
     let t = d.track(0).unwrap();
     assert_eq!(d.track_count(), 1);
     assert_eq!(t.subchannels().len(), 5);
-    let names: Vec<(String, u8)> = t.subchannels().entries()[1..]
-        .iter()
-        .map(|s| (s.display_name(), s.midi_channel))
-        .collect();
+    let names: Vec<(String, u8)> =
+        t.subchannels().entries()[1..].iter().map(|s| (s.display_name(), s.midi_channel)).collect();
     assert_eq!(
         names,
         [
@@ -1043,10 +703,12 @@ fn import_into_track_as_subchannels_keeps_sources_apart_and_channels_intact() {
         assert!(n.attrs.channel() <= 15);
     }
     // The CC of the Pad track was merged into the destination's events.
-    assert!(t.events.events().iter().any(|e| matches!(
-        e.kind,
-        plumspirit_engine::model::RawKind::Channel { status: 0xB1, .. }
-    )));
+    assert!(
+        t.events
+            .events()
+            .iter()
+            .any(|e| matches!(e.kind, plumspirit_engine::model::RawKind::Channel { status: 0xB1, .. }))
+    );
     assert_eq!(d.conductor().tempo_points().len(), 1);
     assert!(d.conductor().markers().is_empty(), "Ignore adds nothing");
     h.undo(&mut d).unwrap();
@@ -1060,11 +722,7 @@ fn import_into_track_converts_ppqn_exactly_with_documented_rounding() {
     // 480 → 960: exact doubling.
     let (src, _) = import_bytes(&source_smf(480)).unwrap();
     let d = dest_project(960);
-    let opts = MergeOptions {
-        mode: MergeMode::AsSubtracks,
-        policy: ConductorPolicy::Ignore,
-        at: 960,
-    };
+    let opts = MergeOptions { mode: MergeMode::AsSubtracks, policy: ConductorPolicy::Ignore, at: 960 };
     let p = prepare_merge(&d, 0, &src, opts).unwrap();
     assert_eq!(p.summary.ppqn, Some((480, 960)));
     assert_eq!(p.summary.notes_rounded, 0);
@@ -1085,13 +743,7 @@ fn import_into_track_converts_ppqn_exactly_with_documented_rounding() {
     let bass = d3.track(2).unwrap().notes.iter().next().unwrap();
     // 1 × 480/960 = 0.5 → 1 (half up); end 961 → 480.5 → 481.
     assert_eq!((bass.start_tick, bass.end_tick()), (1, 481));
-    let pad: Vec<u64> = d3
-        .track(3)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| n.start_tick)
-        .collect();
+    let pad: Vec<u64> = d3.track(3).unwrap().notes.iter().map(|n| n.start_tick).collect();
     assert_eq!(pad, vec![2, 2]); // 3 → 1.5 → 2
 }
 
@@ -1101,17 +753,7 @@ fn conductor_merge_policies_never_duplicate_the_tempo_map() {
     let base = dest_project(960);
     let run = |policy: ConductorPolicy| {
         let mut d = base.clone();
-        let p = prepare_merge(
-            &d,
-            0,
-            &src,
-            MergeOptions {
-                mode: MergeMode::AsSubtracks,
-                policy,
-                at: 0,
-            },
-        )
-        .unwrap();
+        let p = prepare_merge(&d, 0, &src, MergeOptions { mode: MergeMode::AsSubtracks, policy, at: 0 }).unwrap();
         let summary = p.summary.clone();
         History::default().apply(&mut d, p.operation).unwrap();
         (d, summary)
@@ -1134,11 +776,7 @@ fn conductor_merge_policies_never_duplicate_the_tempo_map() {
         &twice,
         0,
         &src,
-        MergeOptions {
-            mode: MergeMode::AsSubtracks,
-            policy: ConductorPolicy::Merge,
-            at: 0,
-        },
+        MergeOptions { mode: MergeMode::AsSubtracks, policy: ConductorPolicy::Merge, at: 0 },
     )
     .unwrap();
     History::default().apply(&mut twice, p.operation).unwrap();
@@ -1147,30 +785,16 @@ fn conductor_merge_policies_never_duplicate_the_tempo_map() {
     let mut other = base.clone();
     let e = other
         .conductor()
-        .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(
-            Bpm::parse("99").unwrap(),
-        ))
+        .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(Bpm::parse("99").unwrap()))
         .unwrap();
-    History::default()
-        .apply(
-            &mut other,
-            Operation::Conductor {
-                edit: e,
-                label: "Tempo",
-            },
-        )
-        .unwrap();
+    History::default().apply(&mut other, Operation::Conductor { edit: e, label: "Tempo" }).unwrap();
     let mut src2 = src.clone();
     let _ = &mut src2;
     let p = prepare_merge(
         &other,
         0,
         &src,
-        MergeOptions {
-            mode: MergeMode::AsSubtracks,
-            policy: ConductorPolicy::Merge,
-            at: 0,
-        },
+        MergeOptions { mode: MergeMode::AsSubtracks, policy: ConductorPolicy::Merge, at: 0 },
     )
     .unwrap();
     assert_eq!(p.summary.conflict_count, 1, "{:?}", p.summary);
@@ -1183,17 +807,9 @@ fn smpte_and_format_2_merges_are_refused_with_an_explanation() {
     let smpte = smf(1, 0xE728, &[t.eot(20)]); // 25 fps, 40 ticks/frame
     let (src, _) = import_bytes(&smpte).unwrap();
     let d = dest_project(960);
-    let e = prepare_merge(
-        &d,
-        0,
-        &src,
-        MergeOptions {
-            mode: MergeMode::AsSubtracks,
-            policy: ConductorPolicy::Keep,
-            at: 0,
-        },
-    )
-    .unwrap_err();
+    let e =
+        prepare_merge(&d, 0, &src, MergeOptions { mode: MergeMode::AsSubtracks, policy: ConductorPolicy::Keep, at: 0 })
+            .unwrap_err();
     assert!(e.contains("SMPTE"), "{e}");
 }
 
@@ -1201,52 +817,29 @@ fn smpte_and_format_2_merges_are_refused_with_an_explanation() {
 
 use plumspirit_engine::editor::EditControl;
 use plumspirit_engine::editor::factor::ExactFactor;
-use plumspirit_engine::editor::preview::{
-    NoteKernel, PreviewGeneration, PreviewScope, summarize, visible_preview,
-};
+use plumspirit_engine::editor::preview::{NoteKernel, PreviewGeneration, PreviewScope, summarize, visible_preview};
 use plumspirit_engine::editor::quantize::{QuantizeMode, QuantizeSpec, prepare_quantize};
-use plumspirit_engine::editor::transforms::{
-    prepare_flip_x, prepare_scale_x, prepare_scale_y, scale_y_kernel,
-};
+use plumspirit_engine::editor::transforms::{prepare_flip_x, prepare_scale_x, prepare_scale_y, scale_y_kernel};
 use std::sync::atomic::AtomicBool;
 
 fn preview_doc(n: u64) -> PlumDocument {
     let mut d = project();
     let recs: Vec<NoteRecord> = (0..n)
         .map(|i| {
-            let mut r = note(
-                1000 + i * 37 + (i % 7),
-                30 + (i % 60) as u8,
-                (i % 16) as u8,
-                0,
-            );
+            let mut r = note(1000 + i * 37 + (i % 7), 30 + (i % 60) as u8, (i % 16) as u8, 0);
             r.duration_ticks = 20 + (i % 90);
             r
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
 /// Applies `edit` and returns the multiset of the track's notes.
-fn applied(
-    mut d: PlumDocument,
-    edit: plumspirit_engine::editor::PreparedEdit,
-) -> Vec<(u64, u64, u32)> {
-    History::default()
-        .apply(&mut d, Operation::Prepared { edit, label: "T" })
-        .unwrap();
-    let mut v: Vec<_> = d
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw()))
-        .collect();
+fn applied(mut d: PlumDocument, edit: plumspirit_engine::editor::PreparedEdit) -> Vec<(u64, u64, u32)> {
+    History::default().apply(&mut d, Operation::Prepared { edit, label: "T" }).unwrap();
+    let mut v: Vec<_> =
+        d.track(0).unwrap().notes.iter().map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw())).collect();
     v.sort_unstable();
     v
 }
@@ -1255,18 +848,10 @@ fn applied(
 fn previewed(d: &PlumDocument, k: &NoteKernel) -> Vec<(u64, u64, u32)> {
     let t = d.track(0).unwrap();
     let mut v = Vec::new();
-    let (n, cut) = visible_preview(
-        t,
-        k,
-        PreviewScope::Selected,
-        0,
-        u64::MAX,
-        usize::MAX,
-        |_, q| {
-            let q = q.expect("no note is removed");
-            v.push((q.start_tick, q.duration_ticks, q.attrs.raw()))
-        },
-    );
+    let (n, cut) = visible_preview(t, k, PreviewScope::Selected, 0, u64::MAX, usize::MAX, |_, q| {
+        let q = q.expect("no note is removed");
+        v.push((q.start_tick, q.duration_ticks, q.attrs.raw()))
+    });
     assert!(!cut);
     assert_eq!(n, t.notes.selected_count());
     v.sort_unstable();
@@ -1285,48 +870,25 @@ fn preview_equals_apply_and_never_changes_the_document() {
     let b = t.notes.selection_bounds().unwrap();
     let never = AtomicBool::new(false);
     let cases: Vec<(NoteKernel, plumspirit_engine::editor::PreparedEdit)> = vec![
-        (
-            NoteKernel::flip_x(&b),
-            prepare_flip_x(&base, 0, EditControl::default()).unwrap(),
-        ),
+        (NoteKernel::flip_x(&b), prepare_flip_x(&base, 0, EditControl::default()).unwrap()),
         (
             NoteKernel::scale_x(&b, &ExactFactor::parse("2.5").unwrap()).unwrap(),
-            prepare_scale_x(
-                &base,
-                0,
-                &ExactFactor::parse("2.5").unwrap(),
-                EditControl::default(),
-            )
-            .unwrap(),
+            prepare_scale_x(&base, 0, &ExactFactor::parse("2.5").unwrap(), EditControl::default()).unwrap(),
         ),
         (
             NoteKernel::scale_x(&b, &ExactFactor::parse("0.333").unwrap()).unwrap(),
-            prepare_scale_x(
-                &base,
-                0,
-                &ExactFactor::parse("0.333").unwrap(),
-                EditControl::default(),
-            )
-            .unwrap(),
+            prepare_scale_x(&base, 0, &ExactFactor::parse("0.333").unwrap(), EditControl::default()).unwrap(),
         ),
         (
             scale_y_kernel(t, &ExactFactor::parse("-0.5").unwrap(), Default::default()).unwrap(),
             prepare_scale_y(&base, 0, &ExactFactor::parse("-0.5").unwrap()).unwrap(),
         ),
         (
-            NoteKernel::Quantize(QuantizeSpec {
-                mode: QuantizeMode::Both,
-                grid: 240,
-                origin: 0,
-            }),
+            NoteKernel::Quantize(QuantizeSpec { mode: QuantizeMode::Both, grid: 240, origin: 0 }),
             prepare_quantize(
                 &base,
                 0,
-                &QuantizeSpec {
-                    mode: QuantizeMode::Both,
-                    grid: 240,
-                    origin: 0,
-                },
+                &QuantizeSpec { mode: QuantizeMode::Both, grid: 240, origin: 0 },
                 EditControl::default(),
             )
             .unwrap(),
@@ -1353,19 +915,11 @@ fn visible_preview_visits_only_notes_near_the_viewport() {
     let k = NoteKernel::scale_x(&b, &ExactFactor::parse("2").unwrap()).unwrap();
     // A viewport of 10,000 ticks after scaling covers ~5,000 source ticks ≈ 135 notes.
     let mut visited = 0;
-    let (n, cut) = visible_preview(
-        t,
-        &k,
-        PreviewScope::Selected,
-        1_000_000,
-        1_010_000,
-        50_000,
-        |_, q| {
-            let q = q.expect("no note is removed");
-            visited += 1;
-            assert!(q.start_tick <= 1_010_000 && q.end_tick().unwrap() >= 1_000_000);
-        },
-    );
+    let (n, cut) = visible_preview(t, &k, PreviewScope::Selected, 1_000_000, 1_010_000, 50_000, |_, q| {
+        let q = q.expect("no note is removed");
+        visited += 1;
+        assert!(q.start_tick <= 1_010_000 && q.end_tick().unwrap() >= 1_000_000);
+    });
     assert!(!cut);
     assert_eq!(n, visited);
     assert!(n > 50 && n < 400, "{n}");
@@ -1415,54 +969,26 @@ fn gate_and_velocity_field_previews_equal_what_the_fields_commit() {
     let commit = |op: Operation| {
         let mut d = base.clone();
         History::default().apply(&mut d, op).unwrap();
-        let mut v: Vec<_> = d
-            .track(0)
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw()))
-            .collect();
+        let mut v: Vec<_> =
+            d.track(0).unwrap().notes.iter().map(|n| (n.start_tick, n.duration_ticks, n.attrs.raw())).collect();
         v.sort_unstable();
         v
     };
     assert_eq!(
         previewed(&base, &NoteKernel::SetDuration(777)),
-        commit(Operation::SetDuration {
-            track: 0.into(),
-            duration: 777
-        })
+        commit(Operation::SetDuration { track: 0.into(), duration: 777 })
     );
     assert_eq!(
         previewed(&base, &NoteKernel::SetVelocity(9)),
-        commit(Operation::SetVelocity {
-            track: 0.into(),
-            velocity: 9
-        })
+        commit(Operation::SetVelocity { track: 0.into(), velocity: 9 })
     );
     assert_eq!(base.state_fingerprint(), fp);
     // Invalid values are refused by both.
     let t = base.track(0).unwrap();
     let never = AtomicBool::new(false);
+    assert!(summarize(t, &NoteKernel::SetDuration(0), PreviewScope::Selected, &never).error.is_some());
     assert!(
-        summarize(
-            t,
-            &NoteKernel::SetDuration(0),
-            PreviewScope::Selected,
-            &never
-        )
-        .error
-        .is_some()
-    );
-    assert!(
-        History::default()
-            .apply(
-                &mut base.clone(),
-                Operation::SetDuration {
-                    track: 0.into(),
-                    duration: 0
-                }
-            )
-            .is_err()
+        History::default().apply(&mut base.clone(), Operation::SetDuration { track: 0.into(), duration: 0 }).is_err()
     );
 }
 
@@ -1496,9 +1022,7 @@ fn correction_preview_shows_exactly_how_notes_play_and_finds_every_visible_one()
             let r = v.record();
             match (k.outcome(&r).unwrap(), c.note(r)) {
                 (KernelOutcome::Note(a), Corrected::Note { note, .. }) => assert_eq!(a, note),
-                (KernelOutcome::Removed, Corrected::OutsideRange | Corrected::PitchOverflow) => {
-                    removed += 1
-                }
+                (KernelOutcome::Removed, Corrected::OutsideRange | Corrected::PitchOverflow) => removed += 1,
                 other => panic!("{other:?}"),
             }
         }
@@ -1509,9 +1033,7 @@ fn correction_preview_shows_exactly_how_notes_play_and_finds_every_visible_one()
         // a viewport is visited: compare with a full scan.
         for (t0, t1) in [(200_000u64, 210_000u64), (0, 5_000), (700_000, 800_000)] {
             let mut seen = 0usize;
-            visible_preview(t, &k, PreviewScope::All, t0, t1, usize::MAX, |_, _| {
-                seen += 1
-            });
+            visible_preview(t, &k, PreviewScope::All, t0, t1, usize::MAX, |_, _| seen += 1);
             let want = t
                 .notes
                 .iter()
@@ -1532,59 +1054,31 @@ fn correction_preview_shows_exactly_how_notes_play_and_finds_every_visible_one()
 
 #[test]
 fn onion_layers_order_by_visible_density_with_stable_ties_and_persist() {
-    use plumspirit_engine::model::project::{
-        DensityBasis, OnionMode, OnionOrder, order_onion_layers,
-    };
+    use plumspirit_engine::model::project::{DensityBasis, OnionMode, OnionOrder, order_onion_layers};
     // Back-to-front drawing order: Dense First draws the densest last (in front).
     let sources = [3usize, 5, 7, 9];
     let counts = [10usize, 500, 10, 0];
-    assert_eq!(
-        order_onion_layers(OnionOrder::DenseFirst, &sources, &counts),
-        vec![9, 7, 3, 5]
-    );
-    assert_eq!(
-        order_onion_layers(OnionOrder::SparseFirst, &sources, &counts),
-        vec![5, 7, 3, 9]
-    );
-    assert_eq!(
-        order_onion_layers(OnionOrder::Project, &sources, &counts),
-        sources.to_vec()
-    );
+    assert_eq!(order_onion_layers(OnionOrder::DenseFirst, &sources, &counts), vec![9, 7, 3, 5]);
+    assert_eq!(order_onion_layers(OnionOrder::SparseFirst, &sources, &counts), vec![5, 7, 3, 9]);
+    assert_eq!(order_onion_layers(OnionOrder::Project, &sources, &counts), sources.to_vec());
     // Ties keep project order deterministically (the earlier track in front),
     // whatever order the counts arrive in, run after run.
     for _ in 0..3 {
-        assert_eq!(
-            order_onion_layers(OnionOrder::DenseFirst, &[1, 2, 3], &[4, 4, 4]),
-            vec![3, 2, 1]
-        );
+        assert_eq!(order_onion_layers(OnionOrder::DenseFirst, &[1, 2, 3], &[4, 4, 4]), vec![3, 2, 1]);
     }
 
-    // Subtracks are independent sources: a parent's density is its own notes
-    // only (no double counting of its children).
+    // Subtracks are independent sources: a parent's density is its own notes only (no double counting of its children).
     let mut d = project();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 2,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 2 }).unwrap();
     let fill = |d: &mut PlumDocument, i: usize, n: u64, step: u64| {
         let recs: Vec<NoteRecord> = (0..n).map(|k| note(k * step, 60, 0, 0)).collect();
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     };
     fill(&mut d, 0, 10, 100); // parent: 10 notes in 0..1000
     fill(&mut d, 1, 300, 10); // subtrack 1: 300 notes in 0..3000
     fill(&mut d, 2, 50, 1000); // subtrack 2: 50 notes in 0..50,000
-    let count = |d: &PlumDocument, i: usize, t0: u64, t1: u64| {
-        d.track(i).unwrap().notes.count_starting_in(t0, t1)
-    };
+    let count = |d: &PlumDocument, i: usize, t0: u64, t1: u64| d.track(i).unwrap().notes.count_starting_in(t0, t1);
     assert_eq!(count(&d, 0, 0, 999), 10);
     let visible = |t0, t1| {
         let c: Vec<usize> = (0..3).map(|i| count(&d, i, t0, t1)).collect();
@@ -1622,21 +1116,11 @@ fn exports_keep_every_channel_in_the_midi_range_for_every_channel_layout() {
     type Layout = (&'static str, Vec<(u32, u8)>, fn(u64) -> (u8, u32));
     let layouts: Vec<Layout> = vec![
         ("one physical channel", vec![], |_| (0, 0)),
-        (
-            "all 16 channels",
-            (1..16).map(|i| (i, i as u8)).collect(),
-            |k| ((k % 16) as u8, (k % 16) as u32),
-        ),
-        (
-            "40 subchannels over 16 channels",
-            (1..40).map(|i| (i, (i % 16) as u8)).collect(),
-            |k| (((k % 40) % 16) as u8, (k % 40) as u32),
-        ),
-        (
-            "300 subchannels repeating channel 10",
-            (1..300).map(|i| (i, 9)).collect(),
-            |k| (9, (k % 300) as u32),
-        ),
+        ("all 16 channels", (1..16).map(|i| (i, i as u8)).collect(), |k| ((k % 16) as u8, (k % 16) as u32)),
+        ("40 subchannels over 16 channels", (1..40).map(|i| (i, (i % 16) as u8)).collect(), |k| {
+            (((k % 40) % 16) as u8, (k % 40) as u32)
+        }),
+        ("300 subchannels repeating channel 10", (1..300).map(|i| (i, 9)).collect(), |k| (9, (k % 300) as u32)),
     ];
     for (name, subs, of) in layouts {
         let mut d = project();
@@ -1644,10 +1128,7 @@ fn exports_keep_every_channel_in_the_midi_range_for_every_channel_layout() {
             History::default()
                 .apply(
                     &mut d,
-                    Operation::AddSubchannels {
-                        track: 0,
-                        subs: subs.iter().map(|&(i, c)| sub(i, c)).collect(),
-                    },
+                    Operation::AddSubchannels { track: 0, subs: subs.iter().map(|&(i, c)| sub(i, c)).collect() },
                 )
                 .unwrap();
         }
@@ -1658,22 +1139,11 @@ fn exports_keep_every_channel_in_the_midi_range_for_every_channel_layout() {
                 note(k * 5, 30 + (k % 70) as u8, ch, s)
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         for options in [
             ExportOptions::default(),
-            ExportOptions {
-                structure_metadata: false,
-                ..ExportOptions::default()
-            },
-            ExportOptions {
-                split_subchannels: false,
-                structure_metadata: false,
-                ..ExportOptions::default()
-            },
+            ExportOptions { structure_metadata: false, ..ExportOptions::default() },
+            ExportOptions { split_subchannels: false, structure_metadata: false, ..ExportOptions::default() },
         ] {
             let bytes = export(&d, options);
             let statuses = channel_statuses(&bytes);
@@ -1681,11 +1151,8 @@ fn exports_keep_every_channel_in_the_midi_range_for_every_channel_layout() {
             // Every channel message is a valid status with a channel 1–16, and
             // the note channels are exactly the ones the notes carry.
             assert!(statuses.iter().all(|s| (0x80..=0xEF).contains(s)), "{name}");
-            let mut used: Vec<u8> = statuses
-                .iter()
-                .filter(|s| matches!(*s & 0xF0, 0x80 | 0x90))
-                .map(|s| s & 0x0F)
-                .collect();
+            let mut used: Vec<u8> =
+                statuses.iter().filter(|s| matches!(*s & 0xF0, 0x80 | 0x90)).map(|s| s & 0x0F).collect();
             used.sort_unstable();
             used.dedup();
             let mut want: Vec<u8> = recs.iter().map(|r| r.attrs.channel()).collect();
@@ -1704,38 +1171,18 @@ fn notes_in_subchannels_missing_from_the_table_still_save_and_export_loadably() 
     // A hand-built document (or a bug) can give notes subchannel ids the track's
     // table lacks; saving and exporting must still produce files that open.
     let mut d = project();
-    let recs: Vec<NoteRecord> = (0..64u64)
-        .map(|i| note(i * 10, 60, (i % 4) as u8, (i % 4) as u32 * 7))
-        .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    let recs: Vec<NoteRecord> = (0..64u64).map(|i| note(i * 10, 60, (i % 4) as u8, (i % 4) as u32 * 7)).collect();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     assert_eq!(d.track(0).unwrap().subchannels().len(), 1);
     let bytes = project_to_bytes(&d).unwrap();
     let (back, _) = project_from_bytes(&bytes).unwrap();
-    let ids: Vec<u32> = back
-        .track(0)
-        .unwrap()
-        .subchannels()
-        .entries()
-        .iter()
-        .map(|e| e.id.0)
-        .collect();
+    let ids: Vec<u32> = back.track(0).unwrap().subchannels().entries().iter().map(|e| e.id.0).collect();
     assert_eq!(ids, vec![0, 7, 14, 21]);
     assert_eq!(multiset(&back), multiset(&d));
     // MIDI: the structure records list the same subchannels and restore.
     let midi = export(&d, ExportOptions::default());
     let (m, summary) = import_bytes(&midi).unwrap();
-    assert!(
-        summary
-            .warnings
-            .iter()
-            .all(|w| !w.user_message().contains("ignored")),
-        "{:?}",
-        summary.warnings
-    );
+    assert!(summary.warnings.iter().all(|w| !w.user_message().contains("ignored")), "{:?}", summary.warnings);
     assert_eq!(m.track(0).unwrap().subchannels().len(), 4);
     assert_eq!(multiset(&m), multiset(&d));
 }
@@ -1752,20 +1199,9 @@ fn a_project_saved_by_v04_opens_with_inferred_subchannels_and_exports_like_v04()
     assert_eq!(d.note_count(), 32);
     // Track 1: channels 1, 5, 10 → three subchannels "Ch 1/5/10", notes in them.
     let a = d.track(0).unwrap();
-    let subs: Vec<(u32, u8, Option<&str>)> = a
-        .subchannels()
-        .entries()
-        .iter()
-        .map(|e| (e.id.0, e.midi_channel, e.name.as_deref()))
-        .collect();
-    assert_eq!(
-        subs,
-        vec![
-            (0, 0, Some("Ch 1")),
-            (1, 4, Some("Ch 5")),
-            (2, 9, Some("Ch 10"))
-        ]
-    );
+    let subs: Vec<(u32, u8, Option<&str>)> =
+        a.subchannels().entries().iter().map(|e| (e.id.0, e.midi_channel, e.name.as_deref())).collect();
+    assert_eq!(subs, vec![(0, 0, Some("Ch 1")), (1, 4, Some("Ch 5")), (2, 9, Some("Ch 10"))]);
     for v in a.notes.iter() {
         let want = match v.attrs.channel() {
             0 => 0,
@@ -1775,8 +1211,7 @@ fn a_project_saved_by_v04_opens_with_inferred_subchannels_and_exports_like_v04()
         };
         assert_eq!(v.sub.0, want);
     }
-    // Track 2: one channel → the main subchannel on its channel for new notes;
-    // its v0.4 properties are kept.
+    // Track 2: one channel → the main subchannel on its channel for new notes; its v0.4 properties are kept.
     let b = d.track(1).unwrap();
     assert_eq!(b.subchannels().len(), 1);
     assert_eq!(b.subchannels().entries()[0].midi_channel, 2);
@@ -1789,20 +1224,12 @@ fn a_project_saved_by_v04_opens_with_inferred_subchannels_and_exports_like_v04()
     let o = &d.project().onion;
     assert_eq!(o.opacity, 50);
     assert_eq!(o.specific, vec![b.id()]);
-    assert_eq!(
-        o.order,
-        plumspirit_engine::model::project::OnionOrder::Project
-    );
-    // Exported by v0.5 exactly as v0.4 exported it (flat, inferable: no
-    // PlumSpirit structure data).
+    assert_eq!(o.order, plumspirit_engine::model::project::OnionOrder::Project);
+    // Exported by v0.5 exactly as v0.4 exported it (flat, inferable: no PlumSpirit structure data).
     let plan = plan_export_with(&d, ExportOptions::default());
     assert!(!plan.structure.metadata);
     let midi = export_to_bytes_with(&d, &plan).unwrap();
-    assert_eq!(
-        midi.as_slice(),
-        v04_midi.as_slice(),
-        "export differs from v0.4's"
-    );
+    assert_eq!(midi.as_slice(), v04_midi.as_slice(), "export differs from v0.4's");
     // Saving writes version 4; reopening is exact.
     let back = roundtrip_lup(&d);
     assert_eq!(back.track(0).unwrap().subchannels(), a.subchannels());
@@ -1815,35 +1242,11 @@ fn unnamed_tracks_keep_their_numbers_when_subtracks_are_added() {
     h.apply(&mut d, Operation::AddTrack).unwrap();
     h.apply(&mut d, Operation::AddTrack).unwrap();
     assert_eq!(d.track_labels(), vec!["Track 1", "Track 2", "Track 3"]);
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 2,
-        },
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 4,
-            count: 1,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 2 }).unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 4, count: 1 }).unwrap();
     // Track 2 and 3 are still "Track 2" and "Track 3" (not renumbered by the
     // subtracks above them); subtracks are numbered among their siblings.
-    assert_eq!(
-        d.track_labels(),
-        vec![
-            "Track 1",
-            "Subtrack 1",
-            "Subtrack 2",
-            "Track 2",
-            "Track 3",
-            "Subtrack 1"
-        ]
-    );
+    assert_eq!(d.track_labels(), vec!["Track 1", "Subtrack 1", "Subtrack 2", "Track 2", "Track 3", "Subtrack 1"]);
     assert_eq!(d.track_label(4), "Track 3");
     assert_eq!(d.track_ordinals(), vec![1, 1, 2, 2, 3, 1]);
 }
@@ -1885,47 +1288,14 @@ fn playback_includes_every_subtrack_once_and_mute_is_per_track() {
     // subchannel sharing a MIDI channel with another.
     let mut d = project();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 2,
-        },
-    )
-    .unwrap();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 1,
-            count: 1,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 2 }).unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 1, count: 1 }).unwrap();
     assert_eq!(d.tree_rows()[2].0, 2);
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![sub(1, 0)],
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![sub(1, 0)] }).unwrap();
     for (i, pitch) in [(0usize, 60u8), (1, 62), (2, 64), (3, 65)] {
-        let recs: Vec<NoteRecord> = (0..4u64)
-            .map(|k| {
-                note(
-                    k * 480,
-                    pitch,
-                    i as u8,
-                    if i == 0 { (k % 2) as u32 } else { 0 },
-                )
-            })
-            .collect();
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        let recs: Vec<NoteRecord> =
+            (0..4u64).map(|k| note(k * 480, pitch, i as u8, if i == 0 { (k % 2) as u32 } else { 0 })).collect();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     let all = played(&d);
     assert_eq!(all.len(), 16, "every note of every subtrack exactly once");
@@ -1987,35 +1357,16 @@ fn muting_a_parent_never_cuts_a_child_note_on_the_same_channel_and_key() {
     // is long and ends inside the child's note.
     let mut d = project();
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 1,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1 }).unwrap();
     d.track_mut(0)
         .unwrap()
         .notes
-        .insert_sorted_batch(
-            &[NoteRecord {
-                duration_ticks: 1_440,
-                ..note(0, 60, 0, 0)
-            }],
-            false,
-        )
+        .insert_sorted_batch(&[NoteRecord { duration_ticks: 1_440, ..note(0, 60, 0, 0) }], false)
         .unwrap();
     d.track_mut(1)
         .unwrap()
         .notes
-        .insert_sorted_batch(
-            &[NoteRecord {
-                duration_ticks: 1_920,
-                ..note(960, 60, 0, 0)
-            }],
-            false,
-        )
+        .insert_sorted_batch(&[NoteRecord { duration_ticks: 1_920, ..note(960, 60, 0, 0) }], false)
         .unwrap();
     let child_alone = {
         let mut c = d.clone();

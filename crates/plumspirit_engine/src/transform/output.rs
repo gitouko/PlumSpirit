@@ -1,9 +1,10 @@
-//! The output sink of a kernel: validates every generated note against the
-//! boundary policy, enforces the note cap and the cancel flag, and counts what
-//! the policy did (shown in the preflight line).
+//! The output sink of a kernel: validates every generated note against the boundary policy, enforces the user's output
+//! limit (when one is on), stops when memory runs out or the run is cancelled, and counts what the policy did (shown in
+//! the preflight line).
 
 use super::boundary::{Boundary, LenPolicy, TickPolicy};
 use super::{TNote, TransformError};
+use crate::transform::shared::fast_hash::FastMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,6 +30,21 @@ pub struct OutStats {
 }
 
 impl OutStats {
+    /// Adds the counts of another part of the run.
+    pub(super) fn add(&mut self, o: &OutStats) {
+        self.pitch_changed += o.pitch_changed;
+        self.pitch_dropped += o.pitch_dropped;
+        self.tick_clamped += o.tick_clamped;
+        self.tick_dropped += o.tick_dropped;
+        self.len_fixed += o.len_fixed;
+        self.len_dropped += o.len_dropped;
+        self.overflow_dropped += o.overflow_dropped;
+        self.shifted_by += o.shifted_by;
+        self.collapsed += o.collapsed;
+        self.overlaps_removed += o.overlaps_removed;
+        self.overlaps_trimmed += o.overlaps_trimmed;
+    }
+
     pub fn dropped(&self) -> u64 {
         self.pitch_dropped
             + self.tick_dropped
@@ -63,9 +79,6 @@ pub struct TEvent {
 /// Track slot meaning "a new subtrack" (see [`Output::new_subtrack_parent`]).
 pub const NEW_SUBTRACK: u16 = u16::MAX;
 
-/// Most controller points one run may write.
-pub const MAX_EVENTS: usize = 8_000_000;
-
 /// A position in an [`Output`] ([`Output::mark`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mark(usize, usize);
@@ -81,23 +94,25 @@ pub struct Output {
     pub new_subtrack_parent: Option<u16>,
     /// A sentence the kernel wants shown with the summary (chord names, …).
     pub message: Option<String>,
-    /// v0.9 V09-S39: notes outside the source the kernel removes — read
-    /// from [`super::Source::context`] / [`super::Source::aux`], `track` =
-    /// their slot (Draw "replace under the stroke"). The commit deletes
-    /// them in the same undo step (`history::Operation::EraseRecords`).
+    /// v0.9 V09-S39: notes outside the source the kernel removes — read from [`super::Source::context`] /
+    /// [`super::Source::aux`], `track` = their slot (Draw "replace under the stroke"). The commit deletes them in the
+    /// same undo step (`history::Operation::EraseRecords`).
     pub erase: Vec<TNote>,
     pub stats: OutStats,
     pub boundary: Boundary,
     limit: usize,
     cancel: Option<Arc<AtomicBool>>,
+    /// The memory that was left before the run, bytes (`None`: unknown).
+    available: Option<u64>,
     exceeded: bool,
+    /// The buffer could not grow.
+    no_memory: bool,
     cancelled: bool,
     /// Notes with a negative start, kept for the Shift policy.
     negative: Vec<(i128, TNote)>,
     tick_count: u32,
-    /// V09-0143: the tool's driver dimension of each note in `notes` /
-    /// `negative` (kept only while [`Output::enable_dims`] is on — an
-    /// offset driver reads them; nothing else does).
+    /// V09-0143: the tool's driver dimension of each note in `notes` / `negative` (kept only while
+    /// [`Output::enable_dims`] is on — an offset driver reads them; nothing else does).
     dims: Option<(Vec<u32>, Vec<u32>)>,
     /// The dimension of the notes emitted from now on ([`Output::set_dim`]).
     dim: u32,
@@ -118,7 +133,9 @@ impl Output {
             boundary,
             limit,
             cancel: None,
+            available: None,
             exceeded: false,
+            no_memory: false,
             cancelled: false,
             negative: Vec::new(),
             tick_count: 0,
@@ -130,15 +147,70 @@ impl Output {
         self
     }
 
+    /// Tells the sink how much memory (bytes) is left.
+    pub(super) fn with_memory(mut self, available: Option<u64>) -> Output {
+        self.available = available;
+        self
+    }
+
+    /// An empty sink with the same policy, limit and cancel flag (one part of a run on its own thread).
+    pub(super) fn fork(&self) -> Output {
+        let mut out = Output::new(self.boundary, self.limit);
+        out.cancel.clone_from(&self.cancel);
+        if self.dims.is_some() {
+            out.enable_dims();
+        }
+        out.dim = self.dim;
+        out
+    }
+
+    /// Takes what a rule sent out besides notes, if anything.
+    pub(super) fn take_side(&mut self) -> Option<Output> {
+        let any = !self.events.is_empty()
+            || !self.erase.is_empty()
+            || !self.negative.is_empty()
+            || self.groups.is_some()
+            || self.message.is_some()
+            || self.new_subtrack_parent.is_some();
+        any.then(|| {
+            let mut side = self.fork();
+            side.events = std::mem::take(&mut self.events);
+            side.erase = std::mem::take(&mut self.erase);
+            side.negative = std::mem::take(&mut self.negative);
+            side.groups = self.groups.take();
+            side.message = self.message.take();
+            side.new_subtrack_parent = self.new_subtrack_parent.take();
+            side
+        })
+    }
+
+    /// Adds what [`Output::take_side`] took from the part after this one.
+    pub(super) fn append_side(&mut self, side: Output) {
+        self.events.extend(side.events);
+        self.erase.extend(side.erase);
+        self.negative.extend(side.negative);
+        self.groups = side.groups.or(self.groups.take());
+        self.message = side.message.or(self.message.take());
+        self.new_subtrack_parent = side.new_subtrack_parent.or(self.new_subtrack_parent);
+    }
+
     /// Room for `n` notes (fails gracefully instead of aborting).
     pub fn reserve(&mut self, n: usize) -> Result<(), TransformError> {
         let n = n.min(self.limit);
         self.notes.try_reserve(n).map_err(|_| {
-            TransformError::TooLarge(format!(
-                "Not enough memory for {} notes.",
-                crate::midi::group_digits(n as u64)
-            ))
+            TransformError::TooLarge(format!("Not enough memory for {} notes.", crate::midi::group_digits(n as u64)))
         })
+    }
+
+    /// Makes the full note buffer larger, by `least` notes or more; false when memory is missing.
+    /// Large buffers grow by half, so a run needs less memory at its peak.
+    #[cold]
+    fn grow(&mut self, least: usize) -> bool {
+        let n = self.notes.len();
+        let more = if n < 1 << 22 { n.max(1024) } else { n / 2 };
+        self.no_memory = self.notes.try_reserve_exact(more.max(least)).is_err()
+            && self.notes.try_reserve_exact(least.max(1 << 16)).is_err();
+        !self.no_memory
     }
 
     pub fn len(&self) -> usize {
@@ -153,14 +225,19 @@ impl Output {
         self.limit
     }
 
-    /// True once the cap was reached (further notes are ignored).
+    /// True once the run must stop (the limit was reached, memory is missing
+    /// or it was cancelled); further notes are ignored.
     pub fn full(&self) -> bool {
-        self.exceeded || self.cancelled
+        self.exceeded || self.no_memory || self.cancelled
     }
 
-    /// Reads the cancel flag now (kernels that iterate long without
-    /// emitting — Paint V2's automaton and reaction-diffusion — call it per
-    /// generation or step) and returns the cancel / cap error once set.
+    /// Marks the user's limit as passed (a caller that counts by itself).
+    pub(super) fn exceed(&mut self) {
+        self.exceeded = true;
+    }
+
+    /// Reads the cancel flag now (kernels that iterate long without emitting — Paint V2's automaton and
+    /// reaction-diffusion — call it per generation or step) and returns the cancel / cap error once set.
     pub fn poll(&mut self) -> Result<(), TransformError> {
         if let Some(c) = &self.cancel
             && c.load(Ordering::Relaxed)
@@ -170,21 +247,98 @@ impl Output {
         self.check()
     }
 
+    /// Calls `f` with every note and its position, in order, until it returns false or fails. Many notes are divided
+    /// among the processor's threads, each with a sink of its own; the notes, statistics and errors are those of the
+    /// plain loop. `f` sees only what it emits itself.
+    pub fn each_note(
+        &mut self, notes: &[TNote], f: impl Fn(usize, &TNote, &mut Output) -> Result<bool, TransformError> + Sync,
+    ) -> Result<(), TransformError> {
+        self.each_note_on(crate::par::threads(notes.len()), notes, f)
+    }
+
+    fn each_note_on(
+        &mut self, threads: usize, notes: &[TNote],
+        f: impl Fn(usize, &TNote, &mut Output) -> Result<bool, TransformError> + Sync,
+    ) -> Result<(), TransformError> {
+        /// Notes per part: a tool may make thousands of each.
+        const PART: usize = 1 << 11;
+        let run = |first: usize, part: &[TNote], out: &mut Output| {
+            for (i, n) in part.iter().enumerate() {
+                let go_on = f(first + i, n, out)?;
+                out.check()?;
+                if !go_on {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        if threads < 2 {
+            return run(0, notes, self).map(drop);
+        }
+        self.check()?;
+        // Some parts at a time: their buffers are small and used again.
+        let had = self.notes.len();
+        for (w, window) in notes.chunks(PART * 32 * threads).enumerate() {
+            let before = w * PART * 32 * threads;
+            let ended = AtomicBool::new(false);
+            let parts = crate::par::map(window.len().div_ceil(PART), threads, |p| {
+                // Parts are handed out in order: every one before the part that ends the loop is finished.
+                if ended.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                let first = p * PART;
+                let mut sink = self.fork();
+                let r = run(before + first, &window[first..window.len().min(first + PART)], &mut sink);
+                ended.fetch_or(!matches!(r, Ok(true)), Ordering::Relaxed);
+                r.map(|go_on| Some((sink, go_on)))
+            });
+            for part in parts {
+                if let Some((part, go_on)) = part? {
+                    self.append_part(part)?;
+                    if !go_on {
+                        return self.check();
+                    }
+                }
+            }
+            if w == 0 && window.len() < notes.len() {
+                // The rest will be about as much for each note: one growth instead of many.
+                let each = (self.notes.len() - had) as f64 / window.len() as f64;
+                let rest = each * 1.05 * (notes.len() - window.len()) as f64;
+                let _ = self.notes.try_reserve_exact(rest as usize);
+            }
+        }
+        self.check()
+    }
+
+    /// Adds what a part of the run after this one made.
+    fn append_part(&mut self, mut part: Output) -> Result<(), TransformError> {
+        self.stats.add(&part.stats);
+        self.exceeded |= self.len() + part.len() > self.limit;
+        self.check()?;
+        let more = part.notes.len();
+        if self.notes.capacity() - self.notes.len() < more && !self.grow(more) {
+            return self.check();
+        }
+        self.notes.append(&mut part.notes);
+        if let (Some((pos, neg)), Some(more)) = (&mut self.dims, part.dims.take()) {
+            pos.extend(more.0);
+            neg.extend(more.1);
+        }
+        self.dim = part.dim;
+        self.append_side(part);
+        Ok(())
+    }
+
     /// Where the notes emitted from now on begin (for [`Output::adjust_since`]).
     pub fn mark(&self) -> Mark {
         Mark(self.notes.len(), self.negative.len())
     }
 
-    /// Calls `f` on every note emitted since `mark` with its number (0 = the
-    /// first emitted since), the boundary policy and the statistics; a note
-    /// `f` returns false for is removed. Notes still waiting for the Shift
-    /// policy (negative starts) are visited with `start` 0. The platform's
-    /// post-steps (offset drivers) adjust a kernel's output this way.
-    pub fn adjust_since(
-        &mut self,
-        mark: Mark,
-        mut f: impl FnMut(usize, &mut TNote, &Boundary, &mut OutStats) -> bool,
-    ) {
+    /// Calls `f` on every note emitted since `mark` with its number (0 = the first emitted since), the boundary policy
+    /// and the statistics; a note `f` returns false for is removed. Notes still waiting for the Shift policy (negative
+    /// starts) are visited with `start` 0. The platform's post-steps (offset drivers) adjust a kernel's output this
+    /// way.
+    pub fn adjust_since(&mut self, mark: Mark, mut f: impl FnMut(usize, &mut TNote, &Boundary, &mut OutStats) -> bool) {
         let Mark(a, b) = mark;
         let boundary = self.boundary;
         let stats = &mut self.stats;
@@ -236,30 +390,18 @@ impl Output {
         }
     }
 
-    /// v1.0-beta2 B2-F01: Remove Note Overlaps on the notes emitted since
-    /// `mark`, in the middle of a run (the user ordered it before an offset
-    /// driver): the decisions [`super::overlap::apply`] takes on the
-    /// finished result — on the starts the finish will give the notes (the
-    /// Shift policy's move included), in canonical order — applied in place
-    /// (removed notes go, trimmed ones keep their place), counted in the
-    /// statistics.
+    /// v1.0-beta2 B2-F01: Remove Note Overlaps on the notes emitted since `mark`, in the middle of a run (the user
+    /// ordered it before an offset driver): the decisions [`super::overlap::apply`] takes on the finished result — on
+    /// the starts the finish will give the notes (the Shift policy's move included), in canonical order — applied in
+    /// place (removed notes go, trimmed ones keep their place), counted in the statistics.
     pub fn overlaps_since(
-        &mut self,
-        mark: Mark,
-        source: &[TNote],
-        protected: &[TNote],
-        policy: super::overlap::Policy,
+        &mut self, mark: Mark, source: &[TNote], protected: &[TNote], policy: super::overlap::Policy,
     ) {
         let Mark(a, b) = mark;
         let (a, b) = (a.min(self.notes.len()), b.min(self.negative.len()));
-        let shift = self
-            .negative
-            .iter()
-            .map(|(s, _)| *s)
-            .min()
-            .map_or(0, |m| (-m).clamp(0, i128::from(u64::MAX)) as u64);
-        let mut tmp: Vec<(TNote, usize)> =
-            Vec::with_capacity(self.notes.len() - a + self.negative.len() - b);
+        let shift =
+            self.negative.iter().map(|(s, _)| *s).min().map_or(0, |m| (-m).clamp(0, i128::from(u64::MAX)) as u64);
+        let mut tmp: Vec<(TNote, usize)> = Vec::with_capacity(self.notes.len() - a + self.negative.len() - b);
         for (i, n) in self.notes[a..].iter().enumerate() {
             let mut m = *n;
             m.start = n.start.saturating_add(shift);
@@ -272,9 +414,7 @@ impl Output {
             tmp.push((m, base + k));
         }
         // Ties broken by emission order: deterministic without a stable sort.
-        tmp.sort_unstable_by(|x, y| {
-            super::overlap::canonical_order(&x.0, &y.0).then(x.1.cmp(&y.1))
-        });
+        tmp.sort_unstable_by(|x, y| super::overlap::canonical_order(&x.0, &y.0).then(x.1.cmp(&y.1)));
         let mut sorted: Vec<TNote> = tmp.iter().map(|t| t.0).collect();
         let (keep, report) = super::overlap::decide(&mut sorted, source, protected, policy);
         let mut verdict = vec![(true, 0u64); tmp.len()];
@@ -292,25 +432,20 @@ impl Output {
         self.stats.overlaps_trimmed += report.trimmed;
     }
 
-    /// For the notes emitted since `mark` (in [`Output::adjust_since`]'s
-    /// order): each note's place in start order on its track slot (ties by
-    /// pitch, then emission order) and the number of notes per slot.
-    pub fn places_since(&self, mark: Mark) -> (Vec<usize>, std::collections::HashMap<u16, usize>) {
+    /// For the notes emitted since `mark` (in [`Output::adjust_since`]'s order): each note's place in start order on
+    /// its track slot (ties by pitch, then emission order) and the number of notes per slot.
+    pub fn places_since(&self, mark: Mark) -> (Vec<usize>, FastMap<u16, usize>) {
         let Mark(a, b) = mark;
         let mut keyed: Vec<(u16, i128, u8, usize)> = self.notes[a.min(self.notes.len())..]
             .iter()
             .map(|n| (n.track, i128::from(n.start), n.pitch))
-            .chain(
-                self.negative[b.min(self.negative.len())..]
-                    .iter()
-                    .map(|(s, n)| (n.track, *s, n.pitch)),
-            )
+            .chain(self.negative[b.min(self.negative.len())..].iter().map(|(s, n)| (n.track, *s, n.pitch)))
             .enumerate()
             .map(|(i, (t, s, p))| (t, s, p, i))
             .collect();
         keyed.sort_unstable();
         let mut place = vec![0; keyed.len()];
-        let mut counts = std::collections::HashMap::new();
+        let mut counts = FastMap::default();
         for (t, _, _, i) in keyed {
             let c = counts.entry(t).or_insert(0usize);
             place[i] = *c;
@@ -319,14 +454,14 @@ impl Output {
         (place, counts)
     }
 
-    /// Emits a controller point (values clamped to the lane's range). Returns
-    /// false once the output is full.
+    /// Emits a controller point (values clamped to the lane's range). Returns false once the output is full.
     pub fn emit_event(&mut self, track: u16, lane: Lane, ch: u8, tick: i128, value: i64) -> bool {
         if self.full() {
             return false;
         }
-        if self.events.len() >= MAX_EVENTS {
-            self.exceeded = true;
+        if self.events.len() == self.events.capacity() && self.events.try_reserve(self.events.len().max(1024)).is_err()
+        {
+            self.no_memory = true;
             return false;
         }
         if tick < 0 || tick > i128::from(crate::model::MAX_DELTA_TICKS) * 1024 {
@@ -337,19 +472,12 @@ impl Output {
             Lane::Cc(_) => 127,
             Lane::PitchBend => 16_383,
         };
-        self.events.push(TEvent {
-            track,
-            lane,
-            ch: ch.min(15),
-            tick: tick as u64,
-            value: value.clamp(0, max) as u16,
-        });
+        self.events.push(TEvent { track, lane, ch: ch.min(15), tick: tick as u64, value: value.clamp(0, max) as u16 });
         true
     }
 
-    /// Emits a note computed in wide integers; `tpl` supplies every other field
-    /// (subchannel, channel, release, group, track, flags). Returns false once
-    /// the output is full or cancelled.
+    /// Emits a note computed in wide integers; `tpl` supplies every other field (subchannel, channel, release, group,
+    /// track, flags). Returns false once the output is full or cancelled.
     #[inline]
     pub fn emit(&mut self, start: i128, dur: i128, pitch: i64, vel: i64, tpl: &TNote) -> bool {
         if self.full() {
@@ -405,6 +533,12 @@ impl Output {
                         return true;
                     }
                     n.dur = dur as u64;
+                    if self.negative.len() == self.negative.capacity()
+                        && self.negative.try_reserve(self.negative.len().max(1024)).is_err()
+                    {
+                        self.no_memory = true;
+                        return false;
+                    }
                     self.negative.push((start, n));
                     if let Some((_, neg)) = &mut self.dims {
                         neg.push(self.dim);
@@ -432,6 +566,9 @@ impl Output {
             self.exceeded = true;
             return false;
         }
+        if self.notes.len() == self.notes.capacity() && !self.grow(1) {
+            return false;
+        }
         self.notes.push(n);
         if let Some((pos, _)) = &mut self.dims {
             pos.push(self.dim);
@@ -439,9 +576,8 @@ impl Output {
         true
     }
 
-    /// Keeps the notes from index `from` on (not those waiting for the Shift
-    /// policy) for which `keep` holds — it may change them — in order, with
-    /// their driver dimensions (a kernel's own thinning or cutting pass).
+    /// Keeps the notes from index `from` on (not those waiting for the Shift policy) for which `keep` holds — it may
+    /// change them — in order, with their driver dimensions (a kernel's own thinning or cutting pass).
     pub fn retain_notes_from(&mut self, from: usize, mut keep: impl FnMut(&mut TNote) -> bool) {
         let from = from.min(self.notes.len());
         let mut w = from;
@@ -464,18 +600,16 @@ impl Output {
         }
     }
 
-    /// V09-0143: the tool-specific driver dimension of the notes emitted
-    /// from now on — the ordinal the kernel gives them (copy, repeat, step,
-    /// generation, ring …; [`super::definition::driver_dimension`] names
-    /// it). Cheap; recorded only while an offset driver reads it.
+    /// V09-0143: the tool-specific driver dimension of the notes emitted from now on — the ordinal the kernel gives
+    /// them (copy, repeat, step, generation, ring …; [`super::definition::driver_dimension`] names it). Cheap; recorded
+    /// only while an offset driver reads it.
     #[inline]
     pub fn set_dim(&mut self, d: u32) {
         self.dim = d;
     }
 
-    /// Starts keeping each emitted note's dimension (the notes already
-    /// emitted get 0). The platform's offset drivers turn it on before the
-    /// kernel runs when one is driven by the tool's dimension.
+    /// Starts keeping each emitted note's dimension (the notes already emitted get 0). The platform's offset drivers
+    /// turn it on before the kernel runs when one is driven by the tool's dimension.
     pub fn enable_dims(&mut self) {
         let (pos, neg) = self.dims.get_or_insert_with(Default::default);
         pos.resize(self.notes.len(), 0);
@@ -483,10 +617,8 @@ impl Output {
         self.dim = 0;
     }
 
-    /// The dimensions of the notes emitted since `mark`, in
-    /// [`Output::adjust_since`]'s order (0 where none was kept; a kernel
-    /// that rewrote `notes` in place keeps its notes' values only if it
-    /// kept the order).
+    /// The dimensions of the notes emitted since `mark`, in [`Output::adjust_since`]'s order (0 where none was kept; a
+    /// kernel that rewrote `notes` in place keeps its notes' values only if it kept the order).
     pub fn dims_since(&self, mark: Mark) -> Vec<u32> {
         let Mark(a, b) = mark;
         let n = self.notes.len().saturating_sub(a) + self.negative.len().saturating_sub(b);
@@ -494,22 +626,13 @@ impl Output {
             return vec![0; n];
         };
         let at = |v: &[u32], i: usize| v.get(i).copied().unwrap_or(0);
-        (a..self.notes.len())
-            .map(|i| at(pos, i))
-            .chain((b..self.negative.len()).map(|i| at(neg, i)))
-            .collect()
+        (a..self.notes.len()).map(|i| at(pos, i)).chain((b..self.negative.len()).map(|i| at(neg, i))).collect()
     }
 
     /// Emits a note that is already valid (identity / copies).
     #[inline]
     pub fn push(&mut self, n: TNote) -> bool {
-        self.emit(
-            i128::from(n.start),
-            i128::from(n.dur),
-            i64::from(n.pitch),
-            i64::from(n.vel),
-            &n,
-        )
+        self.emit(i128::from(n.start), i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), &n)
     }
 
     /// Error to propagate when the cap was hit or the run cancelled.
@@ -525,10 +648,14 @@ impl Output {
         if self.cancelled {
             return Err(TransformError::Cancelled);
         }
+        if self.no_memory {
+            return Err(TransformError::out_of_memory(self.len()));
+        }
         if self.exceeded {
             return Err(TransformError::TooLarge(format!(
-                "The result would have more than {} notes. Reduce the settings or select fewer notes.",
-                crate::midi::group_digits(self.limit as u64)
+                "The result would have more than {} notes, the most notes made at once ({}). Raise or switch off that limit, reduce the settings or select fewer notes.",
+                crate::midi::group_digits(self.limit as u64),
+                super::preflight::LIMIT_SETTING
             )));
         }
         Ok(())
@@ -540,21 +667,19 @@ impl Output {
     }
 
     /// Like [`Output::finish`], also returning the kernel's message.
-    pub fn finish_with_message(
-        mut self,
-    ) -> Result<(Vec<TNote>, OutStats, Option<String>), TransformError> {
+    pub fn finish_with_message(mut self) -> Result<(Vec<TNote>, OutStats, Option<String>), TransformError> {
         self.check()?;
         if !self.negative.is_empty() {
             let min = self.negative.iter().map(|(s, _)| *s).min().unwrap_or(0);
             let shift = (-min) as u128;
             if shift > u64::MAX as u128 {
-                return Err(TransformError::Invalid(
-                    "The result starts too far before tick 0 to be shifted.".into(),
-                ));
+                return Err(TransformError::Invalid("The result starts too far before tick 0 to be shifted.".into()));
             }
             let shift = shift as u64;
             self.stats.shifted_by = shift;
-            let mut moved = Vec::with_capacity(self.notes.len() + self.negative.len());
+            let total = self.len();
+            let mut moved = Vec::new();
+            moved.try_reserve_exact(total).map_err(|_| TransformError::out_of_memory(total))?;
             for (s, mut n) in std::mem::take(&mut self.negative) {
                 n.start = (s + shift as i128) as u64;
                 if n.start.checked_add(n.dur).is_some() {
@@ -564,11 +689,7 @@ impl Output {
                 }
             }
             for mut n in std::mem::take(&mut self.notes) {
-                match n
-                    .start
-                    .checked_add(shift)
-                    .and_then(|s| s.checked_add(n.dur).map(|_| s))
-                {
+                match n.start.checked_add(shift).and_then(|s| s.checked_add(n.dur).map(|_| s)) {
                     Some(s) => {
                         n.start = s;
                         moved.push(n);
@@ -578,7 +699,9 @@ impl Output {
             }
             self.notes = moved;
         }
-        sort_notes(&mut self.notes);
+        // The notes themselves came out of what was left before the run.
+        let room = self.available.map_or(roomy(&self.notes), |a| size_of_val(&*self.notes) as u64 / 4 * 9 <= a);
+        super::bulk::sort(&mut self.notes, room, |n| (n.track, n.start), canonical);
         Ok((self.notes, self.stats, self.message))
     }
 }
@@ -586,14 +709,23 @@ impl Output {
 /// Canonical order: track slot, start, pitch, then everything else (stable and
 /// deterministic regardless of the order kernels emitted notes in).
 pub fn sort_notes(v: &mut [TNote]) {
-    v.sort_unstable_by(|a, b| {
-        (
-            a.track, a.start, a.pitch, a.dur, a.sub, a.vel, a.ch, a.rel, a.group, a.flags,
-        )
-            .cmp(&(
-                b.track, b.start, b.pitch, b.dur, b.sub, b.vel, b.ch, b.rel, b.group, b.flags,
-            ))
-    });
+    super::bulk::sort(v, roomy(v), |n| (n.track, n.start), canonical);
+}
+
+/// Whether a second list of this size is taken without knowing what is left: up to 1 GB.
+fn roomy(v: &[TNote]) -> bool {
+    size_of_val(v) <= 1 << 30
+}
+
+/// The order [`sort_notes`] sorts by.
+#[inline]
+pub(super) fn canonical(a: &TNote, b: &TNote) -> std::cmp::Ordering {
+    // Most comparisons end here, on one wide number.
+    let place = |n: &TNote| (u128::from(n.track) << 64) | u128::from(n.start);
+    place(a).cmp(&place(b)).then_with(|| {
+        (a.pitch, a.dur, a.sub, a.vel, a.ch, a.rel, a.group, a.flags)
+            .cmp(&(b.pitch, b.dur, b.sub, b.vel, b.ch, b.rel, b.group, b.flags))
+    })
 }
 
 #[cfg(test)]
@@ -602,13 +734,7 @@ mod tests {
     use crate::transform::boundary::{PitchPolicy, TickPolicy};
 
     fn note() -> TNote {
-        TNote {
-            start: 10,
-            dur: 5,
-            pitch: 60,
-            vel: 100,
-            ..TNote::default()
-        }
+        TNote { start: 10, dur: 5, pitch: 60, vel: 100, ..TNote::default() }
     }
 
     #[test]
@@ -627,13 +753,43 @@ mod tests {
         assert_eq!(o.notes[1].vel, 1);
     }
 
+    /// Any number of notes from any note, an end or a failure in the middle, and a limit: the same on several threads.
+    #[test]
+    fn a_loop_over_notes_gives_the_same_on_any_number_of_threads() {
+        let notes: Vec<TNote> = (0..150_000u64).map(|i| TNote { start: i * 3, ..note() }).collect();
+        // (the note that ends the loop, the note that fails, the output's limit)
+        for (end, fails, limit) in [
+            (usize::MAX, usize::MAX, usize::MAX),
+            (90_001, usize::MAX, usize::MAX),
+            (usize::MAX, 90_001, usize::MAX),
+            (usize::MAX, usize::MAX, 120_000),
+        ] {
+            let run = |threads: usize| {
+                let mut out = Output::new(Boundary::default(), limit);
+                // Nothing for a long while, then more from each note than the buffer has.
+                let made = out.each_note_on(threads, &notes, |i, n, out| {
+                    if i == fails {
+                        return Err(TransformError::Invalid("here".into()));
+                    }
+                    let many = if i < 80_000 { 0 } else { i % 23 };
+                    for k in 0..many {
+                        out.emit(i128::from(n.start) + k as i128, 4, 40 + k as i64, 90, n);
+                    }
+                    Ok(i != end)
+                });
+                (made.map(|()| (out.notes.clone(), out.stats)), limit)
+            };
+            let plain = run(1);
+            assert_eq!(plain.0.is_err(), fails < notes.len() || limit < usize::MAX);
+            for threads in [2, 5] {
+                assert_eq!(run(threads), plain, "{threads} threads, {end} {fails} {limit}");
+            }
+        }
+    }
+
     #[test]
     fn shift_moves_everything_and_overflow_is_dropped() {
-        let b = Boundary {
-            tick: TickPolicy::Shift,
-            pitch: PitchPolicy::Clamp,
-            ..Boundary::default()
-        };
+        let b = Boundary { tick: TickPolicy::Shift, pitch: PitchPolicy::Clamp, ..Boundary::default() };
         let mut o = Output::new(b, 100);
         o.emit(-10, 5, 60, 100, &note());
         o.emit(0, 5, 61, 100, &note());
@@ -644,16 +800,11 @@ mod tests {
         assert_eq!(s.overflow_dropped, 1);
     }
 
-    /// V09-0143: the driver dimension is kept per note only while enabled,
-    /// in `adjust_since`'s order (the notes, then the ones waiting for the
-    /// Shift policy), and moves with the notes `adjust_since` keeps.
+    /// V09-0143: the driver dimension is kept per note only while enabled, in `adjust_since`'s order (the notes, then
+    /// the ones waiting for the Shift policy), and moves with the notes `adjust_since` keeps.
     #[test]
     fn dimensions_follow_their_notes_through_adjustments() {
-        let b = Boundary {
-            tick: TickPolicy::Shift,
-            pitch: PitchPolicy::Clamp,
-            ..Boundary::default()
-        };
+        let b = Boundary { tick: TickPolicy::Shift, pitch: PitchPolicy::Clamp, ..Boundary::default() };
         let mut o = Output::new(b, 100);
         o.set_dim(9);
         o.push(note()); // before enabling: 0

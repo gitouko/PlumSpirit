@@ -27,10 +27,7 @@ fn integer(v: Value, default: Option<usize>, max: usize) -> mlua::Result<usize> 
     match (v, default) {
         (Value::Nil, Some(n)) => Ok(n),
         (Value::Integer(n), _) if n >= 1 && n <= max as i64 => Ok(n as usize),
-        _ => Err(stop(
-            Category::Budget,
-            "Invalid raster grid dimension or span limit.",
-        )),
+        _ => Err(stop(Category::Budget, "Invalid raster grid dimension or span limit.")),
     }
 }
 fn number(t: &Table, key: &str, default: f64) -> mlua::Result<f64> {
@@ -41,18 +38,7 @@ fn number(t: &Table, key: &str, default: f64) -> mlua::Result<f64> {
 }
 impl Grid {
     fn read(t: &Table) -> mlua::Result<Self> {
-        keys(
-            t,
-            &[
-                "origin_x",
-                "origin_y",
-                "cell_width",
-                "cell_height",
-                "columns",
-                "rows",
-                "max_spans",
-            ],
-        )?;
+        keys(t, &["origin_x", "origin_y", "cell_width", "cell_height", "columns", "rows", "max_spans"])?;
         let cell = (number(t, "cell_width", 1.)?, number(t, "cell_height", 1.)?);
         if cell.0 <= 0. || cell.1 <= 0. {
             return Err(bad("Raster cell dimensions must be finite and positive."));
@@ -85,19 +71,11 @@ impl Sink for Spans {
         if self.points.len() == self.cap {
             return false;
         }
-        self.points.push(Span {
-            row: row as u32,
-            first,
-            last,
-        });
+        self.points.push(Span { row: row as u32, first, last });
         true
     }
 }
-fn output(
-    lua: &Lua,
-    p: &[Span],
-    mut check: impl FnMut() -> mlua::Result<()>,
-) -> mlua::Result<Table> {
+fn output(lua: &Lua, p: &[Span], mut check: impl FnMut() -> mlua::Result<()>) -> mlua::Result<Table> {
     let out = lua.create_table()?;
     let (rows, first, last) = (
         lua.create_table_with_capacity(p.len(), 0)?,
@@ -123,12 +101,7 @@ fn output(
     Ok(out)
 }
 fn raster_controlled(
-    lua: &Lua,
-    t: &Table,
-    grid: &Table,
-    fill: bool,
-    closed: bool,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, t: &Table, grid: &Table, fill: bool, closed: bool, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let grid = Grid::read(grid)?;
@@ -137,12 +110,7 @@ fn raster_controlled(
         return Err(bad("Polygon rasterization needs at least three points."));
     }
     let extra = usize::from(
-        !fill
-            && closed
-            && source
-                .first()
-                .zip(source.last())
-                .is_some_and(|(a, b)| a.x != b.x || a.y != b.y),
+        !fill && closed && source.first().zip(source.last()).is_some_and(|(a, b)| a.x != b.x || a.y != b.y),
     );
     let vertices = source.len() + extra;
     if vertices * grid.rows > MAX_WORK {
@@ -167,56 +135,29 @@ fn raster_controlled(
         )
         .map_err(|e| e.lua())?;
     let mut poly = Vec::new();
-    poly.try_reserve_exact(vertices)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded raster input."))?;
+    poly.try_reserve_exact(vertices).map_err(|_| stop(Category::Memory, "Cannot allocate bounded raster input."))?;
     for (i, p) in source.iter().enumerate() {
         if i.is_multiple_of(64) {
             check()?;
         }
-        let (x, y) = (
-            (p.x - grid.origin.0) / grid.cell.0,
-            (p.y - grid.origin.1) / grid.cell.1,
-        );
+        let (x, y) = ((p.x - grid.origin.0) / grid.cell.0, (p.y - grid.origin.1) / grid.cell.1);
         if !x.is_finite() || !y.is_finite() || x.abs() > 1e12 || y.abs() > 1e12 {
-            return Err(bad(
-                "Raster grid coordinates exceed finite +/-1e12; use local offsets or larger cells.",
-            ));
+            return Err(bad("Raster grid coordinates exceed finite +/-1e12; use local offsets or larger cells."));
         }
         poly.push((x, y));
     }
     if extra != 0 {
         poly.push(poly[0]);
     }
-    let mut sink = Spans {
-        points: Vec::new(),
-        columns: grid.columns,
-        rows: grid.rows,
-        cap: grid.cap,
-    };
+    let mut sink = Spans { points: Vec::new(), columns: grid.columns, rows: grid.rows, cap: grid.cap };
     sink.points
         .try_reserve_exact(grid.cap)
         .map_err(|_| stop(Category::Memory, "Cannot allocate bounded raster spans."))?;
-    let mut pen = Pen::new(
-        sink,
-        1,
-        Band {
-            lo: 0,
-            hi: grid.rows as i64,
-        },
-    );
+    let mut pen = Pen::new(sink, 1, Band { lo: 0, hi: grid.rows as i64 });
     if fill {
-        pen.reserve_fill(vertices).map_err(|_| {
-            stop(
-                Category::Memory,
-                "Cannot allocate bounded raster crossings.",
-            )
-        })?;
+        pen.reserve_fill(vertices).map_err(|_| stop(Category::Memory, "Cannot allocate bounded raster crossings."))?;
     }
-    let brush = Brush {
-        vel: 1,
-        gate: 1.,
-        sub: 0,
-    };
+    let brush = Brush { vel: 1, gate: 1., sub: 0 };
     let mut failure = None;
     let mut proceed = || match check() {
         Ok(()) => true,
@@ -234,18 +175,12 @@ fn raster_controlled(
         return Err(e);
     }
     if !ok {
-        return Err(stop(
-            Category::Budget,
-            "Rasterization exceeds max_spans before union; reduce or split the shape.",
-        ));
+        return Err(stop(Category::Budget, "Rasterization exceeds max_spans before union; reduce or split the shape."));
     }
     let mut spans = pen.finish().points;
     finish_spans(lua, &mut spans, check)
 }
-fn normalize_spans(
-    spans: &mut Vec<Span>,
-    mut check: impl FnMut() -> mlua::Result<()>,
-) -> mlua::Result<()> {
+fn normalize_spans(spans: &mut Vec<Span>, mut check: impl FnMut() -> mlua::Result<()>) -> mlua::Result<()> {
     check()?;
     spans.sort_unstable_by_key(|p| (p.row, p.first, p.last));
     check()?;
@@ -265,11 +200,7 @@ fn normalize_spans(
     spans.truncate(n);
     Ok(())
 }
-fn finish_spans(
-    lua: &Lua,
-    spans: &mut Vec<Span>,
-    mut check: impl FnMut() -> mlua::Result<()>,
-) -> mlua::Result<Table> {
+fn finish_spans(lua: &Lua, spans: &mut Vec<Span>, mut check: impl FnMut() -> mlua::Result<()>) -> mlua::Result<Table> {
     normalize_spans(spans, &mut check)?;
     output(lua, spans, check)
 }
@@ -277,11 +208,7 @@ fn finish_spans(
 // At <=4096 edges, each uncancellable build/row phase is independently bounded.
 const MAX_CONTOURS: usize = 256;
 fn region_controlled(
-    lua: &Lua,
-    contours: &Table,
-    grid: &Table,
-    opts: Option<Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, contours: &Table, grid: &Table, opts: Option<Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let grid = Grid::read(grid)?;
@@ -301,9 +228,7 @@ fn region_controlled(
         return Err(stop(Category::Budget, "Region needs1–256 contours."));
     }
     array(lua, contours, n)?;
-    let budget = lua
-        .app_data_ref::<NativeBudget>()
-        .ok_or_else(|| bad("Geometry accounting unavailable."))?;
+    let budget = lua.app_data_ref::<NativeBudget>().ok_or_else(|| bad("Geometry accounting unavailable."))?;
     let _descriptors = budget.reserve(n * 256 + 1024).map_err(|e| e.lua())?;
     let mut total = 0usize;
     for i in 1..=n {
@@ -312,10 +237,7 @@ fn region_controlled(
         keys(&t, &["x", "y", "count"])?;
         let count = t.raw_get::<Table>("x")?.raw_len();
         if !(3..=MAX_POINTS).contains(&count) || total + count > MAX_POINTS {
-            return Err(stop(
-                Category::Budget,
-                "Region needs3points per contour and at most4096 total vertices.",
-            ));
+            return Err(stop(Category::Budget, "Region needs3points per contour and at most4096 total vertices."));
         }
         total += count;
     }
@@ -325,12 +247,10 @@ fn region_controlled(
             "Region raster work exceeds4194304 vertex-row tests; crop the grid or split the shape.",
         ));
     }
-    // Covers simultaneously retained contours (points/tags/chords), build Src/Seg/
-    // ordering+stable-sort scratch and all row buffers/active tables. Native Vec
-    // doubling is included; no boundary/band/stroke buffers are constructed.
-    let _workspace = budget
-        .reserve(total * 1024 + grid.cap * std::mem::size_of::<Span>() + 16384)
-        .map_err(|e| e.lua())?;
+    // Covers simultaneously retained contours (points/tags/chords), build Src/Seg/ ordering+stable-sort scratch and all
+    // row buffers/active tables. Native Vec doubling is included; no boundary/band/stroke buffers are constructed.
+    let _workspace =
+        budget.reserve(total * 1024 + grid.cap * std::mem::size_of::<Span>() + 16384).map_err(|e| e.lua())?;
     let mut cs = Vec::with_capacity(n);
     for i in 1..=n {
         check()?;
@@ -340,75 +260,34 @@ fn region_controlled(
             if i.is_multiple_of(64) {
                 check()?;
             }
-            let (x, y) = (
-                (p.x - grid.origin.0) / grid.cell.0,
-                (p.y - grid.origin.1) / grid.cell.1,
-            );
+            let (x, y) = ((p.x - grid.origin.0) / grid.cell.0, (p.y - grid.origin.1) / grid.cell.1);
             if !x.is_finite() || !y.is_finite() || x.abs() > 1e12 || y.abs() > 1e12 {
-                return Err(bad(
-                    "Raster grid coordinates exceed finite +/-1e12; use local offsets or larger cells.",
-                ));
+                return Err(bad("Raster grid coordinates exceed finite +/-1e12; use local offsets or larger cells."));
             }
             xy.push((x, y));
         }
         cs.push(Contour::polygon(xy, 0, true));
     }
     check()?;
-    let spec = GeomSpec {
-        area: vec![Figure {
-            layers: vec![(cs, rule)],
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
+    let spec = GeomSpec { area: vec![Figure { layers: vec![(cs, rule)], ..Default::default() }], ..Default::default() };
     let geom = Geom::build(&spec).map_err(|e| bad(&e))?;
     check()?;
     scan_geom(lua, &geom, &grid, false, check)
 }
 fn scan_geom(
-    lua: &Lua,
-    geom: &Geom,
-    grid: &Grid,
-    stroke: bool,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, geom: &Geom, grid: &Grid, stroke: bool, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
-    let mut sink = Spans {
-        points: Vec::new(),
-        columns: grid.columns,
-        rows: grid.rows,
-        cap: grid.cap,
-    };
+    let mut sink = Spans { points: Vec::new(), columns: grid.columns, rows: grid.rows, cap: grid.cap };
     sink.points
         .try_reserve_exact(grid.cap)
         .map_err(|_| stop(Category::Memory, "Cannot allocate bounded raster spans."))?;
-    let mut pen = Pen::new(
-        sink,
-        1,
-        Band {
-            lo: 0,
-            hi: grid.rows as i64,
-        },
-    );
-    let (mut state, mut buffers, mut edge, mut interior) = (
-        RowState::default(),
-        RowBuf::default(),
-        Vec::new(),
-        Vec::new(),
-    );
-    let brush = Brush {
-        vel: 1,
-        gate: 1.,
-        sub: 0,
-    };
+    let mut pen = Pen::new(sink, 1, Band { lo: 0, hi: grid.rows as i64 });
+    let (mut state, mut buffers, mut edge, mut interior) =
+        (RowState::default(), RowBuf::default(), Vec::new(), Vec::new());
+    let brush = Brush { vel: 1, gate: 1., sub: 0 };
     for row in 0..grid.rows {
         check()?;
-        geom.row(
-            row as f64 + 0.5,
-            &mut state,
-            &mut buffers,
-            &mut edge,
-            &mut interior,
-        );
+        geom.row(row as f64 + 0.5, &mut state, &mut buffers, &mut edge, &mut interior);
         let intervals = if stroke { &edge } else { &interior };
         for (i, &(a, b)) in intervals.iter().enumerate() {
             if i.is_multiple_of(64) {
@@ -451,20 +330,14 @@ pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
     }
     g.set(
         "rasterize_region",
-        lua.create_function(
-            |lua, (contours, grid, opts): (Table, Table, Option<Table>)| {
-                region_controlled(lua, &contours, &grid, opts, || {
-                    crate::lua::notes::check_budget(lua)
-                })
-            },
-        )?,
+        lua.create_function(|lua, (contours, grid, opts): (Table, Table, Option<Table>)| {
+            region_controlled(lua, &contours, &grid, opts, || crate::lua::notes::check_budget(lua))
+        })?,
     )?;
     g.set(
         "rasterize_polygon",
         lua.create_function(|lua, (t, grid): (Table, Table)| {
-            raster_controlled(lua, &t, &grid, true, false, || {
-                crate::lua::notes::check_budget(lua)
-            })
+            raster_controlled(lua, &t, &grid, true, false, || crate::lua::notes::check_budget(lua))
         })?,
     )?;
     g.set(
@@ -480,9 +353,7 @@ pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
             } else {
                 false
             };
-            raster_controlled(lua, &t, &grid, false, closed, || {
-                crate::lua::notes::check_budget(lua)
-            })
+            raster_controlled(lua, &t, &grid, false, closed, || crate::lua::notes::check_budget(lua))
         })?,
     )
 }

@@ -8,46 +8,26 @@ use plumspirit_engine::{
 };
 use std::time::Duration;
 fn world() -> World {
-    let doc = Arc::new(PlumDocument::new_project(
-        "Loop worker".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let doc = Arc::new(PlumDocument::new_project("Loop worker".into(), Bpm::DEFAULT, 960));
     let mut h = History::new(HistoryLimits::default());
     h.observe_ids(&doc);
     let world = World::new(Arc::clone(&doc), h.incarnations().snapshot());
     let snapshot = Snapshot::capture(
         &Transport::default(),
         &doc,
-        crate::lua::bridge::ProjectStamp {
-            serial: world.project_serial(),
-            revision: 0,
-        },
+        crate::lua::bridge::ProjectStamp { serial: world.project_serial(), revision: 0 },
     );
-    world.with_info(ProjectInfo {
-        playback: Some(snapshot),
-        ..Default::default()
-    })
+    world.with_info(ProjectInfo { playback: Some(snapshot), ..Default::default() })
 }
 fn caps() -> Vec<Capability> {
-    vec![
-        Capability::ReadPlayback,
-        Capability::ControlPlayback,
-        Capability::ReadProject,
-        Capability::EditNotes,
-    ]
+    vec![Capability::ReadPlayback, Capability::ControlPlayback, Capability::ReadProject, Capability::EditNotes]
 }
 fn worker(grants: Vec<Capability>) -> ScriptWorker {
     ScriptWorker::spawn(Limits::default(), grants, &Scripts::default()).unwrap()
 }
 fn run(w: &mut ScriptWorker, source: &str, interactive: bool) -> crate::lua::worker::ScriptResult {
     w.submit_with_interaction(
-        ScriptJob {
-            file: "loop.lua".into(),
-            source: source.into(),
-            world: Some(world()),
-            time_limit: None,
-        },
+        ScriptJob { file: "loop.lua".into(), source: source.into(), world: Some(world()), time_limit: None },
         interactive,
     )
     .unwrap();
@@ -59,69 +39,31 @@ fn loop_parser_enforces_strict_plain_exact_nonempty_ranges_and_explicit_clear() 
     for (source, want) in [
         (
             "{start='9007199254740993',finish='9007199254741993'}",
-            Setting {
-                range: Some((9_007_199_254_740_993, 9_007_199_254_741_993)),
-                enabled: true,
-            },
+            Setting { range: Some((9_007_199_254_740_993, 9_007_199_254_741_993)), enabled: true },
         ),
-        (
-            "{start=0,finish=100,enabled=false}",
-            Setting {
-                range: Some((0, 100)),
-                enabled: false,
-            },
-        ),
-        (
-            "{clear=true}",
-            Setting {
-                range: None,
-                enabled: false,
-            },
-        ),
+        ("{start=0,finish=100,enabled=false}", Setting { range: Some((0, 100)), enabled: false }),
+        ("{clear=true}", Setting { range: None, enabled: false }),
     ] {
-        assert_eq!(
-            parse(lua.load(format!("return {source}")).eval().unwrap()).unwrap(),
-            want
-        );
+        assert_eq!(parse(lua.load(format!("return {source}")).eval().unwrap()).unwrap(), want);
     }
     for source in [
-        "{}",
-        "{start=1,finish=1}",
-        "{start=2,finish=1}",
-        "{start=-1,finish=1}",
-        "{start=0,finish=1/0}",
-        "{start=0,finish=1,enabled=1}",
-        "{start=0,finish=1,clear=false}",
-        "{clear=true,start=0}",
-        "{clear='true'}",
-        "{start=0,finish=1,extra=true}",
-        "setmetatable({start=0,finish=1},{})",
-        "{[1]=true,clear=true}",
+        "{}", "{start=1,finish=1}", "{start=2,finish=1}", "{start=-1,finish=1}", "{start=0,finish=1/0}",
+        "{start=0,finish=1,enabled=1}", "{start=0,finish=1,clear=false}", "{clear=true,start=0}", "{clear='true'}",
+        "{start=0,finish=1,extra=true}", "setmetatable({start=0,finish=1},{})", "{[1]=true,clear=true}",
     ] {
-        assert!(
-            parse(lua.load(format!("return {source}")).eval().unwrap()).is_err(),
-            "accepted {source}"
-        );
+        assert!(parse(lua.load(format!("return {source}")).eval().unwrap()).is_err(), "accepted {source}");
     }
 }
 #[test]
 fn loop_staging_requires_both_grants_and_explicit_invocation_and_has_one_intent() {
-    for grants in [
-        vec![],
-        vec![Capability::ReadPlayback],
-        vec![Capability::ControlPlayback],
-    ] {
+    for grants in [vec![], vec![Capability::ReadPlayback], vec![Capability::ControlPlayback]] {
         let mut w = worker(grants);
         let r = run(&mut w, "plum.playback.stage_loop{start=0,finish=100}", true);
         assert_eq!(r.result.unwrap_err().category, Category::Capability);
         assert!(r.plugin.loop_intent.is_none());
     }
     let mut w = worker(caps());
-    let r = run(
-        &mut w,
-        "plum.playback.stage_loop{start=0,finish=100}",
-        false,
-    );
+    let r = run(&mut w, "plum.playback.stage_loop{start=0,finish=100}", false);
     assert_eq!(r.result.unwrap_err().category, Category::Capability);
     assert!(r.plugin.loop_intent.is_none());
     let r = run(
@@ -142,10 +84,7 @@ fn loop_staging_requires_both_grants_and_explicit_invocation_and_has_one_intent(
     assert!(intent.valid());
     assert_eq!(
         intent.setting(),
-        Setting {
-            range: Some((9_007_199_254_740_993, 9_007_199_254_741_993)),
-            enabled: false
-        }
+        Setting { range: Some((9_007_199_254_740_993, 9_007_199_254_741_993)), enabled: false }
     );
     assert!(intent.claim());
     assert!(!intent.claim());
@@ -154,11 +93,7 @@ fn loop_staging_requires_both_grants_and_explicit_invocation_and_has_one_intent(
 #[test]
 fn failed_canceled_or_superseded_runs_never_publish_or_revive_loop_intents() {
     let mut w = worker(caps());
-    let r = run(
-        &mut w,
-        "plum.playback.stage_loop{start=0,finish=100};error('failed after stage')",
-        true,
-    );
+    let r = run(&mut w, "plum.playback.stage_loop{start=0,finish=100};error('failed after stage')", true);
     assert!(r.result.is_err());
     assert!(r.plugin.loop_intent.is_none());
     let r = run(&mut w, "plum.playback.stage_loop{start=0,finish=100}", true);
@@ -167,10 +102,7 @@ fn failed_canceled_or_superseded_runs_never_publish_or_revive_loop_intents() {
     w.cancel();
     assert!(!intent.valid());
     assert!(run(&mut w, "return 1", true).result.is_ok());
-    assert!(
-        !intent.valid(),
-        "new run clears reusable cancel flag but cannot revive old intent"
-    );
+    assert!(!intent.valid(), "new run clears reusable cancel flag but cannot revive old intent");
     let r = run(&mut w, "plum.playback.stage_loop{clear=true}", true);
     let newer = r.plugin.loop_intent.unwrap();
     assert!(newer.valid());
@@ -214,15 +146,8 @@ fn loop_intent_native_charge_survives_clones_and_releases_on_failure_and_last_dr
     host.set_world(Some(world()));
     let budget = crate::lua::bridge::NativeBudget::isolated(8192);
     host.lua.set_app_data(budget.clone());
-    host.lua
-        .app_data_mut::<crate::lua::bridge::Session>()
-        .unwrap()
-        .interactive = true;
-    host.run(
-        "account.lua",
-        "held=plum.playback.stage_loop{start=0,finish=100}",
-    )
-    .unwrap();
+    host.lua.app_data_mut::<crate::lua::bridge::Session>().unwrap().interactive = true;
+    host.run("account.lua", "held=plum.playback.stage_loop{start=0,finish=100}").unwrap();
     let intent = host.take_plugin_out().loop_intent.unwrap();
     let cloned = intent.clone();
     assert_eq!(budget.used(), 4096);
@@ -230,30 +155,12 @@ fn loop_intent_native_charge_survives_clones_and_releases_on_failure_and_last_dr
     assert_eq!(budget.used(), 4096);
     drop(cloned);
     assert_eq!(budget.used(), 0);
-    host.lua
-        .app_data_mut::<crate::lua::bridge::Session>()
-        .unwrap()
-        .interactive = true;
-    assert!(
-        host.run(
-            "fail.lua",
-            "plum.playback.stage_loop{clear=true};error('failed')"
-        )
-        .is_err()
-    );
+    host.lua.app_data_mut::<crate::lua::bridge::Session>().unwrap().interactive = true;
+    assert!(host.run("fail.lua", "plum.playback.stage_loop{clear=true};error('failed')").is_err());
     assert!(host.take_plugin_out().loop_intent.is_none());
     assert_eq!(budget.used(), 0);
-    host.lua
-        .set_app_data(crate::lua::bridge::NativeBudget::isolated(2048));
-    host.lua
-        .app_data_mut::<crate::lua::bridge::Session>()
-        .unwrap()
-        .interactive = true;
-    assert_eq!(
-        host.run("quota.lua", "plum.playback.stage_loop{clear=true}")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    host.lua.set_app_data(crate::lua::bridge::NativeBudget::isolated(2048));
+    host.lua.app_data_mut::<crate::lua::bridge::Session>().unwrap().interactive = true;
+    assert_eq!(host.run("quota.lua", "plum.playback.stage_loop{clear=true}").unwrap_err().category, Category::Budget);
     assert!(host.take_plugin_out().loop_intent.is_none());
 }

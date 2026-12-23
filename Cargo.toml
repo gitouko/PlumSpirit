@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/plumspirit_engine", "crates/plumspirit"]
 
 [workspace.package]
-version = "1.0.2"
+version = "1.5.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -30,3 +30,6 @@ debug = false
 [patch.crates-io]
 # Existing locked Harfrust, additive native completion-status accessor only.
 harfrust = { path = "third_party/harfrust-0.12.0" }
+# Windows allocator: the locked libmimalloc-sys without its large-page privilege
+# request and ntdll lookup (third_party/libmimalloc-sys-0.1.49/PLUMSPIRIT_PATCH.md).
+libmimalloc-sys = { path = "third_party/libmimalloc-sys-0.1.49" }

@@ -1,16 +1,13 @@
 //! Open File History (v0.8 §075–§076): `recent.json` next to `settings.json`.
 //!
-//! Each entry keeps the canonical path, the display name, the file type, when
-//! it was last opened (attempted) and last opened / saved successfully, and a
-//! pin. Pinned entries are listed first and are never trimmed or removed by
-//! Clear History; at most [`MAX_UNPINNED`] other entries are kept (most recent
-//! first). The list never touches the files themselves: Remove, Clear Missing
-//! and Clear History only edit the list. A moved or renamed file shows as
-//! missing until it is located again (Locate… keeps the pin) or removed.
+//! Each entry keeps the canonical path, the display name, the file type, when it was last opened (attempted) and last
+//! opened / saved successfully, and a pin. Pinned entries are listed first and are never trimmed or removed by Clear
+//! History; at most [`MAX_UNPINNED`] other entries are kept (most recent first). The list never touches the files
+//! themselves: Remove, Clear Missing and Clear History only edit the list. A moved or renamed file shows as missing
+//! until it is located again (Locate… keeps the pin) or removed.
 //!
-//! The file is parsed leniently entry by entry (a bad entry is skipped and
-//! logged, the rest survive) and written atomically (temporary file + rename),
-//! like the settings.
+//! The file is parsed leniently entry by entry (a bad entry is skipped and logged, the rest survive) and written
+//! atomically (temporary file + rename), like the settings.
 
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -91,9 +88,7 @@ pub struct RecentFiles {
 /// The path as it is stored and compared: canonical when the file exists,
 /// otherwise made absolute; Windows' verbatim prefix is removed.
 pub fn canonical(path: &Path) -> PathBuf {
-    let p = fs::canonicalize(path)
-        .or_else(|_| std::path::absolute(path))
-        .unwrap_or_else(|_| path.to_path_buf());
+    let p = fs::canonicalize(path).or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf());
     strip_verbatim(p)
 }
 
@@ -112,17 +107,11 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
 
 /// Two stored paths name the same file (case-insensitive on Windows).
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    if cfg!(windows) {
-        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-    } else {
-        a == b
-    }
+    if cfg!(windows) { a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() } else { a == b }
 }
 
 pub fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// "just now", "12 min ago", "3 h ago", "yesterday", "5 days ago", "7 weeks ago".
@@ -147,13 +136,9 @@ impl RecentFiles {
         self.entries.iter().position(|e| same_path(&e.path, path))
     }
 
-    /// Records an open attempt (`success`: the file was read) or a successful
-    /// save of `path` (already canonical).
+    /// Records an open attempt (`success`: the file was read) or a successful save of `path` (already canonical).
     pub fn record(&mut self, path: &Path, kind: RecentKind, success: bool, now: u64) {
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         match self.find(path) {
             Some(i) => {
                 let e = &mut self.entries[i];
@@ -208,10 +193,7 @@ impl RecentFiles {
             e.last_success = e.last_success.max(other.last_success);
         }
         e.path = new.to_path_buf();
-        e.name = new.file_name().map_or_else(
-            || new.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
+        e.name = new.file_name().map_or_else(|| new.display().to_string(), |n| n.to_string_lossy().into_owned());
         self.entries.push(e);
         self.normalize();
     }
@@ -233,10 +215,7 @@ impl RecentFiles {
     /// Display order and limits.
     fn normalize(&mut self) {
         self.entries.sort_by(|a, b| {
-            b.pinned
-                .cmp(&a.pinned)
-                .then(b.last_opened.cmp(&a.last_opened))
-                .then_with(|| a.name.cmp(&b.name))
+            b.pinned.cmp(&a.pinned).then(b.last_opened.cmp(&a.last_opened)).then_with(|| a.name.cmp(&b.name))
         });
         let mut unpinned = 0usize;
         let mut pinned = 0usize;
@@ -259,9 +238,7 @@ pub fn parse(text: &str) -> (RecentFiles, Vec<String>) {
     let root: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
-            problems.push(format!(
-                "recent files list is not valid JSON ({e}); starting empty"
-            ));
+            problems.push(format!("recent files list is not valid JSON ({e}); starting empty"));
             return (out, problems);
         }
     };
@@ -280,11 +257,7 @@ pub fn parse(text: &str) -> (RecentFiles, Vec<String>) {
             problems.push(format!("recent file {i} is not an object; skipped"));
             continue;
         };
-        let Some(path) = o
-            .get("path")
-            .and_then(Value::as_str)
-            .filter(|p| !p.trim().is_empty())
-        else {
+        let Some(path) = o.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
             problems.push(format!("recent file {i} has no path; skipped"));
             continue;
         };
@@ -297,11 +270,7 @@ pub fn parse(text: &str) -> (RecentFiles, Vec<String>) {
             problems.push(format!("recent file {i} is a duplicate; skipped"));
             continue;
         }
-        let kind = o
-            .get("kind")
-            .and_then(Value::as_str)
-            .and_then(RecentKind::parse)
-            .unwrap_or(RecentKind::Project);
+        let kind = o.get("kind").and_then(Value::as_str).and_then(RecentKind::parse).unwrap_or(RecentKind::Project);
         let name = o
             .get("name")
             .and_then(Value::as_str)
@@ -352,10 +321,7 @@ pub fn load(dir: Option<&Path>) -> (RecentFiles, Vec<String>) {
     match fs::read(&path) {
         Ok(bytes) => parse(&String::from_utf8_lossy(&bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (RecentFiles::default(), Vec::new()),
-        Err(e) => (
-            RecentFiles::default(),
-            vec![format!("could not read {}: {e}", path.display())],
-        ),
+        Err(e) => (RecentFiles::default(), vec![format!("could not read {}: {e}", path.display())]),
     }
 }
 
@@ -382,8 +348,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("plumspirit-recent-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("plumspirit-recent-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -397,12 +362,7 @@ mod tests {
     fn order_pins_limits_and_success_times() {
         let mut r = RecentFiles::default();
         for i in 0..40u64 {
-            r.record(
-                &abs(&format!("f{i}.lup")),
-                RecentKind::Project,
-                i % 3 != 1,
-                1000 + i,
-            );
+            r.record(&abs(&format!("f{i}.lup")), RecentKind::Project, i % 3 != 1, 1000 + i);
         }
         assert_eq!(r.entries().len(), MAX_UNPINNED);
         assert_eq!(r.entries()[0].name, "f39.lup");
@@ -416,12 +376,7 @@ mod tests {
         r.set_pinned(&old, true);
         assert_eq!(r.entries()[0].path, old);
         for i in 100..140u64 {
-            r.record(
-                &abs(&format!("g{i}.mid")),
-                RecentKind::Midi,
-                true,
-                10_000 + i,
-            );
+            r.record(&abs(&format!("g{i}.mid")), RecentKind::Midi, true, 10_000 + i);
         }
         assert!(r.entries().iter().any(|e| e.path == old && e.pinned));
         assert_eq!(r.entries().len(), MAX_UNPINNED + 1);
@@ -483,10 +438,7 @@ mod tests {
 
     #[test]
     fn verbatim_prefix_is_removed() {
-        assert_eq!(
-            strip_verbatim(PathBuf::from(r"\\?\C:\Music\a.lup")),
-            PathBuf::from(r"C:\Music\a.lup")
-        );
+        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\C:\Music\a.lup")), PathBuf::from(r"C:\Music\a.lup"));
         assert_eq!(
             strip_verbatim(PathBuf::from(r"\\?\UNC\server\share\a.lup")),
             PathBuf::from(r"\\server\share\a.lup")

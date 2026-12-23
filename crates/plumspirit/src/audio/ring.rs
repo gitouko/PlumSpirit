@@ -1,13 +1,11 @@
 //! Lock-free single-producer / single-consumer sample ring (no `unsafe`).
 //!
-//! The synthesis worker (producer) writes interleaved stereo `f32` samples; the
-//! audio callback (consumer) reads them. Samples are stored as `AtomicU32` bit
-//! patterns, and the two positions are monotonic sample counters, so neither side
+//! The synthesis worker (producer) writes interleaved stereo `f32` samples; the audio callback (consumer) reads them.
+//! Samples are stored as `AtomicU32` bit patterns, and the two positions are monotonic sample counters, so neither side
 //! ever blocks, allocates or takes a lock.
 //!
-//! **Flush.** When playback is paused, seeks or switches data, buffered audio
-//! becomes stale. The producer publishes `flush_to` (a write position); the
-//! consumer skips everything before it. This replaces a "clear" operation, which
+//! **Flush.** When playback is paused, seeks or switches data, buffered audio becomes stale. The producer publishes
+//! `flush_to` (a write position); the consumer skips everything before it. This replaces a "clear" operation, which
 //! would race with the consumer.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -53,10 +51,7 @@ impl Ring {
     /// Samples the producer may write now.
     pub fn free(&self) -> usize {
         let w = self.write.load(Ordering::Relaxed);
-        let r = self
-            .read
-            .load(Ordering::Acquire)
-            .max(self.flush_to.load(Ordering::Relaxed));
+        let r = self.read.load(Ordering::Acquire).max(self.flush_to.load(Ordering::Relaxed));
         self.buf.len() - (w - r.min(w)) as usize
     }
 

@@ -1,6 +1,7 @@
-//! Overlaps and channels (port of the second half of Spiderweb
-//! `scripts/notes/engine.py`, MIT © Kanade Tachibana): Multi-channel slot
-//! assignment, overlap resolution and the final render of every shape's notes.
+//! Overlaps and channels (port of the second half of Spiderweb `scripts/notes/engine.py`, MIT © Kanade Tachibana):
+//! Multi-channel slot assignment, overlap resolution and the final render of every shape's notes.
+
+use crate::transform::shared::fast_hash::{FastMap, FastSet};
 
 /// `(start, end, pitch, velocity)`.
 pub type Note4 = [i64; 4];
@@ -34,10 +35,12 @@ pub fn slot_channel(slot: usize) -> u8 {
 
 /// Rows of `a` without repeats of an earlier row (order kept).
 pub fn unique_rows<const N: usize>(a: Vec<[i64; N]>) -> Vec<[i64; N]> {
-    if a.len() < 2 {
+    // Waves and rasters come key by key, each key's notes in ascending order: nothing repeats.
+    let mut keys = FastSet::default();
+    if a.chunk_by(|x, y| x[2] == y[2] && x < y).all(|run| keys.insert(run[0][2])) {
         return a;
     }
-    let mut seen = std::collections::HashSet::with_capacity(a.len());
+    let mut seen = FastSet::with_capacity_and_hasher(a.len(), Default::default());
     let mut out = Vec::with_capacity(a.len());
     for r in a {
         if seen.insert(r) {
@@ -47,20 +50,17 @@ pub fn unique_rows<const N: usize>(a: Vec<[i64; N]>) -> Vec<[i64; N]> {
     out
 }
 
-/// Multi channel slots: lists whose notes clash get different slots; earlier
-/// lists (by first start) get the lower ones. `apart`: groups of list numbers
-/// that always clash.
+/// Multi channel slots: lists whose notes clash get different slots; earlier lists (by first start) get the lower ones.
+/// `apart`: groups of list numbers that always clash.
 pub fn assign_slots(lists: &[Vec<Note4>], split: Split, apart: &[Vec<usize>]) -> Vec<usize> {
     let n = lists.len();
-    let mut by: std::collections::HashMap<i64, Vec<(i64, i64, usize)>> = Default::default();
+    let mut by: FastMap<i64, Vec<(i64, i64, usize)>> = Default::default();
     for (owner, notes) in lists.iter().enumerate() {
         let bucket = |p: i64| if split == Split::Key { p } else { 0 };
         let mut a: Vec<(i64, i64, i64)> = Vec::new(); // (bucket, start, end)
         for r in notes {
             if r[1] <= r[0] {
-                by.entry(bucket(r[2]))
-                    .or_default()
-                    .push((r[0], r[1], owner));
+                by.entry(bucket(r[2])).or_default().push((r[0], r[1], owner));
             } else {
                 a.push((bucket(r[2]), r[0], r[1]));
             }
@@ -85,7 +85,7 @@ pub fn assign_slots(lists: &[Vec<Note4>], split: Split, apart: &[Vec<usize>]) ->
             i = j;
         }
     }
-    let mut clashes: Vec<std::collections::HashSet<usize>> = vec![Default::default(); n];
+    let mut clashes: Vec<FastSet<usize>> = vec![Default::default(); n];
     for items in by.values_mut() {
         items.sort();
         let mut active: Vec<(i64, usize)> = Vec::new();
@@ -109,21 +109,14 @@ pub fn assign_slots(lists: &[Vec<Note4>], split: Split, apart: &[Vec<usize>]) ->
             }
         }
     }
-    let first: Vec<(i64, usize)> = lists
-        .iter()
-        .enumerate()
-        .map(|(i, l)| (l.iter().map(|r| r[0]).min().unwrap_or(i64::MAX), i))
-        .collect();
+    let first: Vec<(i64, usize)> =
+        lists.iter().enumerate().map(|(i, l)| (l.iter().map(|r| r[0]).min().unwrap_or(i64::MAX), i)).collect();
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by_key(|&i| first[i]);
     let mut slots = vec![0usize; n];
     let mut done = vec![false; n];
     for i in order {
-        let used: std::collections::HashSet<usize> = clashes[i]
-            .iter()
-            .filter(|&&j| done[j])
-            .map(|&j| slots[j])
-            .collect();
+        let used: FastSet<usize> = clashes[i].iter().filter(|&&j| done[j]).map(|&j| slots[j]).collect();
         let mut k = 0;
         while used.contains(&k) {
             k += 1;
@@ -134,15 +127,14 @@ pub fn assign_slots(lists: &[Vec<Note4>], split: Split, apart: &[Vec<usize>]) ->
     slots
 }
 
-/// Notes on one (slot, key) that overlap: the earlier is cut where the later
-/// starts, the later stretched to where the earlier would have ended; same
-/// start → one note (loudest, longest). Groups in first-seen order.
+/// Notes on one (slot, key) that overlap: the earlier is cut where the later starts, the later stretched to where the
+/// earlier would have ended; same start → one note (loudest, longest). Groups in first-seen order.
 pub fn resolve_overlaps(notes: Vec<Note6>) -> Vec<Note6> {
     if notes.is_empty() {
         return notes;
     }
     // first_seen(slot * 256 + pitch)
-    let mut ids: std::collections::HashMap<i64, usize> = Default::default();
+    let mut ids: FastMap<i64, usize> = Default::default();
     let group: Vec<usize> = notes
         .iter()
         .map(|r| {
@@ -159,11 +151,7 @@ pub fn resolve_overlaps(notes: Vec<Note6>) -> Vec<Note6> {
     let m = a.len();
     let mut run = vec![0i64; m];
     for i in 0..m {
-        run[i] = if i > 0 && g[i] == g[i - 1] {
-            run[i - 1].max(a[i][1])
-        } else {
-            a[i][1]
-        };
+        run[i] = if i > 0 && g[i] == g[i - 1] { run[i - 1].max(a[i][1]) } else { a[i][1] };
     }
     let mut end = vec![0i64; m];
     let mut over = vec![false; m];
@@ -171,11 +159,7 @@ pub fn resolve_overlaps(notes: Vec<Note6>) -> Vec<Note6> {
         let same = i > 0 && g[i] == g[i - 1];
         let before = if i > 0 { run[i - 1] } else { 0 };
         over[i] = same && a[i][0] < before;
-        end[i] = if over[i] {
-            a[i][1].max(before)
-        } else {
-            a[i][1]
-        };
+        end[i] = if over[i] { a[i][1].max(before) } else { a[i][1] };
     }
     for i in 0..m.saturating_sub(1) {
         if over[i + 1] {
@@ -194,14 +178,9 @@ pub fn resolve_overlaps(notes: Vec<Note6>) -> Vec<Note6> {
     out
 }
 
-/// Every shape's notes → the final notes (`(start, end, pitch, velocity, slot,
-/// owner)`) and the number of slots used.
+/// Every shape's notes → the final notes (`(start, end, pitch, velocity, slot, owner)`) and the number of slots used.
 pub fn render(
-    lists: &[Vec<Note4>],
-    mode: ChannelMode,
-    split: Split,
-    tracks: &[Option<Vec<i64>>],
-    apart: &[bool],
+    lists: &[Vec<Note4>], mode: ChannelMode, split: Split, tracks: &[Option<Vec<i64>>], apart: &[bool],
 ) -> (Vec<Note6>, usize) {
     let n = lists.len();
     // Per shape: one slot, or one per note (shapes split by track).
@@ -218,21 +197,12 @@ pub fn render(
                     ids.sort_unstable();
                     ids.dedup();
                     let base = units.len();
-                    let which: Vec<usize> = tr
-                        .iter()
-                        .map(|t| base + ids.binary_search(t).expect("present"))
-                        .collect();
+                    let which: Vec<usize> = tr.iter().map(|t| base + ids.binary_search(t).expect("present")).collect();
                     if apart.get(i).copied().unwrap_or(false) {
                         forced.push((base..base + ids.len()).collect());
                     }
                     for k in 0..ids.len() {
-                        units.push(
-                            lst.iter()
-                                .zip(&which)
-                                .filter(|(_, w)| **w == base + k)
-                                .map(|(r, _)| *r)
-                                .collect(),
-                        );
+                        units.push(lst.iter().zip(&which).filter(|(_, w)| **w == base + k).map(|(r, _)| *r).collect());
                     }
                     unit_of.push(Err(which));
                 }

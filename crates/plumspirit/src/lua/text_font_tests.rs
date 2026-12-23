@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(8 * 1024 * 1024));
     h
 }
@@ -53,27 +46,16 @@ fn strict_font_inputs_handle_caps_quota_and_expiry_preserve_the_host() {
     "#,
     );
     h.lua.gc_collect().unwrap();
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        HANDLE_BYTES
-    );
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), HANDLE_BYTES);
     run(
         &h,
         "assert(not pcall(function()held:info()end));assert(not held:close());held=nil;assert(plum.text.builtin_font():glyph_id('A'))",
     );
     clear(&h);
-    run(
-        &h,
-        "for i=1,32 do local f=plum.text.builtin_font();f:close()end;assert(not pcall(plum.text.builtin_font))",
-    );
+    run(&h, "for i=1,32 do local f=plum.text.builtin_font();f:close()end;assert(not pcall(plum.text.builtin_font))");
     clear(&h);
     h.lua.set_app_data(NativeBudget::isolated(10));
-    assert_eq!(
-        h.run("quota.lua", "plum.text.builtin_font()")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(h.run("quota.lua", "plum.text.builtin_font()").unwrap_err().category, Category::Budget);
     clear(&h);
 }
 
@@ -98,9 +80,7 @@ impl Drop for Temp {
     fn drop(&mut self) {
         if let Ok(path) = self.root.canonicalize()
             && path.parent() == Some(self.parent.as_path())
-            && path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("plum-lua-fonts-"))
+            && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("plum-lua-fonts-"))
         {
             let _ = std::fs::remove_dir_all(path);
         }
@@ -111,14 +91,8 @@ fn selected_run(source: &str, paths: Vec<Option<std::path::PathBuf>>) -> crate::
     let (client, ui) = bridge::channel("test.font-file");
     let source = source.to_owned();
     let worker = std::thread::spawn(move || {
-        let h = Host::new(
-            Limits {
-                memory: 8 * 1024 * 1024,
-                ..Default::default()
-            },
-            [Capability::ReadUserFile],
-        )
-        .unwrap();
+        let h =
+            Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, [Capability::ReadUserFile]).unwrap();
         h.set_plugin(crate::lua::plugin_api::PluginMeta {
             id: "test.font-file".into(),
             name: "Font File Conformance".into(),
@@ -130,8 +104,7 @@ fn selected_run(source: &str, paths: Vec<Option<std::path::PathBuf>>) -> crate::
         .unwrap();
         // Production deliberately shares a plugin's counter across reload workers.
         // Parallel independent fixtures must assert cleanup on their own ledger.
-        h.lua
-            .set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
+        h.lua.set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
         {
             let mut session = h.lua.app_data_mut::<Session>().unwrap();
             session.client = Some(client);
@@ -143,30 +116,22 @@ fn selected_run(source: &str, paths: Vec<Option<std::path::PathBuf>>) -> crate::
         result
     });
     for path in paths {
-        ui.recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-            .respond(None, path)
-            .unwrap();
+        ui.recv_timeout(std::time::Duration::from_secs(5)).unwrap().respond(None, path).unwrap();
     }
     worker.join().unwrap().unwrap_or_else(|e| panic!("{e}"))
 }
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn selected_font_uses_real_file_io_restores_cursor_and_rejects_malformed_faces() {
     let temp = Temp::new();
     let defs = egui::FontDefinitions::default();
-    let data = defs
-        .font_data
-        .get(&defs.families[&egui::FontFamily::Proportional][0])
-        .unwrap();
+    let data = defs.font_data.get(&defs.families[&egui::FontFamily::Proportional][0]).unwrap();
     let good = temp.root.join("bundled.ttf");
     std::fs::write(&good, data.font.as_ref()).unwrap();
     let bad = temp.root.join("invalid.otf");
     std::fs::write(&bad, [0u8; 16]).unwrap();
     let huge = temp.root.join("oversized.ttf");
-    std::fs::File::create(&huge)
-        .unwrap()
-        .set_len(MAX_BYTES as u64 + 1)
-        .unwrap();
+    std::fs::File::create(&huge).unwrap().set_len(MAX_BYTES as u64 + 1).unwrap();
     selected_run(
         r#"
       local file=assert(plum.files.open());file:seek(7)
@@ -214,12 +179,7 @@ fn native_font_read_cancels_between_chunks_and_reclaims_preflight() {
                 .unwrap(),
         )
         .unwrap();
-    assert_eq!(
-        h.run("cancel-native-font.lua", "controlled_font_read()")
-            .unwrap_err()
-            .category,
-        Category::Canceled
-    );
+    assert_eq!(h.run("cancel-native-font.lua", "controlled_font_read()").unwrap_err().category, Category::Canceled);
     clear(&h);
     run(&h, "assert(plum.text.builtin_font():glyph_id('A'))");
     clear(&h);
@@ -238,25 +198,12 @@ fn malformed_collection_limits_do_not_publish_font_handles() {
                     let mut bytes = vec![0u8; 16];
                     bytes[..4].copy_from_slice(b"ttcf");
                     bytes[8..12].copy_from_slice(&257u32.to_be_bytes());
-                    store(
-                        lua,
-                        job,
-                        bytes,
-                        0,
-                        "selected_file",
-                        "test.ttc".into(),
-                        allocation,
-                    )
+                    store(lua, job, bytes, 0, "selected_file", "test.ttc".into(), allocation)
                 })
                 .unwrap(),
         )
         .unwrap();
-    assert_eq!(
-        h.run("collection.lua", "invalid_collection()")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(h.run("collection.lua", "invalid_collection()").unwrap_err().category, Category::Budget);
     clear(&h);
     run(&h, "assert(plum.text.builtin_font():info().glyph_count>0)");
     clear(&h);
@@ -300,10 +247,9 @@ fn approved_two_face_collection_selects_distinct_native_faces() {
 }
 #[test]
 fn installable_font_inspector_command_runs_without_project_authority() {
-    let manifest = crate::lua::package::Manifest::parse(include_str!(
-        "../../examples-lua/font-resources/plum-plugin.toml"
-    ))
-    .unwrap();
+    let manifest =
+        crate::lua::package::Manifest::parse(include_str!("../../examples-lua/font-resources/plum-plugin.toml"))
+            .unwrap();
     assert_eq!(manifest.id, "plumspirit.example.font-resources");
     let h = host();
     h.set_plugin(crate::lua::plugin_api::PluginMeta {

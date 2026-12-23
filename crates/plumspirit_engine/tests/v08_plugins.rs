@@ -1,11 +1,8 @@
-//! v0.8 built-in plugins (docs/v0_8/TEST_MATRIX.md, T8-C-*): HZ-Chop against
-//! the original Lua (golden output of the unmodified script), SAFOR against a
-//! literal per-tick model of the upstream algorithm.
+//! v0.8 built-in plugins (docs/v0_8/TEST_MATRIX.md, T8-C-*): HZ-Chop against the original Lua (golden output of the
+//! unmodified script), SAFOR against a literal per-tick model of the upstream algorithm.
 
 use plumspirit_engine::history::{History, Operation};
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId};
 use plumspirit_engine::native::{project_from_bytes, project_to_bytes};
 use plumspirit_engine::transform::registry::BuildCtx;
 use plumspirit_engine::transform::rng::Rng;
@@ -14,8 +11,8 @@ use plumspirit_engine::transform::tools::plugins::{
     HzMode, hz_base_gate, hz_chop_note, hz_of, safor_overlaps, safor_sustains,
 };
 use plumspirit_engine::transform::{
-    Ctx, Limits, ParamSet, ParamValue, Source, SourceTrack, TNote, TrackScope, TransformError,
-    TransformRun, run_kernel, tool,
+    Ctx, Limits, ParamSet, ParamValue, Source, SourceTrack, TNote, TrackScope, TransformError, TransformRun,
+    run_kernel, tool,
 };
 
 // ------------------------------------------------------------------ helpers
@@ -35,19 +32,12 @@ fn doc_with(ppq: u32, notes: &[NoteRecord]) -> PlumDocument {
     let mut d = PlumDocument::new_project("v08".into(), Bpm::DEFAULT, ppq);
     let mut v = notes.to_vec();
     v.sort_by_key(|n| n.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&v, true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
     d
 }
 
 fn run_tool(
-    d: &PlumDocument,
-    id: &str,
-    set: &[(&str, ParamValue)],
-    scopes: &[TrackScope],
+    d: &PlumDocument, id: &str, set: &[(&str, ParamValue)], scopes: &[TrackScope],
 ) -> Result<TransformRun, TransformError> {
     let def = tool(id).unwrap();
     let mut values = ParamSet::defaults(&(def.spec)().params);
@@ -57,37 +47,18 @@ fn run_tool(
     let src = collect_for(def, d, scopes, 10_000_000)?;
     let ppq = d.division().musical_ppqn().unwrap_or(960);
     let ctx = Ctx::simple(ppq);
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = def.kernel(&values, &b)?;
     let est = k.estimate(&src.stats);
-    let r = run_kernel(
-        k.as_ref(),
-        &src,
-        def.boundary(&values),
-        &Limits::default(),
-        None,
-    )?;
-    assert!(
-        r.notes.len() as u64 <= est.notes,
-        "{id}: {} out > preflight {}",
-        r.notes.len(),
-        est.notes
-    );
+    let r = run_kernel(k.as_ref(), &src, def.boundary(&values), &Limits::preview(Some(1 << 30)), None)?;
+    assert!(r.notes.len() as u64 <= est.notes, "{id}: {} out > preflight {}", r.notes.len(), est.notes);
     Ok(r)
 }
 
 fn all_selected(d: &PlumDocument) -> Vec<TrackScope> {
     (0..d.track_count())
         .filter(|&i| d.track(i).unwrap().notes.selected_count() > 0)
-        .map(|index| TrackScope {
-            index,
-            all: false,
-            content: None,
-        })
+        .map(|index| TrackScope { index, all: false, content: None })
         .collect()
 }
 
@@ -115,15 +86,8 @@ fn golden() -> Vec<GoldenCase> {
         if let Some(rest) = line.strip_prefix("case ") {
             let mut parts = rest.split_whitespace();
             let name = parts.next().unwrap().to_string();
-            let mut c = GoldenCase {
-                name,
-                ppq: 0,
-                bpm: 0.0,
-                inote: 0,
-                fstep: 0.0,
-                sources: Vec::new(),
-                created: Vec::new(),
-            };
+            let mut c =
+                GoldenCase { name, ppq: 0, bpm: 0.0, inote: 0, fstep: 0.0, sources: Vec::new(), created: Vec::new() };
             for kv in parts {
                 let (k, v) = kv.split_once('=').unwrap();
                 match k {
@@ -141,10 +105,7 @@ fn golden() -> Vec<GoldenCase> {
             Some(r) => (true, r),
             None => (false, line),
         };
-        let v: Vec<u64> = nums
-            .split_whitespace()
-            .map(|x| x.parse().unwrap())
-            .collect();
+        let v: Vec<u64> = nums.split_whitespace().map(|x| x.parse().unwrap()).collect();
         let row = [v[0], v[1], v[2], v[3], v[4]];
         let c = cases.last_mut().unwrap();
         if is_source {
@@ -156,18 +117,13 @@ fn golden() -> Vec<GoldenCase> {
     cases
 }
 
-/// The chops of `c`'s sources computed by PlumSpirit's kernel function, in the
-/// Lua's order, with the mocked Andromeda tempo (`ticks_to_secs(t) = t · 60 /
-/// (bpm · ppq)`).
+/// The chops of `c`'s sources computed by PlumSpirit's kernel function, in the Lua's order, with the mocked Andromeda
+/// tempo (`ticks_to_secs(t) = t · 60 / (bpm · ppq)`).
 fn chop_case(c: &GoldenCase, mode: HzMode) -> Vec<[u64; 5]> {
     let secs = c.ppq as f64 * 60.0 / (c.bpm * c.ppq as f64);
     let mut out = Vec::new();
     for s in &c.sources {
-        let key = if c.inote < 0 {
-            s[3] as u8
-        } else {
-            c.inote as u8
-        };
+        let key = if c.inote < 0 { s[3] as u8 } else { c.inote as u8 };
         let g = hz_base_gate(c.ppq, secs, hz_of(key));
         hz_chop_note(s[0], s[1], g, c.fstep, mode, |start, len| {
             out.push([start, len, s[2], s[3], s[4]]);
@@ -184,14 +140,7 @@ fn hz_chop_reproduces_every_note_of_the_original_lua() {
     let mut total = 0;
     for c in &cases {
         let mine = chop_case(c, HzMode::OriginalLua);
-        assert_eq!(
-            mine.len(),
-            c.created.len(),
-            "{}: {} chops, the Lua made {}",
-            c.name,
-            mine.len(),
-            c.created.len()
-        );
+        assert_eq!(mine.len(), c.created.len(), "{}: {} chops, the Lua made {}", c.name, mine.len(), c.created.len());
         for (i, (a, b)) in mine.iter().zip(&c.created).enumerate() {
             assert_eq!(a, b, "{}: chop {i} differs", c.name);
         }
@@ -209,41 +158,23 @@ fn hz_chop_frequency_table_is_the_lua_formula() {
     assert_eq!(hz_of(69), 440.0);
 }
 
-/// The 120 BPM cases also go through the whole tool (registry, source,
-/// preflight, kernel): the generated notes equal the Lua's, the source notes
-/// are kept, channel / key / velocity / subchannel come from each source.
+/// The 120 BPM cases also go through the whole tool (registry, source, preflight, kernel): the generated notes equal
+/// the Lua's, the source notes are kept, channel / key / velocity / subchannel come from each source.
 #[test]
 fn hz_chop_as_a_tool_equals_the_lua_and_keeps_the_source_notes() {
     for c in golden().iter().filter(|c| c.bpm == 120.0) {
-        let notes: Vec<NoteRecord> = c
-            .sources
-            .iter()
-            .map(|s| rec(s[0], s[1], s[3] as u8, s[4] as u8, s[2] as u8, 0))
-            .collect();
+        let notes: Vec<NoteRecord> =
+            c.sources.iter().map(|s| rec(s[0], s[1], s[3] as u8, s[4] as u8, s[2] as u8, 0)).collect();
         let d = doc_with(c.ppq as u32, &notes);
         let r = run_tool(
             &d,
             "hz_chop",
-            &[
-                ("inote", ParamValue::Int(c.inote)),
-                ("fstep", ParamValue::Float(c.fstep)),
-            ],
+            &[("inote", ParamValue::Int(c.inote)), ("fstep", ParamValue::Float(c.fstep))],
             &all_selected(&d),
         )
         .unwrap();
-        let mut got: Vec<[u64; 5]> = r
-            .notes
-            .iter()
-            .map(|n| {
-                [
-                    n.start,
-                    n.dur,
-                    u64::from(n.ch),
-                    u64::from(n.pitch),
-                    u64::from(n.vel),
-                ]
-            })
-            .collect();
+        let mut got: Vec<[u64; 5]> =
+            r.notes.iter().map(|n| [n.start, n.dur, u64::from(n.ch), u64::from(n.pitch), u64::from(n.vel)]).collect();
         let mut want = c.created.clone();
         want.extend(c.sources.iter().copied());
         got.sort();
@@ -256,39 +187,18 @@ fn hz_chop_as_a_tool_equals_the_lua_and_keeps_the_source_notes() {
 fn hz_chop_replace_mode_drops_the_sources_and_keeps_track_subchannel_and_group() {
     let mut d = PlumDocument::new_project("hz".into(), Bpm::DEFAULT, 960);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![Subchannel::new(SubchannelId(1), 5)],
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![Subchannel::new(SubchannelId(1), 5)] }).unwrap();
     let g = d.project_mut().groups.add(Default::default());
     let mut a = rec(0, 960, 69, 100, 5, 1);
     a.group = g;
     let b = rec(1000, 50, 60, 80, 0, 0);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[a, b], true)
-        .unwrap();
-    let r = run_tool(
-        &d,
-        "hz_chop",
-        &[("replace", ParamValue::Bool(true))],
-        &all_selected(&d),
-    )
-    .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[a, b], true).unwrap();
+    let r = run_tool(&d, "hz_chop", &[("replace", ParamValue::Bool(true))], &all_selected(&d)).unwrap();
     // A4 at 120 BPM, 960 PPQ: BaseGate = 1920 / 440 = 4.3636…
     let from_a: Vec<&TNote> = r.notes.iter().filter(|n| n.pitch == 69).collect();
     assert!(from_a.iter().all(|n| n.dur == 4 || n.dur == 5));
     assert!(from_a.len() > 200);
-    assert!(
-        from_a
-            .iter()
-            .all(|n| n.sub == 1 && n.ch == 5 && n.group == g && n.vel == 100)
-    );
+    assert!(from_a.iter().all(|n| n.sub == 1 && n.ch == 5 && n.group == g && n.vel == 100));
     assert!(!r.notes.iter().any(|n| n.start == 0 && n.dur == 960));
     // Commit: one undo step; undo restores the notes exactly.
     let before = d.state_fingerprint();
@@ -325,16 +235,7 @@ fn hz_chop_preflight_bounds_every_draw_and_refuses_explosions() {
     for draw in 0..300u64 {
         let n = r.range_i64(1, 6) as usize;
         let notes: Vec<NoteRecord> = (0..n)
-            .map(|i| {
-                rec(
-                    i as u64 * 100,
-                    r.range_i64(1, 20_000) as u64,
-                    r.range_i64(0, 127) as u8,
-                    90,
-                    0,
-                    0,
-                )
-            })
+            .map(|i| rec(i as u64 * 100, r.range_i64(1, 20_000) as u64, r.range_i64(0, 127) as u8, 90, 0, 0))
             .collect();
         let d = doc_with([96u32, 480, 960, 3840][draw as usize % 4], &notes);
         let step = r.range_f64(-50.0, 50.0);
@@ -353,10 +254,12 @@ fn hz_chop_preflight_bounds_every_draw_and_refuses_explosions() {
         )
         .unwrap();
     }
-    // A note spanning most of the tick range is refused before allocating.
+    // A preview of a note spanning most of the tick range is held back.
     let d = doc_with(960, &[rec(0, 1 << 40, 127, 90, 0, 0)]);
     match run_tool(&d, "hz_chop", &[], &all_selected(&d)) {
-        Err(TransformError::TooLarge(m)) => assert!(m.contains("limit"), "{m}"),
+        Err(TransformError::TooLarge(m) | TransformError::Held(m)) => {
+            assert!(m.contains("memory left"), "{m}")
+        }
         other => panic!("{:?}", other.map(|r| r.notes.len())),
     }
 }
@@ -403,9 +306,8 @@ fn hz_chop_high_precision_keeps_the_average_gate_while_the_step_changes_it() {
 /// (tick, length, key, velocity, SAFOR track number = slot << 4 | channel)
 type Sn = (u64, u64, u8, u8, u64);
 
-/// SAFOR literally (upstream `smart_push` + `priority_predicate`): notes pushed
-/// in note-off order per track, compared with every kept note of the same
-/// (tick, key).
+/// SAFOR literally (upstream `smart_push` + `priority_predicate`): notes pushed in note-off order per track, compared
+/// with every kept note of the same (tick, key).
 fn safor_literal_overlaps(notes: &[Sn]) -> Vec<Sn> {
     // (tick, length, key, velocity, track = slot << 4 | channel)
     let mut order: Vec<usize> = (0..notes.len()).collect();
@@ -419,11 +321,7 @@ fn safor_literal_overlaps(notes: &[Sn]) -> Vec<Sn> {
         let mut j = 0;
         while j < kept.len() {
             let o = kept[j];
-            let replace = if o.0 != n.0 || o.2 != n.2 {
-                false
-            } else {
-                n.4 < o.4 || n.1 >= o.1
-            };
+            let replace = if o.0 != n.0 || o.2 != n.2 { false } else { n.4 < o.4 || n.1 >= o.1 };
             if replace {
                 n.3 = n.3.max(o.3);
                 kept.remove(j);
@@ -437,18 +335,13 @@ fn safor_literal_overlaps(notes: &[Sn]) -> Vec<Sn> {
     kept
 }
 
-/// SAFOR's sustains removal literally: per key, per-tick owner array painted
-/// in multiset order (tick, insertion), edges where the owner changes or a
-/// note starts. Owner = (track number) like upstream.
+/// SAFOR's sustains removal literally: per key, per-tick owner array painted in multiset order (tick, insertion), edges
+/// where the owner changes or a note starts. Owner = (track number) like upstream.
 fn safor_literal_sustains(survivors_in_order: &[Sn]) -> Vec<Sn> {
     let mut out = Vec::new();
     for key in 0..128u8 {
-        let mut list: Vec<(usize, Sn)> = survivors_in_order
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, n)| n.2 == key)
-            .collect();
+        let mut list: Vec<(usize, Sn)> =
+            survivors_in_order.iter().copied().enumerate().filter(|(_, n)| n.2 == key).collect();
         if list.is_empty() {
             continue;
         }
@@ -469,13 +362,7 @@ fn safor_literal_sustains(survivors_in_order: &[Sn]) -> Vec<Sn> {
                 let owner = data[i - 1].0;
                 if owner != 0 {
                     let v = data[last].1;
-                    out.push((
-                        last as u64,
-                        (i - last) as u64,
-                        key,
-                        if v == 0 { 1 } else { v },
-                        owner - 1,
-                    ));
+                    out.push((last as u64, (i - last) as u64, key, if v == 0 { 1 } else { v }, owner - 1));
                 }
                 last = i;
             }
@@ -517,18 +404,8 @@ fn safor_source(notes: &[Sn]) -> Source {
 }
 
 fn as_tuples(v: &[TNote]) -> Vec<Sn> {
-    let mut o: Vec<_> = v
-        .iter()
-        .map(|n| {
-            (
-                n.start,
-                n.dur,
-                n.pitch,
-                n.vel,
-                (u64::from(n.track) << 4) | u64::from(n.ch),
-            )
-        })
-        .collect();
+    let mut o: Vec<_> =
+        v.iter().map(|n| (n.start, n.dur, n.pitch, n.vel, (u64::from(n.track) << 4) | u64::from(n.ch))).collect();
     o.sort();
     o
 }
@@ -572,22 +449,10 @@ fn safor_sustains_equals_the_per_tick_model() {
         // Owner identity = SAFOR's track number: subchannel = channel here.
         let order: Vec<Sn> = survivors
             .iter()
-            .map(|n| {
-                (
-                    n.start,
-                    n.dur,
-                    n.pitch,
-                    n.vel,
-                    (u64::from(n.track) << 4) | u64::from(n.ch),
-                )
-            })
+            .map(|n| (n.start, n.dur, n.pitch, n.vel, (u64::from(n.track) << 4) | u64::from(n.ch)))
             .collect();
         let (pieces, _, _) = safor_sustains(&survivors);
-        assert_eq!(
-            as_tuples(&pieces),
-            safor_literal_sustains(&order),
-            "{notes:?}"
-        );
+        assert_eq!(as_tuples(&pieces), safor_literal_sustains(&order), "{notes:?}");
     }
 }
 
@@ -612,10 +477,7 @@ fn safor_examples_match_the_documented_rules() {
     assert_eq!(t.len(), 5);
     // Sustains: the long note is cut around the shorter one laid over it.
     let (pieces, cut, from) = safor_sustains(&out);
-    let k62: Vec<_> = as_tuples(&pieces)
-        .into_iter()
-        .filter(|p| p.2 == 62)
-        .collect();
+    let k62: Vec<_> = as_tuples(&pieces).into_iter().filter(|p| p.2 == 62).collect();
     assert_eq!(k62, vec![(0, 100, 62, 90, 1 << 4), (100, 200, 62, 1, 0)]);
     // Changed: the long key-62 note (lost its first 100 ticks and its velocity)
     // and the first key-64 note (cut where the second starts, tick 11).
@@ -627,14 +489,7 @@ fn safor_examples_match_the_documented_rules() {
 fn safor_tool_keeps_tracks_subchannels_groups_and_undoes_exactly() {
     let mut d = PlumDocument::new_project("safor".into(), Bpm::DEFAULT, 960);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![Subchannel::new(SubchannelId(1), 3)],
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![Subchannel::new(SubchannelId(1), 3)] }).unwrap();
     d.add_track().unwrap();
     let g = d.project_mut().groups.add(Default::default());
     let mut a = rec(0, 480, 60, 100, 3, 1);
@@ -642,50 +497,24 @@ fn safor_tool_keeps_tracks_subchannels_groups_and_undoes_exactly() {
     let mut dup = a;
     dup.attrs = NoteAttrs::new(60, 20, 3, 64, NoteOffKind::NoteOff).unwrap();
     let quiet = rec(960, 100, 70, 5, 0, 0);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[a, dup, quiet], true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[a, dup, quiet], true).unwrap();
     // Track 2 has a longer note on the same tick and key: it wins.
-    d.track_mut(1)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[rec(0, 960, 60, 50, 0, 0)], true)
-        .unwrap();
+    d.track_mut(1).unwrap().notes.insert_sorted_batch(&[rec(0, 960, 60, 50, 0, 0)], true).unwrap();
     let before = d.state_fingerprint();
     let r = run_tool(&d, "safor", &[], &all_selected(&d)).unwrap();
     assert_eq!(r.notes.len(), 2, "{:?}", r.notes);
     let winner = r.notes.iter().find(|n| n.pitch == 60).unwrap();
     assert_eq!((winner.track, winner.dur, winner.vel), (1, 960, 100));
-    assert!(
-        r.message
-            .as_deref()
-            .unwrap()
-            .contains("2 doubled note(s) removed")
-    );
+    assert!(r.message.as_deref().unwrap().contains("2 doubled note(s) removed"));
     // Within one track: the stacked duplicate goes, subchannel and group stay.
-    let one = run_tool(
-        &d,
-        "safor",
-        &[],
-        &[TrackScope {
-            index: 0,
-            all: false,
-            content: None,
-        }],
-    )
-    .unwrap();
+    let one = run_tool(&d, "safor", &[], &[TrackScope { index: 0, all: false, content: None }]).unwrap();
     let kept = one.notes.iter().find(|n| n.pitch == 60).unwrap();
     assert_eq!((kept.sub, kept.group, kept.ch, kept.vel), (1, g, 3, 100));
     // Velocity threshold mode removes only the quiet note.
     let q = run_tool(
         &d,
         "safor",
-        &[
-            ("mode", ParamValue::Choice(2)),
-            ("threshold", ParamValue::Int(10)),
-        ],
+        &[("mode", ParamValue::Choice(2)), ("threshold", ParamValue::Int(10))],
         &all_selected(&d),
     )
     .unwrap();
@@ -696,9 +525,7 @@ fn safor_tool_keeps_tracks_subchannels_groups_and_undoes_exactly() {
     let mut h2 = History::default();
     let op = build_operation(&mut d2, &r, "SAFOR").unwrap();
     h2.apply(&mut d2, op).unwrap();
-    let total: usize = (0..d2.track_count())
-        .map(|i| d2.track(i).unwrap().notes.len())
-        .sum();
+    let total: usize = (0..d2.track_count()).map(|i| d2.track(i).unwrap().notes.len()).sum();
     assert_eq!(total, 2);
     let bytes = project_to_bytes(&d2).unwrap();
     let back = project_from_bytes(&bytes).unwrap();
@@ -724,11 +551,7 @@ fn safor_leaves_muted_notes_alone() {
 /// 1M notes (100k in debug): measured, no O(N²).
 #[test]
 fn safor_scales_to_large_projects() {
-    let n: usize = if cfg!(debug_assertions) {
-        100_000
-    } else {
-        1_000_000
-    };
+    let n: usize = if cfg!(debug_assertions) { 100_000 } else { 1_000_000 };
     let mut r = Rng::new(3);
     let mut recs: Vec<NoteRecord> = (0..n)
         .map(|i| {
@@ -746,18 +569,9 @@ fn safor_scales_to_large_projects() {
     let d = doc_with(960, &recs);
     for mode in 0..2u32 {
         let t = std::time::Instant::now();
-        let out = run_tool(
-            &d,
-            "safor",
-            &[("mode", ParamValue::Choice(mode))],
-            &all_selected(&d),
-        )
-        .unwrap();
+        let out = run_tool(&d, "safor", &[("mode", ParamValue::Choice(mode))], &all_selected(&d)).unwrap();
         let ms = t.elapsed().as_secs_f64() * 1000.0;
-        println!(
-            "SAFOR mode {mode}: {n} notes in, {} out, {ms:.1} ms",
-            out.notes.len()
-        );
+        println!("SAFOR mode {mode}: {n} notes in, {} out, {ms:.1} ms", out.notes.len());
         assert!(ms < 30_000.0);
     }
 }
@@ -765,27 +579,18 @@ fn safor_scales_to_large_projects() {
 // ------------------------------------------------------------------ paste foundation
 
 use plumspirit_engine::transform::paste::{
-    self, BelowZero, ChannelRule, ColorInfo, ColorNote, Dest, ExistingDest, Generated, PasteMode,
-    PasteSpec,
+    self, BelowZero, ChannelRule, ColorInfo, ColorNote, Dest, ExistingDest, Generated, PasteMode, PasteSpec,
 };
 
 /// Four colours, colour c on pitch 60 + c, 3 notes each.
 fn art() -> Generated {
     let mut g = Generated {
         notes: Vec::new(),
-        colors: (0..4u8)
-            .map(|c| ColorInfo::new([c * 60, 255 - c * 60, 128]))
-            .collect(),
+        colors: (0..4u8).map(|c| ColorInfo::new([c * 60, 255 - c * 60, 128])).collect(),
     };
     for c in 0..4u32 {
         for k in 0..3u64 {
-            g.notes.push(ColorNote {
-                start: k * 120,
-                dur: 100,
-                pitch: 60 + c as u8,
-                vel: 90,
-                color: c,
-            });
+            g.notes.push(ColorNote { start: k * 120, dur: 100, pitch: 60 + c as u8, vel: 90, color: c });
         }
     }
     g.sort();
@@ -796,19 +601,8 @@ fn paste_doc() -> PlumDocument {
     let mut d = PlumDocument::new_project("paste".into(), Bpm::DEFAULT, 960);
     let mut h = History::default();
     // Destination already has Subchannel id 11 on MIDI channel 7.
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![Subchannel::new(SubchannelId(11), 7)],
-        },
-    )
-    .unwrap();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[rec(0, 10, 40, 50, 0, 0)], true)
-        .unwrap();
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![Subchannel::new(SubchannelId(11), 7)] }).unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[rec(0, 10, 40, 50, 0, 0)], true).unwrap();
     d.add_track().unwrap();
     d
 }
@@ -839,10 +633,7 @@ fn paste_to_subchannels_uses_the_signed_offset_and_reuses_existing_ones() {
         .collect();
     // 0..3 + 10 = 10, 11, 12, 13; 11 exists (channel 7) and is reused; new
     // ones take the next channels after the table's last (7): 8, 9, 10.
-    assert_eq!(
-        ids,
-        vec![(10, 8, true), (11, 7, false), (12, 9, true), (13, 10, true)]
-    );
+    assert_eq!(ids, vec![(10, 8, true), (11, 7, false), (12, 9, true), (13, 10, true)]);
     let mut h = History::default();
     apply_paste(&mut d, &mut h, &a, &spec);
     let t = d.track(0).unwrap();
@@ -856,17 +647,9 @@ fn paste_to_subchannels_uses_the_signed_offset_and_reuses_existing_ones() {
             assert_eq!(v.attrs.channel(), ch);
         }
     }
-    assert!(
-        t.subchannels()
-            .get(SubchannelId(12))
-            .unwrap()
-            .display_name()
-            .contains('#')
-    );
+    assert!(t.subchannels().get(SubchannelId(12)).unwrap().display_name().contains('#'));
     // Save / reopen, then one undo restores everything.
-    let back = project_from_bytes(&project_to_bytes(&d).unwrap())
-        .unwrap()
-        .0;
+    let back = project_from_bytes(&project_to_bytes(&d).unwrap()).unwrap().0;
     assert_eq!(back.state_fingerprint(), d.state_fingerprint());
     assert_eq!(h.undo_len(), 1);
     h.undo(&mut d).unwrap();
@@ -930,13 +713,13 @@ fn paste_to_new_subtracks_creates_one_coloured_subtrack_per_colour() {
         assert_eq!(t.notes.len(), 3);
         assert_eq!(t.props().onion_color, Some(a.colors[c].rgb));
         assert!(t.name().unwrap().starts_with("Image #"));
-        assert!(t.notes.iter().all(|v| v.attrs.channel() == c as u8
-            && v.attrs.pitch() == 60 + c as u8
-            && v.start_tick >= 960));
+        assert!(
+            t.notes
+                .iter()
+                .all(|v| v.attrs.channel() == c as u8 && v.attrs.pitch() == 60 + c as u8 && v.start_tick >= 960)
+        );
     }
-    let back = project_from_bytes(&project_to_bytes(&d).unwrap())
-        .unwrap()
-        .0;
+    let back = project_from_bytes(&project_to_bytes(&d).unwrap()).unwrap().0;
     assert_eq!(back.state_fingerprint(), d.state_fingerprint());
     // Track ids are never reused: undo removes the subtracks and their notes
     // exactly; the next free id stays advanced (by design).
@@ -961,12 +744,7 @@ fn explicit_mapping_sends_colours_to_chosen_tracks_and_subchannels() {
         ExistingDest::Subchannel(SubchannelId(5)), // missing → refused
     ];
     let p = paste::plan(&d, &a, &spec);
-    assert!(
-        p.error
-            .as_deref()
-            .unwrap()
-            .contains("not in the destination")
-    );
+    assert!(p.error.as_deref().unwrap().contains("not in the destination"));
     spec.existing[3] = ExistingDest::Skip;
     let mut h = History::default();
     apply_paste(&mut d, &mut h, &a, &spec);
@@ -974,10 +752,7 @@ fn explicit_mapping_sends_colours_to_chosen_tracks_and_subchannels() {
     let t0 = d.track(0).unwrap();
     assert_eq!(t0.notes.len(), 4);
     assert!(
-        t0.notes
-            .iter()
-            .filter(|v| v.attrs.pitch() == 61)
-            .all(|v| v.sub == SubchannelId(11) && v.attrs.channel() == 7)
+        t0.notes.iter().filter(|v| v.attrs.pitch() == 61).all(|v| v.sub == SubchannelId(11) && v.attrs.channel() == 7)
     );
     assert_eq!(h.undo_len(), 1);
 }
@@ -992,18 +767,8 @@ fn a_paste_planned_before_the_destination_changed_is_refused_as_stale() {
     let p = paste::plan(&d, &a, &spec);
     // A subchannel is added meanwhile: the plan no longer matches.
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubchannels {
-            track: 0,
-            subs: vec![Subchannel::new(SubchannelId(12), 3)],
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        paste::build(&d, &a, &spec, &p, "Paste").unwrap_err(),
-        TransformError::Stale
-    );
+    h.apply(&mut d, Operation::AddSubchannels { track: 0, subs: vec![Subchannel::new(SubchannelId(12), 3)] }).unwrap();
+    assert_eq!(paste::build(&d, &a, &spec, &p, "Paste").unwrap_err(), TransformError::Stale);
 }
 
 // ------------------------------------------------------------------ Image to MIDI
@@ -1084,61 +849,26 @@ fn image_rotation_flip_and_scale_change_the_notes_as_expected() {
     };
     let g0 = convert(&blocks(), &base);
     // Flip X: every note mirrored in time within the 64-pixel picture.
-    let flipped = Settings {
-        transform: ImageTransform {
-            flip_x: true,
-            ..Default::default()
-        },
-        ..base.clone()
-    };
+    let flipped = Settings { transform: ImageTransform { flip_x: true, ..Default::default() }, ..base.clone() };
     let g1 = convert(&blocks(), &flipped);
     let mirror = |v: &Generated| -> Vec<(u64, u64, u8, u32)> {
-        let mut o: Vec<_> = v
-            .notes
-            .iter()
-            .map(|n| (64 - n.start - n.dur, n.dur, n.pitch, n.color))
-            .collect();
+        let mut o: Vec<_> = v.notes.iter().map(|n| (64 - n.start - n.dur, n.dur, n.pitch, n.color)).collect();
         o.sort();
         o
     };
     let plain = |v: &Generated| -> Vec<(u64, u64, u8, u32)> {
-        let mut o: Vec<_> = v
-            .notes
-            .iter()
-            .map(|n| (n.start, n.dur, n.pitch, n.color))
-            .collect();
+        let mut o: Vec<_> = v.notes.iter().map(|n| (n.start, n.dur, n.pitch, n.color)).collect();
         o.sort();
         o
     };
     assert_eq!(mirror(&g1), plain(&g0));
     // Rotating by 180° = flip X + flip Y.
-    let r180 = Settings {
-        transform: ImageTransform {
-            rotate: 180.0,
-            ..Default::default()
-        },
-        ..base.clone()
-    };
-    let both = Settings {
-        transform: ImageTransform {
-            flip_x: true,
-            flip_y: true,
-            ..Default::default()
-        },
-        ..base.clone()
-    };
-    assert_eq!(
-        plain(&convert(&blocks(), &r180)),
-        plain(&convert(&blocks(), &both))
-    );
+    let r180 = Settings { transform: ImageTransform { rotate: 180.0, ..Default::default() }, ..base.clone() };
+    let both =
+        Settings { transform: ImageTransform { flip_x: true, flip_y: true, ..Default::default() }, ..base.clone() };
+    assert_eq!(plain(&convert(&blocks(), &r180)), plain(&convert(&blocks(), &both)));
     // Scale X −100 % equals Flip X.
-    let neg = Settings {
-        transform: ImageTransform {
-            scale_x: -1.0,
-            ..Default::default()
-        },
-        ..base.clone()
-    };
+    let neg = Settings { transform: ImageTransform { scale_x: -1.0, ..Default::default() }, ..base.clone() };
     assert_eq!(plain(&convert(&blocks(), &neg)), plain(&g1));
 }
 
@@ -1146,13 +876,8 @@ fn image_rotation_flip_and_scale_change_the_notes_as_expected() {
 fn image_gradients_lines_and_repeated_runs_are_deterministic() {
     // A horizontal gradient quantised to 4 colours: 4 runs per row.
     let grad = picture(64, 4, |x, _| [(x * 4) as u8, 0, 255 - (x * 4) as u8, 255]);
-    let mut s = Settings {
-        first_key: 60,
-        last_key: 63,
-        time_pixels: Some(64),
-        ticks_per_pixel: 1,
-        ..Default::default()
-    };
+    let mut s =
+        Settings { first_key: 60, last_key: 63, time_pixels: Some(64), ticks_per_pixel: 1, ..Default::default() };
     let img = im::prepare(&grad, &s).unwrap();
     s.palette = im::median_cut(&img, 4, 128);
     assert_eq!(s.palette.len(), 4);
@@ -1160,13 +885,7 @@ fn image_gradients_lines_and_repeated_runs_are_deterministic() {
     assert_eq!(g.notes.len(), 16);
     assert_eq!(g, im::convert(&img, &s, 1000).unwrap());
     // A one-pixel line: one note.
-    let line = picture(50, 1, |x, _| {
-        if x == 10 {
-            [255, 255, 255, 255]
-        } else {
-            [0, 0, 0, 0]
-        }
-    });
+    let line = picture(50, 1, |x, _| if x == 10 { [255, 255, 255, 255] } else { [0, 0, 0, 0] });
     let s1 = Settings {
         first_key: 60,
         last_key: 60,
@@ -1178,13 +897,7 @@ fn image_gradients_lines_and_repeated_runs_are_deterministic() {
     assert_eq!(g1.notes.len(), 1);
     assert_eq!((g1.notes[0].start, g1.notes[0].dur), (50, 5));
     // Repeated runs: alternating 3-pixel stripes → one note per stripe.
-    let stripes = picture(30, 1, |x, _| {
-        if (x / 3) % 2 == 0 {
-            [255, 0, 0, 255]
-        } else {
-            [0, 255, 0, 255]
-        }
-    });
+    let stripes = picture(30, 1, |x, _| if (x / 3) % 2 == 0 { [255, 0, 0, 255] } else { [0, 255, 0, 255] });
     let s2 = Settings {
         first_key: 60,
         last_key: 60,

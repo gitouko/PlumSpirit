@@ -1,18 +1,15 @@
-//! The project-wide merged timeline: every note start and every note end of
-//! the whole project (as it plays) in one sorted structure, so a Project-scope
-//! query costs `O(log n)` no matter how many tracks the notes are spread over.
+//! The project-wide merged timeline: every note start and every note end of the whole project (as it plays) in one
+//! sorted structure, so a Project-scope query costs `O(log n)` no matter how many tracks the notes are spread over.
 //!
-//! The tick axis is cut into consecutive segments `(last[i-1], last[i]]` of
-//! about [`SEG_TARGET`] events each; a segment keeps its starts and ends as two
-//! [`SortedTicks`], and running counts / sums before each segment answer prefix
+//! The tick axis is cut into consecutive segments `(last[i-1], last[i]]` of about [`SEG_TARGET`] events each; a segment
+//! keeps its starts and ends as two [`SortedTicks`], and running counts / sums before each segment answer prefix
 //! queries with one binary search over segments plus one inside a segment.
 //!
 //! Poly needs no interval search here: every note has `start <= end`, so the
 //! notes sounding at `k` are exactly `#(start <= k) − #(end <= k)`.
 //!
-//! Segments are shared (`Arc`) between index versions. An edit is applied as a
-//! *delta* (the start / end ticks removed and added, computed exactly from the
-//! per-track pieces that changed): only the segments those ticks fall in are
+//! Segments are shared (`Arc`) between index versions. An edit is applied as a *delta* (the start / end ticks removed
+//! and added, computed exactly from the per-track pieces that changed): only the segments those ticks fall in are
 //! decoded, merged and re-encoded.
 
 use super::ticks::SortedTicks;
@@ -45,10 +42,7 @@ pub struct Timeline {
 
 impl Default for Timeline {
     fn default() -> Self {
-        Timeline::from_segs(vec![Arc::new(Seg {
-            last: u64::MAX,
-            ..Seg::default()
-        })])
+        Timeline::from_segs(vec![Arc::new(Seg { last: u64::MAX, ..Seg::default() })])
     }
 }
 
@@ -82,9 +76,8 @@ fn patch(values: Vec<u64>, remove: &[u64], add: &[u64]) -> Vec<u64> {
     out
 }
 
-/// Cuts the sorted events of `(lo, hi]` into segments of about
-/// [`SEG_TARGET`] events, the last one ending at `hi`; all events of one tick
-/// stay in one segment.
+/// Cuts the sorted events of `(lo, hi]` into segments of about [`SEG_TARGET`] events, the last one ending at `hi`; all
+/// events of one tick stay in one segment.
 fn cut(hi: u64, starts: &[u64], ends: &[u64], out: &mut Vec<Arc<Seg>>) {
     let (mut i, mut j) = (0usize, 0usize);
     let (mut si, mut sj) = (0usize, 0usize);
@@ -167,25 +160,17 @@ impl Timeline {
         }
         cum_s.push(s);
         cum_e.push(e);
-        Timeline {
-            segs,
-            cum_s,
-            cum_e,
-            max_tick,
-        }
+        Timeline { segs, cum_s, cum_e, max_tick }
     }
 
     /// Full build. `gather(lo, hi, starts, ends)` must push every start and
     /// end tick in `(lo, hi]` (any order); `bounds` are the window ends.
     ///
-    /// L-S38: the windows are independent (each is cut on its own), so with
-    /// `threads` >= 2 they are gathered, sorted and cut on that many scoped
-    /// threads and their segments joined in window order — the same segments
-    /// the one-thread loop makes (64 % of a full index build was this loop).
+    /// L-S38: the windows are independent (each is cut on its own), so with `threads` >= 2 they are gathered, sorted
+    /// and cut on that many scoped threads and their segments joined in window order — the same segments the one-thread
+    /// loop makes (64 % of a full index build was this loop).
     pub(crate) fn build(
-        bounds: &[u64],
-        cancel: Option<&AtomicBool>,
-        threads: usize,
+        bounds: &[u64], cancel: Option<&AtomicBool>, threads: usize,
         gather: impl Fn(Option<u64>, u64, &mut Vec<u64>, &mut Vec<u64>) + Sync,
     ) -> Option<Timeline> {
         // The windows `(lo, hi]` in the order the sequential loop visits them.
@@ -216,20 +201,12 @@ impl Timeline {
                 Some(segs)
             },
         )?;
-        Some(Timeline::from_segs(
-            per_window.into_iter().flatten().collect(),
-        ))
+        Some(Timeline::from_segs(per_window.into_iter().flatten().collect()))
     }
 
     /// The timeline with the sorted multisets `del_*` removed and `add_*`
     /// added. Returns it and the number of segments rewritten.
-    pub(crate) fn apply(
-        &self,
-        del_s: &[u64],
-        add_s: &[u64],
-        del_e: &[u64],
-        add_e: &[u64],
-    ) -> (Timeline, usize) {
+    pub(crate) fn apply(&self, del_s: &[u64], add_s: &[u64], del_e: &[u64], add_e: &[u64]) -> (Timeline, usize) {
         let mut segs = Vec::with_capacity(self.segs.len());
         let mut rewritten = 0;
         let (mut a, mut b, mut c, mut d) = (0, 0, 0, 0);
@@ -270,9 +247,8 @@ impl Timeline {
         self.segs.len()
     }
 
-    /// L-S48: how many segments a patch with ticks inside `spans` (closed
-    /// tick ranges, any order) would rewrite at most: the segments the spans'
-    /// union reaches.
+    /// L-S48: how many segments a patch with ticks inside `spans` (closed tick ranges, any order) would rewrite at
+    /// most: the segments the spans' union reaches.
     pub(crate) fn touched(&self, spans: &mut [(u64, u64)]) -> usize {
         spans.sort_unstable();
         let mut touched = 0;
@@ -379,10 +355,7 @@ impl Timeline {
     /// Every segment as (last, starts, ends): tests compare builds exactly.
     #[cfg(test)]
     pub(crate) fn dump(&self) -> Vec<(u64, Vec<u64>, Vec<u64>)> {
-        self.segs
-            .iter()
-            .map(|g| (g.last, g.starts.to_vec(), g.ends.to_vec()))
-            .collect()
+        self.segs.iter().map(|g| (g.last, g.starts.to_vec(), g.ends.to_vec())).collect()
     }
 
     /// Every start in `(lo, hi]`, ascending.
@@ -417,9 +390,7 @@ mod tests {
     use super::*;
 
     fn lcg(seed: &mut u64) -> u64 {
-        *seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         *seed >> 33
     }
 
@@ -428,11 +399,7 @@ mod tests {
         (0..n)
             .map(|_| {
                 let a = lcg(&mut s) % 200_000;
-                let d = if lcg(&mut s).is_multiple_of(10) {
-                    0
-                } else {
-                    lcg(&mut s) % 3000
-                };
+                let d = if lcg(&mut s).is_multiple_of(10) { 0 } else { lcg(&mut s) % 3000 };
                 (a, a + d)
             })
             .collect()
@@ -470,11 +437,7 @@ mod tests {
                 let p = ns.iter().filter(|n| n.0 <= k && k < n.1).count() as u64;
                 assert_eq!(t.starts_le(k).0, s);
                 assert_eq!(t.poly(k), p);
-                let sum: u128 = ns
-                    .iter()
-                    .filter(|n| n.1 <= k)
-                    .map(|n| u128::from(n.1))
-                    .sum();
+                let sum: u128 = ns.iter().filter(|n| n.1 <= k).map(|n| u128::from(n.1)).sum();
                 assert_eq!(t.ends_le(k).1, sum);
                 let lo = k / 2;
                 let mut seen = 0u64;
@@ -487,8 +450,7 @@ mod tests {
         }
     }
 
-    /// L-S38: windows cut on several threads give exactly the segments
-    /// (and running counts) of the one-thread loop.
+    /// L-S38: windows cut on several threads give exactly the segments (and running counts) of the one-thread loop.
     #[test]
     fn parallel_windows_cut_the_same_segments() {
         let ns = notes(5, 120_000);
@@ -497,10 +459,7 @@ mod tests {
         for threads in [2, 3, 8] {
             let many = build_on(&ns, &bounds, threads);
             assert_eq!(many.dump(), one.dump(), "{threads} threads");
-            assert_eq!(
-                (many.cum_s.clone(), many.cum_e.clone()),
-                (one.cum_s.clone(), one.cum_e.clone())
-            );
+            assert_eq!((many.cum_s.clone(), many.cum_e.clone()), (one.cum_s.clone(), one.cum_e.clone()));
             assert_eq!(many.max_tick, one.max_tick);
         }
         assert!(one.segments() > 8);

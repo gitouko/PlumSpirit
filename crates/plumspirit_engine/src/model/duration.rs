@@ -1,16 +1,14 @@
 //! Wall-clock time of ticks, for Playing Time and time ↔ position conversion.
 //!
-//! [`TimeMap`] is the playback [`TempoMap`] evaluated at one "frame" per
-//! nanosecond, so it follows the Conductor exactly — step changes, linear BPM
-//! ramps, SMPTE divisions and Format 2 sequences — and shares the tested
-//! forward and inverse functions with playback. Building it is O(tempo points);
-//! each query is a binary search over the segments, never a scan of notes.
+//! [`TimeMap`] is the playback [`TempoMap`] evaluated at one "frame" per nanosecond, so it follows the Conductor
+//! exactly — step changes, linear BPM ramps, SMPTE divisions and Format 2 sequences — and shares the tested forward and
+//! inverse functions with playback. Building it is O(tempo points); each query is a binary search over the segments,
+//! never a scan of notes.
 //!
-//! Rounding policy: a tick's time is the floor of its exact start time in
-//! nanoseconds. A time converts to **the last tick that has started by that
-//! time** (floor), so conversion is monotonic, and converting a tick's time back
-//! gives the same tick whenever ticks are at least a nanosecond apart (any tempo
-//! below 60 × 10⁹ / PPQN BPM). Displayed times are rounded to the millisecond.
+//! Rounding policy: a tick's time is the floor of its exact start time in nanoseconds. A time converts to **the last
+//! tick that has started by that time** (floor), so conversion is monotonic, and converting a tick's time back gives
+//! the same tick whenever ticks are at least a nanosecond apart (any tempo below 60 × 10⁹ / PPQN BPM). Displayed times
+//! are rounded to the millisecond.
 
 use crate::model::PlumDocument;
 use crate::model::tempo::{Speed, TempoMap};
@@ -18,8 +16,7 @@ use crate::model::tempo::{Speed, TempoMap};
 /// Nanoseconds per second (the map's "sample rate").
 pub const NANOS_PER_SECOND: u32 = 1_000_000_000;
 
-/// Whether a duration is musical time (the tempo map) or audition time (the
-/// tempo map at the current playback speed).
+/// Whether a duration is musical time (the tempo map) or audition time (the tempo map at the current playback speed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeBasis {
     Musical,
@@ -52,10 +49,7 @@ pub struct TimeMap {
 
 impl TimeMap {
     pub fn for_document(doc: &PlumDocument, basis: TimeBasis) -> Self {
-        TimeMap {
-            map: TempoMap::for_document_at(doc, NANOS_PER_SECOND, basis.speed()),
-            basis,
-        }
+        TimeMap { map: TempoMap::for_document_at(doc, NANOS_PER_SECOND, basis.speed()), basis }
     }
 
     pub fn basis(&self) -> TimeBasis {
@@ -75,15 +69,13 @@ impl TimeMap {
         self.nanos_at(t1).saturating_sub(self.nanos_at(t0))
     }
 
-    /// The last tick that has started by `nanos` (see the module's rounding
-    /// policy). Monotonic in `nanos`.
+    /// The last tick that has started by `nanos` (see the module's rounding policy). Monotonic in `nanos`.
     pub fn tick_at_nanos(&self, nanos: u64) -> u64 {
         self.map.tick_at_frame(nanos)
     }
 }
 
-/// `m:ss.mmm`, or `h:mm:ss.mmm` from one hour (rounded half up to the
-/// millisecond).
+/// `m:ss.mmm`, or `h:mm:ss.mmm` from one hour (rounded half up to the millisecond).
 pub fn format_duration(nanos: u64) -> String {
     let ms = (u128::from(nanos) + 500_000) / 1_000_000;
     let (s, ms) = (ms / 1000, ms % 1000);
@@ -96,8 +88,7 @@ pub fn format_duration(nanos: u64) -> String {
     }
 }
 
-/// Parses a decimal number of seconds ("90", "12.5", up to 9 decimals) into
-/// nanoseconds.
+/// Parses a decimal number of seconds ("90", "12.5", up to 9 decimals) into nanoseconds.
 fn parse_seconds(s: &str) -> Result<u128, String> {
     let s = s.trim();
     if s.is_empty() {
@@ -109,9 +100,7 @@ fn parse_seconds(s: &str) -> Result<u128, String> {
     };
     let digits = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
     if !digits(int) || !digits(frac) || (int.is_empty() && frac.is_empty()) {
-        return Err(format!(
-            "“{s}” is not a number of seconds (use digits, e.g. 12.5)."
-        ));
+        return Err(format!("“{s}” is not a number of seconds (use digits, e.g. 12.5)."));
     }
     if frac.len() > 9 {
         return Err("Seconds can have at most 9 decimals (nanoseconds).".into());
@@ -119,16 +108,8 @@ fn parse_seconds(s: &str) -> Result<u128, String> {
     if int.len() > 18 {
         return Err("That time is too large.".into());
     }
-    let whole: u128 = if int.is_empty() {
-        0
-    } else {
-        int.parse().map_err(|_| "That time is too large.")?
-    };
-    let mut f: u128 = if frac.is_empty() {
-        0
-    } else {
-        frac.parse().map_err(|_| "Invalid decimals.")?
-    };
+    let whole: u128 = if int.is_empty() { 0 } else { int.parse().map_err(|_| "That time is too large.")? };
+    let mut f: u128 = if frac.is_empty() { 0 } else { frac.parse().map_err(|_| "Invalid decimals.")? };
     for _ in frac.len()..9 {
         f *= 10;
     }
@@ -139,8 +120,7 @@ fn to_nanos(v: u128) -> Result<u64, String> {
     u64::try_from(v).map_err(|_| "That time is too large (the limit is about 584 years).".into())
 }
 
-/// Minutes and seconds fields (either may be empty = 0; seconds may be decimal
-/// and may exceed 59) into nanoseconds.
+/// Minutes and seconds fields (either may be empty = 0; seconds may be decimal and may exceed 59) into nanoseconds.
 pub fn parse_minutes_seconds(minutes: &str, seconds: &str) -> Result<u64, String> {
     let m = minutes.trim();
     let mins: u128 = if m.is_empty() {
@@ -178,9 +158,7 @@ pub fn parse_time(input: &str) -> Result<u64, String> {
         if ns < 60_000_000_000 {
             Ok(ns)
         } else {
-            Err(format!(
-                "“{s}”: seconds and minutes after a colon must be below 60. {hint}"
-            ))
+            Err(format!("“{s}”: seconds and minutes after a colon must be below 60. {hint}"))
         }
     };
     let v = match parts.as_slice() {
@@ -192,9 +170,7 @@ pub fn parse_time(input: &str) -> Result<u64, String> {
         [h, m, sec] => {
             let mm = whole(m)?;
             if mm >= 60 {
-                return Err(format!(
-                    "“{s}”: minutes after a colon must be below 60. {hint}"
-                ));
+                return Err(format!("“{s}”: minutes after a colon must be below 60. {hint}"));
             }
             whole(h)? * 3_600_000_000_000
                 + mm * 60_000_000_000
@@ -250,23 +226,12 @@ mod tests {
         let edit = d
             .conductor()
             .prepare_tempo_points(
-                &[
-                    (960, bpm("60"), Interp::Step),
-                    (1920, bpm("60"), Interp::Linear),
-                    (2880, bpm("120"), Interp::Step),
-                ],
+                &[(960, bpm("60"), Interp::Step), (1920, bpm("60"), Interp::Linear), (2880, bpm("120"), Interp::Step)],
                 false,
             )
             .unwrap();
         let mut h = History::default();
-        h.apply(
-            &mut d,
-            Operation::Conductor {
-                edit,
-                label: "Tempo",
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
         let m = TimeMap::for_document(&d, TimeBasis::Musical);
         assert_eq!(m.nanos_at(960), 1_000_000_000); // 2 beats at 120
         assert_eq!(m.nanos_at(1920), 3_000_000_000); // + 2 beats at 60
@@ -316,17 +281,7 @@ mod tests {
         assert_eq!(parse_time("1:30.5"), Ok(90_500_000_000));
         assert_eq!(parse_time("1:00:00"), Ok(3_600_000_000_000));
         assert_eq!(parse_time(".25"), Ok(250_000_000));
-        for bad in [
-            "",
-            "1:60",
-            "1:2:3:4",
-            "-1",
-            "1:-5",
-            "abc",
-            "1:30:",
-            "0.1234567890",
-            "1:60:00",
-        ] {
+        for bad in ["", "1:60", "1:2:3:4", "-1", "1:-5", "abc", "1:30:", "0.1234567890", "1:60:00"] {
             assert!(parse_time(bad).is_err(), "{bad}");
         }
         assert_eq!(parse_minutes_seconds("2", "5.5"), Ok(125_500_000_000));

@@ -27,43 +27,23 @@ impl Rig {
         Self::with_caps(source, control, false)
     }
     fn with_caps(source: Option<&str>, control: bool, midi: bool) -> Self {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "plumspirit-playback-test-{}-{nonce}",
-            std::process::id()
-        ));
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("plumspirit-playback-test-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let mut h = Harness::new(PlumDocument::new_project(
-            "Transport native".into(),
-            Bpm::DEFAULT,
-            960,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("Transport native".into(), Bpm::DEFAULT, 960));
         let mut manager = PluginManager::new(Some(root.join("plugins")), Scripts::default());
         manager.set_data_root(Some(root.join("data")));
-        let mut prefs = PluginPrefs {
-            folder: Some(root.join("plugins")),
-            ..Default::default()
-        };
-        let example =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples-lua/transport-monitor");
+        let mut prefs = PluginPrefs { folder: Some(root.join("plugins")), ..Default::default() };
+        let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples-lua/transport-monitor");
         let selected = if let Some(source) = source {
             let selected = root.join("source");
             std::fs::create_dir_all(&selected).unwrap();
             let mut manifest = std::fs::read_to_string(example.join("plum-plugin.toml")).unwrap();
             if control {
-                manifest = manifest.replace(
-                    "[\"playback.read\"]",
-                    "[\"playback.read\",\"playback.control\"]",
-                );
+                manifest = manifest.replace("[\"playback.read\"]", "[\"playback.read\",\"playback.control\"]");
             }
             if midi {
-                manifest = manifest.replace(
-                    "[\"playback.read\"]",
-                    "[\"playback.read\",\"playback.emit_midi\"]",
-                );
+                manifest = manifest.replace("[\"playback.read\"]", "[\"playback.read\",\"playback.emit_midi\"]");
             }
             std::fs::write(selected.join("plum-plugin.toml"), manifest).unwrap();
             std::fs::write(selected.join("main.lua"), source).unwrap();
@@ -85,12 +65,7 @@ impl Rig {
         h.app.lua_plugins_started = true;
         let mut r = Self { h, root };
         r.until(|r| {
-            r.h.app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(ID)
-                .is_some_and(|p| p.status == Status::Ready && !p.is_busy())
+            r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).is_some_and(|p| p.status == Status::Ready && !p.is_busy())
         });
         r.until(|r| r.logs().iter().any(|l| l.starts_with("TRANSPORT ")));
         r
@@ -99,17 +74,7 @@ impl Rig {
         self.h.app.poll_lua_plugins(&self.h.ctx);
     }
     fn logs(&self) -> Vec<String> {
-        self.h
-            .app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .log
-            .lines()
-            .map(|l| l.text.clone())
-            .collect()
+        self.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().log.lines().map(|l| l.text.clone()).collect()
     }
     fn until(&mut self, test: impl Fn(&Self) -> bool) {
         let start = Instant::now();
@@ -118,11 +83,7 @@ impl Rig {
             if test(self) {
                 return;
             }
-            assert!(
-                start.elapsed() < Duration::from_secs(8),
-                "logs {:?}",
-                self.logs()
-            );
+            assert!(start.elapsed() < Duration::from_secs(8), "logs {:?}", self.logs());
             std::thread::sleep(Duration::from_millis(3));
         }
     }
@@ -133,16 +94,8 @@ impl Drop for Rig {
             m.stop_all(&self.h.app.settings.lua_plugins);
         }
         let root = self.root.canonicalize().unwrap();
-        assert_eq!(
-            root.parent(),
-            Some(std::env::temp_dir().canonicalize().unwrap().as_path())
-        );
-        assert!(
-            root.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("plumspirit-playback-test-")
-        );
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with("plumspirit-playback-test-"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -157,83 +110,32 @@ fn native_transport_sampling_captures_conductor_loop_speed_and_registered_exampl
     let edit =
         r.h.doc()
             .conductor()
-            .prepare_set_tempo(
-                None,
-                0,
-                TempoValue::Bpm(Bpm::parse("120").unwrap()),
-                Interp::Linear,
-            )
+            .prepare_set_tempo(None, 0, TempoValue::Bpm(Bpm::parse("120").unwrap()), Interp::Linear)
             .unwrap();
-    r.h.app
-        .apply_op(Operation::Conductor {
-            edit,
-            label: "Tempo ramp",
-        })
-        .unwrap();
+    r.h.app.apply_op(Operation::Conductor { edit, label: "Tempo ramp" }).unwrap();
     let edit =
         r.h.doc()
             .conductor()
-            .prepare_set_tempo(
-                None,
-                1920,
-                TempoValue::Bpm(Bpm::parse("240").unwrap()),
-                Interp::Step,
-            )
+            .prepare_set_tempo(None, 1920, TempoValue::Bpm(Bpm::parse("240").unwrap()), Interp::Step)
             .unwrap();
-    r.h.app
-        .apply_op(Operation::Conductor {
-            edit,
-            label: "Ramp endpoint",
-        })
-        .unwrap();
-    let edit =
-        r.h.doc()
-            .conductor()
-            .prepare_set_signature(None, 960, 7, 3)
-            .unwrap();
-    r.h.app
-        .apply_op(Operation::Conductor {
-            edit,
-            label: "Meter",
-        })
-        .unwrap();
-    r.h.app.transport.set_playhead_policy(PlayheadPolicy {
-        anchor: true,
-        pause_rewinds: false,
-    });
+    r.h.app.apply_op(Operation::Conductor { edit, label: "Ramp endpoint" }).unwrap();
+    let edit = r.h.doc().conductor().prepare_set_signature(None, 960, 7, 3).unwrap();
+    r.h.app.apply_op(Operation::Conductor { edit, label: "Meter" }).unwrap();
+    r.h.app.transport.set_playhead_policy(PlayheadPolicy { anchor: true, pause_rewinds: false });
     r.h.app.seek_to(960);
     let generation = r.h.app.doc_generation();
     let doc = Arc::clone(&r.h.app.open.as_ref().unwrap().doc);
-    r.h.app
-        .transport
-        .set_speed(Speed::parse("1.5").unwrap(), &doc, generation);
+    r.h.app.transport.set_speed(Speed::parse("1.5").unwrap(), &doc, generation);
     drop(doc);
     r.h.app.transport.set_loop(Some((480, 1920)));
-    r.until(|r| {
-        r.logs()
-            .iter()
-            .any(|l| l.contains("tick=960 bpm=180.000000 speed=1.500000"))
-    });
+    r.until(|r| r.logs().iter().any(|l| l.contains("tick=960 bpm=180.000000 speed=1.500000")));
     let world = r.h.app.lua_world(true).unwrap();
     let native = world.info.playback.unwrap();
     assert_eq!(native.numerator, 7);
     assert_eq!(native.denom_pow, 3);
-    r.h.app
-        .lua_plugins
-        .as_mut()
-        .unwrap()
-        .run_command(ID, "snapshot", Some(world))
-        .unwrap();
-    r.until(|r| {
-        r.logs()
-            .iter()
-            .any(|l| l.starts_with("Transport stopped at tick 960;"))
-    });
-    let preset = r
-        .root
-        .join("data")
-        .join(ID)
-        .join("presets/Last transport snapshot.json");
+    r.h.app.lua_plugins.as_mut().unwrap().run_command(ID, "snapshot", Some(world)).unwrap();
+    r.until(|r| r.logs().iter().any(|l| l.starts_with("Transport stopped at tick 960;")));
+    let preset = r.root.join("data").join(ID).join("presets/Last transport snapshot.json");
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(preset).unwrap()).unwrap();
     let s = &json["value"]["snapshot"];
     assert_eq!(s["tick"], 960);
@@ -244,11 +146,7 @@ fn native_transport_sampling_captures_conductor_loop_speed_and_registered_exampl
     assert_eq!(s["meter"]["denominator"], 8);
     assert_eq!(s["loop"]["start"], 480);
     assert_eq!(s["loop"]["finish"], 1920);
-    assert_eq!(
-        Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc),
-        1,
-        "metadata events retain no document root"
-    );
+    assert_eq!(Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc), 1, "metadata events retain no document root");
     let last = r.h.app.lua_playback.last;
     let sampled = r.h.app.lua_playback.sampled;
     r.h.app.sample_lua_playback();
@@ -257,21 +155,13 @@ fn native_transport_sampling_captures_conductor_loop_speed_and_registered_exampl
 }
 #[test]
 fn transport_sampler_is_inert_without_subscribers_and_revoke_and_close_clear_state() {
-    let mut h = Harness::new(PlumDocument::new_project(
-        "Inactive".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let mut h = Harness::new(PlumDocument::new_project("Inactive".into(), Bpm::DEFAULT, 960));
     h.app.sample_lua_playback();
     assert!(h.app.lua_playback.last.is_none());
     let mut r = Rig::new();
     assert!(r.h.app.lua_playback.last.is_some());
     let prefs = &mut r.h.app.settings.lua_plugins;
-    r.h.app
-        .lua_plugins
-        .as_mut()
-        .unwrap()
-        .set_granted(ID, "playback.read", false, prefs);
+    r.h.app.lua_plugins.as_mut().unwrap().set_granted(ID, "playback.read", false, prefs);
     r.h.app.sample_lua_playback();
     assert!(r.h.app.lua_playback.last.is_none());
     r.h.app.open = None;
@@ -296,28 +186,16 @@ fn newer_positions_coalesce_without_starving_active_worker_and_revision_fences_s
     let mut r = Rig::with_source(Some(&source));
     r.h.app.seek_to(9001);
     r.until(|r| {
-        r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .progress()
-            .is_some_and(|p| p.fraction == Some(0.5))
+        r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().progress().is_some_and(|p| p.fraction == Some(0.5))
     });
     let active = r.h.app.lua_playback_snapshot().unwrap();
     for tick in 9002..=10_001 {
         let s = Snapshot { tick, ..active };
-        r.h.app
-            .publish_lua_observation(Kind::TransportChanged, Data::Transport(s));
+        r.h.app.publish_lua_observation(Kind::TransportChanged, Data::Transport(s));
     }
     r.until(|r| r.logs().iter().any(|s| s.contains("tick=9001 ")));
     r.until(|r| r.logs().iter().any(|s| s.contains("tick=10001 ")));
-    assert!(
-        !r.logs()
-            .iter()
-            .any(|s| s.contains("time limit") || s.contains("canceled"))
-    );
+    assert!(!r.logs().iter().any(|s| s.contains("time limit") || s.contains("canceled")));
     // Actual native revision change still invalidates a running observation.
     r.h.app.seek_to(9002);
     r.until(|r| r.logs().iter().any(|s| s.contains("tick=9002 ")));
@@ -326,14 +204,7 @@ fn newer_positions_coalesce_without_starving_active_worker_and_revision_fences_s
     let before = r.logs().iter().filter(|s| **s == old_line).count();
     r.h.app.seek_to(9001);
     r.until(|r| {
-        r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .progress()
-            .is_some_and(|p| p.fraction == Some(0.5))
+        r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().progress().is_some_and(|p| p.fraction == Some(0.5))
     });
     r.h.app.apply_op(Operation::AddTrack).unwrap();
     r.poll();
@@ -362,32 +233,15 @@ end
 impl Rig {
     fn queue_control(&mut self, action: &str) {
         let world = self.h.app.lua_world(true).unwrap();
-        self.h
-            .app
-            .lua_plugins
-            .as_mut()
-            .unwrap()
-            .run_command(ID, action, Some(world))
-            .unwrap();
+        self.h.app.lua_plugins.as_mut().unwrap().run_command(ID, action, Some(world)).unwrap();
     }
     fn take_control(&mut self) -> crate::lua::playback::control::Request {
         let start = Instant::now();
         loop {
-            if let Some(r) = self
-                .h
-                .app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .poll_playback_request()
-            {
+            if let Some(r) = self.h.app.lua_plugins.as_ref().unwrap().poll_playback_request() {
                 return r;
             }
-            assert!(
-                start.elapsed() < Duration::from_secs(3),
-                "request missing {:?}",
-                self.logs()
-            );
+            assert!(start.elapsed() < Duration::from_secs(3), "request missing {:?}", self.logs());
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -397,42 +251,22 @@ fn actual_native_control_seek_speed_pause_stop_and_empty_play_follow_owner_and_r
     let mut r = Rig::with_options(Some(CONTROLS), true);
     let before = r.h.app.lua_observation_stamp().unwrap();
     r.queue_control("seek");
-    r.until(|r| {
-        r.logs()
-            .iter()
-            .any(|s| s.contains("CONTROL seek tick=9007199254740993"))
-    });
+    r.until(|r| r.logs().iter().any(|s| s.contains("CONTROL seek tick=9007199254740993")));
     assert_eq!(r.h.app.transport.position(), 9_007_199_254_740_993);
     assert_eq!(r.h.app.lua_observation_stamp(), Some(before));
     // Controlled native admission clock reset advances only this test's rate fixture.
     r.h.app.lua_playback_controls = Default::default();
     r.queue_control("speed");
-    r.until(|r| {
-        r.logs()
-            .iter()
-            .any(|s| s.contains("CONTROL speed") && s.contains("speed=1.5"))
-    });
+    r.until(|r| r.logs().iter().any(|s| s.contains("CONTROL speed") && s.contains("speed=1.5")));
     assert_eq!(r.h.app.transport.speed().to_f64(), 1.5);
     assert_eq!(r.h.app.settings.speed.to_f64(), 1.5);
     r.queue_control("pause");
-    r.until(|r| {
-        !r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .is_busy()
-    });
+    r.until(|r| !r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().is_busy());
     assert!(r.logs().iter().any(|s| s.contains("rate-limited")));
     for action in ["pause", "stop", "play"] {
         r.h.app.lua_playback_controls = Default::default();
         r.queue_control(action);
-        r.until(|r| {
-            r.logs()
-                .iter()
-                .any(|s| s.starts_with(&format!("CONTROL {action} ")))
-        });
+        r.until(|r| r.logs().iter().any(|s| s.starts_with(&format!("CONTROL {action} "))));
     }
     assert_eq!(
         r.h.app.transport.state(),
@@ -444,40 +278,26 @@ fn actual_native_control_seek_speed_pause_stop_and_empty_play_follow_owner_and_r
 }
 #[test]
 fn queued_native_controls_reject_competing_user_seek_project_revision_and_revocation() {
-    for reason in [
-        "competing",
-        "device_config",
-        "route",
-        "soundfont",
-        "stale_revision",
-        "replace",
-        "revoke",
-        "cancel",
-    ] {
+    for reason in ["competing", "device_config", "route", "soundfont", "stale_revision", "replace", "revoke", "cancel"]
+    {
         let mut r = Rig::with_options(Some(CONTROLS), true);
         r.queue_control("seek");
         let mut request = r.take_control();
         match reason {
             "competing" => r.h.app.seek_to(123),
             "device_config" => {
-                r.h.app
-                    .transport
-                    .configure_output(crate::audio::output::OutputConfig {
-                        sample_rate: Some(44100),
-                        ..Default::default()
-                    });
+                r.h.app.transport.configure_output(crate::audio::output::OutputConfig {
+                    sample_rate: Some(44100),
+                    ..Default::default()
+                });
             }
             "route" => {
-                r.h.app
-                    .transport
-                    .set_default_output(crate::audio::midi_out::OutputTarget::Device(
-                        "Source-only unopened route".into(),
-                    ));
+                r.h.app.transport.set_default_output(crate::audio::midi_out::OutputTarget::Device(
+                    "Source-only unopened route".into(),
+                ));
             }
             "soundfont" => {
-                r.h.app
-                    .transport
-                    .load_soundfont(r.root.join("missing-test-font.sf2"));
+                r.h.app.transport.load_soundfont(r.root.join("missing-test-font.sf2"));
             }
             "stale_revision" => {
                 request.expected.stamp.revision += 1;
@@ -491,12 +311,7 @@ fn queued_native_controls_reject_competing_user_seek_project_revision_and_revoca
             }
             "revoke" => {
                 let prefs = &mut r.h.app.settings.lua_plugins;
-                r.h.app.lua_plugins.as_mut().unwrap().set_granted(
-                    ID,
-                    "playback.control",
-                    false,
-                    prefs,
-                );
+                r.h.app.lua_plugins.as_mut().unwrap().set_granted(ID, "playback.control", false, prefs);
             }
             "cancel" => {
                 r.h.app.lua_plugins.as_mut().unwrap().cancel(ID);
@@ -504,24 +319,9 @@ fn queued_native_controls_reject_competing_user_seek_project_revision_and_revoca
             _ => unreachable!(),
         }
         r.h.app.apply_lua_playback_control(request);
-        r.until(|r| {
-            !r.h.app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(ID)
-                .unwrap()
-                .is_busy()
-        });
-        assert_eq!(
-            r.h.app.transport.position(),
-            if reason == "competing" { 123 } else { 0 },
-            "{reason}"
-        );
-        assert!(
-            !r.logs().iter().any(|s| s.starts_with("CONTROL seek ")),
-            "no stale native effect/receipt: {reason}"
-        );
+        r.until(|r| !r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().is_busy());
+        assert_eq!(r.h.app.transport.position(), if reason == "competing" { 123 } else { 0 }, "{reason}");
+        assert!(!r.logs().iter().any(|s| s.starts_with("CONTROL seek ")), "no stale native effect/receipt: {reason}");
     }
 }
 
@@ -548,32 +348,18 @@ impl Rig {
     fn loops() -> Self {
         Self::with_options(Some(&format!("{CONTROLS}\n{LOOPS}")), true)
     }
-    fn take_loop(
-        &mut self,
-    ) -> (
-        crate::lua::playback::loop_intent::Intent,
-        Arc<crate::lua::reactive::Fence>,
-    ) {
+    fn take_loop(&mut self) -> (crate::lua::playback::loop_intent::Intent, Arc<crate::lua::reactive::Fence>) {
         let start = Instant::now();
         loop {
             let prefs = self.h.app.settings.lua_plugins.clone();
             let events = self.h.app.lua_plugins.as_mut().unwrap().poll(&prefs);
             for event in events {
-                if let crate::lua::plugins::PluginEvent::TransportLoop {
-                    plugin,
-                    intent,
-                    lifecycle,
-                } = event
-                {
+                if let crate::lua::plugins::PluginEvent::TransportLoop { plugin, intent, lifecycle } = event {
                     assert_eq!(plugin, ID);
                     return (intent, lifecycle);
                 }
             }
-            assert!(
-                start.elapsed() < Duration::from_secs(3),
-                "no loop completion {:?}",
-                self.logs()
-            );
+            assert!(start.elapsed() < Duration::from_secs(3), "no loop completion {:?}", self.logs());
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -593,22 +379,14 @@ fn native_staged_loop_releases_worker_world_sets_disables_clears_and_roundtrips_
                 group: 0,
             })
             .collect();
-        doc.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&notes, false)
-            .unwrap();
+        doc.track_mut(0).unwrap().notes.insert_sorted_batch(&notes, false).unwrap();
     }
     let before_midi = plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap();
     let before_state = r.h.app.lua_observation_stamp().unwrap();
     r.queue_control("loop_on");
     let (intent, lifecycle) = r.take_loop();
     assert!(intent.valid());
-    assert_eq!(
-        Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc),
-        1,
-        "completed intent carries no World/root"
-    );
+    assert_eq!(Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc), 1, "completed intent carries no World/root");
     let clone = intent.clone();
     r.h.app.apply_lua_loop_intent(ID, intent, &lifecycle);
     assert!(!clone.valid(), "consumed exactly once");
@@ -616,33 +394,15 @@ fn native_staged_loop_releases_worker_world_sets_disables_clears_and_roundtrips_
     assert!(r.h.app.loop_config().enabled);
     assert_eq!(r.h.app.transport.loop_range(), Some((240, 1920)));
     assert_eq!(r.h.doc().note_count(), 1000);
-    assert_eq!(
-        r.h.app.lua_observation_stamp(),
-        Some(before_state),
-        "native project preference outside musical Undo"
-    );
+    assert_eq!(r.h.app.lua_observation_stamp(), Some(before_state), "native project preference outside musical Undo");
     let bytes = plumspirit_engine::native::project_to_bytes(r.h.doc()).unwrap();
     let (reopened, _) = plumspirit_engine::native::project_from_bytes(&bytes).unwrap();
     assert_eq!(reopened.project().looping, r.h.app.loop_config());
     assert_eq!(reopened.note_count(), 1000);
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-        before_midi
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), before_midi);
     r.h.app.lua_playback_controls = Default::default();
     r.queue_control("loop_off");
-    r.until(|r| {
-        !r.h.app.loop_config().enabled
-            && !r
-                .h
-                .app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(ID)
-                .unwrap()
-                .is_busy()
-    });
+    r.until(|r| !r.h.app.loop_config().enabled && !r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().is_busy());
     assert_eq!(r.h.app.loop_config().range, Some((240, 1920)));
     assert_eq!(r.h.app.transport.loop_range(), None);
     r.h.app.lua_playback_controls = Default::default();
@@ -654,44 +414,20 @@ fn native_staged_loop_releases_worker_world_sets_disables_clears_and_roundtrips_
 fn failed_and_actually_canceled_loop_commands_leave_native_project_and_transport_untouched() {
     let mut r = Rig::loops();
     r.queue_control("loop_fail");
-    r.until(|r| {
-        !r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .is_busy()
-    });
+    r.until(|r| !r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().is_busy());
     assert!(r.h.app.loop_config().range.is_none());
     assert!(r.h.app.transport.loop_range().is_none());
     r.queue_control("loop_cancel");
     r.until(|r| {
-        r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .progress()
-            .is_some_and(|p| p.fraction == Some(0.5))
+        r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().progress().is_some_and(|p| p.fraction == Some(0.5))
     });
     r.h.app.lua_plugins.as_mut().unwrap().cancel(ID);
-    r.until(|r| {
-        !r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .is_busy()
-    });
+    r.until(|r| !r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().is_busy());
     assert!(r.h.app.loop_config().range.is_none());
     assert!(r.h.app.transport.loop_range().is_none());
 }
 #[test]
-fn completed_loop_intents_are_discarded_after_competing_action_revoke_reload_replace_or_shared_root()
- {
+fn completed_loop_intents_are_discarded_after_competing_action_revoke_reload_replace_or_shared_root() {
     for reason in ["competing", "revoke", "reload", "replace", "shared"] {
         let mut r = Rig::loops();
         r.queue_control("loop_on");
@@ -701,12 +437,7 @@ fn completed_loop_intents_are_discarded_after_competing_action_revoke_reload_rep
             "competing" => r.h.app.seek_to(123),
             "revoke" => {
                 let prefs = &mut r.h.app.settings.lua_plugins;
-                r.h.app.lua_plugins.as_mut().unwrap().set_granted(
-                    ID,
-                    "playback.control",
-                    false,
-                    prefs,
-                );
+                r.h.app.lua_plugins.as_mut().unwrap().set_granted(ID, "playback.control", false, prefs);
             }
             "reload" => {
                 let prefs = r.h.app.settings.lua_plugins.clone();
@@ -726,11 +457,7 @@ fn completed_loop_intents_are_discarded_after_competing_action_revoke_reload_rep
         assert!(r.h.app.loop_config().range.is_none(), "stale loop {reason}");
         assert!(r.h.app.transport.loop_range().is_none());
         if reason == "shared" {
-            assert_eq!(
-                Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc),
-                2,
-                "no COW clone just to set loop"
-            );
+            assert_eq!(Arc::strong_count(&r.h.app.open.as_ref().unwrap().doc), 2, "no COW clone just to set loop");
         }
         drop(held);
     }

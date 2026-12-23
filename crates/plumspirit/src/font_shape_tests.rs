@@ -69,15 +69,10 @@ fn strict_protocol_preserves_native_glyph_positions_clusters_and_rejects_malform
 }
 #[cfg(windows)]
 #[test]
-fn actual_isolated_native_shapes_equal_trusted_native_pipeline_for_directions_features_and_clusters()
- {
+fn actual_isolated_native_shapes_equal_trusted_native_pipeline_for_directions_features_and_clusters() {
     let (mut request, font) = fixture();
-    for (text, direction) in [
-        ("office e\u{301} éΣ", None),
-        ("office", Some("rtl")),
-        ("ABC", Some("ttb")),
-        ("", None),
-    ] {
+    for (text, direction) in [("office e\u{301} éΣ", None), ("office", Some("rtl")), ("ABC", Some("ttb")), ("", None)]
+    {
         request.text = text.into();
         request.direction = direction.map(str::to_owned);
         request.features = vec![("liga".into(), 0)];
@@ -90,92 +85,47 @@ fn actual_isolated_native_shapes_equal_trusted_native_pipeline_for_directions_fe
 #[test]
 fn actual_windows_job_refuses_a_commit_above_its_memory_limit() {
     let (request, font) = fixture();
-    let result = process::test_run(
-        &request,
-        &font,
-        "memory",
-        Duration::from_millis(MAX_MILLIS),
-        || Ok::<_, ()>(()),
-    )
-    .unwrap();
-    assert_eq!(
-        result.glyphs[0].id, 1,
-        "The Windows job must refuse a256MiBallocation before touching font caches"
-    );
+    let result =
+        process::test_run(&request, &font, "memory", Duration::from_millis(MAX_MILLIS), || Ok::<_, ()>(())).unwrap();
+    assert_eq!(result.glyphs[0].id, 1, "The Windows job must refuse a256MiBallocation before touching font caches");
 }
 #[cfg(windows)]
 #[test]
 fn cpu_bound_helper_obeys_parent_wall_deadline_and_windows_job_refuses_descendants() {
     let (request, font) = fixture();
     let start = Instant::now();
-    let cpu = process::test_run(
-        &request,
-        &font,
-        "cpu",
-        Duration::from_millis(MAX_MILLIS),
-        || Ok::<_, ()>(()),
-    );
+    let cpu = process::test_run(&request, &font, "cpu", Duration::from_millis(MAX_MILLIS), || Ok::<_, ()>(()));
     assert!(
         matches!(cpu, Err(Error::Timeout) | Err(Error::Refused(_))),
         "CPU-bound work must stop at the parent wall deadline or earlier OS refusal: {cpu:?}"
     );
     assert!(start.elapsed() < Duration::from_secs(3));
-    let child = process::test_run(
-        &request,
-        &font,
-        "process",
-        Duration::from_millis(MAX_MILLIS),
-        || Ok::<_, ()>(()),
-    )
-    .unwrap();
-    assert_eq!(
-        child.glyphs[0].id, 1,
-        "An external font helper cannot create descendants"
-    );
+    let child =
+        process::test_run(&request, &font, "process", Duration::from_millis(MAX_MILLIS), || Ok::<_, ()>(())).unwrap();
+    assert_eq!(child.glyphs[0].id, 1, "An external font helper cannot create descendants");
 }
 #[cfg(windows)]
 #[test]
 fn timeout_cancellation_reply_overflow_and_crash_terminate_and_join_all_pipe_workers() {
     let (request, font) = fixture();
     let start = Instant::now();
-    let timeout = process::test_run(&request, &font, "sleep", Duration::from_millis(80), || {
-        Ok::<_, ()>(())
-    });
+    let timeout = process::test_run(&request, &font, "sleep", Duration::from_millis(80), || Ok::<_, ()>(()));
     assert!(matches!(timeout, Err(Error::Timeout)));
     assert!(start.elapsed() < Duration::from_secs(3));
     let mut checks = 0;
     let start = Instant::now();
     let cancel = process::test_run(&request, &font, "sleep", Duration::from_secs(5), || {
         checks += 1;
-        if checks == 8 {
-            Err("captured cancel")
-        } else {
-            Ok(())
-        }
+        if checks == 8 { Err("captured cancel") } else { Ok(()) }
     });
     assert!(matches!(cancel, Err(Error::Stopped("captured cancel"))));
     assert!(start.elapsed() < Duration::from_secs(3));
-    let flood = process::test_run(
-        &request,
-        &font,
-        "flood",
-        Duration::from_millis(MAX_MILLIS),
-        || Ok::<_, ()>(()),
-    );
+    let flood = process::test_run(&request, &font, "flood", Duration::from_millis(MAX_MILLIS), || Ok::<_, ()>(()));
     assert!(matches!(flood, Err(Error::Refused(_))));
-    let crash = process::test_run(
-        &request,
-        &font,
-        "crash",
-        Duration::from_millis(MAX_MILLIS),
-        || Ok::<_, ()>(()),
-    );
+    let crash = process::test_run(&request, &font, "crash", Duration::from_millis(MAX_MILLIS), || Ok::<_, ()>(()));
     assert!(matches!(crash, Err(Error::Refused(_))));
     // Same worker can launch and validate a normal native job after every refusal.
-    assert_eq!(
-        run(&request, &font, || Ok::<_, ()>(())).unwrap(),
-        shape(&request, &font).unwrap()
-    );
+    assert_eq!(run(&request, &font, || Ok::<_, ()>(())).unwrap(), shape(&request, &font).unwrap());
 }
 
 // A fresh test binary runs only this entrypoint. The native process test path
@@ -210,10 +160,7 @@ fn child_entrypoint() {
                     unsafe_break: false,
                 }],
             };
-            std::io::stdout()
-                .lock()
-                .write_all(&encode(&run).unwrap())
-                .unwrap();
+            std::io::stdout().lock().write_all(&encode(&run).unwrap()).unwrap();
         }
         "flood" => {
             let mut out = std::io::stdout().lock();
@@ -258,10 +205,7 @@ fn child_entrypoint() {
                         unsafe_break: false,
                     }],
                 };
-                std::io::stdout()
-                    .lock()
-                    .write_all(&encode(&run).unwrap())
-                    .unwrap();
+                std::io::stdout().lock().write_all(&encode(&run).unwrap()).unwrap();
             }
         }
         _ => std::process::exit(8),

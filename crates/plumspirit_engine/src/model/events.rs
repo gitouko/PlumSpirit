@@ -1,14 +1,12 @@
 //! Preserved non-note MIDI events.
 //!
-//! Everything in a track that is not a paired note (tempo, time/key signatures,
-//! controllers, program changes, pitch bend, pressure, SysEx, text, markers, unknown
-//! meta events, and unmatched note on/off messages) is kept here verbatim so that
-//! import → export never discards data.
+//! Everything in a track that is not a paired note (tempo, time/key signatures, controllers, program changes, pitch
+//! bend, pressure, SysEx, text, markers, unknown meta events, and unmatched note on/off messages) is kept here verbatim
+//! so that import → export never discards data.
 //!
-//! Variable-length payloads (meta text, SysEx) live in one per-track byte arena to
-//! avoid one heap allocation per event. Payload bytes are never re-encoded: text is
-//! kept as raw bytes (MIDI text is not guaranteed to be UTF-8) and decoded lossily
-//! only for display.
+//! Variable-length payloads (meta text, SysEx) live in one per-track byte arena to avoid one heap allocation per event.
+//! Payload bytes are never re-encoded: text is kept as raw bytes (MIDI text is not guaranteed to be UTF-8) and decoded
+//! lossily only for display.
 
 use super::patch::ListPatch;
 use std::fmt;
@@ -24,9 +22,8 @@ pub struct ArenaRange {
 /// Kind and fixed-size data of a preserved event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RawKind {
-    /// A channel voice message kept as-is (controllers, program change, pitch bend,
-    /// pressure, and note on/off messages that could not be paired into notes).
-    /// Uses 1 data byte for `0xCn`/`0xDn`, otherwise 2.
+    /// A channel voice message kept as-is (controllers, program change, pitch bend, pressure, and note on/off messages
+    /// that could not be paired into notes). Uses 1 data byte for `0xCn`/`0xDn`, otherwise 2.
     Channel { status: u8, data: [u8; 2] },
     /// `FF type len payload`
     Meta { meta_type: u8, payload: ArenaRange },
@@ -61,10 +58,9 @@ pub fn system_data_len(status: u8) -> Option<usize> {
 
 /// A preserved event.
 ///
-/// `anchor` records how many note on/off events at the same tick preceded this event
-/// in the source file. The exporter uses it to reproduce the original interleaving of
-/// notes and other events at a single tick (for example a program change placed
-/// between note-offs and note-ons).
+/// `anchor` records how many note on/off events at the same tick preceded this event in the source file. The exporter
+/// uses it to reproduce the original interleaving of notes and other events at a single tick (for example a program
+/// change placed between note-offs and note-ons).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RawEvent {
     pub tick: u64,
@@ -97,10 +93,9 @@ impl std::error::Error for EventStoreError {}
 
 /// Ordered list of preserved events for one track plus its payload arena.
 ///
-/// Both are shared copy-on-write (v0.9, `docs/EXPORT_PLAN.md` D4): a clone
-/// is two reference counts, so a document copy (an export snapshot) or an
-/// export plan holding a content's events copies nothing; the first edit
-/// after such a clone copies the list it changes.
+/// Both are shared copy-on-write (v0.9, `docs/EXPORT_PLAN.md` D4): a clone is two reference counts, so a document copy
+/// (an export snapshot) or an export plan holding a content's events copies nothing; the first edit after such a clone
+/// copies the list it changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EventStore {
     events: Arc<Vec<RawEvent>>,
@@ -125,25 +120,19 @@ impl EventStore {
         EventStore::default()
     }
 
-    /// B1-0103: the same events at the ticks `map` gives (a non-decreasing
-    /// map keeps them sorted; the payload arena is shared, nothing is copied
-    /// but the event list). `map` errors stop it.
-    pub(crate) fn retimed<E>(
-        &self,
-        mut map: impl FnMut(u64) -> Result<u64, E>,
-    ) -> Result<EventStore, E> {
+    /// Retimes and optionally filters events, sharing their payload arena. A map that moves streams independently can
+    /// change their interleaving. In that case the result is sorted stably by tick.
+    pub(crate) fn retimed<E>(&self, mut map: impl FnMut(&RawEvent) -> Result<Option<u64>, E>) -> Result<EventStore, E> {
         let mut events = Vec::with_capacity(self.events.len());
         for e in self.events.iter() {
-            events.push(RawEvent {
-                tick: map(e.tick)?,
-                ..*e
-            });
+            if let Some(tick) = map(e)? {
+                events.push(RawEvent { tick, ..*e });
+            }
         }
-        debug_assert!(events.windows(2).all(|w| w[0].tick <= w[1].tick));
-        Ok(EventStore {
-            events: Arc::new(events),
-            arena: Arc::clone(&self.arena),
-        })
+        if !events.is_sorted_by_key(|e| e.tick) {
+            events.sort_by_key(|e| e.tick);
+        }
+        Ok(EventStore { events: Arc::new(events), arena: Arc::clone(&self.arena) })
     }
 
     #[inline]
@@ -171,31 +160,9 @@ impl EventStore {
         let len = u32::try_from(bytes.len()).map_err(|_| EventStoreError::ArenaFull)?;
         offset.checked_add(len).ok_or(EventStoreError::ArenaFull)?;
         let arena = Arc::make_mut(&mut self.arena);
-        arena
-            .try_reserve(bytes.len())
-            .map_err(|_| EventStoreError::OutOfMemory)?;
+        arena.try_reserve(bytes.len()).map_err(|_| EventStoreError::OutOfMemory)?;
         arena.extend_from_slice(bytes);
         Ok(ArenaRange { offset, len })
-    }
-
-    /// Reserves `len` arena bytes and returns a mutable slice to fill (used by the
-    /// streaming importer to read payloads straight into the arena).
-    pub fn reserve_payload(
-        &mut self,
-        len: usize,
-    ) -> Result<(ArenaRange, &mut [u8]), EventStoreError> {
-        let offset = u32::try_from(self.arena.len()).map_err(|_| EventStoreError::ArenaFull)?;
-        let len32 = u32::try_from(len).map_err(|_| EventStoreError::ArenaFull)?;
-        offset
-            .checked_add(len32)
-            .ok_or(EventStoreError::ArenaFull)?;
-        let arena = Arc::make_mut(&mut self.arena);
-        arena
-            .try_reserve(len)
-            .map_err(|_| EventStoreError::OutOfMemory)?;
-        let start = arena.len();
-        arena.resize(start + len, 0);
-        Ok((ArenaRange { offset, len: len32 }, &mut arena[start..]))
     }
 
     /// Drops arena bytes reserved after `range.offset` (used when a payload read fails).
@@ -223,9 +190,7 @@ impl EventStore {
             return Err(EventStoreError::Unsorted);
         }
         let events = Arc::make_mut(&mut self.events);
-        events
-            .try_reserve(1)
-            .map_err(|_| EventStoreError::OutOfMemory)?;
+        events.try_reserve(1).map_err(|_| EventStoreError::OutOfMemory)?;
         events.push(event);
         Ok(())
     }
@@ -290,10 +255,7 @@ impl EventStore {
     /// Raw bytes of the first Track Name meta event, if any.
     pub fn track_name(&self) -> Option<&[u8]> {
         self.events.iter().find_map(|e| match e.kind {
-            RawKind::Meta {
-                meta_type: meta::TRACK_NAME,
-                payload,
-            } => Some(self.payload(payload)),
+            RawKind::Meta { meta_type: meta::TRACK_NAME, payload } => Some(self.payload(payload)),
             _ => None,
         })
     }
@@ -303,36 +265,21 @@ impl EventStore {
     /// denominator power > 6) are skipped for display purposes but still preserved.
     pub fn time_signatures(&self) -> impl Iterator<Item = (u64, u8, u8)> + '_ {
         self.events.iter().filter_map(move |e| match e.kind {
-            RawKind::Meta {
-                meta_type: meta::TIME_SIGNATURE,
-                payload,
-            } => {
+            RawKind::Meta { meta_type: meta::TIME_SIGNATURE, payload } => {
                 let p = self.payload(payload);
-                if p.len() >= 2 && p[0] > 0 && p[1] <= 6 {
-                    Some((e.tick, p[0], p[1]))
-                } else {
-                    None
-                }
+                if p.len() >= 2 && p[0] > 0 && p[1] <= 6 { Some((e.tick, p[0], p[1])) } else { None }
             }
             _ => None,
         })
     }
 
-    /// Iterates tempo events as `(tick, microseconds per quarter note)`. Tempo
-    /// events with a payload shorter than 3 bytes or a zero tempo are skipped for
-    /// playback (they are still preserved for export).
+    /// Iterates tempo events as `(tick, microseconds per quarter note)`. Tempo events with a payload shorter than 3
+    /// bytes or a zero tempo are skipped for playback (they are still preserved for export).
     pub fn tempos(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
         self.events.iter().filter_map(move |e| match e.kind {
-            RawKind::Meta {
-                meta_type: meta::TEMPO,
-                payload,
-            } => {
+            RawKind::Meta { meta_type: meta::TEMPO, payload } => {
                 let p = self.payload(payload);
-                let us = if p.len() >= 3 {
-                    u32::from_be_bytes([0, p[0], p[1], p[2]])
-                } else {
-                    0
-                };
+                let us = if p.len() >= 3 { u32::from_be_bytes([0, p[0], p[1], p[2]]) } else { 0 };
                 (us > 0).then_some((e.tick, us))
             }
             _ => None,
@@ -361,10 +308,9 @@ impl EventStore {
         });
     }
 
-    /// Appends `bytes` at arena offset `at` (the arena length an edit was prepared
-    /// for). Returns false, changing nothing, when the arena has another length
-    /// (the edit is stale) or would exceed 4 GiB. Arena bytes are never removed
-    /// while the store lives, so payload ranges recorded by undo stay valid.
+    /// Appends `bytes` at arena offset `at` (the arena length an edit was prepared for). Returns false, changing
+    /// nothing, when the arena has another length (the edit is stale) or would exceed 4 GiB. Arena bytes are never
+    /// removed while the store lives, so payload ranges recorded by undo stay valid.
     pub(crate) fn append_payload_at(&mut self, at: u32, bytes: &[u8]) -> bool {
         if self.arena.len() != at as usize {
             return false;
@@ -372,16 +318,13 @@ impl EventStore {
         self.store_payload(bytes).is_ok()
     }
 
-    /// Applies (or, `backwards`, reverts) an edit of events. Refuses — changing
-    /// nothing — when the store is not in the expected state, an event refers to
-    /// payload bytes outside the arena, or the result would not be in tick order.
+    /// Applies (or, `backwards`, reverts) an edit of events. Refuses — changing nothing — when the store is not in the
+    /// expected state, an event refers to payload bytes outside the arena, or the result would not be in tick order.
     pub(crate) fn apply_patch(&mut self, patch: &ListPatch<RawEvent>, backwards: bool) -> bool {
         let arena = self.arena.len();
         let valid = |e: &RawEvent| match e.kind {
             RawKind::Channel { .. } | RawKind::System { .. } => true,
-            RawKind::Meta { payload, .. }
-            | RawKind::SysEx { payload }
-            | RawKind::SysExEscape { payload } => {
+            RawKind::Meta { payload, .. } | RawKind::SysEx { payload } | RawKind::SysExEscape { payload } => {
                 (payload.offset as usize).saturating_add(payload.len as usize) <= arena
             }
         };
@@ -389,30 +332,18 @@ impl EventStore {
             return false;
         }
         let events = Arc::make_mut(&mut self.events);
-        let ok = if backwards {
-            patch.revert(events)
-        } else {
-            patch.apply(events)
-        };
+        let ok = if backwards { patch.revert(events) } else { patch.apply(events) };
         if !ok {
             return false;
         }
-        let placed = if backwards {
-            patch.removed()
-        } else {
-            patch.inserted()
-        };
+        let placed = if backwards { patch.removed() } else { patch.inserted() };
         let sorted = placed.iter().all(|(i, _)| {
             let t = events[*i].tick;
             (*i == 0 || events[*i - 1].tick <= t) && events.get(*i + 1).is_none_or(|n| t <= n.tick)
         });
         if !sorted {
             // Undo what was just done so the store is unchanged.
-            let _ = if backwards {
-                patch.apply(events)
-            } else {
-                patch.revert(events)
-            };
+            let _ = if backwards { patch.apply(events) } else { patch.revert(events) };
             return false;
         }
         true
@@ -438,15 +369,13 @@ impl EventStore {
         }
     }
 
-    /// True when both stores share their event list and arena (nothing
-    /// changed in between; v0.9 export plans).
+    /// True when both stores share their event list and arena (nothing changed in between; v0.9 export plans).
     pub fn same_as(&self, other: &EventStore) -> bool {
         Arc::ptr_eq(&self.events, &other.events) && Arc::ptr_eq(&self.arena, &other.arena)
     }
 }
 
-/// Decodes MIDI text bytes for display: UTF-8 when valid, otherwise Latin-1.
-/// The original bytes are never modified.
+/// Decodes MIDI text bytes for display: UTF-8 when valid, otherwise Latin-1. The original bytes are never modified.
 pub fn display_text(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_owned(),
@@ -462,31 +391,14 @@ mod tests {
     fn payload_roundtrip_and_encoding() {
         let mut s = EventStore::new();
         let r = s.store_payload(b"Lead \xff").unwrap();
-        s.push(RawEvent {
-            tick: 0,
-            anchor: 0,
-            kind: RawKind::Meta {
-                meta_type: meta::TRACK_NAME,
-                payload: r,
-            },
-        })
-        .unwrap();
+        s.push(RawEvent { tick: 0, anchor: 0, kind: RawKind::Meta { meta_type: meta::TRACK_NAME, payload: r } })
+            .unwrap();
         assert_eq!(s.track_name(), Some(&b"Lead \xff"[..]));
         assert_eq!(display_text(s.track_name().unwrap()), "Lead \u{ff}");
         let mut out = Vec::new();
         s.encode_event(&s.events()[0].kind, &mut out);
         assert_eq!(out, b"\xff\x03\x06Lead \xff");
-        assert!(
-            s.push(RawEvent {
-                tick: 0,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status: 0xC0,
-                    data: [5, 0]
-                }
-            })
-            .is_ok()
-        );
+        assert!(s.push(RawEvent { tick: 0, anchor: 0, kind: RawKind::Channel { status: 0xC0, data: [5, 0] } }).is_ok());
         out.clear();
         s.encode_event(&s.events()[1].kind, &mut out);
         assert_eq!(out, vec![0xC0, 5]);
@@ -496,24 +408,10 @@ mod tests {
     fn insert_positions() {
         let mut s = EventStore::new();
         for t in [0u64, 10, 20] {
-            s.push(RawEvent {
-                tick: t,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status: 0xB0,
-                    data: [7, t as u8],
-                },
-            })
-            .unwrap();
+            s.push(RawEvent { tick: t, anchor: 0, kind: RawKind::Channel { status: 0xB0, data: [7, t as u8] } })
+                .unwrap();
         }
-        let ins = |t: u64| RawEvent {
-            tick: t,
-            anchor: 0,
-            kind: RawKind::Channel {
-                status: 0x90,
-                data: [60, 1],
-            },
-        };
+        let ins = |t: u64| RawEvent { tick: t, anchor: 0, kind: RawKind::Channel { status: 0x90, data: [60, 1] } };
         s.insert_at_positions(&[(0, ins(0)), (2, ins(15)), (3, ins(30))]);
         let ticks: Vec<u64> = s.events().iter().map(|e| e.tick).collect();
         assert_eq!(ticks, vec![0, 0, 10, 15, 20, 30]);

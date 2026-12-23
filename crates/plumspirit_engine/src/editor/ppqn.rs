@@ -2,30 +2,25 @@
 //!
 //! [`prepare_change_ppqn`] reads the document and computes a complete new
 //! [`Timebase`]: the division, every track's and owned content's note and
-//! event stores, the track properties that hold ticks (tick correction,
-//! explicit end), the Conductor, the clip placements and the project's tick
-//! settings (loop range, named views, the Track List view). Nothing in the
-//! document changes; the history swaps the prepared parts in as one undo step
-//! ([`crate::history::Operation::SetTimebase`]) and swaps them back on undo.
+//! event stores, the track properties that hold ticks (tick correction, explicit end), the Conductor, the clip
+//! placements and the project's tick settings (loop range, named views, the Track List view). Nothing in the document
+//! changes; the history swaps the prepared parts in as one undo step ([`crate::history::Operation::SetTimebase`]) and
+//! swaps them back on undo.
 //!
 //! Two modes:
 //!
-//! * [`PpqnMode::Beats`] — every tick × `to / from`, rounded half up in
-//!   `u128` (a tick that does not fit 64 bits is refused); tempos are kept, so
-//!   bars, beats and time stay within half a new tick. Note ends are rescaled
-//!   like starts (so notes that touched still touch) and a duration that
-//!   rounds to zero becomes 1 tick. Entries of the Conductor that land on one
-//!   tick are merged (the later one is kept); markers keep their order.
-//! * [`PpqnMode::Seconds`] — ticks are kept and every tempo is multiplied by
-//!   `to / from` (microseconds per quarter note), so every event keeps its
-//!   time in seconds and the beat grid changes. Rounded tempos are counted.
+//! * [`PpqnMode::Beats`] — every tick × `to / from`, rounded half up in `u128` (a tick that does not fit 64 bits is
+//!   refused); tempos are kept, so bars, beats and time stay within half a new tick. Note ends are rescaled like starts
+//!   (so notes that touched still touch) and a duration that rounds to zero becomes 1 tick. Entries of the Conductor
+//!   that land on one tick are merged (the later one is kept); markers keep their order.
+//! * [`PpqnMode::Seconds`] — ticks are kept and every tempo is multiplied by `to / from` (microseconds per quarter
+//!   note), so every event keeps its time in seconds and the beat grid changes. Rounded tempos are counted.
 //!
-//! The map `tick → round_half_up(tick × to / from)` is monotone: notes and
-//! events stay in their order (equal new starts keep the original order) and
-//! a note's selection is kept by rank. [`PpqnReport`] counts what the
-//! rounding did; it is the dialog's Preview.
+//! The map `tick → round_half_up(tick × to / from)` is monotone: notes and events stay in their order (equal new starts
+//! keep the original order) and a note's selection is kept by rank. [`PpqnReport`] counts what the rounding did; it is
+//! the dialog's Preview.
 
-use crate::model::clip::{ClipId, ClipPlacement, ContentId, ContentRef};
+use crate::model::clip::{ClipId, ClipLayout, ClipPlacement, ContentId, ContentRef, OwnedContent};
 use crate::model::conductor::Conductor;
 use crate::model::document::PlumDocument;
 use crate::model::events::EventStore;
@@ -42,6 +37,10 @@ pub enum PpqnMode {
     Beats,
     /// Keep the ticks; rescale every tempo (seconds kept, the beat grid moves).
     Seconds,
+    /// v1.2: keep the ticks and the tempos; only the PPQN changes, so every note keeps its tick and the song plays
+    /// faster or slower by `to / from` (a file whose time base was stated wrongly, such as a modified FL Studio
+    /// header).
+    Reinterpret,
 }
 
 impl PpqnMode {
@@ -49,6 +48,7 @@ impl PpqnMode {
         match self {
             PpqnMode::Beats => "Preserve beats (rescale ticks)",
             PpqnMode::Seconds => "Preserve seconds (keep ticks, rescale tempos)",
+            PpqnMode::Reinterpret => "Reinterpret (keep ticks and tempos: the song plays faster or slower)",
         }
     }
 }
@@ -59,6 +59,8 @@ pub struct PpqnReport {
     pub from: u32,
     pub to: u32,
     pub seconds_mode: bool,
+    /// v1.2: [`PpqnMode::Reinterpret`] — only the PPQN changes.
+    pub reinterpret: bool,
     /// Notes rescaled (tracks and owned clip contents).
     pub notes: u64,
     /// Preserved events rescaled.
@@ -83,8 +85,7 @@ pub struct PpqnReport {
     pub rounded_tempos: u64,
     /// Largest rounding error, in new ticks: `max_error_num / from` (≤ ½).
     pub max_error_num: u64,
-    /// Memory of the new stores (the undo step keeps the same amount for the
-    /// previous ones).
+    /// Memory of the new stores (the undo step keeps the same amount for the previous ones).
     pub bytes: u64,
 }
 
@@ -109,6 +110,16 @@ impl PpqnReport {
     pub fn lines(&self) -> Vec<String> {
         use crate::midi::group_digits as g;
         let mut out = Vec::new();
+        if self.reinterpret {
+            let f = f64::from(self.to) / f64::from(self.from.max(1));
+            out.push(format!(
+                "Every note and event keeps its tick and every tempo stays; the time base becomes {} PPQN, so the song plays {:.3}× as fast ({}).",
+                g(u64::from(self.to)),
+                f,
+                if f > 1.0 { "shorter" } else { "longer" }
+            ));
+            return out;
+        }
         if self.seconds_mode {
             out.push(format!(
                 "Ticks stay where they are; every tempo is multiplied by {} / {}, so every note keeps its time in seconds and the bars move.",
@@ -168,10 +179,7 @@ impl PpqnReport {
             }
         }
         if self.bytes >= 1 << 20 {
-            out.push(format!(
-                "It uses about {} MB more memory: Undo keeps the previous notes.",
-                g(self.bytes >> 20)
-            ));
+            out.push(format!("It uses about {} MB more memory: Undo keeps the previous notes.", g(self.bytes >> 20)));
         }
         if self.to > MAX_SMF_PPQN {
             out.push(format!(
@@ -186,9 +194,8 @@ impl PpqnReport {
     }
 }
 
-/// The parts of a document a PPQN change replaces. Prepared by
-/// [`prepare_change_ppqn`]; after the history swaps it in, it holds the
-/// previous parts (undo swaps them back).
+/// The parts of a document a PPQN change replaces. Prepared by [`prepare_change_ppqn`]; after the history swaps it in,
+/// it holds the previous parts (undo swaps them back).
 #[derive(Debug)]
 pub struct Timebase {
     pub(crate) division: Division,
@@ -198,6 +205,8 @@ pub struct Timebase {
     pub(crate) contents: Vec<ContentPart>,
     /// The explicit clip placements (`None`: unchanged).
     pub(crate) placements: Option<Vec<ClipPlacement>>,
+    /// A retime that creates placements or contents has a reversible layout.
+    pub(crate) clip_layout: Option<TimebaseClipLayout>,
     /// The project's tick settings (`None`: unchanged).
     pub(crate) project: Option<ProjectPart>,
 }
@@ -219,10 +228,19 @@ pub(crate) struct ContentPart {
 }
 
 #[derive(Debug)]
+pub(crate) struct TimebaseClipLayout {
+    expected: ClipLayout,
+    other: ClipLayout,
+    stash: Vec<OwnedContent>,
+}
+
+#[derive(Debug)]
 pub(crate) struct ProjectPart {
     pub(crate) loop_range: Option<(u64, u64)>,
     pub(crate) zoom_regions: Vec<ZoomRegion>,
     pub(crate) track_list: Option<TrackListView>,
+    /// V11-PAT-01: the project metadata with the Pattern library in the new resolution (`None`: no library, unchanged).
+    pub(crate) metadata: Option<crate::model::metadata::Metadata>,
 }
 
 impl Timebase {
@@ -234,31 +252,54 @@ impl Timebase {
     /// Undo memory of the parts held (the stores that are not in the document).
     pub fn heap_bytes(&self) -> usize {
         self.conductor.heap_bytes()
-            + self
-                .tracks
-                .iter()
-                .map(|t| t.notes.heap_bytes() + t.events.heap_bytes() + 64)
-                .sum::<usize>()
-            + self
-                .contents
-                .iter()
-                .map(|c| c.notes.heap_bytes() + c.events.heap_bytes() + 32)
-                .sum::<usize>()
+            + self.tracks.iter().map(|t| t.notes.heap_bytes() + t.events.heap_bytes() + 64).sum::<usize>()
+            + self.contents.iter().map(|c| c.notes.heap_bytes() + c.events.heap_bytes() + 32).sum::<usize>()
             + self.placements.as_ref().map_or(0, |p| {
                 p.len() * std::mem::size_of::<ClipPlacement>()
-                    + p.iter()
-                        .map(|q| q.name.as_ref().map_or(0, String::capacity))
+                    + p.iter().map(|q| q.name.as_ref().map_or(0, String::capacity)).sum::<usize>()
+            })
+            + self.clip_layout.as_ref().map_or(0, |p| {
+                p.expected.heap_bytes()
+                    + p.other.heap_bytes()
+                    + p.stash
+                        .iter()
+                        .map(|c| {
+                            c.notes.heap_bytes()
+                                + c.events.heap_bytes()
+                                + c.name.as_ref().map_or(0, String::capacity)
+                                + std::mem::size_of::<OwnedContent>()
+                        })
                         .sum::<usize>()
             })
-            + self.project.as_ref().map_or(0, |p| {
-                p.zoom_regions.len() * std::mem::size_of::<ZoomRegion>()
-            })
+            + self.project.as_ref().map_or(0, |p| p.zoom_regions.len() * std::mem::size_of::<ZoomRegion>())
     }
 
-    /// Preserve beats: the ticks themselves are rescaled (Preserve seconds
-    /// keeps them).
+    /// Preserve beats: the ticks themselves are rescaled (Preserve seconds keeps them).
     pub fn retimes_ticks(&self) -> bool {
-        self.placements.is_some()
+        self.placements.is_some() || self.clip_layout.is_some()
+    }
+
+    pub(crate) fn add_retimed_clips(
+        &mut self, current: ClipLayout, next_clip: u32, additions: Vec<OwnedContent>,
+    ) -> Result<(), String> {
+        let current = current.into_unrevised();
+        let mut other = current.clone();
+        other.next_clip = next_clip;
+        for content in &additions {
+            if content.id.0 != other.next_content {
+                return Err("The planned clip content identifiers are out of order.".into());
+            }
+            other.next_content = other
+                .next_content
+                .checked_add(1)
+                .ok_or_else(|| "The project has run out of clip content identifiers.".to_string())?;
+            other.contents.push(content.id);
+        }
+        other.placements =
+            self.placements.take().ok_or_else(|| "The retime has no clip placement plan.".to_string())?;
+        self.clip_layout =
+            Some(TimebaseClipLayout { expected: current, other: other.into_unrevised(), stash: additions });
+        Ok(())
     }
 
     /// Ids of the tracks whose stores this timebase holds.
@@ -273,13 +314,12 @@ impl Timebase {
 pub fn current_ppqn(doc: &PlumDocument) -> Result<u32, String> {
     match doc.division().kind() {
         TimingKind::Ppqn(p) if p > 0 => Ok(p),
-        TimingKind::Ppqn(_) => Err(
-            "Change PPQN needs a project with PPQN timing; this one has a zero division.".into(),
-        ),
-        TimingKind::Smpte { .. } => Err(format!(
-            "Change PPQN needs a project with PPQN timing; this one uses {}.",
-            doc.division().describe()
-        )),
+        TimingKind::Ppqn(_) => {
+            Err("Change PPQN needs a project with PPQN timing; this one has a zero division.".into())
+        }
+        TimingKind::Smpte { .. } => {
+            Err(format!("Change PPQN needs a project with PPQN timing; this one uses {}.", doc.division().describe()))
+        }
     }
 }
 
@@ -293,12 +333,7 @@ struct Scale {
 
 impl Scale {
     fn new(from: u32, to: u32) -> Scale {
-        Scale {
-            from: u128::from(from),
-            to: u128::from(to),
-            rounded: 0,
-            max_err: 0,
-        }
+        Scale { from: u128::from(from), to: u128::from(to), rounded: 0, max_err: 0 }
     }
 
     /// `round_half_up(t × to / from)`, refused above 64 bits. Counts rounding.
@@ -330,13 +365,9 @@ impl Scale {
 
     fn signed(&mut self, x: i64) -> Result<i64, String> {
         let m = self.tick(x.unsigned_abs())?;
-        let m = i64::try_from(m)
-            .ok()
-            .filter(|&m| m <= MAX_TICK_CORRECTION)
-            .ok_or_else(|| {
-                "A track's tick correction would be larger than PlumSpirit can store. Nothing was changed."
-                    .to_string()
-            })?;
+        let m = i64::try_from(m).ok().filter(|&m| m <= MAX_TICK_CORRECTION).ok_or_else(|| {
+            "A track's tick correction would be larger than PlumSpirit can store. Nothing was changed.".to_string()
+        })?;
         Ok(if x < 0 { -m } else { m })
     }
 }
@@ -381,11 +412,7 @@ impl Collisions {
     }
 }
 
-fn retime_notes(
-    store: &NoteStore,
-    s: &mut Scale,
-    report: &mut PpqnReport,
-) -> Result<NoteStore, String> {
+fn retime_notes(store: &NoteStore, s: &mut Scale, report: &mut PpqnReport) -> Result<NoteStore, String> {
     let mut b = NoteStoreBuilder::new();
     let mut coll = Collisions::default();
     for v in store.iter() {
@@ -403,11 +430,7 @@ fn retime_notes(
                 return Err(overflow(v.start_tick));
             }
         }
-        coll.push(
-            start,
-            (u64::from(v.sub.0) << 8) | u64::from(v.attrs.pitch()),
-            v.start_tick,
-        );
+        coll.push(start, (u64::from(v.sub.0) << 8) | u64::from(v.attrs.pitch()), v.start_tick);
         let i = b.push(start, v.attrs).map_err(|e| e.to_string())?;
         b.set_duration(i, dur).map_err(|e| e.to_string())?;
         if v.sub.0 != 0 {
@@ -422,20 +445,16 @@ fn retime_notes(
     report.notes += store.len() as u64;
     let mut out = b.finish(&[]);
     if store.selected_count() > 0 {
-        out.select_ranks(&store.selected_ranks())
-            .map_err(|e| e.to_string())?;
+        out.select_ranks(&store.selected_ranks()).map_err(|e| e.to_string())?;
     }
     Ok(out)
 }
 
-fn retime_events(
-    events: &EventStore,
-    s: &mut Scale,
-    report: &mut PpqnReport,
-) -> Result<EventStore, String> {
+fn retime_events(events: &EventStore, s: &mut Scale, report: &mut PpqnReport) -> Result<EventStore, String> {
     let mut last: Option<(u64, u64)> = None;
     let mut merged = 0u64;
-    let out = events.retimed(|t| {
+    let out = events.retimed(|event| {
+        let t = event.tick;
         let n = s.tick(t)?;
         if let Some((lo, ln)) = last
             && ln == n
@@ -444,7 +463,7 @@ fn retime_events(
             merged += 1;
         }
         last = Some((t, n));
-        Ok::<u64, String>(n)
+        Ok::<_, String>(Some(n))
     })?;
     report.events += events.len() as u64;
     report.merged_events += merged;
@@ -453,11 +472,7 @@ fn retime_events(
 
 /// Rescaled conductor lists; entries landing on one tick merge (the later one
 /// is kept, it is the one in effect from that tick on).
-fn retime_conductor(
-    c: &Conductor,
-    s: &mut Scale,
-    report: &mut PpqnReport,
-) -> Result<Conductor, String> {
+fn retime_conductor(c: &Conductor, s: &mut Scale, report: &mut PpqnReport) -> Result<Conductor, String> {
     fn merge<T>(v: Vec<T>, tick: impl Fn(&T) -> u64, merged: &mut u64) -> Vec<T> {
         let mut out: Vec<T> = Vec::with_capacity(v.len());
         for x in v {
@@ -520,12 +535,7 @@ fn scale_bpm(b: Bpm, num: u128, den: u128) -> Option<(Bpm, bool)> {
     Some((Bpm::new(u64::try_from(m).ok()?, e).ok()?, exact))
 }
 
-fn scale_tempos(
-    c: &Conductor,
-    from: u32,
-    to: u32,
-    report: &mut PpqnReport,
-) -> Result<Conductor, String> {
+fn scale_tempos(c: &Conductor, from: u32, to: u32, report: &mut PpqnReport) -> Result<Conductor, String> {
     let range = |tick: u64| {
         format!(
             "At tick {} the tempo would be outside what a MIDI file can store (3.5762788 – 60,000,000 BPM). Nothing was changed.",
@@ -548,8 +558,7 @@ fn scale_tempos(
                 TempoValue::Micros(q as u32)
             }
             TempoValue::Bpm(b) => {
-                let (nb, exact) =
-                    scale_bpm(b, u128::from(from), u128::from(to)).ok_or_else(|| range(p.tick))?;
+                let (nb, exact) = scale_bpm(b, u128::from(from), u128::from(to)).ok_or_else(|| range(p.tick))?;
                 nb.check_midi().map_err(|_| range(p.tick))?;
                 if !exact {
                     report.rounded_tempos += 1;
@@ -605,17 +614,10 @@ fn window_changes(doc: &PlumDocument, p: &ClipPlacement, s: &Scale) -> u64 {
 }
 
 /// Computes a PPQN change from the document's PPQN to `to` (1 – 2,147,483,647).
-pub fn prepare_change_ppqn(
-    doc: &PlumDocument,
-    to: u32,
-    mode: PpqnMode,
-) -> Result<(Timebase, PpqnReport), String> {
+pub fn prepare_change_ppqn(doc: &PlumDocument, to: u32, mode: PpqnMode) -> Result<(Timebase, PpqnReport), String> {
     let from = current_ppqn(doc)?;
     if to == 0 || to > MAX_NATIVE_PPQN {
-        return Err(format!(
-            "Enter a PPQN from 1 to {}.",
-            crate::midi::group_digits(u64::from(MAX_NATIVE_PPQN))
-        ));
+        return Err(format!("Enter a PPQN from 1 to {}.", crate::midi::group_digits(u64::from(MAX_NATIVE_PPQN))));
     }
     if to == from {
         return Err(format!(
@@ -627,9 +629,24 @@ pub fn prepare_change_ppqn(
         from,
         to,
         seconds_mode: mode == PpqnMode::Seconds,
+        reinterpret: mode == PpqnMode::Reinterpret,
         ..PpqnReport::default()
     };
     let division = Division::ppqn(to);
+    if mode == PpqnMode::Reinterpret {
+        return Ok((
+            Timebase {
+                division,
+                conductor: doc.conductor().clone(),
+                tracks: Vec::new(),
+                contents: Vec::new(),
+                placements: None,
+                clip_layout: None,
+                project: None,
+            },
+            report,
+        ));
+    }
     if mode == PpqnMode::Seconds {
         if !doc.conductor().timing_editable() {
             return Err(
@@ -645,6 +662,7 @@ pub fn prepare_change_ppqn(
                 tracks: Vec::new(),
                 contents: Vec::new(),
                 placements: None,
+                clip_layout: None,
                 project: None,
             },
             report,
@@ -658,13 +676,7 @@ pub fn prepare_change_ppqn(
         let mut props = t.props().clone();
         props.tick_correction = s.signed(props.tick_correction)?;
         let end = t.end_of_track_tick.map(|e| s.tick(e)).transpose()?;
-        tracks.push(TrackPart {
-            id: t.id(),
-            notes,
-            events,
-            props,
-            end,
-        });
+        tracks.push(TrackPart { id: t.id(), notes, events, props, end });
     }
     let mut contents = Vec::with_capacity(doc.clips().contents().len());
     for c in doc.clips().contents() {
@@ -684,10 +696,18 @@ pub fn prepare_change_ppqn(
             let end = p.offset.checked_add(l).ok_or_else(|| overflow(p.offset))?;
             q.length = Some(s.tick(end)?.saturating_sub(q.offset).max(1));
         }
-        let implicit = matches!(q.id, ClipId::Primary(_))
-            && q.is_identity()
-            && q.name.is_none()
-            && q.color.is_none();
+        // V11-CLIP-02: the loop region in the new resolution, the offset kept inside it.
+        if let Some(r) = p.looping {
+            let a = s.tick(r.start)?;
+            let b = s.tick(r.end())?.max(a + 1);
+            q.offset = q.offset.clamp(a, b - 1);
+            let r = crate::model::LoopRegion { start: a, len: b - a };
+            q.looping = crate::model::clip::check_loop(q.offset, q.length, r).is_ok().then_some(r);
+            if q.looping.is_none() {
+                report.window_changes += 1;
+            }
+        }
+        let implicit = matches!(q.id, ClipId::Primary(_)) && q.is_identity() && q.name.is_none() && q.color.is_none();
         if !implicit {
             placements.push(q);
         }
@@ -715,6 +735,34 @@ pub fn prepare_change_ppqn(
         }),
         None => None,
     };
+    let metadata = super::patterns::rescale_library(&info.metadata, |t| s.tick(t))?;
+    // V11-AUT-02: the automation definitions follow the events they wrote.
+    let metadata = match super::automation::rescale_clips(metadata.as_ref().unwrap_or(&info.metadata), |t| s.tick(t))? {
+        Some(m) => Some(m),
+        None => metadata,
+    };
+    // V112-AUT-CLIP-01: the Automation Clips' points and lengths in the new resolution, and their contents rendered
+    // again from them (exact in the new resolution rather than rounded change by change).
+    let metadata = match super::autoclips::rescale_library(metadata.as_ref().unwrap_or(&info.metadata), &mut |t| {
+        s.tick(t).unwrap_or(t)
+    }) {
+        Ok(m) => {
+            let new_ppq = match division.kind() {
+                crate::model::TimingKind::Ppqn(p) => p.max(1),
+                _ => 480,
+            };
+            let lib = super::autoclips::library_of(&m);
+            for (id, ev) in super::autoclips::rendered_contents(&lib, new_ppq) {
+                if let (Ok(ev), Some(part)) = (ev, contents.iter_mut().find(|c| c.id == id))
+                    && let Ok(store) = super::autoclips::store(&ev)
+                {
+                    part.events = store;
+                }
+            }
+            if lib.clips.is_empty() { metadata } else { Some(m) }
+        }
+        Err(e) => return Err(e.0),
+    };
     report.rounded_ticks = s.rounded;
     report.max_error_num = u64::try_from(s.max_err).unwrap_or(u64::MAX);
     let tb = Timebase {
@@ -723,11 +771,8 @@ pub fn prepare_change_ppqn(
         tracks,
         contents,
         placements: Some(placements),
-        project: Some(ProjectPart {
-            loop_range,
-            zoom_regions,
-            track_list,
-        }),
+        clip_layout: None,
+        project: Some(ProjectPart { loop_range, zoom_regions, track_list, metadata }),
     };
     report.bytes = tb.heap_bytes() as u64;
     Ok((tb, report))
@@ -737,23 +782,23 @@ pub fn prepare_change_ppqn(
 /// `tb` belongs to this document first; on error nothing changed.
 pub(crate) fn swap_timebase(doc: &mut PlumDocument, tb: &mut Timebase) -> Result<(), String> {
     if !tb.tracks.is_empty() {
-        if tb.tracks.len() != doc.tracks().len()
-            || tb
-                .tracks
-                .iter()
-                .zip(doc.tracks())
-                .any(|(p, t)| p.id != t.id())
-        {
+        if tb.tracks.len() != doc.tracks().len() || tb.tracks.iter().zip(doc.tracks()).any(|(p, t)| p.id != t.id()) {
             return Err("the tracks changed since the PPQN change was prepared".into());
         }
-        if tb.contents.len() != doc.clips().contents().len()
-            || tb
-                .contents
-                .iter()
-                .any(|c| doc.clips().content(c.id).is_none())
+        if (tb.clip_layout.is_none() && tb.contents.len() != doc.clips().contents().len())
+            || tb.contents.iter().any(|c| doc.clips().content(c.id).is_none())
         {
             return Err("the clips changed since the PPQN change was prepared".into());
         }
+    }
+    if let Some(layout) = &mut tb.clip_layout {
+        if doc.clips().layout().into_unrevised() != layout.expected
+            || tb.contents.iter().any(|part| layout.other.contents.binary_search(&part.id).is_err())
+        {
+            return Err("the clip layout changed since the retime was prepared".into());
+        }
+        doc.clips_mut().apply_layout(&layout.other, &mut layout.stash)?;
+        std::mem::swap(&mut layout.expected, &mut layout.other);
     }
     let old = doc.division();
     doc.set_division(tb.division);
@@ -767,10 +812,7 @@ pub(crate) fn swap_timebase(doc: &mut PlumDocument, tb: &mut Timebase) -> Result
         std::mem::swap(&mut t.events, &mut p.events);
         t.bump_events_revision();
         let (props, end) = (t.props().clone(), t.end_of_track_tick);
-        t.set_props(
-            std::mem::replace(&mut p.props, props),
-            std::mem::replace(&mut p.end, end),
-        );
+        t.set_props(std::mem::replace(&mut p.props, props), std::mem::replace(&mut p.end, end));
     }
     for p in &mut tb.contents {
         let c = doc.clips_mut().content_mut(p.id).expect("checked above");
@@ -787,6 +829,9 @@ pub(crate) fn swap_timebase(doc: &mut PlumDocument, tb: &mut Timebase) -> Result
         std::mem::swap(&mut info.looping.range, &mut pp.loop_range);
         std::mem::swap(&mut info.zoom_regions, &mut pp.zoom_regions);
         std::mem::swap(&mut info.track_list, &mut pp.track_list);
+        if let Some(m) = pp.metadata.as_mut() {
+            std::mem::swap(&mut info.metadata, m);
+        }
     }
     doc.touch_layout();
     Ok(())
@@ -799,11 +844,7 @@ mod tests {
     use crate::model::note::{NoteAttrs, NoteOffKind, NoteRecord};
 
     fn rec(s: u64, d: u64, p: u8) -> NoteRecord {
-        NoteRecord::new(
-            s,
-            d,
-            NoteAttrs::new(p, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-        )
+        NoteRecord::new(s, d, NoteAttrs::new(p, 100, 0, 0, NoteOffKind::NoteOff).unwrap())
     }
 
     fn doc(ppqn: u32, notes: &[(u64, u64, u8)]) -> PlumDocument {
@@ -814,23 +855,12 @@ mod tests {
     }
 
     fn notes(d: &PlumDocument) -> Vec<(u64, u64, u8)> {
-        d.tracks()[0]
-            .notes
-            .iter()
-            .map(|v| (v.start_tick, v.duration_ticks, v.attrs.pitch()))
-            .collect()
+        d.tracks()[0].notes.iter().map(|v| (v.start_tick, v.duration_ticks, v.attrs.pitch())).collect()
     }
 
     fn apply(d: &mut PlumDocument, h: &mut History, to: u32, mode: PpqnMode) -> PpqnReport {
         let (tb, r) = prepare_change_ppqn(d, to, mode).unwrap();
-        h.apply(
-            d,
-            Operation::SetTimebase {
-                timebase: Box::new(tb),
-                label: "Change PPQN",
-            },
-        )
-        .unwrap();
+        h.apply(d, Operation::SetTimebase { timebase: Box::new(tb), label: "Change PPQN" }).unwrap();
         r
     }
 
@@ -868,18 +898,8 @@ mod tests {
         assert_eq!(r.max_error_num, 480);
         assert!(r.max_error_ticks() <= 0.5);
         let mut h = History::default();
-        h.apply(
-            &mut d,
-            Operation::SetTimebase {
-                timebase: Box::new(tb),
-                label: "Change PPQN",
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            notes(&d),
-            vec![(1, 1, 60), (1, 1, 60), (2, 1, 61), (480, 480, 62)]
-        );
+        h.apply(&mut d, Operation::SetTimebase { timebase: Box::new(tb), label: "Change PPQN" }).unwrap();
+        assert_eq!(notes(&d), vec![(1, 1, 60), (1, 1, 60), (2, 1, 61), (480, 480, 62)]);
         d.tracks()[0].notes.validate().unwrap();
         d.validate_clips().unwrap();
     }
@@ -889,22 +909,12 @@ mod tests {
         let mut d = doc(960, &[(0, 960, 60)]);
         let c = d.conductor();
         let e = c
-            .prepare_set_tempo(
-                None,
-                1920,
-                TempoValue::Bpm(Bpm::from_integer(90).unwrap()),
-                Default::default(),
-            )
+            .prepare_set_tempo(None, 1920, TempoValue::Bpm(Bpm::from_integer(90).unwrap()), Default::default())
             .unwrap();
         d.conductor_mut().apply(&e).unwrap();
         let e = d
             .conductor()
-            .prepare_set_tempo(
-                None,
-                1921,
-                TempoValue::Bpm(Bpm::from_integer(150).unwrap()),
-                Default::default(),
-            )
+            .prepare_set_tempo(None, 1921, TempoValue::Bpm(Bpm::from_integer(150).unwrap()), Default::default())
             .unwrap();
         d.conductor_mut().apply(&e).unwrap();
         let (tb, r) = prepare_change_ppqn(&d, 1, PpqnMode::Beats).unwrap();
@@ -924,18 +934,31 @@ mod tests {
         let r = apply(&mut d, &mut h, 480, PpqnMode::Seconds);
         assert!(r.is_exact(), "{r:?}");
         assert_eq!(notes(&d), vec![(960, 960, 60)]);
-        assert_eq!(
-            d.conductor().tempo_points()[0].value,
-            TempoValue::Bpm(Bpm::from_integer(240).unwrap())
-        );
+        assert_eq!(d.conductor().tempo_points()[0].value, TempoValue::Bpm(Bpm::from_integer(240).unwrap()));
         let after = crate::model::tempo::TempoMap::for_document(&d, 48_000).seconds_at_tick(960);
         assert!((before - after).abs() < 1e-9, "{before} {after}");
         h.undo(&mut d).unwrap();
         assert_eq!(d.division(), Division::ppqn(960));
-        assert_eq!(
-            d.conductor().tempo_points()[0].value,
-            TempoValue::Bpm(Bpm::from_integer(120).unwrap())
-        );
+        assert_eq!(d.conductor().tempo_points()[0].value, TempoValue::Bpm(Bpm::from_integer(120).unwrap()));
+    }
+
+    #[test]
+    fn reinterpret_keeps_ticks_and_tempos_and_changes_the_speed() {
+        // v1.2 (DTYD): a time base stated wrongly — 2048 read, 8192 meant.
+        let mut d = doc(2048, &[(8192, 2048, 60)]);
+        let before = crate::model::tempo::TempoMap::for_document(&d, 48_000).seconds_at_tick(8192);
+        let mut h = History::default();
+        let r = apply(&mut d, &mut h, 8192, PpqnMode::Reinterpret);
+        assert!(r.is_exact() && r.reinterpret, "{r:?}");
+        assert!(r.lines()[0].contains("4.000× as fast"), "{:?}", r.lines());
+        assert_eq!(d.division(), Division::ppqn(8192));
+        assert_eq!(notes(&d), vec![(8192, 2048, 60)]);
+        assert_eq!(d.conductor().tempo_points()[0].value, TempoValue::Bpm(Bpm::from_integer(120).unwrap()));
+        let after = crate::model::tempo::TempoMap::for_document(&d, 48_000).seconds_at_tick(8192);
+        assert!((before / after - 4.0).abs() < 1e-9, "{before} {after}");
+        h.undo(&mut d).unwrap();
+        assert_eq!(d.division(), Division::ppqn(2048));
+        assert_eq!(notes(&d), vec![(8192, 2048, 60)]);
     }
 
     #[test]
@@ -955,10 +978,7 @@ mod tests {
     #[test]
     fn scale_bpm_is_exact_when_the_decimal_ends() {
         let b = Bpm::from_integer(120).unwrap();
-        assert_eq!(
-            scale_bpm(b, 960, 480).unwrap(),
-            (Bpm::from_integer(240).unwrap(), true)
-        );
+        assert_eq!(scale_bpm(b, 960, 480).unwrap(), (Bpm::from_integer(240).unwrap(), true));
         let (x, exact) = scale_bpm(b, 1, 3).unwrap();
         assert!(exact);
         assert_eq!(x.to_string(), "40");

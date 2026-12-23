@@ -1,18 +1,15 @@
-//! v1.0-beta1 (B1-0058): one Settings window (toolbar gear, Edit → Settings…,
-//! Ctrl+,) with every application option in sections and a search over labels
-//! and tooltips. Each entry runs the same command or setter as its menu item,
-//! so there is one implementation and no second copy of any state; options
-//! with their own window (Audio Settings, Note Colors, …) open it from here.
-//! Changes apply at once; "Reset section" / "Restore all defaults" bring the
-//! values of `Settings::default()` back the same way. Inventory:
-//! `docs/v1_0_beta1/SETTINGS_MAP.md`.
+//! v1.0-beta1 (B1-0058): one Settings window (toolbar gear, Edit → Settings…, Ctrl+,) with every application option in
+//! sections and a search over labels and tooltips. Each entry runs the same command or setter as its menu item, so
+//! there is one implementation and no second copy of any state; options with their own window (Audio Settings, Note
+//! Colors, …) open it from here. Changes apply at once; "Reset section" / "Restore all defaults" bring the values of
+//! `Settings::default()` back the same way. Inventory: `docs/v1_0_beta1/SETTINGS_MAP.md`.
 
 use super::PlumSpiritApp;
 use super::commands::Command;
 use crate::renderer::{Backend, GpuPreference};
-use crate::settings::{AUDITION_LENGTHS, Settings, ThemeSetting};
+use crate::settings::{AUDITION_LENGTHS, Settings, ThemeSetting, UserLimit};
 use egui::RichText;
-use plumspirit_engine::plugins::PluginId;
+use plumspirit_engine::midi::group_digits;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -87,6 +84,7 @@ pub enum Action {
     NewProjectKeys256(bool),
     /// B1-0059: Rendering Quality (the exact-rectangle limit).
     Quality(crate::piano_roll::dense::RenderQuality),
+    NoteRenderingLimits(bool),
     /// B1-0059: the Onion layer order of new projects.
     NewOnionOrder(plumspirit_engine::model::project::OnionOrder),
     /// B1-0062: the global UI scale in percent.
@@ -123,12 +121,11 @@ pub enum Item {
     Note(&'static str),
     /// A validated text field: the current value as text, and how a typed
     /// value is checked and stored (Err: the sentence shown, nothing stored).
-    Text(
-        fn(&Settings) -> String,
-        fn(&mut Settings, &str) -> Result<(), String>,
-    ),
-    /// B1-0062: the UI scale — presets, a typed percent, Reset to 100 % and
-    /// the small-controls warning.
+    Text(fn(&Settings) -> String, fn(&mut Settings, &str) -> Result<(), String>),
+    /// v1.5: an optional limit — its switch and its number in one row; the
+    /// number can be read and changed while the limit is off.
+    Limit(UserLimit),
+    /// B1-0062: the UI scale — presets, a typed percent, Reset to 100 % and the small-controls warning.
     UiScale,
     UiAccent,
     /// L-F04: the renderer in use (API, GPU, driver) and whether a restart
@@ -137,11 +134,7 @@ pub enum Item {
 }
 
 fn plugins_folder_text(s: &Settings) -> String {
-    s.lua_plugins
-        .folder
-        .as_ref()
-        .map(|f| f.display().to_string())
-        .unwrap_or_default()
+    s.lua_plugins.folder.as_ref().map(|f| f.display().to_string()).unwrap_or_default()
 }
 
 /// B1-0059: an absolute, existing folder, or empty for the default.
@@ -153,7 +146,10 @@ fn set_plugins_folder(s: &mut Settings, t: &str) -> Result<(), String> {
     }
     let p = std::path::PathBuf::from(t);
     if !p.is_absolute() {
-        return Err("Type a full folder path (like C:\\Users\\you\\PlumSpirit Plugins), or leave it empty for the default.".into());
+        return Err(
+            "Type a full folder path (like C:\\Users\\you\\PlumSpirit Plugins), or leave it empty for the default."
+                .into(),
+        );
     }
     if !p.is_dir() {
         return Err("That folder does not exist; create it first.".into());
@@ -216,35 +212,15 @@ fn set_backup_folder(s: &mut Settings, t: &str) -> Result<(), String> {
 const QUALITY: &[Choice] = {
     use crate::piano_roll::dense::RenderQuality as Q;
     &[
-        (
-            "Fast (exact notes up to 6,000 visible)",
-            |s| s.render_quality == Q::Fast,
-            Action::Quality(Q::Fast),
-        ),
-        (
-            "Balanced (12,000; default)",
-            |s| s.render_quality == Q::Balanced,
-            Action::Quality(Q::Balanced),
-        ),
-        (
-            "Detailed (48,000)",
-            |s| s.render_quality == Q::Detailed,
-            Action::Quality(Q::Detailed),
-        ),
+        ("Fast (exact notes up to 6,000 visible)", |s| s.render_quality == Q::Fast, Action::Quality(Q::Fast)),
+        ("Balanced (12,000; default)", |s| s.render_quality == Q::Balanced, Action::Quality(Q::Balanced)),
+        ("Detailed (48,000)", |s| s.render_quality == Q::Detailed, Action::Quality(Q::Detailed)),
     ]
 };
 
 const ROTATION_PIVOTS: &[Choice] = &[
-    (
-        "Selection center (default)",
-        |s| s.rotate_about_center,
-        Action::Run(Command::RotatePivot(true)),
-    ),
-    (
-        "Opposite corner",
-        |s| !s.rotate_about_center,
-        Action::Run(Command::RotatePivot(false)),
-    ),
+    ("Selection center (default)", |s| s.rotate_about_center, Action::Run(Command::RotatePivot(true))),
+    ("Opposite corner", |s| !s.rotate_about_center, Action::Run(Command::RotatePivot(false))),
 ];
 
 const OVERLAP_MODES: &[Choice] = {
@@ -276,49 +252,21 @@ const OVERLAP_MODES: &[Choice] = {
 const NEW_ONION_ORDER: &[Choice] = {
     use plumspirit_engine::model::project::OnionOrder as O;
     &[
-        (
-            "Project Order",
-            |s| s.new_project_onion_order == O::Project,
-            Action::NewOnionOrder(O::Project),
-        ),
-        (
-            "Dense First",
-            |s| s.new_project_onion_order == O::DenseFirst,
-            Action::NewOnionOrder(O::DenseFirst),
-        ),
-        (
-            "Sparse First",
-            |s| s.new_project_onion_order == O::SparseFirst,
-            Action::NewOnionOrder(O::SparseFirst),
-        ),
+        ("Project Order", |s| s.new_project_onion_order == O::Project, Action::NewOnionOrder(O::Project)),
+        ("Dense First", |s| s.new_project_onion_order == O::DenseFirst, Action::NewOnionOrder(O::DenseFirst)),
+        ("Sparse First", |s| s.new_project_onion_order == O::SparseFirst, Action::NewOnionOrder(O::SparseFirst)),
     ]
 };
 
 const NEW_ONION: &[Choice] = &[
-    (
-        "The Onion Skin last used (default)",
-        |s| s.onion_remember,
-        Action::OnionRemember(true),
-    ),
-    (
-        "Onion Skin off",
-        |s| !s.onion_remember,
-        Action::OnionRemember(false),
-    ),
+    ("The Onion Skin last used (default)", |s| s.onion_remember, Action::OnionRemember(true)),
+    ("Onion Skin off", |s| !s.onion_remember, Action::OnionRemember(false)),
 ];
 
 /// L-F02: what a new Piano Roll view shows vertically.
 const DEFAULT_Y_VIEW: &[Choice] = &[
-    (
-        "Default Zoom Y (above)",
-        |s| !s.default_fit_keys,
-        Action::DefaultFitKeys(false),
-    ),
-    (
-        "Fit All Keys (128, or 256 in 256-Key Mode)",
-        |s| s.default_fit_keys,
-        Action::DefaultFitKeys(true),
-    ),
+    ("Default Zoom Y (above)", |s| !s.default_fit_keys, Action::DefaultFitKeys(false)),
+    ("Fit All Keys (128, or 256 in 256-Key Mode)", |s| s.default_fit_keys, Action::DefaultFitKeys(true)),
 ];
 
 /// L-F04: View → Keyboard Colors Show moved here.
@@ -349,16 +297,8 @@ const KEY_SCOPE: &[Choice] = {
 };
 
 const NEW_KEYS: &[Choice] = &[
-    (
-        "128 keys (MIDI 0–127)",
-        |s| !s.new_project_keys256,
-        Action::NewProjectKeys256(false),
-    ),
-    (
-        "256-Key Mode (keys 0–255)",
-        |s| s.new_project_keys256,
-        Action::NewProjectKeys256(true),
-    ),
+    ("128 keys (MIDI 0–127)", |s| !s.new_project_keys256, Action::NewProjectKeys256(false)),
+    ("256-Key Mode (keys 0–255)", |s| s.new_project_keys256, Action::NewProjectKeys256(true)),
 ];
 
 #[derive(Clone, Copy)]
@@ -370,97 +310,41 @@ pub struct Entry {
 }
 
 const fn e(section: Section, label: &'static str, tip: &'static str, item: Item) -> Entry {
-    Entry {
-        section,
-        label,
-        tip,
-        item,
-    }
+    Entry { section, label, tip, item }
 }
 
 const THEMES: &[Choice] = &[
-    (
-        "Dark",
-        |s| s.theme == ThemeSetting::Dark,
-        Action::Run(Command::Theme(ThemeSetting::Dark)),
-    ),
-    (
-        "Light",
-        |s| s.theme == ThemeSetting::Light,
-        Action::Run(Command::Theme(ThemeSetting::Light)),
-    ),
-    (
-        "System",
-        |s| s.theme == ThemeSetting::System,
-        Action::Run(Command::Theme(ThemeSetting::System)),
-    ),
+    ("Dark", |s| s.theme == ThemeSetting::Dark, Action::Run(Command::Theme(ThemeSetting::Dark))),
+    ("FL Studio Dark", |s| s.theme == ThemeSetting::FlDark, Action::Run(Command::Theme(ThemeSetting::FlDark))),
+    ("Light", |s| s.theme == ThemeSetting::Light, Action::Run(Command::Theme(ThemeSetting::Light))),
+    ("System", |s| s.theme == ThemeSetting::System, Action::Run(Command::Theme(ThemeSetting::System))),
 ];
 
 const AUDITION: &[Choice] = &[
-    (
-        "100 ms",
-        |s| s.audition_ms == AUDITION_LENGTHS[0],
-        Action::Run(Command::AuditionLength(AUDITION_LENGTHS[0])),
-    ),
+    ("100 ms", |s| s.audition_ms == AUDITION_LENGTHS[0], Action::Run(Command::AuditionLength(AUDITION_LENGTHS[0]))),
     (
         "250 ms (default)",
         |s| s.audition_ms == AUDITION_LENGTHS[1],
         Action::Run(Command::AuditionLength(AUDITION_LENGTHS[1])),
     ),
-    (
-        "400 ms",
-        |s| s.audition_ms == AUDITION_LENGTHS[2],
-        Action::Run(Command::AuditionLength(AUDITION_LENGTHS[2])),
-    ),
-    (
-        "800 ms",
-        |s| s.audition_ms == AUDITION_LENGTHS[3],
-        Action::Run(Command::AuditionLength(AUDITION_LENGTHS[3])),
-    ),
+    ("400 ms", |s| s.audition_ms == AUDITION_LENGTHS[2], Action::Run(Command::AuditionLength(AUDITION_LENGTHS[2]))),
+    ("800 ms", |s| s.audition_ms == AUDITION_LENGTHS[3], Action::Run(Command::AuditionLength(AUDITION_LENGTHS[3]))),
 ];
 
 const PAUSE: &[Choice] = &[
-    (
-        "Pause holds the place (Play resumes there)",
-        |s| !s.pause_rewinds,
-        Action::PauseRewinds(false),
-    ),
-    (
-        "Pause returns to the anchor",
-        |s| s.pause_rewinds,
-        Action::PauseRewinds(true),
-    ),
+    ("Pause holds the place (Play resumes there)", |s| !s.pause_rewinds, Action::PauseRewinds(false)),
+    ("Pause returns to the anchor", |s| s.pause_rewinds, Action::PauseRewinds(true)),
 ];
 
 const RENDERERS: &[Choice] = &[
-    (
-        "OpenGL",
-        |s| s.renderer == Backend::OpenGl,
-        Action::Renderer(Backend::OpenGl),
-    ),
-    (
-        "Vulkan",
-        |s| s.renderer == Backend::Vulkan,
-        Action::Renderer(Backend::Vulkan),
-    ),
+    ("OpenGL", |s| s.renderer == Backend::OpenGl, Action::Renderer(Backend::OpenGl)),
+    ("Vulkan", |s| s.renderer == Backend::Vulkan, Action::Renderer(Backend::Vulkan)),
 ];
 
 const GPUS: &[Choice] = &[
-    (
-        "Automatic",
-        |s| s.gpu_preference == GpuPreference::Automatic,
-        Action::Gpu(GpuPreference::Automatic),
-    ),
-    (
-        "Integrated GPU",
-        |s| s.gpu_preference == GpuPreference::Integrated,
-        Action::Gpu(GpuPreference::Integrated),
-    ),
-    (
-        "Dedicated GPU",
-        |s| s.gpu_preference == GpuPreference::Dedicated,
-        Action::Gpu(GpuPreference::Dedicated),
-    ),
+    ("Automatic", |s| s.gpu_preference == GpuPreference::Automatic, Action::Gpu(GpuPreference::Automatic)),
+    ("Integrated GPU", |s| s.gpu_preference == GpuPreference::Integrated, Action::Gpu(GpuPreference::Integrated)),
+    ("Dedicated GPU", |s| s.gpu_preference == GpuPreference::Dedicated, Action::Gpu(GpuPreference::Dedicated)),
 ];
 
 /// Every entry, in display order. Each command / setting appears once.
@@ -502,9 +386,7 @@ pub fn entries() -> &'static [Entry] {
             S::ImportExport,
             "Safe Saving",
             "Save writes a temporary file next to the project, flushes it to the disk, reads it back and checks every note, event and setting, and only then replaces the project file in one step. If anything fails, the old file is left exactly as it was and the project stays marked unsaved.",
-            Item::Note(
-                "Saving is always safe: written to a temporary file, checked, then swapped in.",
-            ),
+            Item::Note("Saving is always safe: written to a temporary file, checked, then swapped in."),
         ),
         e(
             S::ImportExport,
@@ -534,27 +416,16 @@ pub fn entries() -> &'static [Entry] {
             S::ImportExport,
             "MIDI Export: Add Program Change 0 When the File Has No Control Event",
             "On: a file written from the project's contents that would hold no controller, program change or pitch bend gets one Program Change 0 (the General MIDI default instrument, so nothing sounds different) on its first channel at the start. Kiva's default Pre-render audio engine stops responding on a file without any control event whose notes are all below its Audio Note Threshold. No note, velocity or timing changes; files exported unchanged from their source MIDI are not affected.",
-            Item::Toggle(
-                |s| s.export_player_safe_start,
-                Command::TogglePlayerSafeStart,
-            ),
+            Item::Toggle(|s| s.export_player_safe_start, Command::TogglePlayerSafeStart),
         ),
         e(
             S::ImportExport,
             "MIDI Export: Add a Silent Loudness Reference for Piano From Above",
             "Piano From Above scales a file's velocities so that its loudest note plays at 127, so a song whose notes are all quiet plays loud there. On: when the song's loudest note is below 127, the file gets one silent reference note at velocity 127 (zero length, on a MIDI channel the song does not use, whose volume is set to 0) so Piano From Above plays the velocities as written. Players count it as one extra note; the project is not changed. Off by default.",
-            Item::Toggle(
-                |s| s.export_loudness_reference,
-                Command::ToggleLoudnessReference,
-            ),
+            Item::Toggle(|s| s.export_loudness_reference, Command::ToggleLoudnessReference),
         ),
         // --------------------------------------------------------- Appearance
-        e(
-            S::Appearance,
-            "Theme",
-            "Dark, Light, or follow the system setting.",
-            Item::Radio(THEMES),
-        ),
+        e(S::Appearance, "Theme", "Dark, Light, or follow the system setting.", Item::Radio(THEMES)),
         e(
             S::Appearance,
             UI_ACCENT_LABEL,
@@ -650,10 +521,7 @@ pub fn entries() -> &'static [Entry] {
             S::PianoRoll,
             "Scale Handles: Duplicate Notes",
             "Dragging a scale handle to stretch the rows duplicates the notes into the added rows (the last Scale Y Duplicate Notes options). Alt on an edge reverses it for one drag (Alt on a corner rotates). Default off: N notes stay N notes.",
-            Item::Toggle(
-                |s| s.scale_y.handles_duplicate,
-                Command::ToggleScaleYDuplicate,
-            ),
+            Item::Toggle(|s| s.scale_y.handles_duplicate, Command::ToggleScaleYDuplicate),
         ),
         e(
             S::PianoRoll,
@@ -689,28 +557,19 @@ pub fn entries() -> &'static [Entry] {
             S::PianoRoll,
             "Note Overlap Prevention: Only Notes the Operation Made or Changed",
             "On (default): a note the operation left exactly as it was is never removed.",
-            Item::Toggle(
-                |s| s.overlap.general.policy.generated_only,
-                Command::ToggleOverlapGeneratedOnly,
-            ),
+            Item::Toggle(|s| s.overlap.general.policy.generated_only, Command::ToggleOverlapGeneratedOnly),
         ),
         e(
             S::PianoRoll,
             "Note Overlap Prevention: Across Subchannels and MIDI Channels",
             "On: one key overlaps across subchannels and channels. Off (default): each subchannel and channel is its own layer.",
-            Item::Toggle(
-                |s| s.overlap.general.policy.across,
-                Command::ToggleOverlapAcross,
-            ),
+            Item::Toggle(|s| s.overlap.general.policy.across, Command::ToggleOverlapAcross),
         ),
         e(
             S::PianoRoll,
             "Note Overlap Prevention: Also Against Notes Already There",
             "On (default): results are compared with the notes already in the track, which are never changed. Off: results only with each other.",
-            Item::Toggle(
-                |s| s.overlap.general.existing,
-                Command::ToggleOverlapExisting,
-            ),
+            Item::Toggle(|s| s.overlap.general.existing, Command::ToggleOverlapExisting),
         ),
         e(
             S::PianoRoll,
@@ -731,17 +590,24 @@ pub fn entries() -> &'static [Entry] {
             Item::Toggle(|s| s.audition, Command::ToggleAudition),
         ),
         e(
+            S::Interface,
+            "Check for Updates at Start",
+            "When PlumSpirit starts, it asks GitHub (gitouko/PlumSpirit) whether a newer release exists and tells you; it never downloads or installs anything by itself. Offline, it stays quiet.",
+            Item::Toggle(|s| s.check_updates, Command::ToggleCheckUpdates),
+        ),
+        e(
+            S::PianoRoll,
+            "Play Notes When Transposed",
+            "The selected notes sound again each time you move them up or down a key (arrow keys or a drag), so a wrong pitch is heard at once. Needs Note Audition.",
+            Item::Toggle(|s| s.audition_on_transpose, Command::ToggleAuditionOnTranspose),
+        ),
+        e(
             S::PianoRoll,
             "Keyboard Colors Show",
             "Which tracks' sounding notes color the piano keys (Live Keyboard Colors). By default what the Piano Roll shows: with the Onion Skin off, only the active track and its subtracks.",
             Item::Radio(KEY_SCOPE),
         ),
-        e(
-            S::PianoRoll,
-            "Placed Note Sound Length",
-            "How long a placed note is auditioned.",
-            Item::Radio(AUDITION),
-        ),
+        e(S::PianoRoll, "Placed Note Sound Length", "How long a placed note is auditioned.", Item::Radio(AUDITION)),
         e(
             S::Interface,
             "Progressor",
@@ -854,16 +720,8 @@ pub fn entries() -> &'static [Entry] {
             "Inspector Follow Playhead",
             "Follow the NPS, Polyphony and Tempo charts with page turns; manual navigation pauses following until Resume or a transport navigation.",
             Item::Radio(&[
-                (
-                    "On",
-                    |s| s.inspector_follow_playhead,
-                    Action::InspectorFollow(true),
-                ),
-                (
-                    "Off",
-                    |s| !s.inspector_follow_playhead,
-                    Action::InspectorFollow(false),
-                ),
+                ("On", |s| s.inspector_follow_playhead, Action::InspectorFollow(true)),
+                ("Off", |s| !s.inspector_follow_playhead, Action::InspectorFollow(false)),
             ]),
         ),
         // ---------------------------------------------------------- SoundFont
@@ -908,6 +766,77 @@ pub fn entries() -> &'static [Entry] {
         ),
         e(
             S::Performance,
+            "Enable Note Rendering Limits",
+            "Off by default. Enable to cap the visible notes drawn in each preview. A limited preview shows a notice. Apply, Undo and export always use the full result.",
+            Item::Radio(&[
+                ("Off", |s| !s.note_rendering_limits.enabled, Action::NoteRenderingLimits(false)),
+                ("On", |s| s.note_rendering_limits.enabled, Action::NoteRenderingLimits(true)),
+            ]),
+        ),
+        e(
+            S::Performance,
+            "Tool Preview Note Limit",
+            "Maximum visible notes per tool or drag preview when limits are enabled. Press Enter to apply.",
+            Item::Text(
+                |s| s.note_rendering_limits.tool_preview.to_string(),
+                |s, text| {
+                    s.note_rendering_limits.tool_preview = crate::settings::parse_note_render_limit(text)?;
+                    Ok(())
+                },
+            ),
+        ),
+        e(
+            S::Performance,
+            "Batch and Import Preview Note Limit",
+            "Maximum visible notes per batch or import preview when limits are enabled. Press Enter to apply.",
+            Item::Text(
+                |s| s.note_rendering_limits.batch_preview.to_string(),
+                |s, text| {
+                    s.note_rendering_limits.batch_preview = crate::settings::parse_note_render_limit(text)?;
+                    Ok(())
+                },
+            ),
+        ),
+        e(
+            S::Performance,
+            "Limits",
+            "",
+            Item::Note(
+                "Editing and the clipboard have no size limit of their own. On a PC with little memory you can switch on the limits below: an operation past one is refused before anything changes.",
+            ),
+        ),
+        e(
+            S::Performance,
+            "Limit notes read by one operation",
+            "Counts the notes in scope of a tool, a one-click command or a scale. Off by default. Press Enter to apply a number.",
+            Item::Limit(UserLimit::SourceNotes),
+        ),
+        e(
+            S::Performance,
+            "Limit notes made by one operation",
+            "Counts every note a tool, a generator, an image or a scale would leave in its place. Off by default. Press Enter to apply a number.",
+            Item::Limit(UserLimit::OutputNotes),
+        ),
+        e(
+            S::Performance,
+            "Limit notes in one copy or paste",
+            "Counts the notes of one Windows clipboard copy, cut or paste (every copied clip's notes together). Off by default. Press Enter to apply a number.",
+            Item::Limit(UserLimit::ClipboardNotes),
+        ),
+        e(
+            S::Performance,
+            "Limit the size of one copy",
+            "The size of the copied music before it is compressed for the clipboard (about 9 bytes a note). Off by default. Press Enter to apply a number.",
+            Item::Limit(UserLimit::ClipboardSize),
+        ),
+        e(
+            S::Performance,
+            "Limit the duration of one copy or paste",
+            "Musical time from the first copied start to the last end, silence included, in beats (quarter notes); it says nothing about how many notes lie in it. Off by default. Press Enter to apply a number.",
+            Item::Limit(UserLimit::ClipboardDuration),
+        ),
+        e(
+            S::Performance,
             "Tile Cache Budget (MB)",
             "Memory for the zoomed-out note tiles of the Piano Roll, Onion Skin, Track List and MIDI Player. 0 = automatic (24 MB on PCs with up to 3 GB of RAM, else 48 MB); 8 to 2,048 MB otherwise. More keeps more of the song ready when you scroll back; less saves memory. Press Enter to apply.",
             Item::Text(|s| s.tile_cache_mb.to_string(), set_tile_cache),
@@ -917,13 +846,6 @@ pub fn entries() -> &'static [Entry] {
             "Preload Distance (tiles)",
             "Tiles built beyond the view while it is idle: this many before it and one more after it (default 1; 0 = only what is visible; up to 8). More makes scrolling and playback show ready notes sooner, at the cost of background work and cache memory. Press Enter to apply.",
             Item::Text(|s| s.prefetch_tiles.to_string(), set_prefetch),
-        ),
-        // ---------------------------------------------------- Audio Reference
-        e(
-            S::Plugins,
-            "Audio Reference…",
-            "An audio file played with the project for reference (saved with the project).",
-            Item::Open(Action::Run(Command::OpenPlugin(PluginId::AudioReference))),
         ),
         // ------------------------------------------------------------ Keybinds
         e(
@@ -949,10 +871,7 @@ pub fn entries() -> &'static [Entry] {
             S::Plugins,
             "Enable Plugins When Installed",
             "On: a plugin you install is enabled at once with everything it asks for. Off (default): it waits until you review what it asks to do and enable it.",
-            Item::Toggle(
-                |s| s.lua_plugins.enable_on_install,
-                Command::ToggleLuaEnableOnInstall,
-            ),
+            Item::Toggle(|s| s.lua_plugins.enable_on_install, Command::ToggleLuaEnableOnInstall),
         ),
         e(
             S::Plugins,
@@ -991,9 +910,7 @@ pub fn entries() -> &'static [Entry] {
             S::Diagnostics,
             "Privacy",
             "PlumSpirit sends nothing over the network.",
-            Item::Note(
-                "PlumSpirit sends nothing over the network; settings and logs stay in %APPDATA%\\PlumSpirit.",
-            ),
+            Item::Note("PlumSpirit sends nothing over the network; settings and logs stay in %APPDATA%\\PlumSpirit."),
         ),
     ];
     LIST
@@ -1026,14 +943,14 @@ pub fn reset_action(en: &Entry, now: &Settings, default: &Settings) -> Option<Ac
             let want = opts.iter().find(|o| (o.1)(default))?;
             (!(want.1)(now)).then_some(want.2)
         }
-        Item::Percent(get, set) | Item::Transparency(get, set) => {
-            (get(now) != get(default)).then(|| set(get(default)))
+        Item::Percent(get, set) | Item::Transparency(get, set) => (get(now) != get(default)).then(|| set(get(default))),
+        Item::UiScale => {
+            (now.ui_scale_percent != default.ui_scale_percent).then_some(Action::UiScale(default.ui_scale_percent))
         }
-        Item::UiScale => (now.ui_scale_percent != default.ui_scale_percent)
-            .then_some(Action::UiScale(default.ui_scale_percent)),
-        Item::UiAccent => (now.ui_accent_color != default.ui_accent_color)
-            .then_some(Action::UiAccent(default.ui_accent_color)),
-        Item::Open(_) | Item::Note(_) | Item::Text(..) | Item::RendererStatus => None,
+        Item::UiAccent => {
+            (now.ui_accent_color != default.ui_accent_color).then_some(Action::UiAccent(default.ui_accent_color))
+        }
+        Item::Open(_) | Item::Note(_) | Item::Text(..) | Item::Limit(_) | Item::RendererStatus => None,
     }
 }
 
@@ -1065,12 +982,7 @@ impl SettingsWindow {
 
 impl PlumSpiritApp {
     /// Runs one entry's action through the same path as its menu item.
-    pub(super) fn settings_action(
-        &mut self,
-        a: Action,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
-    ) {
+    pub(super) fn settings_action(&mut self, a: Action, ctx: &egui::Context, frame: &eframe::Frame) {
         match a {
             Action::Run(c) => {
                 if self.enabled(c) {
@@ -1100,6 +1012,11 @@ impl PlumSpiritApp {
                 self.settings.new_project_keys256 = v;
                 self.save_settings();
             }
+            Action::NoteRenderingLimits(enabled) => {
+                self.settings.note_rendering_limits.enabled = enabled;
+                self.save_settings();
+                ctx.request_repaint();
+            }
             Action::Quality(q) => {
                 self.settings.render_quality = q;
                 self.save_settings();
@@ -1118,13 +1035,9 @@ impl PlumSpiritApp {
             }
             Action::UiScale(p) => self.set_ui_scale(p, ctx),
             Action::UiAccent(c) => {
-                self.settings.ui_accent_color =
-                    c.filter(|c| *c != crate::ui::theme::DEFAULT_UI_ACCENT);
+                self.settings.ui_accent_color = c.filter(|c| *c != crate::ui::theme::DEFAULT_UI_ACCENT);
                 crate::ui::theme::apply(
-                    ctx,
-                    self.settings.theme,
-                    self.settings.high_contrast,
-                    self.settings.ui_accent_color,
+                    ctx, self.settings.theme, self.settings.high_contrast, self.settings.ui_accent_color,
                 );
                 self.settings_window.forget_draft(UI_ACCENT_LABEL);
                 self.save_settings();
@@ -1135,10 +1048,7 @@ impl PlumSpiritApp {
     /// Brings back the defaults of `section` (every section when `None`),
     /// one entry at a time through its own path. Returns how many changed.
     pub(super) fn reset_settings(
-        &mut self,
-        section: Option<Section>,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
+        &mut self, section: Option<Section>, ctx: &egui::Context, frame: &eframe::Frame,
     ) -> usize {
         let default = Settings::default();
         let mut n = 0;
@@ -1147,9 +1057,16 @@ impl PlumSpiritApp {
                 continue;
             }
             if let Item::Text(get, set) = en.item {
-                if get(&self.settings) != get(&default)
-                    && set(&mut self.settings, &get(&default)).is_ok()
-                {
+                if get(&self.settings) != get(&default) && set(&mut self.settings, &get(&default)).is_ok() {
+                    self.save_settings();
+                    n += 1;
+                }
+                self.settings_window.drafts.retain(|d| d.0 != en.label);
+                continue;
+            }
+            if let Item::Limit(limit) = en.item {
+                if limit.of(&self.settings) != limit.of(&default) {
+                    *limit.of_mut(&mut self.settings) = limit.of(&default);
                     self.save_settings();
                     n += 1;
                 }
@@ -1199,7 +1116,8 @@ impl PlumSpiritApp {
                     if std::mem::take(&mut self.settings_window.focus_search) {
                         r.request_focus();
                     }
-                    if !self.settings_window.search.is_empty() && ui.small_button("×").on_hover_text("Clear the search").clicked()
+                    if !self.settings_window.search.is_empty()
+                        && ui.small_button("×").on_hover_text("Clear the search").clicked()
                     {
                         self.settings_window.search.clear();
                     }
@@ -1213,10 +1131,7 @@ impl PlumSpiritApp {
                         ui.set_width(170.0);
                         for s in Section::ALL {
                             if ui
-                                .add_enabled(
-                                    !searching,
-                                    egui::Button::selectable(section == s && !searching, s.name()),
-                                )
+                                .add_enabled(!searching, egui::Button::selectable(section == s && !searching, s.name()))
                                 .clicked()
                             {
                                 self.settings_window.section = Some(s);
@@ -1230,63 +1145,49 @@ impl PlumSpiritApp {
                         // B1-0062: the list shrinks with the window in points
                         // (a large UI scale), so the buttons below stay on screen.
                         let list_h = (ctx.content_rect().height() - 190.0).clamp(80.0, 400.0);
-                        egui::ScrollArea::vertical()
-                            .max_height(list_h)
-                            .show(ui, |ui| {
-                                if searching && list.is_empty() {
-                                    ui.label(RichText::new("No setting matches.").weak());
+                        egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                            if searching && list.is_empty() {
+                                ui.label(RichText::new("No setting matches.").weak());
+                            }
+                            let mut last: Option<Section> = None;
+                            for en in list {
+                                if searching && last != Some(en.section) {
+                                    ui.label(RichText::new(en.section.name()).small().weak());
+                                    last = Some(en.section);
                                 }
-                                let mut last: Option<Section> = None;
-                                for en in list {
-                                    if searching && last != Some(en.section) {
-                                        ui.label(RichText::new(en.section.name()).small().weak());
-                                        last = Some(en.section);
-                                    }
-                                    if let Item::Text(get, set) = en.item {
-                                        texts_changed |= text_ui(
-                                            ui,
-                                            en,
-                                            get,
-                                            set,
-                                            &mut self.settings,
-                                            &mut self.settings_window.drafts,
-                                        );
-                                    } else if let Item::UiAccent = en.item {
-                                        ui_accent_ui(ui, en, &self.settings, &mut self.settings_window.drafts, &mut actions);
-                                    } else if let Item::RendererStatus = en.item {
-                                        if self.settings.renderer != self.renderer_run.running {
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "Restart Required: {} is used from the next start.",
-                                                    self.settings.renderer.label()
-                                                ))
-                                                .small()
-                                                .strong(),
-                                            );
-                                        }
+                                if let Item::Text(get, set) = en.item {
+                                    texts_changed |=
+                                        text_ui(ui, en, get, set, &mut self.settings, &mut self.settings_window.drafts);
+                                } else if let Item::Limit(limit) = en.item {
+                                    texts_changed |=
+                                        limit_ui(ui, en, limit, &mut self.settings, &mut self.settings_window.drafts);
+                                } else if let Item::UiAccent = en.item {
+                                    ui_accent_ui(
+                                        ui, en, &self.settings, &mut self.settings_window.drafts, &mut actions,
+                                    );
+                                } else if let Item::RendererStatus = en.item {
+                                    if self.settings.renderer != self.renderer_run.running {
                                         ui.label(
                                             RichText::new(format!(
-                                                "In use: {}",
-                                                self.renderer_info.line()
+                                                "Restart Required: {} is used from the next start.",
+                                                self.settings.renderer.label()
                                             ))
                                             .small()
-                                            .weak(),
-                                        )
-                                        .on_hover_text(en.tip);
-                                        ui.add_space(4.0);
-                                    } else if let Item::UiScale = en.item {
-                                        ui_scale_ui(
-                                            ui,
-                                            en,
-                                            &self.settings,
-                                            &mut self.settings_window.drafts,
-                                            &mut actions,
+                                            .strong(),
                                         );
-                                    } else {
-                                        entry_ui(ui, en, &self.settings, &mut actions);
                                     }
+                                    ui.label(
+                                        RichText::new(format!("In use: {}", self.renderer_info.line())).small().weak(),
+                                    )
+                                    .on_hover_text(en.tip);
+                                    ui.add_space(4.0);
+                                } else if let Item::UiScale = en.item {
+                                    ui_scale_ui(ui, en, &self.settings, &mut self.settings_window.drafts, &mut actions);
+                                } else {
+                                    entry_ui(ui, en, &self.settings, &mut actions);
                                 }
-                            });
+                            }
+                        });
                         ui.separator();
                         ui.horizontal(|ui| {
                             if !searching
@@ -1304,7 +1205,9 @@ impl PlumSpiritApp {
                             };
                             if ui
                                 .button(label)
-                                .on_hover_text("Every option on these pages back to its default (projects are not changed).")
+                                .on_hover_text(
+                                    "Every option on these pages back to its default (projects are not changed).",
+                                )
                                 .clicked()
                             {
                                 if self.settings_window.confirm_defaults {
@@ -1316,9 +1219,7 @@ impl PlumSpiritApp {
                             }
                         });
                         ui.label(
-                            RichText::new("Changes apply at once and are kept for the next start.")
-                                .small()
-                                .weak(),
+                            RichText::new("Changes apply at once and are kept for the next start.").small().weak(),
                         );
                     });
                 });
@@ -1349,12 +1250,8 @@ impl PlumSpiritApp {
 
 /// A validated text field; true when a new value was stored.
 fn text_ui(
-    ui: &mut egui::Ui,
-    en: &Entry,
-    get: fn(&Settings) -> String,
-    set: fn(&mut Settings, &str) -> Result<(), String>,
-    s: &mut Settings,
-    drafts: &mut Vec<(&'static str, String, Option<String>)>,
+    ui: &mut egui::Ui, en: &Entry, get: fn(&Settings) -> String, set: fn(&mut Settings, &str) -> Result<(), String>,
+    s: &mut Settings, drafts: &mut Vec<(&'static str, String, Option<String>)>,
 ) -> bool {
     let i = match drafts.iter().position(|d| d.0 == en.label) {
         Some(i) => i,
@@ -1366,9 +1263,7 @@ fn text_ui(
     let mut stored = false;
     ui.horizontal(|ui| {
         ui.label(en.label).on_hover_text(en.tip);
-        let r = ui
-            .add(egui::TextEdit::singleline(&mut drafts[i].1).desired_width(140.0))
-            .on_hover_text(en.tip);
+        let r = ui.add(egui::TextEdit::singleline(&mut drafts[i].1).desired_width(140.0)).on_hover_text(en.tip);
         if r.lost_focus() {
             match apply_text(s, set, &drafts[i].1) {
                 Ok(changed) => {
@@ -1387,13 +1282,51 @@ fn text_ui(
     stored
 }
 
+/// v1.5: an optional limit — a switch, its number (checked on Enter / focus
+/// loss) and the unit. Returns whether something was stored.
+fn limit_ui(
+    ui: &mut egui::Ui, en: &Entry, limit: UserLimit, s: &mut Settings,
+    drafts: &mut Vec<(&'static str, String, Option<String>)>,
+) -> bool {
+    let shown = |s: &Settings| group_digits(limit.of(s).value);
+    let i = match drafts.iter().position(|d| d.0 == en.label) {
+        Some(i) => i,
+        None => {
+            drafts.push((en.label, shown(s), None));
+            drafts.len() - 1
+        }
+    };
+    let mut stored = false;
+    ui.horizontal_wrapped(|ui| {
+        let on = &mut limit.of_mut(s).enabled;
+        stored |= ui.checkbox(on, en.label).on_hover_text(en.tip).changed();
+        let r = ui
+            .add(egui::TextEdit::singleline(&mut drafts[i].1).desired_width(90.0))
+            .on_hover_text("Used while the box is checked; kept while it is not.");
+        ui.label(limit.unit());
+        if r.lost_focus() {
+            match limit.parse(&drafts[i].1) {
+                Ok(value) => {
+                    stored |= limit.of(s).value != value;
+                    limit.of_mut(s).value = value;
+                    drafts[i].1 = shown(s);
+                    drafts[i].2 = None;
+                }
+                Err(e) => drafts[i].2 = Some(e),
+            }
+        }
+    });
+    if let Some(e) = &drafts[i].2 {
+        ui.label(RichText::new(e).small().color(ui.visuals().error_fg_color));
+    }
+    ui.add_space(4.0);
+    stored
+}
+
 /// B1-0062: the UI scale row — a typed percent (checked on Enter / focus
 /// loss), the presets, Reset to 100 % and, under 60 %, the warning.
 fn ui_scale_ui(
-    ui: &mut egui::Ui,
-    en: &Entry,
-    s: &Settings,
-    drafts: &mut Vec<(&'static str, String, Option<String>)>,
+    ui: &mut egui::Ui, en: &Entry, s: &Settings, drafts: &mut Vec<(&'static str, String, Option<String>)>,
     actions: &mut Vec<Action>,
 ) {
     use crate::settings::{UI_SCALE_PRESETS, UI_SCALE_SMALL_BELOW, parse_ui_scale};
@@ -1407,9 +1340,7 @@ fn ui_scale_ui(
     };
     ui.horizontal_wrapped(|ui| {
         ui.label(en.label).on_hover_text(en.tip);
-        let r = ui
-            .add(egui::TextEdit::singleline(&mut drafts[i].1).desired_width(64.0))
-            .on_hover_text(en.tip);
+        let r = ui.add(egui::TextEdit::singleline(&mut drafts[i].1).desired_width(64.0)).on_hover_text(en.tip);
         if r.lost_focus() {
             match parse_ui_scale(&drafts[i].1) {
                 Ok(p) => {
@@ -1423,11 +1354,7 @@ fn ui_scale_ui(
             }
         }
         for p in UI_SCALE_PRESETS {
-            if ui
-                .add(egui::Button::selectable(now == p, format!("{p} %")))
-                .on_hover_text(en.tip)
-                .clicked()
-                && now != p
+            if ui.add(egui::Button::selectable(now == p, format!("{p} %"))).on_hover_text(en.tip).clicked() && now != p
             {
                 actions.push(Action::UiScale(p));
             }
@@ -1462,9 +1389,7 @@ fn ui_scale_ui(
 /// Checks and stores a typed value: Ok(true) when the setting changed,
 /// Ok(false) when it was the same, Err with the sentence (nothing stored).
 pub fn apply_text(
-    s: &mut Settings,
-    set: fn(&mut Settings, &str) -> Result<(), String>,
-    text: &str,
+    s: &mut Settings, set: fn(&mut Settings, &str) -> Result<(), String>, text: &str,
 ) -> Result<bool, String> {
     let mut next = s.clone();
     set(&mut next, text)?;
@@ -1474,16 +1399,11 @@ pub fn apply_text(
 }
 
 fn ui_accent_ui(
-    ui: &mut egui::Ui,
-    en: &Entry,
-    s: &Settings,
-    drafts: &mut Vec<(&'static str, String, Option<String>)>,
+    ui: &mut egui::Ui, en: &Entry, s: &Settings, drafts: &mut Vec<(&'static str, String, Option<String>)>,
     actions: &mut Vec<Action>,
 ) {
     use crate::settings::{hex_rgb, parse_hex_rgb};
-    let mut color = s
-        .ui_accent_color
-        .unwrap_or(crate::ui::theme::DEFAULT_UI_ACCENT);
+    let mut color = s.ui_accent_color.unwrap_or(crate::ui::theme::DEFAULT_UI_ACCENT);
     let i = match drafts.iter().position(|d| d.0 == en.label) {
         Some(i) => i,
         None => {
@@ -1493,20 +1413,13 @@ fn ui_accent_ui(
     };
     ui.label(en.label).on_hover_text(en.tip);
     ui.horizontal_wrapped(|ui| {
-        if egui::color_picker::color_edit_button_srgb(ui, &mut color)
-            .on_hover_text(en.tip)
-            .changed()
-        {
+        if egui::color_picker::color_edit_button_srgb(ui, &mut color).on_hover_text(en.tip).changed() {
             drafts[i].1 = hex_rgb(color);
             drafts[i].2 = None;
             actions.push(Action::UiAccent(Some(color)));
         }
         let r = ui
-            .add(
-                egui::TextEdit::singleline(&mut drafts[i].1)
-                    .id_salt(UI_ACCENT_LABEL)
-                    .desired_width(92.0),
-            )
+            .add(egui::TextEdit::singleline(&mut drafts[i].1).id_salt(UI_ACCENT_LABEL).desired_width(92.0))
             .on_hover_text(en.tip);
         if r.lost_focus() {
             if let Some(c) = parse_hex_rgb(&drafts[i].1) {
@@ -1517,11 +1430,7 @@ fn ui_accent_ui(
                 drafts[i].2 = Some("Type a color as #RRGGBB (six hexadecimal digits).".into());
             }
         }
-        if ui
-            .button("Reset Color")
-            .on_hover_text("Restore the original purple in each theme.")
-            .clicked()
-        {
+        if ui.button("Reset Color").on_hover_text("Restore the original purple in each theme.").clicked() {
             drafts[i].1 = hex_rgb(crate::ui::theme::DEFAULT_UI_ACCENT);
             drafts[i].2 = None;
             actions.push(Action::UiAccent(None));
@@ -1540,11 +1449,7 @@ fn entry_ui(ui: &mut egui::Ui, en: &Entry, s: &Settings, actions: &mut Vec<Actio
     match en.item {
         Item::Toggle(on, cmd) => {
             let mut v = on(s);
-            if ui
-                .checkbox(&mut v, en.label)
-                .on_hover_text(en.tip)
-                .clicked()
-            {
+            if ui.checkbox(&mut v, en.label).on_hover_text(en.tip).clicked() {
                 actions.push(Action::Run(cmd));
             }
         }
@@ -1562,11 +1467,7 @@ fn entry_ui(ui: &mut egui::Ui, en: &Entry, s: &Settings, actions: &mut Vec<Actio
             ui.horizontal(|ui| {
                 ui.label(en.label).on_hover_text(en.tip);
                 let mut v = get(s);
-                if ui
-                    .add(egui::Slider::new(&mut v, 0..=100).suffix(" %"))
-                    .on_hover_text(en.tip)
-                    .changed()
-                {
+                if ui.add(egui::Slider::new(&mut v, 0..=100).suffix(" %")).on_hover_text(en.tip).changed() {
                     actions.push(set(v));
                 }
             });
@@ -1575,11 +1476,7 @@ fn entry_ui(ui: &mut egui::Ui, en: &Entry, s: &Settings, actions: &mut Vec<Actio
             ui.horizontal(|ui| {
                 ui.label(en.label).on_hover_text(en.tip);
                 let mut v = get(s);
-                if ui
-                    .add(egui::Slider::new(&mut v, 0..=100).suffix(" % transparent"))
-                    .on_hover_text(en.tip)
-                    .changed()
-                {
+                if ui.add(egui::Slider::new(&mut v, 0..=100).suffix(" % transparent")).on_hover_text(en.tip).changed() {
                     actions.push(set(v));
                 }
                 ui.label(RichText::new(opacity_words(v)).small().weak());
@@ -1591,10 +1488,10 @@ fn entry_ui(ui: &mut egui::Ui, en: &Entry, s: &Settings, actions: &mut Vec<Actio
             }
         }
         Item::Note(text) => {
-            ui.label(RichText::new(text).small().weak())
-                .on_hover_text(en.tip);
+            ui.label(RichText::new(text).small().weak()).on_hover_text(en.tip);
         }
         Item::Text(..) => {}       // drawn by `text_ui`
+        Item::Limit(_) => {}       // drawn by `limit_ui`
         Item::UiScale => {}        // drawn by `ui_scale_ui`
         Item::UiAccent => {}       // drawn by `ui_accent_ui`
         Item::RendererStatus => {} // drawn with the app's renderer state
@@ -1608,25 +1505,17 @@ mod tests {
     use super::*;
     use plumspirit_engine::model::PlumDocument;
 
-    /// L-F05 (contract §012): check boxes in a menu toggle without closing
-    /// it — two in a row in the same open menu, each applied once — while a
-    /// command closes it.
+    /// L-F05 (contract §012): check boxes in a menu toggle without closing it — two in a row in the same open menu,
+    /// each applied once — while a command closes it.
     #[test]
     fn menu_check_boxes_keep_the_menu_open_and_commands_close_it() {
         // 1920 × 1080: the Edit menu's submenu is below the fold at 768.
         let screen = egui::vec2(1920.0, 1080.0);
-        let mut h = Harness::new(PlumDocument::new_project(
-            "m".into(),
-            Default::default(),
-            960,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("m".into(), Default::default(), 960));
         h.app_frame(screen, 1.0);
         let find = |h: &mut Harness, text: &str| -> Option<egui::Pos2> {
             let shapes = h.app_frame(screen, 1.0);
-            crate::ui::testkit::texts(&shapes)
-                .into_iter()
-                .find(|t| t.0 == text)
-                .map(|t| t.1)
+            crate::ui::testkit::texts(&shapes).into_iter().find(|t| t.0 == text).map(|t| t.1)
         };
         let click = |h: &mut Harness, at: egui::Pos2| {
             let b = |pressed| egui::Event::PointerButton {
@@ -1640,25 +1529,18 @@ mod tests {
         };
         let view = find(&mut h, "View").unwrap();
         click(&mut h, view);
-        let (lane, hide) = (
-            h.app.settings.velocity_lane_visible,
-            h.app.settings.hide_text_overlays,
-        );
+        let (lane, hide) = (h.app.settings.velocity_lane_visible, h.app.settings.hide_text_overlays);
         let at = find(&mut h, "Event Graphs").expect("the View menu is open");
         click(&mut h, at);
         assert_eq!(h.app.settings.velocity_lane_visible, !lane, "toggled once");
         let at = find(&mut h, "Hide Text Overlays").expect("still open after a check box");
         click(&mut h, at);
         assert_eq!(h.app.settings.hide_text_overlays, !hide, "toggled once");
-        assert_eq!(
-            h.app.settings.velocity_lane_visible, !lane,
-            "the first kept"
-        );
+        assert_eq!(h.app.settings.velocity_lane_visible, !lane, "the first kept");
         assert!(find(&mut h, "Follow Playhead").is_some(), "still open");
-        // The keyboard: in a freshly opened View menu, Tab k times and Enter;
-        // the first k that lands on one of its check boxes toggles it once
-        // and the menu stays open (items before it may be commands that
-        // close it: the menu is opened again for the next k).
+        // The keyboard: in a freshly opened View menu, Tab k times and Enter; the first k that lands on one of its
+        // check boxes toggles it once and the menu stays open (items before it may be commands that close it: the menu
+        // is opened again for the next k).
         let key = |k: egui::Key| egui::Event::Key {
             key: k,
             physical_key: None,
@@ -1668,11 +1550,8 @@ mod tests {
         };
         let state = |h: &Harness| {
             (
-                h.app.settings.velocity_lane_visible,
-                h.app.settings.hide_text_overlays,
-                h.app.settings.selection_analytics,
-                h.app.settings.progressor.enabled,
-                h.app.settings.inspector,
+                h.app.settings.velocity_lane_visible, h.app.settings.hide_text_overlays,
+                h.app.settings.selection_analytics, h.app.settings.progressor.enabled, h.app.settings.inspector,
             )
         };
         let mut keyboard = None;
@@ -1694,18 +1573,11 @@ mod tests {
             // Esc closes whatever is open before the next try.
             h.app_frame_events(screen, 1.0, vec![key(egui::Key::Escape)]);
         }
-        assert_eq!(
-            keyboard,
-            Some(true),
-            "Tab + Enter toggles a check box, menu open"
-        );
+        assert_eq!(keyboard, Some(true), "Tab + Enter toggles a check box, menu open");
         // A command closes the menu.
         let at = find(&mut h, "Fit Song").unwrap();
         click(&mut h, at);
-        assert!(
-            find(&mut h, "Follow Playhead").is_none(),
-            "closed by a command"
-        );
+        assert!(find(&mut h, "Follow Playhead").is_none(), "closed by a command");
         // A submenu's check box (Edit → Note Overlap Prevention) too.
         let edit = find(&mut h, "Edit").unwrap();
         click(&mut h, edit);
@@ -1713,20 +1585,14 @@ mod tests {
         h.app_frame_events(screen, 1.0, vec![egui::Event::PointerMoved(sub)]);
         let on = h.app.settings.overlap.on;
         let label = Command::ToggleOverlapPrevention.label();
-        let at = (0..10)
-            .find_map(|_| find(&mut h, label))
-            .expect("the submenu opens on hover");
+        let at = (0..10).find_map(|_| find(&mut h, label)).expect("the submenu opens on hover");
         click(&mut h, at);
         assert_eq!(h.app.settings.overlap.on, !on);
-        assert!(
-            find(&mut h, "Note Overlap Prevention (On)").is_some(),
-            "the menu stays open and shows the new state"
-        );
+        assert!(find(&mut h, "Note Overlap Prevention (On)").is_some(), "the menu stays open and shows the new state");
     }
 
-    /// L-F04 (contract §011): View holds view actions only; every option it
-    /// used to hold is in Settings, once; the View menu fits a 1366 × 768
-    /// screen without scrolling, and its last item opens Settings.
+    /// L-F04 (contract §011): View holds view actions only; every option it used to hold is in Settings, once; the View
+    /// menu fits a 1366 × 768 screen without scrolling, and its last item opens Settings.
     #[test]
     fn the_view_menu_holds_view_actions_only_and_fits_1366_by_768() {
         const MENU: &str = include_str!("../ui/menu.rs");
@@ -1745,16 +1611,10 @@ mod tests {
             ("Command::ToggleLockFitRange", "Lock Fit Range"),
             ("Command::ToggleYZoomBeyondKeys", "Y Zoom Beyond the Keys"),
             ("Command::TogglePreview", "Preview Batch Edits"),
-            (
-                "Command::ToggleProgressorMuteSolo",
-                "Respect Track Mute/Solo in Progressor",
-            ),
+            ("Command::ToggleProgressorMuteSolo", "Respect Track Mute/Solo in Progressor"),
             ("Command::ProgressorSettings", "Progressor Settings…"),
             ("Command::MidiPlayerSettings", "MIDI Player Settings…"),
-            (
-                "Command::SelectionAnalyticsSettings",
-                "Selection Analytics Settings…",
-            ),
+            ("Command::SelectionAnalyticsSettings", "Selection Analytics Settings…"),
             ("Command::ToggleLiveKeys", "Live Keyboard Colors"),
             ("Command::ToggleKeyGuide", "88-Key Guide"),
             ("Command::KeyScope", "Keyboard Colors Show"),
@@ -1773,18 +1633,9 @@ mod tests {
         assert_eq!(
             Section::ALL.map(Section::name),
             [
-                "Appearance",
-                "Interface & Accessibility",
-                "Piano Roll",
-                "Track List",
-                "Playback & External MIDI",
-                "Rendering / Onion",
-                "Notes / Colors",
-                "Import / Export",
-                "Performance / Memory",
-                "Plugins",
-                "Shortcuts",
-                "Advanced Diagnostics",
+                "Appearance", "Interface & Accessibility", "Piano Roll", "Track List", "Playback & External MIDI",
+                "Rendering / Onion", "Notes / Colors", "Import / Export", "Performance / Memory", "Plugins",
+                "Shortcuts", "Advanced Diagnostics",
             ]
         );
         for s in Section::ALL {
@@ -1792,18 +1643,10 @@ mod tests {
         }
         // The menu, open on a 1366 × 768 screen: every item visible.
         let screen = egui::vec2(1366.0, 768.0);
-        let mut h = Harness::new(PlumDocument::new_project(
-            "v".into(),
-            Default::default(),
-            960,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("v".into(), Default::default(), 960));
         h.app_frame(screen, 1.0);
         let shapes = h.app_frame(screen, 1.0);
-        let at = crate::ui::testkit::texts(&shapes)
-            .into_iter()
-            .find(|t| t.0 == "View")
-            .expect("the menu bar")
-            .1;
+        let at = crate::ui::testkit::texts(&shapes).into_iter().find(|t| t.0 == "View").expect("the menu bar").1;
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -1822,25 +1665,12 @@ mod tests {
                 }
             }
         }
-        for want in [
-            "Follow Playhead",
-            "Fit Song",
-            "Zoom",
-            "Reset Piano Roll View",
-            "View Settings…",
-        ] {
-            assert!(
-                visible.iter().any(|t| t.starts_with(want)),
-                "{want} visible without scrolling: {visible:?}"
-            );
+        for want in ["Follow Playhead", "Fit Song", "Zoom", "Reset Piano Roll View", "View Settings…"] {
+            assert!(visible.iter().any(|t| t.starts_with(want)), "{want} visible without scrolling: {visible:?}");
         }
         // Its last item opens Settings at Appearance.
         let shapes = h.app_frame(screen, 1.0);
-        let link = crate::ui::testkit::texts(&shapes)
-            .into_iter()
-            .find(|t| t.0 == "View Settings…")
-            .unwrap()
-            .1;
+        let link = crate::ui::testkit::texts(&shapes).into_iter().find(|t| t.0 == "View Settings…").unwrap().1;
         let click = |pressed| egui::Event::PointerButton {
             pos: link,
             button: egui::PointerButton::Primary,
@@ -1854,23 +1684,14 @@ mod tests {
         // What View → Renderer used to show is in Rendering / Onion.
         h.app.settings_window.show_section(Section::Rendering);
         let shapes = h.app_frame(screen, 1.0);
-        assert!(
-            crate::ui::testkit::texts(&shapes)
-                .iter()
-                .any(|t| t.0.starts_with("In use: ")),
-            "the renderer in use"
-        );
+        assert!(crate::ui::testkit::texts(&shapes).iter().any(|t| t.0.starts_with("In use: ")), "the renderer in use");
     }
 
     #[test]
     fn accent_hex_entry_validates_commits_and_the_reset_button_restores_plum() {
         use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
         let ctx = egui::Context::default();
-        let ctrl = Modifiers {
-            ctrl: true,
-            command: true,
-            ..Modifiers::NONE
-        };
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
         let en = matching(UI_ACCENT_LABEL, Section::Appearance)[0];
         let mut drafts = Vec::new();
         let mut s = Settings::default();
@@ -1891,13 +1712,7 @@ mod tests {
             out.textures_delta.clear();
             (actions, crate::ui::testkit::texts(&out.shapes))
         };
-        let key = |key, modifiers| Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        };
+        let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
         let pointer = |p, pressed| Event::PointerButton {
             pos: p,
             button: PointerButton::Primary,
@@ -1910,13 +1725,7 @@ mod tests {
         for text in ["#XYZ123", "#00cc88"] {
             draw(
                 vec![
-                    Event::Key {
-                        key: Key::A,
-                        physical_key: None,
-                        pressed: false,
-                        repeat: false,
-                        modifiers: ctrl,
-                    },
+                    Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: ctrl },
                     Event::Key {
                         key: Key::Enter,
                         physical_key: None,
@@ -1929,21 +1738,11 @@ mod tests {
             );
             draw(vec![Event::PointerMoved(field), pointer(field, true)], &s);
             draw(vec![pointer(field, false)], &s);
-            let (a, labels) = draw(
-                vec![
-                    key(Key::A, ctrl),
-                    Event::Text(text.into()),
-                    key(Key::Enter, Modifiers::NONE),
-                ],
-                &s,
-            );
+            let (a, labels) =
+                draw(vec![key(Key::A, ctrl), Event::Text(text.into()), key(Key::Enter, Modifiers::NONE)], &s);
             if text == "#XYZ123" {
                 assert!(a.is_empty(), "invalid color is never applied");
-                assert!(
-                    labels
-                        .iter()
-                        .any(|(t, _)| t.contains("six hexadecimal digits"))
-                );
+                assert!(labels.iter().any(|(t, _)| t.contains("six hexadecimal digits")));
             } else {
                 assert_eq!(
                     a,
@@ -1970,17 +1769,12 @@ mod tests {
             .unwrap()
             .notes
             .insert_sorted_batch(
-                &[NoteRecord::new(
-                    0,
-                    240,
-                    NoteAttrs::new(60, 90, 0, 0, NoteOffKind::NoteOnZero).unwrap(),
-                )],
+                &[NoteRecord::new(0, 240, NoteAttrs::new(60, 90, 0, 0, NoteOffKind::NoteOnZero).unwrap())],
                 false,
             )
             .unwrap();
         let mut h = Harness::new(doc);
-        let dir =
-            std::env::temp_dir().join(format!("plumspirit-accent-action-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plumspirit-accent-action-{}", std::process::id()));
         h.app.config_dir = Some(dir.clone());
         let before = plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap();
         let notes = theme::note_palette(&h.ctx);
@@ -1988,24 +1782,12 @@ mod tests {
         let track_props = h.doc().track(0).unwrap().props().clone();
         let prefs = h.app.settings.note_colors.clone();
         h.settings_action(Action::UiAccent(Some([0, 204, 136])));
-        assert_eq!(
-            theme::ui_palette(&h.ctx).accent,
-            h.ctx.style_of(h.ctx.theme()).visuals.selection.stroke.color
-        );
-        assert_ne!(
-            theme::ui_palette(&h.ctx).accent,
-            theme::palette(h.ctx.theme()).accent
-        );
-        assert_eq!(
-            crate::settings::load(Some(&dir)).settings.ui_accent_color,
-            Some([0, 204, 136])
-        );
+        assert_eq!(theme::ui_palette(&h.ctx).accent, h.ctx.style_of(h.ctx.theme()).visuals.selection.stroke.color);
+        assert_ne!(theme::ui_palette(&h.ctx).accent, theme::palette(h.ctx.theme()).accent);
+        assert_eq!(crate::settings::load(Some(&dir)).settings.ui_accent_color, Some([0, 204, 136]));
         assert_eq!(h.app.settings.note_colors, prefs);
         assert_eq!(theme::note_palette(&h.ctx), notes);
-        assert_eq!(
-            plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap(),
-            before
-        );
+        assert_eq!(plumspirit_engine::midi::export_to_bytes(h.doc()).unwrap(), before);
         assert_eq!(*h.doc().track(0).unwrap().props(), track_props);
         assert_eq!(h.doc().analysis_revision(), rev);
         assert!(!h.app.open.as_ref().unwrap().dirty());
@@ -2016,10 +1798,7 @@ mod tests {
         h.settings_reset(Some(Section::Appearance));
         assert_eq!(h.app.settings.ui_accent_color, None);
         assert_eq!(theme::ui_palette(&h.ctx), *theme::palette(h.ctx.theme()));
-        assert_eq!(
-            crate::settings::load(Some(&dir)).settings.ui_accent_color,
-            None
-        );
+        assert_eq!(crate::settings::load(Some(&dir)).settings.ui_accent_color, None);
         h.settings_action(Action::UiAccent(Some([20, 60, 240])));
         h.settings_reset(None);
         assert_eq!(h.app.settings.ui_accent_color, None);
@@ -2027,29 +1806,13 @@ mod tests {
 
     #[test]
     fn search_finds_options_by_label_tooltip_or_section() {
-        let by = |q: &str| -> Vec<&str> {
-            matching(q, Section::Appearance)
-                .iter()
-                .map(|e| e.label)
-                .collect()
-        };
+        let by = |q: &str| -> Vec<&str> { matching(q, Section::Appearance).iter().map(|e| e.label).collect() };
         assert!(by("running status").contains(&"MIDI Export: Use Running Status Compression"));
-        assert_eq!(
-            by("page turns"),
-            ["Smooth Follow", "Inspector Follow Playhead"],
-            "found by its tooltip"
-        );
-        assert!(
-            by("piano roll").contains(&"88-Key Guide"),
-            "found by section"
-        );
+        assert_eq!(by("page turns"), ["Smooth Follow", "Inspector Follow Playhead"], "found by its tooltip");
+        assert!(by("piano roll").contains(&"88-Key Guide"), "found by section");
         assert!(by("zzz-nothing").is_empty());
         // Without a query a section lists exactly its own entries.
-        assert!(
-            matching("", Section::Playback)
-                .iter()
-                .all(|e| e.section == Section::Playback)
-        );
+        assert!(matching("", Section::Playback).iter().all(|e| e.section == Section::Playback));
         assert!(!matching("", Section::Playback).is_empty());
     }
 
@@ -2074,31 +1837,14 @@ mod tests {
     /// used by the dialog, reset with the section, persisted.
     #[test]
     fn new_project_defaults_are_validated_and_used_by_the_dialog() {
-        let mut h = Harness::new(PlumDocument::new_project(
-            "t".into(),
-            Default::default(),
-            480,
-        ));
-        assert_eq!(
-            apply_text(&mut h.app.settings, set_new_bpm, "174.5"),
-            Ok(true)
-        );
-        assert_eq!(
-            apply_text(&mut h.app.settings, set_new_ppqn, "3,840"),
-            Ok(true)
-        );
-        assert_eq!(
-            apply_text(&mut h.app.settings, set_new_ppqn, "3840"),
-            Ok(false)
-        );
+        let mut h = Harness::new(PlumDocument::new_project("t".into(), Default::default(), 480));
+        assert_eq!(apply_text(&mut h.app.settings, set_new_bpm, "174.5"), Ok(true));
+        assert_eq!(apply_text(&mut h.app.settings, set_new_ppqn, "3,840"), Ok(true));
+        assert_eq!(apply_text(&mut h.app.settings, set_new_ppqn, "3840"), Ok(false));
         let e = apply_text(&mut h.app.settings, set_new_bpm, "-3").unwrap_err();
         assert!(!e.is_empty());
         assert!(apply_text(&mut h.app.settings, set_new_ppqn, "0").is_err());
-        assert_eq!(
-            h.app.settings.new_project_bpm.to_string(),
-            "174.5",
-            "kept on error"
-        );
+        assert_eq!(h.app.settings.new_project_bpm.to_string(), "174.5", "kept on error");
         assert_eq!(h.app.settings.new_project_ppqn, 3_840);
         h.app.show_new_project_dialog();
         match &h.app.dialog {
@@ -2109,27 +1855,16 @@ mod tests {
         }
         h.app.dialog = None;
         assert_eq!(h.settings_reset(Some(Section::ImportExport)), 2);
-        assert_eq!(
-            h.app.settings.new_project_ppqn,
-            crate::settings::DEFAULT_NEW_PPQN
-        );
-        assert_eq!(
-            h.app.settings.new_project_bpm,
-            plumspirit_engine::model::Bpm::DEFAULT
-        );
+        assert_eq!(h.app.settings.new_project_ppqn, crate::settings::DEFAULT_NEW_PPQN);
+        assert_eq!(h.app.settings.new_project_bpm, plumspirit_engine::model::Bpm::DEFAULT);
     }
 
-    /// B1-0059 batch 2: the key range New Project starts with (dialog and
-    /// created project) and the default zoom (validated text, read back as
-    /// typed, kept on error), each reset with its own section.
+    /// B1-0059 batch 2: the key range New Project starts with (dialog and created project) and the default zoom
+    /// (validated text, read back as typed, kept on error), each reset with its own section.
     #[test]
     fn new_project_keys_and_default_zoom_are_validated_settings() {
         use plumspirit_engine::model::project::KeyRange;
-        let mut h = Harness::new(PlumDocument::new_project(
-            "t".into(),
-            Default::default(),
-            480,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("t".into(), Default::default(), 480));
         h.settings_action(Action::NewProjectKeys256(true));
         assert!(h.app.settings.new_project_keys256);
         h.app.show_new_project_dialog();
@@ -2143,56 +1878,36 @@ mod tests {
         assert_eq!(h.doc().project().name, "Wide");
         h.app.create_project("Std", "120", "960", false).unwrap();
         assert_eq!(h.doc().project().keys, KeyRange::Standard);
-        assert_eq!(
-            apply_text(&mut h.app.settings, set_zoom_x, "250 %"),
-            Ok(true)
-        );
+        assert_eq!(apply_text(&mut h.app.settings, set_zoom_x, "250 %"), Ok(true));
         assert_eq!(h.app.settings.default_zoom_x, 250.0);
         let shown = zoom_text(h.app.settings.default_zoom_x);
-        assert_eq!(
-            apply_text(&mut h.app.settings, set_zoom_x, &shown),
-            Ok(false)
-        );
+        assert_eq!(apply_text(&mut h.app.settings, set_zoom_x, &shown), Ok(false));
         assert!(apply_text(&mut h.app.settings, set_zoom_x, "0").is_err());
         assert!(apply_text(&mut h.app.settings, set_zoom_x, "abc").is_err());
         // B1-0090: beyond the row-height limit it is clamped, not refused.
         assert!(apply_text(&mut h.app.settings, set_zoom_y, "-5").is_err());
         assert_eq!(apply_text(&mut h.app.settings, set_zoom_y, "1e9"), Ok(true));
-        let max = plumspirit_engine::view::MAX_ROW_HEIGHT
-            / crate::piano_roll::viewport::DEFAULT_ROW_HEIGHT
-            * 100.0;
+        let max = plumspirit_engine::view::MAX_ROW_HEIGHT / crate::piano_roll::viewport::DEFAULT_ROW_HEIGHT * 100.0;
         assert!((h.app.settings.default_zoom_y - max).abs() < 1e-6);
         assert_eq!(apply_text(&mut h.app.settings, set_zoom_y, "50"), Ok(true));
         assert_eq!(h.app.settings.default_zoom_x, 250.0, "kept on error");
         assert_eq!(h.settings_reset(Some(Section::ImportExport)), 1);
         assert!(!h.app.settings.new_project_keys256);
         assert_eq!(h.settings_reset(Some(Section::PianoRoll)), 2);
-        assert_eq!(
-            (h.app.settings.default_zoom_x, h.app.settings.default_zoom_y),
-            (100.0, 100.0)
-        );
+        assert_eq!((h.app.settings.default_zoom_x, h.app.settings.default_zoom_y), (100.0, 100.0));
     }
 
-    /// B1-0059 batch 4: a new project and an opened MIDI file start with
-    /// the Onion layer order from Settings (and are not dirty for it); Hide
-    /// Text Overlays is one toggle that keeps the overlays' own settings.
+    /// B1-0059 batch 4: a new project and an opened MIDI file start with the Onion layer order from Settings (and are
+    /// not dirty for it); Hide Text Overlays is one toggle that keeps the overlays' own settings.
     #[test]
     fn new_projects_take_the_onion_order_and_text_overlays_hide() {
         use plumspirit_engine::model::project::OnionOrder;
-        let mut h = Harness::new(PlumDocument::new_project(
-            "t".into(),
-            Default::default(),
-            480,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("t".into(), Default::default(), 480));
         h.settings_action(Action::NewOnionOrder(OnionOrder::DenseFirst));
-        assert_eq!(
-            h.app.settings.new_project_onion_order,
-            OnionOrder::DenseFirst
-        );
+        assert_eq!(h.app.settings.new_project_onion_order, OnionOrder::DenseFirst);
         h.app.create_project("A", "120", "960", false).unwrap();
         assert_eq!(h.doc().project().onion.order, OnionOrder::DenseFirst);
-        // (A new project is unsaved anyway; the order is part of its
-        // starting state, not a pending change.)
+        // (A new project is unsaved anyway; the order is part of its starting state, not a pending change.)
         let o = h.app.open.as_ref().unwrap();
         assert_eq!(o.saved_settings.0.order, OnionOrder::DenseFirst);
         // A minimal format-0 file: one note.
@@ -2213,10 +1928,7 @@ mod tests {
         assert!(h.command(Command::ToggleTextOverlays));
         assert!(h.app.settings.hide_text_overlays);
         assert_eq!(
-            (
-                h.app.settings.progressor.enabled,
-                h.app.settings.selection_analytics
-            ),
+            (h.app.settings.progressor.enabled, h.app.settings.selection_analytics),
             (progressor, analytics),
             "the overlays' own settings are kept"
         );
@@ -2227,38 +1939,88 @@ mod tests {
         assert_eq!(h.app.settings.new_project_onion_order, OnionOrder::Project);
     }
 
-    /// B1-0059: the Performance options are validated and reach the tile
-    /// renderer the frame after they change; Reset section brings them back.
+    /// B1-0059: the Performance options are validated and reach the tile renderer the frame after they change; Reset
+    /// section brings them back. v1.5: every optional limit is off, switches on by its box, takes a typed number and
+    /// refuses anything that is not one.
+    #[test]
+    fn an_optional_limit_switches_on_and_takes_a_typed_number() {
+        use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+        for limit in UserLimit::ALL {
+            let ctx = egui::Context::default();
+            let rows = matching("Limit", Section::Performance);
+            let is_row = |e: &&&Entry| matches!(e.item, Item::Limit(l) if l == limit);
+            let en = *rows.iter().find(is_row).expect("a row for every limit");
+            let (mut drafts, mut s) = (Vec::new(), Settings::default());
+            assert!(!limit.of(&s).enabled);
+            let kept = group_digits(limit.of(&s).value);
+            let mut draw = |events: Vec<Event>, s: &mut Settings| {
+                let size = Vec2::new(900.0, 200.0);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                let mut stored = false;
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| stored |= limit_ui(ui, en, limit, s, &mut drafts));
+                });
+                out.textures_delta.clear();
+                (stored, crate::ui::testkit::texts(&out.shapes))
+            };
+            let press = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let key =
+                |key, pressed, modifiers| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+            draw(vec![], &mut s);
+            let (_, texts) = draw(vec![], &mut s);
+            let at = |what: &str| texts.iter().find(|t| t.0 == what).expect(what).1;
+            let (label, field) = (at(en.label), at(&kept));
+            draw(vec![Event::PointerMoved(label), press(label, true)], &mut s);
+            let (stored, _) = draw(vec![press(label, false)], &mut s);
+            assert!(stored && limit.of(&s).enabled, "{}", en.label);
+            for (typed, value) in [("many", None), ("1,234", Some(1_234))] {
+                draw(vec![Event::PointerMoved(field), press(field, true)], &mut s);
+                draw(vec![press(field, false)], &mut s);
+                let (stored, texts) = draw(
+                    vec![
+                        key(Key::A, true, Modifiers::COMMAND),
+                        Event::Text(typed.into()),
+                        key(Key::Enter, true, Modifiers::NONE),
+                    ],
+                    &mut s,
+                );
+                draw(vec![key(Key::A, false, Modifiers::COMMAND), key(Key::Enter, false, Modifiers::NONE)], &mut s);
+                assert_eq!(stored, value.is_some(), "{}: {texts:?}", en.label);
+                if let Some(v) = value {
+                    assert_eq!(limit.of(&s).value, v);
+                }
+            }
+        }
+    }
+
     #[test]
     fn performance_options_are_validated_and_reset() {
-        let mut h = Harness::new(PlumDocument::new_project(
-            "t".into(),
-            Default::default(),
-            480,
-        ));
-        assert_eq!(
-            apply_text(&mut h.app.settings, set_tile_cache, "96 MB"),
-            Ok(true)
-        );
+        let mut h = Harness::new(PlumDocument::new_project("t".into(), Default::default(), 480));
+        assert_eq!(apply_text(&mut h.app.settings, set_tile_cache, "96 MB"), Ok(true));
         assert_eq!(apply_text(&mut h.app.settings, set_prefetch, "3"), Ok(true));
         assert!(apply_text(&mut h.app.settings, set_tile_cache, "4").is_err());
         assert!(apply_text(&mut h.app.settings, set_prefetch, "9").is_err());
-        assert_eq!(
-            (h.app.settings.tile_cache_mb, h.app.settings.prefetch_tiles),
-            (96, 3)
-        );
+        assert_eq!((h.app.settings.tile_cache_mb, h.app.settings.prefetch_tiles), (96, 3));
         let (mb, pf) = (h.app.settings.tile_cache_mb, h.app.settings.prefetch_tiles);
         h.app.roll.dense_mut().configure(mb, pf);
         assert_eq!(h.app.roll.dense_mut().budget(), 96 << 20);
-        h.settings_action(Action::Quality(
-            crate::piano_roll::dense::RenderQuality::Detailed,
-        ));
-        assert_eq!(
-            h.app.settings.render_quality,
-            crate::piano_roll::dense::RenderQuality::Detailed
-        );
+        h.settings_action(Action::Quality(crate::piano_roll::dense::RenderQuality::Detailed));
+        assert_eq!(h.app.settings.render_quality, crate::piano_roll::dense::RenderQuality::Detailed);
+        h.settings_action(Action::NoteRenderingLimits(true));
+        h.app.settings.note_rendering_limits.tool_preview = 41_312;
+        h.app.settings.note_rendering_limits.batch_preview = 7_000;
         // L-F03: the quality is in Rendering / Onion, the cache in Performance.
-        assert_eq!(h.settings_reset(Some(Section::Performance)), 2);
+        assert_eq!(h.settings_reset(Some(Section::Performance)), 5);
+        assert_eq!(h.app.settings.note_rendering_limits, crate::settings::NoteRenderingLimits::default());
         assert_eq!(h.settings_reset(Some(Section::Rendering)), 1);
         assert_eq!(h.app.settings.render_quality, Default::default());
         assert_eq!(
@@ -2270,11 +2032,7 @@ mod tests {
     /// Every section and a search draw without panicking (all item kinds).
     #[test]
     fn every_section_and_a_search_draw() {
-        let mut h = Harness::new(PlumDocument::new_project(
-            "t".into(),
-            Default::default(),
-            480,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("t".into(), Default::default(), 480));
         assert!(h.command(Command::OpenSettings));
         for s in Section::ALL {
             h.app.settings_window.section = Some(s);
@@ -2285,21 +2043,14 @@ mod tests {
         h.app.settings_window.search = "zzz".into();
         h.settings_frame();
         assert!(h.app.settings_window.open);
-        assert_eq!(
-            super::super::keybinds::shortcuts_of(Command::OpenSettings),
-            ["Ctrl+,"]
-        );
+        assert_eq!(super::super::keybinds::shortcuts_of(Command::OpenSettings), ["Ctrl+,"]);
     }
 
     /// Reset section restores the defaults of that section only, through the
     /// same commands as the menus (persisted like any other change).
     #[test]
     fn reset_section_brings_back_defaults_of_that_section_only() {
-        let mut h = Harness::new(PlumDocument::new_project(
-            "t".into(),
-            Default::default(),
-            480,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("t".into(), Default::default(), 480));
         let d = Settings::default();
         assert!(h.command(Command::ToggleFollow)); // Playback
         assert!(h.command(Command::ToggleSmoothFollow)); // Playback
@@ -2312,10 +2063,7 @@ mod tests {
         assert_eq!(h.app.settings.follow_playhead, d.follow_playhead);
         assert_eq!(h.app.settings.smooth_follow, d.smooth_follow);
         assert!(h.app.settings.inspector_follow_playhead);
-        assert_ne!(
-            h.app.settings.show_metrics, d.show_metrics,
-            "other sections untouched"
-        );
+        assert_ne!(h.app.settings.show_metrics, d.show_metrics, "other sections untouched");
         assert_eq!(h.app.settings.audition_ms, 800);
         // Restore all: everything listed is back; a second reset changes nothing.
         h.app.settings.selection_opacity = 40;
@@ -2326,32 +2074,20 @@ mod tests {
         assert_eq!(h.settings_reset(None), 0);
     }
 
-    /// B1-0098: the Track List's Clip Body Transparency states both
-    /// readings (transparent and opacity), defaults to 80 % transparent =
-    /// 20 % opacity, persists through its action and resets with its section.
+    /// B1-0098: the Track List's Clip Body Transparency states both readings (transparent and opacity), defaults to 80
+    /// % transparent = 20 % opacity, persists through its action and resets with its section.
     #[test]
     fn clip_body_transparency_says_transparent_and_opacity_and_resets() {
         let en = matching("Clip Body Transparency", Section::TrackList);
-        let en = en
-            .iter()
-            .find(|e| e.label == "Clip Body Transparency")
-            .expect("entry");
+        let en = en.iter().find(|e| e.label == "Clip Body Transparency").expect("entry");
         assert_eq!(en.section, Section::TrackList);
-        assert!(
-            en.tip.contains("80 % transparent = 20 % opacity"),
-            "{}",
-            en.tip
-        );
+        assert!(en.tip.contains("80 % transparent = 20 % opacity"), "{}", en.tip);
         assert!(en.tip.contains("100 % opacity"), "{}", en.tip);
         assert!(matches!(en.item, Item::Transparency(..)));
         assert_eq!(opacity_words(80), "= 20 % opacity");
         assert_eq!(opacity_words(0), "= 100 % opacity");
         assert_eq!(opacity_words(200), "= 0 % opacity");
-        let mut h = Harness::new(PlumDocument::new_project(
-            "t".into(),
-            Default::default(),
-            480,
-        ));
+        let mut h = Harness::new(PlumDocument::new_project("t".into(), Default::default(), 480));
         assert_eq!(h.app.settings.clip_body_transparency, 80);
         h.settings_action(Action::ClipTransparency(35));
         assert_eq!(h.app.settings.clip_body_transparency, 35);

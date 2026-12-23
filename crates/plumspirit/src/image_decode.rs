@@ -14,12 +14,8 @@ pub struct Bounds {
     pub header_allocation: Option<u64>,
 }
 
-pub const BUILTIN: Bounds = Bounds {
-    side: im::MAX_SIDE,
-    pixels: im::MAX_PIXELS,
-    allocation: im::MAX_PIXELS * 8,
-    header_allocation: None,
-};
+pub const BUILTIN: Bounds =
+    Bounds { side: im::MAX_SIDE, pixels: im::MAX_PIXELS, allocation: im::MAX_PIXELS * 8, header_allocation: None };
 
 pub struct Info {
     pub width: u32,
@@ -33,10 +29,7 @@ pub struct Decoded {
 }
 
 pub fn decode<R: BufRead + Seek>(
-    source: R,
-    hint: Option<ImageFormat>,
-    bounds: Bounds,
-    before_pixels: impl FnOnce(&Info) -> Result<(), String>,
+    source: R, hint: Option<ImageFormat>, bounds: Bounds, before_pixels: impl FnOnce(&Info) -> Result<(), String>,
     mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<Decoded, String> {
     let result = (|| {
@@ -66,20 +59,12 @@ pub fn decode<R: BufRead + Seek>(
         let (width, height) = decoder.dimensions();
         im::check_size(width, height)?;
         if u64::from(width) * u64::from(height) > bounds.pixels {
-            return Err(format!(
-                "the picture exceeds the {}-pixel limit",
-                bounds.pixels
-            ));
+            return Err(format!("the picture exceeds the {}-pixel limit", bounds.pixels));
         }
-        before_pixels(&Info {
-            width,
-            height,
-            decoded_bytes: decoder.total_bytes(),
-        })?;
+        before_pixels(&Info { width, height, decoded_bytes: decoder.total_bytes() })?;
         if bounds.header_allocation.is_some() {
-            // Codec-owned raw/intermediate buffers plus external DynamicImage
-            // storage are separate allocations (notably TIFF). Keep the codec
-            // limit within the preflighted allowance, with bounded scratch.
+            // Codec-owned raw/intermediate buffers plus external DynamicImage storage are separate allocations (notably
+            // TIFF). Keep the codec limit within the preflighted allowance, with bounded scratch.
             let payload = decoder
                 .total_bytes()
                 .saturating_add(u64::from(width) * u64::from(height) * 4)
@@ -94,25 +79,18 @@ pub fn decode<R: BufRead + Seek>(
         check()?;
         // DynamicImage keeps the existing first-frame/first-image policy and
         // color conversion. No new ICC or EXIF orientation processing is added.
-        let rgba = image::DynamicImage::from_decoder(decoder)
-            .map_err(|e| e.to_string())?
-            .into_rgba8();
+        let rgba = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?.into_rgba8();
         check()?;
         let count = u64::from(width) * u64::from(height);
         let mut pixels = Vec::new();
-        pixels
-            .try_reserve_exact(count as usize)
-            .map_err(|_| "not enough memory for the decoded picture".to_owned())?;
+        pixels.try_reserve_exact(count as usize).map_err(|_| "not enough memory for the decoded picture".to_owned())?;
         for (i, pixel) in rgba.pixels().enumerate() {
             if i % 65_536 == 0 {
                 check()?;
             }
             pixels.push(pixel.0);
         }
-        Ok(Decoded {
-            rgba: Rgba::new(width, height, pixels)?,
-            format,
-        })
+        Ok(Decoded { rgba: Rgba::new(width, height, pixels)?, format })
     })();
     result.map_err(|e: String| format!(
         "The picture could not be decoded ({e}). PNG, JPEG, BMP, GIF, WebP and TIFF pictures up to {} × {} pixels are supported.", bounds.side, bounds.side

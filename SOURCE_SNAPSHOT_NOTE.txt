@@ -1,0 +1,9 @@
+PlumSpirit v1.5.0 is based on the owner-supplied PlumSpirit-source-v1.4.2.zip.
+Baseline SHA-256: 15ab59e8f34baf7199e40daaeb7db0acb742196b0a774edad6410f33dd1cdf19.
+
+The baseline was imported on top of commit 45ecef0d of the owner's repository, so
+the earlier history stays available in Git. The version-specific scripts, planning
+files and examples that v1.5.0 retired are in that history.
+
+The Lua example plugins are unchanged. The owner's private plugins are not part of
+this source or of any package.

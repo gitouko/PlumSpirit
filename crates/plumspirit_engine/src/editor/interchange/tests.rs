@@ -9,21 +9,8 @@ use crate::native::{project_from_bytes, project_to_bytes};
 fn setup() -> (PlumDocument, ClipId, NoteAttrs) {
     let mut doc = PlumDocument::new_project("Source".into(), Bpm::DEFAULT, 480);
     let mut history = History::new(HistoryLimits::default());
-    let sub = Subchannel {
-        id: SubchannelId::MAIN,
-        midi_channel: 4,
-        name: Some("Strings".into()),
-    };
-    history
-        .apply(
-            &mut doc,
-            Operation::EditSubchannel {
-                track: 0,
-                sub,
-                move_notes: false,
-            },
-        )
-        .unwrap();
+    let sub = Subchannel { id: SubchannelId::MAIN, midi_channel: 4, name: Some("Strings".into()) };
+    history.apply(&mut doc, Operation::EditSubchannel { track: 0, sub, move_notes: false }).unwrap();
     let group = |id, parent| GroupInfo {
         id,
         parent,
@@ -34,32 +21,16 @@ fn setup() -> (PlumDocument, ClipId, NoteAttrs) {
         link: 5,
     };
     doc.project_mut().groups = GroupTable::from_entries(vec![group(1, 0), group(2, 1)], 3).unwrap();
-    let attrs = NoteAttrs::new(67, 103, 4, 55, NoteOffKind::NoteOff)
-        .unwrap()
-        .with_muted(true);
+    let attrs = NoteAttrs::new(67, 103, 4, 55, NoteOffKind::NoteOff).unwrap().with_muted(true);
     let notes = [
-        NoteRecord {
-            group: 2,
-            ..NoteRecord::new(100, 101, attrs)
-        },
-        NoteRecord::new(
-            100,
-            1,
-            NoteAttrs::new(64, 111, 1, 0, NoteOffKind::NoteOnZero).unwrap(),
-        ),
+        NoteRecord { group: 2, ..NoteRecord::new(100, 101, attrs) },
+        NoteRecord::new(100, 1, NoteAttrs::new(64, 111, 1, 0, NoteOffKind::NoteOnZero).unwrap()),
         NoteRecord::new(199, 40, attrs),
     ];
     let track = doc.track_mut(0).unwrap();
     track.notes.insert_sorted_batch(&notes, true).unwrap();
     for (anchor, status, data) in [(0, 0xC4, [72, 0]), (1, 0xB4, [10, 64]), (2, 0xE4, [2, 117])] {
-        track
-            .events
-            .push(RawEvent {
-                tick: 100,
-                anchor,
-                kind: RawKind::Channel { status, data },
-            })
-            .unwrap();
+        track.events.push(RawEvent { tick: 100, anchor, kind: RawKind::Channel { status, data } }).unwrap();
     }
     let id = ClipId::Primary(track.id());
     let op = clips::resize_clip(&doc, id, 30, 100, Some(140)).unwrap();
@@ -71,40 +42,28 @@ fn setup() -> (PlumDocument, ClipId, NoteAttrs) {
 fn notes_roundtrip_and_paste_preserve_attributes_timing_and_group_identity() {
     let (source, _, attrs) = setup();
     let clipboard =
-        Clipboard::copy_selected_with_groups(source.track(0).unwrap(), &source.project().groups)
-            .unwrap()
-            .unwrap();
+        Clipboard::copy_selected_with_groups(source.track(0).unwrap(), &source.project().groups).unwrap().unwrap();
     let origin = Origin::new(&source, 30);
     let bytes = encode(origin, &Music::Notes(clipboard.clone())).unwrap();
     assert_eq!(
-        wire_len(origin, &Music::Notes(clipboard.clone())).unwrap(),
-        bytes.len()
+        layout(origin, &Music::Notes(clipboard.clone()), crate::editor::EditControl::default()).unwrap().bytes(),
+        bytes.len() as u64
     );
-    let (decoded_origin, Music::Notes(mut pasted)) = decode(&bytes).unwrap() else {
-        panic!()
-    };
+    let (decoded_origin, Music::Notes(mut pasted)) = decode(&bytes).unwrap() else { panic!() };
     assert_eq!(decoded_origin, origin);
     assert_eq!(pasted, clipboard);
     let mut destination = PlumDocument::new_project("Target".into(), Bpm::DEFAULT, 960);
     destination.project_mut().groups = source.project().groups.clone();
     normalize_notes(&mut pasted, &destination, NoteTarget::Track(0), origin).unwrap();
-    let (edit, groups) = pasted
-        .prepare_paste_grouped(&destination, 0, 1_000)
-        .unwrap();
+    let (edit, groups) = pasted.prepare_paste_grouped(&destination, 0, 1_000).unwrap();
     let mut history = History::new(HistoryLimits::default());
     history
         .apply(
             &mut destination,
             Operation::Group {
                 ops: vec![
-                    Operation::SetGroups {
-                        table: Box::new(groups),
-                        label: "Paste",
-                    },
-                    Operation::Prepared {
-                        edit,
-                        label: "Paste",
-                    },
+                    Operation::SetGroups { table: Box::new(groups), label: "Paste" },
+                    Operation::Prepared { edit, label: "Paste" },
                 ],
                 label: "Paste",
             },
@@ -113,29 +72,11 @@ fn notes_roundtrip_and_paste_preserve_attributes_timing_and_group_identity() {
     let track = destination.track(0).unwrap();
     let notes: Vec<_> = track.notes.iter().collect();
     assert_eq!(notes.len(), 3);
-    assert_eq!(
-        (notes[0].start_tick, notes[0].duration_ticks, notes[0].attrs),
-        (1_000, 202, attrs)
-    );
-    assert_eq!(
-        (
-            notes[1].start_tick,
-            notes[1].duration_ticks,
-            notes[1].attrs.pitch()
-        ),
-        (1_000, 2, 64)
-    );
+    assert_eq!((notes[0].start_tick, notes[0].duration_ticks, notes[0].attrs), (1_000, 202, attrs));
+    assert_eq!((notes[1].start_tick, notes[1].duration_ticks, notes[1].attrs.pitch()), (1_000, 2, 64));
     assert_eq!(notes[2].start_tick, 1_198);
     assert_ne!(notes[0].sub, SubchannelId::MAIN);
-    assert_eq!(
-        track
-            .subchannels()
-            .get(notes[0].sub)
-            .unwrap()
-            .name
-            .as_deref(),
-        Some("Strings")
-    );
+    assert_eq!(track.subchannels().get(notes[0].sub).unwrap().name.as_deref(), Some("Strings"));
     let table = &destination.project().groups;
     let child = table.get(notes[0].group).unwrap();
     let parent = table.get(child.parent).unwrap();
@@ -158,9 +99,7 @@ fn clip_roundtrip_paste_save_and_undo_preserve_content_and_window() {
     let native = clips::copy_clips(&source, &[clip]).unwrap();
     let portable = ClipBlock::capture(&source, &[clip], native).unwrap();
     let bytes = encode(origin, &Music::Clips(portable)).unwrap();
-    let (origin, Music::Clips(block)) = decode(&bytes).unwrap() else {
-        panic!()
-    };
+    let (origin, Music::Clips(block)) = decode(&bytes).unwrap() else { panic!() };
     let mut target = PlumDocument::new_project("Target".into(), Bpm::DEFAULT, 960);
     let before = target.state_fingerprint();
     let mut history = History::new(HistoryLimits::default());
@@ -170,38 +109,17 @@ fn clip_roundtrip_paste_save_and_undo_preserve_content_and_window() {
     }
     let (reopened, _) = project_from_bytes(&project_to_bytes(&target).unwrap()).unwrap();
     let layout = reopened.clips().layout();
-    let [a, b] = layout.placements.as_slice() else {
-        panic!()
-    };
+    let [a, b] = layout.placements.as_slice() else { panic!() };
     assert_ne!(a.content, b.content);
     assert_eq!((a.start, a.offset, a.length), (60, 200, Some(280)));
-    let ContentRef::Owned(id) = a.content else {
-        panic!()
-    };
+    let ContentRef::Owned(id) = a.content else { panic!() };
     let content = reopened.clips().content(id).unwrap();
     let n = content.notes.iter().next().unwrap();
     assert_eq!((n.start_tick, n.duration_ticks, n.attrs), (200, 202, attrs));
+    assert_eq!(reopened.project().groups.get(n.group).unwrap().color, Some([2, 4, 8]));
+    assert_eq!(reopened.track(0).unwrap().subchannels().get(n.sub).unwrap().midi_channel, 4);
     assert_eq!(
-        reopened.project().groups.get(n.group).unwrap().color,
-        Some([2, 4, 8])
-    );
-    assert_eq!(
-        reopened
-            .track(0)
-            .unwrap()
-            .subchannels()
-            .get(n.sub)
-            .unwrap()
-            .midi_channel,
-        4
-    );
-    assert_eq!(
-        content
-            .events
-            .events()
-            .iter()
-            .map(|e| (e.tick, e.anchor))
-            .collect::<Vec<_>>(),
+        content.events.events().iter().map(|e| (e.tick, e.anchor)).collect::<Vec<_>>(),
         [(200, 0), (200, 1), (200, 2)]
     );
     assert_eq!(history.undo_len(), 2);
@@ -216,51 +134,19 @@ fn clip_roundtrip_paste_save_and_undo_preserve_content_and_window() {
 fn graph_types_roundtrip_and_refuse_tick_collisions_and_mixed_timebases() {
     let doc = PlumDocument::new_project("Graph".into(), Bpm::DEFAULT, 480);
     let origin = Origin::new(&doc, 320);
-    for kind in [
-        ControllerKind::Cc(0),
-        ControllerKind::Cc(127),
-        ControllerKind::PitchBend,
-    ] {
-        let clip = EventClip {
-            kind: Some(kind),
-            points: vec![(0, 0), (320, kind.max())],
-        };
-        let bytes = encode(
-            origin,
-            &Music::Controller {
-                clip: clip.clone(),
-                channel: 15,
-            },
-        )
-        .unwrap();
-        let (
-            origin_after,
-            Music::Controller {
-                clip: after,
-                channel,
-            },
-        ) = decode(&bytes).unwrap()
-        else {
-            panic!()
-        };
+    for kind in [ControllerKind::Cc(0), ControllerKind::Cc(127), ControllerKind::PitchBend] {
+        let clip = EventClip { kind: Some(kind), points: vec![(0, 0), (320, kind.max())] };
+        let bytes = encode(origin, &Music::Controller { clip: clip.clone(), channel: 15 }).unwrap();
+        let (origin_after, Music::Controller { clip: after, channel }) = decode(&bytes).unwrap() else { panic!() };
         assert_eq!((origin_after, after, channel), (origin, clip, 15));
     }
     let mut points = vec![(0, 16_383), (320, 12_345)];
-    let (_, Music::Master(pasted)) =
-        decode(&encode(origin, &Music::Master(points.clone())).unwrap()).unwrap()
-    else {
+    let (_, Music::Master(pasted)) = decode(&encode(origin, &Music::Master(points.clone())).unwrap()).unwrap() else {
         panic!()
     };
     assert_eq!(pasted, points);
     assert!(normalize_points(&mut points, origin.division, Division::from_raw(0xE728)).is_err());
-    assert!(
-        normalize_points(
-            &mut [(0, 0), (1, 1)],
-            Division::ppqn(960),
-            Division::ppqn(1)
-        )
-        .is_err()
-    );
+    assert!(normalize_points(&mut [(0, 0), (1, 1)], Division::ppqn(960), Division::ppqn(1)).is_err());
     normalize_points(&mut points, origin.division, Division::ppqn(721)).unwrap();
     assert_eq!(points, [(0, 16_383), (481, 12_345)]);
 }
@@ -302,38 +188,22 @@ fn extended_keys_and_tick_overflow_refuse_without_mutating_destination() {
         .notes
         .insert_sorted_batch(
             &[
-                NoteRecord::new(
-                    0,
-                    1,
-                    NoteAttrs::new_wide(220, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                ),
+                NoteRecord::new(0, 1, NoteAttrs::new_wide(220, 100, 0, 0, NoteOffKind::NoteOff).unwrap()),
                 NoteRecord::new(u64::MAX - 1, 1, NoteAttrs::default_for_pitch(71).unwrap()),
             ],
             true,
         )
         .unwrap();
     let origin = Origin::new(&source, 0);
-    let notes = Clipboard::copy_selected(source.track(0).unwrap())
-        .unwrap()
-        .unwrap();
-    let (_, Music::Notes(mut notes)) =
-        decode(&encode(origin, &Music::Notes(notes)).unwrap()).unwrap()
-    else {
+    let notes = Clipboard::copy_selected(source.track(0).unwrap()).unwrap().unwrap();
+    let (_, Music::Notes(mut notes)) = decode(&encode(origin, &Music::Notes(notes)).unwrap()).unwrap() else {
         panic!()
     };
     let mut dest = PlumDocument::new_project("Target".into(), Bpm::DEFAULT, 960);
-    assert!(
-        normalize_notes(&mut notes, &dest, NoteTarget::Track(0), origin)
-            .unwrap_err()
-            .contains("256-Key")
-    );
+    assert!(normalize_notes(&mut notes, &dest, NoteTarget::Track(0), origin).unwrap_err().contains("256-Key"));
     dest.project_mut().keys = KeyRange::Extended256;
     let before = dest.state_fingerprint();
-    assert!(
-        normalize_notes(&mut notes, &dest, NoteTarget::Track(0), origin)
-            .unwrap_err()
-            .contains("largest tick")
-    );
+    assert!(normalize_notes(&mut notes, &dest, NoteTarget::Track(0), origin).unwrap_err().contains("largest tick"));
     assert_eq!(dest.state_fingerprint(), before);
 }
 
@@ -347,9 +217,7 @@ fn black_midi_clipboard_scale() {
     for count in [1, 1_000, 100_000, 1_000_000, 4_000_000] {
         let attrs = NoteAttrs::default_for_pitch(64).unwrap();
         let notes = Clipboard {
-            records: (0..count)
-                .map(|i| NoteRecord::new(i * 2, 8, attrs))
-                .collect(),
+            records: (0..count).map(|i| NoteRecord::new(i * 2, 8, attrs)).collect(),
             subs: vec![Subchannel::new(SubchannelId::MAIN, 0)],
             groups: vec![],
         };
@@ -357,9 +225,7 @@ fn black_midi_clipboard_scale() {
         let bytes = encode(origin, &Music::Notes(notes)).unwrap();
         let encode = start.elapsed();
         let start = Instant::now();
-        let (_, Music::Notes(notes)) = decode(&bytes).unwrap() else {
-            panic!()
-        };
+        let (_, Music::Notes(notes)) = decode(&bytes).unwrap() else { panic!() };
         let decode = start.elapsed();
         let start = Instant::now();
         let edit = notes.prepare_paste(&doc, 0, 480).unwrap();
@@ -370,4 +236,18 @@ fn black_midi_clipboard_scale() {
             start.elapsed()
         );
     }
+}
+
+/// v1.4: foreign clipboards (Spiderweb Notes, Domino, share codes) name only MIDI channels; their per-channel
+/// Subchannels map onto the destination's (the main one for its channel) or are added, never refused.
+#[test]
+fn foreign_channel_records_paste_onto_the_destinations_subchannels() {
+    use crate::editor::Clipboard;
+    use crate::model::{Division, NoteAttrs, NoteOffKind, NoteRecord};
+    let dest = PlumDocument::new_project("d".into(), crate::model::Bpm::DEFAULT, 480);
+    let rec = |ch: u8| NoteRecord::new(0, 10, NoteAttrs::new(60, 100, ch, 64, NoteOffKind::NoteOff).unwrap());
+    let mut clip = Clipboard::from_channel_records(vec![rec(0), rec(3)]);
+    let origin = Origin { division: Division::ppqn(480), keys: crate::model::project::KeyRange::Standard, anchor: 0 };
+    normalize_notes(&mut clip, &dest, NoteTarget::Track(0), origin).unwrap();
+    assert_eq!(clip.records().len(), 2);
 }

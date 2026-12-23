@@ -1,9 +1,7 @@
-//! A bounded ZIP reader (PlumSpirit's own): the central directory
-//! (Zip64 included) and each entry's data, stored, deflated, Zstandard
-//! (method 93) or xz (method 95). Encrypted entries, links and other methods
-//! are reported, never guessed. Sizes and offsets are checked against the
-//! file before anything is read; the CRC-32 and size of every decoded entry
-//! are verified ([`Crc`]).
+//! A bounded ZIP reader (PlumSpirit's own): the central directory (Zip64 included) and each entry's data, stored,
+//! deflated, Zstandard (method 93) or xz (method 95). Encrypted entries, links and other methods are reported, never
+//! guessed. Sizes and offsets are checked against the file before anything is read; the CRC-32 and size of every
+//! decoded entry are verified ([`Crc`]).
 
 use super::{ArchiveError, unwrap_io};
 use std::fs::File;
@@ -45,9 +43,7 @@ impl Skip {
         match self {
             Skip::Directory => None,
             Skip::Symlink => Some(format!("{what} is a link and was skipped.")),
-            Skip::Encrypted => Some(format!(
-                "{what} is encrypted (password protected) and was skipped."
-            )),
+            Skip::Encrypted => Some(format!("{what} is encrypted (password protected) and was skipped.")),
             Skip::Method(m) => Some(format!(
                 "{what} uses a compression method PlumSpirit cannot read ({}) and was skipped.",
                 method_name(*m)
@@ -90,9 +86,7 @@ const MAX_DIRECTORY: u64 = 256 << 20;
 
 impl ZipFile {
     pub fn open(mut file: File, what: &str) -> Result<ZipFile, ArchiveError> {
-        let bad = |m: &str| {
-            ArchiveError::Malformed(format!("{what} is not a readable ZIP archive ({m})."))
-        };
+        let bad = |m: &str| ArchiveError::Malformed(format!("{what} is not a readable ZIP archive ({m})."));
         let io_err = |e: io::Error| unwrap_io(e, what);
         let len = file.seek(SeekFrom::End(0)).map_err(io_err)?;
         if len < 22 {
@@ -201,16 +195,7 @@ impl ZipFile {
             } else {
                 EntryKind::File
             };
-            entries.push(Entry {
-                name,
-                method,
-                flags,
-                crc32,
-                compressed,
-                size,
-                local_offset,
-                kind,
-            });
+            entries.push(Entry { name, method, flags, crc32, compressed, size, local_offset, kind });
             i = end;
         }
         Ok(ZipFile { file, len, entries })
@@ -237,22 +222,14 @@ impl ZipFile {
     }
 
     /// The decoded data of `e` and its compressed size.
-    pub fn reader(
-        &mut self,
-        e: &Entry,
-        what: &str,
-    ) -> Result<(Box<dyn Read + '_>, u64), ArchiveError> {
-        let bad = |m: &str| {
-            ArchiveError::Malformed(format!("{what} is damaged in its ZIP archive ({m})."))
-        };
+    pub fn reader(&mut self, e: &Entry, what: &str) -> Result<(Box<dyn Read + '_>, u64), ArchiveError> {
+        let bad = |m: &str| ArchiveError::Malformed(format!("{what} is damaged in its ZIP archive ({m})."));
         let io_err = |err: io::Error| unwrap_io(err, what);
         if e.local_offset.checked_add(30).is_none_or(|x| x > self.len) {
             return Err(bad("entry outside the file"));
         }
         let mut lh = [0u8; 30];
-        self.file
-            .seek(SeekFrom::Start(e.local_offset))
-            .map_err(io_err)?;
+        self.file.seek(SeekFrom::Start(e.local_offset)).map_err(io_err)?;
         self.file.read_exact(&mut lh).map_err(io_err)?;
         if u32le(&lh, 0) != 0x0403_4b50 {
             return Err(bad("local header missing"));
@@ -270,11 +247,7 @@ impl ZipFile {
             0 => Box::new(raw),
             8 => Box::new(flate2::read::DeflateDecoder::new(raw)),
             93 => Box::new(super::ZstdReader::new(raw, what)?),
-            95 => Box::new(lzma_rust2::XzReader::new_mem_limit(
-                raw,
-                true,
-                super::XZ_MEM_LIMIT_KB,
-            )),
+            95 => Box::new(lzma_rust2::XzReader::new_mem_limit(raw, true, super::XZ_MEM_LIMIT_KB)),
             m => return Err(bad(&format!("method {m}"))),
         };
         Ok((r, e.compressed))
@@ -285,11 +258,7 @@ impl ZipFile {
 /// replacement character for box drawing and the like.
 fn cp437(b: u8) -> char {
     const HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»";
-    if b < 0x80 {
-        char::from(b)
-    } else {
-        HIGH.chars().nth(usize::from(b - 0x80)).unwrap_or('_')
-    }
+    if b < 0x80 { char::from(b) } else { HIGH.chars().nth(usize::from(b - 0x80)).unwrap_or('_') }
 }
 
 /// Verifies the CRC-32 and size of a decoded entry at its end.
@@ -303,13 +272,7 @@ pub struct Crc<R> {
 
 impl<R> Crc<R> {
     pub fn new(inner: R, want_crc: u32, want_size: u64) -> Self {
-        Crc {
-            inner,
-            hasher: crc32fast::Hasher::new(),
-            want_crc,
-            want_size,
-            size: 0,
-        }
+        Crc { inner, hasher: crc32fast::Hasher::new(), want_crc, want_size, size: 0 }
     }
 }
 

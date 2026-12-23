@@ -1,8 +1,6 @@
-//! v0.7 PlumSpirit Score files (`.psc`) in the app: Save Selection as Score,
-//! Save Graph Selection as Score (automation), Insert Score (menu, or drag a
-//! `.psc` onto the Piano Roll) with a modeless window: insertion anchor,
-//! transposition, deterministic subchannel mapping, automation, Preview, Apply
-//! (one undo step) / Cancel.
+//! v0.7 PlumSpirit Score files (`.psc`) in the app: Save Selection as Score, Save Graph Selection as Score
+//! (automation), Insert Score (menu, or drag a `.psc` onto the Piano Roll) with a modeless window: insertion anchor,
+//! transposition, deterministic subchannel mapping, automation, Preview, Apply (one undo step) / Cancel.
 
 use super::PlumSpiritApp;
 use super::StatusKind;
@@ -11,9 +9,7 @@ use plumspirit_engine::editor::PreparedEdit;
 use plumspirit_engine::history::Operation;
 use plumspirit_engine::midi::group_digits;
 use plumspirit_engine::model::{PlumDocument, Subchannel, SubchannelId};
-use plumspirit_engine::transform::psc::{
-    self, LaneKind, MAPPING_NAMES, Score, ScoreLane, SubMapping, SubPlan,
-};
+use plumspirit_engine::transform::psc::{self, LaneKind, MAPPING_NAMES, Score, ScoreLane, SubMapping, SubPlan};
 use plumspirit_engine::transform::{Source, TNote};
 use std::path::{Path, PathBuf};
 
@@ -29,7 +25,9 @@ pub struct ScoreInsert {
     pub automation: bool,
     pub preview: bool,
     key: String,
-    pub placed: Option<Vec<TNote>>,
+    pub placed: Option<std::sync::Arc<Vec<TNote>>>,
+    preview_rev: u64,
+    preview_max_dur: u64,
     plan: Option<SubPlan>,
     pub error: Option<String>,
 }
@@ -46,17 +44,19 @@ impl ScoreInsert {
             preview: true,
             key: String::new(),
             placed: None,
+            preview_rev: 0,
+            preview_max_dur: 0,
             plan: None,
             error: None,
         }
     }
 }
 
-/// Reads and validates a score file (size-checked before reading).
+/// Reads and validates a score file.
 pub fn read_score(path: &Path) -> Result<Score, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("Could not open the score: {e}."))?;
-    if meta.len() > psc::MAX_FILE {
-        return Err("The score file is too large.".into());
+    if !plumspirit_engine::memory::room_for::<u8>(meta.len()) {
+        return Err("There is not enough memory to read this score.".into());
     }
     let bytes = std::fs::read(path).map_err(|e| format!("Could not read the score: {e}."))?;
     Score::from_bytes(&bytes)
@@ -92,14 +92,12 @@ pub fn write_score(path: &Path, score: &Score) -> Result<(), String> {
 
 /// A score of the selected notes of track `ti` (with subchannel names).
 pub fn score_of_selection(
-    doc: &PlumDocument,
-    target: impl Into<plumspirit_engine::editor::NoteTarget>,
+    doc: &PlumDocument, target: impl Into<plumspirit_engine::editor::NoteTarget>,
 ) -> Result<Score, String> {
     let target = target.into();
     let ti = target.host_track();
     let scope = [plumspirit_engine::transform::TrackScope::of(target, false)];
-    let src =
-        Source::collect(doc, &scope, psc::MAX_NOTES as usize).map_err(|e| e.user_message())?;
+    let src = Source::collect(doc, &scope, usize::MAX).map_err(|e| e.user_message())?;
     if src.notes.is_empty() {
         return Err("Select the notes to save as a score first.".into());
     }
@@ -107,10 +105,7 @@ pub fn score_of_selection(
     let t = doc.track(ti).ok_or("The track no longer exists.")?;
     let mut s = Score::from_notes(&src.notes, ppq, |_, id| {
         let e = t.subchannels().get(SubchannelId(id));
-        (
-            e.map_or(0, |e| e.midi_channel),
-            e.and_then(|e| e.name.clone()),
-        )
+        (e.map_or(0, |e| e.midi_channel), e.and_then(|e| e.name.clone()))
     });
     s.meta.push(("track".into(), doc.track_label(ti)));
     s.normalize();
@@ -128,30 +123,18 @@ fn mapping_of(i: usize, active_sub: u32) -> SubMapping {
 
 /// `path` with the `.psc` extension when it has none.
 pub fn with_psc(path: PathBuf) -> PathBuf {
-    if path.extension().is_some() {
-        path
-    } else {
-        path.with_extension(PSC_EXTENSION)
-    }
+    if path.extension().is_some() { path } else { path.with_extension(PSC_EXTENSION) }
 }
 
 impl PlumSpiritApp {
     /// Asks for a score path (native dialog, or the in-app prompt).
-    pub(super) fn request_score_path(
-        &mut self,
-        frame: &eframe::Frame,
-        purpose: super::dialogs::PromptPurpose,
-    ) {
+    pub(super) fn request_score_path(&mut self, frame: &eframe::Frame, purpose: super::dialogs::PromptPurpose) {
         use super::dialogs::{Dialog, PromptPurpose};
         use super::files;
         if !files::NATIVE_DIALOGS {
             self.dialog = Some(Dialog::PathPrompt {
                 purpose,
-                text: self
-                    .last_dir
-                    .as_ref()
-                    .map(|d| format!("{}/", d.display()))
-                    .unwrap_or_default(),
+                text: self.last_dir.as_ref().map(|d| format!("{}/", d.display())).unwrap_or_default(),
                 focused: false,
             });
             return;
@@ -166,19 +149,12 @@ impl PlumSpiritApp {
                 }
             }
             PromptPurpose::SaveAutomation => {
-                if let Some(p) = files::pick_save(
-                    frame,
-                    files::FileKind::Score,
-                    dir.as_deref(),
-                    "automation.psc",
-                ) {
+                if let Some(p) = files::pick_save(frame, files::FileKind::Score, dir.as_deref(), "automation.psc") {
                     self.save_automation_to(with_psc(p));
                 }
             }
             _ => {
-                if let Some(p) =
-                    files::pick_save(frame, files::FileKind::Score, dir.as_deref(), "score.psc")
-                {
+                if let Some(p) = files::pick_save(frame, files::FileKind::Score, dir.as_deref(), "score.psc") {
                     self.save_score_to(with_psc(p));
                 }
             }
@@ -187,10 +163,7 @@ impl PlumSpiritApp {
 
     pub(super) fn save_score_to(&mut self, path: PathBuf) {
         let ti = self.edit_target();
-        let r = self
-            .doc()
-            .ok_or_else(|| "Open a project first.".to_string())
-            .and_then(|d| score_of_selection(d, ti));
+        let r = self.doc().ok_or_else(|| "Open a project first.".to_string()).and_then(|d| score_of_selection(d, ti));
         match r.and_then(|s| write_score(&path, &s).map(|_| s)) {
             Ok(s) => self.set_status(
                 format!(
@@ -215,25 +188,14 @@ impl PlumSpiritApp {
             return;
         };
         let channel = self.graph_slot(self.active_graph).channel;
-        let ppq = self
-            .doc()
-            .and_then(|d| d.division().musical_ppqn())
-            .unwrap_or(960) as u32;
+        let ppq = self.doc().and_then(|d| d.division().musical_ppqn()).unwrap_or(960) as u32;
         let lane = match clip {
             super::graphs::EventClipboard::Controller(c) => match c.kind {
                 Some(plumspirit_engine::editor::controllers::ControllerKind::Cc(n)) => {
-                    Some(ScoreLane {
-                        kind: LaneKind::Cc(n),
-                        channel,
-                        points: c.points.clone(),
-                    })
+                    Some(ScoreLane { kind: LaneKind::Cc(n), channel, points: c.points.clone() })
                 }
                 Some(plumspirit_engine::editor::controllers::ControllerKind::PitchBend) => {
-                    Some(ScoreLane {
-                        kind: LaneKind::PitchBend,
-                        channel,
-                        points: c.points.clone(),
-                    })
+                    Some(ScoreLane { kind: LaneKind::PitchBend, channel, points: c.points.clone() })
                 }
                 None => None,
             },
@@ -249,18 +211,14 @@ impl PlumSpiritApp {
         let n = lane.points.len();
         let s = Score {
             ppq,
-            meta: vec![(
-                "created-by".into(),
-                format!("PlumSpirit {}", env!("CARGO_PKG_VERSION")),
-            )],
+            meta: vec![("created-by".into(), format!("PlumSpirit {}", env!("CARGO_PKG_VERSION")))],
             lanes: vec![lane],
             ..Score::default()
         };
         match write_score(&path, &s) {
-            Ok(()) => self.set_status(
-                format!("Saved {n} automation point(s) as {}.", path.display()),
-                StatusKind::Info,
-            ),
+            Ok(()) => {
+                self.set_status(format!("Saved {n} automation point(s) as {}.", path.display()), StatusKind::Info)
+            }
             Err(e) => self.set_status(e, StatusKind::Error),
         }
     }
@@ -269,11 +227,7 @@ impl PlumSpiritApp {
     pub(super) fn open_score_insert(&mut self, path: &Path, anchor: u64) {
         match read_score(path) {
             Ok(s) => {
-                let name = path
-                    .file_stem()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Score")
-                    .to_string();
+                let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Score").to_string();
                 self.score_insert = Some(ScoreInsert::new(s, name, anchor));
             }
             Err(e) => self.set_status(e, StatusKind::Error),
@@ -283,20 +237,12 @@ impl PlumSpiritApp {
     /// Dropped `.psc` files: insert at the pointer (snapped) or the cursor.
     pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .filter(|p| !p.as_os_str().is_empty())
-                .collect()
+            i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect()
         });
         // v0.8: a recording dropped on the window becomes the reference audio.
         if let Some(rec) = dropped.iter().find(|p| super::reference::is_audio_file(p)) {
             if self.open.is_none() {
-                self.set_status(
-                    "Open a project before loading reference audio.",
-                    StatusKind::Warning,
-                );
+                self.set_status("Open a project before loading reference audio.", StatusKind::Warning);
             } else {
                 self.reference_win.pending = Some(rec.clone());
             }
@@ -304,17 +250,12 @@ impl PlumSpiritApp {
         }
         // v0.8: a picture dropped on the window opens in Image to MIDI.
         if let Some(pic) = dropped.iter().find(|p| {
-            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                ["png", "jpg", "jpeg", "bmp", "gif", "webp"]
-                    .iter()
-                    .any(|x| e.eq_ignore_ascii_case(x))
-            })
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| ["png", "jpg", "jpeg", "bmp", "gif", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x)))
         }) {
             if self.open.is_none() {
-                self.set_status(
-                    "Open a project before converting a picture.",
-                    StatusKind::Warning,
-                );
+                self.set_status("Open a project before converting a picture.", StatusKind::Warning);
             } else {
                 let pic = pic.clone();
                 self.open_image_to_midi();
@@ -322,27 +263,26 @@ impl PlumSpiritApp {
             }
             return;
         }
-        let Some(path) = dropped.into_iter().find(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case(PSC_EXTENSION))
-        }) else {
+        // v1.4: a project, MIDI file, FL Studio / Domino / Spiderweb project, Spiderweb shape file or archive dropped
+        // on the window opens as with File ▸ Open.
+        if let Some(file) = dropped.iter().find(|p| super::files::opens_as_file(p)) {
+            self.start_open(file.clone(), ctx);
+            return;
+        }
+        let Some(path) = dropped
+            .into_iter()
+            .find(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(PSC_EXTENSION)))
+        else {
             return;
         };
         if self.open.is_none() {
-            self.set_status(
-                "Open a project before inserting a score.",
-                StatusKind::Warning,
-            );
+            self.set_status("Open a project before inserting a score.", StatusKind::Warning);
             return;
         }
         let snap = self.snap_unit();
         // On the roll's axis, snapped to the song's grid (V09-S11).
         let anchor = match self.roll.pointer.tick {
-            Some(t) => self.to_content(plumspirit_engine::model::timing::snap_floor(
-                self.to_song(t),
-                snap,
-            )),
+            Some(t) => self.to_content(plumspirit_engine::model::timing::snap_floor(self.to_song(t), snap)),
             None => self.edit_cursor(),
         };
         self.open_score_insert(&path, anchor);
@@ -385,26 +325,16 @@ impl PlumSpiritApp {
         }
         si.key = key;
         let ppq = doc.division().musical_ppqn().unwrap_or(960);
-        let dest: Vec<(u32, u8)> = t
-            .subchannels()
-            .entries()
-            .iter()
-            .map(|e| (e.id.0, e.midi_channel))
-            .collect();
+        let dest: Vec<(u32, u8)> = t.subchannels().entries().iter().map(|e| (e.id.0, e.midi_channel)).collect();
         let plan = psc::plan_subs(&si.score, &dest, mapping_of(si.mapping, active_sub));
-        match psc::place(
-            &si.score,
-            si.anchor,
-            ppq,
-            si.semis,
-            &plan,
-            doc.project().keys,
-        ) {
+        match psc::place(&si.score, si.anchor, ppq, si.semis, &plan, doc.project().keys) {
             Ok(mut v) => {
                 if si.automation {
                     psc::apply_velocity_lanes(&si.score, &mut v, si.anchor, ppq);
                 }
-                si.placed = Some(v);
+                si.preview_max_dur = v.iter().map(|note| note.dur).max().unwrap_or(0);
+                si.preview_rev = crate::piano_roll::next_preview_revision();
+                si.placed = Some(std::sync::Arc::new(v));
                 si.plan = Some(plan);
                 si.error = None;
             }
@@ -450,7 +380,7 @@ impl PlumSpiritApp {
                 edit: PreparedEdit::InsertSelected {
                     host: t.host(),
                     base_revision: t.notes.revision(),
-                    records,
+                    records: std::sync::Arc::new(records),
                     subs_track: t.track.id(),
                     new_subs,
                 },
@@ -461,10 +391,7 @@ impl PlumSpiritApp {
             match psc::lane_edits(t, &si.score, si.anchor, ppq, budget) {
                 Ok(edits) => {
                     for e in edits {
-                        ops.push(Operation::Events {
-                            edit: e,
-                            label: "Insert Score",
-                        });
+                        ops.push(Operation::Events { edit: e, label: "Insert Score" });
                     }
                 }
                 Err(e) => {
@@ -479,10 +406,7 @@ impl PlumSpiritApp {
             return;
         }
         let n = placed.len();
-        let op = Operation::Group {
-            ops,
-            label: "Insert Score",
-        };
+        let op = Operation::Group { ops, label: "Insert Score" };
         if self.apply_op(op).is_some() {
             self.set_status(
                 format!(
@@ -503,10 +427,7 @@ impl PlumSpiritApp {
     }
 
     fn event_budget_for_scores(&self) -> usize {
-        let bytes = self
-            .open
-            .as_ref()
-            .map_or(64 << 20, |o| o.history.limits().max_bytes);
+        let bytes = self.open.as_ref().map_or(64 << 20, |o| o.history.limits().max_bytes);
         (bytes / 16).max(1 << 16)
     }
 
@@ -517,14 +438,9 @@ impl PlumSpiritApp {
         };
         let meter = self.meter.as_ref().map(|m| m.1.clone());
         let cursor = self.roll.cursor_tick;
-        // v0.9: transpose across the project's keys (±255 in 256-Key Mode;
-        // `psc::place` refuses a result outside them).
-        let top = i32::from(
-            self.doc()
-                .map_or(plumspirit_engine::model::note::MAX_PITCH, |d| {
-                    d.project().keys.max_pitch()
-                }),
-        );
+        // v0.9: transpose across the project's keys (±255 in 256-Key Mode; `psc::place` refuses a result outside them).
+        let top =
+            i32::from(self.doc().map_or(plumspirit_engine::model::note::MAX_PITCH, |d| d.project().keys.max_pitch()));
         let (mut apply, mut close) = (false, false);
         let mut open = true;
         egui::Window::new(format!("Insert Score — {}", si.name))
@@ -545,11 +461,7 @@ impl PlumSpiritApp {
                 ));
                 ui.horizontal(|ui| {
                     ui.label("Insert at");
-                    ui.add(
-                        crate::ui::stepper::Stepper::new(&mut si.anchor)
-                            .speed(10.0)
-                            .suffix(" ticks"),
-                    );
+                    ui.add(crate::ui::stepper::Stepper::new(&mut si.anchor).speed(10.0).suffix(" ticks"));
                     if let Some(m) = &meter {
                         ui.label(RichText::new(m.format_position(si.anchor)).weak());
                     }
@@ -559,11 +471,7 @@ impl PlumSpiritApp {
                 });
                 ui.horizontal(|ui| {
                     ui.label("Transpose");
-                    ui.add(
-                        crate::ui::stepper::Stepper::new(&mut si.semis)
-                            .range(-top..=top)
-                            .suffix(" st"),
-                    );
+                    ui.add(crate::ui::stepper::Stepper::new(&mut si.semis).range(-top..=top).suffix(" st"));
                 });
                 egui::ComboBox::from_label("Subchannels")
                     .selected_text(MAPPING_NAMES[si.mapping.min(MAPPING_NAMES.len() - 1)])
@@ -578,23 +486,14 @@ impl PlumSpiritApp {
                 if let Some(p) = &si.plan
                     && !p.create.is_empty()
                 {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} new subchannel(s) will be created.",
-                            p.create.len()
-                        ))
-                        .weak(),
-                    );
+                    ui.label(RichText::new(format!("{} new subchannel(s) will be created.", p.create.len())).weak());
                 }
                 ui.checkbox(&mut si.preview, "Preview");
                 if let Some(e) = &si.error {
                     ui.colored_label(ui.visuals().error_fg_color, e);
                 }
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(si.error.is_none(), egui::Button::new("Apply"))
-                        .clicked()
-                    {
+                    if ui.add_enabled(si.error.is_none(), egui::Button::new("Apply")).clicked() {
                         apply = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -619,13 +518,13 @@ pub fn score_preview(si: &Option<ScoreInsert>) -> Option<crate::piano_roll::Tool
     if !si.preview || si.error.is_some() {
         return None;
     }
-    let notes = si.placed.as_deref()?;
+    let notes = si.placed.as_ref()?;
     Some(crate::piano_roll::ToolPreview::Run {
-        notes,
-        extra: &[],
-        max_dur: notes.iter().map(|n| n.dur).max().unwrap_or(0),
+        notes: crate::piano_roll::RunNotes::Notes(notes.clone()),
+        extra: None,
+        max_dur: si.preview_max_dur,
         all: false,
-        rev: 0,
+        rev: si.preview_rev,
     })
 }
 

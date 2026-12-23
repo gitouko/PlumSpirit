@@ -1,9 +1,8 @@
 //! Bounded developer log.
 //!
-//! Log lines go to `plumspirit.log` in the configuration directory (the previous
-//! session's log is kept as `plumspirit.previous.log`). Each session writes at most
-//! [`MAX_LOG_BYTES`]; after that only errors are written, so a runaway warning can
-//! never create a multi-gigabyte log. Nothing per-note is ever logged.
+//! Log lines go to `plumspirit.log` in the configuration directory (the previous session's log is kept as
+//! `plumspirit.previous.log`). Each session writes at most [`MAX_LOG_BYTES`]; after that only errors are written, so a
+//! runaway warning can never create a multi-gigabyte log. Nothing per-note is ever logged.
 //!
 //! Debug builds also mirror log lines to stderr.
 
@@ -30,21 +29,15 @@ struct Inner {
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         let target = metadata.target();
-        // The binary crate is named after the executable ("PlumSpirit"), the engine
-        // is "plumspirit_engine".
-        let ours =
-            target.starts_with(env!("CARGO_CRATE_NAME")) || target.starts_with("plumspirit_engine");
+        // The binary crate is named after the executable ("PlumSpirit"), the engine is "plumspirit_engine".
+        let ours = target.starts_with(env!("CARGO_CRATE_NAME")) || target.starts_with("plumspirit_engine");
         // egui-winit reports every Ctrl+V while the system clipboard holds no text as
         // an error; PlumSpirit's note clipboard is internal, so that is expected.
         if target == "egui_winit::clipboard" {
             return false;
         }
         // Our own messages at info+, dependencies only at warn+.
-        if ours {
-            metadata.level() <= Level::Info
-        } else {
-            metadata.level() <= Level::Warn
-        }
+        if ours { metadata.level() <= Level::Info } else { metadata.level() <= Level::Warn }
     }
 
     fn log(&self, record: &Record<'_>) {
@@ -64,19 +57,14 @@ impl Log for FileLogger {
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
-        let Inner {
-            file,
-            written,
-            capped,
-        } = &mut *inner;
+        let Inner { file, written, capped } = &mut *inner;
         let Some(f) = file.as_mut() else {
             return;
         };
         if *written + line.len() as u64 > MAX_LOG_BYTES && record.level() > Level::Error {
             if !*capped {
                 *capped = true;
-                let _ = f
-                    .write_all(b"[log size limit reached; only errors are recorded from now on]\n");
+                let _ = f.write_all(b"[log size limit reached; only errors are recorded from now on]\n");
             }
             return;
         }
@@ -105,23 +93,11 @@ pub fn init(config_dir: Option<&Path>) -> Option<PathBuf> {
         if current.exists() {
             let _ = fs::rename(&current, &previous);
         }
-        let f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&current)
-            .ok()?;
+        let f = OpenOptions::new().create(true).write(true).truncate(true).open(&current).ok()?;
         path = Some(current);
         Some(f)
     });
-    let logger = FileLogger {
-        inner: Mutex::new(Inner {
-            file,
-            written: 0,
-            capped: false,
-        }),
-        started: Instant::now(),
-    };
+    let logger = FileLogger { inner: Mutex::new(Inner { file, written: 0, capped: false }), started: Instant::now() };
     if log::set_boxed_logger(Box::new(logger)).is_ok() {
         log::set_max_level(LevelFilter::Info);
     }
@@ -133,14 +109,7 @@ mod tests {
     use super::*;
 
     fn logger() -> FileLogger {
-        FileLogger {
-            inner: Mutex::new(Inner {
-                file: None,
-                written: 0,
-                capped: false,
-            }),
-            started: Instant::now(),
-        }
+        FileLogger { inner: Mutex::new(Inner { file: None, written: 0, capped: false }), started: Instant::now() }
     }
 
     fn enabled(target: &str, level: Level) -> bool {

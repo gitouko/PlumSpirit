@@ -1,15 +1,12 @@
 //! The marker band above the ruler: point markers and chapter spans of the
 //! Conductor, drawn on the roll's horizontal axis.
 //!
-//! Drawing is bounded by the width of the view, not by the number of markers:
-//! markers are sorted by start, so after laying out one marker the next one
-//! looked at is found by binary search a few pixels further right. The markers
-//! in between are merged: counted ("+N close together"), except the chapter
-//! among them that reaches furthest, which is drawn too — so at most two entries
-//! per few pixels are laid out and drawn, and each is looked up by position (no
-//! search by id). Chapters that began before the view are found through the
-//! Conductor's reach index. Overlapping chapters are stacked on up to
-//! [`LEVELS`] thin bars.
+//! Drawing is bounded by the width of the view, not by the number of markers: markers are sorted by start, so after
+//! laying out one marker the next one looked at is found by binary search a few pixels further right. The markers in
+//! between are merged: counted ("+N close together"), except the chapter among them that reaches furthest, which is
+//! drawn too — so at most two entries per few pixels are laid out and drawn, and each is looked up by position (no
+//! search by id). Chapters that began before the view are found through the Conductor's reach index. Overlapping
+//! chapters are stacked on up to [`LEVELS`] thin bars.
 
 use crate::ui::theme::{Palette, size};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2};
@@ -62,9 +59,8 @@ pub struct BandLayout {
 }
 
 impl BandLayout {
-    /// Labels are measured while drawing, after this frame's hit tests ran, so
-    /// the hit tests use the previous frame's label rectangles for markers that
-    /// are laid out exactly as before (the usual case: the view did not move).
+    /// Labels are measured while drawing, after this frame's hit tests ran, so the hit tests use the previous frame's
+    /// label rectangles for markers that are laid out exactly as before (the usual case: the view did not move).
     /// O(markers laid out).
     pub fn inherit_labels(&mut self, previous: &BandLayout) {
         if self.placed.len() != previous.placed.len() {
@@ -91,12 +87,7 @@ fn x_of(time: &TimeAxis, band: Rect, tick: u64) -> f32 {
 }
 
 /// Lays out the markers visible in `band`.
-pub fn layout(
-    conductor: &Conductor,
-    time: &TimeAxis,
-    band: Rect,
-    preview: Option<Preview>,
-) -> BandLayout {
+pub fn layout(conductor: &Conductor, time: &TimeAxis, band: Rect, preview: Option<Preview>) -> BandLayout {
     let mut out = BandLayout::default();
     let (t0, t1) = time.visible_range(f64::from(band.width()));
     let markers = conductor.markers();
@@ -114,39 +105,16 @@ pub fn layout(
         match e {
             Some(e) => {
                 let x1 = x_of(time, band, e).max(x0 + 1.0);
-                let level = (0..LEVELS)
-                    .find(|&l| level_end[l] < x0 - 2.0)
-                    .unwrap_or(LEVELS - 1);
+                let level = (0..LEVELS).find(|&l| level_end[l] < x0 - 2.0).unwrap_or(LEVELS - 1);
                 level_end[level] = level_end[level].max(x1);
-                out.placed.push(Placed {
-                    id: m.id,
-                    index,
-                    x0,
-                    x1,
-                    chapter: true,
-                    level,
-                    label: None,
-                });
+                out.placed.push(Placed { id: m.id, index, x0, x1, chapter: true, level, label: None });
             }
-            None => out.placed.push(Placed {
-                id: m.id,
-                index,
-                x0,
-                x1: x0,
-                chapter: false,
-                level: 0,
-                label: None,
-            }),
+            None => out.placed.push(Placed { id: m.id, index, x0, x1: x0, chapter: false, level: 0, label: None }),
         }
     };
-    // Chapters that began before the view and reach into it (at most
-    // MAX_SPANNING of them are drawn).
+    // Chapters that began before the view and reach into it (at most MAX_SPANNING of them are drawn).
     let first_inside = markers.partition_point(|m| m.start < t0);
-    for (index, _) in conductor
-        .markers_in_range_indexed(t0, t1)
-        .take_while(|(_, m)| m.start < t0)
-        .take(MAX_SPANNING)
-    {
+    for (index, _) in conductor.markers_in_range_indexed(t0, t1).take_while(|(_, m)| m.start < t0).take(MAX_SPANNING) {
         place(&mut out, index);
     }
     // Markers starting inside the view, skipping ahead by a few pixels each time.
@@ -157,15 +125,11 @@ pub fn layout(
         let m = &markers[i];
         place(&mut out, i);
         let next_tick = m.start.saturating_add(gap_ticks);
-        let j = markers
-            .partition_point(|x| x.start < next_tick)
-            .clamp(i + 1, end);
+        let j = markers.partition_point(|x| x.start < next_tick).clamp(i + 1, end);
         // Of the markers merged into this one, the chapter reaching furthest is
         // drawn as well (a long chapter is not hidden by a short neighbour).
         let reach = m.end.unwrap_or(m.start);
-        let longest = (i + 1..j)
-            .filter(|&k| markers[k].end.is_some_and(|e| e > reach))
-            .max_by_key(|&k| markers[k].end);
+        let longest = (i + 1..j).filter(|&k| markers[k].end.is_some_and(|e| e > reach)).max_by_key(|&k| markers[k].end);
         out.hidden += (j - i - 1) - usize::from(longest.is_some());
         if let Some(k) = longest {
             place(&mut out, k);
@@ -184,20 +148,11 @@ pub fn layout(
 
 /// Draws the band. `selected` is highlighted.
 pub fn draw(
-    p: &Painter,
-    band: Rect,
-    conductor: &Conductor,
-    layout: &mut BandLayout,
-    pal: &Palette,
-    selected: Option<u32>,
+    p: &Painter, band: Rect, conductor: &Conductor, layout: &mut BandLayout, pal: &Palette, selected: Option<u32>,
     hovered: Option<u32>,
 ) {
     p.rect_filled(band, 0.0, pal.panel_bg);
-    p.hline(
-        band.x_range(),
-        band.bottom() - 0.5,
-        Stroke::new(1.0, pal.panel_border),
-    );
+    p.hline(band.x_range(), band.bottom() - 0.5, Stroke::new(1.0, pal.panel_border));
     let font = FontId::proportional(size::SMALL);
     let bar_top = band.top() + 14.0;
     let mut label_right = f32::NEG_INFINITY;
@@ -228,35 +183,16 @@ pub fn draw(
             let y = bar_top + it.level as f32 * 2.0;
             let x0 = it.x0.max(band.left() - 2.0);
             let x1 = it.x1.min(band.right() + 2.0);
-            let fill = if active {
-                pal.accent
-            } else {
-                color.gamma_multiply(0.7)
-            };
-            p.rect_filled(
-                Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + 2.0)),
-                0.0,
-                fill,
-            );
-            for (x, visible) in [
-                (it.x0, it.x0 >= band.left() - 1.0),
-                (it.x1, it.x1 <= band.right() + 1.0),
-            ] {
+            let fill = if active { pal.accent } else { color.gamma_multiply(0.7) };
+            p.rect_filled(Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + 2.0)), 0.0, fill);
+            for (x, visible) in [(it.x0, it.x0 >= band.left() - 1.0), (it.x1, it.x1 <= band.right() + 1.0)] {
                 if visible {
-                    p.vline(
-                        x.round() + 0.5,
-                        (band.top() + 3.0)..=(band.bottom() - 1.0),
-                        Stroke::new(1.0, fill),
-                    );
+                    p.vline(x.round() + 0.5, (band.top() + 3.0)..=(band.bottom() - 1.0), Stroke::new(1.0, fill));
                 }
             }
         } else {
             let x = it.x0.round() + 0.5;
-            p.vline(
-                x,
-                (band.top() + 2.0)..=(band.bottom() - 1.0),
-                Stroke::new(1.0, color),
-            );
+            p.vline(x, (band.top() + 2.0)..=(band.bottom() - 1.0), Stroke::new(1.0, color));
             p.add(Shape::convex_polygon(
                 vec![
                     Pos2::new(x, band.top() + 2.0),
@@ -269,24 +205,11 @@ pub fn draw(
         }
         // Label: after the flag / at the chapter start (or the band's left edge for
         // a chapter that began earlier); skipped where it would overlap another.
-        let lx = if it.chapter {
-            it.x0.max(band.left() + 2.0) + 3.0
-        } else {
-            it.x0 + 7.0
-        };
-        if lx >= label_right + 4.0
-            && lx < band.right() - 12.0
-            && (!it.chapter || it.level == 0 || active)
-        {
-            let max_w = if it.chapter {
-                (it.x1 - lx - 2.0).clamp(24.0, 240.0)
-            } else {
-                160.0
-            };
-            let mut job =
-                egui::text::LayoutJob::simple_singleline(m.title.clone(), font.clone(), color);
-            job.wrap =
-                egui::text::TextWrapping::truncate_at_width(max_w.min(band.right() - lx - 2.0));
+        let lx = if it.chapter { it.x0.max(band.left() + 2.0) + 3.0 } else { it.x0 + 7.0 };
+        if lx >= label_right + 4.0 && lx < band.right() - 12.0 && (!it.chapter || it.level == 0 || active) {
+            let max_w = if it.chapter { (it.x1 - lx - 2.0).clamp(24.0, 240.0) } else { 160.0 };
+            let mut job = egui::text::LayoutJob::simple_singleline(m.title.clone(), font.clone(), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.min(band.right() - lx - 2.0));
             let galley = p.layout_job(job);
             let r = Rect::from_min_size(Pos2::new(lx, band.top() + 1.0), galley.size());
             p.galley(r.min, galley, color);
@@ -305,8 +228,7 @@ pub fn draw(
     }
 }
 
-/// Marker under `pos`: point markers first, then the selected chapter, then the
-/// innermost chapter.
+/// Marker under `pos`: point markers first, then the selected chapter, then the innermost chapter.
 pub fn hit(layout: &BandLayout, pos: Pos2, selected: Option<u32>) -> Option<(u32, MarkerPart)> {
     let mut best: Option<(u32, MarkerPart, i32)> = None;
     for it in &layout.placed {
@@ -359,22 +281,13 @@ pub struct SignatureLabels {
     pub bar_labels: Vec<Rect>,
 }
 
-/// Draws time-signature labels in the ruler at their ticks (collision-aware:
-/// a label that would overlap the previous one is skipped). Returns the drawn
-/// labels so bar numbers can avoid them.
+/// Draws time-signature labels in the ruler at their ticks (collision-aware: a label that would overlap the previous
+/// one is skipped). Returns the drawn labels so bar numbers can avoid them.
 pub fn draw_signatures(
-    p: &Painter,
-    ruler: Rect,
-    time: &TimeAxis,
-    conductor: &Conductor,
-    meter: &plumspirit_engine::view::grid::MeterMap,
-    pal: &Palette,
-    selected: Option<u32>,
+    p: &Painter, ruler: Rect, time: &TimeAxis, conductor: &Conductor, meter: &plumspirit_engine::view::grid::MeterMap,
+    pal: &Palette, selected: Option<u32>,
 ) -> SignatureLabels {
-    let mut out = SignatureLabels {
-        rects: Vec::new(),
-        bar_labels: Vec::new(),
-    };
+    let mut out = SignatureLabels { rects: Vec::new(), bar_labels: Vec::new() };
     let (t0, t1) = time.visible_range(f64::from(ruler.width()));
     let sigs = conductor.time_signatures();
     let font = FontId::proportional(size::SMALL);
@@ -391,21 +304,13 @@ pub fn draw_signatures(
         }
         let line_x = ruler.left() + time.tick_to_x(s.tick) as f32;
         let x = line_x.max(ruler.left() + 1.0);
-        // The bar number of the change comes first (the ruler skips its own
-        // label there), then the signature.
-        let bar = if line_x >= ruler.left() {
-            meter.bar_beat(s.tick).map(|b| b.0.to_string())
-        } else {
-            None
-        };
+        // The bar number of the change comes first (the ruler skips its own label there), then the signature.
+        let bar = if line_x >= ruler.left() { meter.bar_beat(s.tick).map(|b| b.0.to_string()) } else { None };
         let bar_galley = bar.map(|b| p.layout_no_wrap(b, font.clone(), pal.ruler_text));
         let bar_w = bar_galley.as_ref().map_or(0.0, |g| g.size().x + 4.0);
         let text = s.label();
         let galley = p.layout_no_wrap(text, font.clone(), pal.accent);
-        let r = Rect::from_min_size(
-            Pos2::new(x + 2.0 + bar_w, ruler.top() + 2.0),
-            galley.size() + Vec2::new(6.0, 1.0),
-        );
+        let r = Rect::from_min_size(Pos2::new(x + 2.0 + bar_w, ruler.top() + 2.0), galley.size() + Vec2::new(6.0, 1.0));
         if r.left() - bar_w >= right + 2.0 && r.right() < ruler.right() - 2.0 {
             if let Some(g) = bar_galley {
                 let br = Rect::from_min_size(Pos2::new(x + 3.0, ruler.top() + 3.0), g.size());
@@ -413,11 +318,7 @@ pub fn draw_signatures(
                 out.bar_labels.push(br);
             }
             let active = selected == Some(s.id);
-            let (bg, fg) = if active {
-                (pal.accent, pal.panel_bg)
-            } else {
-                (pal.accent_weak, pal.text)
-            };
+            let (bg, fg) = if active { (pal.accent, pal.panel_bg) } else { (pal.accent_weak, pal.text) };
             p.rect_filled(r, 0.0, bg);
             p.galley(r.min + Vec2::new(3.0, 0.5), galley, fg);
             right = r.right();
@@ -474,12 +375,9 @@ mod tests {
         let l = layout(&c, &time, band, None);
         assert!(l.placed.len() <= 400, "{}", l.placed.len());
         assert_eq!(l.placed.len() + l.hidden, 100_001);
-        // Dense chapters are merged too (it once laid out and looked up every
-        // chapter by id: 7 s per frame for 50,000 chapters); the longest of each
-        // merged group stays visible.
-        let chapters: Vec<(u64, Option<u64>)> = (0..200_000u64)
-            .map(|t| (t, Some(t + 1 + (t % 7) * 1000)))
-            .collect();
+        // Dense chapters are merged too (it once laid out and looked up every chapter by id: 7 s per frame for 50,000
+        // chapters); the longest of each merged group stays visible.
+        let chapters: Vec<(u64, Option<u64>)> = (0..200_000u64).map(|t| (t, Some(t + 1 + (t % 7) * 1000))).collect();
         let c = conductor(&chapters);
         let l = layout(&c, &time, band, None);
         assert!(l.placed.len() <= 800, "{}", l.placed.len());
@@ -501,37 +399,17 @@ mod tests {
         let band = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, BAND_HEIGHT));
         let time = TimeAxis::new(0, 1.0);
         let l = layout(&c, &time, band, None);
-        let levels: Vec<usize> = l
-            .placed
-            .iter()
-            .filter(|p| p.chapter)
-            .map(|p| p.level)
-            .collect();
+        let levels: Vec<usize> = l.placed.iter().filter(|p| p.chapter).map(|p| p.level).collect();
         assert_eq!(levels, vec![0, 1]);
-        assert_eq!(
-            hit(&l, Pos2::new(50.0, 10.0), None),
-            Some((10, MarkerPart::Point))
-        );
-        assert_eq!(
-            hit(&l, Pos2::new(101.0, 10.0), None),
-            Some((11, MarkerPart::Start))
-        );
-        assert_eq!(
-            hit(&l, Pos2::new(598.0, 10.0), None),
-            Some((11, MarkerPart::End))
-        );
-        assert_eq!(
-            hit(&l, Pos2::new(800.0, 10.0), None),
-            Some((12, MarkerPart::Body))
-        );
+        assert_eq!(hit(&l, Pos2::new(50.0, 10.0), None), Some((10, MarkerPart::Point)));
+        assert_eq!(hit(&l, Pos2::new(101.0, 10.0), None), Some((11, MarkerPart::Start)));
+        assert_eq!(hit(&l, Pos2::new(598.0, 10.0), None), Some((11, MarkerPart::End)));
+        assert_eq!(hit(&l, Pos2::new(800.0, 10.0), None), Some((12, MarkerPart::Body)));
         assert_eq!(hit(&l, Pos2::new(950.0, 10.0), None), None);
         // A chapter that started before the view is still found.
         let time = TimeAxis::new(400, 1.0);
         let l = layout(&c, &time, band, None);
-        assert_eq!(
-            hit(&l, Pos2::new(10.0, 10.0), None).map(|h| h.1),
-            Some(MarkerPart::Body)
-        );
+        assert_eq!(hit(&l, Pos2::new(10.0, 10.0), None).map(|h| h.1), Some(MarkerPart::Body));
     }
 
     #[test]
@@ -541,10 +419,7 @@ mod tests {
         let time = TimeAxis::new(0, 1.0);
         // Frame 1: drawing measured the label "M0" right of the flag.
         let mut drawn = layout(&c, &time, band, None);
-        drawn.placed[0].label = Some(Rect::from_min_size(
-            Pos2::new(107.0, 1.0),
-            Vec2::new(30.0, 12.0),
-        ));
+        drawn.placed[0].label = Some(Rect::from_min_size(Pos2::new(107.0, 1.0), Vec2::new(30.0, 12.0)));
         let on_label = Pos2::new(125.0, 8.0);
         // Frame 2: a fresh layout has no labels until drawn again, but inherits
         // them for hit testing while nothing moved.

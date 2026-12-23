@@ -22,14 +22,8 @@ impl Rig {
         Self::new_with_keys(false)
     }
     pub(in crate::app) fn new_with_keys(extended: bool) -> Self {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "plumspirit-view-frame-test-{}-{nonce}",
-            std::process::id()
-        ));
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("plumspirit-view-frame-test-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(root.join("source")).unwrap();
         std::fs::write(
             root.join("source/plum-plugin.toml"),
@@ -80,18 +74,11 @@ end}
                 group: 0,
             })
             .collect();
-        doc.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&notes, false)
-            .unwrap();
+        doc.track_mut(0).unwrap().notes.insert_sorted_batch(&notes, false).unwrap();
         let mut h = Harness::new(doc);
         let mut m = PluginManager::new(Some(root.join("plugins")), Scripts::default());
         m.set_data_root(Some(root.join("data")));
-        let mut prefs = PluginPrefs {
-            folder: Some(root.join("plugins")),
-            ..Default::default()
-        };
+        let mut prefs = PluginPrefs { folder: Some(root.join("plugins")), ..Default::default() };
         m.install(&root.join("source"), false, &mut prefs).unwrap();
         assert!(prefs.installed[ID].granted.is_empty());
         for cap in ["ui.overlay", "project.read", "playback.read"] {
@@ -103,17 +90,7 @@ end}
         h.app.lua_plugins_started = true;
         let mut r = Self { h, root };
         let end = Instant::now() + Duration::from_secs(5);
-        while r
-            .h
-            .app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .status
-            != Status::Ready
-        {
+        while r.h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().status != Status::Ready {
             r.h.app.poll_lua_plugins(&r.h.ctx);
             assert!(Instant::now() < end);
             std::thread::sleep(Duration::from_millis(2));
@@ -131,16 +108,8 @@ impl Drop for Rig {
             m.stop_all(&self.h.app.settings.lua_plugins);
         }
         let root = self.root.canonicalize().unwrap();
-        assert_eq!(
-            root.parent(),
-            Some(std::env::temp_dir().canonicalize().unwrap().as_path())
-        );
-        assert!(
-            root.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("plumspirit-view-frame-test-")
-        );
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with("plumspirit-view-frame-test-"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -154,16 +123,10 @@ fn native_app_captures_only_visible_authorized_roll_and_player_and_fences_zoom_r
         r.frame(1280.0, 1.0);
     }
     assert!(r.h.app.lua_views.enabled, "authorized capture flag");
-    assert_eq!(
-        r.h.app.main_view,
-        MainView::PianoRoll,
-        "native view is visible"
-    );
+    assert_eq!(r.h.app.main_view, MainView::PianoRoll, "native view is visible");
     assert!(r.h.app.roll.view_frame().is_some(), "roll actually drawn");
     let first = r.h.app.lua_view_snapshots()[0].expect("native roll frame");
-    let Facts::Roll(f) = first.facts else {
-        unreachable!()
-    };
+    let Facts::Roll(f) = first.facts else { unreachable!() };
     assert!(f.matches(r.h.doc()));
     assert_eq!(f.track, r.h.doc().track(0).unwrap().id());
     assert_eq!(f.rect, r.h.app.roll.notes_rect().unwrap());
@@ -185,21 +148,14 @@ fn native_app_captures_only_visible_authorized_roll_and_player_and_fences_zoom_r
     let views = r.h.app.lua_view_snapshots();
     assert!(views[0].is_none());
     let player = views[1].expect("native Player frame");
-    let Facts::Player(f) = player.facts else {
-        unreachable!()
-    };
+    let Facts::Player(f) = player.facts else { unreachable!() };
     assert!(f.rect.contains_rect(f.rain) && f.rect.contains_rect(f.keyboard));
     assert_eq!(f.keys, 128);
     r.h.app.settings.player.enabled = false;
     r.h.app.main_view = MainView::TrackList;
     r.frame(1280.0, 1.0);
     assert_eq!(r.h.app.lua_view_snapshots(), [None, None]);
-    r.h.app.lua_plugins.as_mut().unwrap().set_granted(
-        ID,
-        "ui.overlay",
-        false,
-        &mut r.h.app.settings.lua_plugins,
-    );
+    r.h.app.lua_plugins.as_mut().unwrap().set_granted(ID, "ui.overlay", false, &mut r.h.app.settings.lua_plugins);
     r.h.app.main_view = MainView::PianoRoll;
     r.frame(1280.0, 1.0);
     assert!(!r.h.app.lua_views.enabled);
@@ -207,18 +163,11 @@ fn native_app_captures_only_visible_authorized_roll_and_player_and_fences_zoom_r
     assert_eq!(r.h.app.lua_view_snapshots(), [None, None]);
     assert_eq!(r.h.app.lua_observation_stamp(), stamp);
     assert_eq!(r.h.doc().note_count(), 1000);
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-        before
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), before);
 }
 #[test]
 fn default_disabled_native_capture_leaves_view_metadata_empty() {
-    let mut h = Harness::new(PlumDocument::new_project(
-        "No overlay permissions".into(),
-        Bpm::DEFAULT,
-        960,
-    ));
+    let mut h = Harness::new(PlumDocument::new_project("No overlay permissions".into(), Bpm::DEFAULT, 960));
     h.app_frame(egui::vec2(1280.0, 800.0), 1.0);
     h.app.main_view = MainView::PianoRoll;
     h.app_frame(egui::vec2(1280.0, 800.0), 1.0);
@@ -235,17 +184,10 @@ fn native_project_edit_rejects_old_rendered_geometry_until_a_new_frame_is_drawn(
     r.h.app
         .apply_op(plumspirit_engine::history::Operation::InsertNote {
             track: plumspirit_engine::editor::NoteTarget::Track(0),
-            record: NoteRecord::new(
-                120001,
-                120,
-                NoteAttrs::new(72, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-            ),
+            record: NoteRecord::new(120001, 120, NoteAttrs::new(72, 100, 0, 0, NoteOffKind::NoteOff).unwrap()),
         })
         .unwrap();
-    assert!(
-        r.h.app.lua_view_snapshots()[0].is_none(),
-        "old rendered context cannot name the edited document"
-    );
+    assert!(r.h.app.lua_view_snapshots()[0].is_none(), "old rendered context cannot name the edited document");
     let world = r.h.app.lua_world(true).unwrap();
     assert!(world.info.views[0].is_none());
     drop(world);
@@ -260,12 +202,7 @@ fn native_manager_project_close_releases_retained_pixels_even_without_a_lua_clos
     let mut r = Rig::new();
     let run = |r: &mut Rig, command: &str, expected: &str| {
         let world = r.h.app.lua_world(true).unwrap();
-        r.h.app
-            .lua_plugins
-            .as_mut()
-            .unwrap()
-            .run_command(ID, command, Some(world))
-            .unwrap();
+        r.h.app.lua_plugins.as_mut().unwrap().run_command(ID, command, Some(world)).unwrap();
         let end = Instant::now() + Duration::from_secs(5);
         loop {
             r.h.app.poll_lua_plugins(&r.h.ctx);
@@ -273,11 +210,7 @@ fn native_manager_project_close_releases_retained_pixels_even_without_a_lua_clos
             if !p.is_busy() && p.log.lines().any(|l| l.text.contains(expected)) {
                 break;
             }
-            assert!(
-                Instant::now() < end,
-                "logs {:?}",
-                p.log.lines().map(|l| l.text.clone()).collect::<Vec<_>>()
-            );
+            assert!(Instant::now() < end, "logs {:?}", p.log.lines().map(|l| l.text.clone()).collect::<Vec<_>>());
             std::thread::sleep(Duration::from_millis(2));
         }
     };

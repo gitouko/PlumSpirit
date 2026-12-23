@@ -1,32 +1,26 @@
 //! Non-destructive track corrections (Track Properties).
 //!
-//! A track's tick, key and gate corrections and its key range never change the
-//! notes stored in the project. They are resolved against the Conductor's time
-//! signatures ([`Correction::resolve`]) and applied **once**, on the fly, by
-//! playback and — unless the user exports the original data — by MIDI export.
-//! Because the stored notes stay the original ones, saving and reopening a
-//! project (or exporting it again) can never apply a correction twice.
+//! A track's tick, key and gate corrections and its key range never change the notes stored in the project. They are
+//! resolved against the Conductor's time signatures ([`Correction::resolve`]) and applied **once**, on the fly, by
+//! playback and — unless the user exports the original data — by MIDI export. Because the stored notes stay the
+//! original ones, saving and reopening a project (or exporting it again) can never apply a correction twice.
 //!
 //! Policy (documented in `docs/ARCHITECTURE.md`):
 //!
-//! * The tick, key and gate corrections apply to notes that **start at or after
-//!   the correction start** (the first tick of the chosen measure; measure 1 =
-//!   the whole track). The tick correction also moves the track's channel
-//!   events (controllers, program changes, pitch bend) from that point on, so
-//!   they stay aligned with the notes; meta events (names, text) stay put.
+//! * The tick, key and gate corrections apply to notes that **start at or after the correction start** (the first tick
+//!   of the chosen measure; measure 1 = the whole track). The tick correction also moves the track's channel events
+//!   (controllers, program changes, pitch bend) from that point on, so they stay aligned with the notes; meta events
+//!   (names, text) stay put.
 //! * A note or event that the tick correction would move before tick 0 is
 //!   placed at tick 0 (its length is kept) and counted in the report.
-//! * The key correction transposes; a note it would move outside the project's
-//!   keys (0–127, or 0–255 in 256-Key Mode) is never wrapped: playback skips
-//!   it and export refuses until the correction or the notes change (both are
+//! * The key correction transposes; a note it would move outside the project's keys (0–127, or 0–255 in 256-Key Mode)
+//!   is never wrapped: playback skips it and export refuses until the correction or the notes change (both are
 //!   reported).
 //! * The gate correction scales lengths by a percentage (rounded half up, never
 //!   below one tick for a note that had a length).
-//! * The key range filters every note of the track by its sounding pitch (after
-//!   the key correction): notes outside it are not played and, when corrections
-//!   are applied, not exported; they stay in the project. A range ending at
-//!   127 (the standard default) reaches the project's top key (255 in 256-Key
-//!   Mode), like the transform boundary policies.
+//! * The key range filters every note of the track by its sounding pitch (after the key correction): notes outside it
+//!   are not played and, when corrections are applied, not exported; they stay in the project. A range ending at 127
+//!   (the standard default) reaches the project's top key (255 in 256-Key Mode), like the transform boundary policies.
 
 use super::events::{RawEvent, RawKind};
 use super::note::NoteRecord;
@@ -44,8 +38,7 @@ pub struct Correction {
     pub gate: GatePercent,
     /// Inclusive range of sounding pitches.
     pub range: (u8, u8),
-    /// The project's highest key (127, or 255 in 256-Key Mode): the key
-    /// correction never moves a note above it.
+    /// The project's highest key (127, or 255 in 256-Key Mode): the key correction never moves a note above it.
     pub top: u8,
 }
 
@@ -63,22 +56,14 @@ pub enum Corrected {
 }
 
 impl Correction {
-    /// The correction of `props` at the project's meter in a project of key
-    /// range `keys`, or `None` when nothing is corrected. Without musical
-    /// timing (SMPTE) the measure has no meaning and corrections apply to the
-    /// whole track.
-    pub fn resolve(
-        props: &TrackProps,
-        meter: &MeterMap,
-        keys: super::project::KeyRange,
-    ) -> Option<Correction> {
+    /// The correction of `props` at the project's meter in a project of key range `keys`, or `None` when nothing is
+    /// corrected. Without musical timing (SMPTE) the measure has no meaning and corrections apply to the whole track.
+    pub fn resolve(props: &TrackProps, meter: &MeterMap, keys: super::project::KeyRange) -> Option<Correction> {
         if !props.corrects() {
             return None;
         }
         let from_tick = if meter.is_musical() {
-            meter
-                .measure_start(u64::from(props.correction_from_measure.max(1)))
-                .unwrap_or(u64::MAX)
+            meter.measure_start(u64::from(props.correction_from_measure.max(1))).unwrap_or(u64::MAX)
         } else {
             0
         };
@@ -90,14 +75,7 @@ impl Correction {
             keys: props.key_correction,
             gate: props.gate,
             // The standard top key stands for the project's top key.
-            range: (
-                lo,
-                if hi == super::note::MAX_PITCH {
-                    top
-                } else {
-                    hi
-                },
-            ),
+            range: (lo, if hi == super::note::MAX_PITCH { top } else { hi }),
             top,
         })
     }
@@ -112,19 +90,14 @@ impl Correction {
         self.ticks == 0 && self.keys == 0 && self.gate.is_identity()
     }
 
-    /// The corrected tick of an event at `tick` (clamped at 0; `true` when it
-    /// was).
+    /// The corrected tick of an event at `tick` (clamped at 0; `true` when it was).
     #[inline]
     pub fn shift(&self, tick: u64) -> (u64, bool) {
         if !self.applies_at(tick) || self.ticks == 0 {
             return (tick, false);
         }
         let t = i128::from(tick) + i128::from(self.ticks);
-        if t < 0 {
-            (0, true)
-        } else {
-            (u64::try_from(t).unwrap_or(u64::MAX), false)
-        }
+        if t < 0 { (0, true) } else { (u64::try_from(t).unwrap_or(u64::MAX), false) }
     }
 
     /// The note as it plays.
@@ -135,10 +108,7 @@ impl Correction {
             return if p < self.range.0 || p > self.range.1 {
                 Corrected::OutsideRange
             } else {
-                Corrected::Note {
-                    note: r,
-                    clamped: false,
-                }
+                Corrected::Note { note: r, clamped: false }
             };
         }
         let pitch = i16::from(r.attrs.pitch()) + self.keys;
@@ -161,19 +131,12 @@ impl Correction {
             Err(_) => return Corrected::PitchOverflow,
         };
         Corrected::Note {
-            note: NoteRecord {
-                start_tick: start,
-                duration_ticks: dur,
-                attrs,
-                sub: r.sub,
-                group: r.group,
-            },
+            note: NoteRecord { start_tick: start, duration_ticks: dur, attrs, sub: r.sub, group: r.group },
             clamped,
         }
     }
 
-    /// Short description for reports ("+120 ticks from measure 5, +12 semitones,
-    /// gate 50%, keys C2–C6").
+    /// Short description for reports ("+120 ticks from measure 5, +12 semitones, gate 50%, keys C2–C6").
     pub fn describe(props: &TrackProps) -> String {
         let mut parts = Vec::new();
         if props.tick_correction != 0 {
@@ -263,25 +226,15 @@ impl CorrectionReport {
     }
 }
 
-/// Checks what `c` does to `track` (O(notes) — for Apply, export and the
-/// playback report, never per frame).
+/// Checks what `c` does to `track` (O(notes) — for Apply, export and the playback report, never per frame).
 pub fn check(track: &Track, index: usize, c: &Correction) -> CorrectionReport {
-    check_parts(
-        track.id(),
-        index,
-        c,
-        track.notes.iter().map(|n| n.record()),
-        track.events.events().iter().copied(),
-    )
+    check_parts(track.id(), index, c, track.notes.iter().map(|n| n.record()), track.events.events().iter().copied())
 }
 
 /// [`check`] of a track whose notes and events are given (v0.9: a clip
 /// track's placed notes, muted ones included, and its placed events).
 pub fn check_parts(
-    id: TrackId,
-    index: usize,
-    c: &Correction,
-    notes: impl Iterator<Item = NoteRecord>,
+    id: TrackId, index: usize, c: &Correction, notes: impl Iterator<Item = NoteRecord>,
     events: impl Iterator<Item = RawEvent>,
 ) -> CorrectionReport {
     let mut r = CorrectionReport {
@@ -322,16 +275,7 @@ pub fn check_parts(
 /// (sorted by corrected tick; events keep their order within a tick).
 pub fn corrected_events(events: impl Iterator<Item = RawEvent>, c: &Correction) -> Vec<RawEvent> {
     let mut out: Vec<RawEvent> = events
-        .map(|e| {
-            if matches!(e.kind, RawKind::Channel { .. }) {
-                RawEvent {
-                    tick: c.shift(e.tick).0,
-                    ..e
-                }
-            } else {
-                e
-            }
-        })
+        .map(|e| if matches!(e.kind, RawKind::Channel { .. }) { RawEvent { tick: c.shift(e.tick).0, ..e } } else { e })
         .collect();
     if c.ticks != 0 {
         out.sort_by_key(|e| e.tick);
@@ -339,10 +283,9 @@ pub fn corrected_events(events: impl Iterator<Item = RawEvent>, c: &Correction) 
     out
 }
 
-/// A track's notes as they play, in corrected start order: the notes before
-/// the correction start and the corrected ones are two sorted runs, merged
-/// (no copy of the notes). Notes outside the key range or out of the pitch
-/// range are left out, and so are muted notes.
+/// A track's notes as they play, in corrected start order: the notes before the correction start and the corrected ones
+/// are two sorted runs, merged (no copy of the notes). Notes outside the key range or out of the pitch range are left
+/// out, and so are muted notes.
 pub type CorrectedNotes = CorrectedRuns<SnapRun, SnapRun>;
 
 /// The notes of a snapshot between two positions.
@@ -369,24 +312,14 @@ impl Iterator for SnapRun {
 impl CorrectedRuns<SnapRun, SnapRun> {
     pub fn new(snap: NoteSnapshot, c: Correction) -> Self {
         let split = snap.lower_bound(c.from_tick);
-        let a = SnapRun {
-            snap: snap.clone(),
-            pos: super::note_store::SnapshotPos::default(),
-            end: Some(split),
-        };
-        let b = SnapRun {
-            snap,
-            pos: split,
-            end: None,
-        };
+        let a = SnapRun { snap: snap.clone(), pos: super::note_store::SnapshotPos::default(), end: Some(split) };
+        let b = SnapRun { snap, pos: split, end: None };
         CorrectedRuns::from_runs(a, b, c)
     }
 }
 
-/// [`CorrectedNotes`] over any source given as its two sorted runs: `a` the
-/// notes starting before the correction start, `b` the others (v0.9: a clip
-/// track's [`PlacedNotes`](super::placed::PlacedNotes) split at the
-/// correction start).
+/// [`CorrectedNotes`] over any source given as its two sorted runs: `a` the notes starting before the correction start,
+/// `b` the others (v0.9: a clip track's [`PlacedNotes`](super::placed::PlacedNotes) split at the correction start).
 pub struct CorrectedRuns<A, B> {
     a: A,
     b: B,
@@ -397,13 +330,7 @@ pub struct CorrectedRuns<A, B> {
 
 impl<A: Iterator<Item = NoteRecord>, B: Iterator<Item = NoteRecord>> CorrectedRuns<A, B> {
     pub fn from_runs(a: A, b: B, c: Correction) -> Self {
-        let mut it = CorrectedRuns {
-            a,
-            b,
-            c,
-            next_a: None,
-            next_b: None,
-        };
+        let mut it = CorrectedRuns { a, b, c, next_a: None, next_b: None };
         it.next_a = Self::pull(&mut it.a, &it.c);
         it.next_b = Self::pull(&mut it.b, &it.c);
         it
@@ -422,9 +349,7 @@ impl<A: Iterator<Item = NoteRecord>, B: Iterator<Item = NoteRecord>> CorrectedRu
     }
 }
 
-impl<A: Iterator<Item = NoteRecord>, B: Iterator<Item = NoteRecord>> Iterator
-    for CorrectedRuns<A, B>
-{
+impl<A: Iterator<Item = NoteRecord>, B: Iterator<Item = NoteRecord>> Iterator for CorrectedRuns<A, B> {
     type Item = NoteRecord;
 
     fn next(&mut self) -> Option<NoteRecord> {
@@ -470,15 +395,7 @@ mod tests {
         s.insert_sorted_batch(notes, false).unwrap();
         let mut ev = EventStore::new();
         for (t, st) in [(0u64, 0xC0u8), (480, 0xB0), (2000, 0xB0)] {
-            ev.push(RawEvent {
-                tick: t,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status: st,
-                    data: [7, 90],
-                },
-            })
-            .unwrap();
+            ev.push(RawEvent { tick: t, anchor: 0, kind: RawKind::Channel { status: st, data: [7, 90] } }).unwrap();
         }
         Track::from_parts(TrackId(1), s, ev, None)
     }
@@ -489,10 +406,7 @@ mod tests {
 
     #[test]
     fn identity_properties_resolve_to_no_correction() {
-        assert_eq!(
-            Correction::resolve(&TrackProps::default(), &meter(), Default::default()),
-            None
-        );
+        assert_eq!(Correction::resolve(&TrackProps::default(), &meter(), Default::default()), None);
     }
 
     #[test]
@@ -507,47 +421,22 @@ mod tests {
         let c = Correction::resolve(&props, &meter(), Default::default()).unwrap();
         assert_eq!(c.from_tick, 1920);
         // Before measure 2: unchanged.
-        assert_eq!(
-            c.note(note(0, 480, 60)),
-            Corrected::Note {
-                note: note(0, 480, 60),
-                clamped: false
-            }
-        );
+        assert_eq!(c.note(note(0, 480, 60)), Corrected::Note { note: note(0, 480, 60), clamped: false });
         // From measure 2: shifted, transposed, half as long.
-        assert_eq!(
-            c.note(note(1920, 480, 60)),
-            Corrected::Note {
-                note: note(1860, 240, 72),
-                clamped: false
-            }
-        );
+        assert_eq!(c.note(note(1920, 480, 60)), Corrected::Note { note: note(1860, 240, 72), clamped: false });
         // Pitch 120 + 12 does not wrap.
         assert_eq!(c.note(note(1920, 480, 120)), Corrected::PitchOverflow);
         // Measure 1 with a negative correction clamps at 0.
         let c0 = Correction::resolve(
-            &TrackProps {
-                tick_correction: -60,
-                ..TrackProps::default()
-            },
+            &TrackProps { tick_correction: -60, ..TrackProps::default() },
             &meter(),
             Default::default(),
         )
         .unwrap();
-        assert_eq!(
-            c0.note(note(10, 480, 60)),
-            Corrected::Note {
-                note: note(0, 480, 60),
-                clamped: true
-            }
-        );
+        assert_eq!(c0.note(note(10, 480, 60)), Corrected::Note { note: note(0, 480, 60), clamped: true });
         // Key range filters by the sounding pitch.
         let cr = Correction::resolve(
-            &TrackProps {
-                key_correction: 12,
-                key_range: (60, 71),
-                ..TrackProps::default()
-            },
+            &TrackProps { key_correction: 12, key_range: (60, 71), ..TrackProps::default() },
             &meter(),
             Default::default(),
         )
@@ -558,25 +447,15 @@ mod tests {
 
     #[test]
     fn corrected_notes_merge_both_runs_in_start_order() {
-        let t = track(&[
-            note(0, 100, 60),
-            note(1000, 100, 61),
-            note(1920, 100, 62),
-            note(2000, 100, 63),
-        ]);
+        let t = track(&[note(0, 100, 60), note(1000, 100, 61), note(1920, 100, 62), note(2000, 100, 63)]);
         let c = Correction::resolve(
-            &TrackProps {
-                tick_correction: -1500,
-                correction_from_measure: 2,
-                ..TrackProps::default()
-            },
+            &TrackProps { tick_correction: -1500, correction_from_measure: 2, ..TrackProps::default() },
             &meter(),
             Default::default(),
         )
         .unwrap();
-        let got: Vec<(u64, u8)> = CorrectedNotes::new(t.notes.snapshot(), c)
-            .map(|n| (n.start_tick, n.attrs.pitch()))
-            .collect();
+        let got: Vec<(u64, u8)> =
+            CorrectedNotes::new(t.notes.snapshot(), c).map(|n| (n.start_tick, n.attrs.pitch())).collect();
         // 1920 → 420 and 2000 → 500 land between 0 and 1000.
         assert_eq!(got, vec![(0, 60), (420, 62), (500, 63), (1000, 61)]);
         let r = check(&t, 0, &c);
@@ -587,22 +466,14 @@ mod tests {
         let ticks: Vec<u64> = ev.iter().map(|e| e.tick).collect();
         assert_eq!(ticks, vec![0, 480, 500]);
         // The stored notes are untouched.
-        assert_eq!(
-            t.notes.iter().map(|n| n.start_tick).collect::<Vec<_>>(),
-            vec![0, 1000, 1920, 2000]
-        );
+        assert_eq!(t.notes.iter().map(|n| n.start_tick).collect::<Vec<_>>(), vec![0, 1000, 1920, 2000]);
     }
 
     #[test]
     fn reports_count_every_problem() {
         let t = track(&[note(0, 100, 60), note(0, 100, 125), note(5, 100, 10)]);
         let c = Correction::resolve(
-            &TrackProps {
-                tick_correction: -10,
-                key_correction: 5,
-                key_range: (20, 127),
-                ..TrackProps::default()
-            },
+            &TrackProps { tick_correction: -10, key_correction: 5, key_range: (20, 127), ..TrackProps::default() },
             &meter(),
             Default::default(),
         )

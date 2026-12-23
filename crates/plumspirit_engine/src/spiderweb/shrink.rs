@@ -1,7 +1,5 @@
-//! The outline gate's even band (shrink.py): the shape shrunk inward, a
-//! smaller copy of its own outline, worked out exactly on `SAMPLES` lines
-//! across each key row. (The piano roll's preview line, `inner_lines`, is
-//! drawn by the app.)
+//! The outline gate's even band (shrink.py): the shape shrunk inward, a smaller copy of its own outline, worked out
+//! exactly on `SAMPLES` lines across each key row. (The piano roll's preview line, `inner_lines`, is drawn by the app.)
 
 use super::areas::{npmax, npmin};
 use super::paths::P;
@@ -36,12 +34,7 @@ pub fn segments(polys: &[Vec<P>]) -> Vec<Seg> {
 
 /// Beats per key that make the shape as wide as it's tall (1 when flat).
 pub fn proportion(polys: &[Vec<P>]) -> f64 {
-    let (mut xl, mut xh, mut yl, mut yh) = (
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-    );
+    let (mut xl, mut xh, mut yl, mut yh) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
     for p in polys {
         for q in p {
             xl = npmin(xl, q[0]);
@@ -56,13 +49,10 @@ pub fn proportion(polys: &[Vec<P>]) -> f64 {
 
 /// `seg * [1, k, 1, k]`.
 pub fn scaled(seg: &[Seg], k: f64) -> Vec<Seg> {
-    seg.iter()
-        .map(|s| [s[0], s[1] * k, s[2], s[3] * k])
-        .collect()
+    seg.iter().map(|s| [s[0], s[1] * k, s[2], s[3] * k]).collect()
 }
 
-/// Where the line at height y is inside (even-odd within each group, any
-/// group counts), merged.
+/// Where the line at height y is inside (even-odd within each group, any group counts), merged.
 pub fn inside_at(groups: &[Vec<Seg>], y: f64) -> Vec<[f64; 2]> {
     let mut spans = Vec::new();
     for seg in groups {
@@ -98,12 +88,35 @@ pub fn merge(mut spans: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     out
 }
 
+/// Stretches collected per row and merged where they overlap or touch. The pieces of a line follow each other, so nearly
+/// every stretch grows the one before it, and only a few are left to sort.
+pub(super) struct RowSpans(Vec<Vec<[f64; 2]>>);
+
+impl RowSpans {
+    pub fn new(rows: usize) -> RowSpans {
+        RowSpans(vec![Vec::new(); rows])
+    }
+
+    #[inline]
+    pub fn add(&mut self, row: usize, lo: f64, hi: f64) {
+        match self.0[row].last_mut() {
+            Some(l) if lo <= l[1] && l[0] <= hi => *l = [l[0].min(lo), l[1].max(hi)],
+            _ => self.0[row].push([lo, hi]),
+        }
+    }
+
+    /// Each row's stretches in order, apart from each other.
+    pub fn merged(self) -> Vec<Vec<[f64; 2]>> {
+        self.0.into_iter().map(|row| if row.len() > 1 { merge(row) } else { row }).collect()
+    }
+}
+
 /// For each height in `ys` (ascending, in the shape's proportions): the
 /// stretches of the line closer than r to an edge, merged.
 pub fn near_rows(seg: &[Seg], ys: &[f64], r: f64) -> Vec<Vec<[f64; 2]>> {
-    let mut out: Vec<Vec<[f64; 2]>> = vec![Vec::new(); ys.len()];
+    let mut out = RowSpans::new(ys.len());
     if seg.is_empty() || ys.is_empty() {
-        return out;
+        return out.merged();
     }
     let ss = |v: f64, right: bool| -> usize {
         if right {
@@ -112,7 +125,6 @@ pub fn near_rows(seg: &[Seg], ys: &[f64], r: f64) -> Vec<Vec<[f64; 2]>> {
             ys.partition_point(|y| fcmp(*y, v) == Ordering::Less)
         }
     };
-    let mut hits: Vec<(usize, f64, f64)> = Vec::new();
     for s in seg {
         let (ax, ay, bx, by) = (s[0], s[1], s[2], s[3]);
         let s_lo = npmin(ay, by) - r;
@@ -139,31 +151,15 @@ pub fn near_rows(seg: &[Seg], ys: &[f64], r: f64) -> Vec<Vec<[f64; 2]>> {
             let flat = dy.abs() < 1e-12;
             let c = ax + dx * (y - ay) / dy;
             let w = r * length / dy.abs();
-            let (mut b_lo, mut b_hi) = if flat {
-                (npmin(ax, bx), npmax(ax, bx))
-            } else {
-                (c - w, c + w)
-            };
+            let (mut b_lo, mut b_hi) = if flat { (npmin(ax, bx), npmax(ax, bx)) } else { (c - w, c + w) };
             let mut ok = if flat { (y - ay).abs() < r } else { true };
             let upright = dx.abs() < 1e-12;
             let t = (y - ay) * dy / if length > 0.0 { length * length } else { 1.0 };
             let x0 = ax - (y - ay) * dy / dx;
             let x1 = x0 + length * length / dx;
-            let p_lo = if upright {
-                f64::NEG_INFINITY
-            } else {
-                npmin(x0, x1)
-            };
-            let p_hi = if upright {
-                f64::INFINITY
-            } else {
-                npmax(x0, x1)
-            };
-            ok &= if upright {
-                (0.0..=1.0).contains(&t)
-            } else {
-                true
-            };
+            let p_lo = if upright { f64::NEG_INFINITY } else { npmin(x0, x1) };
+            let p_hi = if upright { f64::INFINITY } else { npmax(x0, x1) };
+            ok &= if upright { (0.0..=1.0).contains(&t) } else { true };
             b_lo = npmax(b_lo, p_lo);
             b_hi = npmin(b_hi, p_hi);
             ok &= b_hi > b_lo && length > 0.0;
@@ -172,23 +168,11 @@ pub fn near_rows(seg: &[Seg], ys: &[f64], r: f64) -> Vec<Vec<[f64; 2]>> {
                 hi = npmax(hi, b_hi);
             }
             if hi > lo {
-                hits.push((row, lo, hi));
+                out.add(row, lo, hi);
             }
         }
     }
-    // lexsort((hi, lo, row)): stable
-    hits.sort_by(|a, b| a.0.cmp(&b.0).then(fcmp(a.1, b.1)).then(fcmp(a.2, b.2)));
-    for (k, a, b) in hits {
-        let o = &mut out[k];
-        if let Some(l) = o.last_mut()
-            && a <= l[1]
-        {
-            l[1] = if b > l[1] { b } else { l[1] };
-            continue;
-        }
-        o.push([a, b]);
-    }
-    out
+    out.merged()
 }
 
 /// Spans with the cuts taken out (cuts sorted).
@@ -215,16 +199,12 @@ pub fn minus(spans: &[[f64; 2]], cuts: &[[f64; 2]]) -> Vec<[f64; 2]> {
     out
 }
 
-/// The shrunk inside on each of these key rows as (start, end, key) ticks;
-/// r in beats.
+/// The shrunk inside on each of these key rows as (start, end, key) ticks; r in beats.
 pub fn inner_rows(polys: &[Vec<P>], union: bool, keys: &[i64], r: f64, ppq: u32) -> Vec<[i64; 3]> {
     let k = proportion(polys);
     let seg = scaled(&segments(polys), k);
     let groups: Vec<Vec<Seg>> = if union {
-        polys
-            .iter()
-            .map(|p| scaled(&segments(std::slice::from_ref(p)), k))
-            .collect()
+        polys.iter().map(|p| scaled(&segments(std::slice::from_ref(p)), k)).collect()
     } else {
         vec![seg.clone()]
     };
@@ -258,4 +238,31 @@ pub fn sample_heights(keys: &[i64], k: f64) -> Vec<f64> {
         }
     }
     ys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stretches_merged_as_they_come_equal_all_of_them_merged() {
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        for round in 0..400 {
+            let (spread, jumps) = ([40, 400, 4_000][round % 3], 1 + next(30));
+            let mut at = 0.0;
+            let all: Vec<[f64; 2]> = (0..next(300))
+                .map(|_| {
+                    at = if next(jumps) == 0 { next(spread) as f64 } else { at + next(5) as f64 - 2.0 };
+                    [at, at + 1.0 + next(6) as f64 / 2.0]
+                })
+                .collect();
+            let mut rows = RowSpans::new(2);
+            all.iter().for_each(|&[lo, hi]| rows.add(1, lo, hi));
+            assert_eq!(rows.merged(), [vec![], merge(all)]);
+        }
+    }
 }

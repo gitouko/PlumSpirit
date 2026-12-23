@@ -15,9 +15,7 @@ fn offset(t: &Table, key: &str) -> mlua::Result<i64> {
     match t.raw_get::<Value>(key)? {
         Value::Nil => Ok(0),
         Value::Integer(n) if i32::try_from(n).is_ok() => Ok(n),
-        _ => Err(bad(
-            "Composite offsets must be signed32-bit integer pixel coordinates.",
-        )),
+        _ => Err(bad("Composite offsets must be signed32-bit integer pixel coordinates.")),
     }
 }
 fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
@@ -40,16 +38,11 @@ fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
     out
 }
 fn pixels(
-    width: usize,
-    count: usize,
-    background: [u8; 4],
-    layers: &[Layer],
-    mut check: impl FnMut() -> mlua::Result<()>,
+    width: usize, count: usize, background: [u8; 4], layers: &[Layer], mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Vec<[u8; 4]>> {
     check()?;
     let mut out = Vec::new();
-    out.try_reserve_exact(count)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate composite RGBA pixels."))?;
+    out.try_reserve_exact(count).map_err(|_| stop(Category::Memory, "Cannot allocate composite RGBA pixels."))?;
     while out.len() < count {
         check()?;
         out.resize((out.len() + 4096).min(count), background);
@@ -74,17 +67,12 @@ fn pixels(
     Ok(out)
 }
 fn controlled(
-    lua: &Lua,
-    input: Table,
-    options: Table,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, input: Table, options: Table, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<LuaImage> {
     check()?;
     let (job, budget) = context(lua)?;
     if options.metatable().is_some() || input.metatable().is_some() {
-        return Err(bad(
-            "Composite descriptors and layers must be plain tables.",
-        ));
+        return Err(bad("Composite descriptors and layers must be plain tables."));
     }
     ops::keys(&options, &[b"width", b"height", b"background"], "Composite")?;
     let width = integer(options.raw_get("width")?, im::MAX_SIDE, "Composite width")?;
@@ -97,10 +85,7 @@ fn controlled(
     };
     let n = input.raw_len();
     if n > MAX_LAYERS {
-        return Err(stop(
-            Category::Budget,
-            "Composite supports at most32source layers.",
-        ));
+        return Err(stop(Category::Budget, "Composite supports at most32source layers."));
     }
     let mut keys = 0;
     for pair in input.clone().pairs::<Value, Value>() {
@@ -113,16 +98,11 @@ fn controlled(
     if keys != n {
         return Err(bad("Composite layers cannot contain holes."));
     }
-    let _scratch = budget
-        .reserve(n * std::mem::size_of::<Layer>() + 1024)
-        .map_err(|e| e.lua())?;
+    let _scratch = budget.reserve(n * std::mem::size_of::<Layer>() + 1024).map_err(|e| e.lua())?;
     let mut layers = Vec::new();
-    layers.try_reserve_exact(n).map_err(|_| {
-        stop(
-            Category::Memory,
-            "Cannot allocate bounded composite descriptors.",
-        )
-    })?;
+    layers
+        .try_reserve_exact(n)
+        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded composite descriptors."))?;
     let mut work = count;
     for i in 1..=n {
         check()?;
@@ -137,11 +117,7 @@ fn controlled(
         let image = image.borrow::<LuaImage>()?;
         let _lease = image.lease(lua)?;
         let source = Rc::clone(
-            image
-                .data
-                .borrow()
-                .as_ref()
-                .ok_or_else(|| stop(Category::Expired, "Composite source is closed."))?,
+            image.data.borrow().as_ref().ok_or_else(|| stop(Category::Expired, "Composite source is closed."))?,
         );
         let left = x.clamp(0, i64::from(width)) as usize;
         let top = y.clamp(0, i64::from(height)) as usize;
@@ -156,27 +132,12 @@ fn controlled(
                 "Composite exceeds67,108,864clipped pixel operations; crop or split layers.",
             ));
         }
-        layers.push(Layer {
-            source,
-            x,
-            y,
-            left,
-            top,
-            right,
-            bottom,
-        });
+        layers.push(Layer { source, x, y, left, top, right, bottom });
     }
     let handle = reserve_handle(lua)?;
     let allocation = budget.reserve(count * 4).map_err(|e| e.lua())?;
     let output = pixels(width as usize, count, background, &layers, &mut check)?;
-    store_charged(
-        lua,
-        job,
-        Rgba::new(width, height, output).map_err(bad)?,
-        "rgba",
-        allocation,
-        handle,
-    )
+    store_charged(lua, job, Rgba::new(width, height, output).map_err(bad)?, "rgba", allocation, handle)
 }
 pub(super) fn install(lua: &Lua, images: &Table) -> mlua::Result<()> {
     images.set("max_composite_layers", MAX_LAYERS)?;

@@ -36,38 +36,22 @@ pub enum Error {
 impl Error {
     pub fn lua(self) -> mlua::Error {
         let (c, m) = match self {
-            Self::Expired => (
-                Category::Expired,
-                "The transport request belongs to an expired job or project revision.",
-            ),
-            Self::Canceled => (
-                Category::Canceled,
-                "The transport request was canceled before acknowledgement.",
-            ),
-            Self::Deadline => (
-                Category::TimeLimit,
-                "The transport request exceeded the plugin job deadline.",
-            ),
-            Self::Permission => (
-                Category::Capability,
-                "Transport requests require playback.read and playback.control.",
-            ),
-            Self::NotUserInvoked => (
-                Category::Capability,
-                "Transport control requires an explicitly invoked command or non-preview tool.",
-            ),
-            Self::Unavailable => (
-                Category::Runtime,
-                "The native transport owner is unavailable.",
-            ),
-            Self::Busy => (
-                Category::Runtime,
-                "Transport request is busy or rate-limited; try again after a user action.",
-            ),
-            Self::Budget => (
-                Category::Budget,
-                "The job exceeded its bounded transport request budget.",
-            ),
+            Self::Expired => {
+                (Category::Expired, "The transport request belongs to an expired job or project revision.")
+            }
+            Self::Canceled => (Category::Canceled, "The transport request was canceled before acknowledgement."),
+            Self::Deadline => (Category::TimeLimit, "The transport request exceeded the plugin job deadline."),
+            Self::Permission => {
+                (Category::Capability, "Transport requests require playback.read and playback.control.")
+            }
+            Self::NotUserInvoked => {
+                (Category::Capability, "Transport control requires an explicitly invoked command or non-preview tool.")
+            }
+            Self::Unavailable => (Category::Runtime, "The native transport owner is unavailable."),
+            Self::Busy => {
+                (Category::Runtime, "Transport request is busy or rate-limited; try again after a user action.")
+            }
+            Self::Budget => (Category::Budget, "The job exceeded its bounded transport request budget."),
             Self::Conflict => (
                 Category::Expired,
                 "A competing native or plugin transport action invalidated this request; invoke the command again.",
@@ -108,22 +92,11 @@ pub struct Client {
 }
 pub fn channel(plugin: &str) -> (Client, Receiver<Request>) {
     let (sender, rx) = mpsc::sync_channel(1);
-    (
-        Client {
-            plugin: Arc::from(plugin),
-            sender,
-        },
-        rx,
-    )
+    (Client { plugin: Arc::from(plugin), sender }, rx)
 }
 impl Client {
     fn request(
-        &self,
-        lease: Arc<JobLease>,
-        id: usize,
-        expected: Snapshot,
-        action: Action,
-        charge: Reservation,
+        &self, lease: Arc<JobLease>, id: usize, expected: Snapshot, action: Action, charge: Reservation,
     ) -> Result<Snapshot, Error> {
         lease.check().map_err(Error::from_bridge)?;
         if !lease.user_invoked() {
@@ -134,14 +107,7 @@ impl Client {
         }
         let (reply, rx) = mpsc::sync_channel(1);
         self.sender
-            .try_send(Request {
-                lease: Arc::clone(&lease),
-                id,
-                expected,
-                action,
-                reply,
-                _charge: charge,
-            })
+            .try_send(Request { lease: Arc::clone(&lease), id, expected, action, reply, _charge: charge })
             .map_err(|e| match e {
                 TrySendError::Full(_) => Error::Busy,
                 TrySendError::Disconnected(_) => Error::Unavailable,
@@ -166,9 +132,8 @@ pub(crate) struct Slot {
     pub(crate) expected: Option<Snapshot>,
 }
 pub(crate) fn begin_run(lua: &Lua) {
-    let expected = lua
-        .app_data_ref::<crate::lua::handles::WorldSlot>()
-        .and_then(|w| w.0.as_ref().and_then(|w| w.info.playback));
+    let expected =
+        lua.app_data_ref::<crate::lua::handles::WorldSlot>().and_then(|w| w.0.as_ref().and_then(|w| w.info.playback));
     if let Some(mut s) = lua.app_data_mut::<Slot>() {
         s.count = 0;
         s.expected = expected;
@@ -198,9 +163,7 @@ fn parse(t: Table) -> mlua::Result<Action> {
         "seek" => &["action", "tick"],
         "speed" => &["action", "speed"],
         _ => {
-            return Err(invalid(
-                "Unknown transport action; supported: play, pause, stop, seek, speed.",
-            ));
+            return Err(invalid("Unknown transport action; supported: play, pause, stop, seek, speed."));
         }
     };
     let mut count = 0;
@@ -221,10 +184,7 @@ fn parse(t: Table) -> mlua::Result<Action> {
         "play" => Action::Play,
         "pause" => Action::Pause,
         "stop" => Action::Stop,
-        "seek" => Action::Seek(crate::lua::ticks::from_lua(
-            &t.raw_get("tick")?,
-            "seek tick",
-        )?),
+        "seek" => Action::Seek(crate::lua::ticks::from_lua(&t.raw_get("tick")?, "seek tick")?),
         "speed" => {
             let Value::String(speed) = t.raw_get::<Value>("speed")? else {
                 return Err(invalid("Transport speed must be native decimal text."));
@@ -232,10 +192,7 @@ fn parse(t: Table) -> mlua::Result<Action> {
             if speed.as_bytes().len() > 64 {
                 return Err(invalid("Transport speed text exceeds64bytes."));
             }
-            Action::Speed(
-                Speed::parse(&speed.to_str()?)
-                    .map_err(|_| invalid("Invalid native playback speed."))?,
-            )
+            Action::Speed(Speed::parse(&speed.to_str()?).map_err(|_| invalid("Invalid native playback speed."))?)
         }
         _ => unreachable!(),
     })
@@ -247,10 +204,8 @@ pub(crate) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, t: Table| {
             crate::lua::reactive::check_write(lua)?;
             super::midi::check_transaction(lua)?;
-            let grants = lua
-                .app_data_ref::<crate::lua::handles::Granted>()
-                .map(|g| Arc::clone(&g.0))
-                .unwrap_or_default();
+            let grants =
+                lua.app_data_ref::<crate::lua::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
             Host::require(&grants, Capability::ReadPlayback)?;
             Host::require(&grants, Capability::ControlPlayback)?;
             let lease = lua
@@ -263,9 +218,7 @@ pub(crate) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
             }
             let action = parse(t)?;
             let (client, id, expected) = {
-                let mut s = lua
-                    .app_data_mut::<Slot>()
-                    .ok_or_else(|| Error::Unavailable.lua())?;
+                let mut s = lua.app_data_mut::<Slot>().ok_or_else(|| Error::Unavailable.lua())?;
                 if s.count >= MAX_REQUESTS {
                     return Err(Error::Budget.lua());
                 }
@@ -276,14 +229,10 @@ pub(crate) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
                     s.expected.ok_or_else(|| Error::Expired.lua())?,
                 )
             };
-            let budget = lua
-                .app_data_ref::<crate::lua::bridge::NativeBudget>()
-                .ok_or_else(|| Error::Unavailable.lua())?
-                .clone();
+            let budget =
+                lua.app_data_ref::<crate::lua::bridge::NativeBudget>().ok_or_else(|| Error::Unavailable.lua())?.clone();
             let charge = budget.reserve(4096).map_err(|_| Error::Budget.lua())?;
-            let snapshot = client
-                .request(lease, id, expected, action, charge)
-                .map_err(Error::lua)?;
+            let snapshot = client.request(lease, id, expected, action, charge).map_err(Error::lua)?;
             if let Some(mut s) = lua.app_data_mut::<Slot>() {
                 s.expected = Some(snapshot);
             }
@@ -302,18 +251,12 @@ pub struct Admission {
 }
 impl Admission {
     pub fn admit(&mut self, plugin: &Arc<str>, now: Instant) -> Result<(), Error> {
-        if self
-            .last
-            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(125))
-            || self
-                .plugins
-                .get(plugin)
-                .is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_millis(250))
+        if self.last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(125))
+            || self.plugins.get(plugin).is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_millis(250))
         {
             return Err(Error::Busy);
         }
-        self.plugins
-            .retain(|_, t| now.saturating_duration_since(*t) < Duration::from_secs(1));
+        self.plugins.retain(|_, t| now.saturating_duration_since(*t) < Duration::from_secs(1));
         if !self.plugins.contains_key(plugin) && self.plugins.len() >= 16 {
             return Err(Error::Budget);
         }

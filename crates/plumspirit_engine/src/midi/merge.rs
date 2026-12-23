@@ -3,23 +3,19 @@
 //! The source file is imported on its own first (the ordinary importer, including
 //! PlumSpirit structure records), then mapped into the destination:
 //!
-//! * [`MergeMode::AsSubtracks`] — every source track (with content) becomes a new
-//!   subtrack of the destination track, keeping its notes, events, name and
-//!   subchannels (one per MIDI channel it uses).
-//! * [`MergeMode::AsSubchannels`] — every source track is flattened into the
-//!   destination track; each distinct (source track, MIDI channel) gets its own new
-//!   subchannel, so "Track A / Ch 1" and "Track B / Ch 1" stay apart while both
+//! * [`MergeMode::AsSubtracks`] — every source track (with content) becomes a new subtrack of the destination track,
+//!   keeping its notes, events, name and subchannels (one per MIDI channel it uses).
+//! * [`MergeMode::AsSubchannels`] — every source track is flattened into the destination track; each distinct (source
+//!   track, MIDI channel) gets its own new subchannel, so "Track A / Ch 1" and "Track B / Ch 1" stay apart while both
 //!   notes keep MIDI channel 1.
 //!
-//! Timing: source ticks are converted to the project's PPQN with exact integer
-//! arithmetic, `round_half_up(tick × target / source)`, start and end separately
-//! (so notes that touched still touch), then shifted by the insertion position.
-//! SMPTE timing on only one side, different SMPTE rates or Format 2 sequences are
-//! refused with an explanation rather than converted incorrectly.
+//! Timing: source ticks are converted to the project's PPQN with exact integer arithmetic, `round_half_up(tick × target
+//! / source)`, start and end separately (so notes that touched still touch), then shifted by the insertion position.
+//! SMPTE timing on only one side, different SMPTE rates or Format 2 sequences are refused with an explanation rather
+//! than converted incorrectly.
 //!
-//! Global events follow a [`ConductorPolicy`]; the project's Conductor is never
-//! replaced silently. Everything is prepared first (nothing in the project
-//! changes) and applied as **one** undo step through [`Operation`]; cancelling
+//! Global events follow a [`ConductorPolicy`]; the project's Conductor is never replaced silently. Everything is
+//! prepared first (nothing in the project changes) and applied as **one** undo step through [`Operation`]; cancelling
 //! simply drops the prepared result.
 
 use crate::editor::PreparedEdit;
@@ -28,7 +24,7 @@ use crate::history::Operation;
 use crate::midi::group_digits;
 use crate::model::conductor::{ConductorEdit, ConductorScope, Marker, TempoPoint, TimeSignature};
 use crate::model::document::PlumDocument;
-use crate::model::events::{ArenaRange, EventStore, RawEvent, RawKind, display_text, meta};
+use crate::model::events::{ArenaRange, EventStore, RawEvent, RawKind, meta};
 use crate::model::note::{NoteRecord, SubchannelId};
 use crate::model::note_store::NoteStore;
 use crate::model::patch::ListPatch;
@@ -60,24 +56,18 @@ pub enum ConductorPolicy {
     /// The project's tempo and meter stay; the source's markers are added.
     #[default]
     Keep,
-    /// Source tempo points, signatures and markers are added; where the project
-    /// already has a tempo or signature at the same tick, the project's wins
-    /// (listed as a conflict).
+    /// Source tempo points, signatures and markers are added; where the project already has a tempo or signature at the
+    /// same tick, the project's wins (listed as a conflict).
     Merge,
-    /// From the insertion position on, the project's tempo, signatures and
-    /// markers are replaced by the source's.
+    /// From the insertion position on, the project's tempo, signatures and markers are replaced by the source's.
     Replace,
     /// Nothing from the source's Conductor is used.
     Ignore,
 }
 
 impl ConductorPolicy {
-    pub const ALL: [ConductorPolicy; 4] = [
-        ConductorPolicy::Keep,
-        ConductorPolicy::Merge,
-        ConductorPolicy::Replace,
-        ConductorPolicy::Ignore,
-    ];
+    pub const ALL: [ConductorPolicy; 4] =
+        [ConductorPolicy::Keep, ConductorPolicy::Merge, ConductorPolicy::Replace, ConductorPolicy::Ignore];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -90,18 +80,14 @@ impl ConductorPolicy {
 
     pub fn describe(self) -> &'static str {
         match self {
-            ConductorPolicy::Keep => {
-                "The project's tempo and time signatures stay; the source's markers are added."
-            }
+            ConductorPolicy::Keep => "The project's tempo and time signatures stay; the source's markers are added.",
             ConductorPolicy::Merge => {
                 "The source's tempo changes, time signatures and markers are added; where both have one at the same position, the project's is kept."
             }
             ConductorPolicy::Replace => {
                 "From the insertion position on, the project's tempo, time signatures and markers are replaced by the source's."
             }
-            ConductorPolicy::Ignore => {
-                "Nothing from the source's tempo, time signatures or markers is used."
-            }
+            ConductorPolicy::Ignore => "Nothing from the source's tempo, time signatures or markers is used.",
         }
     }
 }
@@ -166,10 +152,7 @@ impl MergeSummary {
             ),
         });
         if self.empty_tracks_skipped > 0 {
-            out.push(format!(
-                "{} source track(s) without notes or events are skipped.",
-                self.empty_tracks_skipped
-            ));
+            out.push(format!("{} source track(s) without notes or events are skipped.", self.empty_tracks_skipped));
         }
         if let Some((s, d)) = self.ppqn {
             if self.notes_rounded == 0 && self.events_rounded == 0 {
@@ -210,10 +193,7 @@ impl MergeSummary {
             ));
         }
         if self.conflict_count > 0 {
-            out.push(format!(
-                "{} same-position conflict(s); the project's entry is kept:",
-                self.conflict_count
-            ));
+            out.push(format!("{} same-position conflict(s); the project's entry is kept:", self.conflict_count));
             out.extend(self.conflicts.iter().map(|c| format!("  {c}")));
         }
         out
@@ -239,11 +219,7 @@ struct TickMap {
 impl TickMap {
     fn new(src_ppqn: u64, dst_ppqn: u64, at: u64) -> Self {
         let g = gcd(src_ppqn, dst_ppqn).max(1);
-        TickMap {
-            num: dst_ppqn / g,
-            den: src_ppqn / g,
-            at,
-        }
+        TickMap { num: dst_ppqn / g, den: src_ppqn / g, at }
     }
 
     #[inline]
@@ -285,17 +261,13 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 }
 
 fn overflow() -> String {
-    "Some of the imported notes would land beyond the largest possible position. Choose an earlier insertion position.".into()
+    "Some of the imported notes would land beyond the largest possible position. Choose an earlier insertion position."
+        .into()
 }
 
 /// Checks that the two timings can be combined and returns the tick map.
-fn timing(
-    dest: &PlumDocument,
-    source: &PlumDocument,
-    at: u64,
-) -> Result<(TickMap, Option<(u32, u32)>), String> {
-    if dest.conductor().scope() == ConductorScope::Sequences
-        || source.conductor().scope() == ConductorScope::Sequences
+fn timing(dest: &PlumDocument, source: &PlumDocument, at: u64) -> Result<(TickMap, Option<(u32, u32)>), String> {
+    if dest.conductor().scope() == ConductorScope::Sequences || source.conductor().scope() == ConductorScope::Sequences
     {
         return Err("MIDI Format 2 files hold independent sequences, each with its own tempo, so they cannot be merged into one track. Open the file as its own project instead.".into());
     }
@@ -320,21 +292,12 @@ fn timing(
 /// Prepares importing `source` into the track at `dest_index` of `dest`.
 /// Nothing changes until the returned operation is applied.
 pub fn prepare_merge(
-    dest: &PlumDocument,
-    dest_index: usize,
-    source: &PlumDocument,
-    options: MergeOptions,
+    dest: &PlumDocument, dest_index: usize, source: &PlumDocument, options: MergeOptions,
 ) -> Result<PreparedMerge, String> {
-    let dt = dest
-        .track(dest_index)
-        .ok_or("The destination track no longer exists.")?;
+    let dt = dest.track(dest_index).ok_or("The destination track no longer exists.")?;
     let (map, ppqn) = timing(dest, source, options.at)?;
-    let mut summary = MergeSummary {
-        mode: options.mode,
-        source_tracks: source.track_count(),
-        ppqn,
-        ..MergeSummary::default()
-    };
+    let mut summary =
+        MergeSummary { mode: options.mode, source_tracks: source.track_count(), ppqn, ..MergeSummary::default() };
     let mut channels = [false; 16];
     for t in source.tracks() {
         summary.source_notes += t.notes.len();
@@ -364,7 +327,9 @@ pub fn prepare_merge(
             }
             summary.new_subtracks = block.len();
             if dest.track_count() + block.len() > usize::from(u16::MAX) {
-                return Err("The project would have more than 65,535 tracks and subtracks (the limit of a MIDI file).".into());
+                return Err(
+                    "The project would have more than 65,535 tracks and subtracks (the limit of a MIDI file).".into()
+                );
             }
             if !block.is_empty() {
                 ops.push(Operation::InsertTracks {
@@ -378,17 +343,14 @@ pub fn prepare_merge(
             let (subs, records, events) = flatten(dt, source, &map, &mut summary)?;
             summary.new_subchannels = subs.len();
             if !subs.is_empty() {
-                ops.push(Operation::AddSubchannels {
-                    track: dest_index,
-                    subs,
-                });
+                ops.push(Operation::AddSubchannels { track: dest_index, subs });
             }
             if !records.is_empty() {
                 ops.push(Operation::Prepared {
                     edit: PreparedEdit::InsertSelected {
                         host: crate::model::ContentRef::Track(dt.id()),
                         base_revision: dt.notes.revision(),
-                        records,
+                        records: std::sync::Arc::new(records),
                         subs_track: dt.id(),
                         new_subs: Vec::new(),
                     },
@@ -396,33 +358,19 @@ pub fn prepare_merge(
                 });
             }
             if let Some(e) = events {
-                ops.push(Operation::Events {
-                    edit: e,
-                    label: "Import MIDI Into Track",
-                });
+                ops.push(Operation::Events { edit: e, label: "Import MIDI Into Track" });
             }
         }
     }
     if let Some(c) = conductor {
-        ops.push(Operation::Conductor {
-            edit: c,
-            label: "Import MIDI Into Track",
-        });
+        ops.push(Operation::Conductor { edit: c, label: "Import MIDI Into Track" });
     }
-    Ok(PreparedMerge {
-        summary,
-        operation: Operation::Group {
-            ops,
-            label: "Import MIDI Into Track",
-        },
-    })
+    Ok(PreparedMerge { summary, operation: Operation::Group { ops, label: "Import MIDI Into Track" } })
 }
 
 /// Notes of `st` with converted ticks, in stored order, in batches.
 fn convert_notes(
-    st: &NoteStore,
-    map: &TickMap,
-    summary: &mut MergeSummary,
+    st: &NoteStore, map: &TickMap, summary: &mut MergeSummary,
     mut sink: impl FnMut(&[NoteRecord]) -> Result<(), String>,
 ) -> Result<(), String> {
     const BATCH: usize = 64 * 1024;
@@ -432,19 +380,13 @@ fn convert_notes(
         let (e, re) = map.map(v.end_tick()).ok_or_else(overflow)?;
         if rs || re {
             summary.notes_rounded += 1;
-            summary.max_rounding_ticks = summary
-                .max_rounding_ticks
-                .max(map.error(v.start_tick))
-                .max(map.error(v.end_tick()));
+            summary.max_rounding_ticks =
+                summary.max_rounding_ticks.max(map.error(v.start_tick)).max(map.error(v.end_tick()));
         }
         if e == s && v.duration_ticks > 0 {
             summary.notes_collapsed += 1;
         }
-        batch.push(NoteRecord {
-            start_tick: s,
-            duration_ticks: e - s,
-            ..v.record()
-        });
+        batch.push(NoteRecord { start_tick: s, duration_ticks: e - s, ..v.record() });
         if batch.len() == BATCH {
             sink(&batch)?;
             batch.clear();
@@ -456,11 +398,7 @@ fn convert_notes(
     Ok(())
 }
 
-fn convert_events(
-    ev: &EventStore,
-    map: &TickMap,
-    summary: &mut MergeSummary,
-) -> Result<EventStore, String> {
+fn convert_events(ev: &EventStore, map: &TickMap, summary: &mut MergeSummary) -> Result<EventStore, String> {
     let mut out = ev.clone();
     let mut err = None;
     out.map_ticks(|t| match map.map(t) {
@@ -484,11 +422,7 @@ fn convert_events(
 /// A source track as a new subtrack of `parent` (ticks converted; the notes are
 /// shared, not copied, when no conversion is needed).
 fn convert_track(
-    st: &Track,
-    id: TrackId,
-    parent: TrackId,
-    map: &TickMap,
-    summary: &mut MergeSummary,
+    st: &Track, id: TrackId, parent: TrackId, map: &TickMap, summary: &mut MergeSummary,
 ) -> Result<Track, String> {
     let notes = if map.exact() && map.at == 0 {
         let mut n = st.notes.clone();
@@ -499,16 +433,11 @@ fn convert_track(
         let mut left = st.notes.len();
         convert_notes(&st.notes, map, summary, |b| {
             left -= b.len();
-            n.append_sorted(b, left + b.len())
-                .map_err(|e| e.to_string())
+            n.append_sorted(b, left + b.len()).map_err(|e| e.to_string())
         })?;
         n
     };
-    let events = if map.exact() && map.at == 0 {
-        st.events.clone()
-    } else {
-        convert_events(&st.events, map, summary)?
-    };
+    let events = if map.exact() && map.at == 0 { st.events.clone() } else { convert_events(&st.events, map, summary)? };
     let eot = match st.end_of_track_tick {
         Some(t) => Some(map.map(t).ok_or_else(overflow)?.0),
         None => None,
@@ -523,12 +452,7 @@ type Flattened = (Vec<Subchannel>, Vec<NoteRecord>, Option<EventsEdit>);
 
 /// All source notes as new subchannels of `dt` (one per source track and MIDI
 /// channel), plus the source events merged into `dt`'s events.
-fn flatten(
-    dt: &Track,
-    source: &PlumDocument,
-    map: &TickMap,
-    summary: &mut MergeSummary,
-) -> Result<Flattened, String> {
+fn flatten(dt: &Track, source: &PlumDocument, map: &TickMap, summary: &mut MergeSummary) -> Result<Flattened, String> {
     // (source track, channel) → new subchannel id, in source order.
     let mut keys: Vec<(usize, u8)> = Vec::new();
     for (i, t) in source.tracks().iter().enumerate() {
@@ -538,25 +462,14 @@ fn flatten(
         }
         keys.extend((0..16u8).filter(|c| used[usize::from(*c)]).map(|c| (i, c)));
     }
-    let ids = dt
-        .subchannels()
-        .free_ids(keys.len())
-        .ok_or("The track cannot hold that many more subchannels.")?;
+    let ids = dt.subchannels().free_ids(keys.len()).ok_or("The track cannot hold that many more subchannels.")?;
     let mut subs = Vec::with_capacity(keys.len());
     for (&(i, ch), &id) in keys.iter().zip(&ids) {
         let st = &source.tracks()[i];
-        let name = st
-            .name()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("Track {}", i + 1));
+        let name = st.name().map(str::to_owned).unwrap_or_else(|| format!("Track {}", i + 1));
         let mut sc = Subchannel::new(id, ch);
         let label = format!("{name} · Ch {}", u16::from(ch) + 1);
-        sc.name = Some(
-            label
-                .chars()
-                .take(crate::model::track::MAX_SUBCHANNEL_NAME_CHARS)
-                .collect(),
-        );
+        sc.name = Some(label.chars().take(crate::model::track::MAX_SUBCHANNEL_NAME_CHARS).collect());
         subs.push(sc);
     }
     let sub_of = |i: usize, ch: u8| -> SubchannelId {
@@ -569,10 +482,7 @@ fn flatten(
         .map_err(|_| "Not enough memory to import that many notes into one track.".to_string())?;
     for (i, st) in source.tracks().iter().enumerate() {
         convert_notes(&st.notes, map, summary, |b| {
-            records.extend(b.iter().map(|r| NoteRecord {
-                sub: sub_of(i, r.attrs.channel()),
-                ..*r
-            }));
+            records.extend(b.iter().map(|r| NoteRecord { sub: sub_of(i, r.attrs.channel()), ..*r }));
             Ok(())
         })?;
     }
@@ -590,21 +500,14 @@ fn flatten(
 /// The source tracks' events (except their Track Names, which become subchannel
 /// names) merged after the destination's events at each tick.
 fn merge_events(
-    dt: &Track,
-    source: &PlumDocument,
-    map: &TickMap,
-    summary: &mut MergeSummary,
+    dt: &Track, source: &PlumDocument, map: &TickMap, summary: &mut MergeSummary,
 ) -> Result<Option<EventsEdit>, String> {
     let arena_at = dt.events.arena_len();
     let mut append: Vec<u8> = Vec::new();
     let mut add: Vec<RawEvent> = Vec::new();
     for st in source.tracks() {
         for e in st.events.events() {
-            if let RawKind::Meta {
-                meta_type: meta::TRACK_NAME,
-                ..
-            } = e.kind
-            {
+            if let RawKind::Meta { meta_type: meta::TRACK_NAME, .. } = e.kind {
                 continue;
             }
             let (tick, r) = map.map(e.tick).ok_or_else(overflow)?;
@@ -613,38 +516,26 @@ fn merge_events(
             }
             let mut copy = |p: ArenaRange| -> Result<ArenaRange, String> {
                 let bytes = st.events.payload(p);
-                let offset = u32::try_from(arena_at + append.len()).map_err(|_| {
-                    "The track's text and SysEx data would exceed 4 GB.".to_string()
-                })?;
+                let offset = u32::try_from(arena_at + append.len())
+                    .map_err(|_| "The track's text and SysEx data would exceed 4 GB.".to_string())?;
                 append.extend_from_slice(bytes);
                 Ok(ArenaRange { offset, len: p.len })
             };
             let kind = match e.kind {
-                RawKind::Meta { meta_type, payload } => RawKind::Meta {
-                    meta_type,
-                    payload: copy(payload)?,
-                },
-                RawKind::SysEx { payload } => RawKind::SysEx {
-                    payload: copy(payload)?,
-                },
-                RawKind::SysExEscape { payload } => RawKind::SysExEscape {
-                    payload: copy(payload)?,
-                },
+                RawKind::Meta { meta_type, payload } => RawKind::Meta { meta_type, payload: copy(payload)? },
+                RawKind::SysEx { payload } => RawKind::SysEx { payload: copy(payload)? },
+                RawKind::SysExEscape { payload } => RawKind::SysExEscape { payload: copy(payload)? },
                 k => k,
             };
-            add.push(RawEvent {
-                tick,
-                anchor: 0,
-                kind,
-            });
+            add.push(RawEvent { tick, anchor: 0, kind });
         }
     }
     if add.is_empty() {
         return Ok(None);
     }
     add.sort_by_key(|e| e.tick);
-    let arena_at = u32::try_from(arena_at)
-        .map_err(|_| "The track's text and SysEx data would exceed 4 GB.".to_string())?;
+    let arena_at =
+        u32::try_from(arena_at).map_err(|_| "The track's text and SysEx data would exceed 4 GB.".to_string())?;
     let old = dt.events.events();
     let mut patch = ListPatch::new();
     // New events go after the track's own events at the same tick.
@@ -663,11 +554,7 @@ fn merge_events(
 
 /// The Conductor change for `policy` (`None`: nothing changes).
 fn conductor_edit(
-    dest: &PlumDocument,
-    source: &PlumDocument,
-    map: &TickMap,
-    options: MergeOptions,
-    summary: &mut MergeSummary,
+    dest: &PlumDocument, source: &PlumDocument, map: &TickMap, options: MergeOptions, summary: &mut MergeSummary,
 ) -> Result<Option<ConductorEdit>, String> {
     let c = dest.conductor();
     let s = source.conductor();
@@ -679,9 +566,7 @@ fn conductor_edit(
     let mut next_id = c.next_id();
     let mut id = || -> Result<u32, String> {
         let v = next_id;
-        next_id = next_id
-            .checked_add(1)
-            .ok_or("The Conductor has too many entries.")?;
+        next_id = next_id.checked_add(1).ok_or("The Conductor has too many entries.")?;
         Ok(v)
     };
     let conv = |t: u64| map.map(t).map(|v| v.0).ok_or_else(overflow);
@@ -724,16 +609,7 @@ fn conductor_edit(
                     }
                 }
                 Err(i) => {
-                    tempo.insert(
-                        i,
-                        TempoPoint {
-                            id: id()?,
-                            tick,
-                            origin: None,
-                            implicit: false,
-                            ..*p
-                        },
-                    );
+                    tempo.insert(i, TempoPoint { id: id()?, tick, origin: None, implicit: false, ..*p });
                     summary.tempo_added += 1;
                 }
             }
@@ -745,16 +621,9 @@ fn conductor_edit(
             let tick = conv(m.tick)?;
             match meter.binary_search_by_key(&tick, |q| q.tick) {
                 Ok(i) => {
-                    let same =
-                        meter[i].numerator == m.numerator && meter[i].denom_pow == m.denom_pow;
+                    let same = meter[i].numerator == m.numerator && meter[i].denom_pow == m.denom_pow;
                     if policy == ConductorPolicy::Replace {
-                        meter[i] = TimeSignature {
-                            id: meter[i].id,
-                            tick,
-                            origin: None,
-                            implicit: false,
-                            ..*m
-                        };
+                        meter[i] = TimeSignature { id: meter[i].id, tick, origin: None, implicit: false, ..*m };
                         summary.entries_replaced += 1;
                     } else if !same {
                         summary.conflict_count += 1;
@@ -769,16 +638,7 @@ fn conductor_edit(
                     }
                 }
                 Err(i) => {
-                    meter.insert(
-                        i,
-                        TimeSignature {
-                            id: id()?,
-                            tick,
-                            origin: None,
-                            implicit: false,
-                            ..*m
-                        },
-                    );
+                    meter.insert(i, TimeSignature { id: id()?, tick, origin: None, implicit: false, ..*m });
                     summary.signatures_added += 1;
                 }
             }
@@ -796,13 +656,7 @@ fn conductor_edit(
                 Some(e) => Some(conv(e)?.max(start + 1)),
                 None => None,
             };
-            markers.push(Marker {
-                id: id()?,
-                start,
-                end,
-                origin: None,
-                ..m.clone()
-            });
+            markers.push(Marker { id: id()?, start, end, origin: None, ..m.clone() });
             summary.markers_added += 1;
         }
         markers.sort_by_key(|m| (m.start, m.id));
@@ -818,12 +672,9 @@ fn conductor_edit(
     if edit.is_empty() {
         return Ok(None);
     }
-    // Validate on a copy: an invalid result must be refused before anything
-    // changes.
+    // Validate on a copy: an invalid result must be refused before anything changes.
     let mut probe = c.clone();
-    probe.apply(&edit).map_err(|e| {
-        format!("The source's tempo map cannot be combined with the project's: {e}")
-    })?;
+    probe.apply(&edit).map_err(|e| format!("The source's tempo map cannot be combined with the project's: {e}"))?;
     Ok(Some(edit))
 }
 
@@ -845,14 +696,4 @@ fn diff<T: Clone + PartialEq>(old: &[T], new: &[T], id: impl Fn(&T) -> u32) -> L
         }
     }
     p
-}
-
-/// Readable name of a source track for summaries.
-pub fn source_track_label(t: &Track, index: usize) -> String {
-    t.events
-        .track_name()
-        .map(display_text)
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("Track {}", index + 1))
 }

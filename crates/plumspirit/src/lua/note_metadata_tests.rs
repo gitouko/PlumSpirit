@@ -3,48 +3,24 @@ use plumspirit_engine::history::{History, HistoryLimits};
 use plumspirit_engine::model::{Bpm, GroupInfo, NoteAttrs, NoteOffKind, NoteRecord};
 
 fn fixture() -> (Host, Arc<plumspirit_engine::model::PlumDocument>, History) {
-    let mut d =
-        plumspirit_engine::model::PlumDocument::new_project("Metadata".into(), Bpm::DEFAULT, 960);
-    d.project_mut().groups.add(GroupInfo {
-        name: Some("Editable".into()),
-        ..Default::default()
-    });
-    d.project_mut().groups.add(GroupInfo {
-        locked: true,
-        ..Default::default()
-    });
+    let mut d = plumspirit_engine::model::PlumDocument::new_project("Metadata".into(), Bpm::DEFAULT, 960);
+    d.project_mut().groups.add(GroupInfo { name: Some("Editable".into()), ..Default::default() });
+    d.project_mut().groups.add(GroupInfo { locked: true, ..Default::default() });
     let d = Arc::new(d);
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     h.observe_ids(&d);
-    let host = Host::new(
-        Limits::default(),
-        [
-            Capability::ReadProject,
-            Capability::EditNotes,
-            Capability::EditTracks,
-        ],
-    )
-    .unwrap();
-    host.lua
-        .set_app_data(bridge::NativeBudget::isolated(256 * 1024 * 1024));
-    host.set_world(Some(World::new(
-        Arc::clone(&d),
-        h.incarnations().snapshot(),
-    )));
+    let host =
+        Host::new(Limits::default(), [Capability::ReadProject, Capability::EditNotes, Capability::EditTracks]).unwrap();
+    host.lua.set_app_data(bridge::NativeBudget::isolated(256 * 1024 * 1024));
+    host.set_world(Some(World::new(Arc::clone(&d), h.incarnations().snapshot())));
     (host, d, h)
 }
 fn run(host: &Host, src: &str) -> Plain {
-    host.run("metadata.lua", src)
-        .unwrap_or_else(|e| panic!("{e}"))
+    host.run("metadata.lua", src).unwrap_or_else(|e| panic!("{e}"))
 }
 fn records(d: &plumspirit_engine::model::PlumDocument) -> Vec<NoteRecord> {
-    d.track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| n.record())
-        .collect()
+    d.track(0).unwrap().notes.iter().map(|n| n.record()).collect()
 }
 
 #[test]
@@ -80,37 +56,21 @@ fn optional_metadata_columns_each_and_writer_match_rows_without_changing_default
     commits.apply(&mut history, &mut doc).unwrap();
     drop(commits);
     assert_eq!(records(&doc), expected);
-    assert_eq!(
-        Plain::String(format!("{:016x}", doc.export_fingerprint())),
-        preview
-    );
+    assert_eq!(Plain::String(format!("{:016x}", doc.export_fingerprint())), preview);
     let bytes = plumspirit_engine::native::lup::project_to_bytes(&doc).unwrap();
     let (reopened, _) = plumspirit_engine::native::lup::project_from_bytes(&bytes).unwrap();
     assert_eq!(records(&reopened), expected);
     let mid = plumspirit_engine::midi::export_to_bytes(&doc).unwrap();
     let (imported, _) = plumspirit_engine::midi::import_bytes(&mid).unwrap();
     let audible = records(&imported);
+    assert_eq!(audible.len(), 2, "muted note omitted by existing MIDI exporter");
     assert_eq!(
-        audible.len(),
-        2,
-        "muted note omitted by existing MIDI exporter"
-    );
-    assert_eq!(
-        audible
-            .iter()
-            .map(|r| (r.attrs.off_kind(), r.attrs.off_velocity()))
-            .collect::<Vec<_>>(),
+        audible.iter().map(|r| (r.attrs.off_kind(), r.attrs.off_velocity())).collect::<Vec<_>>(),
         vec![(NoteOffKind::NoteOnZero, 0), (NoteOffKind::NoteOff, 127)]
     );
-    history
-        .undo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(doc.note_count(), 0);
-    history
-        .redo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(records(&doc), expected);
 }
 
@@ -143,13 +103,8 @@ fn native_and_callback_changes_preserve_packed_fields_and_validate_off_combinati
 fn invalid_metadata_poison_writer_and_existing_note_locks_refuse_changes() {
     let (host, _, _) = fixture();
     for fields in [
-        "muted=1",
-        "off_kind='invalid'",
-        "off_velocity=128",
-        "off_kind='note_on_zero',off_velocity=1",
-        "group=999",
-        "group=2",
-        "group=-1",
+        "muted=1", "off_kind='invalid'", "off_velocity=128", "off_kind='note_on_zero',off_velocity=1", "group=999",
+        "group=2", "group=-1",
     ] {
         run(
             &host,
@@ -183,10 +138,7 @@ fn invalid_metadata_poison_writer_and_existing_note_locks_refuse_changes() {
         )
         .unwrap();
     h.observe_ids(&d);
-    host.set_world(Some(World::new(
-        Arc::clone(&d),
-        h.incarnations().snapshot(),
-    )));
+    host.set_world(Some(World::new(Arc::clone(&d), h.incarnations().snapshot())));
     run(
         &host,
         r#"
@@ -204,23 +156,15 @@ fn invalid_metadata_poison_writer_and_existing_note_locks_refuse_changes() {
 fn packed_columns_stream_under_eight_mib_vm_in_extended_key_mode() {
     let (baseline, mut doc, mut h) = fixture();
     drop(baseline);
-    Arc::get_mut(&mut doc).unwrap().project_mut().keys =
-        plumspirit_engine::model::project::KeyRange::Extended256;
+    Arc::get_mut(&mut doc).unwrap().project_mut().keys = plumspirit_engine::model::project::KeyRange::Extended256;
     h.observe_ids(&doc);
     let host = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Limits::default()
-        },
+        Limits { memory: 8 * 1024 * 1024, ..Limits::default() },
         [Capability::ReadProject, Capability::EditNotes],
     )
     .unwrap();
-    host.lua
-        .set_app_data(bridge::NativeBudget::isolated(256 * 1024 * 1024));
-    host.set_world(Some(World::new(
-        Arc::clone(&doc),
-        h.incarnations().snapshot(),
-    )));
+    host.lua.set_app_data(bridge::NativeBudget::isolated(256 * 1024 * 1024));
+    host.set_world(Some(World::new(Arc::clone(&doc), h.incarnations().snapshot())));
     host.lua.gc_stop();
     run(
         &host,
@@ -240,13 +184,7 @@ fn packed_columns_stream_under_eight_mib_vm_in_extended_key_mode() {
     let c = host.take_commits().unwrap();
     assert_eq!(c.result().stored_note_count(), 32768);
     drop(c);
-    assert_eq!(
-        host.lua
-            .app_data_ref::<bridge::NativeBudget>()
-            .unwrap()
-            .used(),
-        0
-    );
+    assert_eq!(host.lua.app_data_ref::<bridge::NativeBudget>().unwrap().used(), 0);
 }
 
 #[test]

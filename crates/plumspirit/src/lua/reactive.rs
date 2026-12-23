@@ -82,44 +82,17 @@ pub struct ObserverDecl {
 /// Each event kind has one specific finite payload, supplied by the native owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Data {
-    Surface {
-        index: u8,
-        view_revision: Option<u64>,
-    },
+    Surface { index: u8, view_revision: Option<u64> },
     Transport(super::playback::Snapshot),
-    Project {
-        tracks: u32,
-        notes: u64,
-        keys: u16,
-    },
+    Project { tracks: u32, notes: u64, keys: u16 },
     Closed,
-    Content {
-        previous_revision: u64,
-    },
-    Selection {
-        notes: u64,
-        tracks: u32,
-        clips: u32,
-    },
-    Tracks {
-        structure_revision: u64,
-        tracks: u32,
-    },
-    Clips {
-        layout_revision: u64,
-        placements: u32,
-    },
-    History {
-        previous_revision: u64,
-    },
-    Saved {
-        midi: bool,
-    },
-    View {
-        active_track: Option<u32>,
-        keys: u16,
-        viewport: Viewport,
-    },
+    Content { previous_revision: u64 },
+    Selection { notes: u64, tracks: u32, clips: u32 },
+    Tracks { structure_revision: u64, tracks: u32 },
+    Clips { layout_revision: u64, placements: u32 },
+    History { previous_revision: u64 },
+    Saved { midi: bool },
+    View { active_track: Option<u32>, keys: u16, viewport: Viewport },
 }
 /// Finite viewport facts stored as bits so comparison never rounds tick origins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,13 +104,7 @@ pub struct Viewport {
     pub top: u8,
 }
 impl Viewport {
-    pub fn new(
-        origin_tick: u64,
-        pixels_per_tick: f64,
-        scroll_rows: f64,
-        row_height: f64,
-        top: u8,
-    ) -> Option<Self> {
+    pub fn new(origin_tick: u64, pixels_per_tick: f64, scroll_rows: f64, row_height: f64, top: u8) -> Option<Self> {
         (pixels_per_tick.is_finite()
             && pixels_per_tick > 0.0
             && scroll_rows.is_finite()
@@ -186,12 +153,8 @@ impl Event {
         (data.matches(kind)
             && match &data {
                 Data::Transport(s) => s.stamp == stamp && s.valid(),
-                Data::Surface {
-                    index,
-                    view_revision,
-                } => {
-                    *index < 2
-                        && view_revision.is_none_or(|r| r > 0 && r <= super::ticks::MAX_LUA_TICK)
+                Data::Surface { index, view_revision } => {
+                    *index < 2 && view_revision.is_none_or(|r| r > 0 && r <= super::ticks::MAX_LUA_TICK)
                 }
                 _ => true,
             })
@@ -204,11 +167,7 @@ impl Event {
             data,
             transaction_allowed: !matches!(
                 kind,
-                Kind::ProjectClosed
-                    | Kind::Undo
-                    | Kind::Redo
-                    | Kind::TransportChanged
-                    | Kind::SurfaceChanged
+                Kind::ProjectClosed | Kind::Undo | Kind::Redo | Kind::TransportChanged | Kind::SurfaceChanged
             ),
         })
     }
@@ -231,20 +190,13 @@ impl Event {
         out.set("read_only", true)?;
         out.set("transaction_allowed", self.transaction_allowed)?;
         match self.data {
-            Data::Surface {
-                index,
-                view_revision,
-            } => {
+            Data::Surface { index, view_revision } => {
                 data.set("surface", if index == 0 { "piano_roll" } else { "player" })?;
                 data.set("visible", view_revision.is_some())?;
                 data.set("view_revision", view_revision.map(exact).transpose()?)?;
             }
             Data::Transport(_) => {}
-            Data::Project {
-                tracks,
-                notes,
-                keys,
-            } => {
+            Data::Project { tracks, notes, keys } => {
                 data.set("tracks", tracks)?;
                 data.set("notes", exact(notes)?)?;
                 data.set("keys", keys)?;
@@ -253,37 +205,23 @@ impl Event {
             Data::Content { previous_revision } | Data::History { previous_revision } => {
                 data.set("previous_revision", exact(previous_revision)?)?;
             }
-            Data::Selection {
-                notes,
-                tracks,
-                clips,
-            } => {
+            Data::Selection { notes, tracks, clips } => {
                 data.set("notes", exact(notes)?)?;
                 data.set("tracks", tracks)?;
                 data.set("clips", clips)?;
             }
-            Data::Tracks {
-                structure_revision,
-                tracks,
-            } => {
+            Data::Tracks { structure_revision, tracks } => {
                 data.set("structure_revision", exact(structure_revision)?)?;
                 data.set("tracks", tracks)?;
             }
-            Data::Clips {
-                layout_revision,
-                placements,
-            } => {
+            Data::Clips { layout_revision, placements } => {
                 data.set("layout_revision", exact(layout_revision)?)?;
                 data.set("placements", placements)?;
             }
             Data::Saved { midi } => {
                 data.set("format", if midi { "midi" } else { "lup" })?;
             }
-            Data::View {
-                active_track,
-                keys,
-                viewport,
-            } => {
+            Data::View { active_track, keys, viewport } => {
                 data.set("active_track", active_track)?;
                 data.set("keys", keys)?;
                 let v = lua.create_table()?;
@@ -332,19 +270,10 @@ impl Delivery {
     pub fn valid(&self) -> bool {
         self.fence.active()
             && self.lifecycle.active()
-            && self
-                .playback
-                .is_none_or(|s| s.stamp == self.event.stamp && s.valid())
-            && self
-                .views
-                .iter()
-                .flatten()
-                .all(|v| v.stamp == self.event.stamp && v.facts.valid())
+            && self.playback.is_none_or(|s| s.stamp == self.event.stamp && s.valid())
+            && self.views.iter().flatten().all(|v| v.stamp == self.event.stamp && v.facts.valid())
             && match self.event.data {
-                Data::Surface {
-                    index,
-                    view_revision,
-                } => {
+                Data::Surface { index, view_revision } => {
                     usize::from(index) < self.views.len()
                         && self.views[usize::from(index)].map(|v| v.revision) == view_revision
                 }
@@ -382,12 +311,7 @@ impl Inbox {
         }
     }
     pub fn sync(&mut self, decls: &Decls) {
-        self.pending.retain(|w| {
-            decls
-                .observers
-                .iter()
-                .any(|d| d.id == w.id && d.kinds.contains(&w.event.kind))
-        });
+        self.pending.retain(|w| decls.observers.iter().any(|d| d.id == w.id && d.kinds.contains(&w.event.kind)));
     }
     pub fn invalidate_running(&mut self) {
         if let Some(f) = self.active.take() {
@@ -395,28 +319,15 @@ impl Inbox {
         }
     }
     pub fn push(
-        &mut self,
-        decls: &Decls,
-        event: &Event,
-        now: Instant,
-        budget: &NativeBudget,
+        &mut self, decls: &Decls, event: &Event, now: Instant, budget: &NativeBudget,
     ) -> Result<(), super::bridge::BridgeError> {
-        if !decls
-            .observers
-            .iter()
-            .any(|d| d.kinds.contains(&event.kind))
-        {
+        if !decls.observers.iter().any(|d| d.kinds.contains(&event.kind)) {
             return Ok(());
         }
         if self.allocation.is_none() {
-            self.allocation =
-                Some(budget.reserve(MAX_PENDING * (std::mem::size_of::<Waiting>() + 64) + 4096)?);
+            self.allocation = Some(budget.reserve(MAX_PENDING * (std::mem::size_of::<Waiting>() + 64) + 4096)?);
         }
-        for decl in decls
-            .observers
-            .iter()
-            .filter(|d| d.kinds.contains(&event.kind))
-        {
+        for decl in decls.observers.iter().filter(|d| d.kinds.contains(&event.kind)) {
             let delay = Duration::from_millis(u64::from(decl.debounce_ms));
             if let Some(w) = self.pending.iter_mut().find(|w| {
                 w.id == decl.id
@@ -440,8 +351,9 @@ impl Inbox {
                 w.event.coalesced = count;
                 if let Some(first) = previous {
                     match &mut w.event.data {
-                        Data::Content { previous_revision }
-                        | Data::History { previous_revision } => *previous_revision = first,
+                        Data::Content { previous_revision } | Data::History { previous_revision } => {
+                            *previous_revision = first
+                        }
                         _ => {}
                     }
                 }
@@ -463,8 +375,7 @@ impl Inbox {
         Ok(())
     }
     pub fn due(&self, now: Instant) -> bool {
-        self.last_started
-            .is_none_or(|last| now.saturating_duration_since(last) >= MIN_JOB_INTERVAL)
+        self.last_started.is_none_or(|last| now.saturating_duration_since(last) >= MIN_JOB_INTERVAL)
             && self.pending.iter().any(|w| w.due <= now)
     }
     pub fn take(&mut self, now: Instant, current: Option<ProjectStamp>) -> Option<Delivery> {
@@ -473,11 +384,8 @@ impl Inbox {
         }
         while let Some(index) = self.pending.iter().position(|w| w.due <= now) {
             let w = self.pending.remove(index)?;
-            let valid = if w.event.kind == Kind::ProjectClosed {
-                current.is_none()
-            } else {
-                current == Some(w.event.stamp)
-            };
+            let valid =
+                if w.event.kind == Kind::ProjectClosed { current.is_none() } else { current == Some(w.event.stamp) };
             if w.epoch != self.epoch || !valid {
                 self.dropped = self.dropped.saturating_add(1);
                 continue;
@@ -508,16 +416,12 @@ pub(super) fn view_project(lua: &Lua) -> Option<ProjectStamp> {
     lua.app_data_ref::<Scope>().and_then(|s| {
         s.delivery
             .as_ref()
-            .filter(|d| {
-                d.valid()
-                    && (d.event.kind == Kind::SurfaceChanged || d.views.iter().any(Option::is_some))
-            })
+            .filter(|d| d.valid() && (d.event.kind == Kind::SurfaceChanged || d.views.iter().any(Option::is_some)))
             .map(|d| d.event.stamp)
     })
 }
 pub(super) fn valid(lua: &Lua) -> bool {
-    lua.app_data_ref::<Scope>()
-        .is_none_or(|s| s.delivery.as_ref().is_none_or(|d| d.valid()))
+    lua.app_data_ref::<Scope>().is_none_or(|s| s.delivery.as_ref().is_none_or(|d| d.valid()))
 }
 pub(super) fn check_read(lua: &Lua) -> mlua::Result<()> {
     super::services::check_read(lua)?;
@@ -532,10 +436,7 @@ pub(super) fn check_read(lua: &Lua) -> mlua::Result<()> {
 pub(super) fn check_write(lua: &Lua) -> mlua::Result<()> {
     super::services::check_write(lua)?;
     check_read(lua)?;
-    if lua
-        .app_data_ref::<Scope>()
-        .is_some_and(|s| s.delivery.is_some())
-    {
+    if lua.app_data_ref::<Scope>().is_some_and(|s| s.delivery.is_some()) {
         return Err(stop(
             Category::Capability,
             "Observation handlers are read-only; use an explicitly invoked command or tool to edit.",
@@ -544,8 +445,7 @@ pub(super) fn check_write(lua: &Lua) -> mlua::Result<()> {
     Ok(())
 }
 pub(super) fn responding(lua: &Lua) -> bool {
-    lua.app_data_ref::<Scope>()
-        .is_some_and(|s| s.request.is_some())
+    lua.app_data_ref::<Scope>().is_some_and(|s| s.request.is_some())
 }
 pub(super) fn check_transaction_write(lua: &Lua) -> mlua::Result<()> {
     super::services::check_write(lua)?;
@@ -556,30 +456,21 @@ pub(super) fn check_transaction_write(lua: &Lua) -> mlua::Result<()> {
     check_write(lua)
 }
 pub(super) fn observing(lua: &Lua) -> bool {
-    lua.app_data_ref::<Scope>()
-        .is_some_and(|s| s.delivery.is_some())
+    lua.app_data_ref::<Scope>().is_some_and(|s| s.delivery.is_some())
 }
 
 fn permission(lua: &Lua, kinds: &[Kind]) -> mlua::Result<()> {
-    let granted = lua
-        .app_data_ref::<super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let granted = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     if kinds.contains(&Kind::TransportChanged) {
         Host::require(&granted, Capability::ReadPlayback)?;
     }
     if kinds.contains(&Kind::SurfaceChanged) {
         Host::require(&granted, Capability::UiOverlay)?;
-        if !granted.contains(&Capability::ReadProject)
-            && !granted.contains(&Capability::ReadPlayback)
-        {
+        if !granted.contains(&Capability::ReadProject) && !granted.contains(&Capability::ReadPlayback) {
             Host::require(&granted, Capability::ReadProject)?;
         }
     }
-    if kinds
-        .iter()
-        .any(|k| !matches!(k, Kind::TransportChanged | Kind::SurfaceChanged))
-    {
+    if kinds.iter().any(|k| !matches!(k, Kind::TransportChanged | Kind::SurfaceChanged)) {
         Host::require(&granted, Capability::ReadProject)?;
         Host::require(&granted, Capability::ObserveProject)?;
     }
@@ -606,32 +497,19 @@ pub(super) fn install(lua: &Lua, plugin: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, opts: Table| {
             check_read(lua)?;
             if observing(lua) {
-                return Err(runtime(
-                    "Observers cannot register new observers during delivery.",
-                ));
+                return Err(runtime("Observers cannot register new observers during delivery."));
             }
             super::plugin_api::require_loading(lua, "Project observers")?;
-            if lua
-                .app_data_ref::<super::plugin_api::PluginSlot>()
-                .is_some_and(|s| s.extensibility_ready)
-            {
-                return Err(stop(
-                    Category::Runtime,
-                    "These declarations are frozen until plugin reload.",
-                ));
+            if lua.app_data_ref::<super::plugin_api::PluginSlot>().is_some_and(|s| s.extensibility_ready) {
+                return Err(stop(Category::Runtime, "These declarations are frozen until plugin reload."));
             }
             if opts.metatable().is_some() {
                 return Err(runtime("Observer options must be a plain table."));
             }
             let id = observer_id(opts.raw_get("id")?)?;
             let events: Table = opts.raw_get("events")?;
-            if events.metatable().is_some()
-                || events.raw_len() == 0
-                || events.raw_len() > Kind::ALL.len()
-            {
-                return Err(runtime(
-                    "Observer events must list 1 through 12 known event names.",
-                ));
+            if events.metatable().is_some() || events.raw_len() == 0 || events.raw_len() > Kind::ALL.len() {
+                return Err(runtime("Observer events must list 1 through 12 known event names."));
             }
             let len = events.raw_len();
             let mut count = 0;
@@ -651,13 +529,10 @@ pub(super) fn install(lua: &Lua, plugin: &Table) -> mlua::Result<()> {
                     return Err(runtime("Observer event names must be text."));
                 };
                 if name.as_bytes().len() > 32 {
-                    return Err(runtime(
-                        "Observer event names may contain at most 32 bytes.",
-                    ));
+                    return Err(runtime("Observer event names may contain at most 32 bytes."));
                 }
                 let name = name.to_str()?;
-                let kind = Kind::parse(&name)
-                    .ok_or_else(|| runtime(format!("Unknown project event: {name}.")))?;
+                let kind = Kind::parse(&name).ok_or_else(|| runtime(format!("Unknown project event: {name}.")))?;
                 if !kinds.contains(&kind) {
                     kinds.push(kind);
                 }
@@ -672,14 +547,10 @@ pub(super) fn install(lua: &Lua, plugin: &Table) -> mlua::Result<()> {
             }
             let run: Function = opts.raw_get("run")?;
             {
-                let slot = lua
-                    .app_data_ref::<PluginSlot>()
-                    .ok_or_else(|| runtime("Only plugins may register observers."))?;
+                let slot =
+                    lua.app_data_ref::<PluginSlot>().ok_or_else(|| runtime("Only plugins may register observers."))?;
                 if slot.decls.observers.len() >= MAX_SUBSCRIPTIONS {
-                    return Err(stop(
-                        Category::Budget,
-                        "A plugin may register at most 32 project observers.",
-                    ));
+                    return Err(stop(Category::Budget, "A plugin may register at most 32 project observers."));
                 }
                 if slot.decls.observers.iter().any(|d| d.id == id) {
                     return Err(runtime("This observer ID is already registered."));
@@ -687,14 +558,9 @@ pub(super) fn install(lua: &Lua, plugin: &Table) -> mlua::Result<()> {
             }
             let handlers: Table = lua.named_registry_value(HANDLERS)?;
             handlers.raw_set(id.as_str(), run)?;
-            let mut slot = lua
-                .app_data_mut::<PluginSlot>()
-                .ok_or_else(|| runtime("Plugin registration disappeared."))?;
-            slot.decls.observers.push(ObserverDecl {
-                id,
-                kinds,
-                debounce_ms: debounce,
-            });
+            let mut slot =
+                lua.app_data_mut::<PluginSlot>().ok_or_else(|| runtime("Plugin registration disappeared."))?;
+            slot.decls.observers.push(ObserverDecl { id, kinds, debounce_ms: debounce });
             slot.changed = true;
             Ok(())
         })?,
@@ -724,27 +590,15 @@ pub(super) fn install(lua: &Lua, plugin: &Table) -> mlua::Result<()> {
                 .ok_or_else(|| runtime("No native observation delivery is active."))?;
             permission(lua, &[delivery.event.kind])?;
             if let Data::Surface { index, .. } = delivery.event.data {
-                let granted = lua
-                    .app_data_ref::<super::handles::Granted>()
-                    .map(|g| Arc::clone(&g.0))
-                    .unwrap_or_default();
-                Host::require(
-                    &granted,
-                    if index == 0 {
-                        Capability::ReadProject
-                    } else {
-                        Capability::ReadPlayback
-                    },
-                )?;
+                let granted =
+                    lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
+                Host::require(&granted, if index == 0 { Capability::ReadProject } else { Capability::ReadPlayback })?;
             }
             let handlers: Table = lua.named_registry_value(HANDLERS)?;
             let callback = handlers.raw_get::<Option<Function>>(delivery.id.as_str())?;
             if let Some(callback) = callback {
                 let event = delivery.event.table(lua, &delivery.id)?;
-                event.set(
-                    "dropped",
-                    super::ticks::to_lua(delivery.dropped.min(i64::MAX as u64))?,
-                )?;
+                event.set("dropped", super::ticks::to_lua(delivery.dropped.min(i64::MAX as u64))?)?;
                 callback.call::<()>(event)?;
             }
             check_read(lua)

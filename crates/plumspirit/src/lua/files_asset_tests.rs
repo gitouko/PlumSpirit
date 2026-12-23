@@ -10,11 +10,8 @@ impl Temp {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let parent = std::env::temp_dir().canonicalize().unwrap();
-        let root = parent.join(format!(
-            "plum-api02-assets-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root =
+            parent.join(format!("plum-api02-assets-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir(&root).unwrap();
         Self { root, parent }
     }
@@ -23,22 +20,14 @@ impl Drop for Temp {
     fn drop(&mut self) {
         if let Ok(p) = self.root.canonicalize()
             && p.parent() == Some(self.parent.as_path())
-            && p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("plum-api02-assets-"))
+            && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("plum-api02-assets-"))
         {
             let _ = std::fs::remove_dir_all(p);
         }
     }
 }
 fn host(root: PathBuf) -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.set_plugin(PluginMeta {
         id: "test.assets".into(),
         name: "Asset fixture".into(),
@@ -48,8 +37,7 @@ fn host(root: PathBuf) -> Host {
         config_version: 1,
     })
     .unwrap();
-    h.lua
-        .set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
+    h.lua.set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
     h
 }
 fn run(h: &Host, s: &str) {
@@ -61,6 +49,7 @@ fn clear(h: &Host) {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn installed_package_binary_png_and_font_assets_use_existing_native_streams_without_file_grants() {
     use image::{DynamicImage, ImageFormat, RgbaImage};
     let temp = Temp::new();
@@ -71,17 +60,12 @@ fn installed_package_binary_png_and_font_assets_use_existing_native_streams_with
     std::fs::write(source.join("main.lua"), "function register(plugin) end").unwrap();
     std::fs::write(assets.join("binary.bin"), b"A\0B\r\nC\xFF").unwrap();
     let mut png = std::io::Cursor::new(Vec::new());
-    DynamicImage::ImageRgba8(
-        RgbaImage::from_raw(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 128]).unwrap(),
-    )
-    .write_to(&mut png, ImageFormat::Png)
-    .unwrap();
+    DynamicImage::ImageRgba8(RgbaImage::from_raw(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 128]).unwrap())
+        .write_to(&mut png, ImageFormat::Png)
+        .unwrap();
     std::fs::write(assets.join("art.png"), png.into_inner()).unwrap();
     let defs = egui::FontDefinitions::default();
-    let font = defs
-        .font_data
-        .get(&defs.families[&egui::FontFamily::Proportional][0])
-        .unwrap();
+    let font = defs.font_data.get(&defs.families[&egui::FontFamily::Proportional][0]).unwrap();
     std::fs::write(assets.join("face.ttf"), font.font.as_ref()).unwrap();
     let store = crate::lua::package::Store::new(temp.root.join("store"));
     store.install_folder(&source, false).unwrap();
@@ -122,10 +106,7 @@ fn traversal_unknown_paths_and_types_cannot_leave_the_own_package() {
     "#,
     );
     clear(&h);
-    assert_eq!(
-        std::fs::read(temp.root.join("private.txt")).unwrap(),
-        b"outside"
-    );
+    assert_eq!(std::fs::read(temp.root.join("private.txt")).unwrap(), b"outside");
 }
 
 #[test]
@@ -133,8 +114,7 @@ fn asset_attempt_size_native_and_vm_limits_cleanup_and_reset_at_the_next_job() {
     let temp = Temp::new();
     std::fs::write(temp.root.join("data.bin"), b"fixture").unwrap();
     let big = File::create(temp.root.join("big.bin")).unwrap();
-    big.set_len(crate::lua::package::MAX_FILE_BYTES + 1)
-        .unwrap();
+    big.set_len(crate::lua::package::MAX_FILE_BYTES + 1).unwrap();
     drop(big);
     std::fs::write(temp.root.join("buffer.bin"), vec![7u8; 1024 * 1024]).unwrap();
     let h = host(temp.root.clone());
@@ -148,57 +128,19 @@ fn asset_attempt_size_native_and_vm_limits_cleanup_and_reset_at_the_next_job() {
     "#,
     );
     clear(&h);
-    run(
-        &h,
-        "assert(plum.plugin.asset('data.bin'):read_all()=='fixture')",
-    );
+    run(&h, "assert(plum.plugin.asset('data.bin'):read_all()=='fixture')");
     clear(&h);
-    h.lua
-        .set_app_data(NativeBudget::isolated(METADATA_BYTES - 1));
-    assert_eq!(
-        h.run("asset-quota.lua", "plum.plugin.asset('data.bin')")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    h.lua.set_app_data(NativeBudget::isolated(METADATA_BYTES - 1));
+    assert_eq!(h.run("asset-quota.lua", "plum.plugin.asset('data.bin')").unwrap_err().category, Category::Budget);
     clear(&h);
-    h.lua
-        .set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 32)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    h.lua.set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
+    crate::lua::test_support::vm_limit_switches(&h, 32);
     run(
         &h,
         "local f=plum.plugin.asset('buffer.bin');limit_vm();local ok=pcall(function()return f:read_all()end);restore_vm();assert(not ok);f:seek(0);assert(#f:read_all()==1048576)",
     );
     clear(&h);
-    run(
-        &h,
-        "assert(plum.plugin.asset('data.bin'):read_all()=='fixture')",
-    );
+    run(&h, "assert(plum.plugin.asset('data.bin'):read_all()=='fixture')");
     clear(&h);
 }
 
@@ -207,23 +149,12 @@ fn retained_assets_expire_on_success_error_cancel_and_plugin_authority_change() 
     let temp = Temp::new();
     std::fs::write(temp.root.join("data.bin"), b"fixture").unwrap();
     let h = host(temp.root.clone());
-    run(
-        &h,
-        "held=plum.plugin.asset('data.bin');assert(held:read(2)=='fi')",
-    );
-    assert_eq!(
-        h.lua.app_data_ref::<NativeBudget>().unwrap().used(),
-        METADATA_BYTES
-    );
+    run(&h, "held=plum.plugin.asset('data.bin');assert(held:read(2)=='fi')");
+    assert_eq!(h.lua.app_data_ref::<NativeBudget>().unwrap().used(), METADATA_BYTES);
     run(&h, "assert(not pcall(function()held:read()end));held=nil");
     clear(&h);
     assert_eq!(
-        h.run(
-            "asset-error.lua",
-            "held=plum.plugin.asset('data.bin');error('fixture')"
-        )
-        .unwrap_err()
-        .category,
+        h.run("asset-error.lua", "held=plum.plugin.asset('data.bin');error('fixture')").unwrap_err().category,
         Category::Runtime
     );
     run(&h, "assert(not pcall(function()held:info()end));held=nil");
@@ -242,12 +173,7 @@ fn retained_assets_expire_on_success_error_cancel_and_plugin_authority_change() 
         )
         .unwrap();
     assert_eq!(
-        h.run(
-            "asset-cancel.lua",
-            "held=plum.plugin.asset('data.bin');cancel_now();held:read() "
-        )
-        .unwrap_err()
-        .category,
+        h.run("asset-cancel.lua", "held=plum.plugin.asset('data.bin');cancel_now();held:read() ").unwrap_err().category,
         Category::Canceled
     );
     run(&h, "assert(not pcall(function()held:read()end));held=nil");
@@ -258,10 +184,8 @@ fn retained_assets_expire_on_success_error_cancel_and_plugin_authority_change() 
             "other_owner",
             h.lua
                 .create_function(|lua, other: bool| {
-                    lua.app_data_mut::<crate::lua::plugin_api::PluginSlot>()
-                        .unwrap()
-                        .meta
-                        .id = if other { "test.other" } else { "test.assets" }.into();
+                    lua.app_data_mut::<crate::lua::plugin_api::PluginSlot>().unwrap().meta.id =
+                        if other { "test.other" } else { "test.assets" }.into();
                     Ok(())
                 })
                 .unwrap(),
@@ -304,18 +228,9 @@ fn actual_windows_junction_hardlink_and_pinned_rename_refusals_preserve_outside_
             "try_native_replace",
             h.lua
                 .create_function(move |_, ()| {
-                    assert!(
-                        std::fs::rename(pinned.join("ok.bin"), pinned.join("moved.bin")).is_err()
-                    );
-                    assert!(
-                        OpenOptions::new()
-                            .write(true)
-                            .open(pinned.join("ok.bin"))
-                            .is_err()
-                    );
-                    assert!(
-                        std::fs::rename(&pinned, pinned.with_file_name("moved-package")).is_err()
-                    );
+                    assert!(std::fs::rename(pinned.join("ok.bin"), pinned.join("moved.bin")).is_err());
+                    assert!(OpenOptions::new().write(true).open(pinned.join("ok.bin")).is_err());
+                    assert!(std::fs::rename(&pinned, pinned.with_file_name("moved-package")).is_err());
                     Ok(())
                 })
                 .unwrap(),

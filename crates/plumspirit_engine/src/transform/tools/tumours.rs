@@ -1,57 +1,44 @@
-//! Tumours (V09-S50, contract §149, §150, §255): an original Experimental
-//! tool that grows organic, tumour-like masses out of the selected note art
-//! — exactly the contract's 25 functions (catalog ids `c01_…` … `c25_…`,
-//! switch = id, controls `<id>.<name>`). Distinct from Spiderweb's
-//! `tumour.rs` (bumps along a line): here the art is an area and the
+//! Tumours (V09-S50, contract §149, §150, §255): an original Experimental tool that grows organic, tumour-like masses
+//! out of the selected note art — exactly the contract's 25 functions (catalog ids `c01_…` … `c25_…`, switch = id,
+//! controls `<id>.<name>`). Distinct from Spiderweb's `tumour.rs` (bumps along a line): here the art is an area and the
 //! growth is a field around it.
 //!
 //! Per track slot and evolution stage (progress t, 1 without c25):
 //!
-//! 1. **Art** — the shared [`Grid`] (a cell of Resolution ticks × one
-//!    row, padded by the reach the settings can give, at most
-//!    [`MAX_CELLS`] cells: a huge span coarsens the cell).
+//! 1. **Art** — the shared [`Grid`] (a cell of Resolution ticks × one row, padded by the reach the settings can give,
+//!    at most [`MAX_CELLS`] cells: a huge span coarsens the cell).
 //! 2. **Seeds** — every art cell, or c14's Contour / Dense regions /
 //!    Anchors / Random sample / Note starts; each seed has an art note.
-//! 3. **Field** — the exact Euclidean distance d and nearest seed of every
-//!    cell ([`feature_transform`]; a time cell is `ry / rx` row units), and
-//!    the base signed field sd₀ = d(q) − R(q) with R = the radius (3 rows
-//!    and 3 cells, or c01's) × Growth scale × t × the modulators at the
-//!    nearest seed: c02 lobes ((1 + cos k(θ − θ₀)) / 2)^s about the seed
-//!    component's centroid, c03 uneven lobes and a seeded one-sided skew,
-//!    c15 the windowed note density, c16 the windowed fill fraction
-//!    (convex / concave), c17 / c18 graphs over the art's time / pitch
-//!    span, c23 attractor / repulsor Gaussians; q = p except under c04,
-//!    whose domain warp pulls the field towards the density peaks (the
+//! 3. **Field** — the exact Euclidean distance d and nearest seed of every cell ([`feature_transform`]; a time cell is
+//!    `ry / rx` row units), and the base signed field sd₀ = d(q) − R(q) with R = the radius (3 rows and 3 cells, or
+//!    c01's) × Growth scale × t × the modulators at the nearest seed: c02 lobes ((1 + cos k(θ − θ₀)) / 2)^s about the
+//!    seed component's centroid, c03 uneven lobes and a seeded one-sided skew, c15 the windowed note density, c16 the
+//!    windowed fill fraction (convex / concave), c17 / c18 graphs over the art's time / pitch span, c23 attractor /
+//!    repulsor Gaussians; q = p except under c04, whose domain warp pulls the field towards the density peaks (the
 //!    growth swells around dense regions).
-//! 4. **Notes** — the growth cells outside the art (so nothing overlaps
-//!    it) as runs per row broken where the attributes change (or one note
-//!    per cell), each from its nearest seed's art note; the art is kept or
-//!    dropped.
+//! 4. **Notes** — the growth cells outside the art (so nothing overlaps it) as runs per row broken where the attributes
+//!    change (or one note per cell), each from its nearest seed's art note; the art is kept or dropped.
 //!
-//! **Preflight (§255)**: a loose bound (grid cells × stages + the kept
-//! art) is used while it is under the warning size; above it the output is
-//! counted exactly from the plan, which the run that follows reuses.
+//! **Preflight (§255)**: a loose bound (grid cells × stages + the kept art) is used while it is under the warning size;
+//! above it the output is counted exactly from the plan, which the run that follows reuses.
 
-use std::collections::HashMap;
+use crate::transform::shared::fast_hash::FastMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::Mutex;
 
 use super::super::param::*;
+use super::super::preflight::WARN_NOTES;
 use super::super::preflight::{Estimate, Growth};
 use super::super::registry::{BuildCtx, Family, FunctionSpec, ToolDef, ToolSpec};
 use super::super::shared::seeded_stream::{salt_of, stream};
 use super::super::spatial::{Grid, feature_transform};
 use super::super::sweep::note_places;
-use super::super::{Ctx, Kernel, Limits, Output, Source, SourceTrack, TNote, TransformError};
+use super::super::{Ctx, Kernel, Output, Source, SourceTrack, TNote, TransformError};
 use super::xgeom::sub_stepped;
 use super::xgrid::{by_slot, span_of};
 use super::{NOTE_VALUES, boxed, note_value};
 
-pub const TUMOURS: ToolDef = ToolDef {
-    id: "tumours",
-    spec: tumours_spec,
-    build: tumours_build,
-};
+pub const TUMOURS: ToolDef = ToolDef { id: "tumours", spec: tumours_spec, build: tumours_build };
 
 /// The contract's 25 functions (catalog id, name, order).
 pub const FUNCTIONS: &[(&str, &str, u16)] = &[
@@ -66,39 +53,19 @@ pub const FUNCTIONS: &[(&str, &str, u16)] = &[
     ("c09_edge_roughness", "Edge Roughness", 90),
     ("c10_vein_density", "Vein Density", 100),
     ("c11_vein_direction_field", "Vein Direction Field", 110),
-    (
-        "c12_cavity_void_generation",
-        "Cavity / Void Generation",
-        120,
-    ),
+    ("c12_cavity_void_generation", "Cavity / Void Generation", 120),
     ("c13_fusion", "Fusion", 130),
     ("c14_growth_seed_mode", "Growth Seed Mode", 140),
-    (
-        "c15_density_reactive_growth",
-        "Density-Reactive Growth",
-        150,
-    ),
-    (
-        "c16_curvature_reactive_growth",
-        "Curvature-Reactive Growth",
-        160,
-    ),
+    ("c15_density_reactive_growth", "Density-Reactive Growth", 150),
+    ("c16_curvature_reactive_growth", "Curvature-Reactive Growth", 160),
     ("c17_time_biased_growth", "Time-Biased Growth", 170),
     ("c18_pitch_biased_growth", "Pitch-Biased Growth", 180),
     ("c19_subchannel_mutation", "Subchannel Mutation", 190),
     ("c20_velocity_mutation", "Velocity Mutation", 200),
     ("c21_gate_mutation", "Gate Mutation", 210),
     ("c22_daughter_growth", "Daughter Growth", 220),
-    (
-        "c23_attractor_repulsor_field",
-        "Attractor / Repulsor Field",
-        230,
-    ),
-    (
-        "c24_mask_boundary_constraint",
-        "Mask / Boundary Constraint",
-        240,
-    ),
+    ("c23_attractor_repulsor_field", "Attractor / Repulsor Field", 230),
+    ("c24_mask_boundary_constraint", "Mask / Boundary Constraint", 240),
     ("c25_evolution_morph", "Evolution Morph", 250),
 ];
 
@@ -109,43 +76,17 @@ const PAD_CAP: f64 = 8192.0;
 /// The base radius (rows and time cells) without c01.
 const BASE_RADIUS: f64 = 3.0;
 
-const FORMS: &[&str] = &[
-    "Runs (one note per run of cells)",
-    "Cells (one note per cell)",
-];
-pub const SEED_MODES: &[&str] = &[
-    "All notes",
-    "Contour",
-    "Dense regions",
-    "Anchors",
-    "Random sample",
-    "Note starts",
-];
+const FORMS: &[&str] = &["Runs (one note per run of cells)", "Cells (one note per cell)"];
+pub const SEED_MODES: &[&str] = &["All notes", "Contour", "Dense regions", "Anchors", "Random sample", "Note starts"];
 const VEIN_STYLES: &[&str] = &["Accent", "Carve (gaps)", "Veins only"];
-pub const VEIN_FIELDS: &[&str] = &[
-    "Radial (outward)",
-    "Along time",
-    "Along pitch",
-    "Fixed angle",
-    "Swirl",
-    "Flow noise",
-    "Toward attractors",
-];
+pub const VEIN_FIELDS: &[&str] =
+    &["Radial (outward)", "Along time", "Along pitch", "Fixed angle", "Swirl", "Flow noise", "Toward attractors"];
 const CAVITY_MODES: &[&str] = &["Round cavities", "Noise voids"];
 const FUSION_MODES: &[&str] = &["Bridge (closing)", "Melt (smooth union)"];
 const SUB_BY: &[&str] = &["Generation", "Structure kind", "Generation and kind"];
-pub const MASK_MODES: &[&str] = &[
-    "Selection box",
-    "Region",
-    "Track notes",
-    "Picture",
-    "Key range",
-];
-const STAGE_OUTPUTS: &[&str] = &[
-    "One stage (at the position)",
-    "Stages in sequence along time",
-    "Growth rings (each stage's new cells)",
-];
+pub const MASK_MODES: &[&str] = &["Selection box", "Region", "Track notes", "Picture", "Key range"];
+const STAGE_OUTPUTS: &[&str] =
+    &["One stage (at the position)", "Stages in sequence along time", "Growth rings (each stage's new cells)"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const TUMOURS_HELP: &[(&str, &str)] = &[
@@ -153,14 +94,8 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "res",
         "The length of one growth cell along time, as a note value; each cell is one key high, and a very long selection coarsens the cell to stay within the working size.",
     ),
-    (
-        "res.ticks",
-        "For Custom: the length of one growth cell in ticks.",
-    ),
-    (
-        "scale",
-        "Multiplies every growth radius (0 % = no growth, 100 % = as set, up to 400 %).",
-    ),
+    ("res.ticks", "For Custom: the length of one growth cell in ticks."),
+    ("scale", "Multiplies every growth radius (0 % = no growth, 100 % = as set, up to 400 %)."),
     (
         "ring",
         "How many rows of distance from the art make one generation: generation 1 touches the art, the next ring out is generation 2 … (used by the mutations).",
@@ -169,114 +104,54 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "form",
         "Runs: one note for each run of growth cells in a row (broken where velocity, gate, channel or subchannel change); Cells: one note per cell.",
     ),
-    (
-        "keep",
-        "Keeps the selected art in the result; off outputs only the growth around it.",
-    ),
+    ("keep", "Keeps the selected art in the result; off outputs only the growth around it."),
     (
         "c01_growth_radius",
         "Sets how far the growth reaches from the art, across pitch and along time separately (3 rows and 3 cells without it).",
     ),
-    (
-        "c01_growth_radius.time",
-        "How many time cells the growth reaches from the art along time.",
-    ),
-    (
-        "c02_lobe_count",
-        "Shapes each mass into lobes: bulges spaced evenly around its center.",
-    ),
+    ("c01_growth_radius.time", "How many time cells the growth reaches from the art along time."),
+    ("c02_lobe_count", "Shapes each mass into lobes: bulges spaced evenly around its center."),
     (
         "c02_lobe_count.amount",
         "How much the lobes stick out beyond the radius (0 % = round, 100 % = up to twice the radius at a lobe's tip).",
     ),
-    (
-        "c02_lobe_count.angle",
-        "Turns the lobes around the mass's center.",
-    ),
-    (
-        "c02_lobe_count.sharpness",
-        "How pointed the lobes are (higher = narrower lobes with deeper gaps between them).",
-    ),
+    ("c02_lobe_count.angle", "Turns the lobes around the mass's center."),
+    ("c02_lobe_count.sharpness", "How pointed the lobes are (higher = narrower lobes with deeper gaps between them)."),
     (
         "c03_lobe_asymmetry",
         "Makes the lobes uneven (seeded): each gets its own size, place and width, and the mass leans to one side.",
     ),
-    (
-        "c03_lobe_asymmetry.skew",
-        "How strongly the whole mass bulges toward one seeded side (0 % = centered).",
-    ),
-    (
-        "c04_bulge_pressure",
-        "Swells the growth around the art's densest regions, as if pushed out from inside.",
-    ),
+    ("c03_lobe_asymmetry.skew", "How strongly the whole mass bulges toward one seeded side (0 % = centered)."),
+    ("c04_bulge_pressure", "Swells the growth around the art's densest regions, as if pushed out from inside."),
     (
         "c04_bulge_pressure.exponent",
         "How sharply the pressure follows density (above 1 only the densest regions push hard).",
     ),
-    (
-        "c04_bulge_pressure.window",
-        "The size of the square, in cells and rows, over which density is counted.",
-    ),
-    (
-        "c04_bulge_pressure.reach",
-        "How far, in rows, a density peak's push reaches before fading out.",
-    ),
-    (
-        "c04_bulge_pressure.peaks",
-        "At most this many density peaks push the growth (the densest first).",
-    ),
-    (
-        "c05_branch_probability",
-        "Grows tapered branches out of the growth's contour, pointing outward (seeded).",
-    ),
+    ("c04_bulge_pressure.window", "The size of the square, in cells and rows, over which density is counted."),
+    ("c04_bulge_pressure.reach", "How far, in rows, a density peak's push reaches before fading out."),
+    ("c04_bulge_pressure.peaks", "At most this many density peaks push the growth (the densest first)."),
+    ("c05_branch_probability", "Grows tapered branches out of the growth's contour, pointing outward (seeded)."),
     (
         "c05_branch_probability.spacing",
         "How many contour cells one branch site covers; the chance applies once per site.",
     ),
-    (
-        "c05_branch_probability.length",
-        "How long each branch grows, in rows.",
-    ),
-    (
-        "c05_branch_probability.width",
-        "How thick each branch is at its base, in rows.",
-    ),
+    ("c05_branch_probability.length", "How long each branch grows, in rows."),
+    ("c05_branch_probability.width", "How thick each branch is at its base, in rows."),
     (
         "c05_branch_probability.taper",
         "How much a branch thins toward its tip (0 % = even thickness, 100 % = to a point).",
     ),
-    (
-        "c05_branch_probability.wiggle",
-        "How much a branch may turn at each step (0° = straight).",
-    ),
-    (
-        "c05_branch_probability.spread",
-        "How far a branch's direction may lean away from the contour's outward normal.",
-    ),
-    (
-        "c06_branch_depth",
-        "Lets branches fork: every branch end grows children, each generation shorter and thinner.",
-    ),
-    (
-        "c06_branch_depth.children",
-        "How many children grow from each fork.",
-    ),
-    (
-        "c06_branch_depth.fork",
-        "The angle between a child and its parent's direction.",
-    ),
+    ("c05_branch_probability.wiggle", "How much a branch may turn at each step (0° = straight)."),
+    ("c05_branch_probability.spread", "How far a branch's direction may lean away from the contour's outward normal."),
+    ("c06_branch_depth", "Lets branches fork: every branch end grows children, each generation shorter and thinner."),
+    ("c06_branch_depth.children", "How many children grow from each fork."),
+    ("c06_branch_depth.fork", "The angle between a child and its parent's direction."),
     (
         "c06_branch_depth.decay",
         "Each generation's length and width as a share of its parent's (65 % = about two thirds).",
     ),
-    (
-        "c07_nodule_frequency",
-        "Attaches small round clusters (nodules) to the growth's contour (seeded).",
-    ),
-    (
-        "c07_nodule_frequency.cluster",
-        "How many discs make up one nodule cluster.",
-    ),
+    ("c07_nodule_frequency", "Attaches small round clusters (nodules) to the growth's contour (seeded)."),
+    ("c07_nodule_frequency.cluster", "How many discs make up one nodule cluster."),
     (
         "c07_nodule_frequency.offset",
         "How far outward from the contour a nodule sits, as a share of its radius (0 % = centered on the edge).",
@@ -285,102 +160,48 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c08_nodule_size_range",
         "Sets how large nodules may be; each one's radius is drawn between the smallest and the largest.",
     ),
-    (
-        "c08_nodule_size_range.max",
-        "The largest nodule radius, in rows.",
-    ),
-    (
-        "c08_nodule_size_range.bias",
-        "Leans the drawn sizes: above 1 favors small nodules, below 1 large ones.",
-    ),
-    (
-        "c09_edge_roughness",
-        "Roughens the growth's edge with seeded fractal noise; the inside stays solid.",
-    ),
+    ("c08_nodule_size_range.max", "The largest nodule radius, in rows."),
+    ("c08_nodule_size_range.bias", "Leans the drawn sizes: above 1 favors small nodules, below 1 large ones."),
+    ("c09_edge_roughness", "Roughens the growth's edge with seeded fractal noise; the inside stays solid."),
     (
         "c09_edge_roughness.scale",
         "The size of the roughness features, in rows (small = fine grain, large = broad bumps).",
     ),
-    (
-        "c09_edge_roughness.octaves",
-        "How many layers of finer detail are added on top of the main roughness.",
-    ),
+    ("c09_edge_roughness.octaves", "How many layers of finer detail are added on top of the main roughness."),
     (
         "c10_vein_density",
         "Traces vein lines through the inside of the growth (seeded); they flow along the Vein Direction Field, or outward without it.",
     ),
-    (
-        "c10_vein_density.length",
-        "How long each vein runs, in rows.",
-    ),
-    (
-        "c10_vein_density.fork",
-        "The chance at each step that a vein splits in two.",
-    ),
+    ("c10_vein_density.length", "How long each vein runs, in rows."),
+    ("c10_vein_density.fork", "The chance at each step that a vein splits in two."),
     (
         "c10_vein_density.style",
         "Accent: veins become louder notes; Carve: veins are cut out as gaps; Veins Only: only the veins remain of the growth.",
     ),
-    (
-        "c10_vein_density.accent",
-        "For Accent: the veins' velocity as a share of the note's (140 % = 40 % louder).",
-    ),
-    (
-        "c11_vein_direction_field",
-        "Chooses the direction the veins flow in.",
-    ),
+    ("c10_vein_density.accent", "For Accent: the veins' velocity as a share of the note's (140 % = 40 % louder)."),
+    ("c11_vein_direction_field", "Chooses the direction the veins flow in."),
     (
         "c11_vein_direction_field.angle",
         "For Fixed Angle: the direction the veins follow (0° = along time, 90° = up in pitch).",
     ),
-    (
-        "c11_vein_direction_field.noise",
-        "How much seeded flow noise bends the chosen direction (0 % = none).",
-    ),
-    (
-        "c11_vein_direction_field.scale",
-        "The size of the flow noise's swirls, in rows.",
-    ),
-    (
-        "c12_cavity_void_generation",
-        "Cuts holes inside the growth, always keeping a wall to its edge.",
-    ),
-    (
-        "c12_cavity_void_generation.density",
-        "For Round Cavities: how many holes, per 1,000 cells of the growth's body.",
-    ),
-    (
-        "c12_cavity_void_generation.min",
-        "For Round Cavities: the smallest hole radius, in rows.",
-    ),
-    (
-        "c12_cavity_void_generation.max",
-        "For Round Cavities: the largest hole radius, in rows.",
-    ),
-    (
-        "c12_cavity_void_generation.wall",
-        "The thinnest wall, in rows, left between any hole and the growth's edge.",
-    ),
+    ("c11_vein_direction_field.noise", "How much seeded flow noise bends the chosen direction (0 % = none)."),
+    ("c11_vein_direction_field.scale", "The size of the flow noise's swirls, in rows."),
+    ("c12_cavity_void_generation", "Cuts holes inside the growth, always keeping a wall to its edge."),
+    ("c12_cavity_void_generation.density", "For Round Cavities: how many holes, per 1,000 cells of the growth's body."),
+    ("c12_cavity_void_generation.min", "For Round Cavities: the smallest hole radius, in rows."),
+    ("c12_cavity_void_generation.max", "For Round Cavities: the largest hole radius, in rows."),
+    ("c12_cavity_void_generation.wall", "The thinnest wall, in rows, left between any hole and the growth's edge."),
     (
         "c12_cavity_void_generation.threshold",
         "For Noise Voids: cells whose noise lies above this level become holes (higher = fewer, smaller voids).",
     ),
-    (
-        "c12_cavity_void_generation.scale",
-        "For Noise Voids: the size of the noise features, in rows.",
-    ),
-    (
-        "c13_fusion",
-        "Merges masses that grow close to each other into one.",
-    ),
+    ("c12_cavity_void_generation.scale", "For Noise Voids: the size of the noise features, in rows."),
+    ("c13_fusion", "Merges masses that grow close to each other into one."),
     (
         "c13_fusion.mode",
         "Bridge closes the gaps between nearby masses exactly; Melt blends branches, nodules and daughters smoothly into the body.",
     ),
-    (
-        "c14_growth_seed_mode",
-        "Chooses which parts of the art the growth starts from.",
-    ),
+    ("c14_growth_seed_mode", "Chooses which parts of the art the growth starts from."),
     (
         "c14_growth_seed_mode.threshold",
         "For Dense Regions: a cell seeds growth when its surroundings are at least this full, relative to the fullest spot.",
@@ -393,10 +214,7 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c14_growth_seed_mode.anchors",
         "For Anchors: pairs of positions in thousandths of the art's box (time, pitch; 0 = start / lowest, 1000 = end / highest); each pair seeds growth there.",
     ),
-    (
-        "c14_growth_seed_mode.count",
-        "For Random Sample: how many art cells are picked as seeds.",
-    ),
+    ("c14_growth_seed_mode.count", "For Random Sample: how many art cells are picked as seeds."),
     (
         "c15_density_reactive_growth",
         "Grows more where the art is dense and less where it is sparse (or the reverse with a negative gain).",
@@ -405,10 +223,7 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c15_density_reactive_growth.window",
         "The size of the square, in cells and rows, over which local density is counted.",
     ),
-    (
-        "c16_curvature_reactive_growth",
-        "Grows by the art's shape: more (or less) at convex tips and in concave bays.",
-    ),
+    ("c16_curvature_reactive_growth", "Grows by the art's shape: more (or less) at convex tips and in concave bays."),
     (
         "c16_curvature_reactive_growth.concave",
         "How much more growth in concave bays (negative = less: bays fill in less).",
@@ -417,30 +232,15 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c16_curvature_reactive_growth.window",
         "The size of the square, in cells and rows, over which the art's shape is measured.",
     ),
-    (
-        "c17_time_biased_growth",
-        "Changes the growth's size across time, following a graph over the art's time span.",
-    ),
-    (
-        "c17_time_biased_growth.from",
-        "The radius share where the graph is 0 (100 % = unchanged).",
-    ),
-    (
-        "c17_time_biased_growth.to",
-        "The radius share where the graph is 1 (100 % = unchanged).",
-    ),
+    ("c17_time_biased_growth", "Changes the growth's size across time, following a graph over the art's time span."),
+    ("c17_time_biased_growth.from", "The radius share where the graph is 0 (100 % = unchanged)."),
+    ("c17_time_biased_growth.to", "The radius share where the graph is 1 (100 % = unchanged)."),
     (
         "c18_pitch_biased_growth",
         "Changes the growth's size across pitch, following a graph from the art's lowest key to its highest.",
     ),
-    (
-        "c18_pitch_biased_growth.from",
-        "The radius share where the graph is 0 (100 % = unchanged).",
-    ),
-    (
-        "c18_pitch_biased_growth.to",
-        "The radius share where the graph is 1 (100 % = unchanged).",
-    ),
+    ("c18_pitch_biased_growth.from", "The radius share where the graph is 0 (100 % = unchanged)."),
+    ("c18_pitch_biased_growth.to", "The radius share where the graph is 1 (100 % = unchanged)."),
     (
         "c19_subchannel_mutation",
         "Moves the growth's notes to other subchannels by generation and / or structure, so the layers can be colored apart.",
@@ -453,58 +253,25 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c19_subchannel_mutation.chance",
         "The seeded share of generations that jump a further Jump Size subchannels up or down.",
     ),
-    (
-        "c19_subchannel_mutation.spread",
-        "How many extra subchannels a seeded jump moves.",
-    ),
-    (
-        "c20_velocity_mutation",
-        "Changes velocity with each generation outward from the art.",
-    ),
+    ("c19_subchannel_mutation.spread", "How many extra subchannels a seeded jump moves."),
+    ("c20_velocity_mutation", "Changes velocity with each generation outward from the art."),
     (
         "c20_velocity_mutation.drift",
         "A seeded random change of up to this share per structure and generation (0 % = none).",
     ),
-    (
-        "c20_velocity_mutation.floor",
-        "No growth note gets a velocity below this.",
-    ),
-    (
-        "c21_gate_mutation",
-        "Shortens the growth's notes with each generation outward from the art.",
-    ),
-    (
-        "c21_gate_mutation.decay",
-        "Each generation's gate as a share of the previous one's.",
-    ),
-    (
-        "c21_gate_mutation.floor",
-        "No growth note is shortened below this share of its cell.",
-    ),
+    ("c20_velocity_mutation.floor", "No growth note gets a velocity below this."),
+    ("c21_gate_mutation", "Shortens the growth's notes with each generation outward from the art."),
+    ("c21_gate_mutation.decay", "Each generation's gate as a share of the previous one's."),
+    ("c21_gate_mutation.floor", "No growth note is shortened below this share of its cell."),
     (
         "c22_daughter_growth",
         "Adds smaller secondary masses beside the main growth (seeded), joined to it by stalks or set apart.",
     ),
-    (
-        "c22_daughter_growth.distance",
-        "The gap, in rows, between the main body and each daughter.",
-    ),
-    (
-        "c22_daughter_growth.scale",
-        "Each daughter's size as a share of the growth radius.",
-    ),
-    (
-        "c22_daughter_growth.levels",
-        "1: daughters only; 2 – 3: daughters grow daughters of their own.",
-    ),
-    (
-        "c22_daughter_growth.stalk",
-        "The width, in rows, of the stalk joining a daughter to its parent (0 = detached).",
-    ),
-    (
-        "c23_attractor_repulsor_field",
-        "Places points that pull the growth toward them or push it away.",
-    ),
+    ("c22_daughter_growth.distance", "The gap, in rows, between the main body and each daughter."),
+    ("c22_daughter_growth.scale", "Each daughter's size as a share of the growth radius."),
+    ("c22_daughter_growth.levels", "1: daughters only; 2 – 3: daughters grow daughters of their own."),
+    ("c22_daughter_growth.stalk", "The width, in rows, of the stalk joining a daughter to its parent (0 = detached)."),
+    ("c23_attractor_repulsor_field", "Places points that pull the growth toward them or push it away."),
     (
         "c23_attractor_repulsor_field.radius",
         "How far a point's influence reaches, as a share of the art's box diagonal.",
@@ -513,10 +280,7 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c23_attractor_repulsor_field.bias",
         "How strongly branches, veins and daughters turn toward the attractors (and away from repulsors).",
     ),
-    (
-        "c24_mask_boundary_constraint",
-        "Lets the growth appear only inside a mask; the art itself is never cut.",
-    ),
+    ("c24_mask_boundary_constraint", "Lets the growth appear only inside a mask; the art itself is never cut."),
     (
         "c24_mask_boundary_constraint.margin",
         "For Selection Box and Picture: how far the box reaches beyond the selection, as a share of its size.",
@@ -529,14 +293,8 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c24_mask_boundary_constraint.t1",
         "For Region: where the region ends along time, as a share of the art's time span.",
     ),
-    (
-        "c24_mask_boundary_constraint.p0",
-        "For Region: the region's lowest pitch, as a share of the art's pitch range.",
-    ),
-    (
-        "c24_mask_boundary_constraint.p1",
-        "For Region: the region's highest pitch, as a share of the art's pitch range.",
-    ),
+    ("c24_mask_boundary_constraint.p0", "For Region: the region's lowest pitch, as a share of the art's pitch range."),
+    ("c24_mask_boundary_constraint.p1", "For Region: the region's highest pitch, as a share of the art's pitch range."),
     (
         "c24_mask_boundary_constraint.tracks",
         "For Track Notes: the tracks (by number) whose notes form the mask; empty uses the track after the edited one.",
@@ -553,26 +311,11 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c24_mask_boundary_constraint.threshold",
         "For Picture: the brightness a pixel needs for growth to be allowed there.",
     ),
-    (
-        "c24_mask_boundary_constraint.lo",
-        "For Key Range: the lowest key growth may reach.",
-    ),
-    (
-        "c24_mask_boundary_constraint.hi",
-        "For Key Range: the highest key growth may reach.",
-    ),
-    (
-        "c24_mask_boundary_constraint.invert",
-        "Swaps inside and outside: growth only where the mask is not.",
-    ),
-    (
-        "c25_evolution_morph",
-        "Shows the growth part way through its development, or several stages of it.",
-    ),
-    (
-        "c25_evolution_morph.stages",
-        "How many stages the development is divided into.",
-    ),
+    ("c24_mask_boundary_constraint.lo", "For Key Range: the lowest key growth may reach."),
+    ("c24_mask_boundary_constraint.hi", "For Key Range: the highest key growth may reach."),
+    ("c24_mask_boundary_constraint.invert", "Swaps inside and outside: growth only where the mask is not."),
+    ("c25_evolution_morph", "Shows the growth part way through its development, or several stages of it."),
+    ("c25_evolution_morph.stages", "How many stages the development is divided into."),
     (
         "c25_evolution_morph.output",
         "One Stage: the growth at Position; Stages in Sequence: each stage one after another along time; Growth Rings: each stage's new cells, layered in one place.",
@@ -581,10 +324,7 @@ const TUMOURS_HELP: &[(&str, &str)] = &[
         "c25_evolution_morph.position",
         "For One Stage: how far through its development the growth is shown (0 % = start, 100 % = fully grown).",
     ),
-    (
-        "c25_evolution_morph.gap",
-        "For Stages in Sequence: the silence, in ticks, between one stage and the next.",
-    ),
+    ("c25_evolution_morph.gap", "For Stages in Sequence: the silence, in ticks, between one stage and the next."),
 ];
 
 fn tumours_spec() -> ToolSpec {
@@ -783,10 +523,7 @@ fn tumours_spec() -> ToolSpec {
         summary: "Grows organic, tumour-like masses out of the selected note art — radius, lobes, bulges, branches, nodules, rough edges, veins, cavities, fusion, mutation, daughters, attractors, masks and an evolution graph.",
         params: p,
         advanced: Vec::new(),
-        functions: FUNCTIONS
-            .iter()
-            .map(|&(id, name, order)| FunctionSpec { id, name, order })
-            .collect(),
+        functions: FUNCTIONS.iter().map(|&(id, name, order)| FunctionSpec { id, name, order }).collect(),
         needs_selection: true,
         context: false,
     }
@@ -1009,10 +746,7 @@ impl Cfg {
             }
         };
         let (ry, rx) = if on("c01_growth_radius") {
-            (
-                p.float("c01_growth_radius.rows").clamp(0.0, 64.0),
-                p.float("c01_growth_radius.time").clamp(0.25, 1024.0),
-            )
+            (p.float("c01_growth_radius.rows").clamp(0.0, 64.0), p.float("c01_growth_radius.time").clamp(0.25, 1024.0))
         } else {
             (BASE_RADIUS, BASE_RADIUS)
         };
@@ -1065,14 +799,9 @@ impl Cfg {
                         window: p.int("c14_growth_seed_mode.window").clamp(1, 64) as usize,
                     },
                     3 => Seeds::Anchors(
-                        pairs("c14_growth_seed_mode.anchors", 2)
-                            .into_iter()
-                            .map(|v| (v[0], v[1]))
-                            .collect(),
+                        pairs("c14_growth_seed_mode.anchors", 2).into_iter().map(|v| (v[0], v[1])).collect(),
                     ),
-                    4 => {
-                        Seeds::Random(p.int("c14_growth_seed_mode.count").clamp(1, 65_536) as usize)
-                    }
+                    4 => Seeds::Random(p.int("c14_growth_seed_mode.count").clamp(1, 65_536) as usize),
                     _ => Seeds::Starts,
                 }
             } else {
@@ -1109,29 +838,17 @@ impl Cfg {
                 let c05 = |k: &str| of("c05_branch_probability", k);
                 let spacing = c05("c05_branch_probability.spacing").clamp(1.0, 256.0);
                 Branch {
-                    p: (c05("c05_branch_probability.probability") / 100.0).clamp(0.0, 1.0)
-                        / spacing,
+                    p: (c05("c05_branch_probability.probability") / 100.0).clamp(0.0, 1.0) / spacing,
                     spacing,
                     own: on("c05_branch_probability"),
                     length: c05("c05_branch_probability.length").clamp(1.0, 256.0),
                     width: c05("c05_branch_probability.width").clamp(0.5, 32.0),
                     taper: (c05("c05_branch_probability.taper") / 100.0).clamp(0.0, 1.0),
-                    wiggle: c05("c05_branch_probability.wiggle")
-                        .clamp(0.0, 90.0)
-                        .to_radians(),
-                    spread: c05("c05_branch_probability.spread")
-                        .clamp(0.0, 90.0)
-                        .to_radians(),
-                    depth: if deep {
-                        p.int("c06_branch_depth.depth").clamp(1, 6) as u32
-                    } else {
-                        1
-                    },
+                    wiggle: c05("c05_branch_probability.wiggle").clamp(0.0, 90.0).to_radians(),
+                    spread: c05("c05_branch_probability.spread").clamp(0.0, 90.0).to_radians(),
+                    depth: if deep { p.int("c06_branch_depth.depth").clamp(1, 6) as u32 } else { 1 },
                     children: p.int("c06_branch_depth.children").clamp(1, 4) as u32,
-                    fork: p
-                        .float("c06_branch_depth.fork")
-                        .clamp(5.0, 90.0)
-                        .to_radians(),
+                    fork: p.float("c06_branch_depth.fork").clamp(5.0, 90.0).to_radians(),
                     decay: pc("c06_branch_depth.decay").clamp(0.1, 1.0),
                 }
             }),
@@ -1155,8 +872,7 @@ impl Cfg {
                     } else {
                         1
                     },
-                    offset: (of("c07_nodule_frequency", "c07_nodule_frequency.offset") / 100.0)
-                        .clamp(0.0, 1.5),
+                    offset: (of("c07_nodule_frequency", "c07_nodule_frequency.offset") / 100.0).clamp(0.0, 1.5),
                     min,
                     max,
                     bias: if on("c08_nodule_size_range") {
@@ -1181,17 +897,11 @@ impl Cfg {
                     max: a.max(b),
                     wall: p.float("c12_cavity_void_generation.wall").clamp(0.0, 32.0),
                     threshold: pc("c12_cavity_void_generation.threshold").clamp(0.0, 1.0),
-                    scale: p
-                        .float("c12_cavity_void_generation.scale")
-                        .clamp(1.0, 256.0),
+                    scale: p.float("c12_cavity_void_generation.scale").clamp(1.0, 256.0),
                 }
             }),
-            fusion: on("c13_fusion").then(|| {
-                (
-                    p.float("c13_fusion.distance").clamp(0.5, 64.0),
-                    p.choice("c13_fusion.mode") == 1,
-                )
-            }),
+            fusion: on("c13_fusion")
+                .then(|| (p.float("c13_fusion.distance").clamp(0.5, 64.0), p.choice("c13_fusion.mode") == 1)),
             daughters: on("c22_daughter_growth").then(|| Daughters {
                 count: p.int("c22_daughter_growth.count").clamp(1, 64) as usize,
                 gap: p.float("c22_daughter_growth.distance").clamp(0.0, 64.0),
@@ -1228,24 +938,15 @@ impl Cfg {
                     },
                     length: p.float("c10_vein_density.length").clamp(1.0, 512.0),
                     fork: pc("c10_vein_density.fork").clamp(0.0, 0.5),
-                    style: if on("c10_vein_density") {
-                        p.choice("c10_vein_density.style").min(2)
-                    } else {
-                        0
-                    },
+                    style: if on("c10_vein_density") { p.choice("c10_vein_density.style").min(2) } else { 0 },
                     accent: pc("c10_vein_density.accent").clamp(0.0, 2.0),
                     field: if field {
-                        p.choice("c11_vein_direction_field.field")
-                            .min(VEIN_FIELDS.len() - 1)
+                        p.choice("c11_vein_direction_field.field").min(VEIN_FIELDS.len() - 1)
                     } else {
                         0
                     },
                     angle: p.float("c11_vein_direction_field.angle").to_radians(),
-                    noise: if field {
-                        pc("c11_vein_direction_field.noise").clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    },
+                    noise: if field { pc("c11_vein_direction_field.noise").clamp(0.0, 1.0) } else { 0.0 },
                     scale: p.float("c11_vein_direction_field.scale").clamp(1.0, 256.0),
                 }
             }),
@@ -1276,17 +977,14 @@ impl Cfg {
             evo: on("c25_evolution_morph").then(|| Evo {
                 graph: p.curve("c25_evolution_morph.graph").sanitized(),
                 stages: p.int("c25_evolution_morph.stages").clamp(1, 16) as usize,
-                output: p
-                    .choice("c25_evolution_morph.output")
-                    .min(STAGE_OUTPUTS.len() - 1),
+                output: p.choice("c25_evolution_morph.output").min(STAGE_OUTPUTS.len() - 1),
                 position: pc("c25_evolution_morph.position").clamp(0.0, 1.0),
                 gap: p.ticks("c25_evolution_morph.gap"),
             }),
         }
     }
 
-    /// (progress, stage) of every stage the output shows, and whether
-    /// they are rings of one output.
+    /// (progress, stage) of every stage the output shows, and whether they are rings of one output.
     fn stages(&self) -> (Vec<(f64, u16)>, bool) {
         match &self.evo {
             None => (vec![(1.0, 0)], false),
@@ -1296,11 +994,7 @@ impl Cfg {
                     let n = e.stages;
                     let v = (0..n)
                         .map(|s| {
-                            let x = if n > 1 {
-                                s as f64 / (n - 1) as f64
-                            } else {
-                                1.0
-                            };
+                            let x = if n > 1 { s as f64 / (n - 1) as f64 } else { 1.0 };
                             (e.graph.eval(x).clamp(0.0, 1.0), s as u16)
                         })
                         .collect();
@@ -1353,11 +1047,7 @@ impl Cfg {
 
     /// Row units per time cell (a time radius of `rx` cells is `ry` rows).
     fn ax(&self) -> f64 {
-        if self.ry > 0.0 {
-            self.ry / self.rx
-        } else {
-            1.0 / self.rx
-        }
+        if self.ry > 0.0 { self.ry / self.rx } else { 1.0 / self.rx }
     }
 
     /// The largest radius factor the modulators can give (for the padding).
@@ -1390,8 +1080,7 @@ impl Cfg {
 
 // ================================================================ kernel
 
-/// One note the plan makes: row, cells `[c0, c1)`, its art note, its
-/// attributes and its stage's time shift.
+/// One note the plan makes: row, cells `[c0, c1)`, its art note, its attributes and its stage's time shift.
 #[derive(Clone, Copy, Debug)]
 struct Piece {
     row: u16,
@@ -1417,8 +1106,7 @@ struct SlotPlan {
     pieces: Vec<Piece>,
 }
 
-/// The plans counted by the preflight (or their refusal), keyed by the
-/// source's fingerprint, for the run that follows.
+/// The plans counted by the preflight (or their refusal), keyed by the source's fingerprint, for the run that follows.
 type PlanCache = Mutex<Option<(u64, Result<Vec<SlotPlan>, TransformError>)>>;
 
 /// One mass's uneven lobes: (amplitude, centre angle, width) per lobe.
@@ -1433,8 +1121,7 @@ struct Tumours {
     cache: PlanCache,
 }
 
-/// FNV-1a over the notes' places and slots (the cached plan is reused
-/// only for the very same notes).
+/// FNV-1a over the notes' places and slots (the cached plan is reused only for the very same notes).
 fn fingerprint(src: &Source) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |v: u64| {
@@ -1491,8 +1178,7 @@ fn lobe_table(l: &Lobes, a: &Asym, seed: u64, comp: u64) -> LobeTable {
         .collect()
 }
 
-/// The lobe profile at angle `theta`: the symmetric rose, or (c03, a
-/// mass's [`lobe_table`]) the strongest uneven lobe.
+/// The lobe profile at angle `theta`: the symmetric rose, or (c03, a mass's [`lobe_table`]) the strongest uneven lobe.
 fn lobe_shape(l: &Lobes, table: Option<&[(f64, f64, f64)]>, theta: f64) -> f64 {
     let k = f64::from(l.k);
     let Some(t) = table else {
@@ -1512,9 +1198,7 @@ fn lobe_shape(l: &Lobes, table: Option<&[(f64, f64, f64)]>, theta: f64) -> f64 {
     // |u − j| < 1 (u = the angle in spacings) give more than 0 (sharpness ≥
     // 0.5, so 0^s = 0) — the four around u cover them.
     let u = ((theta - l.angle) * k / TAU).floor() as i64;
-    (-1..=2)
-        .map(|dj| lobe(&t[(u + dj).rem_euclid(i64::from(l.k)) as usize]))
-        .fold(0.0, f64::max)
+    (-1..=2).map(|dj| lobe(&t[(u + dj).rem_euclid(i64::from(l.k)) as usize])).fold(0.0, f64::max)
 }
 
 /// Control Sweep values per source note (each `None` unless swept).
@@ -1556,7 +1240,7 @@ struct Field {
     dq: Vec<f32>,
     rad: Vec<f32>,
     /// Anchor seeds' art notes (cells that are not art).
-    anchors: HashMap<u32, u32>,
+    anchors: FastMap<u32, u32>,
     /// Per seed cell: its radius before the lobes (row units).
     rfac: Vec<f32>,
     /// The art's box: ticks [t0, t1), pitches lo ..= hi.
@@ -1570,15 +1254,11 @@ struct Field {
 }
 
 impl Field {
-    /// Row-unit coordinates of cell `i` (from the art's start and lowest
-    /// row).
+    /// Row-unit coordinates of cell `i` (from the art's start and lowest row).
     #[inline]
     fn xy(&self, i: usize) -> (f64, f64) {
         let w = self.g.w;
-        (
-            ((i % w) as f64 - self.ox) * self.ax,
-            (i / w) as f64 - self.oy,
-        )
+        (((i % w) as f64 - self.ox) * self.ax, (i / w) as f64 - self.oy)
     }
 
     /// The (fractional) column and row of a point.
@@ -1595,13 +1275,7 @@ impl Field {
         self.dq
             .iter()
             .zip(&self.rad)
-            .map(|(&d, &r)| {
-                if d.is_finite() {
-                    d - r * t as f32
-                } else {
-                    f32::INFINITY
-                }
-            })
+            .map(|(&d, &r)| if d.is_finite() { d - r * t as f32 } else { f32::INFINITY })
             .collect()
     }
 
@@ -1623,37 +1297,20 @@ impl Tumours {
         let places = note_places(src);
         let one = |key: &str, base: f64, lo: f64, hi: f64| -> Option<Vec<f32>> {
             sw.drives(key).then(|| {
-                src.notes
-                    .iter()
-                    .zip(&places)
-                    .map(|(n, &pl)| sw.float(key, base, n, pl).clamp(lo, hi) as f32)
-                    .collect()
+                src.notes.iter().zip(&places).map(|(n, &pl)| sw.float(key, base, n, pl).clamp(lo, hi) as f32).collect()
             })
         };
         let c = &self.cfg;
-        let pc =
-            |v: Option<Vec<f32>>| v.map(|v| v.into_iter().map(|x| x / 100.0).collect::<Vec<f32>>());
+        let pc = |v: Option<Vec<f32>>| v.map(|v| v.into_iter().map(|x| x / 100.0).collect::<Vec<f32>>());
         Swept {
             scale: pc(one("scale", c.scale * 100.0, 0.0, 400.0)),
             ring: one("ring", c.ring, 0.5, 64.0),
-            lobe: pc(c
-                .lobes
-                .as_ref()
-                .and_then(|l| one("c02_lobe_count.amount", l.amount * 100.0, 0.0, 400.0))),
+            lobe: pc(c.lobes.as_ref().and_then(|l| one("c02_lobe_count.amount", l.amount * 100.0, 0.0, 400.0))),
             // The swept chance is per site (%), applied per contour cell
             // like the static one: over the spacing.
             bprob: c.branch.as_ref().filter(|b| b.own).and_then(|b| {
-                one(
-                    "c05_branch_probability.probability",
-                    b.p * b.spacing * 100.0,
-                    0.0,
-                    100.0,
-                )
-                .map(|v| {
-                    v.into_iter()
-                        .map(|x| (f64::from(x) / 100.0 / b.spacing) as f32)
-                        .collect()
-                })
+                one("c05_branch_probability.probability", b.p * b.spacing * 100.0, 0.0, 100.0)
+                    .map(|v| v.into_iter().map(|x| (f64::from(x) / 100.0 / b.spacing) as f32).collect())
             }),
             blen: c
                 .branch
@@ -1665,10 +1322,7 @@ impl Tumours {
                 .as_ref()
                 .filter(|n| n.own)
                 .and_then(|n| one("c07_nodule_frequency.frequency", n.p * 100.0, 0.0, 100.0))),
-            rough: c
-                .rough
-                .as_ref()
-                .and_then(|r| one("c09_edge_roughness.amount", r.amount, 0.0, 32.0)),
+            rough: c.rough.as_ref().and_then(|r| one("c09_edge_roughness.amount", r.amount, 0.0, 32.0)),
             sub: c.mutation.sub.and_then(|s| {
                 let key = "c19_subchannel_mutation.step";
                 sw.drives(key).then(|| {
@@ -1679,14 +1333,8 @@ impl Tumours {
                         .collect()
                 })
             }),
-            vdecay: pc(c
-                .mutation
-                .vel
-                .and_then(|v| one("c20_velocity_mutation.decay", v.0 * 100.0, 10.0, 200.0))),
-            gstart: pc(c
-                .mutation
-                .gate
-                .and_then(|g| one("c21_gate_mutation.start", g.0 * 100.0, 5.0, 100.0))),
+            vdecay: pc(c.mutation.vel.and_then(|v| one("c20_velocity_mutation.decay", v.0 * 100.0, 10.0, 200.0))),
+            gstart: pc(c.mutation.gate.and_then(|g| one("c21_gate_mutation.start", g.0 * 100.0, 5.0, 100.0))),
         }
     }
 
@@ -1702,9 +1350,8 @@ impl Tumours {
         (base + c.reach_extra(base) + 2.0).min(PAD_CAP)
     }
 
-    /// The rows a slot's grid needs above and below the art (and the band's
-    /// height before the keyboard's ends cut it, which sizes the cell — so
-    /// a standard selection gets the same grid on the 256-key keyboard).
+    /// The rows a slot's grid needs above and below the art (and the band's height before the keyboard's ends cut it,
+    /// which sizes the cell — so a standard selection gets the same grid on the 256-key keyboard).
     fn band(&self, lo: u8, hi: u8, top: u8, scale_hi: f64) -> ((u8, u8), usize) {
         let r = self.reach(scale_hi).ceil() as usize + 1;
         let a = usize::from(lo).saturating_sub(r) as u8;
@@ -1724,15 +1371,9 @@ impl Tumours {
     }
 
     /// The seed cells of a grid (and the anchors' art notes).
-    fn seed_cells(
-        &self,
-        src: &Source,
-        idx: &[usize],
-        g: &Grid,
-        art: &[bool],
-    ) -> (Vec<bool>, HashMap<u32, u32>) {
+    fn seed_cells(&self, src: &Source, idx: &[usize], g: &Grid, art: &[bool]) -> (Vec<bool>, FastMap<u32, u32>) {
         let (w, h) = (g.w, g.h);
-        let mut anchors = HashMap::new();
+        let mut anchors = FastMap::default();
         let seeds = match &self.cfg.seeds {
             Seeds::All => art.to_vec(),
             Seeds::Contour => {
@@ -1771,10 +1412,7 @@ impl Tumours {
                     })
                     .collect();
                 let top = share.iter().copied().fold(0.0, f64::max);
-                share
-                    .iter()
-                    .map(|&v| v > 0.0 && v >= fill * top - 1e-9)
-                    .collect()
+                share.iter().map(|&v| v > 0.0 && v >= fill * top - 1e-9).collect()
             }
             Seeds::Anchors(pts) => {
                 let (t0, t1) = span_of(&src.notes, idx);
@@ -1783,12 +1421,9 @@ impl Tumours {
                 let art_cells: Vec<usize> = (0..w * h).filter(|&i| art[i]).collect();
                 for &(u, p) in pts {
                     let tick = t0 as f64 + u * (t1 - t0) as f64;
-                    let c = ((tick - g.t0 as f64) / g.cell as f64)
-                        .floor()
-                        .clamp(0.0, (w - 1) as f64) as usize;
-                    let r = (f64::from(lo) + p * f64::from(hi - lo) - g.row0 as f64)
-                        .round()
-                        .clamp(0.0, (h - 1) as f64) as usize;
+                    let c = ((tick - g.t0 as f64) / g.cell as f64).floor().clamp(0.0, (w - 1) as f64) as usize;
+                    let r = (f64::from(lo) + p * f64::from(hi - lo) - g.row0 as f64).round().clamp(0.0, (h - 1) as f64)
+                        as usize;
                     let i = r * w + c;
                     v[i] = true;
                     if !art[i] {
@@ -1816,15 +1451,7 @@ impl Tumours {
                     .map(|i| {
                         let (c, r) = (i % w, i / w);
                         let t = g.tick_of(c);
-                        (
-                            stream(
-                                self.cfg.seed,
-                                salt_of("tumours.sample"),
-                                &[t, (r + g.row0) as u64],
-                            )
-                            .next_u64(),
-                            i,
-                        )
+                        (stream(self.cfg.seed, salt_of("tumours.sample"), &[t, (r + g.row0) as u64]).next_u64(), i)
                     })
                     .collect();
                 let k = (*count).min(keyed.len());
@@ -1880,12 +1507,7 @@ impl Tumours {
             rad: vec![0.0; n],
             anchors,
             rfac: Vec::new(),
-            abox: (
-                t0,
-                t1,
-                pitch_span(&src.notes, idx).0,
-                pitch_span(&src.notes, idx).1,
-            ),
+            abox: (t0, t1, pitch_span(&src.notes, idx).0, pitch_span(&src.notes, idx).1),
             att: Vec::new(),
             ox: 0.0,
             oy: 0.0,
@@ -1894,18 +1516,13 @@ impl Tumours {
         f.oy = f.abox.2 as f64 - f.g.row0 as f64;
         if let Some(a) = &c.attract {
             let span = f64::from(f.abox.3 - f.abox.2);
-            f.att = a
-                .pts
-                .iter()
-                .map(|&(u, v, s)| (u * (t1 - t0) as f64 / f.g.cell as f64 * ax, v * span, s))
-                .collect();
+            f.att = a.pts.iter().map(|&(u, v, s)| (u * (t1 - t0) as f64 / f.g.cell as f64 * ax, v * span, s)).collect();
         }
         let rfac = self.radius_factors(src, idx, &f, &seeds, scales);
         let comps = (c.lobes.is_some() || c.asym.is_some()).then(|| components(&f, &seeds));
         let peaks = c.bulge.as_ref().map(|b| density_peaks(&f, b));
         let none = u32::MAX;
-        // The last mass's lobe table and skew direction (cells in raster
-        // order mostly share their nearest mass).
+        // The last mass's lobe table and skew direction (cells in raster order mostly share their nearest mass).
         let mut mass: Option<(usize, LobeTable, f64)> = None;
         for i in 0..n {
             let (x, y) = f.xy(i);
@@ -1913,11 +1530,7 @@ impl Tumours {
                 Some(pk) if !pk.is_empty() => warp(pk, x, y),
                 _ => (x, y),
             };
-            let (d, fi) = if (qx, qy) == (x, y) {
-                (f64::from(f.dist[i]), f.feat[i])
-            } else {
-                sample(&f, qx, qy)
-            };
+            let (d, fi) = if (qx, qy) == (x, y) { (f64::from(f.dist[i]), f.feat[i]) } else { sample(&f, qx, qy) };
             if fi == none || !d.is_finite() {
                 continue;
             }
@@ -1952,16 +1565,10 @@ impl Tumours {
         f
     }
 
-    /// Per seed cell: the radius (row units) before the angle-dependent
-    /// lobes: base × scale × density × curvature × time / pitch bias ×
-    /// attractors (0 for cells that are not seeds).
+    /// Per seed cell: the radius (row units) before the angle-dependent lobes: base × scale × density × curvature ×
+    /// time / pitch bias × attractors (0 for cells that are not seeds).
     fn radius_factors(
-        &self,
-        src: &Source,
-        idx: &[usize],
-        f: &Field,
-        seeds: &[bool],
-        scales: Option<&[f32]>,
+        &self, src: &Source, idx: &[usize], f: &Field, seeds: &[bool], scales: Option<&[f32]>,
     ) -> Vec<f32> {
         let c = &self.cfg;
         let g = &f.g;
@@ -1982,9 +1589,7 @@ impl Tumours {
             }
             (gain, v, if n > 0 { sum / n as f64 } else { 0.0 })
         });
-        let fill = c
-            .curv
-            .map(|(_, _, k)| (sat(w, h, |i| u64::from(f.art[i])), k));
+        let fill = c.curv.map(|(_, _, k)| (sat(w, h, |i| u64::from(f.art[i])), k));
         let diag = {
             let dx = (t1 - t0) as f64 / g.cell as f64 * f.ax;
             let dy = f64::from(hi - lo).max(1.0);
@@ -2011,11 +1616,7 @@ impl Tumours {
                 let (a, cells) = window(s, w, h, col, row, *k);
                 let fill = a as f64 / cells as f64;
                 let flat = (*k + 1) as f64 / (2 * *k + 1) as f64;
-                let bend = if fill < flat {
-                    (fill - flat) / flat
-                } else {
-                    (fill - flat) / (1.0 - flat)
-                };
+                let bend = if fill < flat { (fill - flat) / flat } else { (fill - flat) / (1.0 - flat) };
                 r *= (1.0 + convex * (-bend).max(0.0) + concave * bend.max(0.0)).clamp(0.0, 5.0);
             }
             let u = ((g.tick_of(col) as f64 - t0 as f64) / (t1 - t0).max(1) as f64).clamp(0.0, 1.0);
@@ -2043,14 +1644,8 @@ impl Tumours {
         out
     }
 
-    /// One slot's plan: its field once, a body per stage (rings merged
-    /// into one), the pieces with their attributes.
-    fn slot_plan(
-        &self,
-        src: &Source,
-        idx: Vec<usize>,
-        sw: &Swept,
-    ) -> Result<SlotPlan, TransformError> {
+    /// One slot's plan: its field once, a body per stage (rings merged into one), the pieces with their attributes.
+    fn slot_plan(&self, src: &Source, idx: Vec<usize>, sw: &Swept) -> Result<SlotPlan, TransformError> {
         let f = self.field(src, &idx, sw);
         let n = f.g.w * f.g.h;
         let none = u32::MAX;
@@ -2094,13 +1689,7 @@ impl Tumours {
             }
         }
         let (t0, t1) = span_of(&src.notes, &idx);
-        Ok(SlotPlan {
-            idx,
-            t0: f.g.t0,
-            cell: f.g.cell,
-            span: t1 - t0,
-            pieces,
-        })
+        Ok(SlotPlan { idx, t0: f.g.t0, cell: f.g.cell, span: t1 - t0, pieces })
     }
 
     /// A growth cell's attributes after c19 – c21 (and the veins' accent):
@@ -2112,11 +1701,7 @@ impl Tumours {
         let n = &src.notes[k as usize];
         let vein = b.vein[i];
         let g = i64::from(b.gk[i] & 0xff) + i64::from(vein);
-        let kind = if vein {
-            KIND_VEIN
-        } else {
-            (b.gk[i] >> 8) as u8
-        };
+        let kind = if vein { KIND_VEIN } else { (b.gk[i] >> 8) as u8 };
         let key = [u64::from(b.sid[i]), g as u64];
         let (mut sub, mut ch) = (n.sub, n.ch);
         if let Some((step, by, chance, spread)) = m.sub {
@@ -2154,25 +1739,11 @@ impl Tumours {
         if let Some((start, decay, floor)) = m.gate {
             gate = (at(&sw.gstart, k, start) * decay.powi((g - 1) as i32)).clamp(floor, 1.0);
         }
-        (
-            sub,
-            vel.round().clamp(1.0, 127.0) as u8,
-            ch,
-            (gate * 10_000.0).round() as u16,
-        )
+        (sub, vel.round().clamp(1.0, 127.0) as u8, ch, (gate * 10_000.0).round() as u16)
     }
 
-    /// A body's notes: runs per row broken where the attributes change (or
-    /// one note per cell).
-    fn pieces(
-        &self,
-        src: &Source,
-        f: &Field,
-        b: &Body,
-        sw: &Swept,
-        stage: u16,
-        out: &mut Vec<Piece>,
-    ) {
+    /// A body's notes: runs per row broken where the attributes change (or one note per cell).
+    fn pieces(&self, src: &Source, f: &Field, b: &Body, sw: &Swept, stage: u16, out: &mut Vec<Piece>) {
         let g = &f.g;
         let w = g.w;
         let none = u32::MAX;
@@ -2189,10 +1760,7 @@ impl Tumours {
                 let start = c;
                 c += 1;
                 if !self.cfg.cells {
-                    while c < w
-                        && b.own[r * w + c] != none
-                        && self.attrs(src, b, sw, r * w + c) == a
-                    {
+                    while c < w && b.own[r * w + c] != none && self.attrs(src, b, sw, r * w + c) == a {
                         c += 1;
                     }
                 }
@@ -2211,18 +1779,11 @@ impl Tumours {
         }
     }
 
-    /// The growth body of one slot at progress `t`: the base field united
-    /// with the primitives (branches, nodules, daughters), roughened,
-    /// fused, hollowed by cavities and masked — every growth cell's art
-    /// note, generation, kind and structure.
+    /// The growth body of one slot at progress `t`: the base field united with the primitives (branches, nodules,
+    /// daughters), roughened, fused, hollowed by cavities and masked — every growth cell's art note, generation, kind
+    /// and structure.
     fn body(
-        &self,
-        src: &Source,
-        f: &Field,
-        sd0: Vec<f32>,
-        t: f64,
-        sw: &Swept,
-        budget: &mut Budget,
+        &self, src: &Source, f: &Field, sd0: Vec<f32>, t: f64, sw: &Swept, budget: &mut Budget,
     ) -> Result<Body, TransformError> {
         let c = &self.cfg;
         let g = &f.g;
@@ -2320,15 +1881,7 @@ impl Tumours {
                     let a = rng.unit() * TAU;
                     let d = r * (0.5 + 0.6 * rng.unit());
                     let rr = r * (0.35 + 0.4 * rng.unit());
-                    prims.push(Prim::disc(
-                        cx + a.cos() * d,
-                        cy + a.sin() * d,
-                        rr,
-                        s.rep,
-                        gn,
-                        KIND_NODULE,
-                        id,
-                    ));
+                    prims.push(Prim::disc(cx + a.cos() * d, cy + a.sin() * d, rr, s.rep, gn, KIND_NODULE, id));
                 }
                 if prims.len() > PRIM_CAP {
                     return Err(cap_error());
@@ -2370,15 +1923,8 @@ impl Tumours {
                     continue;
                 }
                 let (x, y) = f.xy(i);
-                let (x, y) = (
-                    x + f.ox * ax + g.t0 as f64 / g.cell as f64 * ax,
-                    y + f.oy + g.row0 as f64,
-                );
-                let a = if own[i] != none {
-                    at(&sw.rough, own[i], rg.amount)
-                } else {
-                    rg.amount
-                };
+                let (x, y) = (x + f.ox * ax + g.t0 as f64 / g.cell as f64 * ax, y + f.oy + g.row0 as f64);
+                let a = if own[i] != none { at(&sw.rough, own[i], rg.amount) } else { rg.amount };
                 // |fbm| ≤ 1: a cell farther than the amount from the
                 // contour keeps its side (only the side is read below).
                 let reach = a.abs() as f32 * 1.001 + 1e-6;
@@ -2433,17 +1979,10 @@ impl Tumours {
         Ok(Body { own, gk, sid, vein })
     }
 
-    /// c10 / c11: veins traced inside the body from seeded starts along
-    /// the direction field (half-row steps, seeded forks), marking the
-    /// growth cells they cross.
+    /// c10 / c11: veins traced inside the body from seeded starts along the direction field (half-row steps, seeded
+    /// forks), marking the growth cells they cross.
     fn veins(
-        &self,
-        v: &Veins,
-        f: &Field,
-        inside: &[bool],
-        t: f64,
-        vein: &mut [bool],
-        budget: &mut Budget,
+        &self, v: &Veins, f: &Field, inside: &[bool], t: f64, vein: &mut [bool], budget: &mut Budget,
     ) -> Result<(), TransformError> {
         let g = &f.g;
         let (w, h) = (g.w, g.h);
@@ -2454,8 +1993,7 @@ impl Tumours {
             return Ok(());
         }
         let nsalt = salt_of("tumours.flow");
-        // The art box's centre: where radial veins point away from on the
-        // seeds themselves.
+        // The art box's centre: where radial veins point away from on the seeds themselves.
         let (t0, t1, lo, hi) = f.abox;
         let cx = (t1 - t0) as f64 / 2.0 / g.cell as f64 * ax;
         let cy = f64::from(hi - lo) / 2.0;
@@ -2479,11 +2017,7 @@ impl Tumours {
                         (dx, dy) = (x - sx, y - sy);
                     }
                 }
-                if dx.hypot(dy) < 1e-9 {
-                    0.0
-                } else {
-                    dy.atan2(dx)
-                }
+                if dx.hypot(dy) < 1e-9 { 0.0 } else { dy.atan2(dx) }
             };
             let a = match v.field {
                 0 => radial,
@@ -2496,10 +2030,8 @@ impl Tumours {
             };
             if v.noise > 0.0 && v.field != 5 {
                 let b = flow(x, y);
-                let (ux, uy) = (
-                    (1.0 - v.noise) * a.cos() + v.noise * b.cos(),
-                    (1.0 - v.noise) * a.sin() + v.noise * b.sin(),
-                );
+                let (ux, uy) =
+                    ((1.0 - v.noise) * a.cos() + v.noise * b.cos(), (1.0 - v.noise) * a.sin() + v.noise * b.sin());
                 if ux.hypot(uy) > 1e-12 {
                     return uy.atan2(ux);
                 }
@@ -2561,12 +2093,7 @@ impl Tumours {
                     if v.fork > 0.0 && rng.unit() < v.fork {
                         let a = sy.atan2(sx);
                         let b = a + if rng.unit() < 0.5 { 0.6 } else { -0.6 };
-                        stack.push((
-                            x + b.cos() * 0.5,
-                            y + b.sin() * 0.5,
-                            left * 0.7,
-                            rng.next_u64(),
-                        ));
+                        stack.push((x + b.cos() * 0.5, y + b.sin() * 0.5, left * 0.7, rng.next_u64()));
                     }
                 }
             }
@@ -2578,19 +2105,8 @@ impl Tumours {
     /// out from `at` with seeded wiggle, turned toward the attractors.
     #[allow(clippy::too_many_arguments)]
     fn grow_branch(
-        &self,
-        b: &Branch,
-        s: &Site,
-        f: &Field,
-        t: f64,
-        level: u32,
-        at: (f64, f64),
-        angle: f64,
-        size: (f64, f64),
-        rng: &mut super::super::rng::Rng,
-        id: u32,
-        prims: &mut Vec<Prim>,
-        segs: &mut usize,
+        &self, b: &Branch, s: &Site, f: &Field, t: f64, level: u32, at: (f64, f64), angle: f64, size: (f64, f64),
+        rng: &mut super::super::rng::Rng, id: u32, prims: &mut Vec<Prim>, segs: &mut usize,
     ) -> Result<(), TransformError> {
         // Generation `level` grows during its share of the progress.
         let tau = (t * f64::from(b.depth) - f64::from(level - 1)).clamp(0.0, 1.0);
@@ -2614,13 +2130,7 @@ impl Tumours {
             let (nx, ny) = (x + a.cos() * seg, y + a.sin() * seg);
             let r0 = (wid * (1.0 - b.taper * k as f64 / steps as f64)).max(0.3);
             let r1 = (wid * (1.0 - b.taper * (k + 1) as f64 / steps as f64)).max(0.3);
-            prims.push(Prim {
-                shape: Shape::Capsule(x, y, nx, ny, r0, r1),
-                rep: s.rep,
-                g: gn,
-                kind: KIND_BRANCH,
-                id,
-            });
+            prims.push(Prim { shape: Shape::Capsule(x, y, nx, ny, r0, r1), rep: s.rep, g: gn, kind: KIND_BRANCH, id });
             *segs += 1;
             if *segs > SEG_CAP || prims.len() > PRIM_CAP {
                 return Err(cap_error());
@@ -2660,14 +2170,8 @@ impl Tumours {
     /// smallest seeded keys), then their own daughters for more levels.
     #[allow(clippy::too_many_arguments)]
     fn daughters(
-        &self,
-        d: &Daughters,
-        rim: &[usize],
-        site_info: &dyn Fn(usize) -> Option<Site>,
-        f: &Field,
-        t: f64,
-        prims: &mut Vec<Prim>,
-        _pid: &[u32],
+        &self, d: &Daughters, rim: &[usize], site_info: &dyn Fn(usize) -> Option<Site>, f: &Field, t: f64,
+        prims: &mut Vec<Prim>, _pid: &[u32],
     ) -> Result<(), TransformError> {
         let c = &self.cfg;
         let salt = salt_of("tumours.daughter");
@@ -2697,11 +2201,7 @@ impl Tumours {
                 if rd <= 0.25 {
                     continue;
                 }
-                let a = if bias > 0.0 {
-                    steer(&f.att, px, py, dir, bias)
-                } else {
-                    dir
-                };
+                let a = if bias > 0.0 { steer(&f.att, px, py, dir, bias) } else { dir };
                 let dist = pr + d.gap * t + rd;
                 let (cx, cy) = (px + a.cos() * dist, py + a.sin() * dist);
                 let id = prims.len() as u32;
@@ -2792,26 +2292,21 @@ impl Tumours {
         let _ = h;
     }
 
-    /// The mask's inputs (checked before any grid is built, so a missing
-    /// picture or an empty mask track is refused at once): the picture of
-    /// the picture mode.
+    /// The mask's inputs (checked before any grid is built, so a missing picture or an empty mask track is refused at
+    /// once): the picture of the picture mode.
     fn mask_ready(
-        &self,
-        m: &Mask,
-        src: &Source,
+        &self, m: &Mask, src: &Source,
     ) -> Result<Option<std::sync::Arc<super::super::image_midi::Rgba>>, TransformError> {
         match m.mode {
             3 => match &self.ctx.picture {
                 Some(Ok(p)) => Ok(Some(p.clone())),
                 Some(Err(e)) => Err(TransformError::Invalid(e.clone())),
                 None => Err(TransformError::Invalid(
-                    "Choose a picture file for the mask (PNG, JPEG, BMP, GIF, WebP or TIFF)."
-                        .into(),
+                    "Choose a picture file for the mask (PNG, JPEG, BMP, GIF, WebP or TIFF).".into(),
                 )),
             },
             2 if src.aux.first().is_none_or(Vec::is_empty) => Err(TransformError::Invalid(
-                "The mask track has no notes. Choose another track (Mask tracks) or another mask."
-                    .into(),
+                "The mask track has no notes. Choose another track (Mask tracks) or another mask.".into(),
             )),
             _ => Ok(None),
         }
@@ -2830,10 +2325,7 @@ impl Tumours {
             // The selection's box widened by the margin.
             0 | 3 => {
                 let (a, b) = (t0 as f64 - m.margin * span, t1 as f64 + m.margin * span);
-                let (pa, pb) = (
-                    f64::from(lo) - m.margin * (prange + 1.0),
-                    f64::from(hi) + m.margin * (prange + 1.0),
-                );
+                let (pa, pb) = (f64::from(lo) - m.margin * (prange + 1.0), f64::from(hi) + m.margin * (prange + 1.0));
                 let pic = self.mask_ready(m, src)?;
                 for r in 0..h {
                     let p = f64::from(g.pitch_of(r));
@@ -2851,14 +2343,12 @@ impl Tumours {
                                 let u = (x - a) / (b - a);
                                 let vv = (p - pa) / (pb - pa).max(1e-9);
                                 let px = ((u * f64::from(pic.w)).floor() as u32).min(pic.w - 1);
-                                let py =
-                                    (((1.0 - vv) * f64::from(pic.h)).floor() as u32).min(pic.h - 1);
+                                let py = (((1.0 - vv) * f64::from(pic.h)).floor() as u32).min(pic.h - 1);
                                 let q = pic.px[(py as usize) * pic.w as usize + px as usize];
-                                let luma = (0.2126 * f64::from(q[0])
-                                    + 0.7152 * f64::from(q[1])
-                                    + 0.0722 * f64::from(q[2]))
-                                    * f64::from(q[3])
-                                    / (255.0 * 255.0);
+                                let luma =
+                                    (0.2126 * f64::from(q[0]) + 0.7152 * f64::from(q[1]) + 0.0722 * f64::from(q[2]))
+                                        * f64::from(q[3])
+                                        / (255.0 * 255.0);
                                 luma >= m.threshold
                             }
                         };
@@ -2900,9 +2390,7 @@ impl Tumours {
                     // A box of the widening (cells along time, rows).
                     let k = m.dilate;
                     let s = sat(w, h, |i| u64::from(v[i]));
-                    v = (0..w * h)
-                        .map(|i| window(&s, w, h, i % w, i / w, k).0 > 0)
-                        .collect();
+                    v = (0..w * h).map(|i| window(&s, w, h, i % w, i / w, k).0 > 0).collect();
                 }
             }
             _ => {
@@ -2930,18 +2418,12 @@ impl Tumours {
             self.mask_ready(m, src)?;
         }
         let sw = self.swept(src);
-        by_slot(src)
-            .into_iter()
-            .map(|(_, idx)| self.slot_plan(src, idx, &sw))
-            .collect()
+        by_slot(src).into_iter().map(|(_, idx)| self.slot_plan(src, idx, &sw)).collect()
     }
 
     fn count(&self, plans: &[SlotPlan]) -> u64 {
         let kept = if self.cfg.keep { self.cfg.copies() } else { 0 };
-        plans
-            .iter()
-            .map(|p| p.pieces.len() as u64 + kept * p.idx.len() as u64)
-            .sum()
+        plans.iter().map(|p| p.pieces.len() as u64 + kept * p.idx.len() as u64).sum()
     }
 }
 
@@ -2992,7 +2474,7 @@ fn components(f: &Field, seeds: &[bool]) -> (Vec<u32>, Vec<(f64, f64)>) {
         }
     }
     let mut label = vec![u32::MAX; n];
-    let mut ids: HashMap<u32, u32> = HashMap::new();
+    let mut ids: FastMap<u32, u32> = FastMap::default();
     let mut sums: Vec<(f64, f64, f64)> = Vec::new();
     for i in 0..n {
         if !seeds[i] {
@@ -3011,10 +2493,7 @@ fn components(f: &Field, seeds: &[bool]) -> (Vec<u32>, Vec<(f64, f64)>) {
         s.2 += 1.0;
         label[i] = k;
     }
-    (
-        label,
-        sums.into_iter().map(|s| (s.0 / s.2, s.1 / s.2)).collect(),
-    )
+    (label, sums.into_iter().map(|s| (s.0 / s.2, s.1 / s.2)).collect())
 }
 
 /// A density peak for Bulge Pressure: centre (row units), pressure, reach.
@@ -3026,9 +2505,8 @@ struct Peak {
     sigma: f64,
 }
 
-/// The density peaks of the art: the densest cell of each block of the
-/// window's size that is at least as dense as its neighbouring blocks'
-/// and a quarter of the densest; the strongest `peaks` of them.
+/// The density peaks of the art: the densest cell of each block of the window's size that is at least as dense as its
+/// neighbouring blocks' and a quarter of the densest; the strongest `peaks` of them.
 fn density_peaks(f: &Field, b: &Bulge) -> Vec<Peak> {
     let g = &f.g;
     let (w, h) = (g.w, g.h);
@@ -3061,16 +2539,7 @@ fn density_peaks(f: &Field, b: &Bulge) -> Vec<Peak> {
                 continue;
             }
             let mut peak = true;
-            for (dx, dy) in [
-                (-1i64, -1i64),
-                (0, -1),
-                (1, -1),
-                (-1, 0),
-                (1, 0),
-                (-1, 1),
-                (0, 1),
-                (1, 1),
-            ] {
+            for (dx, dy) in [(-1i64, -1i64), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
                 let (nx, ny) = (bx as i64 + dx, by as i64 + dy);
                 if nx < 0 || ny < 0 || nx >= bw as i64 || ny >= bh as i64 {
                     continue;
@@ -3091,12 +2560,7 @@ fn density_peaks(f: &Field, b: &Bulge) -> Vec<Peak> {
     cands.truncate(b.peaks);
     cands
         .into_iter()
-        .map(|(d, i)| Peak {
-            x: f.xy(i).0,
-            y: f.xy(i).1,
-            p: b.pressure * (d / top).powf(b.gamma),
-            sigma: b.reach,
-        })
+        .map(|(d, i)| Peak { x: f.xy(i).0, y: f.xy(i).1, p: b.pressure * (d / top).powf(b.gamma), sigma: b.reach })
         .collect()
 }
 
@@ -3144,8 +2608,7 @@ const PRIM_CAP: usize = 1 << 20;
 const SEG_CAP: usize = 1 << 20;
 /// Most daughters of a slot.
 const DAUGHTER_CAP: usize = 4096;
-/// Most cells the primitives' rasterisation may visit in a slot (all its
-/// stages).
+/// Most cells the primitives' rasterisation may visit in a slot (all its stages).
 const AREA_CAP: u64 = 1 << 27;
 
 const KIND_BASE: u8 = 0;
@@ -3182,8 +2645,7 @@ struct Body {
     own: Vec<u32>,
     /// Generation (low byte) and kind (high byte).
     gk: Vec<u16>,
-    /// The structure a cell belongs to: 0 the base, 1 + a primitive's
-    /// structure id.
+    /// The structure a cell belongs to: 0 the base, 1 + a primitive's structure id.
     sid: Vec<u32>,
     /// Vein cells (c10 / c11).
     vein: Vec<bool>,
@@ -3223,13 +2685,7 @@ struct Prim {
 
 impl Prim {
     fn disc(x: f64, y: f64, r: f64, rep: u32, g: u8, kind: u8, id: u32) -> Prim {
-        Prim {
-            shape: Shape::Disc(x, y, r),
-            rep,
-            g,
-            kind,
-            id,
-        }
+        Prim { shape: Shape::Disc(x, y, r), rep, g, kind, id }
     }
 
     /// Signed distance from (x, y).
@@ -3240,11 +2696,7 @@ impl Prim {
             Shape::Capsule(ax, ay, bx, by, ra, rb) => {
                 let (dx, dy) = (bx - ax, by - ay);
                 let l2 = dx * dx + dy * dy;
-                let k = if l2 > 0.0 {
-                    (((x - ax) * dx + (y - ay) * dy) / l2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let k = if l2 > 0.0 { (((x - ax) * dx + (y - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
                 let (ex, ey) = (x - ax - k * dx, y - ay - k * dy);
                 (ex * ex + ey * ey).sqrt() - (ra + (rb - ra) * k)
             }
@@ -3257,26 +2709,15 @@ impl Prim {
             Shape::Disc(cx, cy, r) => (cx - r, cx + r, cy - r, cy + r),
             Shape::Capsule(ax, ay, bx, by, ra, rb) => {
                 let r = ra.max(rb);
-                (
-                    ax.min(bx) - r,
-                    ax.max(bx) + r,
-                    ay.min(by) - r,
-                    ay.max(by) + r,
-                )
+                (ax.min(bx) - r, ax.max(bx) + r, ay.min(by) - r, ay.max(by) + r)
             }
         }
     }
 }
 
-/// Rasterises `prims[from..]` into the smallest signed distance per cell
-/// and the primitive giving it.
+/// Rasterises `prims[from..]` into the smallest signed distance per cell and the primitive giving it.
 fn raster(
-    f: &Field,
-    prims: &[Prim],
-    from: usize,
-    psd: &mut [f32],
-    pid: &mut [u32],
-    budget: &mut Budget,
+    f: &Field, prims: &[Prim], from: usize, psd: &mut [f32], pid: &mut [u32], budget: &mut Budget,
 ) -> Result<(), TransformError> {
     let (w, h) = (f.g.w, f.g.h);
     // Each primitive's box clipped to the grid (cells), counted before any
@@ -3329,8 +2770,7 @@ fn raster(
     Ok(())
 }
 
-/// Cells inside the field (≤ 0, or art) with a 4-neighbour outside: the
-/// contour, in raster order.
+/// Cells inside the field (≤ 0, or art) with a 4-neighbour outside: the contour, in raster order.
 fn contour(w: usize, h: usize, sd: &[f32], art: &[bool]) -> Vec<usize> {
     let ins = |i: usize| art[i] || sd[i] <= 0.0;
     (0..w * h)
@@ -3339,10 +2779,7 @@ fn contour(w: usize, h: usize, sd: &[f32], art: &[bool]) -> Vec<usize> {
                 return false;
             }
             let (c, r) = (i % w, i / w);
-            (c > 0 && !ins(i - 1))
-                || (c + 1 < w && !ins(i + 1))
-                || (r > 0 && !ins(i - w))
-                || (r + 1 < h && !ins(i + w))
+            (c > 0 && !ins(i - 1)) || (c + 1 < w && !ins(i + 1)) || (r > 0 && !ins(i - w)) || (r + 1 < h && !ins(i + w))
         })
         .collect()
 }
@@ -3354,22 +2791,13 @@ fn gradient(sd: &[f32], w: usize, h: usize, i: usize, ax: f64) -> Option<(f64, f
         let v = f64::from(sd[j]);
         if v.is_finite() { v } else { 1e9 }
     };
-    let gx = if c > 0 && c + 1 < w {
-        (at(i + 1) - at(i - 1)) / (2.0 * ax)
-    } else {
-        0.0
-    };
-    let gy = if r > 0 && r + 1 < h {
-        (at(i + w) - at(i - w)) / 2.0
-    } else {
-        0.0
-    };
+    let gx = if c > 0 && c + 1 < w { (at(i + 1) - at(i - 1)) / (2.0 * ax) } else { 0.0 };
+    let gy = if r > 0 && r + 1 < h { (at(i + w) - at(i - w)) / 2.0 } else { 0.0 };
     let l = gx.hypot(gy);
     (l > 1e-12 && l.is_finite()).then(|| (gx / l, gy / l))
 }
 
-/// A direction turned toward the attractors (away from repulsors) by
-/// `bias` (0 – 1).
+/// A direction turned toward the attractors (away from repulsors) by `bias` (0 – 1).
 fn steer(att: &[(f64, f64, f64)], x: f64, y: f64, angle: f64, bias: f64) -> f64 {
     let (mut vx, mut vy, mut wsum) = (0.0, 0.0, 0.0);
     for &(px, py, s) in att {
@@ -3384,15 +2812,8 @@ fn steer(att: &[(f64, f64, f64)], x: f64, y: f64, angle: f64, bias: f64) -> f64 
     if wsum <= 0.0 {
         return angle;
     }
-    let (ux, uy) = (
-        angle.cos() * (1.0 - bias) + bias * vx / wsum,
-        angle.sin() * (1.0 - bias) + bias * vy / wsum,
-    );
-    if ux.hypot(uy) < 1e-12 {
-        angle
-    } else {
-        uy.atan2(ux)
-    }
+    let (ux, uy) = (angle.cos() * (1.0 - bias) + bias * vx / wsum, angle.sin() * (1.0 - bias) + bias * vy / wsum);
+    if ux.hypot(uy) < 1e-12 { angle } else { uy.atan2(ux) }
 }
 
 /// The polynomial smooth minimum of `a` and `b` with blend `k`.
@@ -3404,35 +2825,23 @@ fn smin(a: f64, b: f64, k: f64) -> f64 {
     a.min(b) - h * h * k / 4.0
 }
 
-/// Seeded value noise in [−1, 1] (smoothstep between hashed lattice
-/// values).
+/// Seeded value noise in [−1, 1] (smoothstep between hashed lattice values).
 fn vnoise(seed: u64, salt: u64, x: f64, y: f64) -> f64 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let s = |v: f64| v * v * (3.0 - 2.0 * v);
     let at = |i: f64, j: f64| {
-        let v = super::super::shared::seeded_stream::hash(&[
-            seed,
-            salt,
-            i as i64 as u64,
-            j as i64 as u64,
-        ]);
+        let v = super::super::shared::seeded_stream::hash(&[seed, salt, i as i64 as u64, j as i64 as u64]);
         (v >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
     };
-    let (a, b, c, d) = (
-        at(x0, y0),
-        at(x0 + 1.0, y0),
-        at(x0, y0 + 1.0),
-        at(x0 + 1.0, y0 + 1.0),
-    );
+    let (a, b, c, d) = (at(x0, y0), at(x0 + 1.0, y0), at(x0, y0 + 1.0), at(x0 + 1.0, y0 + 1.0));
     let (sx, sy) = (s(fx), s(fy));
     let top = a + (b - a) * sx;
     let bot = c + (d - c) * sx;
     top + (bot - top) * sy
 }
 
-/// Fractal noise: `octaves` of [`vnoise`], each twice as fine and half as
-/// strong, normalised to [−1, 1].
+/// Fractal noise: `octaves` of [`vnoise`], each twice as fine and half as strong, normalised to [−1, 1].
 fn fbm(seed: u64, salt: u64, x: f64, y: f64, octaves: u32) -> f64 {
     let (mut sum, mut norm, mut amp, mut fq) = (0.0, 0.0, 1.0, 1.0);
     for o in 0..octaves.max(1) {
@@ -3446,19 +2855,13 @@ fn fbm(seed: u64, salt: u64, x: f64, y: f64, octaves: u32) -> f64 {
 
 /// Reads the mask tracks' notes (c24 Track notes) as auxiliary layer 0.
 pub fn prepare(
-    doc: &crate::model::PlumDocument,
-    scopes: &[super::super::TrackScope],
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
+    doc: &crate::model::PlumDocument, scopes: &[super::super::TrackScope], p: &Params, src: &mut Source, limit: usize,
     ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
-    if !p.flag("c24_mask_boundary_constraint") || p.choice("c24_mask_boundary_constraint.mode") != 2
-    {
+    if !p.flag("c24_mask_boundary_constraint") || p.choice("c24_mask_boundary_constraint.mode") != 2 {
         return Ok(());
     }
-    // B2-F16: counted from the track the edited clip sits on, read as the
-    // song shows it on the edited notes' ticks.
+    // B2-F16: counted from the track the edited clip sits on, read as the song shows it on the edited notes' ticks.
     let Some((active, shift)) = super::super::source::edit_place(scopes, ctx) else {
         return Ok(());
     };
@@ -3466,23 +2869,17 @@ pub fn prepare(
     let idx: Vec<usize> = if list.is_empty() {
         vec![active + 1]
     } else {
-        list.iter()
-            .filter_map(|&n| usize::try_from(n - 1).ok())
-            .collect()
+        list.iter().filter_map(|&n| usize::try_from(n - 1).ok()).collect()
     };
-    let idx: Vec<usize> = idx
-        .into_iter()
-        .filter(|&i| doc.track(i).is_some())
-        .collect();
+    let idx: Vec<usize> = idx.into_iter().filter(|&i| doc.track(i).is_some()).collect();
     if idx.is_empty() {
         return Err(TransformError::Invalid(
-            "Choose the mask tracks: no track with those numbers exists (empty: the track after the edited one).".into(),
+            "Choose the mask tracks: no track with those numbers exists (empty: the track after the edited one)."
+                .into(),
         ));
     }
-    let notes: Vec<TNote> = idx
-        .into_iter()
-        .flat_map(|i| Source::placed_layer(doc, i, u16::MAX, limit, shift))
-        .collect();
+    let notes: Vec<TNote> =
+        idx.into_iter().flat_map(|i| Source::placed_layer(doc, i, u16::MAX, limit, shift)).collect();
     src.aux = std::sync::Arc::new(vec![notes]);
     Ok(())
 }
@@ -3498,7 +2895,7 @@ impl Kernel for Tumours {
             Growth::Generate(m) => m,
             _ => u64::MAX,
         };
-        if loose <= Limits::default().warn_notes {
+        if loose <= WARN_NOTES {
             return Estimate::for_notes(n, loose);
         }
         // The plan (or its refusal) is kept for the run that follows.
@@ -3553,13 +2950,9 @@ impl Kernel for Tumours {
                 let n = &src.notes[p.rep as usize];
                 let mut t = *n;
                 (t.sub, t.ch) = (p.sub, p.ch);
-                let s = i128::from(plan.t0)
-                    + i128::from(p.c0) * i128::from(plan.cell)
-                    + i128::from(p.stage) * every;
+                let s = i128::from(plan.t0) + i128::from(p.c0) * i128::from(plan.cell) + i128::from(p.stage) * every;
                 let len = i128::from(p.c1 - p.c0) * i128::from(plan.cell);
-                let len = ((len as f64) * f64::from(p.gate) / 10_000.0)
-                    .round()
-                    .max(1.0) as i128;
+                let len = ((len as f64) * f64::from(p.gate) / 10_000.0).round().max(1.0) as i128;
                 if !out.emit(s, len, i64::from(p.row), i64::from(p.vel), &t) {
                     return out.check();
                 }
@@ -3571,13 +2964,8 @@ impl Kernel for Tumours {
 
 fn tumours_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
     let cfg = Cfg::read(p, b.ctx);
-    let mut k = Tumours {
-        cfg,
-        tracks: b.tracks.to_vec(),
-        ctx: b.ctx.clone(),
-        growth: Growth::Map,
-        cache: Mutex::new(None),
-    };
+    let mut k =
+        Tumours { cfg, tracks: b.tracks.to_vec(), ctx: b.ctx.clone(), growth: Growth::Map, cache: Mutex::new(None) };
     // The loose bound: every slot's grid fully grown, plus the kept art.
     let s = b.stats;
     let rows = b.ctx.keys.keys();
@@ -3593,12 +2981,7 @@ fn tumours_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformE
     let cells = (cols * rows) as u64;
     let kept = if k.cfg.keep { s.count as u64 } else { 0 };
     let copies = k.cfg.copies();
-    k.growth = Growth::Generate(
-        cells
-            .saturating_mul(slots)
-            .saturating_add(kept)
-            .saturating_mul(copies),
-    );
+    k.growth = Growth::Generate(cells.saturating_mul(slots).saturating_add(kept).saturating_mul(copies));
     boxed(k)
 }
 
@@ -3610,12 +2993,7 @@ mod tests {
     fn uneven_lobes_pruned_to_their_neighbours_equal_the_maximum_over_all_lobes() {
         for k in 1..=32u32 {
             for (amount, sharp) in [(1.0, 0.5), (0.4, 2.0), (1.0, 16.0), (0.01, 1.0)] {
-                let l = Lobes {
-                    k,
-                    amount: 1.0,
-                    angle: 0.7,
-                    sharp,
-                };
+                let l = Lobes { k, amount: 1.0, angle: 0.7, sharp };
                 let a = Asym { amount, skew: 0.0 };
                 for comp in 0..6u64 {
                     let t = lobe_table(&l, &a, 99, comp);

@@ -1,13 +1,10 @@
-//! v1.0-beta2 B2-F01 (slice B2-S16): the user chooses the order in which a
-//! tool's reorderable functions run — the `order` key of the tool's values
-//! (stable function ids). No key = the declared order (today's results). The
-//! order is semantic: two functions that do not commute give each order's own
-//! exact notes; invalid orders are refused with a sentence.
+//! v1.0-beta2 B2-F01 (slice B2-S16): the user chooses the order in which a tool's reorderable functions run — the
+//! `order` key of the tool's values (stable function ids). No key = the declared order (today's results). The order is
+//! semantic: two functions that do not commute give each order's own exact notes; invalid orders are refused with a
+//! sentence.
 
 use plumspirit_engine::history::{History, Operation};
-use plumspirit_engine::model::{
-    Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId,
-};
+use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, Subchannel, SubchannelId};
 use plumspirit_engine::transform::definition::{self, ORDER_KEY};
 use plumspirit_engine::transform::output::Output;
 use plumspirit_engine::transform::param::ParamValue;
@@ -30,11 +27,7 @@ fn doc(notes: &[NoteRecord]) -> PlumDocument {
     let mut d = PlumDocument::new_project("b2".into(), Bpm::DEFAULT, 960);
     let mut v = notes.to_vec();
     v.sort_by_key(|r| r.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&v, true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
     d
 }
 
@@ -52,33 +45,23 @@ fn text(s: &str) -> ParamValue {
     ParamValue::Text(s.into())
 }
 
-/// Runs `id` over the selection: the result's (start, pitch, subchannel), or
-/// the refusal's sentence.
+/// Runs `id` over the selection: the result's (start, pitch, subchannel), or the refusal's sentence.
 fn run(d: &PlumDocument, id: &str, ps: &ParamSet) -> Result<Vec<(u64, u8, u32)>, String> {
     let t = tool(id).unwrap();
-    let sc = [TrackScope {
-        index: 0,
-        all: false,
-        content: None,
-    }];
+    let sc = [TrackScope { index: 0, all: false, content: None }];
     let ctx = Ctx::simple(960);
     let src = collect_in(t, d, &sc, ps, 1 << 24, Some(&ctx)).map_err(|e| e.user_message())?;
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = t.kernel(ps, &b).map_err(|e| e.user_message())?;
-    let r = run_kernel(k.as_ref(), &src, t.boundary(ps), &Limits::default(), None)
+    let r = run_kernel(k.as_ref(), &src, t.boundary(ps), &Limits::preview(Some(1 << 30)), None)
         .map_err(|e| e.user_message())?;
     let mut v: Vec<(u64, u8, u32)> = r.notes.iter().map(|n| (n.start, n.pitch, n.sub)).collect();
     v.sort_unstable();
     Ok(v)
 }
 
-/// Transpose with the frequency shift (+440 Hz at A4 = 440: A4 → A5, a shift
-/// of an octave) and the octave spread into C4 … B4 by pitch class (a clamp
-/// into one octave), in the order `order` (None: the declared order).
+/// Transpose with the frequency shift (+440 Hz at A4 = 440: A4 → A5, a shift of an octave) and the octave spread into
+/// C4 … B4 by pitch class (a clamp into one octave), in the order `order` (None: the declared order).
 fn shift_and_clamp(order: Option<&str>) -> ParamSet {
     let mut set = vec![
         ("n08", ParamValue::Bool(true)),
@@ -118,15 +101,9 @@ fn the_whole_source_path_honours_the_order_like_the_per_note_path() {
     ps.set("n02", ParamValue::Bool(true));
     ps.set("n02.factor", ParamValue::Float(1.0));
     ps.set("n02.ref", ParamValue::Choice(1));
-    assert_eq!(
-        run(&d, "transpose", &ps).unwrap(),
-        vec![(0, 81, 0), (960, 79, 0)]
-    );
+    assert_eq!(run(&d, "transpose", &ps).unwrap(), vec![(0, 81, 0), (960, 79, 0)]);
     ps.set(ORDER_KEY, text("n08,n06"));
-    assert_eq!(
-        run(&d, "transpose", &ps).unwrap(),
-        vec![(0, 69, 0), (960, 67, 0)]
-    );
+    assert_eq!(run(&d, "transpose", &ps).unwrap(), vec![(0, 69, 0), (960, 67, 0)]);
 }
 
 #[test]
@@ -136,18 +113,10 @@ fn the_per_note_rule_equals_the_whole_run_with_a_custom_order() {
     let d = doc(&[rec(0, 480, 69), rec(960, 480, 64), rec(1920, 480, 50)]);
     let ps = shift_and_clamp(Some("n06,n08"));
     let t = tool("transpose").unwrap();
-    let sc = [TrackScope {
-        index: 0,
-        all: false,
-        content: None,
-    }];
+    let sc = [TrackScope { index: 0, all: false, content: None }];
     let ctx = Ctx::simple(960);
     let src = collect_in(t, &d, &sc, &ps, 1 << 24, Some(&ctx)).unwrap();
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = t.kernel(&ps, &b).unwrap();
     let point = k.as_point().expect("both functions are per-note rules");
     let mut out = Output::new(t.boundary(&ps), 1 << 20);
@@ -163,9 +132,8 @@ fn the_per_note_rule_equals_the_whole_run_with_a_custom_order() {
     assert_eq!(whole, vec![(0, 81, 0), (960, 79, 0), (1920, 78, 0)]);
 }
 
-/// Transpose (0 semitones: the identity) with the Pitch Offset Driver driven
-/// by the note index (+12 per note) and the Subchannel Offset Driver driven by
-/// the pitch (+1 subchannel per 12 semitones above the lowest, unbounded).
+/// Transpose (0 semitones: the identity) with the Pitch Offset Driver driven by the note index (+12 per note) and the
+/// Subchannel Offset Driver driven by the pitch (+1 subchannel per 12 semitones above the lowest, unbounded).
 fn drivers(order: Option<&str>) -> ParamSet {
     let mut set = vec![
         ("m.pitch", ParamValue::Bool(true)),
@@ -189,18 +157,11 @@ fn drivers(order: Option<&str>) -> ParamSet {
 #[test]
 fn the_offset_drivers_run_in_the_chosen_order() {
     let d = doc(&[rec(0, 480, 60), rec(960, 480, 60)]);
-    // Declared: pitch first (60, 72), then the subchannel reads the moved
-    // pitch (72 is 12 above the lowest: +1).
+    // Declared: pitch first (60, 72), then the subchannel reads the moved pitch (72 is 12 above the lowest: +1).
     let declared = run(&d, "transpose", &drivers(None)).unwrap();
     assert_eq!(declared, vec![(0, 60, 0), (960, 72, 1)]);
-    // Subchannel first: both notes are at the lowest pitch (+0), then the
-    // pitch offset.
-    let swapped = run(
-        &d,
-        "transpose",
-        &drivers(Some("m_sub_offset,m_pitch_offset")),
-    )
-    .unwrap();
+    // Subchannel first: both notes are at the lowest pitch (+0), then the pitch offset.
+    let swapped = run(&d, "transpose", &drivers(Some("m_sub_offset,m_pitch_offset"))).unwrap();
     assert_eq!(swapped, vec![(0, 60, 0), (960, 72, 0)]);
 }
 
@@ -232,20 +193,10 @@ fn overlaps_removed_before_or_after_a_pitch_offset_give_their_own_notes() {
     let declared = run(&d, "transpose", &offset_and_overlaps(None)).unwrap();
     assert_eq!(declared, vec![(0, 60, 0)]);
     // Overlaps first find none; the offset then stacks the two notes.
-    let swapped = run(
-        &d,
-        "transpose",
-        &offset_and_overlaps(Some("m_overlaps,m_pitch_offset")),
-    )
-    .unwrap();
+    let swapped = run(&d, "transpose", &offset_and_overlaps(Some("m_overlaps,m_pitch_offset"))).unwrap();
     assert_eq!(swapped, vec![(0, 60, 0), (0, 60, 0)]);
     // Overlaps listed last: the declared behaviour.
-    let last = run(
-        &d,
-        "transpose",
-        &offset_and_overlaps(Some("m_pitch_offset,m_overlaps")),
-    )
-    .unwrap();
+    let last = run(&d, "transpose", &offset_and_overlaps(Some("m_pitch_offset,m_overlaps"))).unwrap();
     assert_eq!(last, declared);
 }
 
@@ -258,29 +209,17 @@ fn an_invalid_order_is_refused_with_a_sentence_never_replaced_by_the_declared_on
     // n04 (pitch order permutation) runs at its own stage of the pipeline.
     ps.set(ORDER_KEY, text("n04,n06,n08"));
     let e = run(&d, "transpose", &ps).unwrap_err();
-    assert!(
-        e.contains("Pitch order permutation") && e.contains("fixed place"),
-        "{e}"
-    );
-    // The Control Sweep chooses parameters before the tool runs.
+    assert!(e.contains("Pitch order permutation") && e.contains("fixed place"), "{e}");
+    // Graph Controls (the v0.9 Control Sweep) choose parameters before the tool runs.
     ps.set(ORDER_KEY, text("m_sweep,n06"));
     let e = run(&d, "transpose", &ps).unwrap_err();
-    assert!(
-        e.contains("Control Sweep") && e.contains("fixed place"),
-        "{e}"
-    );
+    assert!(e.contains("Graph Controls") && e.contains("fixed place"), "{e}");
     ps.set(ORDER_KEY, text("n06;n08"));
     let e = run(&d, "transpose", &ps).unwrap_err();
-    assert!(
-        e.contains("execution order") && e.contains("damaged"),
-        "{e}"
-    );
+    assert!(e.contains("execution order") && e.contains("damaged"), "{e}");
     ps.set(ORDER_KEY, ParamValue::Int(3));
     let e = run(&d, "transpose", &ps).unwrap_err();
-    assert!(
-        e.contains("execution order") && e.contains("damaged"),
-        "{e}"
-    );
+    assert!(e.contains("execution order") && e.contains("damaged"), "{e}");
 }
 
 #[test]
@@ -289,16 +228,12 @@ fn unknown_ids_are_left_out_and_missing_ones_keep_their_declared_neighbours() {
     // A function this version does not have is left out.
     let ps = shift_and_clamp(Some("n99,n06,n08"));
     assert_eq!(run(&d, "transpose", &ps).unwrap(), vec![(0, 81, 0)]);
-    // "n06, n01": n02, n08, n09 (missing) follow n01, their declared
-    // predecessor — so n06 still runs before n08.
+    // "n06, n01": n02, n08, n09 (missing) follow n01, their declared predecessor — so n06 still runs before n08.
     let ps = shift_and_clamp(Some("n06, n01"));
     assert_eq!(run(&d, "transpose", &ps).unwrap(), vec![(0, 81, 0)]);
     let def = definition::find("transpose").unwrap();
     let plan = def.plan(&ps).unwrap();
-    assert_eq!(
-        plan.sequence("pitch").unwrap(),
-        ["n06", "n01", "n02", "n08", "n09"]
-    );
+    assert_eq!(plan.sequence("pitch").unwrap(), ["n06", "n01", "n02", "n08", "n09"]);
     let plan = def.plan(&shift_and_clamp(Some("n99,n06,n08"))).unwrap();
     assert_eq!(plan.notices.len(), 1, "{:?}", plan.notices);
     assert!(plan.notices[0].contains("n99"));
@@ -307,61 +242,37 @@ fn unknown_ids_are_left_out_and_missing_ones_keep_their_declared_neighbours() {
 #[test]
 fn the_execution_order_shows_the_chosen_order() {
     let def = definition::find("transpose").unwrap();
-    let ids =
-        |ps: &ParamSet| -> Vec<&str> { def.execution_order(ps).iter().map(|f| f.id).collect() };
+    let ids = |ps: &ParamSet| -> Vec<&str> { def.execution_order(ps).iter().map(|f| f.id).collect() };
     let mut ps = shift_and_clamp(None);
     ps.set("m.pitch", ParamValue::Bool(true));
     ps.set("m.ovl", ParamValue::Bool(true));
     ps.set("n04", ParamValue::Bool(true));
-    assert_eq!(
-        ids(&ps),
-        ["n04", "n08", "n06", "m_pitch_offset", "m_overlaps"]
-    );
+    assert_eq!(ids(&ps), ["n04", "n08", "n06", "m_pitch_offset", "m_overlaps"]);
     ps.set(ORDER_KEY, text("n06,n08,m_overlaps,m_pitch_offset"));
-    assert_eq!(
-        ids(&ps),
-        ["n04", "n06", "n08", "m_overlaps", "m_pitch_offset"]
-    );
+    assert_eq!(ids(&ps), ["n04", "n06", "n08", "m_overlaps", "m_pitch_offset"]);
     // Groups: Transpose's pitch maps and the platform's Output group.
     let groups = def.groups();
     let keys: Vec<&str> = groups.iter().map(|g| g.key).collect();
     assert_eq!(keys, ["pitch", "output"]);
     assert_eq!(groups[0].members, ["n01", "n02", "n08", "n09", "n06"]);
-    assert_eq!(
-        groups[1].members,
-        ["m_pitch_offset", "m_sub_offset", "m_overlaps"]
-    );
+    assert_eq!(groups[1].members, ["m_pitch_offset", "m_sub_offset", "m_overlaps"]);
 }
 
 #[test]
 fn every_definition_declares_groups_without_collisions() {
     for def in definition::definitions() {
         assert!(def.problems().is_empty(), "{:?}", def.problems());
-        // Every declared member is one of the tool's functions (no typo
-        // silently leaves one out).
+        // Every declared member is one of the tool's functions (no typo silently leaves one out).
         for spec in plumspirit_engine::transform::order::kernel_groups(def.id) {
             for m in spec.members {
-                assert!(
-                    def.function(m).is_some(),
-                    "{}: {m} is not a function",
-                    def.id
-                );
+                assert!(def.function(m).is_some(), "{}: {m} is not a function", def.id);
             }
         }
         let mut seen = std::collections::HashSet::new();
         for g in def.groups() {
-            assert!(
-                g.members.len() >= 2,
-                "{}: group {} too small",
-                def.id,
-                g.key
-            );
+            assert!(g.members.len() >= 2, "{}: group {} too small", def.id, g.key);
             for m in &g.members {
-                assert!(
-                    def.function(m).is_some(),
-                    "{}: {m} is not a function",
-                    def.id
-                );
+                assert!(def.function(m).is_some(), "{}: {m} is not a function", def.id);
                 assert!(seen.insert(*m), "{}: {m} in two groups", def.id);
             }
         }
@@ -381,20 +292,12 @@ fn every_definition_declares_groups_without_collisions() {
 /// Runs `id` and gives the result's (start, pitch, velocity).
 fn run_v(d: &PlumDocument, id: &str, ps: &ParamSet) -> Result<Vec<(u64, u8, u8)>, String> {
     let t = tool(id).unwrap();
-    let sc = [TrackScope {
-        index: 0,
-        all: false,
-        content: None,
-    }];
+    let sc = [TrackScope { index: 0, all: false, content: None }];
     let ctx = Ctx::simple(960);
     let src = collect_in(t, d, &sc, ps, 1 << 24, Some(&ctx)).map_err(|e| e.user_message())?;
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = t.kernel(ps, &b).map_err(|e| e.user_message())?;
-    let r = run_kernel(k.as_ref(), &src, t.boundary(ps), &Limits::default(), None)
+    let r = run_kernel(k.as_ref(), &src, t.boundary(ps), &Limits::preview(Some(1 << 30)), None)
         .map_err(|e| e.user_message())?;
     let mut v: Vec<(u64, u8, u8)> = r.notes.iter().map(|n| (n.start, n.pitch, n.vel)).collect();
     v.sort_unstable();
@@ -403,8 +306,7 @@ fn run_v(d: &PlumDocument, id: &str, ps: &ParamSet) -> Result<Vec<(u64, u8, u8)>
 
 #[test]
 fn note_properties_value_passes_run_in_the_chosen_order() {
-    // n03 cycles the velocities 100, 20 over the notes; n10 sets velocity 1
-    // where the velocity is at least 50.
+    // n03 cycles the velocities 100, 20 over the notes; n10 sets velocity 1 where the velocity is at least 50.
     let d = doc(&[rec(0, 480, 60), rec(960, 480, 62)]);
     let set = |order: Option<&str>| {
         let mut v = vec![
@@ -425,16 +327,9 @@ fn note_properties_value_passes_run_in_the_chosen_order() {
         values("note_props", &v)
     };
     // Declared: the cycle first (100, 20), then the condition (100 → 1).
-    assert_eq!(
-        run_v(&d, "note_props", &set(None)).unwrap(),
-        vec![(0, 60, 1), (960, 62, 20)]
-    );
-    // The condition first (both written velocities are 100 → 1), then the
-    // cycle writes 100, 20.
-    assert_eq!(
-        run_v(&d, "note_props", &set(Some("n10,n03"))).unwrap(),
-        vec![(0, 60, 100), (960, 62, 20)]
-    );
+    assert_eq!(run_v(&d, "note_props", &set(None)).unwrap(), vec![(0, 60, 1), (960, 62, 20)]);
+    // The condition first (both written velocities are 100 → 1), then the cycle writes 100, 20.
+    assert_eq!(run_v(&d, "note_props", &set(Some("n10,n03"))).unwrap(), vec![(0, 60, 100), (960, 62, 20)]);
 }
 
 #[test]
@@ -457,15 +352,9 @@ fn humanize_swing_and_rubato_compose_in_the_chosen_order() {
         values("humanize", &v)
     };
     let declared = run(&d, "humanize", &set(true, true, None)).unwrap();
-    assert_eq!(
-        run(&d, "humanize", &set(true, true, Some("n09,n01"))).unwrap(),
-        declared
-    );
+    assert_eq!(run(&d, "humanize", &set(true, true, Some("n09,n01"))).unwrap(), declared);
     let swapped = run(&d, "humanize", &set(true, true, Some("n01,n09"))).unwrap();
-    assert_ne!(
-        swapped, declared,
-        "swing then rubato must differ from rubato then swing"
-    );
+    assert_ne!(swapped, declared, "swing then rubato must differ from rubato then swing");
     // Both orders keep the notes in their order (each map is monotone).
     for v in [&declared, &swapped] {
         assert!(v.windows(2).all(|w| w[0].0 <= w[1].0));
@@ -480,23 +369,14 @@ fn humanize_swing_and_rubato_compose_in_the_chosen_order() {
     }
 }
 
-/// [`doc`] with subchannels 0 … `subs` − 1 on the track (colours are places
-/// in that list).
+/// [`doc`] with subchannels 0 … `subs` − 1 on the track (colours are places in that list).
 fn doc_subs(notes: &[NoteRecord], subs: u32) -> PlumDocument {
     let mut d = PlumDocument::new_project("b2".into(), Bpm::DEFAULT, 960);
-    let s: Vec<Subchannel> = (1..subs)
-        .map(|i| Subchannel::new(SubchannelId(i), (i % 16) as u8))
-        .collect();
-    History::default()
-        .apply(&mut d, Operation::AddSubchannels { track: 0, subs: s })
-        .unwrap();
+    let s: Vec<Subchannel> = (1..subs).map(|i| Subchannel::new(SubchannelId(i), (i % 16) as u8)).collect();
+    History::default().apply(&mut d, Operation::AddSubchannels { track: 0, subs: s }).unwrap();
     let mut v = notes.to_vec();
     v.sort_by_key(|r| r.start_tick);
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&v, true)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, true).unwrap();
     d
 }
 
@@ -508,10 +388,7 @@ fn paint_color_overrides_in_the_chosen_order() {
     let set = |order: Option<&str>| {
         let mut v = vec![
             ("n04", ParamValue::Bool(true)),
-            (
-                "n04.classes",
-                ParamValue::List(vec![1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]),
-            ),
+            ("n04.classes", ParamValue::List(vec![1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0])),
             ("n07", ParamValue::Bool(true)),
             ("n07.grid", ParamValue::Choice(2)),
             ("n07.palette", ParamValue::List(vec![3, 0])),
@@ -522,27 +399,16 @@ fn paint_color_overrides_in_the_chosen_order() {
         values("paint_color", &v)
     };
     // Declared: the metric paint (later) wins.
-    assert_eq!(
-        run(&d, "paint_color", &set(None)).unwrap(),
-        vec![(0, 60, 3), (960, 64, 0)]
-    );
+    assert_eq!(run(&d, "paint_color", &set(None)).unwrap(), vec![(0, 60, 3), (960, 64, 0)]);
     // The pitch classes last: they win.
-    assert_eq!(
-        run(&d, "paint_color", &set(Some("n07,n04"))).unwrap(),
-        vec![(0, 60, 1), (960, 64, 2)]
-    );
+    assert_eq!(run(&d, "paint_color", &set(Some("n07,n04"))).unwrap(), vec![(0, 60, 1), (960, 64, 2)]);
 }
 
 #[test]
 fn select_steps_run_in_the_chosen_order() {
     // Two chords: C4 + G4, then D4 + A4. Voice select keeps the top voices;
     // the line trace starts at the lowest note of the result's first onset.
-    let d = doc(&[
-        rec(0, 480, 60),
-        rec(0, 480, 67),
-        rec(480, 480, 62),
-        rec(480, 480, 69),
-    ]);
+    let d = doc(&[rec(0, 480, 60), rec(0, 480, 67), rec(480, 480, 62), rec(480, 480, 69)]);
     let set = |order: Option<&str>| {
         let mut v = vec![
             ("n02", ParamValue::Bool(true)),
@@ -556,10 +422,7 @@ fn select_steps_run_in_the_chosen_order() {
         values("select", &v)
     };
     // Declared: the top voices (G4, A4), then the line through them.
-    assert_eq!(
-        run(&d, "select", &set(None)).unwrap(),
-        vec![(0, 67, 0), (480, 69, 0)]
-    );
+    assert_eq!(run(&d, "select", &set(None)).unwrap(), vec![(0, 67, 0), (480, 69, 0)]);
     // The line first (C4 → D4), then only top voices stay: none of the line.
     assert_eq!(run(&d, "select", &set(Some("n07,n02"))).unwrap(), vec![]);
 }
@@ -582,12 +445,7 @@ fn duplicate_copy_pitch_maps_run_in_the_chosen_order() {
         values("duplicate", &v)
     };
     let copies = |ps: &ParamSet| -> Vec<u8> {
-        run(&d, "duplicate", ps)
-            .unwrap()
-            .iter()
-            .filter(|n| n.0 > 0)
-            .map(|n| n.1)
-            .collect()
+        run(&d, "duplicate", ps).unwrap().iter().filter(|n| n.0 > 0).map(|n| n.1).collect()
     };
     // Declared: E4 + 7 = B4, snapped to C5.
     assert_eq!(copies(&set(None)), vec![72]);
@@ -596,23 +454,14 @@ fn duplicate_copy_pitch_maps_run_in_the_chosen_order() {
 }
 
 fn rec_v(start: u64, dur: u64, pitch: u8, vel: u8) -> NoteRecord {
-    NoteRecord {
-        attrs: NoteAttrs::new(pitch, vel, 0, 64, NoteOffKind::NoteOff).unwrap(),
-        ..rec(start, dur, pitch)
-    }
+    NoteRecord { attrs: NoteAttrs::new(pitch, vel, 0, 64, NoteOffKind::NoteOff).unwrap(), ..rec(start, dur, pitch) }
 }
 
 #[test]
 fn limit_output_shaping_runs_in_the_chosen_order() {
-    // C4 (100) and E4 (50) for a beat from 0, G4 (90) and C5 (40) from half
-    // a beat. n03: one note sounding, the quietest goes; n04: one onset per
-    // tick, the lowest goes.
-    let d = doc(&[
-        rec_v(0, 960, 60, 100),
-        rec_v(0, 960, 64, 50),
-        rec_v(480, 480, 67, 90),
-        rec_v(480, 480, 72, 40),
-    ]);
+    // C4 (100) and E4 (50) for a beat from 0, G4 (90) and C5 (40) from half a beat. n03: one note sounding, the
+    // quietest goes; n04: one onset per tick, the lowest goes.
+    let d = doc(&[rec_v(0, 960, 60, 100), rec_v(0, 960, 64, 50), rec_v(480, 480, 67, 90), rec_v(480, 480, 72, 40)]);
     let set = |order: Option<&str>| {
         let mut v = vec![
             ("n03", ParamValue::Bool(true)),
@@ -630,18 +479,13 @@ fn limit_output_shaping_runs_in_the_chosen_order() {
     };
     // Declared (n03 then n04): the cap leaves C4 alone; one onset each.
     assert_eq!(run(&d, "limit", &set(None)).unwrap(), vec![(0, 60, 0)]);
-    // Onsets first: E4 and C5 stay (the lowest of each onset goes), then the
-    // cap keeps the louder E4.
-    assert_eq!(
-        run(&d, "limit", &set(Some("n04,n03"))).unwrap(),
-        vec![(0, 64, 0)]
-    );
+    // Onsets first: E4 and C5 stay (the lowest of each onset goes), then the cap keeps the louder E4.
+    assert_eq!(run(&d, "limit", &set(Some("n04,n03"))).unwrap(), vec![(0, 64, 0)]);
 }
 
 #[test]
 fn paint_v2_colour_stages_run_in_the_chosen_order() {
-    // n03: every note takes letter B (subchannel 2); n07: every phrase
-    // takes palette entry 3 (subchannel 3).
+    // n03: every note takes letter B (subchannel 2); n07: every phrase takes palette entry 3 (subchannel 3).
     let d = doc_subs(&[rec(0, 480, 60), rec(960, 480, 62)], 4);
     let set = |order: Option<&str>| {
         let mut v = vec![
@@ -659,14 +503,8 @@ fn paint_v2_colour_stages_run_in_the_chosen_order() {
         values("subpaint", &v)
     };
     // Declared: the phrase colour (later) wins.
-    assert_eq!(
-        run(&d, "subpaint", &set(None)).unwrap(),
-        vec![(0, 60, 2), (960, 62, 2)]
-    );
-    assert_eq!(
-        run(&d, "subpaint", &set(Some("n07,n03"))).unwrap(),
-        vec![(0, 60, 1), (960, 62, 1)]
-    );
+    assert_eq!(run(&d, "subpaint", &set(None)).unwrap(), vec![(0, 60, 2), (960, 62, 2)]);
+    assert_eq!(run(&d, "subpaint", &set(Some("n07,n03"))).unwrap(), vec![(0, 60, 1), (960, 62, 1)]);
 }
 
 /// B2-F01 (`perf = true`): what a custom order costs against the declared one —
@@ -677,13 +515,8 @@ fn paint_v2_colour_stages_run_in_the_chosen_order() {
 #[test]
 #[ignore]
 fn execution_order_cost() {
-    let n: u64 = std::env::var("B2_ORDER_NOTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1_000_000);
-    let notes: Vec<NoteRecord> = (0..n)
-        .map(|i| rec(i * 24, 48, 36 + (i * 7 % 60) as u8))
-        .collect();
+    let n: u64 = std::env::var("B2_ORDER_NOTES").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000_000);
+    let notes: Vec<NoteRecord> = (0..n).map(|i| rec(i * 24, 48, 36 + (i * 7 % 60) as u8)).collect();
     let d = doc(&notes);
     let once = |ps: &ParamSet| -> f64 {
         let t = std::time::Instant::now();
@@ -731,9 +564,7 @@ fn the_window_lists_fixed_stretches_and_groups_in_run_order() {
             Phase::Group { members, .. } => (true, members.iter().map(|f| f.id).collect()),
         })
         .collect();
-    let mut tool_stage = vec![
-        "a01", "a02", "a03", "a04", "a05", "a06", "a07", "a08", "a09", "a10",
-    ];
+    let mut tool_stage = vec!["a01", "a02", "a03", "a04", "a05", "a06", "a07", "a08", "a09", "a10"];
     tool_stage.extend(["n04", "n05", "n07"]);
     assert_eq!(
         shape,
@@ -754,9 +585,11 @@ fn the_window_lists_fixed_stretches_and_groups_in_run_order() {
 
 #[test]
 fn a_generator_with_25_functions_reorders_quickly_and_stays_valid() {
-    // Lines: 25 functions, a five-member group reversed by single moves.
+    // Lines: 25 functions (30 since v1.2's Multi-Lines, c26 – c30, 31 since v1.4's Glissando Run c31, 32 with the Wide
+    // Pen c32, and the shared four since D-032), a five-member group reversed by single moves.
     let def = definition::find("gen.lines").unwrap();
-    assert_eq!(def.functions.len(), 25);
+    assert_eq!(def.functions.len(), 36);
+    assert_eq!(def.functions.iter().filter(|f| f.mandatory).count(), 4);
     let mut ps = values("gen.lines", &[]);
     for f in &def.functions {
         ps.set(f.switch, ParamValue::Bool(true));
@@ -769,12 +602,7 @@ fn a_generator_with_25_functions_reorders_quickly_and_stays_valid() {
     let mut moves = 0;
     for (p, want) in reversed.iter().enumerate() {
         loop {
-            let seq = def
-                .plan(&ps)
-                .unwrap()
-                .sequence("variants")
-                .unwrap()
-                .to_vec();
+            let seq = def.plan(&ps).unwrap().sequence("variants").unwrap().to_vec();
             let at = seq.iter().position(|m| m == want).unwrap();
             if at == p {
                 break;
@@ -787,6 +615,6 @@ fn a_generator_with_25_functions_reorders_quickly_and_stays_valid() {
     assert_eq!(moves, 10);
     let plan = def.plan(&ps).unwrap();
     assert_eq!(plan.sequence("variants").unwrap(), reversed.as_slice());
-    assert_eq!(def.execution_order(&ps).len(), 25);
+    assert_eq!(def.execution_order(&ps).len(), 36);
     assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
 }

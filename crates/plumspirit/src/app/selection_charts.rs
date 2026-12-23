@@ -1,36 +1,27 @@
 //! v1.0-Launch L-E01 … L-E08 (contract §007): the advanced section of
 //! Selection Analytics — charts over the **selected notes only**.
 //!
-//! The readout's caret (or View → Selection Analytics Charts) shows / hides
-//! it; the compact counters stay as they are. It reads the selection's own
-//! `SelectionAnalysis` (the same canonical definitions as the readout, the
-//! Progressor and the MIDI Inspector — notes as they play, active over
-//! `[start, end)`, NPS / PPS over the Progressor's window) through the
-//! Inspector's chart component (`analytics_charts`):
+//! The readout's caret (or View → Selection Analytics Charts) shows / hides it; the compact counters stay as they are.
+//! It reads the selection's own `SelectionAnalysis` (the same canonical definitions as the readout, the Progressor and
+//! the MIDI Inspector — notes as they play, active over `[start, end)`, NPS / PPS over the Progressor's window) through
+//! the Inspector's chart component (`analytics_charts`):
 //!
-//! * **NPS** and **Polyphony** — each column the exact maximum over its own
-//!   span at any zoom, from the selection's peak profile; the headline maxima
-//!   and the Peak buttons are the analysis's exact peaks, never the grid.
-//! * **Notes** — the cumulative count by each column's end: the selected
-//!   notes from the selection's start (disjoint groups stay flat between
-//!   them), or every note of the song (Settings: `selection_counter_song`).
+//! * **NPS** and **Polyphony** — each column the exact maximum over its own span at any zoom, from the selection's peak
+//!   profile; the headline maxima and the Peak buttons are the analysis's exact peaks, never the grid.
+//! * **Notes** — the cumulative count by each column's end: the selected notes from the selection's start (disjoint
+//!   groups stay flat between them), or every note of the song (Settings: `selection_counter_song`).
 //! * **Tempo** — the Conductor's tempo over the same window (steps and linear
 //!   ramps); every time on every chart goes through this tempo map.
 //!
-//! Live: the analysis is rebuilt / updated after every edit, Undo / Redo,
-//! Clip move or tempo change (it is keyed by the tracks' revisions,
-//! corrections and the tempo map); the chart columns follow it through
-//! `Chart::sync_in` — only the columns an edit can change are recomputed, on
-//! a worker when many, while the last columns stay drawn ("in view …"). A
-//! newer analysis is never replaced by an older result (each result carries
-//! the analysis it was computed for).
+//! Live: the analysis is rebuilt / updated after every edit, Undo / Redo, Clip move or tempo change (it is keyed by the
+//! tracks' revisions, corrections and the tempo map); the chart columns follow it through `Chart::sync_in` — only the
+//! columns an edit can change are recomputed, on a worker when many, while the last columns stay drawn ("in view …"). A
+//! newer analysis is never replaced by an older result (each result carries the analysis it was computed for).
 //!
-//! The playhead line moves with the transport and stays where it is when
-//! paused; hovering shows the exact NPS / PPS / polyphony / notes at that
-//! time; a click seeks (if enabled) and never changes the note selection.
-//! Follow Playhead pages the charts while the playhead is inside the
-//! selection; outside it the view stays on the selection and the header
-//! says where the playhead is.
+//! The playhead line moves with the transport and stays where it is when paused; hovering shows the exact NPS / PPS /
+//! polyphony / notes at that time; a click seeks (if enabled) and never changes the note selection. Follow Playhead
+//! pages the charts while the playhead is inside the selection; outside it the view stays on the selection and the
+//! header says where the playhead is.
 
 use super::PlumSpiritApp;
 use super::analytics_charts::{self, ChartsData, Counter, followed_window};
@@ -44,8 +35,7 @@ use std::time::Duration;
 /// Repaint interval while something is being computed.
 const POLL: Duration = Duration::from_millis(30);
 
-/// The cumulative counts of the drawn columns, for the chart basis they
-/// were computed for.
+/// The cumulative counts of the drawn columns, for the chart basis they were computed for.
 struct CounterCache {
     /// The index read (selection or song; a `Weak`, so its address is never
     /// reused by a newer index while cached), the bounds and the mode.
@@ -60,8 +50,7 @@ struct CounterCache {
 pub struct SelectionCharts {
     pub chart: Chart,
     pub view: ChartView,
-    /// Manual navigation pauses following until Resume or a transport
-    /// navigation (as the editor and the Inspector).
+    /// Manual navigation pauses following until Resume or a transport navigation (as the editor and the Inspector).
     pub follow_suspended: bool,
     /// Where the charts were painted (tests click them).
     pub rects: Vec<egui::Rect>,
@@ -75,36 +64,26 @@ impl SelectionCharts {
         *self = SelectionCharts::default();
     }
 
-    /// Close Project, on the reaper: a chart worker still running finishes
-    /// there.
+    /// Close Project, on the reaper: a chart worker still running finishes there.
     pub fn release(self) {
         self.chart.release();
     }
 }
 
 /// `[first, last]` of the selection as a window of `[0, last]` on `axis`.
-fn selection_window(
-    timing: &plumspirit_engine::analysis::Timing,
-    a: &SelectionAnalysis,
-    axis: Axis,
-) -> Window {
+fn selection_window(timing: &plumspirit_engine::analysis::Timing, a: &SelectionAnalysis, axis: Axis) -> Window {
     let end = a.last_tick.max(1);
     let lo = inspector::fraction_of(timing, axis, end, a.first_tick).min(1.0 - inspector::MIN_SPAN);
     Window { axis, lo, hi: 1.0 }
 }
 
-/// Notes started by the end of each column of `bounds` (exact): the
-/// selected notes, or every note of the song.
+/// Notes started by the end of each column of `bounds` (exact): the selected notes, or every note of the song.
 fn counter_values(index: &plumspirit_engine::analysis::AnalysisIndex, bounds: &[u64]) -> Vec<u64> {
     let scope = Scope::Project;
     let n = bounds.len().saturating_sub(1);
     (0..n)
         .map(|k| {
-            let end = if k + 1 == n {
-                bounds[k + 1]
-            } else {
-                bounds[k + 1].saturating_sub(1).max(bounds[k])
-            };
+            let end = if k + 1 == n { bounds[k + 1] } else { bounds[k + 1].saturating_sub(1).max(bounds[k]) };
             index.notes_passed(&scope, end)
         })
         .collect()
@@ -122,10 +101,7 @@ impl PlumSpiritApp {
 
     /// Per frame (from `update_live`): the window while it is shown.
     pub(super) fn update_selection_charts_window(&mut self, ctx: &egui::Context) {
-        if !self.settings.selection_analytics
-            || !self.settings.selection_advanced
-            || self.open.is_none()
-        {
+        if !self.settings.selection_analytics || !self.settings.selection_advanced || self.open.is_none() {
             return;
         }
         let mut open = true;
@@ -245,43 +221,24 @@ impl PlumSpiritApp {
         }
         let inside = (a.first_tick..=a.last_tick).contains(&playhead);
         if self.settings.selection_follow_playhead && !self.sel_charts.follow_suspended && inside {
-            let w = followed_window(
-                self.sel_charts.view.window,
-                &timing,
-                end,
-                playhead,
-                self.settings.follow_position,
-            );
+            let w = followed_window(self.sel_charts.view.window, &timing, end, playhead, self.settings.follow_position);
             // Never page before the selection's start.
-            self.sel_charts.view.window = if w.lo < fit.lo {
-                w.around(fit.lo + w.span() / 2.0, w.span())
-            } else {
-                w
-            };
+            self.sel_charts.view.window = if w.lo < fit.lo { w.around(fit.lo + w.span() / 2.0, w.span()) } else { w };
         }
         let width = ui.available_width().max(80.0);
-        let columns = ((width * ui.ctx().pixels_per_point()).round() as usize)
-            .clamp(1, inspector::MAX_COLUMNS);
+        let columns = ((width * ui.ctx().pixels_per_point()).round() as usize).clamp(1, inspector::MAX_COLUMNS);
         let window = self.sel_charts.view.window;
-        let mut busy =
-            self.sel_charts
-                .chart
-                .sync_in(a.index(), a.profile(), &timing, end, columns, window);
+        let mut busy = self.sel_charts.chart.sync_in(a.index(), a.profile(), &timing, end, columns, window);
         // The counter for the columns drawn (cached per basis).
         let song_index = self.analysis.index().cloned();
         let song = self.settings.selection_counter_song;
         let bounds = self.sel_charts.chart.bounds().to_vec();
-        let index: Option<&Arc<plumspirit_engine::analysis::AnalysisIndex>> = if song {
-            song_index.as_ref()
-        } else {
-            Some(a.index())
-        };
+        let index: Option<&Arc<plumspirit_engine::analysis::AnalysisIndex>> =
+            if song { song_index.as_ref() } else { Some(a.index()) };
         let counter = match index {
             Some(ix) => {
                 let fresh = self.sel_charts.counter.as_ref().is_some_and(|c| {
-                    std::ptr::eq(c.index.as_ptr(), Arc::as_ptr(ix))
-                        && c.song == song
-                        && c.bounds == bounds
+                    std::ptr::eq(c.index.as_ptr(), Arc::as_ptr(ix)) && c.song == song && c.bounds == bounds
                 });
                 if !fresh {
                     self.sel_charts.counter = Some(CounterCache {
@@ -292,11 +249,7 @@ impl PlumSpiritApp {
                     });
                 }
                 self.sel_charts.counter.as_ref().map(|c| Counter {
-                    title: if song {
-                        "Notes (song total)".into()
-                    } else {
-                        "Notes (selection, cumulative)".into()
-                    },
+                    title: if song { "Notes (song total)".into() } else { "Notes (selection, cumulative)".into() },
                     hint: if song {
                         "Every note of the song started by the end of each bar's span (exact)."
                     } else {
@@ -312,16 +265,8 @@ impl PlumSpiritApp {
         };
         let meter = self.meter_map().cloned();
         let ppqn = self.doc().and_then(|d| d.division().musical_ppqn());
-        let points: Vec<u64> = self
-            .doc()
-            .map(|d| {
-                d.conductor()
-                    .tempo_points()
-                    .iter()
-                    .map(|p| p.tick)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let points: Vec<u64> =
+            self.doc().map(|d| d.conductor().tempo_points().iter().map(|p| p.tick).collect()).unwrap_or_default();
         let at_line = |tick: u64| {
             let m = a.at(&timing, tick, a.window_ns);
             format!(
@@ -332,17 +277,8 @@ impl PlumSpiritApp {
                 group_digits(m.notes_passed)
             )
         };
-        let peaks = (
-            (a.peak_nps > 0).then_some(a.peak_nps_tick),
-            (a.peak_poly > 0).then_some(a.peak_poly_tick),
-        );
-        let SelectionCharts {
-            chart,
-            view,
-            follow_suspended,
-            rects,
-            ..
-        } = &mut self.sel_charts;
+        let peaks = ((a.peak_nps > 0).then_some(a.peak_nps_tick), (a.peak_poly > 0).then_some(a.peak_poly_tick));
+        let SelectionCharts { chart, view, follow_suspended, rects, .. } = &mut self.sel_charts;
         let chart = &*chart;
         let data = ChartsData {
             id: "sel",
@@ -396,18 +332,12 @@ mod tests {
     const SEL_FROM: u64 = 20_000;
 
     fn note(start: u64, len: u64, pitch: u8) -> NoteRecord {
-        NoteRecord::new(
-            start,
-            len,
-            NoteAttrs::new(pitch, 90, 0, 64, NoteOffKind::NoteOff).unwrap(),
-        )
+        NoteRecord::new(start, len, NoteAttrs::new(pitch, 90, 0, 64, NoteOffKind::NoteOff).unwrap())
     }
 
     /// The selectable notes: `n` overlapping notes from [`SEL_FROM`].
     fn run(n: u64, len: u64) -> Vec<NoteRecord> {
-        (0..n)
-            .map(|i| note(SEL_FROM + i * 120, len, 40 + (i % 40) as u8))
-            .collect()
+        (0..n).map(|i| note(SEL_FROM + i * 120, len, 40 + (i % 40) as u8)).collect()
     }
 
     /// Track 0: a 100-note chord at tick 0 (never selected) and `n`
@@ -416,18 +346,10 @@ mod tests {
         let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 960);
         let mut v: Vec<NoteRecord> = (0..100).map(|p| note(0, 960, p as u8)).collect();
         v.extend(run(n, 300));
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&v, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         d.add_track().unwrap();
         let w: Vec<NoteRecord> = (0..50).map(|i| note(21_000 + i * 240, 100, 70)).collect();
-        d.track_mut(1)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&w, false)
-            .unwrap();
+        d.track_mut(1).unwrap().notes.insert_sorted_batch(&w, false).unwrap();
         d
     }
 
@@ -438,28 +360,17 @@ mod tests {
         h.app_frame(SIZE, 1.0);
         h.set_track(0);
         h.app.main_view = MainView::PianoRoll;
-        h.app
-            .doc_mut()
-            .unwrap()
-            .track_mut(0)
-            .unwrap()
-            .notes
-            .select_range(SEL_FROM, u64::MAX, false);
+        h.app.doc_mut().unwrap().track_mut(0).unwrap().notes.select_range(SEL_FROM, u64::MAX, false);
         h.app.settings.selection_advanced = true;
         h
     }
 
-    /// Frames until the analysis and the charts of the current window are
-    /// ready.
+    /// Frames until the analysis and the charts of the current window are ready.
     fn settle(h: &mut Harness) {
         for _ in 0..5_000 {
             h.app_frame(SIZE, 1.0);
             let c = &h.app.sel_charts;
-            let fresh = h
-                .app
-                .sel_stats
-                .current()
-                .is_some_and(|(a, _)| c.chart.describes(a.index()));
+            let fresh = h.app.sel_stats.current().is_some_and(|(a, _)| c.chart.describes(a.index()));
             if !h.app.sel_stats.pending
                 && fresh
                 && !c.chart.columns.is_empty()
@@ -474,42 +385,21 @@ mod tests {
             "the selection charts did not settle: pending {} current {} describes {:?} columns {} window {:?} view {:?}",
             h.app.sel_stats.pending,
             h.app.sel_stats.current().is_some(),
-            h.app
-                .sel_stats
-                .current()
-                .map(|(a, _)| c.chart.describes(a.index())),
+            h.app.sel_stats.current().map(|(a, _)| c.chart.describes(a.index())),
             c.chart.columns.len(),
             c.chart.window(),
             c.view.window
         );
     }
 
-    /// The chart columns of a document holding only `notes` (the same
-    /// tempo), over `bounds`: an independent path through the song-scope
-    /// analysis.
-    fn reference(
-        notes: &[NoteRecord],
-        bpm: Bpm,
-        bounds: &[u64],
-        window_ns: u64,
-    ) -> Vec<(u64, u64)> {
+    /// The chart columns of a document holding only `notes` (the same tempo), over `bounds`: an independent path
+    /// through the song-scope analysis.
+    fn reference(notes: &[NoteRecord], bpm: Bpm, bounds: &[u64], window_ns: u64) -> Vec<(u64, u64)> {
         let mut d = PlumDocument::new_project("ref".into(), bpm, 960);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(notes, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(notes, false).unwrap();
         let idx = AnalysisIndex::for_document(&d);
         let timing = Timing::for_document(&d);
-        let p = PeakProfile::build_with(
-            &idx,
-            &Scope::Project,
-            &timing,
-            window_ns,
-            Peaks::WithPps,
-            None,
-        )
-        .unwrap();
+        let p = PeakProfile::build_with(&idx, &Scope::Project, &timing, window_ns, Peaks::WithPps, None).unwrap();
         p.chart_columns(&idx, &Scope::Project, &timing, bounds)
     }
 
@@ -544,46 +434,26 @@ mod tests {
         let caret = v.advanced.expect("with its caret");
         assert!(v.rect.contains(caret.center()) && !caret.intersects(v.chip));
         click(&mut h, caret.center());
-        assert!(
-            h.app.settings.selection_advanced,
-            "the caret shows the charts"
-        );
-        assert!(
-            h.app.settings.progressor.selection_collapsed,
-            "the compact counters stay as they are"
-        );
+        assert!(h.app.settings.selection_advanced, "the caret shows the charts");
+        assert!(h.app.settings.progressor.selection_collapsed, "the compact counters stay as they are");
         assert_eq!(
             h.doc().track(0).unwrap().notes.selected_count(),
             200,
             "the click on the caret is not a click on the notes"
         );
         settle(&mut h);
-        assert_eq!(
-            h.app.sel_charts.rects.len(),
-            4,
-            "NPS, polyphony, notes, tempo"
-        );
+        assert_eq!(h.app.sel_charts.rects.len(), 4, "NPS, polyphony, notes, tempo");
         assert!(h.command(Command::ToggleSelectionCharts));
         assert!(!h.app.settings.selection_advanced);
-        assert!(
-            h.app.sel_charts.chart.columns.is_empty(),
-            "nothing kept when hidden"
-        );
+        assert!(h.app.sel_charts.chart.columns.is_empty(), "nothing kept when hidden");
         h.app_frame(SIZE, 1.0);
-        assert!(
-            h.app.overlay_views[1].is_some(),
-            "the compact readout stays"
-        );
+        assert!(h.app.overlay_views[1].is_some(), "the compact readout stays");
         assert!(h.command(Command::ToggleSelectionCharts));
         assert!(h.app.settings.selection_advanced);
-        // The chip over the notes expands the (compact) readout and, like
-        // the caret, leaves the selection alone.
+        // The chip over the notes expands the (compact) readout and, like the caret, leaves the selection alone.
         h.app_frame(SIZE, 1.0);
         let chip = h.app.overlay_views[1].unwrap().chip;
-        assert!(
-            h.app.sel_charts.rects.iter().all(|r| !r.intersects(chip)),
-            "the window opens clear of the readout"
-        );
+        assert!(h.app.sel_charts.rects.iter().all(|r| !r.intersects(chip)), "the window opens clear of the readout");
         click(&mut h, chip.center());
         assert!(!h.app.settings.progressor.selection_collapsed);
         assert_eq!(h.doc().track(0).unwrap().notes.selected_count(), 200);
@@ -599,18 +469,10 @@ mod tests {
         // Fitted to the selection: the first column starts at its first note.
         assert_eq!(bounds.first().copied(), Some(SEL_FROM));
         assert_eq!(bounds.last().copied(), Some(a.last_tick));
-        assert_eq!(
-            cols,
-            reference(&run(200, 300), Bpm::DEFAULT, &bounds, a.window_ns)
-        );
+        assert_eq!(cols, reference(&run(200, 300), Bpm::DEFAULT, &bounds, a.window_ns));
         // The headline maxima are the analysis's exact peaks, and the
         // unselected 100-note chord and track 1 are not in them.
-        let max = |k: usize| {
-            cols.iter()
-                .map(|c| if k == 0 { c.0 } else { c.1 })
-                .max()
-                .unwrap()
-        };
+        let max = |k: usize| cols.iter().map(|c| if k == 0 { c.0 } else { c.1 }).max().unwrap();
         assert_eq!((max(0), max(1)), (a.peak_nps, a.peak_poly));
         assert_eq!(a.peak_poly, 3);
         // The note counter: 200 by the end; the song mode counts everything
@@ -623,11 +485,7 @@ mod tests {
         settle(&mut h);
         let c = h.app.sel_charts.counter.as_ref().unwrap();
         assert_eq!(c.values.last().copied(), Some(100 + 200 + 50));
-        assert_eq!(
-            c.values.first().copied(),
-            Some(100 + 1),
-            "the chord and the first note"
-        );
+        assert_eq!(c.values.first().copied(), Some(100 + 1), "the chord and the first note");
     }
 
     #[test]
@@ -636,18 +494,12 @@ mod tests {
         settle(&mut h);
         let (first, _) = columns_and_bounds(&h);
         // Lengthen the selected notes: more overlap.
-        h.app.apply_op(Operation::Resize {
-            track: 0.into(),
-            delta: 300,
-        });
+        h.app.apply_op(Operation::Resize { track: 0.into(), delta: 300 });
         settle(&mut h);
         let (cols, bounds) = columns_and_bounds(&h);
         let a = analysis(&h);
         assert_eq!(a.peak_poly, 5);
-        assert_eq!(
-            cols,
-            reference(&run(200, 600), Bpm::DEFAULT, &bounds, a.window_ns)
-        );
+        assert_eq!(cols, reference(&run(200, 600), Bpm::DEFAULT, &bounds, a.window_ns));
         // Undo / Redo: exactly before / after.
         assert!(h.command(Command::Undo));
         settle(&mut h);
@@ -655,17 +507,13 @@ mod tests {
         assert!(h.command(Command::Redo));
         settle(&mut h);
         assert_eq!(columns_and_bounds(&h).0, cols);
-        // A tempo change moves every time: the columns are recomputed on the
-        // new tempo map (and still exact).
+        // A tempo change moves every time: the columns are recomputed on the new tempo map (and still exact).
         let fast = Bpm::parse("240").unwrap();
         assert!(h.app.set_start_tempo(fast));
         settle(&mut h);
         let (cols2, bounds2) = columns_and_bounds(&h);
         let a = analysis(&h);
-        assert_eq!(
-            cols2,
-            reference(&run(200, 600), fast, &bounds2, a.window_ns)
-        );
+        assert_eq!(cols2, reference(&run(200, 600), fast, &bounds2, a.window_ns));
         assert!(a.peak_nps > 0);
         // Deleting the selection leaves nothing to chart (and no panic).
         assert!(h.command(Command::Delete));
@@ -704,14 +552,12 @@ mod tests {
             correction: document_corrections(d)[0],
             shift: 0,
         }];
-        let a = SelectionAnalysis::build_for(&inputs, &Timing::for_document(d), window_ns, None)
-            .unwrap();
+        let a = SelectionAnalysis::build_for(&inputs, &Timing::for_document(d), window_ns, None).unwrap();
         fingerprint(&a)
     }
 
-    /// L-F01 (contract §009): the readout over the notes is compact by
-    /// default (its first line); Alt held over it shows every line, unfaded,
-    /// while held (Detailed Hover) — from the analysis already made.
+    /// L-F01 (contract §009): the readout over the notes is compact by default (its first line); Alt held over it shows
+    /// every line, unfaded, while held (Detailed Hover) — from the analysis already made.
     #[test]
     fn the_readout_is_compact_by_default_and_detailed_while_alt_is_held_over_it() {
         let mut h = harness(200);
@@ -724,49 +570,30 @@ mod tests {
         let over = compact.center();
         h.app_frame_events(SIZE, 1.0, vec![egui::Event::PointerMoved(over)]);
         h.app_frame(SIZE, 1.0);
-        assert_eq!(
-            h.app.overlay_views[1].unwrap().rect.height(),
-            compact.height()
-        );
+        assert_eq!(h.app.overlay_views[1].unwrap().rect.height(), compact.height());
         // Alt held over it: every line.
         h.modifiers = egui::Modifiers::ALT;
         h.app_frame(SIZE, 1.0);
         let detailed = h.app.overlay_views[1].unwrap().rect;
-        assert!(
-            detailed.height() > compact.height() * 3.0,
-            "{detailed:?} vs {compact:?}"
-        );
+        assert!(detailed.height() > compact.height() * 3.0, "{detailed:?} vs {compact:?}");
         h.app_frame(SIZE, 1.0);
-        assert_eq!(
-            h.app.overlay_views[1].unwrap().rect,
-            detailed,
-            "stable while held"
-        );
+        assert_eq!(h.app.overlay_views[1].unwrap().rect, detailed, "stable while held");
         assert!(Arc::ptr_eq(&analysis(&h), &a), "hovering analyzes nothing");
         // Released: compact again.
         h.modifiers = egui::Modifiers::NONE;
         h.app_frame(SIZE, 1.0);
-        assert_eq!(
-            h.app.overlay_views[1].unwrap().rect.height(),
-            compact.height()
-        );
+        assert_eq!(h.app.overlay_views[1].unwrap().rect.height(), compact.height());
         // Alt away from the readout: nothing changes.
         h.modifiers = egui::Modifiers::ALT;
         let away = egui::pos2(compact.left() - 200.0, compact.top() - 200.0);
         h.app_frame_events(SIZE, 1.0, vec![egui::Event::PointerMoved(away)]);
         h.app_frame(SIZE, 1.0);
-        assert_eq!(
-            h.app.overlay_views[1].unwrap().rect.height(),
-            compact.height()
-        );
+        assert_eq!(h.app.overlay_views[1].unwrap().rect.height(), compact.height());
         h.modifiers = egui::Modifiers::NONE;
         // The setting: every line all the time.
         h.app.settings.progressor.selection_collapsed = false;
         h.app_frame(SIZE, 1.0);
-        assert_eq!(
-            h.app.overlay_views[1].unwrap().rect.height(),
-            detailed.height()
-        );
+        assert_eq!(h.app.overlay_views[1].unwrap().rect.height(), detailed.height());
     }
 
     /// Frames until the readout's analysis is ready (charts hidden).
@@ -782,9 +609,8 @@ mod tests {
         panic!("the selection was not analyzed");
     }
 
-    /// L-E02: after every kind of edit, its undo and its redo, the shown
-    /// analysis (and the charts drawn from it) equal a fresh analysis of the
-    /// selection in the edited document.
+    /// L-E02: after every kind of edit, its undo and its redo, the shown analysis (and the charts drawn from it) equal
+    /// a fresh analysis of the selection in the edited document.
     #[test]
     fn every_edit_kind_its_undo_and_redo_reanalyze_the_selection_exactly() {
         use crate::piano_roll::RollAction;
@@ -798,34 +624,16 @@ mod tests {
             settle(h);
             let a = analysis(h);
             assert_eq!(fingerprint(&a), fresh(h.doc(), a.window_ns), "{what}");
-            assert!(
-                h.app.sel_charts.chart.describes(a.index()),
-                "{what}: the charts"
-            );
+            assert!(h.app.sel_charts.chart.describes(a.index()), "{what}: the charts");
             fingerprint(&a)
         };
         type Edit = Box<dyn Fn(&mut Harness)>;
         let edits: Vec<(&str, Edit)> = vec![
-            (
-                "move",
-                Box::new(move |h| roll(h, RollAction::MoveSelected { dt: 240, dp: 2 })),
-            ),
-            (
-                "resize",
-                Box::new(move |h| roll(h, RollAction::ResizeSelected { delta: 170 })),
-            ),
-            (
-                "velocity",
-                Box::new(move |h| roll(h, RollAction::SetVelocity(30))),
-            ),
-            (
-                "transform (Flip X)",
-                Box::new(|h| assert!(h.command(Command::FlipX))),
-            ),
-            (
-                "duplicate",
-                Box::new(|h| assert!(h.command(Command::DuplicateOctaveUp))),
-            ),
+            ("move", Box::new(move |h| roll(h, RollAction::MoveSelected { dt: 240, dp: 2 }))),
+            ("resize", Box::new(move |h| roll(h, RollAction::ResizeSelected { delta: 170 }))),
+            ("velocity", Box::new(move |h| roll(h, RollAction::SetVelocity(30)))),
+            ("transform (Flip X)", Box::new(|h| assert!(h.command(Command::FlipX)))),
+            ("duplicate", Box::new(|h| assert!(h.command(Command::DuplicateOctaveUp)))),
             (
                 "copy and paste",
                 Box::new(|h| {
@@ -834,25 +642,18 @@ mod tests {
                     assert!(h.command(Command::Paste));
                 }),
             ),
-            (
-                "tempo",
-                Box::new(|h| assert!(h.app.set_start_tempo(Bpm::parse("187.5").unwrap()))),
-            ),
+            ("tempo", Box::new(|h| assert!(h.app.set_start_tempo(Bpm::parse("187.5").unwrap())))),
         ];
         for (what, edit) in &edits {
             let before = check(&mut h, what);
             let rev = h.doc().track(0).unwrap().notes.revision();
             edit(&mut h);
             let after = check(&mut h, what);
-            // A velocity change, and Flip X of this evenly spaced run, keep
-            // every value; the others change some.
+            // A velocity change, and Flip X of this evenly spaced run, keep every value; the others change some.
             if !matches!(*what, "velocity" | "transform (Flip X)") {
                 assert_ne!(after, before, "{what} changes the analysis");
             }
-            assert!(
-                *what == "tempo" || h.doc().track(0).unwrap().notes.revision() != rev,
-                "{what} edited the notes"
-            );
+            assert!(*what == "tempo" || h.doc().track(0).unwrap().notes.revision() != rev, "{what} edited the notes");
             assert!(h.command(Command::Undo), "{what}: undo");
             if *what == "copy and paste" {
                 // Undo removes the pasted (selected) notes; the earlier
@@ -869,8 +670,7 @@ mod tests {
             assert!(h.command(Command::Redo), "{what}: redo");
             assert_eq!(check(&mut h, what), after, "{what}: redo");
         }
-        // Delete: nothing is selected, nothing charted; undo brings both
-        // back.
+        // Delete: nothing is selected, nothing charted; undo brings both back.
         let before = check(&mut h, "delete");
         assert!(h.command(Command::Delete));
         for _ in 0..5 {
@@ -909,20 +709,16 @@ mod tests {
         assert_eq!(fingerprint(&analysis(&h)), fingerprint(&a));
     }
 
-    /// L-E02 / L-E07 bench (release): every note of a generated dense song
-    /// selected (1 M and 10 M), the Piano Roll drawn, the charts window on
-    /// and off in the same process while the playhead sweeps the selection
-    /// (fitted and zoomed 16x: page turns). The analysis is never rebuilt by
-    /// the transport.
+    /// L-E02 / L-E07 bench (release): every note of a generated dense song selected (1 M and 10 M), the Piano Roll
+    /// drawn, the charts window on and off in the same process while the playhead sweeps the selection (fitted and
+    /// zoomed 16x: page turns). The analysis is never rebuilt by the transport.
     #[test]
     #[ignore = "measurement: cargo test --release -p plumspirit selection_charts_frame_cost -- --ignored --nocapture --test-threads=1"]
     fn selection_charts_frame_cost() {
         use plumspirit_engine::fixtures::{FixtureShape, generate};
         use std::time::{Duration, Instant};
-        let sizes: Vec<usize> = std::env::var("PLUMSPIRIT_BENCH_NOTES").map_or_else(
-            |_| vec![1_000_000, 10_000_000],
-            |v| v.split(',').filter_map(|x| x.parse().ok()).collect(),
-        );
+        let sizes: Vec<usize> = std::env::var("PLUMSPIRIT_BENCH_NOTES")
+            .map_or_else(|_| vec![1_000_000, 10_000_000], |v| v.split(',').filter_map(|x| x.parse().ok()).collect());
         for n in sizes {
             let mut h = Harness::new(generate(FixtureShape::Dense, n, 960, 5));
             h.app_frame(SIZE, 1.0);
@@ -934,13 +730,7 @@ mod tests {
                 h.app_frame(SIZE, 1.0);
                 std::thread::sleep(Duration::from_millis(5));
             }
-            h.app
-                .doc_mut()
-                .unwrap()
-                .track_mut(1)
-                .unwrap()
-                .notes
-                .select_range(0, u64::MAX, false);
+            h.app.doc_mut().unwrap().track_mut(1).unwrap().notes.select_range(0, u64::MAX, false);
             // Ablation: PLUMSPIRIT_BENCH_CHARTS=0 measures the readout alone.
             let charts = std::env::var("PLUMSPIRIT_BENCH_CHARTS").map_or(true, |v| v != "0");
             h.app.settings.selection_advanced = charts;
@@ -965,9 +755,7 @@ mod tests {
                 let c = &h.app.sel_charts;
                 if !h.app.sel_stats.pending
                     && h.app.sel_stats.current().is_some_and(|(a, _)| {
-                        !charts
-                            || (c.chart.describes(a.index())
-                                && c.chart.window() == Some(c.view.window))
+                        !charts || (c.chart.describes(a.index()) && c.chart.window() == Some(c.view.window))
                     })
                 {
                     break;
@@ -992,10 +780,7 @@ mod tests {
             let sweep = |h: &mut Harness, zoom: f64| -> (f64, f64, f64) {
                 let fit = h.app.sel_charts.view.window;
                 if zoom > 1.0 {
-                    h.app.sel_charts.view.window = Window {
-                        hi: fit.lo + fit.span() / zoom,
-                        ..fit
-                    };
+                    h.app.sel_charts.view.window = Window { hi: fit.lo + fit.span() / zoom, ..fit };
                 }
                 let mut v: Vec<f64> = (0..180u64)
                     .map(|k| {
@@ -1016,22 +801,14 @@ mod tests {
             let off = sweep(&mut h, 1.0);
             h.app.settings.selection_advanced = true;
             let mut ready_again = 0;
-            while !h
-                .app
-                .sel_stats
-                .current()
-                .is_some_and(|(x, _)| h.app.sel_charts.chart.describes(x.index()))
-            {
+            while !h.app.sel_stats.current().is_some_and(|(x, _)| h.app.sel_charts.chart.describes(x.index())) {
                 h.app_frame(SIZE, 1.0);
                 ready_again += 1;
                 std::thread::sleep(Duration::from_millis(1));
             }
             let fitted = sweep(&mut h, 1.0);
             let zoomed = sweep(&mut h, 16.0);
-            assert!(
-                Arc::ptr_eq(h.app.sel_stats.current().unwrap().0, &a),
-                "the transport never re-analyzes"
-            );
+            assert!(Arc::ptr_eq(h.app.sel_stats.current().unwrap().0, &a), "the transport never re-analyzes");
             println!(
                 "selection charts, {} selected notes: analysis + charts ready {:.0} ms (slowest frame {:.1} ms, frame {}; charts again after hiding: {ready_again} frames); frame p50 / p99 / max: charts off {:.2} / {:.2} / {:.2} ms, on (fitted) {:.2} / {:.2} / {:.2} ms, on (16x, page turns) {:.2} / {:.2} / {:.2} ms",
                 a.counted,
@@ -1074,14 +851,10 @@ mod tests {
         assert!((a.first_tick..=a.last_tick).contains(&got));
         assert_eq!(h.doc().track(0).unwrap().notes.selected_count(), 200);
         assert!(Arc::ptr_eq(&analysis(&h), &a), "a seek re-analyzes nothing");
-        // Click to seek off: a click elsewhere (another chart, so it is not
-        // a double-click) leaves the playhead.
+        // Click to seek off: a click elsewhere (another chart, so it is not a double-click) leaves the playhead.
         h.app.settings.selection_chart_seek = false;
         let poly = h.app.sel_charts.rects[1];
-        click(
-            &mut h,
-            egui::pos2(poly.left() + poly.width() / 5.0, poly.center().y),
-        );
+        click(&mut h, egui::pos2(poly.left() + poly.width() / 5.0, poly.center().y));
         assert_eq!(h.app.transport.position(), got, "Click to seek off");
     }
 
@@ -1092,10 +865,7 @@ mod tests {
         let a = analysis(&h);
         // Zoom to the selection's first eighth.
         let fit = h.app.sel_charts.view.window;
-        h.app.sel_charts.view.window = Window {
-            hi: fit.lo + fit.span() / 8.0,
-            ..fit
-        };
+        h.app.sel_charts.view.window = Window { hi: fit.lo + fit.span() / 8.0, ..fit };
         h.app.sel_charts.follow_suspended = false;
         // A seek near the selection's end pages the charts there.
         let late = a.last_tick - 600;
@@ -1118,13 +888,7 @@ mod tests {
     #[test]
     fn an_empty_selection_shows_nothing_and_a_large_one_is_analyzed_in_the_background() {
         let mut h = harness(200);
-        h.app
-            .doc_mut()
-            .unwrap()
-            .track_mut(0)
-            .unwrap()
-            .notes
-            .clear_selection();
+        h.app.doc_mut().unwrap().track_mut(0).unwrap().notes.clear_selection();
         for _ in 0..5 {
             h.app_frame(SIZE, 1.0);
         }

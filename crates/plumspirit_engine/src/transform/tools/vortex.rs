@@ -1,16 +1,10 @@
-//! Vortex Trails' v0.9 kernel (V09-S40 step 6, `docs/TRANSFORM_ENGINE.md`
-//! "Vortex Trails"): the functions declared by id beside the v0.8 kernel
-//! (`xgeom.rs` `vortex_build`, untouched — a module of its own so the v0.8
-//! closure compiles as before), with Control Sweeps per note.
+//! Vortex Trails (`docs/TRANSFORM_ENGINE.md` "Vortex Trails"), with Control Sweeps per note.
 //!
-//! Every trail is v0.8's twirl of the selection (a1's count, a3's turns,
-//! a4 / a9's radius, a8's reverse trails, a10's second vortex — or n04's
-//! two vortices that approach and merge into one of a final strength),
-//! tilted in depth about the vortex's row (n06), receding toward its centre
-//! (n08), delayed (n01) and transposed (n02) trail by trail, mirrored in
-//! time to precede the motif (n09) and placed on a rhythm grid (n05); each
-//! trail plays a moving window of the motif (n07), every Nth trail is kept
-//! (n10) and the motif morphs toward its inversion or retrograde along the
+//! Every trail is v0.8's twirl of the selection (a1's count, a3's turns, a4 / a9's radius, a8's reverse trails, a10's
+//! second vortex — or n04's two vortices that approach and merge into one of a final strength), tilted in depth about
+//! the vortex's row (n06), receding toward its centre (n08), delayed (n01) and transposed (n02) trail by trail,
+//! mirrored in time to precede the motif (n09) and placed on a rhythm grid (n05); each trail plays a moving window of
+//! the motif (n07), every Nth trail is kept (n10) and the motif morphs toward its inversion or retrograde along the
 //! trails (n11); n03 fills the vortex's core with a cluster.
 
 use super::super::geom::Geom;
@@ -24,20 +18,13 @@ use super::note_value;
 use super::xgeom::{rot, sub_stepped, vel_scaled};
 use std::f64::consts::PI;
 
-/// The switches of the v0.9 functions.
-pub(super) const NEW: [&str; 11] = [
-    "n01", "n02", "n03", "n04", "n05", "n06", "n07", "n08", "n09", "n10", "n11",
-];
-
 pub(super) const SIDES: &[&str] = &["After", "Before", "Both"];
 pub(super) const TARGETS: &[&str] = &["Inversion", "Retrograde", "Both"];
 
-/// The farthest a mapped point is placed (unit coordinates of the box): the
-/// rasterizer's row arithmetic stays in i64.
+/// The farthest a mapped point is placed (unit coordinates of the box): the rasterizer's row arithmetic stays in i64.
 const FAR: f64 = 1e12;
 
-/// One copy: the trail (0 = the original), its turning direction (a8) and
-/// side (n09: false = after, true = before).
+/// One copy: the trail (0 = the original), its turning direction (a8) and side (n09: false = after, true = before).
 #[derive(Clone, Copy, Debug)]
 struct Trail {
     j: usize,
@@ -71,8 +58,7 @@ struct VCfg {
     semis: f64,
     /// n03: core radius (fraction of the vortex radius), notes per beat.
     core: Option<(f64, f64)>,
-    /// n04: merge point (fraction of the selection's time), final strength,
-    /// the second vortex.
+    /// n04: merge point (fraction of the selection's time), final strength, the second vortex.
     merger: Option<(f64, f64, (f64, f64))>,
     /// n05: grid ticks, trails per grid step.
     rhythm: Option<(u64, u64)>,
@@ -91,28 +77,12 @@ struct VCfg {
 impl VCfg {
     fn from(p: &Params, b: &BuildCtx) -> VCfg {
         let c1 = (p.float("cx") / 100.0, p.float("cy") / 100.0);
-        let (rx, ry) = (
-            (p.float("rx") / 100.0).max(1e-3),
-            (p.float("ry") / 100.0).max(1e-3),
-        );
-        let trails = if p.adv(1) {
-            p.int("a1.count").clamp(1, 32) as usize
-        } else {
-            3
-        };
+        let (rx, ry) = ((p.float("rx") / 100.0).max(1e-3), (p.float("ry") / 100.0).max(1e-3));
+        let trails = if p.adv(1) { p.int("a1.count").clamp(1, 32) as usize } else { 3 };
         let both = p.adv(8);
-        let sides = if p.flag("n09") {
-            p.choice("n09.side").min(2)
-        } else {
-            0
-        };
-        // v0.8's copy order (the original, trails 1..=T, then −1..=−T when
-        // reversed), each trail on n09's sides.
-        let mut copies = vec![Trail {
-            j: 0,
-            dir: 1.0,
-            before: false,
-        }];
+        let sides = if p.flag("n09") { p.choice("n09.side").min(2) } else { 0 };
+        // v0.8's copy order (the original, trails 1..=T, then −1..=−T when reversed), each trail on n09's sides.
+        let mut copies = vec![Trail { j: 0, dir: 1.0, before: false }];
         for dir in if both { &[1.0, -1.0][..] } else { &[1.0][..] } {
             for j in 1..=trails {
                 for before in match sides {
@@ -120,11 +90,7 @@ impl VCfg {
                     1 => &[true][..],
                     _ => &[false, true][..],
                 } {
-                    copies.push(Trail {
-                        j,
-                        dir: *dir,
-                        before: *before,
-                    });
+                    copies.push(Trail { j, dir: *dir, before: *before });
                 }
             }
         }
@@ -135,47 +101,20 @@ impl VCfg {
             trails,
             spacing: p.float("spacing") * PI / 180.0,
             keep: p.adv(2).then(|| p.float("a2.keep") / 100.0),
-            curve_spacing: p
-                .adv(3)
-                .then(|| (p.curve("a3.curve"), p.float("a3.total") * PI / 180.0)),
-            dr: if p.adv(4) {
-                p.float("a4.step") / 100.0
-            } else {
-                0.0
-            },
-            gd: if p.adv(5) {
-                p.float("a5.decay") / 100.0
-            } else {
-                1.0
-            },
-            vd: if p.adv(6) {
-                p.float("a6.decay") / 100.0
-            } else {
-                1.0
-            },
+            curve_spacing: p.adv(3).then(|| (p.curve("a3.curve"), p.float("a3.total") * PI / 180.0)),
+            dr: if p.adv(4) { p.float("a4.step") / 100.0 } else { 0.0 },
+            gd: if p.adv(5) { p.float("a5.decay") / 100.0 } else { 1.0 },
+            vd: if p.adv(6) { p.float("a6.decay") / 100.0 } else { 1.0 },
             sub_step: if p.adv(7) { p.int("a7.step") } else { 0 },
             logk: p.adv(9).then(|| p.float("a9.k") / 100.0),
-            c2: p
-                .adv(10)
-                .then(|| (p.float("a10.x") / 100.0, p.float("a10.y") / 100.0)),
+            c2: p.adv(10).then(|| (p.float("a10.x") / 100.0, p.float("a10.y") / 100.0)),
             seed: p.seed("seed"),
             copies,
-            delay: if p.flag("n01") {
-                p.ticks("n01.delay") as f64
-            } else {
-                0.0
-            },
-            semis: if p.flag("n02") {
-                p.int("n02.semis").clamp(-24, 24) as f64
-            } else {
-                0.0
-            },
-            core: p.flag("n03").then(|| {
-                (
-                    (p.float("n03.radius") / 100.0).clamp(0.01, 1.0),
-                    p.float("n03.density").clamp(0.1, 64.0),
-                )
-            }),
+            delay: if p.flag("n01") { p.ticks("n01.delay") as f64 } else { 0.0 },
+            semis: if p.flag("n02") { p.int("n02.semis").clamp(-24, 24) as f64 } else { 0.0 },
+            core: p
+                .flag("n03")
+                .then(|| ((p.float("n03.radius") / 100.0).clamp(0.01, 1.0), p.float("n03.density").clamp(0.1, 64.0))),
             merger: p.flag("n04").then(|| {
                 (
                     (p.float("n04.at") / 100.0).clamp(0.0, 1.0),
@@ -184,16 +123,9 @@ impl VCfg {
                 )
             }),
             rhythm: p.flag("n05").then(|| {
-                (
-                    note_value(p.choice("n05.grid"), b.ctx.snap, b.ctx).max(1),
-                    p.int("n05.per_beat").clamp(1, 16) as u64,
-                )
+                (note_value(p.choice("n05.grid"), b.ctx.snap, b.ctx).max(1), p.int("n05.per_beat").clamp(1, 16) as u64)
             }),
-            tilt: if p.flag("n06") {
-                p.float("n06.tilt").clamp(-90.0, 90.0) * PI / 180.0
-            } else {
-                0.0
-            },
+            tilt: if p.flag("n06") { p.float("n06.tilt").clamp(-90.0, 90.0) * PI / 180.0 } else { 0.0 },
             comet: p
                 .flag("n07")
                 .then(|| {
@@ -204,35 +136,25 @@ impl VCfg {
                 // A window of the whole time keeps every note.
                 .filter(|&(w, _)| w < 1.0),
             depth: p.flag("n08").then(|| {
-                (
-                    (p.float("n08.depth") / 100.0).clamp(0.0, 0.5),
-                    (p.float("n08.fade") / 100.0).clamp(0.0, 1.0),
-                )
+                ((p.float("n08.depth") / 100.0).clamp(0.0, 0.5), (p.float("n08.fade") / 100.0).clamp(0.0, 1.0))
             }),
             strobe: p.flag("n10").then(|| {
                 let every = p.int("n10.every").clamp(1, 16) as usize;
                 (every, p.int("n10.offset").clamp(0, 15) as usize % every)
             }),
-            morph: p.flag("n11").then(|| {
-                (
-                    p.choice("n11.target").min(2),
-                    (p.float("n11.progress") / 100.0).clamp(0.0, 1.0),
-                )
-            }),
+            morph: p
+                .flag("n11")
+                .then(|| (p.choice("n11.target").min(2), (p.float("n11.progress") / 100.0).clamp(0.0, 1.0))),
         }
     }
 
-    /// The most copies one note can make (the original and every trail
-    /// direction / side of the trails it can play in): n10 keeps the trails
-    /// of its residue; n07's windows advance by δ = W·(1 − overlap) — a
-    /// point of the box lies in at most ⌈W / δ⌉ of them per turn of the
-    /// cycle, and T trails make ⌈(T − 1)·δ + W⌉ turns.
+    /// The most copies one note can make (the original and every trail direction / side of the trails it can play in):
+    /// n10 keeps the trails of its residue; n07's windows advance by δ = W·(1 − overlap) — a point of the box lies in
+    /// at most ⌈W / δ⌉ of them per turn of the cycle, and T trails make ⌈(T − 1)·δ + W⌉ turns.
     fn copy_bound(&self) -> u64 {
         let t = self.trails.max(1);
         let groups = (self.copies.len().saturating_sub(1) / t) as u64;
-        let strobe = (1..=t)
-            .filter(|&j| self.strobe.is_none_or(|(e, o)| (j - 1) % e == o))
-            .count();
+        let strobe = (1..=t).filter(|&j| self.strobe.is_none_or(|(e, o)| (j - 1) % e == o)).count();
         let comet = match self.comet {
             Some((w, step)) if step > 0.0 => {
                 let turns = ((t - 1) as f64 * step + w + 1e-9).ceil();
@@ -253,10 +175,9 @@ impl VCfg {
         }
     }
 
-    /// Trail `j`'s vortex at unit time `u`: centre, turning sign, strength.
-    /// v0.8: the even trails turn the other way around a10's second vortex.
-    /// n04: both vortices approach their midpoint until the merge point,
-    /// then one vortex there turns every trail at the final strength.
+    /// Trail `j`'s vortex at unit time `u`: centre, turning sign, strength. v0.8: the even trails turn the other way
+    /// around a10's second vortex. n04: both vortices approach their midpoint until the merge point, then one vortex
+    /// there turns every trail at the final strength.
     #[inline]
     fn vortex(&self, j: usize, u: f64) -> ((f64, f64), f64, f64) {
         match self.merger {
@@ -266,19 +187,11 @@ impl VCfg {
             },
             Some((at, fin, c2)) => {
                 let m = ((self.c1.0 + c2.0) / 2.0, (self.c1.1 + c2.1) / 2.0);
-                let q = if at <= 0.0 {
-                    1.0
-                } else {
-                    (u / at).clamp(0.0, 1.0)
-                };
+                let q = if at <= 0.0 { 1.0 } else { (u / at).clamp(0.0, 1.0) };
                 if q >= 1.0 {
                     return (m, 1.0, fin);
                 }
-                let (c, sign) = if j.is_multiple_of(2) {
-                    (c2, -1.0)
-                } else {
-                    (self.c1, 1.0)
-                };
+                let (c, sign) = if j.is_multiple_of(2) { (c2, -1.0) } else { (self.c1, 1.0) };
                 ((c.0 + (m.0 - c.0) * q, c.1 + (m.1 - c.1) * q), sign, 1.0)
             }
         }
@@ -331,18 +244,11 @@ impl VCfg {
         (u2, v2)
     }
 
-    /// Copy `c`'s template of note `n` (None drops it): n10's strobe, n07's
-    /// window (`us`: the note's start in unit time), a2's thinning, a7 / a6 /
-    /// n08 / a5, then n11's morph of the motif.
+    /// Copy `c`'s template of note `n` (None drops it): n10's strobe, n07's window (`us`: the note's start in unit
+    /// time), a2's thinning, a7 / a6 / n08 / a5, then n11's morph of the motif.
     #[inline]
     fn template(
-        &self,
-        n: &TNote,
-        c: Trail,
-        us: f64,
-        tracks: &[SourceTrack],
-        bx: (u64, u64),
-        pitches: (u8, u8),
+        &self, n: &TNote, c: Trail, us: f64, tracks: &[SourceTrack], bx: (u64, u64), pitches: (u8, u8),
     ) -> Option<TNote> {
         let j = c.j;
         if j > 0 {
@@ -404,15 +310,10 @@ pub(super) struct Vor9 {
     estimate: u64,
 }
 
-/// n03's core: the cells of `dt` ticks and the rows inside the ellipse of
-/// half axes `hx` ticks × `hy` rows around (`xc`, `yc`) — an upper bound of
-/// their count (the estimate) or each cell (`emit`; false stops).
+/// n03's core: the cells of `dt` ticks and the rows inside the ellipse of half axes `hx` ticks × `hy` rows around
+/// (`xc`, `yc`) — an upper bound of their count (the estimate) or each cell (`emit`; false stops).
 fn core_cells(
-    (xc, yc): (f64, f64),
-    (hx, hy): (f64, f64),
-    dt: f64,
-    top: i64,
-    mut emit: Option<&mut dyn FnMut(f64, i64) -> bool>,
+    (xc, yc): (f64, f64), (hx, hy): (f64, f64), dt: f64, top: i64, mut emit: Option<&mut dyn FnMut(f64, i64) -> bool>,
 ) -> u64 {
     if !(hx > 0.0 && hy > 0.0 && dt >= 1.0 && xc.is_finite() && yc.is_finite()) {
         return 0;
@@ -421,11 +322,7 @@ fn core_cells(
     let rows = (2.0 * hy).floor().min(top as f64) + 2.0;
     let bound = cols * rows;
     let Some(emit) = emit.as_mut() else {
-        return if bound >= u64::MAX as f64 {
-            u64::MAX
-        } else {
-            bound as u64
-        };
+        return if bound >= u64::MAX as f64 { u64::MAX } else { bound as u64 };
     };
     // Cells on the grid k·dt whose middle lies inside the ellipse's time
     // span; each column's rows whose centre lies inside it.
@@ -433,11 +330,7 @@ fn core_cells(
     // by one — far-end selections — and the count never exceeds the bound.)
     let k0 = ((xc - hx - dt / 2.0) / dt).ceil();
     let k1 = ((xc + hx - dt / 2.0) / dt).floor();
-    let count = if k1 >= k0 {
-        (k1 - k0 + 1.0).min(cols) as u64
-    } else {
-        0
-    };
+    let count = if k1 >= k0 { (k1 - k0 + 1.0).min(cols) as u64 } else { 0 };
     let mut n = 0u64;
     for i in 0..count {
         let s = (k0 + i as f64) * dt;
@@ -482,13 +375,7 @@ pub(super) fn vor9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, Tr
     };
     // The bound per note over every swept corner: each copy rasterized; the
     // core once (the first level's, as the run takes it).
-    let per = corners
-        .iter()
-        .map(VCfg::copy_bound)
-        .max()
-        .unwrap_or(1)
-        .max(1)
-        .saturating_mul(g.per_note());
+    let per = corners.iter().map(VCfg::copy_bound).max().unwrap_or(1).max(1).saturating_mul(g.per_note());
     let core = corners
         .iter()
         .filter_map(|c| c.core_geometry(&g, b.ctx.ppq))
@@ -515,10 +402,8 @@ impl Vor9 {
         }
     }
 
-    /// n05: the shift (unit time) that puts trail note `t` (copy `c`) on
-    /// its slot of the grid: the trails of one grid step sound one after
-    /// another, (j − 1) mod N slots of step / N into it (cells restart at
-    /// every bar line).
+    /// n05: the shift (unit time) that puts trail note `t` (copy `c`) on its slot of the grid: the trails of one grid
+    /// step sound one after another, (j − 1) mod N slots of step / N into it (cells restart at every bar line).
     fn rhythm_shift(&self, cfg: &VCfg, c: Trail, t: &TNote) -> f64 {
         let Some((grid, per)) = cfg.rhythm else {
             return 0.0;
@@ -551,7 +436,7 @@ impl Vor9 {
         let (width, rows) = (b.width(), b.rows());
         let bx = (b.t0, b.t1);
         let pitches = (src.stats.min_pitch, src.stats.max_pitch);
-        for (i, n) in notes.iter().enumerate() {
+        out.each_note(notes, |i, n, out| {
             let cfg = lv.at(i);
             let us = (n.start as f64 - b.t0 as f64) / width;
             for &c in cfg.copies.iter() {
@@ -560,11 +445,7 @@ impl Vor9 {
                 };
                 // V09-0143: the trail (0 = the original).
                 out.set_dim(u32::try_from(c.j).unwrap_or(u32::MAX));
-                let du = if c.j > 0 {
-                    self.rhythm_shift(cfg, c, &t)
-                } else {
-                    0.0
-                };
+                let du = if c.j > 0 { self.rhythm_shift(cfg, c, &t) } else { 0.0 };
                 let ok = g.rasterize(
                     &t,
                     &|u, v| {
@@ -578,16 +459,15 @@ impl Vor9 {
                     out,
                 );
                 if !ok {
-                    return out.check();
+                    return out.check().map(|()| false);
                 }
             }
             out.check()?;
-        }
+            Ok(true)
+        })?;
         // n03: the core, once, from the first note's place (track,
         // subchannel, channel, velocity); the shared affine part applies.
-        if let (Some(first), Some((centre, half, dt))) =
-            (notes.first(), lv.first().core_geometry(g, self.ctx.ppq))
-        {
+        if let (Some(first), Some((centre, half, dt))) = (notes.first(), lv.first().core_geometry(g, self.ctx.ppq)) {
             out.set_dim(0);
             let mut full = false;
             let mut emit = |s: f64, r: i64| -> bool {
@@ -598,13 +478,7 @@ impl Vor9 {
                     return true;
                 }
                 let (a, e) = (a.min(e).round() as i128, a.max(e).round() as i128);
-                if out.emit(
-                    a,
-                    (e - a).max(1),
-                    row.floor() as i64,
-                    i64::from(first.vel),
-                    first,
-                ) {
+                if out.emit(a, (e - a).max(1), row.floor() as i64, i64::from(first.vel), first) {
                     true
                 } else {
                     full = true;

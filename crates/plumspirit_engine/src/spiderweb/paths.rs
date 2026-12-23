@@ -1,8 +1,8 @@
-//! Paths → notes (port of Spiderweb `scripts/notes/paths.py`, MIT © Kanade
-//! Tachibana): every line, polyline, freehand stroke, curve and arc becomes one
-//! note per key row it crosses. Points are `(tick, pitch)` here (beats already
-//! multiplied by PPQ). Numerics follow the Python exactly (see
-//! `docs/references/v0_8/SPIDERWEB_NOTES_SPEC.md` §3).
+//! Paths → notes (port of Spiderweb `scripts/notes/paths.py`, MIT © Kanade Tachibana): every line, polyline, freehand
+//! stroke, curve and arc becomes one note per key row it crosses. Points are `(tick, pitch)` here (beats already
+//! multiplied by PPQ). Numerics follow the Python exactly (see `docs/references/v0_8/SPIDERWEB_NOTES_SPEC.md` §3).
+
+use crate::transform::shared::fast_hash::FastSet;
 
 /// Half a pitch row, just inside the row.
 pub const EDGE: f64 = 0.5 - 1e-6;
@@ -71,15 +71,7 @@ fn remap(pts: &mut [P], i: usize, j: usize, move_start: bool, move_end: bool, en
     let d = if pe > ps { 1.0 } else { -1.0 };
     let (psf, pef) = (ps as f64, pe as f64);
     let ns = if move_start { psf - d * EDGE } else { ys };
-    let ne = if move_end {
-        if end_dot {
-            pef - d * EDGE
-        } else {
-            pef + d * EDGE
-        }
-    } else {
-        ye
-    };
+    let ne = if move_end { if end_dot { pef - d * EDGE } else { pef + d * EDGE } } else { ye };
     let k = (ne - ns) / (ye - ys);
     for p in &mut pts[i..=j] {
         p[1] = ns + (p[1] - ys) * k;
@@ -101,14 +93,7 @@ pub fn stretch_ends(path: &[P], end_dot: bool) -> Vec<P> {
         remap(&mut pts, 0, n - 1, true, true, end_dot);
     } else {
         remap(&mut pts, 0, turns[1], true, false, false);
-        remap(
-            &mut pts,
-            turns[turns.len() - 2],
-            n - 1,
-            false,
-            true,
-            end_dot,
-        );
+        remap(&mut pts, turns[turns.len() - 2], n - 1, false, true, end_dot);
     }
     pts
 }
@@ -206,9 +191,7 @@ pub fn line_notes(pts: &[P], tail: bool) -> Vec<Raw> {
     for &e in &piece_end[..piece_end.len() - 1] {
         same[e] = false;
     }
-    let up: Vec<bool> = (0..m.saturating_sub(1))
-        .map(|i| (q[i + 1][0] - q[i][0]).abs() < 1e-9)
-        .collect();
+    let up: Vec<bool> = (0..m.saturating_sub(1)).map(|i| (q[i + 1][0] - q[i][0]).abs() < 1e-9).collect();
     let mut split = Vec::new();
     for i in 0..m.saturating_sub(2) {
         if same[i + 1] && same[i] && up[i + 1] != up[i] {
@@ -219,10 +202,7 @@ pub fn line_notes(pts: &[P], tail: bool) -> Vec<Raw> {
     first.sort_unstable();
     let mut last: Vec<usize> = split.iter().chain(&piece_end).copied().collect();
     last.sort_unstable();
-    let tails: Vec<bool> = last
-        .iter()
-        .map(|l| tail && piece_end.contains(l) && q[*l] == pts[n - 1])
-        .collect();
+    let tails: Vec<bool> = last.iter().map(|l| tail && piece_end.contains(l) && q[*l] == pts[n - 1]).collect();
     let mut r: Vec<P> = Vec::new();
     let mut offs = Vec::with_capacity(first.len());
     for (&f, &l) in first.iter().zip(&last) {
@@ -240,15 +220,7 @@ pub fn parts_notes(r: &[P], first: &[usize], tails: &[bool]) -> (Vec<Raw>, Vec<u
         return (Vec::new(), vec![0; k_parts]);
     }
     let p: Vec<i64> = r.iter().map(|q| pitch_of(q[1])).collect();
-    let last: Vec<usize> = (0..k_parts)
-        .map(|k| {
-            if k + 1 < k_parts {
-                first[k + 1] - 1
-            } else {
-                r.len() - 1
-            }
-        })
-        .collect();
+    let last: Vec<usize> = (0..k_parts).map(|k| if k + 1 < k_parts { first[k + 1] - 1 } else { r.len() - 1 }).collect();
     // Entries per part: (time, pitch).
     let mut et: Vec<f64> = Vec::new();
     let mut ep: Vec<i64> = Vec::new();
@@ -281,10 +253,7 @@ pub fn parts_notes(r: &[P], first: &[usize], tails: &[bool]) -> (Vec<Raw>, Vec<u
     }
     let m = et.len();
     let starts: Vec<i64> = et.iter().map(|t| (t + 0.5).floor() as i64).collect();
-    let end_tick: Vec<i64> = last
-        .iter()
-        .map(|&l| (r[l][0] + 0.5).floor() as i64)
-        .collect();
+    let end_tick: Vec<i64> = last.iter().map(|&l| (r[l][0] + 0.5).floor() as i64).collect();
     let mut off = vec![0usize; k_parts];
     for k in 1..k_parts {
         off[k] = off[k - 1] + per[k - 1];
@@ -303,11 +272,7 @@ pub fn parts_notes(r: &[P], first: &[usize], tails: &[bool]) -> (Vec<Raw>, Vec<u
     let mut ends = vec![0i64; m];
     for i in 0..m {
         let k = part_of[i];
-        let nxt = if nxt_at[i] < e_last[k] {
-            starts[(nxt_at[i] + 1).min(m - 1)]
-        } else {
-            end_tick[k]
-        };
+        let nxt = if nxt_at[i] < e_last[k] { starts[(nxt_at[i] + 1).min(m - 1)] } else { end_tick[k] };
         ends[i] = nxt.max(starts[i] + 1);
     }
     for i in 0..m.saturating_sub(1) {
@@ -367,17 +332,13 @@ pub fn dot_segment_notes(path: &[P]) -> Vec<Raw> {
         }
     }
     let in_tails: Vec<bool> = raw.iter().map(|r| tail_rows.contains(r)).collect();
-    let mut keyed: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+    let mut keyed: FastSet<(i64, i64)> = FastSet::default();
     for (r, t) in raw.iter().zip(&in_tails) {
         if !t {
             keyed.insert((r[0], r[2]));
         }
     }
-    raw.iter()
-        .zip(&in_tails)
-        .filter(|(r, t)| !(**t && keyed.contains(&(r[0], r[2]))))
-        .map(|(r, _)| *r)
-        .collect()
+    raw.iter().zip(&in_tails).filter(|(r, t)| !(**t && keyed.contains(&(r[0], r[2])))).map(|(r, _)| *r).collect()
 }
 
 #[cfg(test)]
@@ -388,24 +349,12 @@ mod tests {
     fn a_line_over_five_keys_gives_equal_shares() {
         // The Python: [[0,384,60],[384,768,61],[768,1152,62],[1152,1536,63],[1536,1920,64]].
         let n = path_notes(&[[0.0, 60.0], [1920.0, 64.0]], false);
-        assert_eq!(
-            n,
-            vec![
-                [0, 384, 60],
-                [384, 768, 61],
-                [768, 1152, 62],
-                [1152, 1536, 63],
-                [1536, 1920, 64]
-            ]
-        );
+        assert_eq!(n, vec![[0, 384, 60], [384, 768, 61], [768, 1152, 62], [1152, 1536, 63], [1536, 1920, 64]]);
     }
 
     #[test]
     fn direction_changes_skip_flat_segments() {
-        assert_eq!(
-            direction_changes(&[0.0, 1.0, 1.0, 2.0, 1.0, 1.0, 3.0]),
-            vec![3, 5]
-        );
+        assert_eq!(direction_changes(&[0.0, 1.0, 1.0, 2.0, 1.0, 1.0, 3.0]), vec![3, 5]);
         assert!(direction_changes(&[1.0, 1.0]).is_empty());
     }
 }

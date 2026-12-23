@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host(native: usize) -> (Host, NativeBudget) {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     let b = NativeBudget::isolated(native);
     h.lua.set_app_data(b.clone());
     (h, b)
@@ -43,7 +36,9 @@ fn original_spans_match_independent_dense_reference_without_changing_input() {
 #[test]
 fn geometry_boolean_and_empty_masks_compose_without_rgba_or_file_authority() {
     let (h, b) = host(4 * 1024 * 1024);
-    h.run("geometry-mask.lua",r#"
+    h.run(
+        "geometry-mask.lua",
+        r#"
       local g=plum.geometry;local grid={columns=8,rows=4}
       local a=g.rasterize_polygon({x={0,5,5,0},y={0,0,3,3}},grid)
       local c=g.rasterize_polygon({x={3,8,8,3},y={1,1,4,4}},grid)
@@ -54,13 +49,17 @@ fn geometry_boolean_and_empty_masks_compose_without_rgba_or_file_authority() {
       assert(empty:bounds()==nil and empty:read{}==string.rep(string.char(0),6))
       local vertical=plum.images.mask_from_spans({row={16383},first={0},last={1}},{width=1,height=16384})
       assert(vertical:pixel(0,16383)==255 and vertical:bounds().y==16383)
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     clear(&h, &b);
 }
 #[test]
 fn strict_span_and_size_validation_does_not_publish_a_partial_resource() {
     let (h, b) = host(4 * 1024 * 1024);
-    h.run("invalid-span-mask.lua",r#"
+    h.run(
+        "invalid-span-mask.lua",
+        r#"
       local make=plum.images.mask_from_spans;local good={row={0},first={0},last={1},count=1,cell_count=1}
       for _,o in ipairs({{}, {width=0,height=1},{width=1,height=0},{width=16385,height=1},
         {width=16384,height=16384},{width=1.0,height=1},{width=1,height=0/0},
@@ -80,7 +79,9 @@ fn strict_span_and_size_validation_does_not_publish_a_partial_resource() {
       local huge={row={},first={},last={}};for i=1,65537 do huge.row[i]=0;huge.first[i]=0;huge.last[i]=1 end
       assert(not pcall(make,huge,{width=8,height=4}))
       local m=make(good,{width=8,height=4});assert(m:bounds().count==1 and good.count==1)
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     clear(&h, &b);
 }
 #[test]
@@ -106,13 +107,19 @@ fn maximum_pixels_fit_small_vm_and_native_preflight_recovers_without_publication
         .unwrap_err();
     assert_eq!(error.category, Category::Budget);
     clear(&h, &b);
-    h.run("recover-span-mask.lua","assert(plum.images.mask_from_spans({row={},first={},last={}},{width=1,height=1}):pixel(0,0)==0)").unwrap();
+    h.run(
+        "recover-span-mask.lua",
+        "assert(plum.images.mask_from_spans({row={},first={},last={}},{width=1,height=1}):pixel(0,0)==0)",
+    )
+    .unwrap();
     clear(&h, &b);
 }
 #[test]
 fn retained_closed_and_expired_masks_are_charged_and_share_native_resource_limits() {
     let (h, b) = host(1024 * 1024);
-    h.run("retain-span-masks.lua",r#"
+    h.run(
+        "retain-span-masks.lua",
+        r#"
       retained={};local empty={row={},first={},last={}}
       for i=1,64 do
         local m
@@ -121,16 +128,21 @@ fn retained_closed_and_expired_masks_are_charged_and_share_native_resource_limit
       end
       assert(not pcall(plum.images.mask_from_spans,empty,{width=1,height=1}))
       assert(not pcall(plum.images.from_rgba,1,1,string.char(0,0,0,0)))
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     h.lua.gc_collect().unwrap();
     assert_eq!(b.used(), 32 * HANDLE_BYTES);
-    let e = h
-        .run("old-span-mask.lua", "return retained[1]:info()")
-        .unwrap_err();
+    let e = h.run("old-span-mask.lua", "return retained[1]:info()").unwrap_err();
     assert_eq!(e.category, Category::Expired);
     h.lua.globals().set("retained", Value::Nil).unwrap();
     clear(&h, &b);
-    let e=h.run("failed-retained-mask.lua","held=plum.images.mask_from_spans({row={0},first={0},last={1}},{width=1,height=1});error('after mask')").unwrap_err();
+    let e = h
+        .run(
+            "failed-retained-mask.lua",
+            "held=plum.images.mask_from_spans({row={0},first={0},last={1}},{width=1,height=1});error('after mask')",
+        )
+        .unwrap_err();
     assert!(e.message.contains("after mask"));
     assert_eq!(b.used(), HANDLE_BYTES);
     h.lua.globals().set("held", Value::Nil).unwrap();
@@ -138,38 +150,20 @@ fn retained_closed_and_expired_masks_are_charged_and_share_native_resource_limit
 }
 #[test]
 fn native_mask_zero_and_coverage_fill_cancel_before_publishing_any_bytes() {
-    let spans = [crate::lua::geometry::RasterSpan {
-        row: 0,
-        first: 0,
-        last: 16384,
-    }];
+    let spans = [crate::lua::geometry::RasterSpan { row: 0, first: 0, last: 16384 }];
     // First cancellation falls during bounded zero-fill; second during span fill.
     for stop_at in [3, 4] {
         let mut checks = 0;
         let e = span_pixels(2 * 65536, 16384, &spans, || {
             checks += 1;
-            if checks == stop_at {
-                Err(stop(Category::Canceled, "controlled A8 cancel"))
-            } else {
-                Ok(())
-            }
+            if checks == stop_at { Err(stop(Category::Canceled, "controlled A8 cancel")) } else { Ok(()) }
         })
         .unwrap_err();
         assert_eq!(checks, stop_at);
         assert!(crate::lua::error_text(&e).contains("controlled A8 cancel"));
     }
     assert_eq!(
-        span_pixels(
-            4,
-            4,
-            &[crate::lua::geometry::RasterSpan {
-                row: 0,
-                first: 1,
-                last: 3
-            }],
-            || Ok(())
-        )
-        .unwrap(),
+        span_pixels(4, 4, &[crate::lua::geometry::RasterSpan { row: 0, first: 1, last: 3 }], || Ok(())).unwrap(),
         [0, 255, 255, 0]
     );
 }
@@ -177,16 +171,7 @@ fn native_mask_zero_and_coverage_fill_cancel_before_publishing_any_bytes() {
 #[test]
 fn published_geometry_mask_example_executes_with_exact_ticks_and_no_grants() {
     let (h, b) = host(4 * 1024 * 1024);
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Geometry span masks (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("## Geometry span masks (API 0.2)", 1);
     h.run("published-span-mask.lua", source).unwrap();
     assert!(h.take_commits().is_none());
     clear(&h, &b);

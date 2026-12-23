@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(16 * 1024 * 1024));
     h
 }
@@ -90,7 +83,12 @@ fn native_preflight_and_empty_row_cancellation_release_the_shared_geom_workspace
     use std::cell::Cell;
     let h = host();
     h.lua.set_app_data(NativeBudget::isolated(16 * 1024));
-    let e=h.run("stroke-budget.lua","return plum.geometry.rasterize_stroke({x={0,8},y={1,1}},{columns=8,rows=8},{width_cells=2})").unwrap_err();
+    let e = h
+        .run(
+            "stroke-budget.lua",
+            "return plum.geometry.rasterize_stroke({x={0,8},y={1,1}},{columns=8,rows=8},{width_cells=2})",
+        )
+        .unwrap_err();
     assert_eq!(e.category, Category::Budget);
     clear(&h);
     let h = host();
@@ -104,10 +102,7 @@ fn native_preflight_and_empty_row_cancellation_release_the_shared_geom_workspace
                     let result = controlled(lua, &p, &grid, &options, || {
                         calls.set(calls.get() + 1);
                         if calls.get() == 8 {
-                            Err(stop(
-                                Category::Canceled,
-                                "Controlled empty stroke row cancellation.",
-                            ))
+                            Err(stop(Category::Canceled, "Controlled empty stroke row cancellation."))
                         } else {
                             Ok(())
                         }
@@ -124,104 +119,14 @@ fn native_preflight_and_empty_row_cancellation_release_the_shared_geom_workspace
 #[test]
 fn actual_vm_output_failure_allows_retry_of_the_same_native_stroke() {
     let h = host();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     h.run("stroke-vm.lua","local p={x={1,1},y={0,4096}};local grid={columns=4,rows=4096,max_spans=4096};local options={width_cells=1};limit_vm();local ok=pcall(plum.geometry.rasterize_stroke,p,grid,options);restore_vm();assert(not ok and p.y[2]==4096);local result=plum.geometry.rasterize_stroke(p,grid,options);assert(result.count==4096 and result.cell_count==4096)").unwrap();
     clear(&h);
 }
 
 #[test]
 fn published_thick_stroke_artwork_has_preview_apply_one_undo_redo_in_both_key_modes() {
-    use crate::lua::{Capability, World};
-    use plumspirit_engine::{
-        history::{History, HistoryLimits},
-        model::{Bpm, PlumDocument, project::KeyRange},
-    };
-    use std::sync::Arc;
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Thick-stroke note-cell rasterization (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
-    for keys in [KeyRange::Standard, KeyRange::Extended256] {
-        let mut d = PlumDocument::new_project("Stroke example".into(), Bpm::DEFAULT, 960);
-        d.project_mut().keys = keys;
-        let mut doc = Arc::new(d);
-        let mut history = History::new(HistoryLimits::default());
-        history.reset(false);
-        history.observe_ids(&doc);
-        let h = Host::new(
-            Limits {
-                memory: 8 * 1024 * 1024,
-                ..Default::default()
-            },
-            [Capability::ReadProject, Capability::EditNotes],
-        )
-        .unwrap();
-        h.lua.set_app_data(NativeBudget::isolated(8 * 1024 * 1024));
-        let bind = |h: &Host, doc: &Arc<PlumDocument>, history: &History| {
-            h.set_world(Some(World::new(
-                Arc::clone(doc),
-                history.incarnations().snapshot(),
-            )))
-        };
-        bind(&h, &doc, &history);
-        h.run("stroke-preview.lua", source).unwrap();
-        let preview = h.take_commits().unwrap();
-        let count = preview.result().note_count();
-        assert!(count > 0 && count <= 64);
-        let expected = preview.result().export_fingerprint();
-        assert_eq!(doc.note_count(), 0);
-        drop(preview);
-        bind(&h, &doc, &history);
-        h.run("stroke-apply.lua", source).unwrap();
-        let mut commits = h.take_commits().unwrap();
-        assert_eq!(commits.result().export_fingerprint(), expected);
-        assert_eq!(commits.steps[0].operations, 1);
-        h.set_world(None);
-        commits.apply(&mut history, &mut doc).unwrap();
-        drop(commits);
-        assert_eq!(doc.note_count(), count);
-        history
-            .undo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.note_count(), 0);
-        assert!(!history.can_undo());
-        history
-            .redo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.export_fingerprint(), expected);
-        clear(&h);
-    }
+    crate::lua::test_support::published_example("## Thick-stroke note-cell rasterization (API 0.2)", "Stroke", |n| {
+        (1..=64).contains(&n)
+    });
 }

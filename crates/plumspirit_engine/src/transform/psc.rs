@@ -1,8 +1,7 @@
 //! PlumSpirit Score files (`.psc`, contract §31–36, §146, §156).
 //!
-//! A score is reusable musical / event content — never tool configuration (that
-//! is a preset). Timing is relative (the earliest note or event is tick 0) at the
-//! score's own PPQN, so a score can be inserted anywhere in any project.
+//! A score is reusable musical / event content — never tool configuration (that is a preset). Timing is relative (the
+//! earliest note or event is tick 0) at the score's own PPQN, so a score can be inserted anywhere in any project.
 //!
 //! Binary layout (little endian, varints = LEB128 from `crate::codec`):
 //!
@@ -20,34 +19,25 @@
 //! "CRC "    length 4, CRC-32 of every byte before this section
 //! ```
 //!
-//! Parsing is defensive: the CRC is checked first, every declared count is
-//! checked against the bytes that remain (each item needs at least a few bytes)
-//! before anything is allocated, strings are bounded, unknown sections are
-//! skipped (forward compatibility), a newer major version is refused with a
-//! sentence. Nothing in a score is ever executed.
+//! Parsing is defensive: the CRC is checked first, every declared count is checked against the bytes that remain (each
+//! item needs at least a few bytes) before anything is allocated, strings are bounded, unknown sections are skipped
+//! (forward compatibility), a newer major version is refused with a sentence. Nothing in a score is ever executed.
 
 use super::{TNote, TransformError};
 use crate::codec::{Crc32, get_uvarint, put_uvarint};
 
 pub const MAGIC: &[u8; 8] = b"PLUMSCR\x1A";
-/// Version of a score whose pitches are all 0–127 (what v0.7 / v0.8 write
-/// and read).
+/// Version of a score whose pitches are all 0–127 (what v0.7 / v0.8 write and read).
 pub const VERSION: u16 = 1;
-/// Version of a score holding a pitch 128–255 (v0.9 256-Key Mode): the same
-/// layout; older PlumSpirit versions refuse it as newer instead of misreading
-/// it.
+/// Version of a score holding a pitch 128–255 (v0.9 256-Key Mode): the same layout; older PlumSpirit versions refuse it
+/// as newer instead of misreading it.
 pub const VERSION_256: u16 = 2;
 /// Longest string (name, meta value) in bytes.
 pub const MAX_STRING: usize = 1024;
-/// Most notes a score may declare.
-pub const MAX_NOTES: u64 = 50_000_000;
 /// Most subchannels / groups / lanes.
 pub const MAX_SUBS: u64 = 1 << 20;
 pub const MAX_GROUPS: u64 = 1 << 24;
 pub const MAX_LANES: u64 = 4096;
-pub const MAX_POINTS: u64 = 50_000_000;
-/// Largest file accepted (bytes).
-pub const MAX_FILE: u64 = 2 << 30;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScoreSub {
@@ -93,8 +83,7 @@ pub enum LaneKind {
 pub struct ScoreLane {
     pub kind: LaneKind,
     pub channel: u8,
-    /// (relative tick, value) sorted by tick; value 0–127 (CC, velocity) or
-    /// 0–16383 (pitch bend).
+    /// (relative tick, value) sorted by tick; value 0–127 (CC, velocity) or 0–16383 (pitch bend).
     pub points: Vec<(u64, u16)>,
 }
 
@@ -142,15 +131,7 @@ impl Score {
     /// The format version this score is written with: [`VERSION_256`] when a
     /// pitch is above 127, else [`VERSION`] (byte for byte the v0.8 file).
     pub fn version(&self) -> u16 {
-        if self
-            .notes
-            .iter()
-            .any(|n| n.pitch > crate::model::note::MAX_PITCH)
-        {
-            VERSION_256
-        } else {
-            VERSION
-        }
+        if self.notes.iter().any(|n| n.pitch > crate::model::note::MAX_PITCH) { VERSION_256 } else { VERSION }
     }
 
     /// Highest pitch of the score (0 when it has no notes).
@@ -158,27 +139,10 @@ impl Score {
         self.notes.iter().map(|n| n.pitch).max().unwrap_or(0)
     }
 
-    pub fn meta_value(&self, key: &str) -> Option<&str> {
-        self.meta
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    }
-
     /// Length in ticks (last note end / last automation point).
     pub fn length(&self) -> u64 {
-        let n = self
-            .notes
-            .iter()
-            .map(|n| n.start.saturating_add(n.dur))
-            .max()
-            .unwrap_or(0);
-        let a = self
-            .lanes
-            .iter()
-            .filter_map(|l| l.points.last().map(|p| p.0))
-            .max()
-            .unwrap_or(0);
+        let n = self.notes.iter().map(|n| n.start.saturating_add(n.dur)).max().unwrap_or(0);
+        let a = self.lanes.iter().filter_map(|l| l.points.last().map(|p| p.0)).max().unwrap_or(0);
         n.max(a)
     }
 
@@ -255,9 +219,6 @@ impl Score {
 
     pub fn from_bytes(data: &[u8]) -> Result<Score, String> {
         let bad = |what: &str| format!("The score file is damaged ({what}).");
-        if data.len() as u64 > MAX_FILE {
-            return Err("The score file is too large.".into());
-        }
         if data.len() < 16 + 12 || &data[..8] != MAGIC {
             return Err("This file is not a PlumSpirit score (.psc).".into());
         }
@@ -272,9 +233,7 @@ impl Score {
         }
         // CRC: the last section must be "CRC " over everything before it.
         let crc_at = data.len() - 12;
-        if &data[crc_at..crc_at + 4] != b"CRC "
-            || data[crc_at + 4..crc_at + 8] != 4u32.to_le_bytes()
-        {
+        if &data[crc_at..crc_at + 4] != b"CRC " || data[crc_at + 4..crc_at + 8] != 4u32.to_le_bytes() {
             return Err(bad("missing checksum"));
         }
         let stored = u32::from_le_bytes(data[crc_at + 8..].try_into().expect("4 bytes"));
@@ -285,10 +244,7 @@ impl Score {
         if ppq == 0 || ppq > 0x7FFF {
             return Err(bad("timing resolution"));
         }
-        let mut s = Score {
-            ppq,
-            ..Score::default()
-        };
+        let mut s = Score { ppq, ..Score::default() };
         let mut pos = 16usize;
         while pos < crc_at {
             if pos + 8 > crc_at {
@@ -314,10 +270,7 @@ impl Score {
                 _ => {}
             }
         }
-        if s.notes
-            .iter()
-            .any(|n| n.sub as usize >= s.subs.len().max(1))
-        {
+        if s.notes.iter().any(|n| n.sub as usize >= s.subs.len().max(1)) {
             return Err(bad("subchannel index"));
         }
         if s.subs.is_empty() && !s.notes.is_empty() {
@@ -326,14 +279,9 @@ impl Score {
         Ok(s)
     }
 
-    /// Builds a score from notes (any order) with their source subchannel
-    /// tables: `subs_of(track slot, sub id) → (channel, name)`. Timing becomes
-    /// relative to the earliest note.
-    pub fn from_notes<F: Fn(u16, u32) -> (u8, Option<String>)>(
-        notes: &[TNote],
-        ppq: u32,
-        subs_of: F,
-    ) -> Score {
+    /// Builds a score from notes (any order) with their source subchannel tables: `subs_of(track slot, sub id) →
+    /// (channel, name)`. Timing becomes relative to the earliest note.
+    pub fn from_notes<F: Fn(u16, u32) -> (u8, Option<String>)>(notes: &[TNote], ppq: u32, subs_of: F) -> Score {
         let origin = notes.iter().map(|n| n.start).min().unwrap_or(0);
         let mut keys: Vec<(u16, u32)> = notes.iter().map(|n| (n.track, n.sub)).collect();
         keys.sort_unstable();
@@ -351,21 +299,11 @@ impl Score {
         let mut s = Score {
             ppq,
             meta: vec![
-                (
-                    "created-by".into(),
-                    format!("PlumSpirit {}", crate::VERSION),
-                ),
+                ("created-by".into(), format!("PlumSpirit {}", crate::VERSION)),
                 ("notes".into(), notes.len().to_string()),
             ],
             subs,
-            groups: groups
-                .into_iter()
-                .map(|id| ScoreGroup {
-                    id,
-                    parent: 0,
-                    name: None,
-                })
-                .collect(),
+            groups: groups.into_iter().map(|id| ScoreGroup { id, parent: 0, name: None }).collect(),
             notes: notes
                 .iter()
                 .map(|n| ScoreNote {
@@ -428,11 +366,7 @@ fn parse_subs(b: &[u8]) -> Option<Vec<ScoreSub>> {
             return None;
         }
         let name = get_str(b, &mut pos)?;
-        v.push(ScoreSub {
-            id,
-            channel,
-            name: (!name.is_empty()).then_some(name),
-        });
+        v.push(ScoreSub { id, channel, name: (!name.is_empty()).then_some(name) });
     }
     Some(v)
 }
@@ -445,24 +379,16 @@ fn parse_groups(b: &[u8]) -> Option<Vec<ScoreGroup>> {
         let id = u32::try_from(get_uvarint(b, &mut pos)?).ok()?;
         let parent = u32::try_from(get_uvarint(b, &mut pos)?).ok()?;
         let name = get_str(b, &mut pos)?;
-        v.push(ScoreGroup {
-            id,
-            parent,
-            name: (!name.is_empty()).then_some(name),
-        });
+        v.push(ScoreGroup { id, parent, name: (!name.is_empty()).then_some(name) });
     }
     Some(v)
 }
 
 /// Notes of a score of `version` (pitches above 127 only in version 2).
 fn parse_notes(b: &[u8], version: u16) -> Option<Vec<ScoreNote>> {
-    let top = if version >= VERSION_256 {
-        crate::model::note::MAX_PITCH_256
-    } else {
-        crate::model::note::MAX_PITCH
-    };
+    let top = if version >= VERSION_256 { crate::model::note::MAX_PITCH_256 } else { crate::model::note::MAX_PITCH };
     let mut pos = 0;
-    let n = count(b, &mut pos, MAX_NOTES, 8)?;
+    let n = count(b, &mut pos, u64::MAX, 8)?;
     let mut v = Vec::new();
     v.try_reserve_exact(n).ok()?;
     let mut t = 0u64;
@@ -479,17 +405,7 @@ fn parse_notes(b: &[u8], version: u16) -> Option<Vec<ScoreNote>> {
         }
         let sub = u32::try_from(get_uvarint(b, &mut pos)?).ok()?;
         let group = u32::try_from(get_uvarint(b, &mut pos)?).ok()?;
-        v.push(ScoreNote {
-            start: t,
-            dur,
-            pitch,
-            vel,
-            rel,
-            ch: cf & 0x0F,
-            flags: cf >> 4,
-            sub,
-            group,
-        });
+        v.push(ScoreNote { start: t, dur, pitch, vel, rel, ch: cf & 0x0F, flags: cf >> 4, sub, group });
     }
     (pos == b.len()).then_some(v)
 }
@@ -498,7 +414,6 @@ fn parse_lanes(b: &[u8]) -> Option<Vec<ScoreLane>> {
     let mut pos = 0;
     let n = count(b, &mut pos, MAX_LANES, 4)?;
     let mut v = Vec::with_capacity(n);
-    let mut total = 0u64;
     for _ in 0..n {
         if pos + 3 > b.len() {
             return None;
@@ -514,16 +429,8 @@ fn parse_lanes(b: &[u8]) -> Option<Vec<ScoreLane>> {
         if ch > 15 {
             return None;
         }
-        let np = count(b, &mut pos, MAX_POINTS, 2)?;
-        total += np as u64;
-        if total > MAX_POINTS {
-            return None;
-        }
-        let max = if kind == LaneKind::PitchBend {
-            16383
-        } else {
-            127
-        };
+        let np = count(b, &mut pos, u64::MAX, 2)?;
+        let max = if kind == LaneKind::PitchBend { 16383 } else { 127 };
         let mut pts = Vec::new();
         pts.try_reserve_exact(np).ok()?;
         let mut t = 0u64;
@@ -535,11 +442,7 @@ fn parse_lanes(b: &[u8]) -> Option<Vec<ScoreLane>> {
             }
             pts.push((t, val as u16));
         }
-        v.push(ScoreLane {
-            kind,
-            channel: ch,
-            points: pts,
-        });
+        v.push(ScoreLane { kind, channel: ch, points: pts });
     }
     (pos == b.len()).then_some(v)
 }
@@ -559,14 +462,11 @@ pub enum SubMapping {
 }
 
 pub const MAPPING_NAMES: &[&str] = &[
-    "Match MIDI channels (create missing)",
-    "Create new subchannels",
-    "Keep subchannel numbers",
+    "Match MIDI channels (create missing)", "Create new subchannels", "Keep subchannel numbers",
     "All into the active subchannel",
 ];
 
-/// A planned insertion: destination subchannel per score subchannel and the
-/// subchannels to create (id, channel, name).
+/// A planned insertion: destination subchannel per score subchannel and the subchannels to create (id, channel, name).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubPlan {
     pub map: Vec<u32>,
@@ -594,19 +494,13 @@ pub fn plan_subs(score: &Score, dest: &[(u32, u8)], mapping: SubMapping) -> SubP
                 Some(d) => d.0,
                 None => alloc(s.channel, &s.name, &mut create),
             },
-            SubMapping::ByChannel => {
-                match dest
-                    .iter()
-                    .enumerate()
-                    .find(|(i, d)| d.1 == s.channel && !used[*i])
-                {
-                    Some((i, d)) => {
-                        used[i] = true;
-                        d.0
-                    }
-                    None => alloc(s.channel, &s.name, &mut create),
+            SubMapping::ByChannel => match dest.iter().enumerate().find(|(i, d)| d.1 == s.channel && !used[*i]) {
+                Some((i, d)) => {
+                    used[i] = true;
+                    d.0
                 }
-            }
+                None => alloc(s.channel, &s.name, &mut create),
+            },
         };
         map.push(id);
     }
@@ -622,18 +516,11 @@ pub fn rescale(tick: u64, from: u32, to: u64) -> Option<u64> {
     u64::try_from(v).ok()
 }
 
-/// The score's notes placed at `anchor` (destination ticks, `ppq`), transposed
-/// by `semis`, mapped through `plan`, as platform notes of track slot 0, for a
-/// project of key range `keys`. Notes that would leave its keys (0–127, or
-/// 0–255 in 256-Key Mode) or overflow are refused (error), never dropped or
-/// clamped.
+/// The score's notes placed at `anchor` (destination ticks, `ppq`), transposed by `semis`, mapped through `plan`, as
+/// platform notes of track slot 0, for a project of key range `keys`. Notes that would leave its keys (0–127, or 0–255
+/// in 256-Key Mode) or overflow are refused (error), never dropped or clamped.
 pub fn place(
-    score: &Score,
-    anchor: u64,
-    ppq: u64,
-    semis: i32,
-    plan: &SubPlan,
-    keys: crate::model::project::KeyRange,
+    score: &Score, anchor: u64, ppq: u64, semis: i32, plan: &SubPlan, keys: crate::model::project::KeyRange,
 ) -> Result<Vec<TNote>, TransformError> {
     let top = i32::from(keys.max_pitch());
     let mut out = Vec::new();
@@ -642,14 +529,10 @@ pub fn place(
     for n in &score.notes {
         let start = rescale(n.start, score.ppq, ppq)
             .and_then(|s| s.checked_add(anchor))
-            .ok_or(TransformError::Invalid(
-                "The score would end beyond the largest tick.".into(),
-            ))?;
+            .ok_or(TransformError::Invalid("The score would end beyond the largest tick.".into()))?;
         let end = rescale(n.start + n.dur, score.ppq, ppq)
             .and_then(|e| e.checked_add(anchor))
-            .ok_or(TransformError::Invalid(
-                "The score would end beyond the largest tick.".into(),
-            ))?;
+            .ok_or(TransformError::Invalid("The score would end beyond the largest tick.".into()))?;
         let p = i32::from(n.pitch) + semis;
         if !(0..=top).contains(&p) {
             return Err(TransformError::Invalid(if semis == 0 {
@@ -678,16 +561,11 @@ pub fn place(
     Ok(out)
 }
 
-/// Events edits that write the score's controller lanes (Control Change and
-/// Pitch Bend) into `track` at `anchor`, one per lane, prepared in sequence so
-/// they apply one after the other inside one undo group. Velocity lanes are not
+/// Events edits that write the score's controller lanes (Control Change and Pitch Bend) into `track` at `anchor`, one
+/// per lane, prepared in sequence so they apply one after the other inside one undo group. Velocity lanes are not
 /// events (see [`apply_velocity_lanes`]). `budget` bounds the points per lane.
 pub fn lane_edits<'a>(
-    track: impl Into<crate::editor::HostView<'a>>,
-    score: &Score,
-    anchor: u64,
-    ppq: u64,
-    budget: usize,
+    track: impl Into<crate::editor::HostView<'a>>, score: &Score, anchor: u64, ppq: u64, budget: usize,
 ) -> Result<Vec<crate::editor::EventsEdit>, crate::editor::EditError> {
     use crate::editor::controllers::{ControllerKind, WritePolicy, prepare_points};
     let mut work = crate::editor::EventsWork::of(track.into());
@@ -702,23 +580,14 @@ pub fn lane_edits<'a>(
         for &(t, v) in &lane.points {
             let tick = rescale(t, score.ppq, ppq)
                 .and_then(|t| t.checked_add(anchor))
-                .ok_or(crate::editor::EditError::TickOverflow {
-                    operation: "Insert Score",
-                })?;
+                .ok_or(crate::editor::EditError::TickOverflow { operation: "Insert Score" })?;
             // One point per tick (the last one wins, like playback).
             match pts.last_mut() {
                 Some(last) if last.0 == tick => last.1 = v,
                 _ => pts.push((tick, v)),
             }
         }
-        let edit = prepare_points(
-            work.view(),
-            kind,
-            lane.channel,
-            &pts,
-            WritePolicy::Merge,
-            budget,
-        )?;
+        let edit = prepare_points(work.view(), kind, lane.channel, &pts, WritePolicy::Merge, budget)?;
         if !work.apply(&edit) {
             return Err(crate::editor::EditError::Stale);
         }
@@ -736,9 +605,7 @@ pub fn apply_velocity_lanes(score: &Score, notes: &mut [TNote], anchor: u64, ppq
         }
         for n in notes.iter_mut() {
             let rel = n.start.saturating_sub(anchor);
-            let i = lane
-                .points
-                .partition_point(|p| rescale(p.0, score.ppq, ppq).is_some_and(|t| t <= rel));
+            let i = lane.points.partition_point(|p| rescale(p.0, score.ppq, ppq).is_some_and(|t| t <= rel));
             if i > 0 {
                 n.vel = lane.points[i - 1].1.clamp(1, 127) as u8;
             }

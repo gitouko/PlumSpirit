@@ -1,10 +1,7 @@
-//! Playback → Audio Settings… (v0.8 contract §133 – §145): one PlumSpirit
-//! window with the sections Output, Render Mode, Voices, Headroom, SoundFonts
-//! and Diagnostics. Only settings the engine really has are shown; every
-//! value is bounded. Changes apply at once (voices / effects rebuild the
-//! synthesizers between blocks; device, sample rate, buffer and a larger
-//! Pre-Render buffer reopen the device stream while stopped, else at the next
-//! Play).
+//! Playback → Audio Settings… (v0.8 contract §133 – §145): one PlumSpirit window with the sections Output, Render Mode,
+//! Voices, Headroom, SoundFonts and Diagnostics. Only settings the engine really has are shown; every value is bounded.
+//! Changes apply at once (voices / effects rebuild the synthesizers between blocks; device, sample rate, buffer and a
+//! larger Pre-Render buffer reopen the device stream while stopped, else at the next Play).
 
 use super::PlumSpiritApp;
 use crate::audio::midi_out::{self, OutputInfo, OutputTarget};
@@ -28,9 +25,8 @@ pub struct AudioWindow {
     pub outputs: Vec<OutputInfo>,
     outputs_rx: Option<Receiver<Vec<OutputInfo>>>,
     outputs_asked: bool,
-    /// v1.0-beta2 (B2-F12): the Event Processing values while an option is
-    /// off (kept for when it is switched on again) and the preflight, cached
-    /// by (document analysis revision, band).
+    /// v1.0-beta2 (B2-F12): the Event Processing values while an option is off (kept for when it is switched on again)
+    /// and the preflight, cached by (document analysis revision, band).
     events: EventEdit,
 }
 
@@ -48,33 +44,20 @@ type PreflightKey = (u64, (u8, u8));
 
 impl Default for EventEdit {
     fn default() -> Self {
-        EventEdit {
-            band_on: false,
-            band: (1, 10),
-            length_s: 0.1,
-            delay_s: 0.05,
-            preflight: None,
-        }
+        EventEdit { band_on: false, band: (1, 10), length_s: 0.1, delay_s: 0.05, preflight: None }
     }
 }
 
 /// Seconds as whole nanoseconds (at least `min`; huge values saturate).
 fn seconds_ns(s: f64, min: u64) -> u64 {
     let ns = (s * 1e9).round();
-    if ns >= u64::MAX as f64 {
-        u64::MAX
-    } else {
-        (ns.max(0.0) as u64).max(min)
-    }
+    if ns >= u64::MAX as f64 { u64::MAX } else { (ns.max(0.0) as u64).max(min) }
 }
 
-/// B2-F12: the Event Processing section of Audio Settings — the stages in
-/// their order, each opt-in and independent, live (the change reaches the
-/// scheduler at once) and saved; `pre` is the song's preflight.
+/// B2-F12: the Event Processing section of Audio Settings — the stages in their order, each opt-in and independent,
+/// live (the change reaches the scheduler at once) and saved; `pre` is the song's preflight.
 fn event_processing_ui(
-    ui: &mut egui::Ui,
-    p: &mut plumspirit_engine::playback::EventProcessing,
-    e: &mut EventEdit,
+    ui: &mut egui::Ui, p: &mut plumspirit_engine::playback::EventProcessing, e: &mut EventEdit,
     pre: Option<plumspirit_engine::playback::Preflight>,
 ) {
     use crate::ui::stepper::Stepper;
@@ -90,6 +73,10 @@ fn event_processing_ui(
     );
     ui.checkbox(&mut p.keys_88, "1. Only the 88 piano keys (21 – 108; the drum channel keeps every key)")
         .on_hover_text("Notes below A0 (21) or above C8 (108) are not sent, and neither are their Note Offs, so nothing sticks. MIDI channel 10 (drums) is exempt. 256-Key projects keep every key in the project.");
+    ui.horizontal(|ui| {
+        ui.label("Minimum velocity").on_hover_text("A Note On below this velocity is skipped. Zero turns the floor off. The ignored velocity range still applies.");
+        ui.add(Stepper::new(&mut p.velocity_floor).range(0..=127u8).what("the minimum playback velocity, or zero to turn it off"));
+    });
     // 2. Ignored velocities.
     if let Some(b) = p.velocity_band {
         e.band_on = true;
@@ -137,9 +124,7 @@ fn event_processing_ui(
             e.delay_s = ns as f64 / 1e9;
         }
         ui.checkbox(&mut on, "4. Delay every Note Off by")
-            .on_hover_text(
-                "Each Note Off is sent this much later (after the length above when both are on).",
-            );
+            .on_hover_text("Each Note Off is sent this much later (after the length above when both are on).");
         ui.add(
             Stepper::new(&mut e.delay_s)
                 .range(0.0..=1.8e10)
@@ -158,7 +143,9 @@ fn event_processing_ui(
         ui.radio_value(&mut p.resets, ResetPolicy::Skip, "Not sent (as before)");
         ui.radio_value(&mut p.resets, ResetPolicy::Send, "Sent");
         ui.radio_value(&mut p.resets, ResetPolicy::SendChanged, "Sent, ignoring a repeat of the current mode")
-            .on_hover_text("The first reset and every change of mode are sent; a reset to the mode already set is not.");
+            .on_hover_text(
+                "The first reset and every change of mode are sent; a reset to the mode already set is not.",
+            );
     });
     if p.resets == ResetPolicy::SendChanged {
         ui.label(RichText::new("Ignoring a repeated reset keeps the programs and controllers set before it; a song that counts on the reset to clear them may sound different.").small().color(ui.visuals().warn_fg_color));
@@ -204,8 +191,7 @@ impl AudioWindow {
         }
     }
 
-    /// Looks for MIDI devices and OmniMIDI on a thread; the UI repaints when
-    /// the list arrives.
+    /// Looks for MIDI devices and OmniMIDI on a thread; the UI repaints when the list arrives.
     pub fn refresh_outputs(&mut self, ctx: &egui::Context) {
         if self.outputs_rx.is_some() {
             return;
@@ -250,10 +236,7 @@ impl AudioWindow {
     /// first listing arrives) with `current` kept when it went away.
     pub fn output_choices(&self, current: &OutputTarget) -> Vec<OutputInfo> {
         let base = if self.outputs.is_empty() {
-            midi_out::outputs_from(&[], Err(String::new()), false)
-                .into_iter()
-                .take(1)
-                .collect()
+            midi_out::outputs_from(&[], Err(String::new()), false).into_iter().take(1).collect()
         } else {
             self.outputs.clone()
         };
@@ -270,14 +253,11 @@ fn lag_ms(out: &midi_out::OutputStatus, sample_rate: u32) -> f64 {
     out.max_lag_samples as f64 / 2.0 * 1000.0 / f64::from(sample_rate.max(1))
 }
 
-/// B1-0137: Audio Settings → Diagnostics as plain text (Copy report), so a
-/// run on the owner's Windows PC can be profiled: the settings in force,
-/// the output provider, then every engine counter on its own line —
-/// capacity, sends, drops, lag, underruns and clipping kept apart.
+/// B1-0137: Audio Settings → Diagnostics as plain text (Copy report), so a run on the owner's Windows PC can be
+/// profiled: the settings in force, the output provider, then every engine counter on its own line — capacity, sends,
+/// drops, lag, underruns and clipping kept apart.
 pub fn diagnostics_report(
-    a: &crate::settings::AudioSettings,
-    d: Option<&crate::audio::AudioDiagnostics>,
-    out: &midi_out::OutputStatus,
+    a: &crate::settings::AudioSettings, d: Option<&crate::audio::AudioDiagnostics>, out: &midi_out::OutputStatus,
     soundfont: Option<&str>,
 ) -> String {
     let mut r = format!(
@@ -291,11 +271,7 @@ pub fn diagnostics_report(
     let (shards, per) = cfg.shards();
     line(
         "Render mode",
-        if a.prerender {
-            format!("Pre-Render, {} s ahead", a.render_ahead_ms / 1000)
-        } else {
-            "Realtime".to_owned()
-        },
+        if a.prerender { format!("Pre-Render, {} s ahead", a.render_ahead_ms / 1000) } else { "Realtime".to_owned() },
     );
     line(
         "Voices",
@@ -315,6 +291,10 @@ pub fn diagnostics_report(
         ),
     );
     line("SoundFont", soundfont.unwrap_or("none").to_owned());
+    line(
+        "External MIDI policy",
+        if a.external_keep_all { "Keep every event (playback may wait)" } else { "Keep song time" }.to_owned(),
+    );
     // B2-F12: the playback-only Event Processing settings.
     let p = &a.processing;
     line(
@@ -323,46 +303,90 @@ pub fn diagnostics_report(
             "off".to_owned()
         } else {
             format!(
-                "88 keys {} · ignored velocities {} · length {} · Note Off delay {} · resets {}",
+                "88 keys {} · minimum velocity {} · ignored velocities {} · length {} · Note Off delay {} · resets {}",
                 if p.keys_88 { "on" } else { "off" },
-                p.velocity_band
-                    .map_or("off".to_owned(), |(lo, hi)| format!("{lo} – {hi}")),
-                p.length_override_ns
-                    .map_or("own".to_owned(), |n| format!("{} s", n as f64 / 1e9)),
-                p.off_delay_ns
-                    .map_or("none".to_owned(), |n| format!("{} s", n as f64 / 1e9)),
+                p.velocity_floor,
+                p.velocity_band.map_or("off".to_owned(), |(lo, hi)| format!("{lo} – {hi}")),
+                p.length_override_ns.map_or("own".to_owned(), |n| format!("{} s", n as f64 / 1e9)),
+                p.off_delay_ns.map_or("none".to_owned(), |n| format!("{} s", n as f64 / 1e9)),
                 p.resets.key(),
             )
         },
     );
-    line(
-        "MIDI output",
-        format!(
-            "{} ({}) · {}",
-            out.target.label(),
-            out.target.kind().name(),
-            out.health_text()
-        ),
-    );
+    line("MIDI output", format!("{} ({}) · {}", out.target.label(), out.target.kind().name(), out.health_text()));
     match d {
-        None => line(
-            "Engine",
-            "not started yet (press Play or audition a note once)".to_owned(),
-        ),
+        None => line("Engine", "not started yet (press Play or audition a note once)".to_owned()),
         Some(d) => {
             let ms = |f: f64| f * 1000.0 / f64::from(d.sample_rate.max(1));
             line(
                 "MIDI output messages",
                 format!(
-                    "{} sent · {} dropped (queue full) · worst send delay {:.1} ms",
+                    "{} messages issued · {} note-ons skipped · worst dispatch lateness {:.1} ms",
                     out.sent,
                     out.dropped,
                     lag_ms(out, d.sample_rate)
                 ),
             );
+            line("Device", format!("{} · {} Hz × {} ch", d.device, d.sample_rate, d.channels));
+            let stats = out.delivery;
             line(
-                "Device",
-                format!("{} · {} Hz × {} ch", d.device, d.sample_rate, d.channels),
+                "MIDI dispatch",
+                format!(
+                    "{} · {} channel batches / {} messages / {} bytes · {} uncertain messages · {:.1} ms sender work",
+                    if stats.channel_batch_supported { "same-time channel batching" } else { "ordered short sends" },
+                    stats.channel_batches,
+                    stats.batched_messages,
+                    stats.batch_bytes,
+                    stats.uncertain_messages,
+                    stats.sender_ns as f64 / 1e6
+                ),
+            );
+            line(
+                "MIDI onset admission",
+                format!(
+                    "{} skipped at admission · {} messages while the route was unavailable",
+                    stats.admission_skipped, stats.unavailable
+                ),
+            );
+            line(
+                "MIDI queue",
+                format!(
+                    "{} pending · {} peak · oldest overdue {:.1} ms · {} expired onsets · {} paired releases suppressed · {} canceled on route failure",
+                    out.waiting,
+                    stats.peak_pending,
+                    ms(stats.oldest_due_samples as f64 / 2.0),
+                    stats.expired_ons,
+                    stats.paired_offs,
+                    stats.aborted
+                ),
+            );
+            for (label, calls) in
+                [("Short MIDI call", stats.short), ("SysEx call", stats.sysex), ("Channel batch call", stats.batch)]
+            {
+                line(
+                    label,
+                    format!(
+                        "{} samples · p50/p95/p99 ≤ {}/{}/{} µs · sampled max {:.1} µs",
+                        calls.count,
+                        calls.p50_us,
+                        calls.p95_us,
+                        calls.p99_us,
+                        calls.max_ns as f64 / 1000.0
+                    ),
+                );
+            }
+            line("MIDI API refusals", stats.refused.to_string());
+            line("External fidelity wait polls", d.external_waits.to_string());
+            line(
+                "Scheduler work per block",
+                format!("{:.1}% of block time (includes MIDI queue admission)", d.scheduler_load * 100.0),
+            );
+            if let Some(frame) = d.consumed_frame {
+                line("Song position", format!("{} frames scheduled · {} frames consumed", d.scheduled_frame, frame));
+            }
+            line(
+                "Audio transport deficit",
+                format!("{} frames ({:.1} ms) without song audio", d.underrun_frames, ms(d.underrun_frames as f64)),
             );
             line(
                 "Callback",
@@ -373,47 +397,22 @@ pub fn diagnostics_report(
                     d.buffer.map_or(String::new(), |b| format!(" · fixed {b}"))
                 ),
             );
-            line(
-                "Buffered ahead",
-                format!(
-                    "{:.0} ms of {:.0} ms",
-                    ms(d.buffered as f64),
-                    ms(d.ring_frames as f64)
-                ),
-            );
-            line(
-                "Synthesis load",
-                format!("{:.0} % of real time", d.synth_load * 100.0),
-            );
+            line("Buffered ahead", format!("{:.0} ms of {:.0} ms", ms(d.buffered as f64), ms(d.ring_frames as f64)));
+            line("Synthesis load", format!("{:.0} % of real time", d.synth_load * 100.0));
             line("Underruns", d.underruns.to_string());
-            line(
-                "Scheduled notes / configured voices",
-                format!("{} / {}", d.sounding, d.capacity),
-            );
-            line(
-                "Blocks above held-note bound",
-                d.overflow_blocks.to_string(),
-            );
+            line("Scheduled notes / configured voices", format!("{} / {}", d.sounding, d.capacity));
+            line("Blocks above held-note bound", d.overflow_blocks.to_string());
             line("Note-ons at held-note bound", d.at_capacity.to_string());
-            line(
-                "Notes not started (voice policy)",
-                d.not_started.to_string(),
-            );
-            line(
-                "Held notes released (oldest policy)",
-                d.released_oldest.to_string(),
-            );
-            line(
-                "Note-ons deferred",
-                format!("{} (latest {:.1} ms late)", d.deferred, d.max_lateness_ms),
-            );
+            line("Notes not started (voice policy)", d.not_started.to_string());
+            line("Held notes released (oldest policy)", d.released_oldest.to_string());
+            line("Note-ons deferred", format!("{} (latest {:.1} ms late)", d.deferred, d.max_lateness_ms));
             line("Note-ons dropped as too late", d.late_dropped.to_string());
             line("Note-ons skipped in all", d.skipped.to_string());
             line(
                 "Kept out by Event Processing",
                 format!(
-                    "{} outside the 88 keys · {} in the ignored velocities",
-                    d.filtered_keys, d.filtered_velocity
+                    "{} outside the 88 keys · {} below minimum velocity · {} in the ignored velocities",
+                    d.filtered_keys, d.filtered_velocity_floor, d.filtered_velocity
                 ),
             );
             line(
@@ -423,10 +422,7 @@ pub fn diagnostics_report(
                     d.resets_sent, d.resets_ignored, d.retriggered
                 ),
             );
-            line(
-                "Output peak",
-                format!("{:+.1} dBFS → {:+.1} dBFS", db(d.peak_pre), db(d.peak_post)),
-            );
+            line("Output peak", format!("{:+.1} dBFS → {:+.1} dBFS", db(d.peak_pre), db(d.peak_post)));
             line("Clipped samples", d.clipped.to_string());
             line("Limited frames", d.limited.to_string());
             for n in &d.notes {
@@ -464,22 +460,17 @@ fn meter(ui: &mut egui::Ui, label: &str, value_db: f32, over: bool) {
         };
         p.rect_filled(fill, 0.0, c);
         let zero = rect.left() + rect.width() * (60.0 / 72.0);
-        p.vline(
-            zero,
-            rect.y_range(),
-            egui::Stroke::new(1.0, ui.visuals().text_color()),
-        );
+        p.vline(zero, rect.y_range(), egui::Stroke::new(1.0, ui.visuals().text_color()));
         ui.label(
-            RichText::new(if value_db <= -59.0 {
-                "−∞".to_owned()
-            } else {
-                format!("{value_db:+.1} dBFS")
-            })
-            .small()
-            .monospace(),
+            RichText::new(if value_db <= -59.0 { "−∞".to_owned() } else { format!("{value_db:+.1} dBFS") })
+                .small()
+                .monospace(),
         );
     });
 }
+
+/// V11-PLY-02: the velocities Skip Quiet Notes leaves out while playing.
+pub const SKIP_QUIET: (u8, u8) = (1, 25);
 
 impl PlumSpiritApp {
     /// Sends the audio settings to the transport (start-up and every change).
@@ -487,10 +478,33 @@ impl PlumSpiritApp {
         let a = &self.settings.audio;
         self.transport.configure_synth(a.synth());
         self.transport.configure_output(a.output());
-        self.transport
-            .configure_render(a.prerender, a.render_ahead_ms);
+        self.transport.configure_render(a.prerender, a.render_ahead_ms);
         self.transport.set_resume_restrike(a.resume_restrike);
         self.transport.set_default_output(a.default_output.clone());
+    }
+
+    /// V11-PLY-02 (Flopp: "raise the default vel skip to like 25"): one click turns Event Processing's ignored
+    /// velocities to 1 – 25 (or off again). Opt-in, never a silent default: it changes only what is sent while playing
+    /// (D23 keeps the off default; the project, saving and export keep every note).
+    pub(super) fn toggle_skip_quiet_notes(&mut self) {
+        let p = &mut self.settings.audio.processing;
+        let on = p.velocity_band == Some(SKIP_QUIET);
+        p.velocity_band = if on { None } else { Some(SKIP_QUIET) };
+        self.apply_audio_settings();
+        self.save_settings();
+        self.set_status(
+            if on {
+                "Every note is sent while playing again."
+            } else {
+                "Notes of velocity 1–25 are not sent while playing (the project keeps them; saving and export are unchanged)."
+            },
+            StatusKind::Info,
+        );
+    }
+
+    /// Whether Skip Quiet Notes is on.
+    pub(super) fn skip_quiet_notes(&self) -> bool {
+        self.settings.audio.processing.velocity_band == Some(SKIP_QUIET)
     }
 
     /// The default output was chosen (transport chooser or Audio Settings).
@@ -502,14 +516,10 @@ impl PlumSpiritApp {
         self.settings.audio.default_output = target;
         self.apply_audio_settings();
         self.save_settings();
-        self.set_status(
-            format!("Tracks set to Internal now play on {label}."),
-            StatusKind::Info,
-        );
+        self.set_status(format!("Tracks set to Internal now play on {label}."), StatusKind::Info);
     }
 
-    /// The transport chip: label, tooltip (provider, device, health) and
-    /// whether it needs attention.
+    /// The transport chip: label, tooltip (provider, device, health) and whether it needs attention.
     pub(super) fn output_chip(&self) -> (String, String, bool, bool) {
         let st = self.transport.output_status();
         let full = st.target.label();
@@ -523,10 +533,7 @@ impl PlumSpiritApp {
             st.target.kind().name(),
             st.health_text()
         );
-        let open = matches!(
-            st.health,
-            midi_out::OutputHealth::Open | midi_out::OutputHealth::Internal
-        );
+        let open = matches!(st.health, midi_out::OutputHealth::Open | midi_out::OutputHealth::Internal);
         (label, tip, st.is_warning(), open)
     }
 
@@ -537,8 +544,7 @@ impl PlumSpiritApp {
         }
     }
 
-    /// B2-F12: the Event Processing preflight of the open song, counted again
-    /// only when the song or the band changes.
+    /// B2-F12: the Event Processing preflight of the open song, counted again only when the song or the band changes.
     fn event_preflight(&mut self) -> Option<plumspirit_engine::playback::Preflight> {
         let band = self.audio_window.events.band;
         let doc = self.doc()?;
@@ -564,14 +570,9 @@ impl PlumSpiritApp {
         let diag = self.transport.audio_diagnostics();
         let mut add_soundfont = false;
         let mut use_soundfont: Option<String> = None;
-        let current_sf = self
-            .transport
-            .soundfont()
-            .map(|s| s.path.to_string_lossy().into_owned());
+        let current_sf = self.transport.soundfont().map(|s| s.path.to_string_lossy().into_owned());
         self.audio_window.poll_outputs(ctx);
-        let output_choices = self
-            .audio_window
-            .output_choices(&self.settings.audio.default_output);
+        let output_choices = self.audio_window.output_choices(&self.settings.audio.default_output);
         let output_status = self.transport.output_status();
         let outputs_listing = self.audio_window.outputs_listing();
         let mut refresh_outputs = false;
@@ -681,9 +682,12 @@ impl PlumSpiritApp {
                     }
                     ui.label(RichText::new("A track routed to a device in Track Properties keeps that device. When an output cannot be opened or stops working, its tracks play on the internal synthesizer and a notice says so.").small().weak());
                     // L-B03: what an overloaded MIDI output does.
-                    ui.add_enabled_ui(!a.prerender, |ui| {
+                    ui.scope(|ui| {
                         ui.checkbox(&mut a.external_keep_all, "Keep every event (playback may wait)")
-                            .on_hover_text("When a MIDI output cannot take events as fast as the song sends them: on, playback waits for it (no event is skipped; the playhead may slow down). Off (default), playback keeps time and new note-ons beyond the output's backlog are not sent — they are counted, shown here and in a notice; the project is never changed. Pre-Render always keeps every event.");
+                            .on_hover_text("Applies to external MIDI in both audio render modes. On: playback may wait for the device to preserve event delivery within a finite queue. Off: playback keeps time and skips overdue note-ons when necessary. Diagnostics counts the skipped events. An output that cannot deliver essential events safely is stopped.");
+                        if a.external_keep_all {
+                            ui.label("External MIDI fidelity is enabled. Playback can wait for the output.");
+                        }
                     });
                     ui.separator();
                     // ------------------------------------------- Render mode
@@ -694,7 +698,7 @@ impl PlumSpiritApp {
                         ui.radio_value(&mut a.prerender, true, "Pre-Render")
                             .on_hover_text("Renders ahead into a bounded buffer before playing: every note starts on time in its own block (no note-on budget, nothing skipped for lateness), even where a dense passage takes longer than real time to render. The voice limit still applies.");
                     });
-                    ui.label(RichText::new("Realtime keeps to each 1.3 ms block and counts what it spreads, skips or limits (Diagnostics); Pre-Render plays every event on time; MIDI outputs (OmniMIDI / KDMAPI, devices) use their own polyphony.").small().weak());
+                    ui.label(RichText::new("Realtime keeps to each 1.3 ms block and counts what it spreads, skips or limits (Diagnostics); Pre-Render buffers internal audio. External MIDI follows the separate delivery setting above.").small().weak());
                     ui.add_enabled_ui(a.prerender, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Render ahead");
@@ -830,10 +834,15 @@ impl PlumSpiritApp {
                                 ("MIDI output", output_status.target.label()),
                                 ("Provider", output_status.target.kind().name().to_owned()),
                                 ("State", output_status.health_text()),
+                                ("Queue", format!("{} pending · {} peak · {:.1} ms oldest overdue",
+                                    output_status.waiting, output_status.delivery.peak_pending,
+                                    output_status.delivery.oldest_due_samples as f64 * 500.0 / f64::from(rate))),
+                                ("Short calls", format!("p95 ≤ {} µs · sampled max {:.1} µs",
+                                    output_status.delivery.short.p95_us, output_status.delivery.short.max_ns as f64 / 1000.0)),
                                 (
                                     "Messages",
                                     format!(
-                                        "{} sent · {} dropped · worst send delay {:.1} ms",
+                                        "{} accepted · {} note-ons skipped · dispatch lateness {:.1} ms",
                                         output_status.sent,
                                         output_status.dropped,
                                         lag_ms(&output_status, rate)
@@ -872,8 +881,8 @@ impl PlumSpiritApp {
                                     row(ui, "Held notes released (oldest policy)", d.released_oldest.to_string());
                                     row(ui, "Note-ons deferred", format!("{} (latest {:.1} ms late)", d.deferred, d.max_lateness_ms));
                                     row(ui, "Note-ons dropped", format!("{} too late · {} skipped in all", d.late_dropped, d.skipped));
-                                    if d.filtered_keys + d.filtered_velocity > 0 {
-                                        row(ui, "Kept out by Event Processing", format!("{} outside the 88 keys · {} in the ignored velocities", d.filtered_keys, d.filtered_velocity));
+                                    if d.filtered_keys + d.filtered_velocity + d.filtered_velocity_floor > 0 {
+                                        row(ui, "Kept out by Event Processing", format!("{} outside the 88 keys · {} below minimum velocity · {} in the ignored velocities", d.filtered_keys, d.filtered_velocity_floor, d.filtered_velocity));
                                     }
                                     if d.resets_sent + d.resets_ignored + d.retriggered > 0 {
                                         row(ui, "System resets / re-struck keys", format!("{} sent · {} ignored as repeats · {} held notes ended by a re-strike", d.resets_sent, d.resets_ignored, d.retriggered));
@@ -894,29 +903,17 @@ impl PlumSpiritApp {
             self.audio_window.refresh_outputs(ctx);
         }
         if copy_report {
-            let text = diagnostics_report(
-                &self.settings.audio,
-                diag.as_ref(),
-                &output_status,
-                current_sf.as_deref(),
-            );
+            let text = diagnostics_report(&self.settings.audio, diag.as_ref(), &output_status, current_sf.as_deref());
             ctx.copy_text(text);
-            self.set_status(
-                "Audio diagnostics copied to the clipboard.",
-                StatusKind::Info,
-            );
+            self.set_status("Audio diagnostics copied to the clipboard.", StatusKind::Info);
         }
         if self.settings.audio != before {
-            self.settings.audio.max_voices =
-                (self.settings.audio.max_voices / 64 * 64).max(synth::MIN_VOICES as u32);
+            self.settings.audio.max_voices = (self.settings.audio.max_voices / 64 * 64).max(synth::MIN_VOICES as u32);
             self.apply_audio_settings();
             self.save_settings();
             let a = &self.settings.audio;
             if a.output() != before.output() && self.transport.state().is_running() {
-                self.set_status(
-                    "Audio device settings take effect at the next Play.",
-                    StatusKind::Info,
-                );
+                self.set_status("Audio device settings take effect at the next Play.", StatusKind::Info);
             }
         }
         if let Some(p) = use_soundfont {
@@ -934,18 +931,12 @@ mod event_processing_tests {
     use plumspirit_engine::playback::{EventProcessing, Preflight, ResetPolicy};
 
     fn frame(
-        ctx: &egui::Context,
-        events: Vec<egui::Event>,
-        p: &mut EventProcessing,
-        e: &mut EventEdit,
+        ctx: &egui::Context, events: Vec<egui::Event>, p: &mut EventProcessing, e: &mut EventEdit,
         pre: Option<Preflight>,
     ) -> Vec<(String, egui::Pos2)> {
         let input = egui::RawInput {
             events,
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(900.0, 700.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| event_processing_ui(ui, p, e, pre));
@@ -964,10 +955,7 @@ mod event_processing_tests {
     }
 
     fn at(t: &[(String, egui::Pos2)], start: &str) -> egui::Pos2 {
-        t.iter()
-            .find(|(s, _)| s.starts_with(start))
-            .unwrap_or_else(|| panic!("{start}: {t:?}"))
-            .1
+        t.iter().find(|(s, _)| s.starts_with(start)).unwrap_or_else(|| panic!("{start}: {t:?}")).1
     }
 
     #[test]
@@ -978,10 +966,7 @@ mod event_processing_tests {
         let mut frame = |events| {
             let mut out = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(650.0, 500.0),
-                    )),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 500.0))),
                     events,
                     ..Default::default()
                 },
@@ -993,127 +978,65 @@ mod event_processing_tests {
         let (t, p) = frame(vec![]);
         assert_eq!(p, VoicePolicy::Quietest);
         assert!(t.iter().any(|(s, _)| s.contains("lower bound on voices")));
-        for p in [
-            VoicePolicy::KeepSounding,
-            VoicePolicy::Oldest,
-            VoicePolicy::Quietest,
-        ] {
+        for p in [VoicePolicy::KeepSounding, VoicePolicy::Oldest, VoicePolicy::Quietest] {
             let (t, _) = frame(vec![]);
             let (_, got) = frame(click(at(&t, p.label())));
             assert_eq!(got, p);
         }
     }
 
-    /// B2-F12 panel: the stages in their order with the non-destructive
-    /// note, each switched on and off on its own and applied to the
-    /// settings at once; an invalid band is refused in words and applies
-    /// nothing; the resets' choice states its risk; the preflight counts.
+    /// B2-F12 panel: the stages in their order with the non-destructive note, each switched on and off on its own and
+    /// applied to the settings at once; an invalid band is refused in words and applies nothing; the resets' choice
+    /// states its risk; the preflight counts.
     #[test]
     fn the_event_processing_panel_switches_each_stage_on_its_own() {
         let ctx = egui::Context::default();
         let mut p = EventProcessing::default();
         let mut e = EventEdit::default();
-        let pre = Preflight {
-            notes: 12_345,
-            outside_keys: 7,
-            in_band: 89,
-            resets: 3,
-            repeated_resets: 1,
-        };
+        let pre = Preflight { notes: 12_345, outside_keys: 7, in_band: 89, resets: 3, repeated_resets: 1 };
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
-        let order: Vec<f32> = [
-            "1. Only the 88",
-            "2. Ignore notes",
-            "3. Every note lasts",
-            "4. Delay every",
-        ]
-        .iter()
-        .map(|s| at(&t, s).y)
-        .collect();
-        assert!(
-            order.windows(2).all(|w| w[0] < w[1]),
-            "the stages in their order"
-        );
+        let order: Vec<f32> = ["1. Only the 88", "2. Ignore notes", "3. Every note lasts", "4. Delay every"]
+            .iter()
+            .map(|s| at(&t, s).y)
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "the stages in their order");
         assert!(t.iter().any(|(s, _)| s.starts_with("Not destructive")));
         assert!(t.iter().any(|(s, _)| s == "This song: 12,345 notes · 7 outside the 88 keys · 89 with velocities 1 – 10 · 3 system resets (1 repeats)"), "{t:?}");
         assert!(p.is_off(), "nothing on until asked");
         // 1. on.
-        frame(
-            &ctx,
-            click(at(&t, "1. Only the 88")),
-            &mut p,
-            &mut e,
-            Some(pre),
-        );
+        frame(&ctx, click(at(&t, "1. Only the 88")), &mut p, &mut e, Some(pre));
         assert!(p.keys_88 && p.velocity_band.is_none());
         // 2. on with the default band, then an inverted band: refused.
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
-        frame(
-            &ctx,
-            click(at(&t, "2. Ignore notes")),
-            &mut p,
-            &mut e,
-            Some(pre),
-        );
+        frame(&ctx, click(at(&t, "2. Ignore notes")), &mut p, &mut e, Some(pre));
         assert_eq!(p.velocity_band, Some((1, 10)));
         e.band = (10, 5);
         p.velocity_band = None;
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
         assert_eq!(p.velocity_band, None);
-        assert!(
-            t.iter()
-                .any(|(s, _)| s == "The lowest velocity (10) must not be above the highest (5)."),
-            "{t:?}"
-        );
+        assert!(t.iter().any(|(s, _)| s == "The lowest velocity (10) must not be above the highest (5)."), "{t:?}");
         e.band = (0, 0);
         frame(&ctx, vec![], &mut p, &mut e, Some(pre));
         assert_eq!(p.velocity_band, Some((0, 0)), "on again once valid");
         // 3. and 4.
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
-        frame(
-            &ctx,
-            click(at(&t, "3. Every note lasts")),
-            &mut p,
-            &mut e,
-            Some(pre),
-        );
+        frame(&ctx, click(at(&t, "3. Every note lasts")), &mut p, &mut e, Some(pre));
         assert_eq!(p.length_override_ns, Some(100_000_000));
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
-        frame(
-            &ctx,
-            click(at(&t, "4. Delay every")),
-            &mut p,
-            &mut e,
-            Some(pre),
-        );
+        frame(&ctx, click(at(&t, "4. Delay every")), &mut p, &mut e, Some(pre));
         assert_eq!(p.off_delay_ns, Some(50_000_000));
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
         assert!(t.iter().any(|(s, _)| s.starts_with("While 3 or 4 is on")));
         // Off again: the values stay for next time.
-        frame(
-            &ctx,
-            click(at(&t, "3. Every note lasts")),
-            &mut p,
-            &mut e,
-            Some(pre),
-        );
+        frame(&ctx, click(at(&t, "3. Every note lasts")), &mut p, &mut e, Some(pre));
         assert_eq!(p.length_override_ns, None);
         assert_eq!(e.length_s, 0.1);
         // Resets.
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
-        frame(
-            &ctx,
-            click(at(&t, "Sent, ignoring")),
-            &mut p,
-            &mut e,
-            Some(pre),
-        );
+        frame(&ctx, click(at(&t, "Sent, ignoring")), &mut p, &mut e, Some(pre));
         assert_eq!(p.resets, ResetPolicy::SendChanged);
         let t = frame(&ctx, vec![], &mut p, &mut e, Some(pre));
-        assert!(
-            t.iter()
-                .any(|(s, _)| s.starts_with("Ignoring a repeated reset keeps"))
-        );
+        assert!(t.iter().any(|(s, _)| s.starts_with("Ignoring a repeated reset keeps")));
         frame(&ctx, click(at(&t, "Not sent")), &mut p, &mut e, Some(pre));
         assert_eq!(p.resets, ResetPolicy::Skip);
         assert_eq!(super::seconds_ns(1e-12, 1), 1, "never 0 for an override");
@@ -1128,9 +1051,8 @@ mod report_tests {
     use crate::audio::midi_out::{OutputHealth, OutputStatus, OutputTarget};
     use crate::settings::AudioSettings;
 
-    /// B1-0137: the copied report keeps capacity, sends, drops, lag,
-    /// underruns and clipping on separate lines, before and after the engine
-    /// started.
+    /// B1-0137: the copied report keeps capacity, sends, drops, lag, underruns and clipping on separate lines, before
+    /// and after the engine started.
     #[test]
     fn the_diagnostics_report_keeps_every_quantity_apart() {
         let a = AudioSettings::default();
@@ -1141,12 +1063,11 @@ mod report_tests {
             sent: 1_000,
             max_lag_samples: 96,
             waiting: 0,
+            delivery: Default::default(),
         };
         let idle = diagnostics_report(&a, None, &out, None);
         assert!(idle.contains("Engine: not started yet"));
-        assert!(idle.contains(
-            "MIDI output: OmniMIDI (KDMAPI) (OmniMIDI KDMAPI) · open · 3 messages dropped"
-        ));
+        assert!(idle.contains("MIDI output: OmniMIDI (KDMAPI) (OmniMIDI KDMAPI) · open · 3 messages dropped"));
         assert!(idle.contains("Render mode: Realtime"));
         let d = AudioDiagnostics {
             device: "Speakers".into(),
@@ -1166,7 +1087,9 @@ mod report_tests {
         out.health = OutputHealth::Open;
         let r = diagnostics_report(&a, Some(&d), &out, Some("C:\\SF\\GeneralUser GS.sf2"));
         for want in [
-            "MIDI output messages: 1000 sent · 3 dropped (queue full) · worst send delay 1.0 ms",
+            "MIDI output messages: 1000 messages issued · 3 note-ons skipped · worst dispatch lateness 1.0 ms",
+            "MIDI onset admission: 0 skipped at admission",
+            "MIDI API refusals: 0",
             "Underruns: 4",
             "Voice policy: RustySynth (quietest voice first)",
             "Note-ons at held-note bound: 17",
@@ -1183,5 +1106,43 @@ mod report_tests {
             assert!(r.contains(want), "{want:?} missing from\n{r}");
         }
         assert_eq!(r.lines().filter(|l| l.contains("Underruns")).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod skip_quiet_tests {
+    use super::SKIP_QUIET;
+    use crate::app::commands::Command;
+    use crate::app::test_support::Harness;
+    use plumspirit_engine::model::{Bpm, PlumDocument};
+
+    /// V11-PLY-02: Playback → Skip Quiet Notes While Playing is off by default (every note is sent), turns Event
+    /// Processing's ignored velocities to 1 – 25 in one click, is shown checked in the menu, survives a settings save /
+    /// load, and turns off again; the project is never touched (its generation does not move).
+    #[test]
+    fn skip_quiet_notes_is_opt_in_one_click_and_persisted() {
+        let mut h = Harness::new(PlumDocument::new_project("q".into(), Bpm::DEFAULT, 480));
+        assert_eq!(h.app.settings.audio.processing.velocity_band, None, "default: every note");
+        assert!(!h.app.skip_quiet_notes());
+        assert!(!h.app.open.as_ref().unwrap().dirty());
+        assert!(h.command(Command::ToggleSkipQuietNotes));
+        assert_eq!(h.app.settings.audio.processing.velocity_band, Some(SKIP_QUIET));
+        assert_eq!(SKIP_QUIET, (1, 25));
+        assert!(h.app.skip_quiet_notes());
+        assert!(h.status().contains("velocity 1–25"), "{}", h.status());
+        assert_eq!(h.app.settings.audio.synth().processing.velocity_band, Some((1, 25)), "sent to the transport");
+        let text = crate::settings::to_json(&h.app.settings);
+        let back = crate::settings::parse(&text);
+        assert!(back.problems.is_empty(), "{:?}", back.problems);
+        assert_eq!(back.settings.audio.processing.velocity_band, Some((1, 25)));
+        assert!(h.command(Command::ToggleSkipQuietNotes));
+        assert_eq!(h.app.settings.audio.processing.velocity_band, None);
+        assert!(h.status().contains("Every note"), "{}", h.status());
+        assert!(!h.app.open.as_ref().unwrap().dirty(), "the project is unchanged");
+        // A custom band from Audio Settings is not "Skip Quiet Notes"; the toggle replaces it with 1 – 25.
+        h.app.settings.audio.processing.velocity_band = Some((1, 10));
+        assert!(!h.app.skip_quiet_notes());
+        assert!(h.command(Command::ToggleSkipQuietNotes));
+        assert_eq!(h.app.settings.audio.processing.velocity_band, Some(SKIP_QUIET));
     }
 }

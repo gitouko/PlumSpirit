@@ -12,14 +12,7 @@ fn setup_color_grants(t: &Temp, controlled: bool, project: bool) -> (Host, Recei
     if project {
         grants.push(Capability::ReadProject);
     }
-    let h = Host::new(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            ..Default::default()
-        },
-        grants,
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 16 * 1024 * 1024, ..Default::default() }, grants).unwrap();
     h.set_plugin(crate::lua::plugin_api::PluginMeta {
         id: ART_ID.into(),
         name: "Text Art Studio".into(),
@@ -29,14 +22,9 @@ fn setup_color_grants(t: &Temp, controlled: bool, project: bool) -> (Host, Recei
         config_version: 1,
     })
     .unwrap();
-    h.lua
-        .set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
+    h.lua.set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
     if controlled {
-        std::fs::write(
-            t.fonts().join("color.ttf"),
-            crate::lua::text::fonts::color::tests::fixture(3, 0),
-        )
-        .unwrap();
+        std::fs::write(t.fonts().join("color.ttf"), crate::lua::text::fonts::color::tests::fixture(3, 0)).unwrap();
         expose(&h, t.fonts());
         h.lua
             .globals()
@@ -44,23 +32,14 @@ fn setup_color_grants(t: &Temp, controlled: bool, project: bool) -> (Host, Recei
             .unwrap()
             .get::<Table>("text")
             .unwrap()
-            .set(
-                "installed_fonts",
-                h.lua
-                    .globals()
-                    .get::<mlua::Function>("fixture_fonts")
-                    .unwrap(),
-            )
+            .set("installed_fonts", h.lua.globals().get::<mlua::Function>("fixture_fonts").unwrap())
             .unwrap();
     }
     let (client, rx) = ui::channel(ART_ID);
     h.lua.app_data_mut::<ui::Slot>().unwrap().client = Some(client);
     let (client, _) = crate::lua::bridge::channel(ART_ID);
     h.lua.app_data_mut::<Session>().unwrap().client = Some(client);
-    run(
-        &h,
-        &format!("{ART_MAIN}\nregister(plum.plugin);plum.plugin.__phase('ready')"),
-    );
+    run(&h, &format!("{ART_MAIN}\nregister(plum.plugin);plum.plugin.__phase('ready')"));
     if controlled {
         run(
             &h,
@@ -70,31 +49,24 @@ fn setup_color_grants(t: &Temp, controlled: bool, project: bool) -> (Host, Recei
     (h, rx)
 }
 fn image_rect(snapshot: &Snapshot) -> ([f64; 2], [f64; 2], Arc<crate::lua::ui::images::Resource>) {
-    let Kind::Canvas { primitives, .. } = &node(&snapshot.root, "glyph_canvas").unwrap().kind
-    else {
+    let Kind::Canvas { primitives, .. } = &node(&snapshot.root, "glyph_canvas").unwrap().kind else {
         panic!("Color canvas missing")
     };
     let images = primitives
         .iter()
         .filter_map(|p| {
-            if let Primitive::Image {
-                resource, min, max, ..
-            } = p
-            {
+            if let Primitive::Image { resource, min, max, .. } = p {
                 Some((*min, *max, resource.clone()))
             } else {
                 None
             }
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        images.len(),
-        1,
-        "All native layers must share one canvas image"
-    );
+    assert_eq!(images.len(), 1, "All native layers must share one canvas image");
     images.into_iter().next().unwrap()
 }
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn authored_color_panel_preserves_native_layers_aspect_input_preset_and_failed_preview() {
     let t = Temp::new();
     let (h, rx) = setup_color(&t, true);
@@ -105,12 +77,7 @@ fn authored_color_panel_preserves_native_layers_aspect_input_preset_and_failed_p
         vec![
             click("preview"),
             click("save_preset"),
-            Action {
-                kind: "resize",
-                id: "glyph_canvas",
-                value: InputValue::None,
-                wait: true,
-            },
+            Action { kind: "resize", id: "glyph_canvas", value: InputValue::None, wait: true },
             text("text", "two"),
             after_text("preview"),
             click("load_preset"),
@@ -118,22 +85,12 @@ fn authored_color_panel_preserves_native_layers_aspect_input_preset_and_failed_p
             click("close"),
         ],
     );
-    assert!(
-        node(&shots[1].root, "status")
-            .unwrap()
-            .label
-            .contains("3 layer glyphs")
-    );
+    assert!(node(&shots[1].root, "status").unwrap().label.contains("3 layer glyphs"));
     let (_, _, first) = image_rect(&shots[1]);
     let (min, max, resized) = image_rect(&shots[3]);
     assert!(Arc::ptr_eq(&first, &resized));
     assert!(((max[0] - min[0]) * 1000. - (max[1] - min[1]) * 250.).abs() < 1e-9);
-    assert!(
-        node(&shots[5].root, "status")
-            .unwrap()
-            .label
-            .contains("Previous preview retained")
-    );
+    assert!(node(&shots[5].root, "status").unwrap().label.contains("Previous preview retained"));
     let (_, _, failed) = image_rect(&shots[5]);
     assert!(Arc::ptr_eq(&first, &failed));
     drop(first);
@@ -147,6 +104,7 @@ fn authored_color_panel_preserves_native_layers_aspect_input_preset_and_failed_p
     clear(&h);
 }
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn reusable_authored_render_has_real_native_pixels_closes_fonts_and_keeps_exact_input() {
     let t = Temp::new();
     let (h, _) = setup_color(&t, true);
@@ -156,25 +114,15 @@ fn reusable_authored_render_has_real_native_pixels_closes_fonts_and_keeps_exact_
             "inspect_color_image",
             h.lua
                 .create_function(|lua, image: mlua::AnyUserData| {
-                    image
-                        .borrow::<crate::lua::images::LuaImage>()?
-                        .with_pixels(lua, |rgba| {
-                            assert_eq!((rgba.w, rgba.h), (64, 64));
-                            let count = rgba.px.iter().filter(|p| p[3] != 0).count();
-                            assert!(count > 100 && count < 4096);
-                            assert_eq!(rgba.px[0], [0; 4]);
-                            Ok(())
-                        })?;
-                    let fonts = lua
-                        .app_data_ref::<crate::lua::text::fonts::FontSlot>()
-                        .unwrap();
-                    assert!(
-                        fonts
-                            .0
-                            .iter()
-                            .filter_map(|w| w.upgrade())
-                            .all(|f| f.borrow().is_none())
-                    );
+                    image.borrow::<crate::lua::images::LuaImage>()?.with_pixels(lua, |rgba| {
+                        assert_eq!((rgba.w, rgba.h), (64, 64));
+                        let count = rgba.px.iter().filter(|p| p[3] != 0).count();
+                        assert!(count > 100 && count < 4096);
+                        assert_eq!(rgba.px[0], [0; 4]);
+                        Ok(())
+                    })?;
+                    let fonts = lua.app_data_ref::<crate::lua::text::fonts::FontSlot>().unwrap();
+                    assert!(fonts.0.iter().filter_map(|w| w.upgrade()).all(|f| f.borrow().is_none()));
                     Ok(())
                 })
                 .unwrap(),
@@ -191,24 +139,9 @@ fn reusable_authored_render_has_real_native_pixels_closes_fonts_and_keeps_exact_
 fn actual_installed_windows_color_font_is_rendered_by_authored_panel_without_musical_commit() {
     let t = Temp::new();
     let (h, rx) = setup_color(&t, false);
-    let shots = drive_command(
-        &h,
-        rx,
-        "color-laboratory",
-        vec![click("preview"), click("close")],
-    );
-    assert!(
-        node(&shots[1].root, "rendered")
-            .unwrap()
-            .label
-            .contains("Segoe UI Emoji")
-    );
-    assert!(
-        node(&shots[1].root, "status")
-            .unwrap()
-            .label
-            .contains("6 layer glyphs")
-    );
+    let shots = drive_command(&h, rx, "color-laboratory", vec![click("preview"), click("close")]);
+    assert!(node(&shots[1].root, "rendered").unwrap().label.contains("Segoe UI Emoji"));
+    assert!(node(&shots[1].root, "status").unwrap().label.contains("6 layer glyphs"));
     image_rect(&shots[1]);
     drop(shots);
     assert!(h.take_commits().is_none());
@@ -216,6 +149,7 @@ fn actual_installed_windows_color_font_is_rendered_by_authored_panel_without_mus
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn authored_catalog_and_cumulative_image_budgets_refuse_before_replacing_output() {
     let t = Temp::new();
     let (h, _) = setup_color(&t, true);
@@ -226,6 +160,7 @@ fn authored_catalog_and_cumulative_image_budgets_refuse_before_replacing_output(
     clear(&h);
 }
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn surface_cancellation_after_real_color_preview_keeps_saved_inputs_and_releases_resources() {
     let t = Temp::new();
     let (h, rx) = setup_color_grants(&t, true, true);
@@ -236,10 +171,7 @@ fn surface_cancellation_after_real_color_preview_keeps_saved_inputs_and_releases
     );
     let mut history = plumspirit_engine::history::History::new(Default::default());
     history.observe_ids(&d);
-    h.set_world(Some(crate::lua::handles::World::new(
-        Arc::new(d),
-        history.incarnations().snapshot(),
-    )));
+    h.set_world(Some(crate::lua::handles::World::new(Arc::new(d), history.incarnations().snapshot())));
     let path = t.root.join("data/config.json");
     let before = std::fs::read(&path).unwrap();
     let driver = std::thread::spawn(move || {
@@ -285,12 +217,7 @@ fn surface_cancellation_after_real_color_preview_keeps_saved_inputs_and_releases
             if let Some(s) = shared.snapshot()
                 && s.revision > rendered.revision
             {
-                assert!(
-                    node(&s.root, "status")
-                        .unwrap()
-                        .label
-                        .contains("staged for this project")
-                );
+                assert!(node(&s.root, "status").unwrap().label.contains("staged for this project"));
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(5));
@@ -299,23 +226,18 @@ fn surface_cancellation_after_real_color_preview_keeps_saved_inputs_and_releases
         shared.fail(ui::CANCELED);
     });
     h.lua.app_data_mut::<Session>().unwrap().interactive = true;
-    let result = h.run(
-        "cancel-color-panel.lua",
-        "plum.plugin.__run('color-laboratory',{})",
-    );
+    let result = h.run("cancel-color-panel.lua", "plum.plugin.__run('color-laboratory',{})");
     let joined = driver.join();
     assert_eq!(result.unwrap_err().category, crate::lua::Category::Canceled);
     joined.unwrap();
     assert_eq!(std::fs::read(path).unwrap(), before);
     assert!(h.take_commits().is_none());
-    assert!(
-        h.take_plugin_out().project_data.is_none(),
-        "Canceled capture must not publish project settings"
-    );
+    assert!(h.take_plugin_out().project_data.is_none(), "Canceled capture must not publish project settings");
     clear(&h);
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (isolated font shaping)")]
 fn authored_color_capture_is_bounded_plain_exact_rgba_and_pixel_preset_is_font_independent() {
     let t = Temp::new();
     let (h, _) = setup_color(&t, true);

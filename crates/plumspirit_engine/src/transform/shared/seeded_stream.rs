@@ -1,21 +1,17 @@
-//! `seeded_stream`: deterministic randomness for the new functions, on
-//! [`super::super::rng`] — every decision a pure function of the tool's
-//! seed, the function's own salt and a key (a note, a chord, a period, a
-//! region), never of the evaluation order, so the lazy Preview, the worker
-//! and Apply agree and editing one region leaves the others' choices alone.
+//! `seeded_stream`: deterministic randomness for the new functions, on [`super::super::rng`] — every decision a pure
+//! function of the tool's seed, the function's own salt and a key (a note, a chord, a period, a region), never of the
+//! evaluation order, so the lazy Preview, the worker and Apply agree and editing one region leaves the others' choices
+//! alone.
 //!
-//! * [`salt_of`] gives each function its own salt from its stable id
-//!   (`n09`), distinct from the shared [`super::super::rng::salt`]
-//!   constants: a new function never repeats an older one's dice.
-//! * [`stream`] is the generator for one key; [`region_seed`] derives a
-//!   region's own seed (seed lattices).
+//! * [`salt_of`] gives each function its own salt from its stable id (`n09`), distinct from the shared
+//!   [`super::super::rng::salt`] constants: a new function never repeats an older one's dice.
+//! * [`stream`] is the generator for one key; [`region_seed`] derives a region's own seed (seed lattices).
 //! * [`Rng::below`], [`Rng::shuffle`] and [`Rng::weighted`] are the draws
 //!   the designs use (unbiased ranges, permutations, weighted choices).
 
 pub use super::super::rng::{Rng, hash, mix, note_key};
 
-/// A function's salt from its stable id (FNV-1a, top bit set so it never
-/// equals a small shared salt).
+/// A function's salt from its stable id (FNV-1a, top bit set so it never equals a small shared salt).
 pub fn salt_of(id: &str) -> u64 {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;
     for b in id.bytes() {
@@ -25,9 +21,8 @@ pub fn salt_of(id: &str) -> u64 {
     h | 1 << 63
 }
 
-/// The generator for the decisions of kind `salt` about `key` (a note's
-/// [`note_key`], a chord's first note, a period or region index, …).
-/// No allocation: the same value as `hash(&[seed, salt, key…])`.
+/// The generator for the decisions of kind `salt` about `key` (a note's [`note_key`], a chord's first note, a period or
+/// region index, …). No allocation: the same value as `hash(&[seed, salt, key…])`.
 pub fn stream(seed: u64, salt: u64, key: &[u64]) -> Rng {
     let mut h = hash(&[seed, salt]);
     for &w in key {
@@ -36,9 +31,8 @@ pub fn stream(seed: u64, salt: u64, key: &[u64]) -> Rng {
     Rng::new(h)
 }
 
-/// The seed of region `index` (a bar, N bars, a marker section): what the
-/// region's own decisions are seeded with, so they do not depend on any
-/// other region.
+/// The seed of region `index` (a bar, N bars, a marker section): what the region's own decisions are seeded with, so
+/// they do not depend on any other region.
 pub fn region_seed(seed: u64, salt: u64, index: u64) -> u64 {
     hash(&[seed, salt, 0x5E6_10E, index])
 }
@@ -79,10 +73,7 @@ mod tests {
         for _ in 0..60_000 {
             hist[r.below(6) as usize] += 1;
         }
-        assert!(
-            hist.iter().all(|&h| (9_000..11_000).contains(&h)),
-            "{hist:?}"
-        );
+        assert!(hist.iter().all(|&h| (9_000..11_000).contains(&h)), "{hist:?}");
         assert_eq!(r.below(0), 0);
         assert_eq!(r.below(1), 0);
         // shuffle permutes.

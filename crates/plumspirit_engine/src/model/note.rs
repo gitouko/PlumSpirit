@@ -1,8 +1,7 @@
 //! Compact per-note attributes.
 //!
-//! Every note in PlumSpirit is stored as three primitive values inside a note chunk:
-//! `start_tick: u64`, `duration_ticks: u64` and one packed [`NoteAttrs`] `u32`.
-//! No note ever owns a heap allocation.
+//! Every note in PlumSpirit is stored as three primitive values inside a note chunk: `start_tick: u64`,
+//! `duration_ticks: u64` and one packed [`NoteAttrs`] `u32`. No note ever owns a heap allocation.
 
 use std::fmt;
 
@@ -18,10 +17,9 @@ pub const MAX_CHANNEL: u8 = 15;
 
 /// How a note's termination was (or will be) encoded in the MIDI stream.
 ///
-/// Standard MIDI Files allow two spellings of "note off": a real Note Off message
-/// (`0x8n key vel`) or a Note On with velocity zero (`0x9n key 0`). Black MIDI files
-/// frequently use the latter together with running status because it is smaller, so
-/// the importer records which spelling was used and the exporter reproduces it.
+/// Standard MIDI Files allow two spellings of "note off": a real Note Off message (`0x8n key vel`) or a Note On with
+/// velocity zero (`0x9n key 0`). Black MIDI files frequently use the latter together with running status because it is
+/// smaller, so the importer records which spelling was used and the exporter reproduces it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoteOffKind {
     /// `0x8n key off_velocity`
@@ -92,11 +90,7 @@ impl NoteAttrs {
     ///
     /// `velocity` must be 1..=127 because a Note On with velocity 0 is a note-off.
     pub fn new(
-        pitch: u8,
-        velocity: u8,
-        channel: u8,
-        off_velocity: u8,
-        off_kind: NoteOffKind,
+        pitch: u8, velocity: u8, channel: u8, off_velocity: u8, off_kind: NoteOffKind,
     ) -> Result<Self, NoteAttrsError> {
         if pitch > MAX_PITCH {
             return Err(NoteAttrsError::Pitch(pitch));
@@ -128,30 +122,35 @@ impl NoteAttrs {
         ))
     }
 
-    /// Like [`NoteAttrs::new`] with any pitch 0..=255 (v0.9 256-Key Mode;
-    /// pitches above 127 are not standard MIDI — the export boundary decides
-    /// what happens to them).
+    /// Like [`NoteAttrs::new`] with any pitch 0..=255 (v0.9 256-Key Mode; pitches above 127 are not standard MIDI — the
+    /// export boundary decides what happens to them).
     pub fn new_wide(
-        pitch: u8,
-        velocity: u8,
-        channel: u8,
-        off_velocity: u8,
-        off_kind: NoteOffKind,
+        pitch: u8, velocity: u8, channel: u8, off_velocity: u8, off_kind: NoteOffKind,
     ) -> Result<Self, NoteAttrsError> {
         let a = NoteAttrs::new(pitch & 0x7F, velocity, channel, off_velocity, off_kind)?;
         Ok(NoteAttrs((a.0 & !PITCH_BITS) | pitch_bits(pitch)))
     }
 
-    /// The same note with another note-off velocity / encoding (a Note On
-    /// velocity 0 termination has no off velocity), every other field kept —
-    /// what [`NoteAttrs::new_wide`] gives with this note's pitch, velocity and
-    /// channel (v1.0-beta1 B1-0161, the importer's note-off path).
+    /// Any pitch with values brought into their ranges (never fails): what a transform's note is stored as.
+    #[inline(always)]
+    pub(crate) fn clamped(pitch: u8, velocity: u8, channel: u8, off_velocity: u8, on_zero: bool, muted: bool) -> Self {
+        // A Note On velocity 0 termination has no velocity of its own.
+        let off = if on_zero { 0 } else { off_velocity.min(MAX_VELOCITY) };
+        NoteAttrs(
+            pitch_bits(pitch)
+                | (u32::from(velocity.clamp(1, MAX_VELOCITY)) << VELOCITY_SHIFT)
+                | (u32::from(channel.min(MAX_CHANNEL)) << CHANNEL_SHIFT)
+                | (u32::from(off) << OFF_VELOCITY_SHIFT)
+                | (u32::from(on_zero) << OFF_KIND_SHIFT)
+                | (u32::from(muted) << MUTED_SHIFT),
+        )
+    }
+
+    /// The same note with another note-off velocity / encoding (a Note On velocity 0 termination has no off velocity),
+    /// every other field kept — what [`NoteAttrs::new_wide`] gives with this note's pitch, velocity and channel
+    /// (v1.0-beta1 B1-0161, the importer's note-off path).
     #[inline]
-    pub fn with_note_off(
-        self,
-        off_velocity: u8,
-        off_kind: NoteOffKind,
-    ) -> Result<Self, NoteAttrsError> {
+    pub fn with_note_off(self, off_velocity: u8, off_kind: NoteOffKind) -> Result<Self, NoteAttrsError> {
         if off_velocity > MAX_VELOCITY {
             return Err(NoteAttrsError::OffVelocity(off_velocity));
         }
@@ -160,9 +159,7 @@ impl NoteAttrs {
             NoteOffKind::NoteOnZero => (0, 1),
         };
         let cleared = self.0 & !((MASK7 << OFF_VELOCITY_SHIFT) | (1 << OFF_KIND_SHIFT));
-        Ok(NoteAttrs(
-            cleared | (v << OFF_VELOCITY_SHIFT) | (k << OFF_KIND_SHIFT),
-        ))
+        Ok(NoteAttrs(cleared | (v << OFF_VELOCITY_SHIFT) | (k << OFF_KIND_SHIFT)))
     }
 
     /// Attributes used for notes drawn by the user in v0.1:
@@ -221,16 +218,11 @@ impl NoteAttrs {
 
     #[inline]
     pub fn off_kind(self) -> NoteOffKind {
-        if (self.0 >> OFF_KIND_SHIFT) & 1 == 1 {
-            NoteOffKind::NoteOnZero
-        } else {
-            NoteOffKind::NoteOff
-        }
+        if (self.0 >> OFF_KIND_SHIFT) & 1 == 1 { NoteOffKind::NoteOnZero } else { NoteOffKind::NoteOff }
     }
 
-    /// Returns a copy with a different MIDI pitch (0..=127). Only the pitch bits
-    /// change, so channel, velocities and the off encoding are preserved by
-    /// construction.
+    /// Returns a copy with a different MIDI pitch (0..=127). Only the pitch bits change, so channel, velocities and the
+    /// off encoding are preserved by construction.
     #[inline]
     pub fn with_pitch(self, pitch: u8) -> Result<Self, NoteAttrsError> {
         if pitch > MAX_PITCH {
@@ -272,9 +264,7 @@ impl NoteAttrs {
         if velocity == 0 || velocity > MAX_VELOCITY {
             return Err(NoteAttrsError::Velocity(velocity));
         }
-        Ok(NoteAttrs(
-            (self.0 & !(MASK7 << VELOCITY_SHIFT)) | (u32::from(velocity) << VELOCITY_SHIFT),
-        ))
+        Ok(NoteAttrs((self.0 & !(MASK7 << VELOCITY_SHIFT)) | (u32::from(velocity) << VELOCITY_SHIFT)))
     }
 
     /// Returns a copy on another MIDI channel (0..=15).
@@ -283,9 +273,7 @@ impl NoteAttrs {
         if channel > 15 {
             return Err(NoteAttrsError::Channel(channel));
         }
-        Ok(NoteAttrs(
-            (self.0 & !(MASK4 << CHANNEL_SHIFT)) | (u32::from(channel) << CHANNEL_SHIFT),
-        ))
+        Ok(NoteAttrs((self.0 & !(MASK4 << CHANNEL_SHIFT)) | (u32::from(channel) << CHANNEL_SHIFT)))
     }
 }
 
@@ -304,12 +292,10 @@ impl fmt::Debug for NoteAttrs {
 
 /// Stable identity of a PlumSpirit **subchannel** inside its track.
 ///
-/// Subchannels are application-level groups of notes (each has its own display
-/// colour and a *physical* MIDI channel for new notes). They are not MIDI channels:
-/// a track may have any number of them, while a note's physical channel stays
-/// 0–15 in [`NoteAttrs`]. The id is unique within its track and never reused for a
-/// different subchannel while one with that id exists; the user sees it as the
-/// subchannel *number* (`id + 1`). The first subchannel of every track is
+/// Subchannels are application-level groups of notes (each has its own display colour and a *physical* MIDI channel for
+/// new notes). They are not MIDI channels: a track may have any number of them, while a note's physical channel stays
+/// 0–15 in [`NoteAttrs`]. The id is unique within its track and never reused for a different subchannel while one with
+/// that id exists; the user sees it as the subchannel *number* (`id + 1`). The first subchannel of every track is
 /// [`SubchannelId::MAIN`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SubchannelId(pub u32);
@@ -326,9 +312,7 @@ impl SubchannelId {
 
     /// From a user-facing number (1 … 4,294,967,296).
     pub fn from_number(n: u64) -> Option<SubchannelId> {
-        n.checked_sub(1)
-            .and_then(|v| u32::try_from(v).ok())
-            .map(SubchannelId)
+        n.checked_sub(1).and_then(|v| u32::try_from(v).ok()).map(SubchannelId)
     }
 }
 
@@ -338,13 +322,30 @@ impl fmt::Display for SubchannelId {
     }
 }
 
-/// A self-contained note value used when notes move between containers
-/// (clipboard, batch insertion, transform jobs). Inside a track, notes are stored in
-/// structure-of-arrays chunks instead.
+/// What a note store can take in as a note without a conversion pass over the
+/// whole list first: a [`NoteRecord`] or a transform's working note.
+pub trait AsNote: Copy + Sync {
+    fn note(&self) -> NoteRecord;
+    fn start(&self) -> u64;
+}
+
+impl AsNote for NoteRecord {
+    #[inline(always)]
+    fn note(&self) -> NoteRecord {
+        *self
+    }
+
+    #[inline(always)]
+    fn start(&self) -> u64 {
+        self.start_tick
+    }
+}
+
+/// A self-contained note value used when notes move between containers (clipboard, batch insertion, transform jobs).
+/// Inside a track, notes are stored in structure-of-arrays chunks instead.
 ///
-/// Packed to 4-byte alignment: 28 bytes instead of 32 (v0.7 added `group`),
-/// so bulk buffers of records (prepare / clipboard / undo) stay small. Fields
-/// are read by value (no references to the packed `u64` fields).
+/// Packed to 4-byte alignment: 28 bytes instead of 32 (v0.7 added `group`), so bulk buffers of records (prepare /
+/// clipboard / undo) stay small. Fields are read by value (no references to the packed `u64` fields).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(C, packed(4))]
 pub struct NoteRecord {
@@ -361,19 +362,7 @@ impl NoteRecord {
     /// A note in the main subchannel.
     #[inline]
     pub fn new(start_tick: u64, duration_ticks: u64, attrs: NoteAttrs) -> Self {
-        NoteRecord {
-            start_tick,
-            duration_ticks,
-            attrs,
-            sub: SubchannelId::MAIN,
-            group: 0,
-        }
-    }
-
-    /// The same note in another subchannel.
-    #[inline]
-    pub fn in_sub(self, sub: SubchannelId) -> Self {
-        NoteRecord { sub, ..self }
+        NoteRecord { start_tick, duration_ticks, attrs, sub: SubchannelId::MAIN, group: 0 }
     }
 
     /// End tick (`start + duration`), or `None` if it would overflow `u64`.
@@ -388,9 +377,7 @@ impl NoteRecord {
 /// (scientific pitch notation). MIDI 0 is therefore "C-1" and 127 is "G9".
 pub const MIDDLE_C_OCTAVE: i32 = 4;
 
-const PITCH_CLASS_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+const PITCH_CLASS_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 /// True for pitches that are black keys on a piano keyboard.
 #[inline]
@@ -404,8 +391,7 @@ pub fn pitch_name(pitch: u8) -> String {
     format!("{}{}", PITCH_CLASS_NAMES[usize::from(pitch % 12)], octave)
 }
 
-/// Parses a MIDI pitch typed as a number (0–127) or a name such as `C4`,
-/// `F#-1`, `Bb3` (middle C = C4 = 60).
+/// Parses a MIDI pitch typed as a number (0–127) or a name such as `C4`, `F#-1`, `Bb3` (middle C = C4 = 60).
 pub fn parse_pitch(input: &str) -> Result<u8, String> {
     parse_pitch_in(input, super::project::KeyRange::Standard)
 }
@@ -442,11 +428,7 @@ pub fn parse_pitch_in(input: &str, keys: super::project::KeyRange) -> Result<u8,
         Some('b' | '♭') => (-1, &rest[rest.chars().next().map_or(0, char::len_utf8)..]),
         _ => (0, rest),
     };
-    let octave: i32 = octave
-        .trim()
-        .replace('\u{2212}', "-")
-        .parse()
-        .map_err(|_| bad())?;
+    let octave: i32 = octave.trim().replace('\u{2212}', "-").parse().map_err(|_| bad())?;
     let p = (octave + 1 - (MIDDLE_C_OCTAVE - 4)) * 12 + base + acc;
     u8::try_from(p).ok().filter(|&p| p <= top).ok_or_else(bad)
 }
@@ -457,8 +439,7 @@ pub fn pitch_labels() -> Vec<String> {
     (0..=MAX_PITCH_256).map(pitch_name).collect()
 }
 
-/// What hovering a key shows (v0.9 §063): its number and its name, e.g.
-/// `Key 60 · C4`, `Key 200 · G#15`.
+/// What hovering a key shows (v0.9 §063): its number and its name, e.g. `Key 60 · C4`, `Key 200 · G#15`.
 pub fn key_label(pitch: u8) -> String {
     format!("Key {pitch} · {}", pitch_name(pitch))
 }
@@ -467,25 +448,19 @@ pub fn key_label(pitch: u8) -> String {
 mod tests {
     use super::*;
 
-    /// v0.9 §036 / §058: true 256-key pitch in the same 32-bit word (bit 27
-    /// is the 8th pitch bit — no RAM cost); standard constructors keep the
-    /// MIDI range.
+    /// v0.9 §036 / §058: true 256-key pitch in the same 32-bit word (bit 27 is the 8th pitch bit — no RAM cost);
+    /// standard constructors keep the MIDI range.
     #[test]
     fn pitch_is_eight_bits_wide_and_every_other_field_survives() {
         assert_eq!(std::mem::size_of::<NoteAttrs>(), 4);
         for p in [0u8, 1, 60, 127, 128, 129, 200, 254, 255] {
             for kind in [NoteOffKind::NoteOff, NoteOffKind::NoteOnZero] {
-                let a = NoteAttrs::new_wide(p, 77, 9, 33, kind)
-                    .unwrap()
-                    .with_muted(true);
+                let a = NoteAttrs::new_wide(p, 77, 9, 33, kind).unwrap().with_muted(true);
                 assert_eq!(a.pitch(), p);
                 assert_eq!(a.velocity(), 77);
                 assert_eq!(a.channel(), 9);
                 assert_eq!(a.off_kind(), kind);
-                assert_eq!(
-                    a.off_velocity(),
-                    if kind == NoteOffKind::NoteOff { 33 } else { 0 }
-                );
+                assert_eq!(a.off_velocity(), if kind == NoteOffKind::NoteOff { 33 } else { 0 });
                 assert!(a.muted());
                 assert_eq!(a.is_extended(), p > MAX_PITCH);
                 assert_eq!(NoteAttrs::from_raw(a.raw()), Some(a));
@@ -500,18 +475,12 @@ mod tests {
             }
         }
         // The standard (MIDI) constructors and setter still refuse 128+.
-        assert_eq!(
-            NoteAttrs::new(128, 100, 0, 0, NoteOffKind::NoteOff),
-            Err(NoteAttrsError::Pitch(128))
-        );
+        assert_eq!(NoteAttrs::new(128, 100, 0, 0, NoteOffKind::NoteOff), Err(NoteAttrsError::Pitch(128)));
         let a = NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
         assert_eq!(a.with_pitch(200), Err(NoteAttrsError::Pitch(200)));
         // A standard note's raw word is unchanged from v0.8 (bit 27 clear).
         assert_eq!(a.raw() >> 27, 0);
-        assert_eq!(
-            NoteAttrs::new_wide(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-            a
-        );
+        assert_eq!(NoteAttrs::new_wide(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap(), a);
         // Reserved bits 28–31 are still refused.
         assert_eq!(NoteAttrs::from_raw(a.raw() | 1 << 28), None);
     }
@@ -532,9 +501,8 @@ mod tests {
         }
     }
 
-    /// v0.9 §058 / §063: in 256-Key Mode typed keys and names reach 255
-    /// (G#9 = 128 … D#20 = 255); every key's label parses back; the standard
-    /// range still refuses 128 with its own range in the sentence.
+    /// v0.9 §058 / §063: in 256-Key Mode typed keys and names reach 255 (G#9 = 128 … D#20 = 255); every key's label
+    /// parses back; the standard range still refuses 128 with its own range in the sentence.
     #[test]
     fn keys_above_127_parse_and_label_in_256_key_mode() {
         use super::super::project::KeyRange;
@@ -568,8 +536,7 @@ mod tests {
                         assert_eq!(a.off_kind(), NoteOffKind::NoteOff);
                         assert_eq!(NoteAttrs::from_raw(a.raw()), Some(a));
 
-                        let z =
-                            NoteAttrs::new(pitch, vel, ch, off, NoteOffKind::NoteOnZero).unwrap();
+                        let z = NoteAttrs::new(pitch, vel, ch, off, NoteOffKind::NoteOnZero).unwrap();
                         assert_eq!(z.off_kind(), NoteOffKind::NoteOnZero);
                         assert_eq!(z.off_velocity(), 0);
                         assert_eq!(z.pitch(), pitch);

@@ -1,7 +1,6 @@
-//! B1-0066: every tool control has a tooltip — the help text of its
-//! parameter, written from its kernel. Was a ratchet (1,866 controls without
-//! help at B1-S33 part 5); since part 6 none may be without help, and every
-//! help text is a short, complete sentence that says more than the label.
+//! B1-0066: every tool control has a tooltip — the help text of its parameter, written from its kernel. Was a ratchet
+//! (1,866 controls without help at B1-S33 part 5); since part 6 none may be without help, and every help text is a
+//! short, complete sentence that says more than the label.
 
 use plumspirit_engine::transform::definition::definitions;
 use std::collections::BTreeMap;
@@ -28,10 +27,7 @@ fn every_tool_control_has_help_text() {
     }
     let mut by_tool: Vec<(&str, usize)> = missing.iter().map(|(t, v)| (*t, v.len())).collect();
     by_tool.sort_by_key(|x| std::cmp::Reverse(x.1));
-    println!(
-        "{without} of {total} controls without help; most: {:?}",
-        &by_tool[..by_tool.len().min(25)]
-    );
+    println!("{without} of {total} controls without help; most: {:?}", &by_tool[..by_tool.len().min(25)]);
     let mut keys: BTreeMap<&str, usize> = BTreeMap::new();
     for v in missing.values() {
         for k in v {
@@ -47,20 +43,12 @@ fn every_tool_control_has_help_text() {
     let mut common: Vec<_> = keys.iter().filter(|(_, n)| **n > 3).collect();
     common.sort_by_key(|x| std::cmp::Reverse(*x.1));
     println!("{:?}", &common[..common.len().min(60)]);
-    assert!(
-        bad.is_empty(),
-        "help texts that are not sentences:\n{}",
-        bad.join("\n")
-    );
-    assert_eq!(
-        without, 0,
-        "{without} controls without help: every control needs a tooltip (B1-0066)"
-    );
+    assert!(bad.is_empty(), "help texts that are not sentences:\n{}", bad.join("\n"));
+    assert_eq!(without, 0, "{without} controls without help: every control needs a tooltip (B1-0066)");
 }
 
-/// Writing aid: `PLUMSPIRIT_HELP_TOOL=note_props cargo test -p
-/// plumspirit_engine --test b1_tooltips missing -- --ignored --nocapture`
-/// lists the tool's controls without help (key, label, function).
+/// Writing aid: `PLUMSPIRIT_HELP_TOOL=note_props cargo test -p plumspirit_engine --test b1_tooltips missing --
+/// --ignored --nocapture` lists the tool's controls without help (key, label, function).
 #[test]
 #[ignore = "writing aid"]
 fn missing_help_of_one_tool() {
@@ -74,11 +62,7 @@ fn missing_help_of_one_tool() {
         };
         for p in &d.params {
             if p.spec.help.trim().is_empty() {
-                let f = d
-                    .functions
-                    .iter()
-                    .find(|f| f.n == p.spec.adv)
-                    .map_or("", |f| f.name);
+                let f = d.functions.iter().find(|f| f.n == p.spec.adv).map_or("", |f| f.name);
                 println!("{want}\t{}\t{}\t{f}", p.spec.key, p.spec.label);
             }
         }

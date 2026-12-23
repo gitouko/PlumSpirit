@@ -1,12 +1,10 @@
-//! Variable-length quantities as used by Standard MIDI Files (7 bits per byte,
-//! most significant group first, continuation bit 0x80). SMF limits them to four
-//! bytes, i.e. values up to 0x0FFF_FFFF.
+//! Variable-length quantities as used by Standard MIDI Files (7 bits per byte, most significant group first,
+//! continuation bit 0x80). SMF limits them to four bytes, i.e. values up to 0x0FFF_FFFF.
 
 use crate::model::timing::MAX_DELTA_TICKS;
 
-/// Appends the VLQ encoding of `value`. Values above `0x0FFF_FFFF` are encoded with
-/// more than four groups, which is not valid SMF; callers must validate first
-/// (the exporter does, and reports an error instead of writing such values).
+/// Appends the VLQ encoding of `value`. Values above `0x0FFF_FFFF` are encoded with more than four groups, which is not
+/// valid SMF; callers must validate first (the exporter does, and reports an error instead of writing such values).
 pub fn write_vlq(value: u64, out: &mut Vec<u8>) {
     debug_assert!(value <= MAX_DELTA_TICKS, "VLQ value exceeds SMF limit");
     let mut groups = [0u8; 10];

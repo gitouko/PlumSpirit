@@ -13,11 +13,7 @@ pub(super) struct RasterSpan {
     pub last: u32,
 }
 pub(super) fn mask_spans(
-    lua: &Lua,
-    input: &Table,
-    width: u32,
-    height: u32,
-    check: &mut impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, input: &Table, width: u32, height: u32, check: &mut impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<(Vec<RasterSpan>, Reservation)> {
     raster::mask_spans(lua, input, width, height, check)
 }
@@ -54,9 +50,7 @@ fn coordinate(v: Value) -> mlua::Result<f64> {
         _ => return Err(bad("Geometry coordinates must be numbers.")),
     };
     if !n.is_finite() || n.abs() > 1e12 {
-        return Err(bad(
-            "Geometry coordinates must be finite within +/-1e12; use local offsets for large ticks.",
-        ));
+        return Err(bad("Geometry coordinates must be finite within +/-1e12; use local offsets for large ticks."));
     }
     Ok(n)
 }
@@ -87,18 +81,13 @@ fn points(lua: &Lua, t: &Table, output: usize) -> mlua::Result<(Vec<Pt>, Reserva
     let y = t.raw_get::<Table>("y")?;
     let n = x.raw_len();
     if n == 0 || n > MAX_POINTS || y.raw_len() != n {
-        return Err(stop(
-            Category::Budget,
-            "Geometry needs equal x/y columns with1–4096 points.",
-        ));
+        return Err(stop(Category::Budget, "Geometry needs equal x/y columns with1–4096 points."));
     }
     match t.raw_get::<Value>("count")? {
         Value::Nil => {}
         Value::Integer(count) if count == n as i64 => {}
         _ => {
-            return Err(bad(
-                "Geometry count must be an integer matching its columns.",
-            ));
+            return Err(bad("Geometry count must be an integer matching its columns."));
         }
     }
     array(lua, &x, n)?;
@@ -109,8 +98,7 @@ fn points(lua: &Lua, t: &Table, output: usize) -> mlua::Result<(Vec<Pt>, Reserva
         .reserve((n + output) * std::mem::size_of::<Pt>() + 1024)
         .map_err(|e| e.lua())?;
     let mut p = Vec::new();
-    p.try_reserve_exact(n)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded geometry."))?;
+    p.try_reserve_exact(n).map_err(|_| stop(Category::Memory, "Cannot allocate bounded geometry."))?;
     for i in 1..=n {
         if i % 64 == 0 {
             super::notes::check_budget(lua)?;
@@ -184,29 +172,27 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
     )?;
     g.set(
         "clip_segment",
-        lua.create_function(
-            |lua, (w, x0, y0, x1, y1): (Table, Value, Value, Value, Value)| {
-                super::notes::check_budget(lua)?;
-                let w = window(&w)?;
-                let p = (coordinate(x0)?, coordinate(y0)?);
-                let q = (coordinate(x1)?, coordinate(y1)?);
-                let Some((a, b)) = draw::clip_seg(&w, p, q) else {
-                    return Ok(None);
-                };
-                let t = lua.create_table()?;
-                for (k, v) in [
-                    ("x0", p.0 + (q.0 - p.0) * a),
-                    ("y0", p.1 + (q.1 - p.1) * a),
-                    ("x1", p.0 + (q.0 - p.0) * b),
-                    ("y1", p.1 + (q.1 - p.1) * b),
-                    ("t0", a),
-                    ("t1", b),
-                ] {
-                    t.raw_set(k, v)?;
-                }
-                Ok(Some(t))
-            },
-        )?,
+        lua.create_function(|lua, (w, x0, y0, x1, y1): (Table, Value, Value, Value, Value)| {
+            super::notes::check_budget(lua)?;
+            let w = window(&w)?;
+            let p = (coordinate(x0)?, coordinate(y0)?);
+            let q = (coordinate(x1)?, coordinate(y1)?);
+            let Some((a, b)) = draw::clip_seg(&w, p, q) else {
+                return Ok(None);
+            };
+            let t = lua.create_table()?;
+            for (k, v) in [
+                ("x0", p.0 + (q.0 - p.0) * a),
+                ("y0", p.1 + (q.1 - p.1) * a),
+                ("x1", p.0 + (q.0 - p.0) * b),
+                ("y1", p.1 + (q.1 - p.1) * b),
+                ("t0", a),
+                ("t1", b),
+            ] {
+                t.raw_set(k, v)?;
+            }
+            Ok(Some(t))
+        })?,
     )?;
     g.set(
         "polyline_length",
@@ -223,10 +209,7 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
             let segments = match count {
                 Value::Integer(n) if n >= 1 && n < MAX_POINTS as i64 => n as usize,
                 _ => {
-                    return Err(stop(
-                        Category::Budget,
-                        "Resampling needs an integer1–4095 segments.",
-                    ));
+                    return Err(stop(Category::Budget, "Resampling needs an integer1–4095 segments."));
                 }
             };
             let (p, _native) = points(lua, &t, segments + 1)?;

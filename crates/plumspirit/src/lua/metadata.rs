@@ -14,15 +14,12 @@ fn native(j: &Json) -> NativeValue {
     match j {
         Json::Null => NativeValue::Null,
         Json::Bool(b) => NativeValue::Bool(*b),
-        Json::Number(n) => n
-            .as_i64()
-            .map(NativeValue::Integer)
-            .unwrap_or_else(|| NativeValue::Number(n.as_f64().unwrap().to_bits())),
+        Json::Number(n) => {
+            n.as_i64().map(NativeValue::Integer).unwrap_or_else(|| NativeValue::Number(n.as_f64().unwrap().to_bits()))
+        }
         Json::String(s) => NativeValue::Text(s.clone()),
         Json::Array(a) => NativeValue::Array(a.iter().map(native).collect()),
-        Json::Object(a) => {
-            NativeValue::Object(a.iter().map(|(k, v)| (k.clone(), native(v))).collect())
-        }
+        Json::Object(a) => NativeValue::Object(a.iter().map(|(k, v)| (k.clone(), native(v))).collect()),
     }
 }
 fn lua_value(lua: &Lua, v: &NativeValue) -> mlua::Result<Value> {
@@ -54,12 +51,8 @@ fn target(lua: &Lua, value: &Value) -> mlua::Result<Target> {
         Resolved::Project(_) => Ok(Target::Project),
         Resolved::Track { track, .. } => Ok(Target::Track(track.id())),
         Resolved::Group(group) if !group.temporary => Ok(Target::Group(group.id)),
-        Resolved::Group(_) => Err(runtime(
-            "Temporary Groups cannot store persistent metadata.",
-        )),
-        _ => Err(runtime(
-            "Metadata supports Project, Track, Subtrack and permanent Group handles.",
-        )),
+        Resolved::Group(_) => Err(runtime("Temporary Groups cannot store persistent metadata.")),
+        _ => Err(runtime("Metadata supports Project, Track, Subtrack and permanent Group handles.")),
     })
 }
 fn get(lua: &Lua, t: Target) -> mlua::Result<(Value, Option<u32>)> {
@@ -73,10 +66,7 @@ fn get(lua: &Lua, t: Target) -> mlua::Result<(Value, Option<u32>)> {
 }
 pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
     let table = lua.create_table()?;
-    table.set(
-        "project",
-        lua.create_function(|lua, ()| get(lua, Target::Project))?,
-    )?;
+    table.set("project", lua.create_function(|lua, ()| get(lua, Target::Project))?)?;
     table.set(
         "get",
         lua.create_function(|lua, value: Value| {
@@ -86,22 +76,14 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
     )?;
     plum.set("metadata", table)
 }
-fn update(
-    lua: &Lua,
-    serial: u64,
-    target: Target,
-    record: Option<Record>,
-    expected: Option<u32>,
-) -> mlua::Result<()> {
+fn update(lua: &Lua, serial: u64, target: Target, record: Option<Record>, expected: Option<u32>) -> mlua::Result<()> {
     crate::lua::response::explicit_only(lua, "Custom metadata writes")?;
     require(lua, Capability::ReadProject)?;
     require(lua, Capability::EditMetadata)?;
     check_budget(lua)?;
     let id = owner(lua)?;
     {
-        let mut slot = lua
-            .app_data_mut::<TxSlot>()
-            .ok_or_else(|| runtime("Transactions unavailable."))?;
+        let mut slot = lua.app_data_mut::<TxSlot>().ok_or_else(|| runtime("Transactions unavailable."))?;
         if !slot.open.as_ref().is_some_and(|t| t.serial == serial) {
             return Err(runtime("This transaction is closed."));
         }
@@ -116,15 +98,10 @@ fn update(
         }
         let current = &w.doc.project().metadata;
         if expected.is_some_and(|v| current.get_at(&id, target).map_or(0, |r| r.version) != v) {
-            return Err(runtime(
-                "Metadata schema version changed; migration refused.",
-            ));
+            return Err(runtime("Metadata schema version changed; migration refused."));
         }
         // Reserve clone/history/staging overlap before creating any native copy.
-        let bytes = current
-            .heap_bytes()
-            .saturating_mul(8)
-            .saturating_add(8 * 1024 * 1024);
+        let bytes = current.heap_bytes().saturating_mul(8).saturating_add(8 * 1024 * 1024);
         let guard = lua
             .app_data_ref::<NativeBudget>()
             .ok_or_else(|| runtime("Metadata accounting unavailable."))?
@@ -136,18 +113,9 @@ fn update(
         Ok((table, guard))
     })?;
     let retained = table.heap_bytes().saturating_mul(4).saturating_add(1024);
-    apply(
-        lua,
-        serial,
-        Step::SetMetadata {
-            table: Box::new(table),
-        },
-        0,
-    )?;
+    apply(lua, serial, Step::SetMetadata { table: Box::new(table) }, 0)?;
     guard.shrink_to(retained);
-    let mut slot = lua
-        .app_data_mut::<TxSlot>()
-        .ok_or_else(|| runtime("Transactions unavailable."))?;
+    let mut slot = lua.app_data_mut::<TxSlot>().ok_or_else(|| runtime("Transactions unavailable."))?;
     slot.open
         .as_mut()
         .filter(|t| t.serial == serial)
@@ -162,70 +130,35 @@ fn parse_opts(opts: &Table) -> mlua::Result<(u32, Option<u32>)> {
     }
     let version = opts.raw_get::<u32>("version")?;
     if version == 0 {
-        return Err(runtime(
-            "Metadata version must be a positive32-bit integer.",
-        ));
+        return Err(runtime("Metadata version must be a positive32-bit integer."));
     }
     Ok((version, opts.raw_get::<Option<u32>>("expect_version")?))
 }
 pub(super) fn add_tx_methods<M: UserDataMethods<LuaTx>>(m: &mut M) {
-    m.add_method(
-        "set_metadata",
-        |lua, tx, (object, value, opts): (Value, Value, Table)| {
-            let t = target(lua, &object)?;
-            let (version, expected) = parse_opts(&opts)?;
-            let data = Payload::read(lua, value)?;
-            update(
-                lua,
-                tx.0,
-                t,
-                Some(Record {
-                    version,
-                    value: native(data.json()),
-                }),
-                expected,
-            )
-        },
-    );
-    m.add_method(
-        "remove_metadata",
-        |lua, tx, (object, opts): (Value, Option<Table>)| {
-            let t = target(lua, &object)?;
-            if opts.as_ref().is_some_and(|t| t.metatable().is_some()) {
-                return Err(runtime("Metadata options must be plain."));
-            }
-            let expected = opts
-                .map(|t| t.raw_get::<Option<u32>>("expect_version"))
-                .transpose()?
-                .flatten();
-            update(lua, tx.0, t, None, expected)
-        },
-    );
-    m.add_method(
-        "set_project_metadata",
-        |lua, tx, (value, opts): (Value, Table)| {
-            let (version, expected) = parse_opts(&opts)?;
-            let data = Payload::read(lua, value)?;
-            update(
-                lua,
-                tx.0,
-                Target::Project,
-                Some(Record {
-                    version,
-                    value: native(data.json()),
-                }),
-                expected,
-            )
-        },
-    );
+    m.add_method("set_metadata", |lua, tx, (object, value, opts): (Value, Value, Table)| {
+        let t = target(lua, &object)?;
+        let (version, expected) = parse_opts(&opts)?;
+        let data = Payload::read(lua, value)?;
+        update(lua, tx.0, t, Some(Record { version, value: native(data.json()) }), expected)
+    });
+    m.add_method("remove_metadata", |lua, tx, (object, opts): (Value, Option<Table>)| {
+        let t = target(lua, &object)?;
+        if opts.as_ref().is_some_and(|t| t.metatable().is_some()) {
+            return Err(runtime("Metadata options must be plain."));
+        }
+        let expected = opts.map(|t| t.raw_get::<Option<u32>>("expect_version")).transpose()?.flatten();
+        update(lua, tx.0, t, None, expected)
+    });
+    m.add_method("set_project_metadata", |lua, tx, (value, opts): (Value, Table)| {
+        let (version, expected) = parse_opts(&opts)?;
+        let data = Payload::read(lua, value)?;
+        update(lua, tx.0, Target::Project, Some(Record { version, value: native(data.json()) }), expected)
+    });
     m.add_method("remove_project_metadata", |lua, tx, opts: Option<Table>| {
         if opts.as_ref().is_some_and(|t| t.metatable().is_some()) {
             return Err(runtime("Metadata options must be plain."));
         }
-        let expected = opts
-            .map(|t| t.raw_get::<Option<u32>>("expect_version"))
-            .transpose()?
-            .flatten();
+        let expected = opts.map(|t| t.raw_get::<Option<u32>>("expect_version")).transpose()?.flatten();
         update(lua, tx.0, Target::Project, None, expected)
     });
 }

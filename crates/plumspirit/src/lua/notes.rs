@@ -1,19 +1,14 @@
 //! The Notes API (v1.0-beta1 B1-0029, `docs/LUA_API.md` "Notes").
 //!
-//! `t:notes{...}` (a track's own notes) and `c:notes{...}` (a clip content's)
-//! make a **query**: a filter evaluated when it is used, against the run's
-//! current world (the transaction's working copy while one is open). Reads
-//! stream through an immutable snapshot of the notes (shared chunks, no copy):
-//! `q:count()` counts exactly, `q:batches(n)` hands out struct-of-arrays
-//! tables of up to `n` notes, `q:each()` one note table at a time,
-//! `q:handles(n)` note handles. Native loops check the run's cancellation and
-//! time budget every [`CHECK_NOTES`] notes. Writes take a query (`lua/tx.rs`).
+//! `t:notes{...}` (a track's own notes) and `c:notes{...}` (a clip content's) make a **query**: a filter evaluated when
+//! it is used, against the run's current world (the transaction's working copy while one is open). Reads stream through
+//! an immutable snapshot of the notes (shared chunks, no copy): `q:count()` counts exactly, `q:batches(n)` hands out
+//! struct-of-arrays tables of up to `n` notes, `q:each()` one note table at a time, `q:handles(n)` note handles. Native
+//! loops check the run's cancellation and time budget every [`CHECK_NOTES`] notes. Writes take a query (`lua/tx.rs`).
 
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
 use plumspirit_engine::editor::NoteTarget;
-use plumspirit_engine::model::{
-    ContentId, ContentRef, NoteRecord, NoteStore, PlumDocument, SubchannelId, TrackId,
-};
+use plumspirit_engine::model::{ContentId, ContentRef, NoteRecord, NoteStore, PlumDocument, SubchannelId, TrackId};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -43,9 +38,7 @@ pub(super) struct Budget {
 /// Fails with the `budget` category when `more` notes would take the run's
 /// transactions past their output budget (`already`: created so far).
 pub fn check_output(lua: &Lua, already: u64, more: u64) -> mlua::Result<()> {
-    let mut max = lua
-        .app_data_ref::<Budget>()
-        .map_or(u64::MAX, |b| b.max_output_notes);
+    let mut max = lua.app_data_ref::<Budget>().map_or(u64::MAX, |b| b.max_output_notes);
     if super::reactive::responding(lua) {
         max = max.min(super::response::MAX_NOTES);
     }
@@ -74,10 +67,7 @@ pub fn check_budget(lua: &Lua) -> mlua::Result<()> {
     if d != 0 && now > d {
         return Err(stop(
             Category::TimeLimit,
-            format!(
-                "the script ran longer than {:.1} s and was stopped",
-                b.seconds
-            ),
+            format!("the script ran longer than {:.1} s and was stopped", b.seconds),
         ));
     }
     Ok(())
@@ -179,10 +169,7 @@ impl Filter {
                     }
                     Ok(Some((a as u8, b as u8)))
                 }
-                other => Err(runtime(format!(
-                    "{name} must be a number or {{low, high}}, not {}.",
-                    other.type_name()
-                ))),
+                other => Err(runtime(format!("{name} must be a number or {{low, high}}, not {}.", other.type_name()))),
             }
         };
         if let Some(k) = pair("keys", 0, 255)? {
@@ -200,9 +187,9 @@ impl Filter {
             );
         }
         if let Some(s) = t.get::<Option<i64>>("subchannel")? {
-            f.subchannel = Some(u32::try_from(s).map_err(|_| {
-                runtime(format!("subchannel must be a subchannel id; {s} is not."))
-            })?);
+            f.subchannel = Some(
+                u32::try_from(s).map_err(|_| runtime(format!("subchannel must be a subchannel id; {s} is not.")))?,
+            );
         }
         f.group = t
             .raw_get::<Option<i64>>("group")?
@@ -237,9 +224,7 @@ impl Host {
 
     /// The engine's edit target in `doc`.
     pub fn target(self, doc: &PlumDocument) -> Result<NoteTarget, String> {
-        let host = doc
-            .index_of(self.track)
-            .ok_or_else(|| "That track no longer exists.".to_owned())?;
+        let host = doc.index_of(self.track).ok_or_else(|| "That track no longer exists.".to_owned())?;
         Ok(match self.content {
             None => NoteTarget::Track(host),
             Some(content) => NoteTarget::Content { host, content },
@@ -254,10 +239,7 @@ impl Host {
 /// The host of a track or clip content handle.
 pub fn host_of(lua: &Lua, h: &Handle) -> mlua::Result<Host> {
     with_world(lua, h, |w, r| match r {
-        Resolved::Track { track, .. } => Ok(Host {
-            track: track.id(),
-            content: None,
-        }),
+        Resolved::Track { track, .. } => Ok(Host { track: track.id(), content: None }),
         Resolved::Content(c) => {
             let track = h
                 .content_host()
@@ -270,10 +252,7 @@ pub fn host_of(lua: &Lua, h: &Handle) -> mlua::Result<Host> {
                         .map(|p| p.track)
                 })
                 .ok_or_else(|| runtime("This clip content is on no track."))?;
-            Ok(Host {
-                track,
-                content: Some(c.id),
-            })
+            Ok(Host { track, content: Some(c.id) })
         }
         _ => Err(runtime(format!(
             "notes() is available on track and clip content handles, not on a {} handle.",
@@ -282,8 +261,7 @@ pub fn host_of(lua: &Lua, h: &Handle) -> mlua::Result<Host> {
     })
 }
 
-/// A matching note: its rank (0-based position in stored order), values and
-/// selection.
+/// A matching note: its rank (0-based position in stored order), values and selection.
 #[derive(Clone, Copy, Debug)]
 pub struct Hit {
     pub rank: usize,
@@ -291,8 +269,7 @@ pub struct Hit {
     pub selected: bool,
 }
 
-/// A resumable walk over the notes a filter selects, on an immutable
-/// snapshot (shared chunks).
+/// A resumable walk over the notes a filter selects, on an immutable snapshot (shared chunks).
 pub struct Cursor {
     snap: plumspirit_engine::model::NoteSnapshot,
     pos: plumspirit_engine::model::note_store::SnapshotPos,
@@ -313,11 +290,8 @@ impl Cursor {
         let pos = snap.lower_bound(filter.t0);
         let end = filter.t1.map(|t1| snap.lower_bound(t1.max(filter.t0)));
         let rank = snap.count_in(0, filter.t0);
-        let selected = if filter.selected_only {
-            store.selected_ranks().runs().collect()
-        } else {
-            store_selected_runs(store)
-        };
+        let selected =
+            if filter.selected_only { store.selected_ranks().runs().collect() } else { store_selected_runs(store) };
         Cursor {
             snap,
             pos,
@@ -364,8 +338,7 @@ impl Cursor {
         false
     }
 
-    /// The next matching note, visiting at most `budget` notes (`Err(())`
-    /// when the budget ran out first: call again).
+    /// The next matching note, visiting at most `budget` notes (`Err(())` when the budget ran out first: call again).
     pub fn next_hit(&mut self, budget: &mut usize) -> Result<Option<Hit>, ()> {
         loop {
             if self.end == Some(self.pos) {
@@ -388,22 +361,14 @@ impl Cursor {
             if self.filter.selected_only && !selected {
                 continue;
             }
-            return Ok(Some(Hit {
-                rank,
-                rec,
-                selected,
-            }));
+            return Ok(Some(Hit { rank, rec, selected }));
         }
     }
 }
 
 /// The selected ranks of a store as runs (for the `selected` field).
 fn store_selected_runs(store: &NoteStore) -> Vec<(usize, usize)> {
-    if store.selected_count() == 0 {
-        Vec::new()
-    } else {
-        store.selected_ranks().runs().collect()
-    }
+    if store.selected_count() == 0 { Vec::new() } else { store.selected_ranks().runs().collect() }
 }
 
 /// Only automatic iterators are job-scoped. Legacy API01 iterators retain
@@ -428,14 +393,9 @@ fn register_automatic_cursor(lua: &Lua, state: &Arc<Mutex<Option<Cursor>>>) -> m
     if lua.app_data_ref::<AutomaticCursors>().is_none() {
         lua.set_app_data(AutomaticCursors::default());
     }
-    let mut cursors = lua
-        .app_data_mut::<AutomaticCursors>()
-        .expect("automatic cursor registry");
+    let mut cursors = lua.app_data_mut::<AutomaticCursors>().expect("automatic cursor registry");
     if cursors.0.len() >= 32 {
-        return Err(stop(
-            Category::Budget,
-            "An automatic response may create at most 32 note iterators.",
-        ));
+        return Err(stop(Category::Budget, "An automatic response may create at most 32 note iterators."));
     }
     cursors.0.push(Arc::downgrade(state));
     Ok(())
@@ -450,9 +410,7 @@ pub fn collect(lua: &Lua, store: &NoteStore, filter: &Filter) -> mlua::Result<Ve
         loop {
             match c.next_hit(&mut budget) {
                 Ok(Some(h)) => {
-                    if super::reactive::responding(lua)
-                        && out.len() >= super::response::MAX_NOTES as usize
-                    {
+                    if super::reactive::responding(lua) && out.len() >= super::response::MAX_NOTES as usize {
                         return Err(stop(
                             Category::Budget,
                             "An automatic note mutation query may match at most 100,000 notes.",
@@ -515,31 +473,23 @@ pub struct LuaNoteQuery {
 
 /// The query's host and notes in the current world.
 fn resolve<R>(
-    lua: &Lua,
-    q: &LuaNoteQuery,
-    f: impl FnOnce(&World, Host, &NoteStore) -> mlua::Result<R>,
+    lua: &Lua, q: &LuaNoteQuery, f: impl FnOnce(&World, Host, &NoteStore) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
     let host = host_of(lua, &q.host)?;
     let w = current_world(lua).ok_or_else(|| runtime("No project is open."))?;
-    let store = host
-        .notes(&w.doc)
-        .ok_or_else(|| runtime("Those notes no longer exist."))?;
+    let store = host.notes(&w.doc).ok_or_else(|| runtime("Those notes no longer exist."))?;
     f(&w, host, store)
 }
 
 /// The hits of a query in the current world, with its host (writes use it).
 pub fn evaluate(lua: &Lua, q: &LuaNoteQuery) -> mlua::Result<(Host, Vec<Hit>)> {
-    resolve(lua, q, |_, host, store| {
-        Ok((host, collect(lua, store, &q.filter)?))
-    })
+    resolve(lua, q, |_, host, store| Ok((host, collect(lua, store, &q.filter)?)))
 }
 
 impl UserData for LuaNoteQuery {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("count", |lua, this, ()| {
-            resolve(lua, this, |_, _, store| {
-                Ok(count(lua, store, &this.filter)? as i64)
-            })
+            resolve(lua, this, |_, _, store| Ok(count(lua, store, &this.filter)? as i64))
         });
         m.add_method("batches", |lua, this, arg: Value| {
             // `q:batches(n)` or `q:batches{size = n, columns = {...}}`.
@@ -565,20 +515,14 @@ impl UserData for LuaNoteQuery {
                 Some(n) => usize::try_from(n)
                     .ok()
                     .filter(|&n| (1..=MAX_BATCH).contains(&n))
-                    .ok_or_else(|| {
-                        runtime(format!("A batch holds 1 - {MAX_BATCH} notes; {n} is not."))
-                    })?,
+                    .ok_or_else(|| runtime(format!("A batch holds 1 - {MAX_BATCH} notes; {n} is not.")))?,
             };
             let host = host_of(lua, &this.host)?;
-            let cursor = resolve(lua, this, |_, _, store| {
-                Cursor::accounted(lua, store, this.filter.clone())
-            })?;
+            let cursor = resolve(lua, this, |_, _, store| Cursor::accounted(lua, store, this.filter.clone()))?;
             let state = Arc::new(Mutex::new(Some(cursor)));
             register_automatic_cursor(lua, &state)?;
             lua.create_function(move |lua, ()| {
-                let mut guard = state
-                    .lock()
-                    .map_err(|_| stop(Category::Internal, "the note iterator failed"))?;
+                let mut guard = state.lock().map_err(|_| stop(Category::Internal, "the note iterator failed"))?;
                 let Some(c) = guard.as_mut() else {
                     return Ok(Value::Nil);
                 };
@@ -615,25 +559,16 @@ impl UserData for LuaNoteQuery {
             })
         });
         m.add_method("each", |lua, this, opts: Option<Table>| {
-            let columns = match opts
-                .as_ref()
-                .map(|t| t.get::<Option<Table>>("columns"))
-                .transpose()?
-                .flatten()
-            {
+            let columns = match opts.as_ref().map(|t| t.get::<Option<Table>>("columns")).transpose()?.flatten() {
                 Some(c) => Some(Columns::parse(&c)?),
                 None => None,
             };
             let host = host_of(lua, &this.host)?;
-            let cursor = resolve(lua, this, |_, _, store| {
-                Cursor::accounted(lua, store, this.filter.clone())
-            })?;
+            let cursor = resolve(lua, this, |_, _, store| Cursor::accounted(lua, store, this.filter.clone()))?;
             let state = Arc::new(Mutex::new(Some(cursor)));
             register_automatic_cursor(lua, &state)?;
             lua.create_function(move |lua, ()| {
-                let mut guard = state
-                    .lock()
-                    .map_err(|_| stop(Category::Internal, "the note iterator failed"))?;
+                let mut guard = state.lock().map_err(|_| stop(Category::Internal, "the note iterator failed"))?;
                 let Some(c) = guard.as_mut() else {
                     return Ok(Value::Nil);
                 };
@@ -710,22 +645,8 @@ struct Columns(u16);
 
 impl Columns {
     const NAMES: [&'static str; 16] = [
-        "start",
-        "gate",
-        "key",
-        "velocity",
-        "channel",
-        "subchannel",
-        "selected",
-        "index",
-        "muted",
-        "off_kind",
-        "off_velocity",
-        "group",
-        "locked",
-        "track_id",
-        "content_id",
-        "host_kind",
+        "start", "gate", "key", "velocity", "channel", "subchannel", "selected", "index", "muted", "off_kind",
+        "off_velocity", "group", "locked", "track_id", "content_id", "host_kind",
     ];
     const ALL: Columns = Columns(0xFF);
 
@@ -737,39 +658,26 @@ impl Columns {
         let mut bits = 0u16;
         for name in t.clone().sequence_values::<String>() {
             let name = name?;
-            let i = Columns::NAMES
-                .iter()
-                .position(|&n| n == name)
-                .ok_or_else(|| {
-                    runtime(format!(
-                        "There is no column \u{201C}{name}\u{201D} ({}).",
-                        Columns::NAMES.join(", ")
-                    ))
-                })?;
+            let i = Columns::NAMES.iter().position(|&n| n == name).ok_or_else(|| {
+                runtime(format!("There is no column \u{201C}{name}\u{201D} ({}).", Columns::NAMES.join(", ")))
+            })?;
             bits |= 1 << i;
         }
         Ok(Columns(bits))
     }
 }
 
-/// Struct-of-arrays table of `hits` with the asked `columns` (each built in
-/// one pass with a pre-sized array).
+/// Struct-of-arrays table of `hits` with the asked `columns` (each built in one pass with a pre-sized array).
 fn batch_table(lua: &Lua, hits: &[Hit], columns: Columns, host: Host) -> mlua::Result<Table> {
     let t = lua.create_table_with_capacity(0, 9)?;
     // Ticks past 2^63 - 1 cannot reach a script: refuse the batch once.
-    if hits.iter().any(|h| {
-        h.rec.start_tick > ticks::MAX_LUA_TICK || h.rec.duration_ticks > ticks::MAX_LUA_TICK
-    }) {
+    if hits.iter().any(|h| h.rec.start_tick > ticks::MAX_LUA_TICK || h.rec.duration_ticks > ticks::MAX_LUA_TICK) {
         return Err(runtime(
             "A note tick is past 2^63 - 1, the largest Lua integer, and cannot be given to a script exactly.",
         ));
     }
     t.raw_set("count", hits.len() as i64)?;
-    let world = if columns.has(12) {
-        current_world(lua)
-    } else {
-        None
-    };
+    let world = if columns.has(12) { current_world(lua) } else { None };
     let ints = |f: &dyn Fn(&Hit) -> i64| lua.create_sequence_from(hits.iter().map(f));
     for (i, name) in Columns::NAMES.iter().enumerate() {
         if !columns.has(i) {
@@ -791,20 +699,14 @@ fn batch_table(lua: &Lua, hits: &[Hit], columns: Columns, host: Host) -> mlua::R
             }))?,
             10 => ints(&|h| i64::from(h.rec.attrs.off_velocity()))?,
             11 => ints(&|h| i64::from(h.rec.group))?,
-            12 => lua.create_sequence_from(hits.iter().map(|h| {
-                world
-                    .as_ref()
-                    .is_some_and(|w| w.doc.project().groups.locked(h.rec.group))
-            }))?,
+            12 => lua.create_sequence_from(
+                hits.iter().map(|h| world.as_ref().is_some_and(|w| w.doc.project().groups.locked(h.rec.group))),
+            )?,
             13 => ints(&|_| i64::from(host.track.0))?,
             14 => ints(&|_| host.content.map_or(0, |c| i64::from(c.0)))?,
-            _ => lua.create_sequence_from(hits.iter().map(|_| {
-                if host.content.is_some() {
-                    "clip_content"
-                } else {
-                    "track"
-                }
-            }))?,
+            _ => lua.create_sequence_from(
+                hits.iter().map(|_| if host.content.is_some() { "clip_content" } else { "track" }),
+            )?,
         };
         t.raw_set(*name, col)?;
     }
@@ -824,23 +726,15 @@ pub fn add_methods<M: UserDataMethods<LuaHandle>>(m: &mut M) {
                 (a, b) => a.or(b),
             };
             host_of(lua, &content)?;
-            return Ok(LuaNoteQuery {
-                host: content,
-                filter,
-            });
+            return Ok(LuaNoteQuery { host: content, filter });
         }
         // Checks the handle and the family now, not at first use.
         host_of(lua, &this.0)?;
-        Ok(LuaNoteQuery {
-            host: this.0.clone(),
-            filter,
-        })
+        Ok(LuaNoteQuery { host: this.0.clone(), filter })
     });
 }
 
 /// `SubchannelId` of a script value.
 pub fn subchannel_id(v: i64) -> mlua::Result<SubchannelId> {
-    u32::try_from(v)
-        .map(SubchannelId)
-        .map_err(|_| runtime(format!("A subchannel id is 0 - 4294967295; {v} is not.")))
+    u32::try_from(v).map(SubchannelId).map_err(|_| runtime(format!("A subchannel id is 0 - 4294967295; {v} is not.")))
 }

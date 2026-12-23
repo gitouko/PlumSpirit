@@ -1,8 +1,6 @@
-//! Text shapes (text.py): typed text turned into a custom shape of the
-//! letters' outlines. The notes only need the shape's stored strokes and
-//! settings (`text_polys`, `threshold_spans`); laying out new text needs a
-//! font (`FontSource`, given by the app: installed fonts read with skrifa
-//! instead of Spiderweb's Windows GDI).
+//! Text shapes (text.py): typed text turned into a custom shape of the letters' outlines. The notes only need the
+//! shape's stored strokes and settings (`text_polys`, `threshold_spans`); laying out new text needs a font
+//! (`FontSource`, given by the app: installed fonts read with skrifa instead of Spiderweb's Windows GDI).
 
 use super::np::{dist, hypot, py_sum, pyround};
 use super::paths::P;
@@ -31,38 +29,22 @@ pub fn clean_text(tx: &Value) -> Option<Value> {
         return None;
     }
     let mut out = Value::obj();
-    out.set(
-        "text",
-        Value::Str(
-            tx.get("text")
-                .map_or_else(String::new, super::pattern::py_str),
-        ),
-    );
+    out.set("text", Value::Str(tx.get("text").map_or_else(String::new, super::pattern::py_str)));
     let font = match tx.get("font").filter(|f| f.truthy()) {
         Some(f) => super::pattern::py_str(f),
         None => "Arial".to_owned(),
     };
     out.set("font", Value::Str(font));
     let mut nums = Vec::new();
-    for (key, d) in [
-        ("size", 24.0),
-        ("tracking", 0.0),
-        ("leading", 100.0),
-        ("threshold", 50.0),
-        ("grow", 0.0),
-    ] {
+    for (key, d) in [("size", 24.0), ("tracking", 0.0), ("leading", 100.0), ("threshold", 50.0), ("grow", 0.0)] {
         let v = match tx.get(key) {
             None => d,
             Some(v) => fnum(v)?,
         };
         nums.push((key, v));
     }
-    let unit = super::gets(tx, "unit")
-        .filter(|u| UNITS.contains(u))
-        .unwrap_or("font");
-    let align = super::gets(tx, "align")
-        .filter(|u| TEXT_ALIGNS.contains(u))
-        .unwrap_or("left");
+    let unit = super::gets(tx, "unit").filter(|u| UNITS.contains(u)).unwrap_or("font");
+    let align = super::gets(tx, "align").filter(|u| TEXT_ALIGNS.contains(u)).unwrap_or("left");
     let weight = match tx.get("weight") {
         None => 400,
         Some(v) => inum(v)?,
@@ -70,23 +52,14 @@ pub fn clean_text(tx: &Value) -> Option<Value> {
     .clamp(1, 1000);
     let italic = tx.get("italic").is_some_and(Value::truthy);
     for (key, v) in nums {
-        let v = if key == "threshold" {
-            pmin(100.0, pmax(0.0, v))
-        } else {
-            v
-        };
+        let v = if key == "threshold" { pmin(100.0, pmax(0.0, v)) } else { v };
         out.set(key, Value::Num(v));
     }
     out.set("unit", Value::Str(unit.to_owned()));
     out.set("align", Value::Str(align.to_owned()));
     out.set("weight", Value::Num(weight as f64));
     out.set("italic", Value::Bool(italic));
-    let bbox: Vec<f64> = tx
-        .get("bbox")?
-        .as_arr()?
-        .iter()
-        .map(fnum)
-        .collect::<Option<Vec<f64>>>()?;
+    let bbox: Vec<f64> = tx.get("bbox")?.as_arr()?.iter().map(fnum).collect::<Option<Vec<f64>>>()?;
     let or = |v: f64, d: f64| if v == 0.0 { d } else { v };
     let cap = or(
         match tx.get("cap") {
@@ -111,16 +84,10 @@ pub fn clean_text(tx: &Value) -> Option<Value> {
     if bbox.len() != 4 {
         return None;
     }
-    out.set(
-        "bbox",
-        Value::Arr(bbox.into_iter().map(Value::Num).collect()),
-    );
+    out.set("bbox", Value::Arr(bbox.into_iter().map(Value::Num).collect()));
     out.set("cap", Value::Num(cap));
     out.set("k", Value::Num(k));
-    out.set(
-        "holes",
-        Value::Arr(holes.into_iter().map(|h| Value::Num(h as f64)).collect()),
-    );
+    out.set("holes", Value::Arr(holes.into_iter().map(|h| Value::Num(h as f64)).collect()));
     // PlumSpirit's text styles (kept for retyping; the notes only use the
     // strokes): underline, strikeout, capitalisation.
     for key in ["underline", "strike"] {
@@ -175,21 +142,14 @@ pub fn flatten(pts: &[P], tol: f64) -> Vec<P> {
     while i + 3 < pts.len() {
         let (p0, p1, p2, p3) = (pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
         let bend = pmax(line_dist(p1, p0, p3), line_dist(p2, p0, p3));
-        let n: i64 = if bend < 1e-9 {
-            1
-        } else {
-            (((bend / tol).sqrt() * 2.0).ceil() as i64).clamp(2, 24)
-        };
+        let n: i64 = if bend < 1e-9 { 1 } else { (((bend / tol).sqrt() * 2.0).ceil() as i64).clamp(2, 24) };
         for k in 1..=n {
             let t = k as f64 / n as f64;
             let a = (1.0 - t).powf(3.0);
             let b = 3.0 * (1.0 - t).powf(2.0) * t;
             let c = 3.0 * (1.0 - t) * t * t;
             let d = t.powf(3.0);
-            out.push([
-                a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0],
-                a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1],
-            ]);
+            out.push([a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]]);
         }
         i += 3;
     }
@@ -198,10 +158,7 @@ pub fn flatten(pts: &[P], tol: f64) -> Vec<P> {
 
 /// Signed area (Python's compensated `sum`).
 pub fn area(poly: &[P]) -> f64 {
-    py_sum(
-        poly.windows(2)
-            .map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]),
-    ) / 2.0
+    py_sum(poly.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1])) / 2.0
 }
 
 pub fn winding(poly: &[P], x: f64, y: f64) -> i64 {
@@ -215,8 +172,7 @@ pub fn winding(poly: &[P], x: f64, y: f64) -> i64 {
     w
 }
 
-/// Which contours are holes (inside an odd number of the same letter's
-/// other contours).
+/// Which contours are holes (inside an odd number of the same letter's other contours).
 pub fn find_holes(contours: &[(usize, Vec<P>)]) -> Vec<usize> {
     let flat: Vec<Vec<P>> = contours.iter().map(|(_, c)| flatten(c, 0.004)).collect();
     let mut holes = Vec::new();
@@ -236,10 +192,8 @@ pub fn find_holes(contours: &[(usize, Vec<P>)]) -> Vec<usize> {
 
 /// A closed polygon grown by d (negative: shrunk), sharp corners bevelled.
 pub fn offset(poly: &[P], d: f64) -> Vec<P> {
-    let pts: Vec<P> = (0..poly.len().saturating_sub(1))
-        .filter(|&i| dist(poly[i], poly[i + 1]) > 1e-9)
-        .map(|i| poly[i])
-        .collect();
+    let pts: Vec<P> =
+        (0..poly.len().saturating_sub(1)).filter(|&i| dist(poly[i], poly[i + 1]) > 1e-9).map(|i| poly[i]).collect();
     let n = pts.len();
     if n < 3 {
         return poly.to_vec();
@@ -272,8 +226,7 @@ pub fn offset(poly: &[P], d: f64) -> Vec<P> {
     out
 }
 
-/// The letters' outlines as closed polygons in beats / pitch, grown by the
-/// grow setting.
+/// The letters' outlines as closed polygons in beats / pitch, grown by the grow setting.
 pub fn text_polys(sh: &Value) -> Vec<Vec<P>> {
     let tx = sh.get("text").expect("text");
     let p = super::shape_pts(sh);
@@ -286,35 +239,20 @@ pub fn text_polys(sh: &Value) -> Vec<Vec<P>> {
             polys.push(Vec::new());
             continue;
         }
-        polys.push(
-            flatten(&pts, 0.002)
-                .iter()
-                .map(|&[u, v]| [b0 + u * ub + v * vb, p0 + u * up + v * vp])
-                .collect(),
-        );
+        polys.push(flatten(&pts, 0.002).iter().map(|&[u, v]| [b0 + u * ub + v * vb, p0 + u * up + v * vp]).collect());
     }
     let grow = tx.get("grow").and_then(fnum).unwrap_or(0.0);
     if grow != 0.0 {
         let k = tx.get("k").and_then(fnum).unwrap_or(1.0);
-        let holes: Vec<i64> = tx
-            .get("holes")
-            .and_then(Value::as_arr)
-            .map(|a| a.iter().filter_map(inum).collect())
-            .unwrap_or_default();
+        let holes: Vec<i64> =
+            tx.get("holes").and_then(Value::as_arr).map(|a| a.iter().filter_map(inum).collect()).unwrap_or_default();
         polys = polys
             .iter()
             .enumerate()
             .map(|(i, poly)| {
                 let scaled: Vec<P> = poly.iter().map(|&[b, p]| [b / k, p]).collect();
-                let d = if holes.contains(&(i as i64)) {
-                    -grow
-                } else {
-                    grow
-                };
-                offset(&scaled, d)
-                    .iter()
-                    .map(|&[x, y]| [x * k, y])
-                    .collect()
+                let d = if holes.contains(&(i as i64)) { -grow } else { grow };
+                offset(&scaled, d).iter().map(|&[x, y]| [x * k, y]).collect()
             })
             .collect();
     }
@@ -326,10 +264,7 @@ fn line_spans(edges: &[(P, P)], y: f64) -> Vec<[f64; 2]> {
     let mut cross: Vec<(f64, i64)> = Vec::new();
     for &([xa, ya], [xb, yb]) in edges {
         if (ya <= y) != (yb <= y) {
-            cross.push((
-                xa + (xb - xa) * (y - ya) / (yb - ya),
-                if yb > ya { 1 } else { -1 },
-            ));
+            cross.push((xa + (xb - xa) * (y - ya) / (yb - ya), if yb > ya { 1 } else { -1 }));
         }
     }
     cross.sort_by(|a, b| super::shrink::fcmp(a.0, b.0).then(a.1.cmp(&b.1)));
@@ -347,8 +282,7 @@ fn line_spans(edges: &[(P, P)], y: f64) -> Vec<[f64; 2]> {
     out
 }
 
-/// Time ranges (beats) where at least `threshold` % of key q's height is
-/// inside the letters.
+/// Time ranges (beats) where at least `threshold` % of key q's height is inside the letters.
 pub fn threshold_spans(polys: &[Vec<P>], q: i64, threshold: f64) -> Vec<[f64; 2]> {
     let lo = q as f64 - 0.5;
     let hi = lo + 1.0;
@@ -417,10 +351,7 @@ fn rect_contour(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<P> {
     for w in corners.windows(2) {
         let (a, b) = (w[0], w[1]);
         out.push([a[0] + (b[0] - a[0]) / 3.0, a[1] + (b[1] - a[1]) / 3.0]);
-        out.push([
-            a[0] + 2.0 * (b[0] - a[0]) / 3.0,
-            a[1] + 2.0 * (b[1] - a[1]) / 3.0,
-        ]);
+        out.push([a[0] + 2.0 * (b[0] - a[0]) / 3.0, a[1] + 2.0 * (b[1] - a[1]) / 3.0]);
         out.push(b);
     }
     out
@@ -433,14 +364,11 @@ pub fn layout(tx: &Value, font: &dyn FontSource) -> Vec<(usize, Vec<P>)> {
     let track = tx.get("tracking").and_then(fnum).unwrap_or(0.0) / 1000.0;
     let align = super::gets(tx, "align").unwrap_or("left");
     let text = shown_text(tx);
-    let decorations: Vec<(f64, f64)> = [
-        ("underline", font.underline()),
-        ("strike", font.strikeout()),
-    ]
-    .into_iter()
-    .filter(|(k, _)| tx.get(k) == Some(&Value::Bool(true)))
-    .map(|(_, d)| d)
-    .collect();
+    let decorations: Vec<(f64, f64)> = [("underline", font.underline()), ("strike", font.strikeout())]
+        .into_iter()
+        .filter(|(k, _)| tx.get(k) == Some(&Value::Bool(true)))
+        .map(|(_, d)| d)
+        .collect();
     let mut contours = Vec::new();
     let mut g = 0;
     for (n, line) in text.split('\n').enumerate() {
@@ -463,12 +391,7 @@ pub fn layout(tx: &Value, font: &dyn FontSource) -> Vec<(usize, Vec<P>)> {
         };
         for (ch, cx) in line.chars().zip(xs) {
             for c in font.glyph(ch).1 {
-                contours.push((
-                    g,
-                    c.iter()
-                        .map(|&[px, py]| [px + cx + shift, py + y])
-                        .collect(),
-                ));
+                contours.push((g, c.iter().map(|&[px, py]| [px + cx + shift, py + y]).collect()));
             }
             g += 1;
         }
@@ -491,19 +414,10 @@ pub fn build(sh: &mut Value, tx: &Value, axes: (P, P, P), font: &dyn FontSource)
     if contours.is_empty() {
         return false;
     }
-    let pts: Vec<P> = contours
-        .iter()
-        .flat_map(|(_, c)| flatten(c, 0.004))
-        .collect();
+    let pts: Vec<P> = contours.iter().flat_map(|(_, c)| flatten(c, 0.004)).collect();
     let fold = |f: fn(f64, f64) -> f64, i: usize, init: f64| pts.iter().map(|p| p[i]).fold(init, f);
-    let (mut x0, mut x1) = (
-        fold(pmin, 0, f64::INFINITY),
-        fold(pmax, 0, f64::NEG_INFINITY),
-    );
-    let (mut y0, mut y1) = (
-        fold(pmin, 1, f64::INFINITY),
-        fold(pmax, 1, f64::NEG_INFINITY),
-    );
+    let (mut x0, mut x1) = (fold(pmin, 0, f64::INFINITY), fold(pmax, 0, f64::NEG_INFINITY));
+    let (mut y0, mut y1) = (fold(pmin, 1, f64::INFINITY), fold(pmax, 1, f64::NEG_INFINITY));
     if x1 - x0 < 1e-6 {
         (x0, x1) = (x0 - 0.01, x1 + 0.01);
     }
@@ -519,9 +433,7 @@ pub fn build(sh: &mut Value, tx: &Value, axes: (P, P, P), font: &dyn FontSource)
             st.set(
                 "pts",
                 pts_value(
-                    &c.iter()
-                        .map(|&[x, y]| [pyround((x - x0) / w, 7), pyround((y - y0) / h, 7)])
-                        .collect::<Vec<P>>(),
+                    &c.iter().map(|&[x, y]| [pyround((x - x0) / w, 7), pyround((y - y0) / h, 7)]).collect::<Vec<P>>(),
                 ),
             );
             st
@@ -530,25 +442,11 @@ pub fn build(sh: &mut Value, tx: &Value, axes: (P, P, P), font: &dyn FontSource)
     let (o, xa, ya) = axes;
     let to_roll = |x: f64, y: f64| [o[0] + x * xa[0] + y * ya[0], o[1] + x * xa[1] + y * ya[1]];
     sh.set("strokes", Value::Arr(strokes));
-    sh.set(
-        "pts",
-        pts_value(&[to_roll(x0, y0), to_roll(x1, y0), to_roll(x0, y1)]),
-    );
+    sh.set("pts", pts_value(&[to_roll(x0, y0), to_roll(x1, y0), to_roll(x0, y1)]));
     let mut t = tx.clone();
-    t.set(
-        "bbox",
-        Value::Arr([x0, y0, x1, y1].into_iter().map(Value::Num).collect()),
-    );
+    t.set("bbox", Value::Arr([x0, y0, x1, y1].into_iter().map(Value::Num).collect()));
     t.set("cap", Value::Num(font.cap()));
-    t.set(
-        "holes",
-        Value::Arr(
-            find_holes(&contours)
-                .into_iter()
-                .map(|h| Value::Num(h as f64))
-                .collect(),
-        ),
-    );
+    t.set("holes", Value::Arr(find_holes(&contours).into_iter().map(|h| Value::Num(h as f64)).collect()));
     sh.set("text", t);
     true
 }

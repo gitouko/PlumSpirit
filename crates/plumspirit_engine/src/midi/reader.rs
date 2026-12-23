@@ -1,42 +1,35 @@
 //! Streaming Standard MIDI File reader.
 //!
-//! The reader never loads the whole file: it pulls fixed-size blocks from any
-//! `std::io::Read`, tracks the absolute byte offset for precise error messages, and
-//! emits tokens to a [`SmfHandler`]. The importer (building a `PlumDocument`), the
-//! export validator (comparing against the document) and the semantic comparison
-//! used by tests are all handlers over this single tokenizer.
+//! The reader never loads the whole file: it pulls fixed-size blocks from any `std::io::Read`, tracks the absolute byte
+//! offset for precise error messages, and emits tokens to a [`SmfHandler`]. The importer (building a `PlumDocument`),
+//! the export validator (comparing against the document) and the semantic comparison used by tests are all handlers
+//! over this single tokenizer.
 //!
 //! # Untrusted input
 //!
-//! Every length read from the file is checked against the remaining bytes of its
-//! chunk and of the file before any allocation, variable-length quantities are
-//! limited to four bytes, and tick accumulation uses checked arithmetic. Malformed
-//! input produces a [`MidiError`], never a panic.
+//! Every length read from the file is checked against the remaining bytes of its chunk and of the file before any
+//! allocation, variable-length quantities are limited to four bytes, and tick accumulation uses checked arithmetic.
+//! Malformed input produces a [`MidiError`], never a panic.
 //!
 //! # Running status
 //!
-//! Channel messages may omit the status byte when it repeats ("running status"). The
-//! specification says meta and SysEx events cancel running status; some writers
-//! ignore that, so the reader keeps the previous channel status across them and
-//! reports a warning. Files that follow the specification are unaffected.
+//! Channel messages may omit the status byte when it repeats ("running status"). The specification says meta and SysEx
+//! events cancel running status; some writers ignore that, so the reader keeps the previous channel status across them
+//! and reports a warning. Files that follow the specification are unaffected.
 //!
 //! # Compatibility mode (v1.0-Launch L-D05, contract §015)
 //!
-//! A handler that answers [`SmfHandler::compatibility`] with true gets three
-//! deterministic repairs of deliberately out-of-spec files, each reported as
-//! an [`ImportWarning`] with its track and byte offset:
+//! A handler that answers [`SmfHandler::compatibility`] with true gets three deterministic repairs of deliberately
+//! out-of-spec files, each reported as an [`ImportWarning`] with its track and byte offset:
 //!
-//! * a variable-length quantity longer than four bytes (a delta-time or a
-//!   length) is read to its exact value, up to ten bytes / 64 bits
-//!   ([`ImportWarning::LongVlq`]); a length must still fit its chunk;
-//! * an event that runs past its chunk's declared end is dropped and the
-//!   track ends at that end — nothing after a chunk is read as part of it
-//!   ([`ImportWarning::EventCutAtChunkEnd`]);
+//! * a variable-length quantity longer than four bytes (a delta-time or a length) is read to its exact value, up to ten
+//!   bytes / 64 bits ([`ImportWarning::LongVlq`]); a length must still fit its chunk;
+//! * an event that runs past its chunk's declared end is dropped and the track ends at that end — nothing after a chunk
+//!   is read as part of it ([`ImportWarning::EventCutAtChunkEnd`]);
 //! * a file that ends inside a track keeps every complete event; the cut
 //!   event is dropped and the track ends there ([`ImportWarning::TrackCutOff`]).
 //!
-//! Everything else is refused exactly as in the strict reading, which is
-//! unchanged.
+//! Everything else is refused exactly as in the strict reading, which is unchanged.
 
 use super::error::{ImportWarning, MidiError, MidiErrorKind};
 use crate::model::events::{channel_data_len, meta, system_data_len};
@@ -63,18 +56,10 @@ impl<R: Read> ByteSource<R> {
         ByteSource::with_base(inner, 0, total_len)
     }
 
-    /// A source whose first byte sits at file offset `base` (v1.0-beta1
-    /// B1-0161: a track chunk decoded on a worker reports the same positions
-    /// as when it is decoded in place). `total_len` is the whole file's length.
+    /// A source whose first byte sits at file offset `base` (v1.0-beta1 B1-0161: a track chunk decoded on a worker
+    /// reports the same positions as when it is decoded in place). `total_len` is the whole file's length.
     pub fn with_base(inner: R, base: u64, total_len: Option<u64>) -> Self {
-        ByteSource {
-            inner,
-            buf: vec![0; BLOCK],
-            pos: 0,
-            filled: 0,
-            base,
-            total_len,
-        }
+        ByteSource { inner, buf: vec![0; BLOCK], pos: 0, filled: 0, base, total_len }
     }
 
     #[inline]
@@ -187,29 +172,11 @@ impl<R: Read> ByteSource<R> {
 /// buffer and are only valid during the handler call.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Token<'a> {
-    Channel {
-        tick: u64,
-        status: u8,
-        data: [u8; 2],
-    },
-    Meta {
-        tick: u64,
-        meta_type: u8,
-        payload: &'a [u8],
-    },
-    SysEx {
-        tick: u64,
-        payload: &'a [u8],
-    },
-    SysExEscape {
-        tick: u64,
-        payload: &'a [u8],
-    },
-    System {
-        tick: u64,
-        status: u8,
-        data: [u8; 2],
-    },
+    Channel { tick: u64, status: u8, data: [u8; 2] },
+    Meta { tick: u64, meta_type: u8, payload: &'a [u8] },
+    SysEx { tick: u64, payload: &'a [u8] },
+    SysExEscape { tick: u64, payload: &'a [u8] },
+    System { tick: u64, status: u8, data: [u8; 2] },
 }
 
 impl Token<'_> {
@@ -226,18 +193,12 @@ impl Token<'_> {
 
 /// Receives the structure and events of a Standard MIDI File.
 pub trait SmfHandler {
-    fn header(&mut self, format: u16, declared_tracks: u16, division: u16)
-    -> Result<(), MidiError>;
+    fn header(&mut self, format: u16, declared_tracks: u16, division: u16) -> Result<(), MidiError>;
     fn begin_track(&mut self, index: usize) -> Result<(), MidiError>;
     fn token(&mut self, token: Token<'_>) -> Result<(), MidiError>;
     /// `end_of_track_tick` is `None` when the chunk had no End-of-Track event.
     fn end_track(&mut self, index: usize, end_of_track_tick: Option<u64>) -> Result<(), MidiError>;
-    fn extra_chunk(
-        &mut self,
-        chunk_type: [u8; 4],
-        data: Vec<u8>,
-        after_track_chunks: usize,
-    ) -> Result<(), MidiError>;
+    fn extra_chunk(&mut self, chunk_type: [u8; 4], data: Vec<u8>, after_track_chunks: usize) -> Result<(), MidiError>;
     fn warning(&mut self, warning: ImportWarning);
     /// Called periodically with the current byte offset; may return `Cancelled`.
     fn progress(&mut self, _position: u64) -> Result<(), MidiError> {
@@ -248,47 +209,33 @@ pub trait SmfHandler {
     fn compatibility(&self) -> bool {
         false
     }
-    /// v0.9 §062: read non-standard 256-key files (Kiva's rule) — the key byte
-    /// of a Note On / Off with an **explicit** status byte is taken unmasked,
-    /// so 0x80–0xFF are keys 128–255. Under running status a byte ≥ 0x80 is
-    /// always a status byte. Off (the default): such a byte refuses the file
-    /// with [`MidiErrorKind::WideKeyNote`].
+    /// v0.9 §062: read non-standard 256-key files (Kiva's rule) — the key byte of a Note On / Off with an **explicit**
+    /// status byte is taken unmasked, so 0x80–0xFF are keys 128–255. Under running status a byte ≥ 0x80 is always a
+    /// status byte. Off (the default): such a byte refuses the file with [`MidiErrorKind::WideKeyNote`].
     fn extended_keys(&self) -> bool {
         false
     }
-    /// v1.0-beta1 (B1-0161): a handler that decodes track chunks elsewhere
-    /// (on worker threads) returns true to take track `index`, a complete
-    /// `MTrk` chunk of `len` data bytes lying wholly inside the file, as bytes:
-    /// [`read_smf`] then reads them and passes them to
-    /// [`SmfHandler::track_bytes`] instead of decoding them in place (no
-    /// `begin_track` / `token` / `end_track` calls for that track). The
-    /// handler decodes them with [`decode_track_bytes`].
+    /// v1.0-beta1 (B1-0161): a handler that decodes track chunks elsewhere (on worker threads) returns true to take
+    /// track `index`, a complete `MTrk` chunk of `len` data bytes lying wholly inside the file, as bytes: [`read_smf`]
+    /// then reads them and passes them to [`SmfHandler::track_bytes`] instead of decoding them in place (no
+    /// `begin_track` / `token` / `end_track` calls for that track). The handler decodes them with
+    /// [`decode_track_bytes`].
     fn defer_track(&mut self, _index: usize, _len: u64) -> bool {
         false
     }
     /// The data bytes of a track taken by [`SmfHandler::defer_track`];
     /// `data_start` is the file offset of the first one.
-    fn track_bytes(
-        &mut self,
-        _index: usize,
-        _data_start: u64,
-        _bytes: Vec<u8>,
-    ) -> Result<(), MidiError> {
+    fn track_bytes(&mut self, _index: usize, _data_start: u64, _bytes: Vec<u8>) -> Result<(), MidiError> {
         Ok(())
     }
 }
 
-/// Decodes the data bytes of one complete `MTrk` chunk (taken through
-/// [`SmfHandler::defer_track`]) exactly as [`read_smf`] decodes a chunk in
-/// place: the same tokens, warnings and errors at the same file positions
-/// (`data_start` is the offset of `bytes[0]`, `file_len` the file's length).
-/// Returns the End of Track tick (`None` when the chunk has none).
+/// Decodes the data bytes of one complete `MTrk` chunk (taken through [`SmfHandler::defer_track`]) exactly as
+/// [`read_smf`] decodes a chunk in place: the same tokens, warnings and errors at the same file positions (`data_start`
+/// is the offset of `bytes[0]`, `file_len` the file's length). Returns the End of Track tick (`None` when the chunk has
+/// none).
 pub fn decode_track_bytes<H: SmfHandler>(
-    bytes: &[u8],
-    data_start: u64,
-    file_len: Option<u64>,
-    track: usize,
-    handler: &mut H,
+    bytes: &[u8], data_start: u64, file_len: Option<u64>, track: usize, handler: &mut H,
 ) -> Result<Option<u64>, MidiError> {
     let mut src = ByteSource::with_base(bytes, data_start, file_len);
     let mut scratch = Vec::new();
@@ -298,15 +245,11 @@ pub fn decode_track_bytes<H: SmfHandler>(
 }
 
 fn is_chunk_type(t: &[u8; 4]) -> bool {
-    t.iter()
-        .all(|b| b.is_ascii_alphanumeric() || *b == b' ' || *b == b'_' || *b == b'-')
+    t.iter().all(|b| b.is_ascii_alphanumeric() || *b == b' ' || *b == b'_' || *b == b'-')
 }
 
 /// Reads an entire Standard MIDI File, feeding `handler`.
-pub fn read_smf<R: Read, H: SmfHandler>(
-    src: &mut ByteSource<R>,
-    handler: &mut H,
-) -> Result<(), MidiError> {
+pub fn read_smf<R: Read, H: SmfHandler>(src: &mut ByteSource<R>, handler: &mut H) -> Result<(), MidiError> {
     // ---- header chunk
     let mut magic = [0u8; 4];
     if src.ensure(4)? < 4 {
@@ -316,28 +259,19 @@ pub fn read_smf<R: Read, H: SmfHandler>(
     if &magic != b"MThd" {
         return Err(MidiError::at(MidiErrorKind::NotMidi, 0));
     }
-    let hlen = src
-        .read_u32_be()
-        .map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 4))?;
+    let hlen = src.read_u32_be().map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 4))?;
     if hlen < 6 {
         return Err(MidiError::at(MidiErrorKind::TruncatedHeader, 4));
     }
-    let format = src
-        .read_u16_be()
-        .map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 8))?;
-    let ntracks = src
-        .read_u16_be()
-        .map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 10))?;
-    let division = src
-        .read_u16_be()
-        .map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 12))?;
+    let format = src.read_u16_be().map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 8))?;
+    let ntracks = src.read_u16_be().map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 10))?;
+    let division = src.read_u16_be().map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 12))?;
     if format > 2 {
         return Err(MidiError::at(MidiErrorKind::UnsupportedFormat(format), 8));
     }
     if hlen > 6 {
         let extra = u64::from(hlen - 6);
-        src.skip(extra)
-            .map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 14))?;
+        src.skip(extra).map_err(|_| MidiError::at(MidiErrorKind::TruncatedHeader, 14))?;
         handler.warning(ImportWarning::LongHeader { extra });
     }
     handler.header(format, ntracks, division)?;
@@ -359,24 +293,21 @@ pub fn read_smf<R: Read, H: SmfHandler>(
             }
         };
         let chunk_type = [header[0], header[1], header[2], header[3]];
-        let len = u64::from(u32::from_be_bytes([
-            header[4], header[5], header[6], header[7],
-        ]));
+        let len = u64::from(u32::from_be_bytes([header[4], header[5], header[6], header[7]]));
         if &chunk_type == b"MTrk" {
             src.skip(8)?;
             let data_start = chunk_start + 8;
             let whole = src.total_len().is_some_and(|t| data_start + len <= t);
             if whole && handler.defer_track(track_index, len) {
                 let mut data = Vec::new();
-                data.try_reserve_exact(len as usize)
-                    .map_err(|_| MidiError::new(MidiErrorKind::OutOfMemory))?;
+                data.try_reserve_exact(len as usize).map_err(|_| MidiError::new(MidiErrorKind::OutOfMemory))?;
                 data.resize(len as usize, 0);
                 src.read_exact(&mut data)?;
                 handler.track_bytes(track_index, data_start, data)?;
             } else {
                 handler.begin_track(track_index)?;
-                let outcome = read_track(src, len, track_index, &mut scratch, handler)
-                    .map_err(|e| e.in_track(track_index))?;
+                let outcome =
+                    read_track(src, len, track_index, &mut scratch, handler).map_err(|e| e.in_track(track_index))?;
                 handler.end_track(track_index, outcome.end_of_track_tick)?;
             }
             track_index += 1;
@@ -390,14 +321,10 @@ pub fn read_smf<R: Read, H: SmfHandler>(
             }
             src.skip(8)?;
             let mut data = Vec::new();
-            data.try_reserve_exact(len as usize)
-                .map_err(|_| MidiError::new(MidiErrorKind::OutOfMemory))?;
+            data.try_reserve_exact(len as usize).map_err(|_| MidiError::new(MidiErrorKind::OutOfMemory))?;
             data.resize(len as usize, 0);
             src.read_exact(&mut data)?;
-            handler.warning(ImportWarning::UnknownChunk {
-                chunk_type,
-                bytes: len,
-            });
+            handler.warning(ImportWarning::UnknownChunk { chunk_type, bytes: len });
             handler.extra_chunk(chunk_type, data, track_index)?;
         } else {
             let rest = src.total_len().map_or(0, |t| t.saturating_sub(chunk_start));
@@ -409,10 +336,7 @@ pub fn read_smf<R: Read, H: SmfHandler>(
         return Err(MidiError::new(MidiErrorKind::NoTracks));
     }
     if usize::from(ntracks) != track_index {
-        handler.warning(ImportWarning::TrackCountMismatch {
-            declared: ntracks,
-            found: track_index,
-        });
+        handler.warning(ImportWarning::TrackCountMismatch { declared: ntracks, found: track_index });
     }
     Ok(())
 }
@@ -440,11 +364,7 @@ struct TrackState {
 }
 
 fn read_track<R: Read, H: SmfHandler>(
-    src: &mut ByteSource<R>,
-    chunk_len: u64,
-    track: usize,
-    scratch: &mut Vec<u8>,
-    handler: &mut H,
+    src: &mut ByteSource<R>, chunk_len: u64, track: usize, scratch: &mut Vec<u8>, handler: &mut H,
 ) -> Result<TrackOutcome, MidiError> {
     let compat = handler.compatibility();
     let chunk_end = src.position().saturating_add(chunk_len);
@@ -458,18 +378,11 @@ fn read_track<R: Read, H: SmfHandler>(
     };
     let outcome = match r {
         Ok(o) => o,
-        Err(e)
-            if compat
-                && matches!(
-                    e.kind,
-                    MidiErrorKind::EventPastChunkEnd | MidiErrorKind::UnexpectedEof
-                ) =>
-        {
+        Err(e) if compat && matches!(e.kind, MidiErrorKind::EventPastChunkEnd | MidiErrorKind::UnexpectedEof) => {
             let here = src.position();
             let start = st.event_start;
             let past_file = src.total_len().is_some_and(|t| chunk_end > t);
-            // The chunk is whole (its declared end is where the next chunk
-            // starts) unless the file ends first.
+            // The chunk is whole (its declared end is where the next chunk starts) unless the file ends first.
             let whole = e.kind == MidiErrorKind::EventPastChunkEnd
                 && !past_file
                 && match src.skip(chunk_end.saturating_sub(here)) {
@@ -478,11 +391,7 @@ fn read_track<R: Read, H: SmfHandler>(
                     Err(e2) => return Err(e2),
                 };
             if whole {
-                handler.warning(ImportWarning::EventCutAtChunkEnd {
-                    track,
-                    offset: start,
-                    dropped: chunk_end - start,
-                });
+                handler.warning(ImportWarning::EventCutAtChunkEnd { track, offset: start, dropped: chunk_end - start });
             } else {
                 // The file ends inside the chunk: the rest of the file is the
                 // cut event.
@@ -495,9 +404,7 @@ fn read_track<R: Read, H: SmfHandler>(
                     missing: chunk_end.saturating_sub(eof),
                 });
             }
-            TrackOutcome {
-                end_of_track_tick: None,
-            }
+            TrackOutcome { end_of_track_tick: None }
         }
         Err(e) => return Err(e),
     };
@@ -516,12 +423,7 @@ fn read_track<R: Read, H: SmfHandler>(
 
 #[inline]
 fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
-    src: &mut ByteSource<R>,
-    chunk_len: u64,
-    track: usize,
-    scratch: &mut Vec<u8>,
-    handler: &mut H,
-    st: &mut TrackState,
+    src: &mut ByteSource<R>, chunk_len: u64, track: usize, scratch: &mut Vec<u8>, handler: &mut H, st: &mut TrackState,
 ) -> Result<TrackOutcome, MidiError> {
     let compat = COMPAT;
     let start = src.position();
@@ -539,10 +441,7 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
     macro_rules! byte {
         () => {{
             if src.position() >= chunk_end {
-                return Err(MidiError::at(
-                    MidiErrorKind::EventPastChunkEnd,
-                    src.position(),
-                ));
+                return Err(MidiError::at(MidiErrorKind::EventPastChunkEnd, src.position()));
             }
             src.read_u8()?
         }};
@@ -557,20 +456,15 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
             b
         }};
     }
-    // The key byte of a Note On / Off after an explicit status: a data byte,
-    // or (256-key reading) any byte. A standard read names a byte ≥ 0x80
-    // followed by a valid velocity as a non-standard 256-key note instead of
-    // calling it a misplaced status byte.
+    // The key byte of a Note On / Off after an explicit status: a data byte, or (256-key reading) any byte. A standard
+    // read names a byte ≥ 0x80 followed by a valid velocity as a non-standard 256-key note instead of calling it a
+    // misplaced status byte.
     macro_rules! key_byte {
         () => {{
             let pos = src.position();
             let b = byte!();
             if b >= 0x80 && !extended_keys {
-                let velocity = if src.position() < chunk_end {
-                    src.peek::<1>()?.map(|v| v[0])
-                } else {
-                    None
-                };
+                let velocity = if src.position() < chunk_end { src.peek::<1>()?.map(|v| v[0]) } else { None };
                 let kind = match velocity {
                     Some(v) if v < 0x80 => MidiErrorKind::WideKeyNote(b),
                     _ => MidiErrorKind::StatusInData(b),
@@ -625,9 +519,7 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
                 }
             }
             scratch.clear();
-            scratch
-                .try_reserve(len as usize)
-                .map_err(|_| MidiError::new(MidiErrorKind::OutOfMemory))?;
+            scratch.try_reserve(len as usize).map_err(|_| MidiError::new(MidiErrorKind::OutOfMemory))?;
             scratch.resize(len as usize, 0);
             src.read_exact(&mut scratch[..])?;
         }};
@@ -646,26 +538,19 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
             handler.warning(ImportWarning::MissingEndOfTrack { track });
             st.lenient_running = lenient_running;
             st.system_count = system_count;
-            return Ok(TrackOutcome {
-                end_of_track_tick: None,
-            });
+            return Ok(TrackOutcome { end_of_track_tick: None });
         }
         if pos > chunk_end {
             return Err(MidiError::at(MidiErrorKind::EventPastChunkEnd, pos));
         }
         let delta = vlq!();
-        tick = tick
-            .checked_add(delta)
-            .ok_or_else(|| MidiError::at(MidiErrorKind::TickOverflow, pos))?;
+        tick = tick.checked_add(delta).ok_or_else(|| MidiError::at(MidiErrorKind::TickOverflow, pos))?;
         let status_pos = src.position();
         let b = byte!();
         if b < 0x80 {
             // Running status: `b` is the first data byte.
             let Some(status) = running else {
-                return Err(MidiError::at(
-                    MidiErrorKind::DataWithoutStatus(b),
-                    status_pos,
-                ));
+                return Err(MidiError::at(MidiErrorKind::DataWithoutStatus(b), status_pos));
             };
             if after_meta {
                 lenient_running += 1;
@@ -689,11 +574,7 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
                 if channel_data_len(b) == 2 {
                     data[1] = data_byte!();
                 }
-                handler.token(Token::Channel {
-                    tick,
-                    status: b,
-                    data,
-                })?;
+                handler.token(Token::Channel { tick, status: b, data })?;
             }
             0xFF => {
                 let meta_type = byte!();
@@ -711,23 +592,14 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
                         } else {
                             let extra = chunk_end - here;
                             src.skip(extra)?;
-                            handler.warning(ImportWarning::DataAfterEndOfTrack {
-                                track,
-                                bytes: extra,
-                            });
+                            handler.warning(ImportWarning::DataAfterEndOfTrack { track, bytes: extra });
                         }
                     }
                     st.lenient_running = lenient_running;
                     st.system_count = system_count;
-                    return Ok(TrackOutcome {
-                        end_of_track_tick: Some(tick),
-                    });
+                    return Ok(TrackOutcome { end_of_track_tick: Some(tick) });
                 }
-                handler.token(Token::Meta {
-                    tick,
-                    meta_type,
-                    payload: &scratch[..],
-                })?;
+                handler.token(Token::Meta { tick, meta_type, payload: &scratch[..] })?;
             }
             0xF0 | 0xF7 => {
                 let len = vlq!();
@@ -752,11 +624,7 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
                 if COMPAT {
                     st.system_count = system_count;
                 }
-                handler.token(Token::System {
-                    tick,
-                    status: b,
-                    data,
-                })?;
+                handler.token(Token::System { tick, status: b, data })?;
             }
         }
     }
@@ -764,15 +632,9 @@ fn read_track_events<R: Read, H: SmfHandler, const COMPAT: bool>(
 
 fn finish_warnings<H: SmfHandler>(handler: &mut H, track: usize, lenient: usize, system: usize) {
     if lenient > 0 {
-        handler.warning(ImportWarning::RunningStatusAcrossMeta {
-            track,
-            count: lenient,
-        });
+        handler.warning(ImportWarning::RunningStatusAcrossMeta { track, count: lenient });
     }
     if system > 0 {
-        handler.warning(ImportWarning::SystemMessages {
-            track,
-            count: system,
-        });
+        handler.warning(ImportWarning::SystemMessages { track, count: system });
     }
 }

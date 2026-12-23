@@ -1,19 +1,14 @@
-//! The MIDI Inspector window (v0.9 V09-S18, `docs/INSPECTOR.md` I8): View →
-//! MIDI Inspector (F11) beside the editor — the values, one per line with
-//! their Exact / Updating… tag, then NPS and polyphony charts of the whole
-//! song. Everything comes from the shared analysis and the export snapshot
-//! the MIDI Player keeps (`crate::inspector`); nothing is counted here.
+//! The MIDI Inspector window (v0.9 V09-S18, `docs/INSPECTOR.md` I8): View → MIDI Inspector (F11) beside the editor —
+//! the values, one per line with their Exact / Updating… tag, then NPS and polyphony charts of the whole song.
+//! Everything comes from the shared analysis and the export snapshot the MIDI Player keeps (`crate::inspector`);
+//! nothing is counted here.
 //!
-//! B1-0108 / B1-0109: the charts zoom and pan — one visible window for all
-//! three (Ctrl+wheel or X −/+ zoom at the pointer, wheel / Shift+wheel or a
-//! right / middle drag pans, the scrollbar under them, Fit, NPS / Poly Peak
-//! jump), each chart its own vertical zoom (Alt+wheel or Y −/+, a scrollbar
-//! when zoomed, Fit Y); a double-click fits both. Every NPS / Polyphony
-//! column is the exact maximum over its own span at any zoom (computed for
-//! the visible window, `Chart::sync_in`), so two peaks are told apart by
-//! zooming, never lost to sampling. The Tempo chart draws the Conductor's
-//! tempo (steps and ramps, its points marked) on the time or the musical
-//! axis, linear or logarithmic.
+//! B1-0108 / B1-0109: the charts zoom and pan — one visible window for all three (Ctrl+wheel or X −/+ zoom at the
+//! pointer, wheel / Shift+wheel or a right / middle drag pans, the scrollbar under them, Fit, NPS / Poly Peak jump),
+//! each chart its own vertical zoom (Alt+wheel or Y −/+, a scrollbar when zoomed, Fit Y); a double-click fits both.
+//! Every NPS / Polyphony column is the exact maximum over its own span at any zoom (computed for the visible window,
+//! `Chart::sync_in`), so two peaks are told apart by zooming, never lost to sampling. The Tempo chart draws the
+//! Conductor's tempo (steps and ramps, its points marked) on the time or the musical axis, linear or logarithmic.
 
 use super::PlumSpiritApp;
 use super::analysis::NotesKey;
@@ -52,14 +47,10 @@ impl PlumSpiritApp {
         self.save_settings();
     }
 
-    /// Brings the snapshot, the values and the chart (`columns` wide) up to
-    /// date. Returns the values to show (`None` before anything was
-    /// analysed), whether they describe an earlier version (shown as
-    /// "Updating…") and whether work is still running (repaint).
-    pub(super) fn inspector_values(
-        &mut self,
-        columns: usize,
-    ) -> (Option<InspectorValues>, bool, bool) {
+    /// Brings the snapshot, the values and the chart (`columns` wide) up to date. Returns the values to show (`None`
+    /// before anything was analysed), whether they describe an earlier version (shown as "Updating…") and whether work
+    /// is still running (repaint).
+    pub(super) fn inspector_values(&mut self, columns: usize) -> (Option<InspectorValues>, bool, bool) {
         let Some(doc) = self.open.as_ref().map(|o| o.doc.clone()) else {
             return (None, false, false);
         };
@@ -85,10 +76,7 @@ impl PlumSpiritApp {
                 );
             }
             let window = self.inspector.view.window;
-            busy |= self
-                .inspector
-                .chart
-                .sync_in(&idx, p, &timing, v.end_tick, columns, window);
+            busy |= self.inspector.chart.sync_in(&idx, p, &timing, v.end_tick, columns, window);
         }
         self.inspector.last = Some(v.clone());
         (Some(v), !fresh, busy || !fresh || profile.is_none())
@@ -108,9 +96,8 @@ impl PlumSpiritApp {
         out
     }
 
-    /// After a successful save (from `finish_save`): the Inspector's live
-    /// values are checked against a fresh analysis of the saved version
-    /// once that version's live analysis is ready (I7).
+    /// After a successful save (from `finish_save`): the Inspector's live values are checked against a fresh analysis
+    /// of the saved version once that version's live analysis is ready (I7).
     pub(super) fn inspector_saved(&mut self) {
         if !self.inspector_shown() {
             return;
@@ -135,26 +122,18 @@ impl PlumSpiritApp {
                     return false;
                 }
                 let doc = o.doc.clone();
-                let (Some(index), Some(timing)) = (
-                    self.analysis.index().cloned(),
-                    self.analysis.timing().cloned(),
-                ) else {
+                let (Some(index), Some(timing)) = (self.analysis.index().cloned(), self.analysis.timing().cloned())
+                else {
                     return true;
                 };
                 let Some(profile) = self.analysis.profile(&Scope::Project, WINDOW_NS) else {
                     return true;
                 };
-                let live = inspector::Live {
-                    index,
-                    profile,
-                    timing,
-                };
+                let live = inspector::Live { index, profile, timing };
                 let (tx, rx) = std::sync::mpsc::channel();
-                let spawned = std::thread::Builder::new()
-                    .name("plumspirit-inspector-check".into())
-                    .spawn(move || {
-                        let _ = tx.send(inspector::check(&doc, &live));
-                    });
+                let spawned = std::thread::Builder::new().name("plumspirit-inspector-check".into()).spawn(move || {
+                    let _ = tx.send(inspector::check(&doc, &live));
+                });
                 self.inspector.save_check = match spawned {
                     Ok(_) => SaveCheck::Running(rx),
                     Err(e) => {
@@ -198,10 +177,7 @@ impl PlumSpiritApp {
         let mut want_help = false;
         egui::Window::new("MIDI Inspector")
             .open(&mut open)
-            .default_pos(egui::pos2(
-                (screen.right() - 440.0).max(0.0),
-                screen.top() + 96.0,
-            ))
+            .default_pos(egui::pos2((screen.right() - 440.0).max(0.0), screen.top() + 96.0))
             .default_width(400.0)
             .default_height(760.0)
             .resizable(true)
@@ -222,17 +198,14 @@ impl PlumSpiritApp {
                 };
                 busy = b;
                 let weak = ui.visuals().weak_text_color();
-                egui::Grid::new("inspector_rows")
-                    .num_columns(3)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        for r in &rows {
-                            ui.label(r.label);
-                            ui.label(&r.value);
-                            ui.label(egui::RichText::new(r.tag).color(weak));
-                            ui.end_row();
-                        }
-                    });
+                egui::Grid::new("inspector_rows").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
+                    for r in &rows {
+                        ui.label(r.label);
+                        ui.label(&r.value);
+                        ui.label(egui::RichText::new(r.tag).color(weak));
+                        ui.end_row();
+                    }
+                });
                 ui.add_space(8.0);
                 if let Some(v) = self.inspector.last.clone() {
                     busy |= self.inspector_charts(ui, &v);
@@ -251,29 +224,17 @@ impl PlumSpiritApp {
 }
 
 impl PlumSpiritApp {
-    /// B1-0108 / B1-0109: the toolbar, the NPS / Polyphony / Tempo charts
-    /// and the scrollbar (`analytics_charts::charts_ui`, shared with
-    /// Selection Analytics). Returns true while something is computed.
+    /// B1-0108 / B1-0109: the toolbar, the NPS / Polyphony / Tempo charts and the scrollbar
+    /// (`analytics_charts::charts_ui`, shared with Selection Analytics). Returns true while something is computed.
     fn inspector_charts(&mut self, ui: &mut egui::Ui, v: &InspectorValues) -> bool {
-        let (Some(timing), Some(index)) = (
-            self.analysis.timing().cloned(),
-            self.analysis.index().cloned(),
-        ) else {
+        let (Some(timing), Some(index)) = (self.analysis.timing().cloned(), self.analysis.index().cloned()) else {
             return true;
         };
         let peaks = self.inspector_peak_ticks();
         let meter = self.meter_map().cloned();
         let ppqn = self.doc().and_then(|d| d.division().musical_ppqn());
-        let points: Vec<u64> = self
-            .doc()
-            .map(|d| {
-                d.conductor()
-                    .tempo_points()
-                    .iter()
-                    .map(|p| p.tick)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let points: Vec<u64> =
+            self.doc().map(|d| d.conductor().tempo_points().iter().map(|p| p.tick).collect()).unwrap_or_default();
         let data = analytics_charts::ChartsData {
             id: "insp",
             timing: &timing,
@@ -296,11 +257,7 @@ impl PlumSpiritApp {
             exact_at: None,
         };
         let out = analytics_charts::charts_ui(
-            ui,
-            &mut self.inspector.view,
-            &mut self.inspector.follow_suspended,
-            &mut self.inspector.chart_rects,
-            &data,
+            ui, &mut self.inspector.view, &mut self.inspector.follow_suspended, &mut self.inspector.chart_rects, &data,
         );
         if let Some(on) = out.follow {
             self.set_inspector_follow(on);
@@ -314,13 +271,9 @@ impl PlumSpiritApp {
         out.busy
     }
 
-    /// The ticks where the highest NPS and polyphony are first reached
-    /// (from the exact peak profile), when it is ready.
+    /// The ticks where the highest NPS and polyphony are first reached (from the exact peak profile), when it is ready.
     fn inspector_peak_ticks(&mut self) -> (Option<u64>, Option<u64>) {
-        let (Some(idx), Some(timing)) = (
-            self.analysis.index().cloned(),
-            self.analysis.timing().cloned(),
-        ) else {
+        let (Some(idx), Some(timing)) = (self.analysis.index().cloned(), self.analysis.timing().cloned()) else {
             return (None, None);
         };
         let Some(p) = self.analysis.profile(&Scope::Project, WINDOW_NS) else {
@@ -353,39 +306,24 @@ mod tests {
                     NoteRecord::new(
                         k * 30 + t as u64 * 5,
                         20 + (k % 9) * 25,
-                        NoteAttrs::new(
-                            (30 + (k * 7) % 60) as u8,
-                            90,
-                            t as u8,
-                            0,
-                            NoteOffKind::NoteOff,
-                        )
-                        .unwrap(),
+                        NoteAttrs::new((30 + (k * 7) % 60) as u8, 90, t as u8, 0, NoteOffKind::NoteOff).unwrap(),
                     )
                 })
                 .collect();
             recs.sort_by_key(|n| n.start_tick);
-            d.track_mut(t)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(t).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         d
     }
 
-    /// The rows drawn once everything is current (frames simulated; the
-    /// window draws inside `update_live`).
+    /// The rows drawn once everything is current (frames simulated; the window draws inside `update_live`).
     fn settled(h: &mut Harness) -> Vec<Row> {
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
         loop {
             let ctx = h.ctx.clone();
             let mut out = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1400.0, 1800.0),
-                    )),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1800.0))),
                     ..Default::default()
                 },
                 |ui| {
@@ -399,30 +337,20 @@ mod tests {
             {
                 return rows;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the Inspector never settled"
-            );
+            assert!(std::time::Instant::now() < deadline, "the Inspector never settled");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
     fn value(rows: &[Row], label: &str) -> String {
-        rows.iter()
-            .find(|r| r.label == label)
-            .unwrap_or_else(|| panic!("no {label} in {rows:?}"))
-            .value
-            .clone()
+        rows.iter().find(|r| r.label == label).unwrap_or_else(|| panic!("no {label} in {rows:?}")).value.clone()
     }
 
     fn chart_frame(h: &mut Harness, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
         let ctx = h.ctx.clone();
         let mut out = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1400.0, 1800.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1800.0))),
                 events,
                 ..Default::default()
             },
@@ -434,11 +362,7 @@ mod tests {
 
     fn click_chart_control(h: &mut Harness, label: &str) {
         let texts = crate::ui::testkit::texts(&chart_frame(h, vec![]));
-        let pos = texts
-            .iter()
-            .find(|(t, _)| t == label)
-            .unwrap_or_else(|| panic!("{label} absent: {texts:?}"))
-            .1;
+        let pos = texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("{label} absent: {texts:?}")).1;
         chart_frame(h, vec![egui::Event::PointerMoved(pos)]);
         for pressed in [true, false] {
             chart_frame(
@@ -460,24 +384,9 @@ mod tests {
         use plumspirit_engine::model::tempo::TempoValue;
         let mut d = doc();
         for (tick, bpm, interp) in [(0, "60", Interp::Linear), (30_000, "240", Interp::Step)] {
-            let edit = d
-                .conductor()
-                .prepare_set_tempo(
-                    None,
-                    tick,
-                    TempoValue::Bpm(Bpm::parse(bpm).unwrap()),
-                    interp,
-                )
-                .unwrap();
-            History::default()
-                .apply(
-                    &mut d,
-                    Operation::Conductor {
-                        edit,
-                        label: "Tempo",
-                    },
-                )
-                .unwrap();
+            let edit =
+                d.conductor().prepare_set_tempo(None, tick, TempoValue::Bpm(Bpm::parse(bpm).unwrap()), interp).unwrap();
+            History::default().apply(&mut d, Operation::Conductor { edit, label: "Tempo" }).unwrap();
         }
         let mut h = Harness::new(d);
         h.command(Command::ToggleMidiInspector);
@@ -487,11 +396,7 @@ mod tests {
         let builds = h.app.analysis.builds_started;
         let end = h.app.inspector.last.as_ref().unwrap().end_tick;
         for axis in [Axis::Time, Axis::Musical] {
-            h.app.inspector.view.window = Window {
-                axis,
-                lo: 0.0,
-                hi: 0.1,
-            };
+            h.app.inspector.view.window = Window { axis, lo: 0.0, hi: 0.1 };
             h.app.inspector.view.y[2].zoom = 4.0;
             // Forward playback, pause, a loop wrap, restart, and the end.
             for tick in [end * 3 / 4, end * 3 / 4 + 10, 2_000, 0, end] {
@@ -506,60 +411,30 @@ mod tests {
                 assert!(h.app.inspector.chart.columns.len() <= inspector::MAX_COLUMNS);
                 assert_eq!(
                     h.app.inspector.chart.columns,
-                    profile.chart_columns(
-                        &index,
-                        &Scope::Project,
-                        timing,
-                        h.app.inspector.chart.bounds()
-                    )
+                    profile.chart_columns(&index, &Scope::Project, timing, h.app.inspector.chart.bounds())
                 );
                 let count = h.app.inspector.chart.full_builds;
                 for _ in 0..3 {
                     settled(&mut h);
                 }
-                assert_eq!(
-                    h.app.inspector.chart.full_builds, count,
-                    "stationary playhead reuses columns"
-                );
+                assert_eq!(h.app.inspector.chart.full_builds, count, "stationary playhead reuses columns");
             }
         }
-        assert!(std::sync::Arc::ptr_eq(
-            h.app.analysis.index().unwrap(),
-            &index
-        ));
-        assert!(std::sync::Arc::ptr_eq(
-            &h.app.analysis.profile(&Scope::Project, WINDOW_NS).unwrap(),
-            &profile
-        ));
+        assert!(std::sync::Arc::ptr_eq(h.app.analysis.index().unwrap(), &index));
+        assert!(std::sync::Arc::ptr_eq(&h.app.analysis.profile(&Scope::Project, WINDOW_NS).unwrap(), &profile));
         assert_eq!(h.app.analysis.builds_started, builds);
         h.app.inspector.view.window.axis = Axis::Time;
         h.app.seek_to(end / 2);
         let edit = h
             .doc()
             .conductor()
-            .prepare_set_tempo(
-                None,
-                end / 3,
-                TempoValue::Bpm(Bpm::parse("20").unwrap()),
-                Interp::Step,
-            )
+            .prepare_set_tempo(None, end / 3, TempoValue::Bpm(Bpm::parse("20").unwrap()), Interp::Step)
             .unwrap();
-        h.app.apply_op(Operation::Conductor {
-            edit,
-            label: "Tempo",
-        });
+        h.app.apply_op(Operation::Conductor { edit, label: "Tempo" });
         settled(&mut h);
         let w = h.app.inspector.view.window;
-        let f = inspector::fraction_of(
-            h.app.analysis.timing().unwrap(),
-            Axis::Time,
-            end,
-            h.app.transport.position(),
-        );
-        assert!(
-            f >= w.lo - 1e-8 && f <= w.hi + 1e-8,
-            "edited tempo: {w:?}, {f}"
-        );
+        let f = inspector::fraction_of(h.app.analysis.timing().unwrap(), Axis::Time, end, h.app.transport.position());
+        assert!(f >= w.lo - 1e-8 && f <= w.hi + 1e-8, "edited tempo: {w:?}, {f}");
         h.app.inspector.follow_suspended = true;
         h.app.stop_playback();
         assert!(!h.app.inspector.follow_suspended);
@@ -572,11 +447,7 @@ mod tests {
         settled(&mut h);
         assert!(h.app.settings.inspector_follow_playhead);
         for k in 0..3 {
-            for modifiers in [
-                egui::Modifiers::COMMAND,
-                egui::Modifiers::ALT,
-                egui::Modifiers::NONE,
-            ] {
+            for modifiers in [egui::Modifiers::COMMAND, egui::Modifiers::ALT, egui::Modifiers::NONE] {
                 chart_frame(&mut h, vec![]);
                 let pos = h.app.inspector.chart_rects[k].center();
                 chart_frame(&mut h, vec![egui::Event::PointerMoved(pos)]);
@@ -592,27 +463,17 @@ mod tests {
                 assert!(h.app.inspector.follow_suspended, "chart {k}, {modifiers:?}");
                 let w = h.app.inspector.view.window;
                 settled(&mut h);
-                assert_eq!(
-                    h.app.inspector.view.window, w,
-                    "paused following leaves manual navigation alone"
-                );
+                assert_eq!(h.app.inspector.view.window, w, "paused following leaves manual navigation alone");
                 click_chart_control(&mut h, "Resume");
                 assert!(!h.app.inspector.follow_suspended);
             }
         }
         click_chart_control(&mut h, "Follow Playhead");
         assert!(!h.app.settings.inspector_follow_playhead);
-        h.app.inspector.view.window = Window {
-            axis: Axis::Musical,
-            lo: 0.1,
-            hi: 0.2,
-        };
+        h.app.inspector.view.window = Window { axis: Axis::Musical, lo: 0.1, hi: 0.2 };
         h.app.seek_to(80_000);
         settled(&mut h);
-        assert_eq!(
-            h.app.inspector.view.window.lo, 0.1,
-            "off stays off after a seek"
-        );
+        assert_eq!(h.app.inspector.view.window.lo, 0.1, "off stays off after a seek");
         click_chart_control(&mut h, "Follow Playhead");
         settled(&mut h);
         assert!(h.app.inspector.view.window.lo > 0.2);
@@ -650,14 +511,8 @@ mod tests {
         assert_eq!(value(&rows, "Notes"), group_digits(snap.note_count()));
         assert_eq!(value(&rows, "Timing"), "480 PPQN");
         assert_eq!(value(&rows, "BPM"), "140");
-        assert!(
-            rows.iter().all(|r| r.tag != inspector::UPDATING),
-            "{rows:?}"
-        );
-        assert!(
-            !rows.iter().any(|r| r.label == "In the project"),
-            "nothing hidden"
-        );
+        assert!(rows.iter().all(|r| r.tag != inspector::UPDATING), "{rows:?}");
+        assert!(!rows.iter().any(|r| r.label == "In the project"), "nothing hidden");
         // Bounded chart, its highest column the exact peaks.
         let cols = h.app.inspector.chart.columns.clone();
         assert!(
@@ -666,38 +521,22 @@ mod tests {
             cols.len()
         );
         let v = h.app.inspector.last.clone().unwrap();
-        let top = cols
-            .iter()
-            .fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
+        let top = cols.iter().fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
         assert_eq!((Some(top.0), Some(top.1)), (v.max_nps, v.max_poly));
         assert_eq!(value(&rows, "Max NPS"), group_digits(top.0));
-        // An edit: a chord of 25 notes in the middle — the values and the
-        // chart follow without reopening (V09-0054).
+        // An edit: a chord of 25 notes in the middle — the values and the chart follow without reopening (V09-0054).
         if let Some(o) = h.app.open.as_mut() {
             let recs: Vec<NoteRecord> = (0..25u8)
-                .map(|k| {
-                    NoteRecord::new(
-                        30_000,
-                        400,
-                        NoteAttrs::new(40 + k, 90, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                    )
-                })
+                .map(|k| NoteRecord::new(30_000, 400, NoteAttrs::new(40 + k, 90, 0, 0, NoteOffKind::NoteOff).unwrap()))
                 .collect();
-            std::sync::Arc::make_mut(&mut o.doc)
-                .track_mut(0)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            std::sync::Arc::make_mut(&mut o.doc).track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         let rows = settled(&mut h);
         assert_eq!(value(&rows, "Notes"), group_digits(snap.note_count() + 25));
         let v2 = h.app.inspector.last.clone().unwrap();
         assert!(v2.max_poly > v.max_poly, "{v2:?}");
         let cols = h.app.inspector.chart.columns.clone();
-        let top = cols
-            .iter()
-            .fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
+        let top = cols.iter().fold((0, 0), |m, c| (m.0.max(c.0), m.1.max(c.1)));
         assert_eq!((Some(top.0), Some(top.1)), (v2.max_nps, v2.max_poly));
     }
 
@@ -709,28 +548,13 @@ mod tests {
         // What `finish_save` calls after a verified save.
         h.app.inspector_saved();
         let rows = settled(&mut h);
-        assert!(
-            value(&rows, "Saved").starts_with("values checked against a fresh analysis ("),
-            "{rows:?}"
-        );
-        assert!(matches!(
-            h.app.inspector.save_check,
-            SaveCheck::Done(_, Ok(()))
-        ));
+        assert!(value(&rows, "Saved").starts_with("values checked against a fresh analysis ("), "{rows:?}");
+        assert!(matches!(h.app.inspector.save_check, SaveCheck::Done(_, Ok(()))));
         // Saved, then edited before the check could start: nothing checked.
         h.app.inspector_saved();
         if let Some(o) = h.app.open.as_mut() {
-            std::sync::Arc::make_mut(&mut o.doc)
-                .track_mut(1)
-                .unwrap()
-                .notes
-                .select_all();
-            std::sync::Arc::make_mut(&mut o.doc)
-                .track_mut(1)
-                .unwrap()
-                .notes
-                .set_selected_durations(7)
-                .unwrap();
+            std::sync::Arc::make_mut(&mut o.doc).track_mut(1).unwrap().notes.select_all();
+            std::sync::Arc::make_mut(&mut o.doc).track_mut(1).unwrap().notes.set_selected_durations(7).unwrap();
         }
         let rows = settled(&mut h);
         assert!(!rows.iter().any(|r| r.label == "Saved"), "{rows:?}");
@@ -743,10 +567,7 @@ mod tests {
         settled(&mut h);
         let frame = |h: &mut Harness, events: Vec<egui::Event>| {
             let ctx = h.ctx.clone();
-            let raw = egui::RawInput {
-                events,
-                ..Default::default()
-            };
+            let raw = egui::RawInput { events, ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| h.app.update_live(ui.ctx(), true));
             out.textures_delta.clear();
         };
@@ -769,17 +590,13 @@ mod tests {
         let got = h.app.transport.position();
         let k = bounds.partition_point(|&b| b <= got).saturating_sub(1);
         let kw = bounds.partition_point(|&b| b <= want).saturating_sub(1);
-        assert!(
-            k.abs_diff(kw) <= 1,
-            "playhead {got} (column {k}), expected column {kw}"
-        );
+        assert!(k.abs_diff(kw) <= 1, "playhead {got} (column {k}), expected column {kw}");
         assert_eq!(got, bounds[k], "a column's start");
     }
 
-    /// B1-0108 / B1-0109: three charts (NPS, Polyphony, Tempo); Ctrl+wheel
-    /// over a chart zooms the shared window at the pointer and the columns
-    /// follow it exactly, Alt+wheel zooms that chart's height only, a wheel
-    /// pans, a double-click fits; the Tempo chart's labels show the BPM.
+    /// B1-0108 / B1-0109: three charts (NPS, Polyphony, Tempo); Ctrl+wheel over a chart zooms the shared window at the
+    /// pointer and the columns follow it exactly, Alt+wheel zooms that chart's height only, a wheel pans, a
+    /// double-click fits; the Tempo chart's labels show the BPM.
     #[test]
     fn the_inspector_charts_zoom_pan_and_fit_with_exact_columns() {
         let mut h = Harness::new(doc());
@@ -787,19 +604,12 @@ mod tests {
         settled(&mut h);
         let frame = |h: &mut Harness, events: Vec<egui::Event>| {
             let ctx = h.ctx.clone();
-            let raw = egui::RawInput {
-                events,
-                ..Default::default()
-            };
+            let raw = egui::RawInput { events, ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| h.app.update_live(ui.ctx(), true));
             out.textures_delta.clear();
         };
         frame(&mut h, vec![]);
-        assert_eq!(
-            h.app.inspector.chart_rects.len(),
-            3,
-            "NPS, Polyphony, Tempo"
-        );
+        assert_eq!(h.app.inspector.chart_rects.len(), 3, "NPS, Polyphony, Tempo");
         let nps = h.app.inspector.chart_rects[0];
         let at = egui::pos2(nps.left() + nps.width() * 0.25, nps.center().y);
         let wheel = |m: egui::Modifiers, dy: f32| egui::Event::MouseWheel {
@@ -812,10 +622,7 @@ mod tests {
         frame(&mut h, vec![wheel(egui::Modifiers::COMMAND, 400.0)]);
         let w = h.app.inspector.view.window;
         assert!(w.span() < 0.9, "Ctrl+wheel zooms in: {w:?}");
-        assert!(
-            (w.lo + 0.25 * w.span() - 0.25).abs() < 0.01,
-            "about the pointer: {w:?}"
-        );
+        assert!((w.lo + 0.25 * w.span() - 0.25).abs() < 0.01, "about the pointer: {w:?}");
         // The columns are recomputed for the window (inline small song).
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while h.app.inspector.chart.window() != Some(w) {
@@ -875,19 +682,10 @@ mod tests {
             }
         }
         assert!(texts.iter().any(|t| t == "Notes"), "{texts:?}");
-        assert!(
-            texts.iter().any(|t| t.starts_with("NPS — max ")),
-            "{texts:?}"
-        );
-        assert!(
-            texts.iter().any(|t| t.starts_with("Polyphony — max ")),
-            "{texts:?}"
-        );
+        assert!(texts.iter().any(|t| t.starts_with("NPS — max ")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("Polyphony — max ")), "{texts:?}");
         assert!(meshes >= 2, "one mesh per chart");
-        assert!(
-            quads <= 2 * inspector::MAX_COLUMNS,
-            "bounded: {quads} quads"
-        );
+        assert!(quads <= 2 * inspector::MAX_COLUMNS, "bounded: {quads} quads");
     }
 
     /// Resident memory of this process (Linux; 0 elsewhere), bytes.
@@ -943,14 +741,8 @@ mod tests {
                     frames[179],
                     h.app.inspector.chart.full_builds - queries
                 );
-                assert!(std::sync::Arc::ptr_eq(
-                    h.app.analysis.index().unwrap(),
-                    &index
-                ));
-                assert!(std::sync::Arc::ptr_eq(
-                    &h.app.analysis.profile(&Scope::Project, WINDOW_NS).unwrap(),
-                    &profile
-                ));
+                assert!(std::sync::Arc::ptr_eq(h.app.analysis.index().unwrap(), &index));
+                assert!(std::sync::Arc::ptr_eq(&h.app.analysis.profile(&Scope::Project, WINDOW_NS).unwrap(), &profile));
                 assert_eq!(h.app.analysis.builds_started, builds);
                 assert!(h.app.inspector.chart.columns.len() <= inspector::MAX_COLUMNS);
                 assert_eq!(
@@ -966,12 +758,10 @@ mod tests {
         }
     }
 
-    /// V09-0053 / V09-0054 bench (release, `docs/INSPECTOR.md`): the
-    /// Inspector shown at 1 M and 10 M notes (16 tracks of chords, a tempo
-    /// change every 32 bars): until the values and chart are ready, settled
-    /// frames (window painted and tessellated), a one-note edit until the
-    /// values and chart are current again (in the frame or on a worker), the
-    /// on-save check on its worker, and the process RSS.
+    /// V09-0053 / V09-0054 bench (release, `docs/INSPECTOR.md`): the Inspector shown at 1 M and 10 M notes (16 tracks
+    /// of chords, a tempo change every 32 bars): until the values and chart are ready, settled frames (window painted
+    /// and tessellated), a one-note edit until the values and chart are current again (in the frame or on a worker),
+    /// the on-save check on its worker, and the process RSS.
     #[test]
     #[ignore = "measurement: cargo test --release -p plumspirit inspector_frame_cost -- --ignored --nocapture"]
     fn inspector_frame_cost() {
@@ -1002,11 +792,7 @@ mod tests {
                     })
                     .collect();
                 recs.sort_by_key(|r| r.start_tick);
-                d.track_mut(ti)
-                    .unwrap()
-                    .notes
-                    .insert_sorted_batch(&recs, false)
-                    .unwrap();
+                d.track_mut(ti).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
             }
             let rss_doc = rss();
             let mut h = Harness::new(d);
@@ -1025,9 +811,11 @@ mod tests {
                 e
             };
             let current = |h: &Harness| {
-                h.app.inspector.drawn.as_ref().is_some_and(|(rows, busy)| {
-                    !busy && rows.iter().all(|r| r.tag != inspector::UPDATING)
-                })
+                h.app
+                    .inspector
+                    .drawn
+                    .as_ref()
+                    .is_some_and(|(rows, busy)| !busy && rows.iter().all(|r| r.tag != inspector::UPDATING))
             };
             let until_current = |h: &mut Harness| -> (Duration, usize, Duration) {
                 let t = Instant::now();
@@ -1047,25 +835,15 @@ mod tests {
             let rss_ready = rss();
             let stat = |mut v: Vec<Duration>| {
                 v.sort();
-                (
-                    v[v.len() / 2].as_secs_f64() * 1e3,
-                    v[v.len() - 1].as_secs_f64() * 1e3,
-                )
+                (v[v.len() / 2].as_secs_f64() * 1e3, v[v.len() - 1].as_secs_f64() * 1e3)
             };
             let settled = stat((0..120).map(|_| frame(&mut h)).collect());
             // A one-note edit in the middle of the song.
-            let (full0, upd0) = (
-                h.app.inspector.chart.full_builds,
-                h.app.inspector.chart.updates,
-            );
+            let (full0, upd0) = (h.app.inspector.chart.full_builds, h.app.inspector.chart.updates);
             let prof0 = h.app.analysis.profiles_updated;
             let mid = h.doc().tracks()[0].notes.max_end().unwrap_or(0) / 2;
             if let Some(o) = h.app.open.as_mut() {
-                let rec = NoteRecord::new(
-                    mid,
-                    480,
-                    NoteAttrs::new(64, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                );
+                let rec = NoteRecord::new(mid, 480, NoteAttrs::new(64, 100, 0, 0, NoteOffKind::NoteOff).unwrap());
                 std::sync::Arc::make_mut(&mut o.doc)
                     .track_mut(0)
                     .unwrap()
@@ -1094,10 +872,7 @@ mod tests {
                 if matches!(h.app.inspector.save_check, SaveCheck::Done(..)) {
                     break;
                 }
-                assert!(
-                    t.elapsed() < Duration::from_secs(300),
-                    "the check never finished"
-                );
+                assert!(t.elapsed() < Duration::from_secs(300), "the check never finished");
                 std::thread::sleep(Duration::from_millis(2));
             }
             let check = t.elapsed();

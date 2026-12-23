@@ -1,35 +1,29 @@
-//! Stable, fresh-checked handles (v1.0-beta1 B1-0022, `docs/LUA_API.md`
-//! "Handles").
+//! Stable, fresh-checked handles (v1.0-beta1 B1-0022, `docs/LUA_API.md` "Handles").
 //!
-//! A script never holds a pointer or an index: it holds a [`Handle`] — the
-//! project it came from, the object's stable id and the id's incarnation
-//! from the history's ledger (`plumspirit_engine::history::identity`). Every
-//! use resolves the handle against the run's [`World`] (one immutable
-//! document snapshot). A handle whose object was deleted — or whose creation
-//! was undone, or that belongs to another project — is **expired**: `:valid()`
-//! answers `false` and every API call that needs the object fails with the
-//! `expired` category instead of reaching a different object that now has
-//! the same id.
+//! A script never holds a pointer or an index: it holds a [`Handle`] — the project it came from, the object's stable id
+//! and the id's incarnation from the history's ledger (`plumspirit_engine::history::identity`). Every use resolves the
+//! handle against the run's [`World`] (one immutable document snapshot). A handle whose object was deleted — or whose
+//! creation was undone, or that belongs to another project — is **expired**: `:valid()` answers `false` and every API
+//! call that needs the object fails with the `expired` category instead of reaching a different object that now has the
+//! same id.
 //!
-//! Notes and controller events have no ids in PlumSpirit (their place in the
-//! copy-on-write chunks is the identity). Their handles are snapshots: valid
-//! while the notes (events) of their track or clip content are exactly as
-//! they were — `content_revision` is never reused within a run — and the
-//! note (event) at the place still has the remembered values.
+//! Notes and controller events have no ids in PlumSpirit (their place in the copy-on-write chunks is the identity).
+//! Their handles are snapshots: valid while the notes (events) of their track or clip content are exactly as they were
+//! — `content_revision` is never reused within a run — and the note (event) at the place still has the remembered
+//! values.
 
 use mlua::{AnyUserData, MetaMethod, UserData, UserDataMethods, UserDataRef};
 use plumspirit_engine::history::{IdKey, IdKind, IncarnationSnapshot, ProjectSerial};
 use plumspirit_engine::model::{
-    ClipId, ClipPlacement, ContentId, ContentRef, EventStore, FolderInfo, NoteLoc, NoteStore,
-    NoteView, OwnedContent, PlumDocument, RawEvent, Subchannel, SubchannelId, Track, TrackId,
+    ClipId, ClipPlacement, ContentId, ContentRef, EventStore, FolderInfo, NoteLoc, NoteStore, NoteView, OwnedContent,
+    PlumDocument, RawEvent, Subchannel, SubchannelId, Track, TrackId,
 };
 use std::sync::Arc;
 
 use super::{Category, stop};
 
-/// What one script run reads: the project's document at one moment, the id
-/// ledger at the same moment and what the app knows about the project
-/// beyond the document. Cheap to clone (shared pointers).
+/// What one script run reads: the project's document at one moment, the id ledger at the same moment and what the app
+/// knows about the project beyond the document. Cheap to clone (shared pointers).
 #[derive(Clone)]
 pub struct World {
     pub doc: Arc<PlumDocument>,
@@ -111,22 +105,11 @@ pub enum Target {
     Content(ContentId),
     /// A subchannel of a track.
     Subchannel(TrackId, SubchannelId),
-    /// One note of a track's or a content's notes, at the note state
-    /// `revision` (a `content_revision`).
-    Note {
-        host: ContentRef,
-        revision: u64,
-        loc: NoteLoc,
-        note: NoteView,
-    },
+    /// One note of a track's or a content's notes, at the note state `revision` (a `content_revision`).
+    Note { host: ContentRef, revision: u64, loc: NoteLoc, note: NoteView },
     /// One preserved event (controller, pitch bend, program change, …) of a
     /// track or content, at the event state `revision`.
-    Event {
-        host: ContentRef,
-        revision: u64,
-        index: u32,
-        event: RawEvent,
-    },
+    Event { host: ContentRef, revision: u64, index: u32, event: RawEvent },
 }
 
 /// A stable reference to one object of one open project.
@@ -144,25 +127,16 @@ pub struct Handle {
 
 impl PartialEq for Handle {
     fn eq(&self, other: &Self) -> bool {
-        self.project == other.project
-            && self.target == other.target
-            && self.incarnation == other.incarnation
+        self.project == other.project && self.target == other.target && self.incarnation == other.incarnation
     }
 }
 impl Eq for Handle {}
 fn attach_birth(lua: &mlua::Lua, mut h: Handle) -> mlua::Result<Handle> {
     let track = match h.target {
-        Target::Track(id) | Target::Clip(ClipId::Primary(id)) | Target::Subchannel(id, _) => {
+        Target::Track(id) | Target::Clip(ClipId::Primary(id)) | Target::Subchannel(id, _) => Some(id),
+        Target::Note { host: ContentRef::Track(id), .. } | Target::Event { host: ContentRef::Track(id), .. } => {
             Some(id)
         }
-        Target::Note {
-            host: ContentRef::Track(id),
-            ..
-        }
-        | Target::Event {
-            host: ContentRef::Track(id),
-            ..
-        } => Some(id),
         _ => None,
     };
     if let Some(id) = track
@@ -177,33 +151,17 @@ fn attach_birth(lua: &mlua::Lua, mut h: Handle) -> mlua::Result<Handle> {
 pub enum Resolved<'a> {
     Project(&'a PlumDocument),
     Conductor(&'a PlumDocument),
-    Track {
-        index: usize,
-        track: &'a Track,
-    },
+    Track { index: usize, track: &'a Track },
     Folder(&'a FolderInfo),
     Group(&'a plumspirit_engine::model::GroupInfo),
     Clip(ClipPlacement),
     Content(&'a OwnedContent),
-    Subchannel {
-        index: usize,
-        track: &'a Track,
-        sub: &'a Subchannel,
-    },
-    Note {
-        notes: &'a NoteStore,
-        loc: NoteLoc,
-        note: NoteView,
-    },
-    Event {
-        events: &'a EventStore,
-        index: usize,
-        event: RawEvent,
-    },
+    Subchannel { index: usize, track: &'a Track, sub: &'a Subchannel },
+    Note { notes: &'a NoteStore, loc: NoteLoc, note: NoteView },
+    Event { events: &'a EventStore, index: usize, event: RawEvent },
 }
 
-/// The ledger key whose incarnation a target depends on (`None`: the
-/// project-wide singletons).
+/// The ledger key whose incarnation a target depends on (`None`: the project-wide singletons).
 fn ledger_key(t: &Target) -> Option<IdKey> {
     let host_key = |h: &ContentRef| match h {
         ContentRef::Track(id) => (IdKind::Track, 0, id.0),
@@ -223,13 +181,7 @@ fn ledger_key(t: &Target) -> Option<IdKey> {
 
 /// A note's identity without its selection flag.
 fn same_note(a: &NoteView, b: &NoteView) -> bool {
-    NoteView {
-        selected: false,
-        ..*a
-    } == NoteView {
-        selected: false,
-        ..*b
-    }
+    NoteView { selected: false, ..*a } == NoteView { selected: false, ..*b }
 }
 
 impl World {
@@ -240,10 +192,7 @@ impl World {
             group_scope: 0,
             run: 0,
             group_origin_floor: u32::MAX,
-            info: Arc::new(ProjectInfo {
-                dark: true,
-                ..ProjectInfo::default()
-            }),
+            info: Arc::new(ProjectInfo { dark: true, ..ProjectInfo::default() }),
         }
     }
 
@@ -290,11 +239,7 @@ impl World {
 
     pub fn group(&self, id: u32) -> Option<Handle> {
         self.doc.project().groups.get(id)?;
-        let scope = if id >= self.group_origin_floor {
-            self.group_scope
-        } else {
-            0
-        };
+        let scope = if id >= self.group_origin_floor { self.group_scope } else { 0 };
         Some(self.make(Target::Group { id, scope }))
     }
 
@@ -340,24 +285,14 @@ impl World {
     pub fn note(&self, host: ContentRef, loc: NoteLoc) -> Option<Handle> {
         let notes = self.doc.notes_of(host)?;
         let note = notes.get(loc)?;
-        Some(self.make(Target::Note {
-            host,
-            revision: notes.content_revision(),
-            loc,
-            note,
-        }))
+        Some(self.make(Target::Note { host, revision: notes.content_revision(), loc, note }))
     }
 
     /// The preserved event at `index` of `host`'s events.
     pub fn event(&self, host: ContentRef, index: usize) -> Option<Handle> {
         let (_, revision) = self.doc.content_revision(host)?;
         let event = *self.doc.events_of(host)?.events().get(index)?;
-        Some(self.make(Target::Event {
-            host,
-            revision,
-            index: u32::try_from(index).ok()?,
-            event,
-        }))
+        Some(self.make(Target::Event { host, revision, index: u32::try_from(index).ok()?, event }))
     }
 }
 
@@ -366,13 +301,8 @@ impl Handle {
         self.target
     }
 
-    pub fn project_serial(&self) -> ProjectSerial {
-        self.project
-    }
-
-    /// The handle's family name (stable API: `"project"`, `"conductor"`,
-    /// `"track"`, `"folder"`, `"clip"`, `"clip_content"`, `"subchannel"`,
-    /// `"note"`, `"event"`).
+    /// The handle's family name (stable API: `"project"`, `"conductor"`, `"track"`, `"folder"`, `"clip"`,
+    /// `"clip_content"`, `"subchannel"`, `"note"`, `"event"`).
     pub fn family(&self) -> &'static str {
         match self.target {
             Target::Project => "project",
@@ -388,9 +318,8 @@ impl Handle {
         }
     }
 
-    /// A string naming the object, equal for every handle to the same object
-    /// incarnation and different otherwise (usable as a table key; stable
-    /// while the project stays open).
+    /// A string naming the object, equal for every handle to the same object incarnation and different otherwise
+    /// (usable as a table key; stable while the project stays open).
     pub fn key(&self) -> String {
         let p = self.project;
         let i = self.incarnation;
@@ -404,23 +333,10 @@ impl Handle {
             Target::Clip(ClipId::Placed(n)) => format!("clip:{p}:{n}.{i}"),
             Target::Content(c) => format!("clip_content:{p}:{}.{i}", c.0),
             Target::Subchannel(t, s) => format!("subchannel:{p}:{}/{}.{i}", t.0, s.0),
-            Target::Note {
-                host,
-                revision,
-                loc,
-                ..
-            } => format!(
-                "note:{p}:{}@{revision}:{}.{}",
-                host_name(host),
-                loc.chunk,
-                loc.index
-            ),
-            Target::Event {
-                host,
-                revision,
-                index,
-                ..
-            } => format!("event:{p}:{}@{revision}:{index}", host_name(host)),
+            Target::Note { host, revision, loc, .. } => {
+                format!("note:{p}:{}@{revision}:{}.{}", host_name(host), loc.chunk, loc.index)
+            }
+            Target::Event { host, revision, index, .. } => format!("event:{p}:{}@{revision}:{index}", host_name(host)),
         }
     }
 
@@ -431,7 +347,9 @@ impl Handle {
     /// Resolves the handle in `w`, or says (as a sentence) why it is expired.
     pub fn resolve<'a>(&self, w: &'a World) -> Result<Resolved<'a>, String> {
         if self.birth.as_ref().is_some_and(|f| !f.valid_in(w.run)) {
-            return Err("This handle belongs to an abandoned transaction; reacquire it from the current project.".into());
+            return Err(
+                "This handle belongs to an abandoned transaction; reacquire it from the current project.".into()
+            );
         }
         if self.project != w.ids.project() {
             return Err(format!(
@@ -443,7 +361,9 @@ impl Handle {
             && scope != 0
             && scope != w.group_scope
         {
-            return Err("This group handle belongs to a closed transaction; reacquire it from the current project.".into());
+            return Err(
+                "This group handle belongs to a closed transaction; reacquire it from the current project.".into()
+            );
         }
         if let Some(k) = ledger_key(&self.target)
             && w.ids.of(k) != self.incarnation
@@ -469,62 +389,33 @@ impl Handle {
         let r = match self.target {
             Target::Project => Some(Resolved::Project(doc)),
             Target::Conductor => Some(Resolved::Conductor(doc)),
-            Target::Track(id) => doc.index_of(id).map(|index| Resolved::Track {
-                index,
-                track: &doc.tracks()[index],
-            }),
+            Target::Track(id) => doc.index_of(id).map(|index| Resolved::Track { index, track: &doc.tracks()[index] }),
             Target::Folder(f) => doc.project().folders.get(f).map(Resolved::Folder),
             Target::Group { id, .. } => doc.project().groups.get(id).map(Resolved::Group),
             Target::Clip(id) => doc.clips().placement(id).map(Resolved::Clip),
             Target::Content(c) => doc.clips().content(c).map(Resolved::Content),
             Target::Subchannel(t, s) => doc.index_of(t).and_then(|index| {
                 let track = &doc.tracks()[index];
-                track
-                    .subchannels()
-                    .get(s)
-                    .map(|sub| Resolved::Subchannel { index, track, sub })
+                track.subchannels().get(s).map(|sub| Resolved::Subchannel { index, track, sub })
             }),
-            Target::Note {
-                host,
-                revision,
-                loc,
-                note,
-            } => doc.notes_of(host).and_then(|notes| {
+            Target::Note { host, revision, loc, note } => doc.notes_of(host).and_then(|notes| {
                 if notes.content_revision() != revision {
                     return None;
                 }
                 let now = notes.get(loc)?;
-                same_note(&now, &note).then_some(Resolved::Note {
-                    notes,
-                    loc,
-                    note: now,
-                })
+                same_note(&now, &note).then_some(Resolved::Note { notes, loc, note: now })
             }),
-            Target::Event {
-                host,
-                revision,
-                index,
-                event,
-            } => doc.content_revision(host).and_then(|(_, ev_rev)| {
+            Target::Event { host, revision, index, event } => doc.content_revision(host).and_then(|(_, ev_rev)| {
                 if ev_rev != revision {
                     return None;
                 }
                 let events = doc.events_of(host)?;
                 let i = index as usize;
                 let now = *events.events().get(i)?;
-                (now == event).then_some(Resolved::Event {
-                    events,
-                    index: i,
-                    event: now,
-                })
+                (now == event).then_some(Resolved::Event { events, index: i, event: now })
             }),
         };
         r.ok_or_else(|| self.gone())
-    }
-
-    /// True when the handle resolves in `w`.
-    pub fn is_valid(&self, w: &World) -> bool {
-        self.resolve(w).is_ok()
     }
 
     pub fn family_words(&self) -> &'static str {
@@ -564,10 +455,7 @@ pub(super) struct Granted(pub Arc<std::collections::BTreeSet<super::Capability>>
 /// project (every read of the project through a handle).
 pub fn require_read(lua: &mlua::Lua) -> mlua::Result<()> {
     super::reactive::check_read(lua)?;
-    let granted = lua
-        .app_data_ref::<Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let granted = lua.app_data_ref::<Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     super::Host::require(&granted, super::Capability::ReadProject)
 }
 
@@ -583,20 +471,14 @@ pub fn current_world(lua: &mlua::Lua) -> Option<World> {
     base
 }
 
-/// Resolves `h` against the current run's world and calls `f` with both, or
-/// fails with the `expired` category (every API function that takes a handle
-/// uses it).
+/// Resolves `h` against the current run's world and calls `f` with both, or fails with the `expired` category (every
+/// API function that takes a handle uses it).
 pub fn with_world<R>(
-    lua: &mlua::Lua,
-    h: &Handle,
-    f: impl FnOnce(&World, Resolved<'_>) -> mlua::Result<R>,
+    lua: &mlua::Lua, h: &Handle, f: impl FnOnce(&World, Resolved<'_>) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
     require_read(lua)?;
     let Some(w) = current_world(lua) else {
-        return Err(stop(
-            Category::Expired,
-            "No project is open, so this handle cannot be used.",
-        ));
+        return Err(stop(Category::Expired, "No project is open, so this handle cannot be used."));
     };
     match h.resolve(&w) {
         Ok(r) => f(&w, r),
@@ -606,29 +488,18 @@ pub fn with_world<R>(
 
 /// [`with_world`] for functions that only read the object.
 pub fn with_resolved<R>(
-    lua: &mlua::Lua,
-    h: &Handle,
-    f: impl FnOnce(Resolved<'_>) -> mlua::Result<R>,
+    lua: &mlua::Lua, h: &Handle, f: impl FnOnce(Resolved<'_>) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
     with_world(lua, h, |_, r| f(r))
 }
 
 /// A method called on a handle of the wrong family.
 pub fn not_for(method: &str, h: &Handle) -> mlua::Error {
-    stop(
-        Category::Runtime,
-        format!(
-            "{method}() is not available on a {} handle.",
-            h.family_words()
-        ),
-    )
+    stop(Category::Runtime, format!("{method}() is not available on a {} handle.", h.family_words()))
 }
 
 /// `hs` as a Lua array of handles.
-pub fn handle_list(
-    lua: &mlua::Lua,
-    hs: impl IntoIterator<Item = Handle>,
-) -> mlua::Result<mlua::Table> {
+pub fn handle_list(lua: &mlua::Lua, hs: impl IntoIterator<Item = Handle>) -> mlua::Result<mlua::Table> {
     let t = lua.create_table()?;
     for (i, h) in hs.into_iter().enumerate() {
         t.raw_set(i + 1, LuaHandle(attach_birth(lua, h)?))?;
@@ -639,9 +510,7 @@ pub fn handle_list(
 /// `h` as a Lua value (nil for `None`).
 pub fn handle_or_nil(lua: &mlua::Lua, h: Option<Handle>) -> mlua::Result<mlua::Value> {
     match h {
-        Some(h) => lua
-            .create_userdata(LuaHandle(attach_birth(lua, h)?))
-            .map(mlua::Value::UserData),
+        Some(h) => lua.create_userdata(LuaHandle(attach_birth(lua, h)?)).map(mlua::Value::UserData),
         None => Ok(mlua::Value::Nil),
     }
 }
@@ -667,9 +536,7 @@ impl UserData for LuaHandle {
             Ok(kind)
         });
         m.add_method("key", |_, this, ()| Ok(this.0.key()));
-        m.add_method("valid", |lua, this, ()| {
-            Ok(with_resolved(lua, &this.0, |_| Ok(())).is_ok())
-        });
+        m.add_method("valid", |lua, this, ()| Ok(with_resolved(lua, &this.0, |_| Ok(())).is_ok()));
         m.add_function("check", |lua, ud: AnyUserData| {
             {
                 let this = ud.borrow::<LuaHandle>()?;
@@ -682,9 +549,7 @@ impl UserData for LuaHandle {
                 && this.0.incarnation == other.0.incarnation
                 && same_target(&this.0.target, &other.0.target))
         });
-        m.add_meta_method(MetaMethod::ToString, |_, this, ()| {
-            Ok(format!("PlumSpirit {}", this.0.key()))
-        });
+        m.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("PlumSpirit {}", this.0.key())));
         super::project::add_methods(m);
         super::tracks::add_methods(m);
         super::clips::add_methods(m);
@@ -699,18 +564,8 @@ impl UserData for LuaHandle {
 fn same_target(a: &Target, b: &Target) -> bool {
     match (a, b) {
         (
-            Target::Note {
-                host: h1,
-                revision: r1,
-                loc: l1,
-                note: n1,
-            },
-            Target::Note {
-                host: h2,
-                revision: r2,
-                loc: l2,
-                note: n2,
-            },
+            Target::Note { host: h1, revision: r1, loc: l1, note: n1 },
+            Target::Note { host: h2, revision: r2, loc: l2, note: n2 },
         ) => h1 == h2 && r1 == r2 && l1 == l2 && same_note(n1, n2),
         _ => a == b,
     }

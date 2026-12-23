@@ -28,15 +28,11 @@ impl Dependency {
         if text.len() > 141 {
             return Err("A service dependency may contain at most141 bytes.".into());
         }
-        let (namespace, version) = text
-            .split_once('@')
-            .ok_or("Use provider.id/service@major.minor for a service dependency.")?;
+        let (namespace, version) =
+            text.split_once('@').ok_or("Use provider.id/service@major.minor for a service dependency.")?;
         split_namespace(namespace)?;
         let version = Version::parse(version).ok_or("Invalid service dependency version.")?;
-        Ok(Self {
-            namespace: namespace.into(),
-            version,
-        })
+        Ok(Self { namespace: namespace.into(), version })
     }
     pub fn text(&self) -> String {
         format!("{}@{}", self.namespace, self.version.text())
@@ -46,9 +42,7 @@ pub fn split_namespace(value: &str) -> Result<(&str, &str), String> {
     if value.len() > 129 {
         return Err("A service namespace may contain at most129 bytes.".into());
     }
-    let (owner, id) = value
-        .split_once('/')
-        .ok_or("A service namespace must be provider.id/service.")?;
+    let (owner, id) = value.split_once('/').ok_or("A service namespace must be provider.id/service.")?;
     super::package::check_id(owner)?;
     super::plugin_api::check_decl_id(id, "service").map_err(|e| e.to_string())?;
     Ok((owner, id))
@@ -87,10 +81,7 @@ pub struct Failure {
 }
 impl Failure {
     pub fn new(category: Category, message: impl AsRef<str>) -> Self {
-        Self {
-            category,
-            message: message.as_ref().chars().take(1024).collect(),
-        }
+        Self { category, message: message.as_ref().chars().take(1024).collect() }
     }
     pub fn lua(self) -> mlua::Error {
         stop(self.category, self.message)
@@ -117,10 +108,7 @@ impl Drop for Request {
     fn drop(&mut self) {
         if let Some(reply) = self.reply.take() {
             self.fence.invalidate();
-            let _ = reply.try_send(Err(Failure::new(
-                Category::Expired,
-                "The service request was retired.",
-            )));
+            let _ = reply.try_send(Err(Failure::new(Category::Expired, "The service request was retired.")));
         }
     }
 }
@@ -131,13 +119,7 @@ pub struct Client {
 }
 pub fn channel(plugin: &str) -> (Client, Receiver<Request>) {
     let (sender, receiver) = mpsc::sync_channel(1);
-    (
-        Client {
-            plugin: Arc::from(plugin),
-            sender,
-        },
-        receiver,
-    )
+    (Client { plugin: Arc::from(plugin), sender }, receiver)
 }
 #[derive(Default)]
 pub(super) struct Calls {
@@ -156,42 +138,24 @@ impl Drop for Expire {
     }
 }
 fn call(
-    lua: &Lua,
-    namespace: String,
-    data: Payload,
-    requested: Option<Version>,
-    seed: i64,
-    time: Duration,
+    lua: &Lua, namespace: String, data: Payload, requested: Option<Version>, seed: i64, time: Duration,
 ) -> mlua::Result<Payload> {
     super::reactive::check_read(lua)?;
-    let base = lua
-        .app_data_ref::<super::handles::Granted>()
-        .map(|g| Arc::clone(&g.0))
-        .unwrap_or_default();
+    let base = lua.app_data_ref::<super::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
     Host::require(&base, Capability::CallServices)?;
     let (client, used) = lua
         .app_data_ref::<Calls>()
         .and_then(|c| c.client.clone().map(|client| (client, Arc::clone(&c.used))))
-        .ok_or_else(|| {
-            stop(
-                Category::Capability,
-                "No native service client is available.",
-            )
-        })?;
+        .ok_or_else(|| stop(Category::Capability, "No native service client is available."))?;
     let lease = lua
         .app_data_ref::<super::bridge::Session>()
         .and_then(|s| s.lease.clone())
         .ok_or_else(|| stop(Category::Expired, "The service caller job expired."))?;
     lease.check().map_err(|e| e.lua())?;
     if lease.plugin.as_ref() != client.plugin.as_ref() {
-        return Err(stop(
-            Category::Expired,
-            "The service caller identity changed.",
-        ));
+        return Err(stop(Category::Expired, "The service caller identity changed."));
     }
-    let parent = lua
-        .app_data_ref::<super::services::Scope>()
-        .and_then(|s| s.job.as_ref().and_then(|j| j.call.clone()));
+    let parent = lua.app_data_ref::<super::services::Scope>().and_then(|s| s.job.as_ref().and_then(|j| j.call.clone()));
     let authority: BTreeSet<_> = match &parent {
         Some(p) => base.intersection(&p.authority).copied().collect(),
         None => (*base).clone(),
@@ -201,39 +165,27 @@ fn call(
         leases: Vec::new(),
         lives: Vec::new(),
         path: vec![client.plugin.to_string()],
-        deadline: lease.deadline(),
+        deadline: lease.deadline().unwrap_or_else(|| Instant::now() + time),
         project: lease.project,
         authority: Arc::new(authority.clone()),
         calls: used,
         call_id: 0,
     });
-    if frame
-        .path
-        .last()
-        .is_none_or(|p| p != client.plugin.as_ref())
-        || frame.path.len() >= MAX_DEPTH
-    {
-        return Err(stop(
-            Category::Budget,
-            "The service call chain exceeds its depth budget.",
-        ));
+    if frame.path.last().is_none_or(|p| p != client.plugin.as_ref()) || frame.path.len() >= MAX_DEPTH {
+        return Err(stop(Category::Budget, "The service call chain exceeds its depth budget."));
     }
     if frame.calls.fetch_add(1, Ordering::AcqRel) >= MAX_TREE_CALLS {
-        return Err(stop(
-            Category::Budget,
-            "A root job may make at most64 service calls, including nested calls.",
-        ));
+        return Err(stop(Category::Budget, "A root job may make at most64 service calls, including nested calls."));
     }
     frame.authority = Arc::new(authority);
-    frame.deadline = frame
-        .deadline
-        .min(lease.deadline())
-        .min(Instant::now() + time);
+    if let Some(deadline) = lease.deadline() {
+        frame.deadline = frame.deadline.min(deadline);
+    }
+    // Service calls always retain their own bounded request timeout, even
+    // when the caller's explicitly authorized command has no deadline.
+    frame.deadline = frame.deadline.min(Instant::now() + time);
     frame.leases.push(lease);
-    if let Some(d) = lua
-        .app_data_ref::<super::reactive::Scope>()
-        .and_then(|s| s.delivery.clone())
-    {
+    if let Some(d) = lua.app_data_ref::<super::reactive::Scope>().and_then(|s| s.delivery.clone()) {
         if d.event.kind != super::reactive::Kind::ProjectClosed {
             frame.project = Some(d.event.stamp);
         }
@@ -257,10 +209,7 @@ fn call(
     match client.sender.try_send(request) {
         Ok(()) => {}
         Err(TrySendError::Full(_)) => {
-            return Err(stop(
-                Category::Budget,
-                "The caller's service request channel is full.",
-            ));
+            return Err(stop(Category::Budget, "The caller's service request channel is full."));
         }
         Err(TrySendError::Disconnected(_)) => {
             return Err(stop(Category::Expired, "The service broker stopped."));
@@ -270,10 +219,7 @@ fn call(
         super::notes::check_budget(lua)?;
         super::reactive::check_read(lua)?;
         if !frame.valid() {
-            return Err(stop(
-                Category::TimeLimit,
-                "The service call expired or exceeded its deadline.",
-            ));
+            return Err(stop(Category::TimeLimit, "The service call expired or exceeded its deadline."));
         }
         match receiver.recv_timeout(Duration::from_millis(5)) {
             Ok(result) => {
@@ -293,49 +239,34 @@ pub(super) fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
     let table = lua.create_table()?;
     table.set(
         "call",
-        lua.create_function(
-            |lua, (name, data, opts): (mlua::LuaString, Value, Option<Table>)| {
-                if name.as_bytes().len() > 129 {
-                    return Err(stop(
-                        Category::Runtime,
-                        "Service names allow at most129 bytes.",
-                    ));
+        lua.create_function(|lua, (name, data, opts): (mlua::LuaString, Value, Option<Table>)| {
+            if name.as_bytes().len() > 129 {
+                return Err(stop(Category::Runtime, "Service names allow at most129 bytes."));
+            }
+            let namespace = name.to_str()?.to_owned();
+            split_namespace(&namespace).map_err(|e| stop(Category::Runtime, e))?;
+            let mut requested = None;
+            let mut seed = 0i64;
+            let mut timeout = MAX_TIME.as_millis() as u64;
+            if let Some(opts) = opts {
+                if opts.metatable().is_some() {
+                    return Err(stop(Category::Runtime, "Service call options must be plain."));
                 }
-                let namespace = name.to_str()?.to_owned();
-                split_namespace(&namespace).map_err(|e| stop(Category::Runtime, e))?;
-                let mut requested = None;
-                let mut seed = 0i64;
-                let mut timeout = MAX_TIME.as_millis() as u64;
-                if let Some(opts) = opts {
-                    if opts.metatable().is_some() {
-                        return Err(stop(
-                            Category::Runtime,
-                            "Service call options must be plain.",
-                        ));
-                    }
-                    if let Some(version) = opts.raw_get::<Option<mlua::LuaString>>("version")? {
-                        requested = Some(Version::parse(&version.to_str()?).ok_or_else(|| {
-                            stop(Category::Runtime, "Invalid requested service version.")
-                        })?);
-                    }
-                    seed = opts.raw_get::<Option<i64>>("seed")?.unwrap_or(0);
-                    timeout = opts.raw_get::<Option<u64>>("timeout_ms")?.unwrap_or(250);
+                if let Some(version) = opts.raw_get::<Option<mlua::LuaString>>("version")? {
+                    requested = Some(
+                        Version::parse(&version.to_str()?)
+                            .ok_or_else(|| stop(Category::Runtime, "Invalid requested service version."))?,
+                    );
                 }
-                if !(10..=250).contains(&timeout) {
-                    return Err(stop(Category::Runtime, "Service timeout must be10–250 ms."));
-                }
-                let data = Payload::read(lua, data)?;
-                call(
-                    lua,
-                    namespace,
-                    data,
-                    requested,
-                    seed,
-                    Duration::from_millis(timeout),
-                )?
-                .to_lua(lua)
-            },
-        )?,
+                seed = opts.raw_get::<Option<i64>>("seed")?.unwrap_or(0);
+                timeout = opts.raw_get::<Option<u64>>("timeout_ms")?.unwrap_or(250);
+            }
+            if !(10..=250).contains(&timeout) {
+                return Err(stop(Category::Runtime, "Service timeout must be10–250 ms."));
+            }
+            let data = Payload::read(lua, data)?;
+            call(lua, namespace, data, requested, seed, Duration::from_millis(timeout))?.to_lua(lua)
+        })?,
     )?;
     plum.set("services", table)
 }
@@ -355,34 +286,23 @@ impl Graph {
         self.edges.retain(|_, e| e.frame.matches(current));
     }
     pub fn waiting(&self, owner: &str) -> bool {
-        self.edges
-            .values()
-            .any(|e| e.from == owner && e.frame.valid())
+        self.edges.values().any(|e| e.from == owner && e.frame.valid())
     }
     pub fn complete(&mut self, id: u64) {
         self.edges.remove(&id);
     }
     pub fn admit(&mut self, from: &str, to: &str, frame: &Frame) -> Result<u64, Failure> {
         if self.edges.len() >= MAX_PENDING {
-            return Err(Failure::new(
-                Category::Budget,
-                "The global64-call service budget is full.",
-            ));
+            return Err(Failure::new(Category::Budget, "The global64-call service budget is full."));
         }
         if from == to || frame.path.iter().any(|p| p == to) {
-            return Err(Failure::new(
-                Category::Runtime,
-                "A service call would reenter a waiting plugin worker.",
-            ));
+            return Err(Failure::new(Category::Runtime, "A service call would reenter a waiting plugin worker."));
         }
         let mut pending = vec![to];
         let mut seen = BTreeSet::new();
         while let Some(owner) = pending.pop() {
             if owner == from {
-                return Err(Failure::new(
-                    Category::Runtime,
-                    "The service wait graph would form a deadlock cycle.",
-                ));
+                return Err(Failure::new(Category::Runtime, "The service wait graph would form a deadlock cycle."));
             }
             if seen.insert(owner) {
                 for edge in self.edges.values().filter(|e| e.from == owner) {
@@ -390,18 +310,9 @@ impl Graph {
                 }
             }
         }
-        self.next = self
-            .next
-            .checked_add(1)
-            .ok_or_else(|| Failure::new(Category::Budget, "Service call IDs exhausted."))?;
-        self.edges.insert(
-            self.next,
-            Edge {
-                from: from.into(),
-                to: to.into(),
-                frame: frame.clone(),
-            },
-        );
+        self.next =
+            self.next.checked_add(1).ok_or_else(|| Failure::new(Category::Budget, "Service call IDs exhausted."))?;
+        self.edges.insert(self.next, Edge { from: from.into(), to: to.into(), frame: frame.clone() });
         Ok(self.next)
     }
 }

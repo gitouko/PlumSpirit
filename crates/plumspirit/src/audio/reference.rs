@@ -1,18 +1,13 @@
-//! Audio Reference (v0.8, contract §054–§061): a reference recording played
-//! in sync with the project. Original implementation (dominohook has no
-//! licence; only its behaviour was studied).
+//! Audio Reference (v0.8, contract §054–§061): a reference recording played in sync with the project. Original
+//! implementation (dominohook has no licence; only its behaviour was studied).
 //!
-//! Audio file → decoder (WAV here; FLAC `claxon`, Ogg Vorbis `lewton`, MP3
-//! `puremp3`) → seekable PCM in memory (16-bit stereo at the file's rate,
-//! about 10 MB a minute, bounded by a RAM budget) → project-time
-//! synchroniser → mixed by the synth worker into PlumSpirit's own output
-//! (same stream and clock as the synthesizer).
+//! Audio file → decoder (WAV here; FLAC `claxon`, Ogg Vorbis `lewton`, MP3 `puremp3`) → seekable PCM in memory (16-bit
+//! stereo at the file's rate, about 10 MB a minute, bounded by a RAM budget) → project-time synchroniser → mixed by the
+//! synth worker into PlumSpirit's own output (same stream and clock as the synthesizer).
 //!
-//! Sync: the worker knows every block's playback frame. At speed `s` and
-//! output rate `R`, project seconds = frame · s / R exactly (the tempo map of
-//! the running audio is built for that speed), so the reference position is
-//! worked out from the frame of each block — never accumulated — and
-//! tempo changes, seeks, loops and pauses can never make it drift.
+//! Sync: the worker knows every block's playback frame. At speed `s` and output rate `R`, project seconds = frame · s /
+//! R exactly (the tempo map of the running audio is built for that speed), so the reference position is worked out from
+//! the frame of each block — never accumulated — and tempo changes, seeks, loops and pauses can never make it drift.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -44,11 +39,7 @@ pub struct RefAudio {
 
 impl std::fmt::Debug for RefAudio {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "RefAudio({}, {} Hz, {} frames)",
-            self.format, self.rate, self.frames
-        )
+        write!(f, "RefAudio({}, {} Hz, {} frames)", self.format, self.rate, self.frames)
     }
 }
 
@@ -65,10 +56,7 @@ impl RefAudio {
             return (0.0, 0.0);
         }
         let k = i as usize * 2;
-        (
-            f32::from(self.pcm[k]) / 32768.0,
-            f32::from(self.pcm[k + 1]) / 32768.0,
-        )
+        (f32::from(self.pcm[k]) / 32768.0, f32::from(self.pcm[k + 1]) / 32768.0)
     }
     /// The sound at a fractional frame (cubic Hermite / Catmull-Rom).
     pub fn sample(&self, pos: f64) -> (f32, f32) {
@@ -79,10 +67,7 @@ impl RefAudio {
         let t = (pos - pos.floor()) as f32;
         let (a, b, c, d) = (self.at(i - 1), self.at(i), self.at(i + 1), self.at(i + 2));
         let cr = |p0: f32, p1: f32, p2: f32, p3: f32| {
-            p1 + 0.5
-                * t
-                * (p2 - p0
-                    + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
+            p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
         };
         (cr(a.0, b.0, c.0, d.0), cr(a.1, b.1, c.1, d.1))
     }
@@ -106,8 +91,7 @@ impl RefAudio {
     }
 }
 
-/// What the worker plays: the audio, where it starts in project time, its
-/// gain and the playback speed.
+/// What the worker plays: the audio, where it starts in project time, its gain and the playback speed.
 #[derive(Clone, Debug)]
 pub struct RefPlay {
     pub audio: Arc<RefAudio>,
@@ -123,13 +107,11 @@ impl RefPlay {
     /// The reference frame heard at playback frame `frame` (output rate `out`).
     #[inline]
     pub fn position(&self, frame: u64, out: u32) -> f64 {
-        (frame as f64 * self.speed / f64::from(out.max(1)) - self.offset)
-            * f64::from(self.audio.rate)
+        (frame as f64 * self.speed / f64::from(out.max(1)) - self.offset) * f64::from(self.audio.rate)
     }
 
-    /// Adds the reference to one block (`inter`: interleaved stereo) whose
-    /// first frame is playback frame `first`; `wrap`: (offset in the block,
-    /// frame after a loop wrap).
+    /// Adds the reference to one block (`inter`: interleaved stereo) whose first frame is playback frame `first`;
+    /// `wrap`: (offset in the block, frame after a loop wrap).
     pub fn mix(&self, out: u32, first: u64, wrap: Option<(u32, u64)>, inter: &mut [f32]) {
         if self.gain <= 0.0 {
             return;
@@ -156,10 +138,7 @@ struct Pcm {
 impl Pcm {
     fn new(budget: u64, hint_frames: u64) -> Pcm {
         let budget_frames = budget / FRAME_BYTES;
-        Pcm {
-            data: Vec::with_capacity((hint_frames.min(budget_frames) as usize).saturating_mul(2)),
-            budget_frames,
-        }
+        Pcm { data: Vec::with_capacity((hint_frames.min(budget_frames) as usize).saturating_mul(2)), budget_frames }
     }
     #[inline]
     fn push(&mut self, l: f32, r: f32) -> Result<(), String> {
@@ -203,22 +182,11 @@ fn finish(pcm: Pcm, rate: u32, format: String, channels: u16) -> Result<RefAudio
     }
     let mut data = pcm.data;
     data.shrink_to_fit();
-    Ok(RefAudio {
-        rate,
-        frames,
-        pcm: data,
-        peaks,
-        format,
-        channels,
-    })
+    Ok(RefAudio { rate, frames, pcm: data, peaks, format, channels })
 }
 
 fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Stopped.".into())
-    } else {
-        Ok(())
-    }
+    if cancel.load(Ordering::Relaxed) { Err("Stopped.".into()) } else { Ok(()) }
 }
 
 /// The memory a reference may use on this PC: an eighth of the RAM, 64 MB –
@@ -229,21 +197,13 @@ pub fn memory_budget(total_ram: u64) -> u64 {
 
 /// Decodes a file (see [`decode`]).
 pub fn decode_file(path: &Path, budget: u64, cancel: &AtomicBool) -> Result<RefAudio, String> {
-    let meta = std::fs::metadata(path).map_err(|e| {
-        format!(
-            "The file could not be read: {}",
-            crate::audio::engine::sentence(&e)
-        )
-    })?;
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("The file could not be read: {}", crate::audio::engine::sentence(&e)))?;
     if meta.len() > MAX_FILE_BYTES {
         return Err("The file is too big for a reference (over 2 GB).".into());
     }
-    let data = std::fs::read(path).map_err(|e| {
-        format!(
-            "The file could not be read: {}",
-            crate::audio::engine::sentence(&e)
-        )
-    })?;
+    let data = std::fs::read(path)
+        .map_err(|e| format!("The file could not be read: {}", crate::audio::engine::sentence(&e)))?;
     decode(&data, budget, cancel)
 }
 
@@ -253,7 +213,9 @@ pub fn decode(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAudio,
         return decode_wav(data, budget, cancel);
     }
     if data.starts_with(b"RF64") || data.starts_with(b"BW64") {
-        return Err("RF64 / BW64 WAV files are not supported; save the reference as an ordinary WAV, FLAC, Ogg or MP3.".into());
+        return Err(
+            "RF64 / BW64 WAV files are not supported; save the reference as an ordinary WAV, FLAC, Ogg or MP3.".into(),
+        );
     }
     if data.starts_with(b"fLaC") || id3_end(data).is_some_and(|e| data[e..].starts_with(b"fLaC")) {
         return decode_flac(data, budget, cancel);
@@ -273,12 +235,7 @@ fn le16(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes([*b.get(at)?, *b.get(at + 1)?]))
 }
 fn le32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes([
-        *b.get(at)?,
-        *b.get(at + 1)?,
-        *b.get(at + 2)?,
-        *b.get(at + 3)?,
-    ]))
+    Some(u32::from_le_bytes([*b.get(at)?, *b.get(at + 1)?, *b.get(at + 2)?, *b.get(at + 3)?]))
 }
 
 /// WAV: PCM 8 / 16 / 24 / 32-bit, float 32 / 64-bit, WAVE_FORMAT_EXTENSIBLE;
@@ -360,11 +317,7 @@ pub fn decode_wav(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAu
         }
         let s = &body[f * align..f * align + frame_bytes];
         let l = read(&s[..width]);
-        let r = if channels > 1 {
-            read(&s[width..2 * width])
-        } else {
-            l
-        };
+        let r = if channels > 1 { read(&s[width..2 * width]) } else { l };
         pcm.push(clean(l), clean(r))?;
     }
     let kind = if tag == 3 { "float" } else { "PCM" };
@@ -403,21 +356,14 @@ fn decode_flac(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAudio
             frame.clear();
         }
     }
-    finish(
-        pcm,
-        info.sample_rate,
-        format!("FLAC {bits}-bit"),
-        channels as u16,
-    )
+    finish(pcm, info.sample_rate, format!("FLAC {bits}-bit"), channels as u16)
 }
 
 // ------------------------------------------------------------------ Ogg Vorbis
 
 fn decode_ogg(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAudio, String> {
-    let mut reader =
-        lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(data)).map_err(|e| {
-            format!("The Ogg file could not be read (only Ogg Vorbis is supported): {e}.")
-        })?;
+    let mut reader = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(data))
+        .map_err(|e| format!("The Ogg file could not be read (only Ogg Vorbis is supported): {e}."))?;
     let channels = usize::from(reader.ident_hdr.audio_channels);
     let rate = reader.ident_hdr.audio_sample_rate;
     if channels == 0 {
@@ -434,11 +380,7 @@ fn decode_ogg(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAudio,
             Ok(Some(samples)) => {
                 for f in samples.chunks_exact(channels) {
                     let l = f32::from(f[0]) / 32768.0;
-                    let r = if channels > 1 {
-                        f32::from(f[1]) / 32768.0
-                    } else {
-                        l
-                    };
+                    let r = if channels > 1 { f32::from(f[1]) / 32768.0 } else { l };
                     pcm.push(l, r)?;
                 }
             }
@@ -451,8 +393,7 @@ fn decode_ogg(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAudio,
             }
         }
     }
-    // the last page's granule position is the exact length (the last packet
-    // is decoded whole)
+    // the last page's granule position is the exact length (the last packet is decoded whole)
     if let Some(gp) = reader.get_last_absgp() {
         let keep = (gp as usize).saturating_mul(2);
         if keep > 0 && keep < pcm.data.len() {
@@ -469,15 +410,12 @@ fn id3_end(data: &[u8]) -> Option<usize> {
     if data.len() < 10 || &data[0..3] != b"ID3" {
         return None;
     }
-    let size = data[6..10]
-        .iter()
-        .fold(0usize, |a, b| (a << 7) | usize::from(b & 0x7F));
+    let size = data[6..10].iter().fold(0usize, |a, b| (a << 7) | usize::from(b & 0x7F));
     let footer = if data[5] & 0x10 != 0 { 10 } else { 0 };
     Some((10 + size + footer).min(data.len()))
 }
 
-/// MP3 (and MP1 / MP2) through nanomp3: tags skipped, encoder delay and
-/// padding trimmed (gapless), like minimp3.
+/// MP3 (and MP1 / MP2) through nanomp3: tags skipped, encoder delay and padding trimmed (gapless), like minimp3.
 fn decode_mp3(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAudio, String> {
     let mut r = nanomp3::SliceReader::<f32>::new(data);
     let rate = r.sample_rate();
@@ -519,14 +457,7 @@ fn decode_mp3(data: &[u8], budget: u64, cancel: &AtomicBool) -> Result<RefAudio,
 mod tests {
     use super::*;
 
-    fn wav(
-        tag: u16,
-        channels: u16,
-        rate: u32,
-        bits: u16,
-        body: &[u8],
-        extensible: bool,
-    ) -> Vec<u8> {
+    fn wav(tag: u16, channels: u16, rate: u32, bits: u16, body: &[u8], extensible: bool) -> Vec<u8> {
         let mut fmt = Vec::new();
         let align = channels * bits / 8;
         fmt.extend_from_slice(&(if extensible { 0xFFFE } else { tag }).to_le_bytes());
@@ -564,31 +495,11 @@ mod tests {
     fn every_wav_sample_format_reads_the_same_sound() {
         // one frame of -0.5 / +0.25 in each format
         let cases: Vec<(u16, u16, Vec<u8>)> = vec![
-            (
-                1,
-                16,
-                [(-16384i16).to_le_bytes(), 8192i16.to_le_bytes()].concat(),
-            ),
+            (1, 16, [(-16384i16).to_le_bytes(), 8192i16.to_le_bytes()].concat()),
             (1, 24, vec![0x00, 0x00, 0xC0, 0x00, 0x00, 0x20]),
-            (
-                1,
-                32,
-                [
-                    (-1_073_741_824i32).to_le_bytes(),
-                    536_870_912i32.to_le_bytes(),
-                ]
-                .concat(),
-            ),
-            (
-                3,
-                32,
-                [(-0.5f32).to_le_bytes(), 0.25f32.to_le_bytes()].concat(),
-            ),
-            (
-                3,
-                64,
-                [(-0.5f64).to_le_bytes(), 0.25f64.to_le_bytes()].concat(),
-            ),
+            (1, 32, [(-1_073_741_824i32).to_le_bytes(), 536_870_912i32.to_le_bytes()].concat()),
+            (3, 32, [(-0.5f32).to_le_bytes(), 0.25f32.to_le_bytes()].concat()),
+            (3, 64, [(-0.5f64).to_le_bytes(), 0.25f64.to_le_bytes()].concat()),
             (1, 8, vec![64, 160]),
         ];
         for ext in [false, true] {
@@ -598,27 +509,16 @@ mod tests {
                 assert_eq!(a.frames, 1);
                 assert_eq!(a.rate, 44_100);
                 let (l, r) = a.at(0);
-                assert!(
-                    (l + 0.5).abs() < 1e-4 && (r - 0.25).abs() < 1e-4,
-                    "{tag} {bits}: {l} {r}"
-                );
+                assert!((l + 0.5).abs() < 1e-4 && (r - 0.25).abs() < 1e-4, "{tag} {bits}: {l} {r}");
             }
         }
     }
 
     #[test]
     fn mono_plays_on_both_sides_and_more_channels_keep_front_left_right() {
-        let mono = decode(
-            &wav(1, 1, 8000, 16, &1000i16.to_le_bytes(), false),
-            1 << 20,
-            &no(),
-        )
-        .unwrap();
+        let mono = decode(&wav(1, 1, 8000, 16, &1000i16.to_le_bytes(), false), 1 << 20, &no()).unwrap();
         assert_eq!(mono.at(0), (1000.0 / 32768.0, 1000.0 / 32768.0));
-        let body: Vec<u8> = [100i16, 200, 300, 400, 500, 600]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let body: Vec<u8> = [100i16, 200, 300, 400, 500, 600].iter().flat_map(|v| v.to_le_bytes()).collect();
         let six = decode(&wav(1, 6, 8000, 16, &body, true), 1 << 20, &no()).unwrap();
         assert_eq!(six.channels, 6);
         assert_eq!(six.at(0), (100.0 / 32768.0, 200.0 / 32768.0));
@@ -663,12 +563,7 @@ mod tests {
     #[test]
     fn the_reference_follows_the_playback_frame_with_offset_and_speed() {
         let a = ramp(20_000, 8_000);
-        let p = RefPlay {
-            audio: a.clone(),
-            offset: 0.5,
-            gain: 1.0,
-            speed: 1.0,
-        };
+        let p = RefPlay { audio: a.clone(), offset: 0.5, gain: 1.0, speed: 1.0 };
         // output 48 kHz: frame 48,000 = project 1 s = reference 0.5 s = frame 4,000
         assert!((p.position(48_000, 48_000) - 4_000.0).abs() < 1e-9);
         // before the reference starts: silence
@@ -676,17 +571,11 @@ mod tests {
         p.mix(48_000, 0, None, &mut b);
         assert!(b.iter().all(|x| *x == 0.0));
         // double speed: project time runs twice as fast
-        let p2 = RefPlay {
-            speed: 2.0,
-            ..p.clone()
-        };
+        let p2 = RefPlay { speed: 2.0, ..p.clone() };
         assert!((p2.position(48_000, 48_000) - 12_000.0).abs() < 1e-9);
         // exact samples land on their own value
         let mut b = vec![0f32; 2];
-        let p3 = RefPlay {
-            offset: 0.0,
-            ..p.clone()
-        };
+        let p3 = RefPlay { offset: 0.0, ..p.clone() };
         p3.mix(8_000, 1234, None, &mut b);
         assert!((b[0] - 1234.0 / 32768.0).abs() < 1e-6 && (b[1] + 1234.0 / 32768.0).abs() < 1e-6);
     }
@@ -695,12 +584,7 @@ mod tests {
     fn a_thousand_loop_wraps_land_on_the_same_reference_sample() {
         // loop of 1.5 s at 48 kHz; every wrap restarts at the loop's frame
         let a = ramp(30_000, 8_000);
-        let p = RefPlay {
-            audio: a,
-            offset: 0.0,
-            gain: 1.0,
-            speed: 1.0,
-        };
+        let p = RefPlay { audio: a, offset: 0.0, gain: 1.0, speed: 1.0 };
         let (start, len) = (24_000u64, 72_000u64); // 0.5 s .. 2.0 s
         let mut first = start;
         let mut heard = Vec::new();
@@ -716,22 +600,13 @@ mod tests {
         }
         let _ = first;
         let want = (start as f64 * 8_000.0 / 48_000.0) as f32 / 32768.0;
-        assert!(
-            heard.iter().all(|h| (h - want).abs() < 1e-6),
-            "{:?}",
-            &heard[..3]
-        );
+        assert!(heard.iter().all(|h| (h - want).abs() < 1e-6), "{:?}", &heard[..3]);
     }
 
     #[test]
     fn muted_references_add_nothing_and_gain_scales() {
         let a = ramp(1000, 8_000);
-        let mut p = RefPlay {
-            audio: a,
-            offset: 0.0,
-            gain: 0.0,
-            speed: 1.0,
-        };
+        let mut p = RefPlay { audio: a, offset: 0.0, gain: 0.0, speed: 1.0 };
         let mut b = vec![0f32; 64];
         p.mix(8_000, 100, None, &mut b);
         assert!(b.iter().all(|x| *x == 0.0));
@@ -746,9 +621,7 @@ mod tests {
         assert_eq!(a.peaks.len(), PEAK_COLUMNS);
         // mono mix of +v / −v is silence
         assert!(a.peaks.iter().all(|p| p[0] == 0 && p[1] == 0));
-        let body: Vec<u8> = (0..8000)
-            .flat_map(|f| (if f == 4000 { 30_000i16 } else { 0 }).to_le_bytes())
-            .collect();
+        let body: Vec<u8> = (0..8000).flat_map(|f| (if f == 4000 { 30_000i16 } else { 0 }).to_le_bytes()).collect();
         let b = decode(&wav(1, 1, 8_000, 16, &body, false), 1 << 20, &no()).unwrap();
         assert_eq!(b.peaks.iter().map(|p| p[1]).max(), Some(30_000));
     }
@@ -757,10 +630,7 @@ mod tests {
     fn decoding_stops_when_asked() {
         let body = vec![0u8; 4 * 200_000];
         let stop = AtomicBool::new(true);
-        assert_eq!(
-            decode(&wav(1, 2, 8000, 16, &body, false), 1 << 30, &stop).unwrap_err(),
-            "Stopped."
-        );
+        assert_eq!(decode(&wav(1, 2, 8000, 16, &body, false), 1 << 30, &stop).unwrap_err(), "Stopped.");
     }
 
     #[test]
@@ -770,10 +640,9 @@ mod tests {
         assert_eq!(id3_end(b"fLaC"), None);
     }
 
-    /// The test recordings: 0.6 s with a 5 ms 2 kHz burst (Hann window,
-    /// 0.8) at 0.25 s, mono — WAV / FLAC / Ogg Vorbis / MP3 (MPEG-2) at
-    /// 22.05 kHz and MP3 (MPEG-1) at 44.1 kHz, made with ffmpeg (LAME,
-    /// libvorbis). The burst is found by correlation with the formula.
+    /// The test recordings: 0.6 s with a 5 ms 2 kHz burst (Hann window, 0.8) at 0.25 s, mono — WAV / FLAC / Ogg Vorbis
+    /// / MP3 (MPEG-2) at 22.05 kHz and MP3 (MPEG-1) at 44.1 kHz, made with ffmpeg (LAME, libvorbis). The burst is found
+    /// by correlation with the formula.
     fn burst_lag(a: &RefAudio) -> i64 {
         let rate = f64::from(a.rate);
         let start = (0.25 * rate) as i64;
@@ -788,11 +657,7 @@ mod tests {
         };
         (-200i64..=200)
             .max_by(|x, y| {
-                let c = |lag: i64| {
-                    (start..start + len)
-                        .map(|i| want(i) * f64::from(a.at(i + lag).0))
-                        .sum::<f64>()
-                };
+                let c = |lag: i64| (start..start + len).map(|i| want(i) * f64::from(a.at(i + lag).0)).sum::<f64>();
                 c(*x).total_cmp(&c(*y))
             })
             .unwrap()
@@ -817,18 +682,13 @@ mod tests {
             ("burst.mp3", 22_050, 2),
             ("b44.mp3", 44_100, 2),
         ] {
-            let a =
-                decode(&fixture(name), 1 << 24, &no()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let a = decode(&fixture(name), 1 << 24, &no()).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(a.rate, rate, "{name}");
             assert_eq!(a.channels, 1, "{name}");
             let lag = burst_lag(&a);
             assert!(lag.abs() <= tol, "{name}: the burst is {lag} samples off");
             let want = (0.6 * f64::from(rate)).round() as i64;
-            assert!(
-                (a.frames as i64 - want).abs() <= 2,
-                "{name}: {} frames, not {want}",
-                a.frames
-            );
+            assert!((a.frames as i64 - want).abs() <= 2, "{name}: {} frames, not {want}", a.frames);
         }
     }
 }

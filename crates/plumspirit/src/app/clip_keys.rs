@@ -1,9 +1,7 @@
-//! v1.0-beta2 (B2-F29, contract §023): the Track List's keyboard. Clip keys
-//! act on the selected clip placements — never on the Piano Roll's notes —
-//! through the same `ClipIntent`s as the clip menu (one Undo step each, the
-//! clips keep their ids). Added here: the nudges (← / →), Select All
-//! (Ctrl+A) over the clips, Zoom to Selection and Jump to Playhead (both
-//! views), and the sentence a clip key says when it has nothing to act on.
+//! v1.0-beta2 (B2-F29, contract §023): the Track List's keyboard. Clip keys act on the selected clip placements — never
+//! on the Piano Roll's notes — through the same `ClipIntent`s as the clip menu (one Undo step each, the clips keep
+//! their ids). Added here: the nudges (← / →), Select All (Ctrl+A) over the clips, Zoom to Selection and Jump to
+//! Playhead (both views), and the sentence a clip key says when it has nothing to act on.
 
 use super::commands::Command;
 use super::track_list::{ClipIntent, MainView};
@@ -17,16 +15,14 @@ impl PlumSpiritApp {
 
     /// The nudge step: the Track List's Snap unit, one beat with Snap off.
     pub(super) fn nudge_step(&self) -> u64 {
-        self.track_list.snap.filter(|&u| u > 0).unwrap_or_else(|| {
-            self.doc()
-                .and_then(|d| d.division().musical_ppqn())
-                .map_or(480, u64::from)
-        })
+        self.track_list
+            .snap
+            .filter(|&u| u > 0)
+            .unwrap_or_else(|| self.doc().and_then(|d| d.division().musical_ppqn()).map_or(480, u64::from))
     }
 
-    /// Why Nudge Clips Left / Right cannot run (`None`: it can, or the
-    /// command is off for another reason). The menus show it as the
-    /// disabled entry's tooltip; the key says it in the status bar.
+    /// Why Nudge Clips Left / Right cannot run (`None`: it can, or the command is off for another reason). The menus
+    /// show it as the disabled entry's tooltip; the key says it in the status bar.
     pub(super) fn nudge_unavailable(&self, right: bool) -> Option<String> {
         self.open.as_ref()?;
         if !self.track_list_shown() {
@@ -37,22 +33,17 @@ impl PlumSpiritApp {
         }
         if self.track_list.selected.is_empty() {
             return Some(
-                "Select one or more clips in the Track List to nudge them (click a clip; Ctrl+click adds more)."
-                    .into(),
+                "Select one or more clips in the Track List to nudge them (click a clip; Ctrl+click adds more).".into(),
             );
         }
         if !right && self.track_list.selection().iter().any(|r| r.start == 0) {
-            return Some(
-                "A selected clip already starts at the beginning of the song: it cannot move earlier."
-                    .into(),
-            );
+            return Some("A selected clip already starts at the beginning of the song: it cannot move earlier.".into());
         }
         None
     }
 
-    /// Nudge Clips Left / Right (← / →, the clip menu): the selected clips
-    /// one step earlier / later as one Undo step; earlier stops at the
-    /// song's start.
+    /// Nudge Clips Left / Right (← / →, the clip menu): the selected clips one step earlier / later as one Undo step;
+    /// earlier stops at the song's start.
     pub(super) fn nudge_clips(&mut self, right: bool) {
         if let Some(why) = self.nudge_unavailable(right) {
             self.set_status(why, StatusKind::Info);
@@ -78,8 +69,7 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Why Zoom to Selection cannot run (`None`: it can). Cheap: counts
-    /// only (the menus ask every frame they are open).
+    /// Why Zoom to Selection cannot run (`None`: it can). Cheap: counts only (the menus ask every frame they are open).
     pub(super) fn zoom_selection_unavailable(&self) -> Option<String> {
         self.open.as_ref()?;
         if self.track_list_shown() {
@@ -89,12 +79,10 @@ impl PlumSpiritApp {
                 .is_empty()
                 .then(|| "Select clips in the Track List to zoom to them.".to_owned());
         }
-        (self.selected_count() == 0)
-            .then(|| "Select notes in the Piano Roll to zoom to them.".to_owned())
+        (self.selected_count() == 0).then(|| "Select notes in the Piano Roll to zoom to them.".to_owned())
     }
 
-    /// The selected notes' box on the roll's axis (each clip of a Track
-    /// Aggregate at its own place).
+    /// The selected notes' box on the roll's axis (each clip of a Track Aggregate at its own place).
     fn note_selection_box(&self) -> Option<(u64, u64, u8, u8)> {
         let doc = self.doc()?;
         let base = self.edit_shift();
@@ -110,12 +98,7 @@ impl PlumSpiritApp {
             let (t0, t1) = (at(b.min_start), at(b.max_end));
             acc = Some(match acc {
                 None => (t0, t1, b.min_pitch, b.max_pitch),
-                Some((a0, a1, lo, hi)) => (
-                    a0.min(t0),
-                    a1.max(t1),
-                    lo.min(b.min_pitch),
-                    hi.max(b.max_pitch),
-                ),
+                Some((a0, a1, lo, hi)) => (a0.min(t0), a1.max(t1), lo.min(b.min_pitch), hi.max(b.max_pitch)),
             });
         }
         acc
@@ -130,10 +113,7 @@ impl PlumSpiritApp {
         }
         if self.track_list_shown() {
             let sel = self.track_list.selection();
-            let (Some(t0), Some(t1)) = (
-                sel.iter().map(|r| r.start).min(),
-                sel.iter().map(|r| r.end).max(),
-            ) else {
+            let (Some(t0), Some(t1)) = (sel.iter().map(|r| r.start).min(), sel.iter().map(|r| r.end).max()) else {
                 return;
             };
             self.track_list.zoom_to(t0, t1);
@@ -157,9 +137,8 @@ impl PlumSpiritApp {
         }
     }
 
-    /// What a clip key says in the Track List when it has nothing to act
-    /// on (`None`: it acted, or it is not a clip key). A Rename / Clip
-    /// Color window has the keyboard: nothing to say.
+    /// What a clip key says in the Track List when it has nothing to act on (`None`: it acted, or it is not a clip
+    /// key). A Rename / Clip Color window has the keyboard: nothing to say.
     pub(super) fn clip_key_refusal(&self, c: Command) -> Option<String> {
         if self.track_list.has_window() {
             return None;
@@ -172,8 +151,7 @@ impl PlumSpiritApp {
             Command::OpenTool("duplicate") => "Duplicate",
             Command::Paste => {
                 return self.clip_clipboard.is_none().then(|| {
-                    "Paste in the Track List pastes copied clips: select clips and copy them first."
-                        .to_owned()
+                    "Paste in the Track List pastes copied clips: select clips and copy them first.".to_owned()
                 });
             }
             _ => return None,

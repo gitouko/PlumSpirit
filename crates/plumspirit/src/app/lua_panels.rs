@@ -78,9 +78,7 @@ impl View {
     }
     fn reset(&mut self) {
         fn walk(
-            n: &Node,
-            values: &mut BTreeMap<String, InputValue>,
-            canvases: &mut BTreeSet<String>,
+            n: &Node, values: &mut BTreeMap<String, InputValue>, canvases: &mut BTreeSet<String>,
             trees: &mut BTreeMap<String, BTreeSet<String>>,
         ) {
             let value = match &n.kind {
@@ -92,9 +90,7 @@ impl View {
                 }
                 Kind::Toggle(v) => Some(InputValue::Bool(*v)),
                 Kind::Color(v) => Some(InputValue::Color(*v)),
-                Kind::Tree {
-                    items, selected, ..
-                } => {
+                Kind::Tree { items, selected, .. } => {
                     fn expanded(items: &[TreeItem], out: &mut BTreeSet<String>) {
                         for i in items {
                             if i.expanded {
@@ -111,9 +107,7 @@ impl View {
 
                 Kind::Number { value, .. } => Some(InputValue::Number(*value)),
                 Kind::Text(v) => Some(InputValue::Text(v.clone())),
-                Kind::Choice { selected, .. } | Kind::List { selected, .. } => {
-                    Some(InputValue::Choice(*selected))
-                }
+                Kind::Choice { selected, .. } | Kind::List { selected, .. } => Some(InputValue::Choice(*selected)),
                 Kind::Tabs { children, selected } => {
                     for n in children {
                         walk(n, values, canvases, trees);
@@ -133,12 +127,7 @@ impl View {
         self.values.clear();
         self.trees.clear();
         let mut ids = BTreeSet::new();
-        walk(
-            &self.snapshot.root,
-            &mut self.values,
-            &mut ids,
-            &mut self.trees,
-        );
+        walk(&self.snapshot.root, &mut self.values, &mut ids, &mut self.trees);
         let removed = self
             .canvases
             .iter()
@@ -151,14 +140,7 @@ impl View {
         self.canvases.retain(|id, _| ids.contains(id));
     }
     fn emit(&self, kind: &'static str, id: &str, value: InputValue, pointer: Option<Pointer>) {
-        self.shared.push(Event {
-            kind,
-            id: id.into(),
-            value,
-            pointer,
-            revision: self.snapshot.revision,
-            sequence: 0,
-        });
+        self.shared.push(Event { kind, id: id.into(), value, pointer, revision: self.snapshot.revision, sequence: 0 });
     }
     fn completed_resize(&mut self, ctx: &egui::Context) -> Option<Vec2> {
         let rect = self.panel_rect?;
@@ -181,10 +163,8 @@ impl View {
                     .filter(|e| {
                         matches!(
                             e,
-                            egui::Event::PointerButton {
-                                button: egui::PointerButton::Primary,
-                                ..
-                            } | egui::Event::PointerGone
+                            egui::Event::PointerButton { button: egui::PointerButton::Primary, .. }
+                                | egui::Event::PointerGone
                         )
                     })
                     .cloned()
@@ -198,23 +178,16 @@ impl View {
         let mut completed = None;
         for event in events {
             match event {
-                egui::Event::PointerButton {
-                    pos, pressed: true, ..
-                } => {
-                    self.corner_drag = (grip.contains(pos) && ctx.layer_id_at(pos) == Some(layer))
-                        .then_some((pos, rect.size()));
+                egui::Event::PointerButton { pos, pressed: true, .. } => {
+                    self.corner_drag =
+                        (grip.contains(pos) && ctx.layer_id_at(pos) == Some(layer)).then_some((pos, rect.size()));
                 }
-                egui::Event::PointerButton {
-                    pos,
-                    pressed: false,
-                    ..
-                } => {
+                egui::Event::PointerButton { pos, pressed: false, .. } => {
                     if let Some((start, size)) = self.corner_drag.take() {
                         let delta = pos - start;
                         let size = size + delta;
                         if delta.length_sq() >= 1. && size.x.is_finite() && size.y.is_finite() {
-                            completed =
-                                Some(size.clamp(Vec2::new(280., 160.), Vec2::new(2048., 1536.)));
+                            completed = Some(size.clamp(Vec2::new(280., 160.), Vec2::new(2048., 1536.)));
                         }
                     }
                 }
@@ -222,9 +195,8 @@ impl View {
                 _ => {}
             }
         }
-        // Keep the authorized starting size across frame boundaries. Native
-        // Window still provides live resizing; this preserves its final size
-        // even if press/move were coalesced before native dragging could latch.
+        // Keep the authorized starting size across frame boundaries. Native Window still provides live resizing; this
+        // preserves its final size even if press/move were coalesced before native dragging could latch.
         completed
     }
     fn show(&mut self, ctx: &egui::Context, upload_pixels: &mut usize) {
@@ -242,12 +214,7 @@ impl View {
         let snapshot = Arc::clone(&self.snapshot);
         let mut open = true;
         let mut window = egui::Window::new(&snapshot.title)
-            .id(egui::Id::new((
-                "plum-lua-panel",
-                self.shared.plugin.as_ref(),
-                self.shared.job,
-                self.shared.index,
-            )))
+            .id(egui::Id::new(("plum-lua-panel", self.shared.plugin.as_ref(), self.shared.job, self.shared.index)))
             .open(&mut open)
             .default_size([snapshot.width, snapshot.height])
             .min_size([280., 160.])
@@ -261,8 +228,7 @@ impl View {
         }
         let window_response = window.show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.weak("Plugin panel")
-                    .on_hover_text(self.shared.plugin.as_ref());
+                ui.weak("Plugin panel").on_hover_text(self.shared.plugin.as_ref());
                 if ui.button("Cancel plugin").clicked() {
                     self.shared.fail(api::CANCELED);
                 }
@@ -347,8 +313,7 @@ impl View {
                                             })
                                             .inner;
                                         #[cfg(test)]
-                                        self.widget_rects
-                                            .insert(format!("{}:{}", node.id, child.id), r.rect);
+                                        self.widget_rects.insert(format!("{}:{}", node.id, child.id), r.rect);
                                         if r.clicked() {
                                             selected = i;
                                         }
@@ -372,8 +337,7 @@ impl View {
                         r
                     }
                     Kind::Toggle(_) => {
-                        let mut value =
-                            matches!(self.values.get(&node.id), Some(InputValue::Bool(true)));
+                        let mut value = matches!(self.values.get(&node.id), Some(InputValue::Bool(true)));
                         let r = ui.checkbox(&mut value, &node.label);
                         if r.changed() {
                             self.changed(&node.id, InputValue::Bool(value));
@@ -397,39 +361,22 @@ impl View {
                             })
                             .inner;
                         if r.changed() {
-                            self.changed(
-                                &node.id,
-                                InputValue::Color(color.to_srgba_unmultiplied()),
-                            );
+                            self.changed(&node.id, InputValue::Color(color.to_srgba_unmultiplied()));
                         }
                         r
                     }
                     Kind::Tree { items, height, .. } => self.tree(ui, node, items, *height),
-                    Kind::Number {
-                        min,
-                        max,
-                        step,
-                        slider,
-                        ..
-                    } => {
+                    Kind::Number { min, max, step, slider, .. } => {
                         let mut value = match self.values.get(&node.id) {
                             Some(InputValue::Number(v)) => *v,
                             _ => *min,
                         };
                         let r = if *slider {
-                            ui.add(
-                                egui::Slider::new(&mut value, *min..=*max)
-                                    .step_by(*step)
-                                    .text(&node.label),
-                            )
+                            ui.add(egui::Slider::new(&mut value, *min..=*max).step_by(*step).text(&node.label))
                         } else {
                             ui.horizontal(|ui| {
                                 ui.label(&node.label);
-                                ui.add(
-                                    egui::DragValue::new(&mut value)
-                                        .range(*min..=*max)
-                                        .speed(*step),
-                                )
+                                ui.add(egui::DragValue::new(&mut value).range(*min..=*max).speed(*step))
                             })
                             .inner
                         };
@@ -487,9 +434,7 @@ impl View {
                         }
                         r
                     }
-                    Kind::List {
-                        choices, height, ..
-                    } => {
+                    Kind::List { choices, height, .. } => {
                         let mut value = match self.values.get(&node.id) {
                             Some(InputValue::Choice(i)) => *i,
                             _ => 0,
@@ -500,9 +445,8 @@ impl View {
                                 if !node.label.is_empty() {
                                     ui.label(&node.label);
                                 }
-                                let row_height = ui
-                                    .text_style_height(&egui::TextStyle::Body)
-                                    .max(ui.spacing().interact_size.y);
+                                let row_height =
+                                    ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y);
                                 egui::ScrollArea::vertical()
                                     .id_salt("list")
                                     .max_height(*height)
@@ -511,19 +455,12 @@ impl View {
                                         for i in range {
                                             let r = ui
                                                 .push_id(i, |ui| {
-                                                    ui.add(
-                                                        egui::Button::selectable(
-                                                            value == i,
-                                                            &choices[i],
-                                                        )
-                                                        .truncate(),
-                                                    )
-                                                    .on_hover_text(&choices[i])
+                                                    ui.add(egui::Button::selectable(value == i, &choices[i]).truncate())
+                                                        .on_hover_text(&choices[i])
                                                 })
                                                 .inner;
                                             #[cfg(test)]
-                                            self.widget_rects
-                                                .insert(format!("{}:{}", node.id, i + 1), r.rect);
+                                            self.widget_rects.insert(format!("{}:{}", node.id, i + 1), r.rect);
                                             if r.clicked() {
                                                 value = i;
                                             }
@@ -536,17 +473,9 @@ impl View {
                         }
                         response
                     }
-                    Kind::Canvas {
-                        height,
-                        interactive,
-                        primitives,
-                    } => self.canvas(
-                        ui,
-                        node,
-                        *height,
-                        *interactive && ui.is_enabled(),
-                        primitives,
-                    ),
+                    Kind::Canvas { height, interactive, primitives } => {
+                        self.canvas(ui, node, *height, *interactive && ui.is_enabled(), primitives)
+                    }
                 };
                 #[cfg(test)]
                 self.widget_rects.insert(node.id.clone(), response.rect);
@@ -556,18 +485,9 @@ impl View {
             });
         });
     }
-    fn tree(
-        &mut self,
-        ui: &mut egui::Ui,
-        node: &Node,
-        items: &[TreeItem],
-        height: f32,
-    ) -> egui::Response {
+    fn tree(&mut self, ui: &mut egui::Ui, node: &Node, items: &[TreeItem], height: f32) -> egui::Response {
         fn visible<'a>(
-            items: &'a [TreeItem],
-            expanded: &BTreeSet<String>,
-            depth: usize,
-            enabled: bool,
+            items: &'a [TreeItem], expanded: &BTreeSet<String>, depth: usize, enabled: bool,
             out: &mut Vec<(usize, bool, &'a TreeItem)>,
         ) {
             for item in items {
@@ -586,19 +506,17 @@ impl View {
             _ => String::new(),
         };
         let old = selected.clone();
-        let row_height = ui
-            .text_style_height(&egui::TextStyle::Body)
-            .max(ui.spacing().interact_size.y);
+        let row_height = ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y);
         let response = ui
             .vertical(|ui| {
                 if !node.label.is_empty() {
                     ui.label(&node.label);
                 }
-                egui::ScrollArea::vertical()
-                    .id_salt("tree")
-                    .max_height(height)
-                    .auto_shrink([false, false])
-                    .show_rows(ui, row_height, rows.len(), |ui, range| {
+                egui::ScrollArea::vertical().id_salt("tree").max_height(height).auto_shrink([false, false]).show_rows(
+                    ui,
+                    row_height,
+                    rows.len(),
+                    |ui, range| {
                         for row in range {
                             let (depth, enabled, item) = rows[row];
                             ui.push_id(&item.id, |ui| {
@@ -607,9 +525,10 @@ impl View {
                                         ui.add_space(depth as f32 * 16.0);
                                         if !item.children.is_empty() {
                                             let open = expanded.contains(&item.id);
-                                            let r = ui.add(egui::Button::new("").min_size(
-                                                Vec2::splat(ui.spacing().interact_size.y),
-                                            ));
+                                            let r = ui.add(
+                                                egui::Button::new("")
+                                                    .min_size(Vec2::splat(ui.spacing().interact_size.y)),
+                                            );
                                             egui::collapsing_header::paint_default_icon(
                                                 ui,
                                                 if open { 1.0 } else { 0.0 },
@@ -619,18 +538,11 @@ impl View {
                                                 egui::WidgetInfo::labeled(
                                                     egui::WidgetType::Button,
                                                     ui.is_enabled(),
-                                                    if open {
-                                                        "Collapse branch"
-                                                    } else {
-                                                        "Expand branch"
-                                                    },
+                                                    if open { "Collapse branch" } else { "Expand branch" },
                                                 )
                                             });
                                             #[cfg(test)]
-                                            self.widget_rects.insert(
-                                                format!("{}:expand:{}", node.id, item.id),
-                                                r.rect,
-                                            );
+                                            self.widget_rects.insert(format!("{}:expand:{}", node.id, item.id), r.rect);
                                             if r.clicked() {
                                                 if open {
                                                     expanded.remove(&item.id);
@@ -640,41 +552,27 @@ impl View {
                                                 self.emit(
                                                     "expand",
                                                     &node.id,
-                                                    InputValue::Expansion {
-                                                        item: item.id.clone(),
-                                                        expanded: !open,
-                                                    },
+                                                    InputValue::Expansion { item: item.id.clone(), expanded: !open },
                                                     None,
                                                 );
                                             }
                                         } else {
                                             ui.add_space(ui.spacing().interact_size.y);
                                         }
-                                        let r = ui.add(
-                                            egui::Button::selectable(
-                                                selected == item.id,
-                                                &item.label,
-                                            )
-                                            .truncate(),
-                                        );
+                                        let r = ui
+                                            .add(egui::Button::selectable(selected == item.id, &item.label).truncate());
                                         #[cfg(test)]
-                                        self.widget_rects.insert(
-                                            format!("{}:item:{}", node.id, item.id),
-                                            r.rect,
-                                        );
+                                        self.widget_rects.insert(format!("{}:item:{}", node.id, item.id), r.rect);
                                         if r.clicked() {
                                             selected = item.id.clone();
                                         }
-                                        r.on_hover_text(if item.tip.is_empty() {
-                                            &item.label
-                                        } else {
-                                            &item.tip
-                                        });
+                                        r.on_hover_text(if item.tip.is_empty() { &item.label } else { &item.tip });
                                     });
                                 });
                             });
                         }
-                    });
+                    },
+                );
             })
             .response;
         self.trees.insert(node.id.clone(), expanded);
@@ -688,23 +586,11 @@ impl View {
         self.emit("change", id, value, None);
     }
     fn canvas(
-        &mut self,
-        ui: &mut egui::Ui,
-        node: &Node,
-        height: f32,
-        interactive: bool,
-        primitives: &[Primitive],
+        &mut self, ui: &mut egui::Ui, node: &Node, height: f32, interactive: bool, primitives: &[Primitive],
     ) -> egui::Response {
         self.visible_canvases.insert(node.id.clone());
         let size = Vec2::new(ui.available_width().clamp(64., 2048.), height);
-        let (rect, response) = ui.allocate_exact_size(
-            size,
-            if interactive {
-                Sense::drag()
-            } else {
-                Sense::hover()
-            },
-        );
+        let (rect, response) = ui.allocate_exact_size(size, if interactive { Sense::drag() } else { Sense::hover() });
         let painter = ui.painter_at(rect.intersect(ui.clip_rect()));
         painter.rect_filled(rect, 0., ui.visuals().extreme_bg_color);
         let shapes = super::canvas::display_list(
@@ -756,21 +642,14 @@ impl View {
                     i.pointer.latest_pos(),
                 )
             });
-            let hit = |p: Pos2| {
-                rect.intersect(ui.clip_rect()).contains(p)
-                    && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
-            };
+            let hit =
+                |p: Pos2| rect.intersect(ui.clip_rect()).contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id());
             if events.len() > 256 && (state.buttons != 0 || latest.is_some_and(hit)) {
                 self.shared.fail(api::OVERFLOW);
             }
             if !focused && state.buttons != 0 {
                 state.buttons = 0;
-                self.emit(
-                    "pointer_cancel",
-                    &node.id,
-                    InputValue::None,
-                    state.last.clone(),
-                );
+                self.emit("pointer_cancel", &node.id, InputValue::None, state.last.clone());
             }
             let mut position = state.absolute.or(latest);
             for event in events.into_iter().take(256) {
@@ -801,12 +680,7 @@ impl View {
                             state.last = Some(p);
                         }
                     }
-                    egui::Event::PointerButton {
-                        pos,
-                        button,
-                        pressed,
-                        modifiers: mods,
-                    } => {
+                    egui::Event::PointerButton { pos, button, pressed, modifiers: mods } => {
                         position = Some(pos);
                         modifiers = mods;
                         let bit = match button {
@@ -827,12 +701,7 @@ impl View {
                             state.last = Some(p);
                         }
                     }
-                    egui::Event::MouseWheel {
-                        unit,
-                        delta,
-                        modifiers: mods,
-                        ..
-                    } => {
+                    egui::Event::MouseWheel { unit, delta, modifiers: mods, .. } => {
                         modifiers = mods;
                         if let Some(pos) = position
                             && hit(pos)
@@ -852,30 +721,18 @@ impl View {
                     egui::Event::PointerGone | egui::Event::WindowFocused(false) => {
                         if state.buttons != 0 {
                             state.buttons = 0;
-                            self.emit(
-                                "pointer_cancel",
-                                &node.id,
-                                InputValue::None,
-                                state.last.clone(),
-                            );
+                            self.emit("pointer_cancel", &node.id, InputValue::None, state.last.clone());
                         }
                         position = None;
                     }
-                    egui::Event::Key {
-                        modifiers: mods, ..
-                    } => modifiers = mods,
+                    egui::Event::Key { modifiers: mods, .. } => modifiers = mods,
                     _ => {}
                 }
             }
             state.absolute = position;
         } else if state.buttons != 0 {
             state.buttons = 0;
-            self.emit(
-                "pointer_cancel",
-                &node.id,
-                InputValue::None,
-                state.last.clone(),
-            );
+            self.emit("pointer_cancel", &node.id, InputValue::None, state.last.clone());
         }
         self.canvases.insert(node.id.clone(), state);
         response
@@ -884,19 +741,17 @@ impl View {
 impl App {
     pub(super) fn lua_panel_windows(&mut self, ctx: &egui::Context) {
         self.reset_lua_upload_budget(ctx);
-        let current = self.open.as_ref().map(|o| ProjectStamp {
-            serial: o.history.incarnations().project(),
-            revision: o.history.current_state(),
-        });
+        let current = self
+            .open
+            .as_ref()
+            .map(|o| ProjectStamp { serial: o.history.incarnations().project(), revision: o.history.current_state() });
         let permitted = |plugin: &str| {
             let prefs = &self.settings.lua_plugins;
             let state = prefs.installed.get(plugin);
             prefs.run_plugins
                 && state.is_some_and(|s| s.enabled)
                 && self.lua_plugins.as_ref().is_some_and(|m| {
-                    m.plugins().iter().any(|p| {
-                        p.id == plugin && p.effective(state).contains(&Capability::UiPanels)
-                    })
+                    m.plugins().iter().any(|p| p.id == plugin && p.effective(state).contains(&Capability::UiPanels))
                 })
         };
         self.lua_panels.retain(|v| {
@@ -911,11 +766,7 @@ impl App {
         });
         // One bounded request per active worker; cap the work done in this frame.
         for _ in 0..16 {
-            let Some(request) = self
-                .lua_plugins
-                .as_ref()
-                .and_then(|m| m.poll_panel_request())
-            else {
+            let Some(request) = self.lua_plugins.as_ref().and_then(|m| m.poll_panel_request()) else {
                 break;
             };
             if !permitted(&request.plugin) {
@@ -948,13 +799,7 @@ mod tests {
     use super::*;
     const SPEC: &str = "{title='Native Fixture',width=640,height=480,content={id='root',kind='column',children={{id='toggle',kind='toggle',label='Enabled'},{id='text',kind='text',label='Text',value='hello'},{id='graph',kind='canvas',height=160,primitives={{kind='line',x1=0,y1=0,x2=1,y2=1,color={255,0,0,255}},{kind='circle',x=0.5,y=0.5,radius=6,fill=true},{kind='rect',x1=0.1,y1=0.1,x2=0.2,y2=0.2,fill=true},{kind='text',x=0,y=0,text='axis'}}}}}}";
     fn frame(
-        ctx: &egui::Context,
-        view: &mut View,
-        events: Vec<egui::Event>,
-        time: f64,
-        width: f32,
-        ppp: f32,
-        discard: bool,
+        ctx: &egui::Context, view: &mut View, events: Vec<egui::Event>, time: f64, width: f32, ppp: f32, discard: bool,
     ) -> egui::FullOutput {
         let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 800.))),
@@ -963,11 +808,7 @@ mod tests {
             focused: true,
             ..Default::default()
         };
-        input
-            .viewports
-            .get_mut(&egui::ViewportId::ROOT)
-            .unwrap()
-            .native_pixels_per_point = Some(ppp);
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(ppp);
         let mut output = ctx.run_ui(input, |root| {
             let mut upload_pixels = api::images::MAX_UPLOAD_PIXELS;
             view.show(root.ctx(), &mut upload_pixels);
@@ -1017,19 +858,9 @@ mod tests {
                 true,
             );
             let events = shared.test_events();
-            let downs = events
-                .iter()
-                .filter(|e| e.kind == "pointer_down")
-                .collect::<Vec<_>>();
-            let ups = events
-                .iter()
-                .filter(|e| e.kind == "pointer_up")
-                .collect::<Vec<_>>();
-            assert_eq!(
-                downs.len(),
-                1,
-                "one press despite ordered rapid input and a forced layout pass"
-            );
+            let downs = events.iter().filter(|e| e.kind == "pointer_down").collect::<Vec<_>>();
+            let ups = events.iter().filter(|e| e.kind == "pointer_up").collect::<Vec<_>>();
+            assert_eq!(downs.len(), 1, "one press despite ordered rapid input and a forced layout pass");
             assert_eq!(ups.len(), 1);
             let p = downs[0].pointer.as_ref().unwrap();
             assert!((p.x - 0.25).abs() < 1e-6 && (p.y - 0.75).abs() < 1e-6 && p.buttons == 1);
@@ -1046,21 +877,8 @@ mod tests {
                 })
                 .sum::<usize>();
             assert!(vertices > 0 && vertices < 100000);
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(end)],
-                0.12,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .all(|e| e.kind != "pointer_move")
-            );
+            let _ = frame(&ctx, &mut v, vec![egui::Event::PointerMoved(end)], 0.12, 1200., 1., false);
+            assert!(shared.test_events().iter().all(|e| e.kind != "pointer_move"));
             Ok(())
         })
         .unwrap();
@@ -1073,55 +891,16 @@ mod tests {
             warm(&ctx, &mut v);
             shared.test_events();
             let pos = v.widget_rects["toggle"].center();
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(pos), button(pos, true)],
-                0.10,
-                1200.,
-                1.,
-                false,
-            );
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![button(pos, false)],
-                0.12,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .any(|e| e.id == "toggle" && e.value == InputValue::Bool(true))
-            );
+            let _ =
+                frame(&ctx, &mut v, vec![egui::Event::PointerMoved(pos), button(pos, true)], 0.10, 1200., 1., false);
+            let _ = frame(&ctx, &mut v, vec![button(pos, false)], 0.12, 1200., 1., false);
+            assert!(shared.test_events().iter().any(|e| e.id == "toggle" && e.value == InputValue::Bool(true)));
             let pos = v.widget_rects["text"].center();
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(pos), button(pos, true)],
-                0.14,
-                1200.,
-                1.,
-                false,
-            );
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![button(pos, false), egui::Event::Text("é".into())],
-                0.16,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .any(|e| matches!(&e.value,InputValue::Text(s) if s.contains('é')))
-            );
+            let _ =
+                frame(&ctx, &mut v, vec![egui::Event::PointerMoved(pos), button(pos, true)], 0.14, 1200., 1., false);
+            let _ =
+                frame(&ctx, &mut v, vec![button(pos, false), egui::Event::Text("é".into())], 0.16, 1200., 1., false);
+            assert!(shared.test_events().iter().any(|e| matches!(&e.value,InputValue::Text(s) if s.contains('é'))));
             let pos = v.canvases["graph"].rect.unwrap().center();
             let _ = frame(
                 &ctx,
@@ -1140,13 +919,7 @@ mod tests {
                 1.,
                 false,
             );
-            let scroll = shared
-                .test_events()
-                .into_iter()
-                .find(|e| e.kind == "scroll")
-                .unwrap()
-                .pointer
-                .unwrap();
+            let scroll = shared.test_events().into_iter().find(|e| e.kind == "scroll").unwrap().pointer.unwrap();
             assert_eq!(scroll.scroll_unit, "lines");
             assert_eq!(scroll.scroll_y, 2.);
             Ok(())
@@ -1169,20 +942,8 @@ mod tests {
             assert!(shared.test_events().iter().any(|e| e.kind == "resize"));
             let r = v.canvases["graph"].rect.unwrap();
             let pos = r.lerp_inside(Vec2::new(0.75, 0.25));
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(pos), button(pos, true)],
-                0.2,
-                420.,
-                2.,
-                false,
-            );
-            let event = shared
-                .test_events()
-                .into_iter()
-                .find(|e| e.kind == "pointer_down")
-                .unwrap();
+            let _ = frame(&ctx, &mut v, vec![egui::Event::PointerMoved(pos), button(pos, true)], 0.2, 420., 2., false);
+            let event = shared.test_events().into_iter().find(|e| e.kind == "pointer_down").unwrap();
             let p = event.pointer.unwrap();
             assert!((p.x - 0.75).abs() < 1e-6 && (p.y - 0.25).abs() < 1e-6 && p.width == new[0]);
             Ok(())
@@ -1206,15 +967,7 @@ mod tests {
             shared.test_events();
             let graph = v.canvases["graph"].rect.unwrap();
             let pos = graph.center();
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(pos), button(pos, true)],
-                0.1,
-                1200.,
-                1.,
-                false,
-            );
+            let _ = frame(&ctx, &mut v, vec![egui::Event::PointerMoved(pos), button(pos, true)], 0.1, 1200., 1., false);
             assert_eq!(v.canvases["graph"].buttons, 1);
             shared.test_events();
             // The same authoritative value replacement used by a worker snapshot
@@ -1223,27 +976,10 @@ mod tests {
             let _ = frame(&ctx, &mut v, vec![], 0.12, 1200., 1., false);
             assert_eq!(v.canvases["graph"].buttons, 0);
             assert!(v.canvases["graph"].rect.is_none());
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .any(|e| e.kind == "pointer_cancel" && e.id == "graph")
-            );
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(pos), button(pos, false)],
-                0.14,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                !shared
-                    .test_events()
-                    .iter()
-                    .any(|e| e.id == "graph" && e.kind.starts_with("pointer"))
-            );
+            assert!(shared.test_events().iter().any(|e| e.kind == "pointer_cancel" && e.id == "graph"));
+            let _ =
+                frame(&ctx, &mut v, vec![egui::Event::PointerMoved(pos), button(pos, false)], 0.14, 1200., 1., false);
+            assert!(!shared.test_events().iter().any(|e| e.id == "graph" && e.kind.starts_with("pointer")));
             let disabled = v.widget_rects["tabs:disabled_tab"].center();
             let _ = frame(
                 &ctx,
@@ -1254,46 +990,12 @@ mod tests {
                 1.,
                 false,
             );
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![button(disabled, false)],
-                0.18,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                !shared
-                    .test_events()
-                    .iter()
-                    .any(|e| e.kind == "change" && e.id == "tabs")
-            );
+            let _ = frame(&ctx, &mut v, vec![button(disabled, false)], 0.18, 1200., 1., false);
+            assert!(!shared.test_events().iter().any(|e| e.kind == "change" && e.id == "tabs"));
             let tab = v.widget_rects["tabs:graph_tab"].center();
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(tab), button(tab, true)],
-                0.2,
-                1200.,
-                1.,
-                false,
-            );
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![button(tab, false)],
-                0.22,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .any(|e| e.id == "tabs" && matches!(e.value, InputValue::Choice(0)))
-            );
+            let _ = frame(&ctx, &mut v, vec![egui::Event::PointerMoved(tab), button(tab, true)], 0.2, 1200., 1., false);
+            let _ = frame(&ctx, &mut v, vec![button(tab, false)], 0.22, 1200., 1., false);
+            assert!(shared.test_events().iter().any(|e| e.id == "tabs" && matches!(e.value, InputValue::Choice(0))));
             assert!(v.canvases["graph"].rect.is_some());
             Ok(())
         })
@@ -1307,41 +1009,13 @@ mod tests {
             v.values.insert("tabs".into(), InputValue::Choice(1));
             warm(&ctx, &mut v);
             shared.test_events();
-            let rows = |v: &View| {
-                v.widget_rects
-                    .keys()
-                    .filter(|k| k.starts_with("data:"))
-                    .count()
-            };
-            assert!(
-                rows(&v) > 0 && rows(&v) < 16,
-                "only viewport rows, not512widgets"
-            );
+            let rows = |v: &View| v.widget_rects.keys().filter(|k| k.starts_with("data:")).count();
+            assert!(rows(&v) > 0 && rows(&v) < 16, "only viewport rows, not512widgets");
             let item = v.widget_rects["data:3"].center();
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(item), button(item, true)],
-                0.1,
-                1200.,
-                1.,
-                false,
-            );
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![button(item, false)],
-                0.12,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .any(|e| e.id == "data" && matches!(e.value, InputValue::Choice(2)))
-            );
+            let _ =
+                frame(&ctx, &mut v, vec![egui::Event::PointerMoved(item), button(item, true)], 0.1, 1200., 1., false);
+            let _ = frame(&ctx, &mut v, vec![button(item, false)], 0.12, 1200., 1., false);
+            assert!(shared.test_events().iter().any(|e| e.id == "data" && matches!(e.value, InputValue::Choice(2))));
             let _ = frame(
                 &ctx,
                 &mut v,
@@ -1360,51 +1034,17 @@ mod tests {
                 false,
             );
             for i in 0..20 {
-                let _ = frame(
-                    &ctx,
-                    &mut v,
-                    vec![],
-                    0.16 + i as f64 * 0.02,
-                    1200.,
-                    1.,
-                    false,
-                );
+                let _ = frame(&ctx, &mut v, vec![], 0.16 + i as f64 * 0.02, 1200., 1., false);
                 assert!(rows(&v) < 16);
             }
             assert!(!v.widget_rects.contains_key("data:1"));
-            assert!(
-                v.widget_rects.contains_key("data:512"),
-                "last bounded item is reachable"
-            );
+            assert!(v.widget_rects.contains_key("data:512"), "last bounded item is reachable");
             let last = v.widget_rects["data:512"].center();
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![egui::Event::PointerMoved(last), button(last, true)],
-                0.6,
-                1200.,
-                1.,
-                false,
-            );
-            let _ = frame(
-                &ctx,
-                &mut v,
-                vec![button(last, false)],
-                0.62,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                !shared.closed(),
-                "last list row must pass the typed event validator"
-            );
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .any(|e| e.id == "data" && matches!(e.value, InputValue::Choice(511)))
-            );
+            let _ =
+                frame(&ctx, &mut v, vec![egui::Event::PointerMoved(last), button(last, true)], 0.6, 1200., 1., false);
+            let _ = frame(&ctx, &mut v, vec![button(last, false)], 0.62, 1200., 1., false);
+            assert!(!shared.closed(), "last list row must pass the typed event validator");
+            assert!(shared.test_events().iter().any(|e| e.id == "data" && matches!(e.value, InputValue::Choice(511))));
             Ok(())
         })
         .unwrap();
@@ -1413,32 +1053,56 @@ mod tests {
     #[test]
     fn native_canvas_image_mesh_uv_tint_clipping_texture_reuse_and_close_are_real() {
         crate::lua::ui::native_panel(IMAGE_SPEC, |shared| {
-            let snapshot=shared.snapshot().unwrap();
-            let resource=match &snapshot.root.kind {Kind::Canvas{primitives,..}=>match &primitives[0]{Primitive::Image{resource,..}=>Arc::clone(resource),_=>panic!()},_=>panic!()};
-            let ctx=egui::Context::default();
-            ctx.all_styles_mut(|s|s.animation_time=0.0);
-            let mut first=View::new(Arc::clone(shared)).unwrap();warm(&ctx,&mut first);
-            assert_eq!(first.images.len(),1);assert_eq!(resource.test_uploads(),1);
-            let id=first.images[&resource.id].texture.id();
-            let output=frame(&ctx,&mut first,vec![],0.1,1200.,1.,false);
-            let canvas=first.canvases["canvas"].rect.unwrap();
-            let meshes=ctx.tessellate(output.shapes,output.pixels_per_point);
-            let mesh=meshes.iter().find(|p|matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id==id)).expect("actual textured canvas mesh");
-            assert!(canvas.expand(1.).contains_rect(mesh.clip_rect),"texture is clipped to the canvas/viewport");
-            let egui::epaint::Primitive::Mesh(m)=&mesh.primitive else{panic!()};
-            let tint=Color32::from_rgba_unmultiplied(255,128,255,128);
-            assert!(m.vertices.iter().all(|v|v.color==tint),"actual tint: {:?}, expected {:?}",m.vertices.iter().map(|v|v.color).collect::<Vec<_>>(),tint);
-            assert!(m.vertices.iter().all(|v|(0.25..=0.75).contains(&v.uv.x)&&(0.25..=0.75).contains(&v.uv.y)));
-            assert!(m.vertices.iter().any(|v|v.uv.x==0.25)&&m.vertices.iter().any(|v|v.uv.x==0.75));
-            let mut second=View::new(Arc::clone(shared)).unwrap();warm(&ctx,&mut second);
-            assert_eq!(second.images[&resource.id].texture.id(),id);assert_eq!(resource.test_uploads(),1);
+            let snapshot = shared.snapshot().unwrap();
+            let resource = match &snapshot.root.kind {
+                Kind::Canvas { primitives, .. } => match &primitives[0] {
+                    Primitive::Image { resource, .. } => Arc::clone(resource),
+                    _ => panic!(),
+                },
+                _ => panic!(),
+            };
+            let ctx = egui::Context::default();
+            ctx.all_styles_mut(|s| s.animation_time = 0.0);
+            let mut first = View::new(Arc::clone(shared)).unwrap();
+            warm(&ctx, &mut first);
+            assert_eq!(first.images.len(), 1);
+            assert_eq!(resource.test_uploads(), 1);
+            let id = first.images[&resource.id].texture.id();
+            let output = frame(&ctx, &mut first, vec![], 0.1, 1200., 1., false);
+            let canvas = first.canvases["canvas"].rect.unwrap();
+            let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
+            let mesh = meshes
+                .iter()
+                .find(|p| matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id==id))
+                .expect("actual textured canvas mesh");
+            assert!(canvas.expand(1.).contains_rect(mesh.clip_rect), "texture is clipped to the canvas/viewport");
+            let egui::epaint::Primitive::Mesh(m) = &mesh.primitive else { panic!() };
+            let tint = Color32::from_rgba_unmultiplied(255, 128, 255, 128);
+            assert!(
+                m.vertices.iter().all(|v| v.color == tint),
+                "actual tint: {:?}, expected {:?}",
+                m.vertices.iter().map(|v| v.color).collect::<Vec<_>>(),
+                tint
+            );
+            assert!(m.vertices.iter().all(|v| (0.25..=0.75).contains(&v.uv.x) && (0.25..=0.75).contains(&v.uv.y)));
+            assert!(m.vertices.iter().any(|v| v.uv.x == 0.25) && m.vertices.iter().any(|v| v.uv.x == 0.75));
+            let mut second = View::new(Arc::clone(shared)).unwrap();
+            warm(&ctx, &mut second);
+            assert_eq!(second.images[&resource.id].texture.id(), id);
+            assert_eq!(resource.test_uploads(), 1);
             resource.test_close();
-            let output=frame(&ctx,&mut first,vec![],0.2,1200.,1.,false);
+            let output = frame(&ctx, &mut first, vec![], 0.2, 1200., 1., false);
             assert!(first.images.is_empty());
-            assert!(!ctx.tessellate(output.shapes,output.pixels_per_point).iter().any(|p|matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id==id)));
-            frame(&ctx,&mut second,vec![],0.22,1200.,1.,false);assert!(second.images.is_empty());
+            assert!(
+                !ctx.tessellate(output.shapes, output.pixels_per_point)
+                    .iter()
+                    .any(|p| matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id==id))
+            );
+            frame(&ctx, &mut second, vec![], 0.22, 1200., 1., false);
+            assert!(second.images.is_empty());
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
     }
     #[test]
     fn offscreen_image_does_not_allocate_a_texture_or_consume_upload_budget() {
@@ -1468,40 +1132,20 @@ mod tests {
                 let source = Arc::clone(&view.snapshot);
                 let start = before.right_bottom() - egui::vec2(3., 3.);
                 let end = start + egui::vec2(190., 90.);
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![egui::Event::PointerMoved(start)],
-                    0.1,
-                    1500.,
-                    ppp,
-                    false,
-                );
+                frame(&ctx, &mut view, vec![egui::Event::PointerMoved(start)], 0.1, 1500., ppp, false);
                 // A responsive native adapter must preserve a drag completed
                 // before the next paint, just as the custom canvas already does.
                 frame(
                     &ctx,
                     &mut view,
-                    vec![
-                        button(start, true),
-                        egui::Event::PointerMoved(end),
-                        button(end, false),
-                    ],
+                    vec![button(start, true), egui::Event::PointerMoved(end), button(end, false)],
                     0.12,
                     1500.,
                     ppp,
                     false,
                 );
                 for i in 0..20 {
-                    frame(
-                        &ctx,
-                        &mut view,
-                        vec![],
-                        0.14 + i as f64 * 0.02,
-                        1500.,
-                        ppp,
-                        false,
-                    );
+                    frame(&ctx, &mut view, vec![], 0.14 + i as f64 * 0.02, 1500., ppp, false);
                 }
                 let after = view.panel_rect.unwrap();
                 assert!(
@@ -1513,23 +1157,14 @@ mod tests {
                 assert!(shared.test_events().iter().any(|e| {
                     e.kind == "resize"
                         && e.id == "graph"
-                        && e.pointer
-                            .as_ref()
-                            .is_some_and(|p| (p.width - f64::from(canvas.width())).abs() < 0.01)
+                        && e.pointer.as_ref().is_some_and(|p| (p.width - f64::from(canvas.width())).abs() < 0.01)
                 }));
-                assert!(
-                    Arc::ptr_eq(&source, &view.snapshot),
-                    "Resize must not change author data"
-                );
+                assert!(Arc::ptr_eq(&source, &view.snapshot), "Resize must not change author data");
                 let pos = canvas.min + egui::vec2(canvas.width() * 0.23, canvas.height() * 0.67);
                 frame(
                     &ctx,
                     &mut view,
-                    vec![
-                        egui::Event::PointerMoved(pos),
-                        button(pos, true),
-                        button(pos, false),
-                    ],
+                    vec![egui::Event::PointerMoved(pos), button(pos, true), button(pos, false)],
                     0.7,
                     1500.,
                     ppp,
@@ -1559,38 +1194,18 @@ mod tests {
             let before = view.panel_rect.unwrap();
             let start = before.right_bottom() - egui::vec2(3., 3.);
             let end = start + egui::vec2(5., 4.);
+            frame(&ctx, &mut view, vec![egui::Event::PointerMoved(start)], 0.1, 1500., 1., false);
             frame(
                 &ctx,
                 &mut view,
-                vec![egui::Event::PointerMoved(start)],
-                0.1,
-                1500.,
-                1.,
-                false,
-            );
-            frame(
-                &ctx,
-                &mut view,
-                vec![
-                    button(start, true),
-                    egui::Event::PointerMoved(end),
-                    button(end, false),
-                ],
+                vec![button(start, true), egui::Event::PointerMoved(end), button(end, false)],
                 0.12,
                 1500.,
                 1.,
                 true,
             );
             for i in 0..3 {
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![],
-                    0.14 + i as f64 * 0.02,
-                    1500.,
-                    1.,
-                    false,
-                );
+                frame(&ctx, &mut view, vec![], 0.14 + i as f64 * 0.02, 1500., 1., false);
             }
             let after = view.panel_rect.unwrap();
             assert!(
@@ -1623,26 +1238,10 @@ mod tests {
                     _ => vec![press, moves, release],
                 };
                 for (i, events) in frames.into_iter().enumerate() {
-                    frame(
-                        &ctx,
-                        &mut view,
-                        events,
-                        0.1 + i as f64 * 0.02,
-                        1500.,
-                        1.,
-                        false,
-                    );
+                    frame(&ctx, &mut view, events, 0.1 + i as f64 * 0.02, 1500., 1., false);
                 }
                 for i in 0..3 {
-                    frame(
-                        &ctx,
-                        &mut view,
-                        vec![],
-                        0.3 + i as f64 * 0.02,
-                        1500.,
-                        1.,
-                        false,
-                    );
+                    frame(&ctx, &mut view, vec![], 0.3 + i as f64 * 0.02, 1500., 1., false);
                 }
                 let after = view.panel_rect.unwrap();
                 assert!(
@@ -1664,45 +1263,22 @@ mod tests {
             warm(&ctx, &mut view);
             let before = view.panel_rect.unwrap();
             let source = Arc::clone(&view.snapshot);
-            for (i, delta) in [egui::vec2(190., 90.), egui::vec2(-100., -50.)]
-                .into_iter()
-                .enumerate()
-            {
+            for (i, delta) in [egui::vec2(190., 90.), egui::vec2(-100., -50.)].into_iter().enumerate() {
                 let start = view.panel_rect.unwrap().right_bottom() - egui::vec2(3., 3.);
                 let end = start + delta;
                 let time = 0.1 + i as f64 * 0.2;
+                frame(&ctx, &mut view, vec![egui::Event::PointerMoved(start)], time, 1500., 1., false);
                 frame(
                     &ctx,
                     &mut view,
-                    vec![egui::Event::PointerMoved(start)],
-                    time,
-                    1500.,
-                    1.,
-                    false,
-                );
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![
-                        button(start, true),
-                        egui::Event::PointerMoved(end),
-                        button(end, false),
-                    ],
+                    vec![button(start, true), egui::Event::PointerMoved(end), button(end, false)],
                     time + 0.02,
                     1500.,
                     1.,
                     false,
                 );
                 for j in 0..3 {
-                    frame(
-                        &ctx,
-                        &mut view,
-                        vec![],
-                        time + 0.04 + j as f64 * 0.02,
-                        1500.,
-                        1.,
-                        false,
-                    );
+                    frame(&ctx, &mut view, vec![], time + 0.04 + j as f64 * 0.02, 1500., 1., false);
                 }
             }
             let after = view.panel_rect.unwrap();
@@ -1734,11 +1310,7 @@ mod tests {
                 let input = egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500., 800.))),
                     events: if i == 2 {
-                        vec![
-                            button(start, true),
-                            egui::Event::PointerMoved(end),
-                            button(end, false),
-                        ]
+                        vec![button(start, true), egui::Event::PointerMoved(end), button(end, false)]
                     } else {
                         vec![]
                     },
@@ -1786,11 +1358,7 @@ mod tests {
                 assert!(view.corner_drag.is_some());
                 let input = egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500., 800.))),
-                    events: if gone {
-                        vec![egui::Event::PointerGone]
-                    } else {
-                        vec![]
-                    },
+                    events: if gone { vec![egui::Event::PointerGone] } else { vec![] },
                     time: Some(0.12),
                     focused: gone,
                     ..Default::default()
@@ -1808,13 +1376,9 @@ mod tests {
                     focused: true,
                     ..Default::default()
                 };
-                let mut output =
-                    ctx.run_ui(input, |root| captured = view.completed_resize(root.ctx()));
+                let mut output = ctx.run_ui(input, |root| captured = view.completed_resize(root.ctx()));
                 output.textures_delta.clear();
-                assert!(
-                    captured.is_none(),
-                    "A stale release must not finish the canceled resize"
-                );
+                assert!(captured.is_none(), "A stale release must not finish the canceled resize");
                 Ok(())
             })
             .unwrap();
@@ -1831,11 +1395,7 @@ mod tests {
                 warm(&ctx, &mut view);
                 let start = view.panel_rect.unwrap().right_bottom() - egui::vec2(3., 3.);
                 let end = start + egui::vec2(190., 90.);
-                let mut events = vec![
-                    button(start, true),
-                    egui::Event::PointerMoved(end),
-                    button(end, false),
-                ];
+                let mut events = vec![button(start, true), egui::Event::PointerMoved(end), button(end, false)];
                 match case {
                     1 => events[0] = button(start - egui::vec2(100., 100.), true),
                     2 => {
@@ -1855,10 +1415,7 @@ mod tests {
                     ..Default::default()
                 };
                 let mut output = ctx.run_ui(input, |root| {
-                    assert!(
-                        view.completed_resize(root.ctx()).is_none(),
-                        "Invalid resize accepted for case{case}"
-                    )
+                    assert!(view.completed_resize(root.ctx()).is_none(), "Invalid resize accepted for case{case}")
                 });
                 output.textures_delta.clear();
                 Ok(())
@@ -1881,53 +1438,13 @@ mod tests {
                 let before_canvas = view.canvases["graph"].rect.unwrap();
                 let start = before.right_bottom() - egui::vec2(3., 3.);
                 let end = start + egui::vec2(190., 90.);
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![egui::Event::PointerMoved(start)],
-                    0.1,
-                    1500.,
-                    ppp,
-                    false,
-                );
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![button(start, true)],
-                    0.12,
-                    1500.,
-                    ppp,
-                    false,
-                );
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![egui::Event::PointerMoved(end)],
-                    0.14,
-                    1500.,
-                    ppp,
-                    false,
-                );
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![button(end, false)],
-                    0.16,
-                    1500.,
-                    ppp,
-                    false,
-                );
+                frame(&ctx, &mut view, vec![egui::Event::PointerMoved(start)], 0.1, 1500., ppp, false);
+                frame(&ctx, &mut view, vec![button(start, true)], 0.12, 1500., ppp, false);
+                frame(&ctx, &mut view, vec![egui::Event::PointerMoved(end)], 0.14, 1500., ppp, false);
+                frame(&ctx, &mut view, vec![button(end, false)], 0.16, 1500., ppp, false);
                 frame(&ctx, &mut view, vec![], 0.18, 1500., ppp, false);
                 for i in 0..20 {
-                    frame(
-                        &ctx,
-                        &mut view,
-                        vec![],
-                        0.2 + i as f64 * 0.02,
-                        1500.,
-                        ppp,
-                        false,
-                    );
+                    frame(&ctx, &mut view, vec![], 0.2 + i as f64 * 0.02, 1500., ppp, false);
                 }
                 let after = view.panel_rect.unwrap();
                 let canvas = view.canvases["graph"].rect.unwrap();
@@ -1940,46 +1457,14 @@ mod tests {
                 assert!(events.iter().any(|e| {
                     e.kind == "resize"
                         && e.id == "graph"
-                        && e.pointer
-                            .as_ref()
-                            .is_some_and(|p| (p.width - f64::from(canvas.width())).abs() < 0.01)
+                        && e.pointer.as_ref().is_some_and(|p| (p.width - f64::from(canvas.width())).abs() < 0.01)
                 }));
                 let pos = canvas.min + egui::vec2(canvas.width() * 0.23, canvas.height() * 0.67);
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![egui::Event::PointerMoved(pos)],
-                    0.62,
-                    1500.,
-                    ppp,
-                    false,
-                );
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![button(pos, true)],
-                    0.64,
-                    1500.,
-                    ppp,
-                    false,
-                );
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![button(pos, false)],
-                    0.66,
-                    1500.,
-                    ppp,
-                    false,
-                );
+                frame(&ctx, &mut view, vec![egui::Event::PointerMoved(pos)], 0.62, 1500., ppp, false);
+                frame(&ctx, &mut view, vec![button(pos, true)], 0.64, 1500., ppp, false);
+                frame(&ctx, &mut view, vec![button(pos, false)], 0.66, 1500., ppp, false);
                 let events = shared.test_events();
-                let p = events
-                    .iter()
-                    .find(|e| e.kind == "pointer_down")
-                    .unwrap()
-                    .pointer
-                    .as_ref()
-                    .unwrap();
+                let p = events.iter().find(|e| e.kind == "pointer_down").unwrap().pointer.as_ref().unwrap();
                 assert!((p.x - 0.23).abs() < 0.00001 && (p.y - 0.67).abs() < 0.00001);
                 Ok(())
             })
@@ -1996,58 +1481,24 @@ mod tests {
             shared.test_events();
             assert!(!view.widget_rects.contains_key("tree:item:l1"));
             let arrow = view.widget_rects["tree:expand:root"].center();
-            frame(
-                &ctx,
-                &mut view,
-                vec![egui::Event::PointerMoved(arrow), button(arrow, true)],
-                0.1,
-                1200.,
-                1.,
-                false,
-            );
-            frame(
-                &ctx,
-                &mut view,
-                vec![button(arrow, false)],
-                0.12,
-                1200.,
-                1.,
-                false,
-            );
+            frame(&ctx, &mut view, vec![egui::Event::PointerMoved(arrow), button(arrow, true)], 0.1, 1200., 1., false);
+            frame(&ctx, &mut view, vec![button(arrow, false)], 0.12, 1200., 1., false);
             let events = shared.test_events();
-            assert!(events.iter().any(|e| e.kind == "expand"
-                && matches!(&e.value,InputValue::Expansion{item,expanded:true}if item=="root")));
+            assert!(
+                events.iter().any(|e| e.kind == "expand"
+                    && matches!(&e.value,InputValue::Expansion{item,expanded:true}if item=="root"))
+            );
             frame(&ctx, &mut view, vec![], 0.14, 1200., 1., false);
-            let rows = |v: &View| {
-                v.widget_rects
-                    .keys()
-                    .filter(|s| s.starts_with("tree:item:"))
-                    .count()
-            };
+            let rows = |v: &View| v.widget_rects.keys().filter(|s| s.starts_with("tree:item:")).count();
             assert!(rows(&view) < 16);
             let item = view.widget_rects["tree:item:l1"].center();
-            frame(
-                &ctx,
-                &mut view,
-                vec![egui::Event::PointerMoved(item), button(item, true)],
-                0.16,
-                1200.,
-                1.,
-                false,
-            );
-            frame(
-                &ctx,
-                &mut view,
-                vec![button(item, false)],
-                0.18,
-                1200.,
-                1.,
-                false,
-            );
+            frame(&ctx, &mut view, vec![egui::Event::PointerMoved(item), button(item, true)], 0.16, 1200., 1., false);
+            frame(&ctx, &mut view, vec![button(item, false)], 0.18, 1200., 1., false);
             assert!(
-                shared.test_events().iter().any(
-                    |e| e.kind == "change" && matches!(&e.value,InputValue::Text(s) if s=="l1")
-                )
+                shared
+                    .test_events()
+                    .iter()
+                    .any(|e| e.kind == "change" && matches!(&e.value,InputValue::Text(s) if s=="l1"))
             );
             frame(
                 &ctx,
@@ -2067,15 +1518,7 @@ mod tests {
                 false,
             );
             for i in 0..20 {
-                frame(
-                    &ctx,
-                    &mut view,
-                    vec![],
-                    0.22 + i as f64 * 0.02,
-                    1200.,
-                    1.,
-                    false,
-                );
+                frame(&ctx, &mut view, vec![], 0.22 + i as f64 * 0.02, 1200., 1., false);
                 assert!(rows(&view) < 16);
             }
             assert!(view.widget_rects.contains_key("tree:item:l510"));
@@ -2091,41 +1534,12 @@ mod tests {
                 1.,
                 false,
             );
-            frame(
-                &ctx,
-                &mut view,
-                vec![button(disabled, false)],
-                0.72,
-                1200.,
-                1.,
-                false,
-            );
+            frame(&ctx, &mut view, vec![button(disabled, false)], 0.72, 1200., 1., false);
             assert!(!shared.test_events().iter().any(|e| e.kind == "change"));
             let last = view.widget_rects["tree:item:l510"].center();
-            frame(
-                &ctx,
-                &mut view,
-                vec![egui::Event::PointerMoved(last), button(last, true)],
-                0.74,
-                1200.,
-                1.,
-                false,
-            );
-            frame(
-                &ctx,
-                &mut view,
-                vec![button(last, false)],
-                0.76,
-                1200.,
-                1.,
-                false,
-            );
-            assert!(
-                shared
-                    .test_events()
-                    .iter()
-                    .any(|e| matches!(&e.value,InputValue::Text(s) if s=="l510"))
-            );
+            frame(&ctx, &mut view, vec![egui::Event::PointerMoved(last), button(last, true)], 0.74, 1200., 1., false);
+            frame(&ctx, &mut view, vec![button(last, false)], 0.76, 1200., 1., false);
+            assert!(shared.test_events().iter().any(|e| matches!(&e.value,InputValue::Text(s) if s=="l510")));
             assert!(!shared.closed());
             Ok(())
         })
@@ -2139,10 +1553,7 @@ mod tests {
             ctx.all_styles_mut(|s| s.animation_time = 0.0);
             let mut view = View::new(Arc::clone(shared)).unwrap();
             warm(&ctx, &mut view);
-            assert!(matches!(
-                view.values["tone"],
-                InputValue::Color([1, 2, 3, 0])
-            ));
+            assert!(matches!(view.values["tone"], InputValue::Color([1, 2, 3, 0])));
             assert!(view.images.is_empty());
             let output = frame(&ctx, &mut view, vec![], 0.1, 1200., 1., false);
             let canvas = view.canvases["canvas"].rect.unwrap();
@@ -2151,24 +1562,14 @@ mod tests {
                 .iter()
                 .filter(|p| canvas.expand(1.).contains_rect(p.clip_rect))
                 .find_map(|p| match &p.primitive {
-                    egui::epaint::Primitive::Mesh(m)
-                        if m.vertices.iter().any(|v| v.color == Color32::RED) =>
-                    {
-                        Some(m)
-                    }
+                    egui::epaint::Primitive::Mesh(m) if m.vertices.iter().any(|v| v.color == Color32::RED) => Some(m),
                     _ => None,
                 })
                 .unwrap();
-            for color in [
-                Color32::RED,
-                Color32::GREEN,
-                Color32::from_rgba_unmultiplied(0, 0, 255, 128),
-                Color32::TRANSPARENT,
-            ] {
-                assert!(
-                    mesh.vertices.iter().any(|v| v.color == color),
-                    "missing authored corner {color:?}"
-                );
+            for color in
+                [Color32::RED, Color32::GREEN, Color32::from_rgba_unmultiplied(0, 0, 255, 128), Color32::TRANSPARENT]
+            {
+                assert!(mesh.vertices.iter().any(|v| v.color == color), "missing authored corner {color:?}");
             }
             Ok(())
         })
@@ -2185,32 +1586,12 @@ mod tests {
             let mut view = View::new(Arc::clone(shared)).unwrap();
             warm(&ctx, &mut view);
             let arrow = view.widget_rects["tree:expand:root"].center();
-            frame(
-                &ctx,
-                &mut view,
-                vec![egui::Event::PointerMoved(arrow), button(arrow, true)],
-                0.1,
-                1200.,
-                1.,
-                false,
-            );
-            frame(
-                &ctx,
-                &mut view,
-                vec![button(arrow, false)],
-                0.12,
-                1200.,
-                1.,
-                false,
-            );
+            frame(&ctx, &mut view, vec![egui::Event::PointerMoved(arrow), button(arrow, true)], 0.1, 1200., 1., false);
+            frame(&ctx, &mut view, vec![button(arrow, false)], 0.12, 1200., 1., false);
             frame(&ctx, &mut view, vec![], 0.14, 1200., 1., false);
             for (id, r) in &view.widget_rects {
                 if id.starts_with("tree:item:l") {
-                    assert!(
-                        r.height() <= 26.,
-                        "virtualized row {id} grew to{}",
-                        r.height()
-                    );
+                    assert!(r.height() <= 26., "virtualized row {id} grew to{}", r.height());
                 }
             }
             Ok(())
@@ -2242,19 +1623,12 @@ mod tests {
                 assert_eq!(picker_color(input).to_srgba_unmultiplied(), input);
                 let mut edited = picker_color([rgb[0], rgb[1], rgb[2], 255]);
                 edited.a = f32::from(a) / 255.0;
-                assert_eq!(
-                    edited.to_srgba_unmultiplied(),
-                    input,
-                    "alpha-only edit must preserve authored RGB"
-                );
+                assert_eq!(edited.to_srgba_unmultiplied(), input, "alpha-only edit must preserve authored RGB");
             }
         }
         // This exact palette exposed the native8bit premultiply roundtrip in Windows.
         for a in [0, 1, 128, 255] {
-            assert_eq!(
-                picker_color([60, 158, 255, a]).to_srgba_unmultiplied(),
-                [60, 158, 255, a]
-            );
+            assert_eq!(picker_color([60, 158, 255, a]).to_srgba_unmultiplied(), [60, 158, 255, a]);
         }
     }
 }

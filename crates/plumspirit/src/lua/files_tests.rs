@@ -29,23 +29,11 @@ impl Drop for Temp {
     }
 }
 
-fn run(
-    source: &str,
-    paths: Vec<Option<PathBuf>>,
-    caps: Vec<Capability>,
-    memory: usize,
-) -> Result<Plain, ScriptError> {
+fn run(source: &str, paths: Vec<Option<PathBuf>>, caps: Vec<Capability>, memory: usize) -> Result<Plain, ScriptError> {
     let (client, ui) = super::super::bridge::channel("test.files");
     let source = source.to_owned();
     let worker = std::thread::spawn(move || {
-        let host = Host::new(
-            Limits {
-                memory,
-                ..Limits::default()
-            },
-            caps,
-        )
-        .unwrap();
+        let host = Host::new(Limits { memory, ..Limits::default() }, caps).unwrap();
         host.set_plugin(crate::lua::plugin_api::PluginMeta {
             id: "test.files".into(),
             name: "File Conformance".into(),
@@ -63,10 +51,7 @@ fn run(
         host.run("files-test.lua", &source)
     });
     for path in paths {
-        ui.recv_timeout(Duration::from_secs(3))
-            .unwrap()
-            .respond(None, path)
-            .unwrap();
+        ui.recv_timeout(Duration::from_secs(3)).unwrap().respond(None, path).unwrap();
     }
     worker.join().unwrap()
 }
@@ -77,18 +62,9 @@ const MEMORY: usize = 16 * 1024 * 1024;
 fn permission_and_path_options_fail_before_a_picker_is_queued() {
     let denied = run("return plum.files.open()", vec![], vec![], MEMORY).unwrap_err();
     assert_eq!(denied.category, Category::Capability);
-    for options in [
-        "{path='C:/private.txt'}",
-        "{name='../escape'}",
-        "{filters={{name='Bad',extensions={'../png'}}}}",
-    ] {
-        let error = run(
-            &format!("return plum.files.open({options})"),
-            vec![],
-            vec![Capability::ReadUserFile],
-            MEMORY,
-        )
-        .unwrap_err();
+    for options in ["{path='C:/private.txt'}", "{name='../escape'}", "{filters={{name='Bad',extensions={'../png'}}}}"] {
+        let error = run(&format!("return plum.files.open({options})"), vec![], vec![Capability::ReadUserFile], MEMORY)
+            .unwrap_err();
         assert_eq!(error.category, Category::Runtime);
     }
 }
@@ -96,23 +72,11 @@ fn permission_and_path_options_fail_before_a_picker_is_queued() {
 #[test]
 fn picker_cancellation_is_nil_and_has_no_file_effect() {
     assert_eq!(
-        run(
-            "return plum.files.open() == nil",
-            vec![None],
-            vec![Capability::ReadUserFile],
-            MEMORY
-        )
-        .unwrap(),
+        run("return plum.files.open() == nil", vec![None], vec![Capability::ReadUserFile], MEMORY).unwrap(),
         Plain::Boolean(true)
     );
     assert_eq!(
-        run(
-            "return plum.files.save() == nil",
-            vec![None],
-            vec![Capability::WriteUserFile],
-            MEMORY
-        )
-        .unwrap(),
+        run("return plum.files.save() == nil", vec![None], vec![Capability::WriteUserFile], MEMORY).unwrap(),
         Plain::Boolean(true)
     );
 }
@@ -185,12 +149,7 @@ fn failed_or_abandoned_staging_keeps_the_original_and_removes_temps() {
         "local w=plum.files.save(); w:write('partial'); w:close()",
         "local w=plum.files.save(); w:write('partial'); assert(not pcall(function() w:write(string.rep('x',plum.files.max_chunk+1)) end)); assert(not pcall(function() w:commit() end))",
     ] {
-        let _ = run(
-            source,
-            vec![Some(path.clone())],
-            vec![Capability::WriteUserFile],
-            MEMORY,
-        );
+        let _ = run(source, vec![Some(path.clone())], vec![Capability::WriteUserFile], MEMORY);
         assert_eq!(std::fs::read(&path).unwrap(), b"keep me");
         assert_eq!(temp.entries(), 1, "staging file leaked");
     }
@@ -209,17 +168,10 @@ fn a_retained_lua_file_is_closed_and_expired_in_the_next_run() {
             session.client = Some(client);
             session.interactive = true;
         }
-        host.run(
-            "one.lua",
-            "held=plum.files.open(); assert(held:read_all()=='test')",
-        )
-        .unwrap();
+        host.run("one.lua", "held=plum.files.open(); assert(held:read_all()=='test')").unwrap();
         host.run("two.lua", "return held:read_all()").unwrap_err()
     });
-    ui.recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .respond(None, Some(path))
-        .unwrap();
+    ui.recv_timeout(Duration::from_secs(3)).unwrap().respond(None, Some(path)).unwrap();
     assert_eq!(worker.join().unwrap().category, Category::Expired);
     assert_eq!(temp.entries(), 1);
 }
@@ -228,10 +180,7 @@ fn a_retained_lua_file_is_closed_and_expired_in_the_next_run() {
 fn a_256_mib_file_streams_with_an_8_mib_lua_quota() {
     let temp = Temp::new();
     let path = temp.file("large.bin");
-    File::create(&path)
-        .unwrap()
-        .set_len(256 * 1024 * 1024)
-        .unwrap();
+    File::create(&path).unwrap().set_len(256 * 1024 * 1024).unwrap();
     let result = run(
         r#"
         local f=plum.files.open()
@@ -255,18 +204,7 @@ fn a_256_mib_file_streams_with_an_8_mib_lua_quota() {
 
 #[test]
 fn unsafe_windows_names_and_streams_are_rejected() {
-    for name in [
-        "..",
-        "CON",
-        "nul.txt",
-        "COM1.mid",
-        "lpt9",
-        "a:b",
-        "trailing.",
-        "x/../y",
-        "\\server\\file",
-        "x\n",
-    ] {
+    for name in ["..", "CON", "nul.txt", "COM1.mid", "lpt9", "a:b", "trailing.", "x/../y", "\\server\\file", "x\n"] {
         assert!(!valid_name(name), "{name}");
     }
     assert!(valid_name("notes.test.bin"));
@@ -302,9 +240,8 @@ fn api02_file_sample_streams_utf8_boundaries_and_rejects_invalid_text() {
     bytes.extend_from_slice("é\r\nbZ".as_bytes());
     std::fs::write(&input, &bytes).unwrap();
     let sample = include_str!("../../examples-lua/file-transform/main.lua");
-    let source = format!(
-        "{sample}\nlocal command; register{{command=function(d) command=d.run end}}; command(); return true"
-    );
+    let source =
+        format!("{sample}\nlocal command; register{{command=function(d) command=d.run end}}; command(); return true");
     assert_eq!(
         run(
             &source,
@@ -343,12 +280,7 @@ fn both_01_and_02_version_requirements_work_and_03_is_rejected() {
         .unwrap(),
         Plain::String("0.2.0".into())
     );
-    assert_eq!(
-        host.run("new.lua", "plum.require_api(0,3)")
-            .unwrap_err()
-            .category,
-        Category::Compatibility
-    );
+    assert_eq!(host.run("new.lua", "plum.require_api(0,3)").unwrap_err().category, Category::Compatibility);
 }
 
 #[cfg(windows)]
@@ -366,25 +298,12 @@ fn junction_parents_are_rejected_before_opening_the_file() {
         .arg(&target)
         .output()
         .unwrap();
-    assert!(
-        created.status.success(),
-        "Could not create the Windows junction test fixture"
-    );
-    let error = run(
-        "return plum.files.open()",
-        vec![Some(link.join("data.txt"))],
-        vec![Capability::ReadUserFile],
-        MEMORY,
-    )
-    .unwrap_err();
-    assert!(
-        error.message.contains("Reparse") || error.message.contains("junction"),
-        "{error}"
-    );
-    assert_eq!(
-        std::fs::read(target.join("data.txt")).unwrap(),
-        b"private fixture"
-    );
+    assert!(created.status.success(), "Could not create the Windows junction test fixture");
+    let error =
+        run("return plum.files.open()", vec![Some(link.join("data.txt"))], vec![Capability::ReadUserFile], MEMORY)
+            .unwrap_err();
+    assert!(error.message.contains("Reparse") || error.message.contains("junction"), "{error}");
+    assert_eq!(std::fs::read(target.join("data.txt")).unwrap(), b"private fixture");
 }
 
 #[test]
@@ -401,22 +320,17 @@ fn cumulative_io_budget_rejects_the_next_chunk_and_discards_output() {
             s.interactive = true;
         }
         host.register("near_budget_for_test", |lua, _| {
-            lua.app_data_ref::<FileSlot>()
-                .unwrap()
-                .0
-                .as_ref()
-                .unwrap()
-                .written
-                .set(MAX_JOB_BYTES - 1);
+            lua.app_data_ref::<FileSlot>().unwrap().0.as_ref().unwrap().written.set(MAX_JOB_BYTES - 1);
             Ok(mlua::MultiValue::new())
         })
         .unwrap();
-        host.run("budget.lua","local w=plum.files.save(); plum.near_budget_for_test(); w:write('a'); w:write('b'); w:commit()").unwrap_err()
+        host.run(
+            "budget.lua",
+            "local w=plum.files.save(); plum.near_budget_for_test(); w:write('a'); w:write('b'); w:commit()",
+        )
+        .unwrap_err()
     });
-    ui.recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .respond(None, Some(path.clone()))
-        .unwrap();
+    ui.recv_timeout(Duration::from_secs(3)).unwrap().respond(None, Some(path.clone())).unwrap();
     assert_eq!(worker.join().unwrap().category, Category::Budget);
     assert_eq!(std::fs::read(path).unwrap(), b"original");
     assert_eq!(temp.entries(), 1);
@@ -441,25 +355,14 @@ fn parent_pins_are_released_at_job_end_even_with_retained_userdata() {
             s.interactive = true;
         }
         host.register("check_pins_for_test", move |_, _| {
-            assert!(
-                std::fs::rename(&from, &to).is_err(),
-                "Parent was not pinned"
-            );
+            assert!(std::fs::rename(&from, &to).is_err(), "Parent was not pinned");
             Ok(mlua::MultiValue::new())
         })
         .unwrap();
-        host.run(
-            "pins.lua",
-            "retained=plum.files.open(); plum.check_pins_for_test()",
-        )
-        .unwrap();
-        host.run("expired.lua", "return retained:info()")
-            .unwrap_err()
+        host.run("pins.lua", "retained=plum.files.open(); plum.check_pins_for_test()").unwrap();
+        host.run("expired.lua", "return retained:info()").unwrap_err()
     });
-    ui.recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .respond(None, Some(folder.join("a.txt")))
-        .unwrap();
+    ui.recv_timeout(Duration::from_secs(3)).unwrap().respond(None, Some(folder.join("a.txt"))).unwrap();
     assert_eq!(worker.join().unwrap().category, Category::Expired);
     std::fs::rename(&folder, &moved).unwrap();
     assert_eq!(std::fs::read(moved.join("a.txt")).unwrap(), b"a");
@@ -491,12 +394,13 @@ fn changed_destination_and_canceled_staging_never_publish() {
                 Ok(mlua::MultiValue::new())
             })
             .unwrap();
-            host.run("interrupted.lua","local w=plum.files.save(); w:write('partial'); plum.interfere_for_test(); w:commit()").unwrap_err()
+            host.run(
+                "interrupted.lua",
+                "local w=plum.files.save(); w:write('partial'); plum.interfere_for_test(); w:commit()",
+            )
+            .unwrap_err()
         });
-        ui.recv_timeout(Duration::from_secs(3))
-            .unwrap()
-            .respond(None, Some(chosen_path))
-            .unwrap();
+        ui.recv_timeout(Duration::from_secs(3)).unwrap().respond(None, Some(chosen_path)).unwrap();
         let error = worker.join().unwrap();
         if cancel {
             assert_eq!(error.category, Category::Canceled);
@@ -514,34 +418,23 @@ fn a_lifecycle_context_cannot_prompt_even_with_file_permission() {
     let host = Host::new(Limits::default(), [Capability::ReadUserFile]).unwrap();
     let (client, ui) = super::super::bridge::channel("test.files");
     host.lua.app_data_mut::<Session>().unwrap().client = Some(client);
-    let error = host
-        .run("on_load.lua", "return plum.files.open()")
-        .unwrap_err();
+    let error = host.run("on_load.lua", "return plum.files.open()").unwrap_err();
     assert_eq!(error.category, Category::Capability);
     assert!(ui.try_recv().is_err());
 }
 
 #[test]
 fn sample_manifest_uses_only_file_authorities_and_both_api_minors_load() {
-    let mut manifest = crate::lua::package::Manifest::parse(include_str!(
-        "../../examples-lua/file-transform/plum-plugin.toml"
-    ))
-    .unwrap();
+    let mut manifest =
+        crate::lua::package::Manifest::parse(include_str!("../../examples-lua/file-transform/plum-plugin.toml"))
+            .unwrap();
     assert_eq!(manifest.api, (0, 2));
-    assert_eq!(
-        manifest.capabilities,
-        vec!["file.read_user_choice", "file.write_user_choice"]
-    );
+    assert_eq!(manifest.capabilities, vec!["file.read_user_choice", "file.write_user_choice"]);
     assert!(manifest.compatible().is_ok());
     manifest.api = (0, 1);
     assert!(manifest.compatible().is_ok());
     manifest.api = (0, 3);
-    assert!(
-        manifest
-            .compatible()
-            .unwrap_err()
-            .contains("needs scripting API")
-    );
+    assert!(manifest.compatible().unwrap_err().contains("needs scripting API"));
 }
 
 #[test]
@@ -575,13 +468,7 @@ fn native_read_consumers_cannot_bypass_cancellation_or_cumulative_bytes() {
                     panic!("expected file fixture");
                 };
                 if !cancel {
-                    lua.app_data_ref::<FileSlot>()
-                        .unwrap()
-                        .0
-                        .as_ref()
-                        .unwrap()
-                        .read
-                        .set(MAX_JOB_BYTES - 1);
+                    lua.app_data_ref::<FileSlot>().unwrap().0.as_ref().unwrap().read.set(MAX_JOB_BYTES - 1);
                 }
                 let result = with_reader(lua, file, |reader, _, _| {
                     let mut bytes = [0; 2];
@@ -598,23 +485,9 @@ fn native_read_consumers_cannot_bypass_cancellation_or_cumulative_bytes() {
                 Ok(mlua::MultiValue::new())
             })
             .unwrap();
-            host.run(
-                "native.lua",
-                "local f=plum.files.open();f:seek(4);plum.native_read_for_test(f)",
-            )
-            .unwrap_err()
+            host.run("native.lua", "local f=plum.files.open();f:seek(4);plum.native_read_for_test(f)").unwrap_err()
         });
-        ui.recv_timeout(Duration::from_secs(3))
-            .unwrap()
-            .respond(None, Some(path.clone()))
-            .unwrap();
-        assert_eq!(
-            worker.join().unwrap().category,
-            if cancel {
-                Category::Canceled
-            } else {
-                Category::Budget
-            }
-        );
+        ui.recv_timeout(Duration::from_secs(3)).unwrap().respond(None, Some(path.clone())).unwrap();
+        assert_eq!(worker.join().unwrap().category, if cancel { Category::Canceled } else { Category::Budget });
     }
 }

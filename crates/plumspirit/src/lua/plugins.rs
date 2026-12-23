@@ -1,16 +1,13 @@
-//! The plugin manager (B1-0037 / B1-0038 / B1-0039, `docs/LUA_API.md`
-//! "Plugins"): the installed packages, what the user allowed each one, their
-//! lifecycle on script workers, their registrations and their logs.
+//! The plugin manager (B1-0037 / B1-0038 / B1-0039, `docs/LUA_API.md` "Plugins"): the installed packages, what the user
+//! allowed each one, their lifecycle on script workers, their registrations and their logs.
 //!
-//! Each enabled plugin runs in its own [`ScriptWorker`] (its own Lua state on
-//! its own thread). Loading runs the entry script, then `on_load()` and
-//! `register()`; a project opening or closing calls `on_project_open(project)`
+//! Each enabled plugin runs in its own [`ScriptWorker`] (its own Lua state on its own thread). Loading runs the entry
+//! script, then `on_load()` and `register()`; a project opening or closing calls `on_project_open(project)`
 //! / `on_project_close()`; disabling, removing or reloading calls
-//! `on_unload()` and drops the state, so registrations never pile up. A
-//! syntax error, a failing hook or a newer API makes the plugin **Failed** or
-//! **Incompatible** with the reason in its log; nothing a plugin does while
-//! loading or in a lifecycle hook reaches the project (only commands' and
-//! tools' transactions, which the app applies through the undo history).
+//! `on_unload()` and drops the state, so registrations never pile up. A syntax error, a failing hook or a newer API
+//! makes the plugin **Failed** or **Incompatible** with the reason in its log; nothing a plugin does while loading or
+//! in a lifecycle hook reaches the project (only commands' and tools' transactions, which the app applies through the
+//! undo history).
 
 #[path = "service_broker.rs"]
 mod service_broker;
@@ -30,8 +27,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginState {
     pub enabled: bool,
-    /// Capabilities the user granted (names; only those the manifest asks
-    /// for take effect).
+    /// Capabilities the user granted (names; only those the manifest asks for take effect).
     pub granted: Vec<String>,
     pub origin: Origin,
 }
@@ -43,13 +39,11 @@ pub struct PluginPrefs {
     pub run_plugins: bool,
     /// The plugins folder (`None`: `plugins` in the settings folder).
     pub folder: Option<PathBuf>,
-    /// Enable a plugin as soon as it is installed (off by default: the user
-    /// reviews its capabilities first).
+    /// Enable a plugin as soon as it is installed (off by default: the user reviews its capabilities first).
     pub enable_on_install: bool,
     /// Every installed plugin the user made a decision about, by id.
     pub installed: BTreeMap<String, PluginState>,
-    /// B1-0047: shortcuts that open custom tools (`"plugin/tool"` → chord
-    /// text such as `Ctrl+Alt+1`).
+    /// B1-0047: shortcuts that open custom tools (`"plugin/tool"` → chord text such as `Ctrl+Alt+1`).
     pub tool_keys: BTreeMap<String, String>,
 }
 
@@ -152,15 +146,8 @@ pub struct PluginLog {
 
 impl PluginLog {
     pub fn push(&mut self, level: Level, text: impl AsRef<str>) {
-        let secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let at = format!(
-            "{:02}:{:02}:{:02}",
-            (secs / 3600) % 24,
-            (secs / 60) % 60,
-            secs % 60
-        );
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let at = format!("{:02}:{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60, secs % 60);
         let text = super::diagnostic_text(text.as_ref(), 64 * 1024);
         // Both scanning work and retained bytes are bounded. Preserve ordinary
         // multiline log semantics (the last1000lines in chronological order).
@@ -176,11 +163,7 @@ impl PluginLog {
                 }
             }
             self.bytes += line.len();
-            self.lines.push_back(LogLine {
-                at: at.clone(),
-                level,
-                text: line.into_owned(),
-            });
+            self.lines.push_back(LogLine { at: at.clone(), level, text: line.into_owned() });
         }
     }
 
@@ -206,20 +189,14 @@ impl PluginLog {
         let mut out = redact(header, home, user);
         out.push('\n');
         for l in &self.lines {
-            out.push_str(&format!(
-                "{} UTC [{}] {}\n",
-                l.at,
-                l.level.label(),
-                redact(&l.text, home, user)
-            ));
+            out.push_str(&format!("{} UTC [{}] {}\n", l.at, l.level.label(), redact(&l.text, home, user)));
         }
         out
     }
 }
 
-/// Removes what identifies the user from text meant to be shared (B1-0039):
-/// the home folder becomes `%USERPROFILE%`, the user name `<user>`, and other
-/// absolute paths keep only their file name (`<path>\name.lua`).
+/// Removes what identifies the user from text meant to be shared (B1-0039): the home folder becomes `%USERPROFILE%`,
+/// the user name `<user>`, and other absolute paths keep only their file name (`<path>\name.lua`).
 pub fn redact(text: &str, home: Option<&str>, user: Option<&str>) -> String {
     let mut s = text.to_owned();
     if let Some(h) = home.filter(|h| h.len() > 3) {
@@ -321,8 +298,7 @@ pub struct ToolJob {
 enum Pending {
     Entry,
     Load,
-    /// `None`: waiting for the app to supply the open project's world
-    /// ([`PluginEvent::NeedWorld`]).
+    /// `None`: waiting for the app to supply the open project's world ([`PluginEvent::NeedWorld`]).
     ProjectOpen(Option<World>),
     ProjectClose,
     Observe(super::reactive::Delivery),
@@ -378,10 +354,7 @@ impl Pending {
         }
     }
     fn is_user_job(&self) -> bool {
-        matches!(
-            self,
-            Pending::Command { .. } | Pending::Tool(_) | Pending::Format { .. }
-        )
+        matches!(self, Pending::Command { .. } | Pending::Tool(_) | Pending::Format { .. })
     }
 }
 
@@ -483,31 +456,23 @@ pub struct Plugin {
 impl Plugin {
     /// The manifest's name, else the id.
     pub fn name(&self) -> String {
-        self.manifest
-            .as_ref()
-            .map_or_else(|_| self.id.clone(), |m| m.name.clone())
+        self.manifest.as_ref().map_or_else(|_| self.id.clone(), |m| m.name.clone())
     }
 
     pub fn is_busy(&self) -> bool {
-        self.runner.as_ref().is_some_and(Runner::busy)
-            || self.candidate.is_some()
-            || !self.retiring.is_empty()
+        self.runner.as_ref().is_some_and(Runner::busy) || self.candidate.is_some() || !self.retiring.is_empty()
     }
 
     /// A command or tool is running or waiting.
     pub fn user_job_pending(&self) -> bool {
         self.runner.as_ref().is_some_and(|r| {
-            r.running.as_ref().is_some_and(Pending::is_user_job)
-                || r.queue.iter().any(Pending::is_user_job)
+            r.running.as_ref().is_some_and(Pending::is_user_job) || r.queue.iter().any(Pending::is_user_job)
         })
     }
 
     /// Native UI actions keep the exact loaded instance, not just its plugin id.
     pub(crate) fn lifecycle(&self) -> Option<Arc<super::reactive::Fence>> {
-        self.runner
-            .as_ref()
-            .filter(|r| r.ready)
-            .map(|r| Arc::clone(&r.lifetime))
+        self.runner.as_ref().filter(|r| r.ready).map(|r| Arc::clone(&r.lifetime))
     }
 
     /// The capabilities in force: asked for by the manifest and granted.
@@ -515,17 +480,11 @@ impl Plugin {
         let (Ok(m), Some(s)) = (&self.manifest, state) else {
             return Vec::new();
         };
-        m.capabilities
-            .iter()
-            .filter(|c| s.granted.contains(c))
-            .filter_map(|c| Capability::parse(c))
-            .collect()
+        m.capabilities.iter().filter(|c| s.granted.contains(c)).filter_map(|c| Capability::parse(c)).collect()
     }
 
-    /// The running script's progress (`plum.progress`), when busy.
-    /// B1-0034: the command running now (its name) and how long it has
-    /// been running: the app's running indicator. Tool runs report in their
-    /// own window.
+    /// The running script's progress (`plum.progress`), when busy. B1-0034: the command running now (its name) and how
+    /// long it has been running: the app's running indicator. Tool runs report in their own window.
     pub fn running_command(&self) -> Option<(String, Duration)> {
         let r = self.runner.as_ref()?;
         if let Some(Pending::Format { request, .. }) = &r.running {
@@ -543,23 +502,12 @@ impl Plugin {
         let Some(Pending::Command { id, .. }) = &r.running else {
             return None;
         };
-        let name = self
-            .decls
-            .commands
-            .iter()
-            .find(|c| &c.id == id)
-            .map_or_else(|| id.clone(), |c| c.name.clone());
-        Some((
-            name,
-            r.started.map_or_else(Default::default, |t| t.elapsed()),
-        ))
+        let name = self.decls.commands.iter().find(|c| &c.id == id).map_or_else(|| id.clone(), |c| c.name.clone());
+        Some((name, r.started.map_or_else(Default::default, |t| t.elapsed())))
     }
 
     pub fn progress(&self) -> Option<super::Progress> {
-        self.runner
-            .as_ref()
-            .filter(|r| r.worker.is_busy())
-            .map(|r| r.worker.progress())
+        self.runner.as_ref().filter(|r| r.worker.is_busy()).map(|r| r.worker.progress())
     }
 }
 
@@ -576,8 +524,7 @@ pub enum PluginEvent {
         lifecycle: std::sync::Arc<super::reactive::Fence>,
     },
     DiscardMidi(super::playback::midi::Intent),
-    /// A command finished with transactions: apply them through the undo
-    /// history (ask first when `needs_confirmation`).
+    /// A command finished with transactions: apply them through the undo history (ask first when `needs_confirmation`).
     Commits {
         plugin: String,
         command: String,
@@ -637,8 +584,7 @@ pub enum PluginEvent {
     },
     /// Registrations changed (menus are rebuilt).
     DeclsChanged,
-    /// A plugin waits to run `on_project_open`: call
-    /// [`PluginManager::supply_world`] with the open project's world.
+    /// A plugin waits to run `on_project_open`: call [`PluginManager::supply_world`] with the open project's world.
     NeedWorld,
 }
 
@@ -665,13 +611,9 @@ pub struct PluginManager {
 }
 
 impl PluginManager {
-    /// Scans `root` (`None`: no settings folder — plugins unavailable). Loads
-    /// nothing yet ([`PluginManager::start`]).
+    /// Scans `root` (`None`: no settings folder — plugins unavailable). Loads nothing yet ([`PluginManager::start`]).
     pub fn new(root: Option<PathBuf>, scripts: Scripts) -> PluginManager {
-        let data_root = root
-            .as_ref()
-            .and_then(|r| r.parent())
-            .map(|p| p.join("plugin-data"));
+        let data_root = root.as_ref().and_then(|r| r.parent()).map(|p| p.join("plugin-data"));
         let mut m = PluginManager {
             data_root,
             store: root.map(Store::new),
@@ -719,8 +661,7 @@ impl PluginManager {
         self.plugins.iter_mut().find(|p| p.id == id)
     }
 
-    /// Plugins matching `query` (name, id, author, description; case-
-    /// insensitive; empty: all).
+    /// Plugins matching `query` (name, id, author, description; case- insensitive; empty: all).
     pub fn search(&self, query: &str) -> Vec<&Plugin> {
         let q = query.trim().to_lowercase();
         self.plugins
@@ -737,30 +678,22 @@ impl PluginManager {
             .collect()
     }
 
-    /// Re-reads the store; plugins that disappeared are dropped, new ones
-    /// are listed as disabled (or broken). Returns the ids whose files
-    /// changed.
+    /// Re-reads the store; plugins that disappeared are dropped, new ones are listed as disabled (or broken). Returns
+    /// the ids whose files changed.
     fn rescan(&mut self) -> Vec<String> {
         let found = self.store.as_ref().map(Store::scan).unwrap_or_default();
-        let ids: Vec<String> = found
-            .iter()
-            .filter_map(|i| i.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .collect();
+        let ids: Vec<String> =
+            found.iter().filter_map(|i| i.dir.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         self.plugins.retain(|p| ids.contains(&p.id));
         let mut changed = Vec::new();
         for inst in found {
-            let id = inst
-                .dir
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let id = inst.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             match self.plugins.iter_mut().find(|p| p.id == id) {
                 Some(p) => {
                     if p.stamp != inst.stamp || p.manifest != inst.manifest {
                         p.stamp = inst.stamp;
                         p.manifest = inst.manifest;
-                        p.log
-                            .push(Level::Info, "The plugin's files changed on disk.");
+                        p.log.push(Level::Info, "The plugin's files changed on disk.");
                         changed.push(id);
                     }
                 }
@@ -792,8 +725,7 @@ impl PluginManager {
         changed
     }
 
-    /// Loads every enabled plugin (startup, and after Settings switched
-    /// plugins on).
+    /// Loads every enabled plugin (startup, and after Settings switched plugins on).
     pub fn start(&mut self, prefs: &PluginPrefs) {
         let ids: Vec<String> = self.plugins.iter().map(|p| p.id.clone()).collect();
         for id in ids {
@@ -815,10 +747,9 @@ impl PluginManager {
         }
     }
 
-    /// Re-reads the store and brings every plugin to what `prefs` says
-    /// (Refresh). A ready plugin whose files changed is loaded again in a
-    /// new state; the old one keeps working until the new one is ready, and
-    /// stays if the edited files fail (the reason is in the log).
+    /// Re-reads the store and brings every plugin to what `prefs` says (Refresh). A ready plugin whose files changed is
+    /// loaded again in a new state; the old one keeps working until the new one is ready, and stays if the edited files
+    /// fail (the reason is in the log).
     pub fn refresh(&mut self, prefs: &PluginPrefs) {
         let changed = self.rescan();
         let ids: Vec<String> = self.plugins.iter().map(|p| p.id.clone()).collect();
@@ -853,27 +784,17 @@ impl PluginManager {
                 self.unload(id);
             }
             if let Some(p) = self.plugin_mut(id) {
-                p.status = if prefs.run_plugins {
-                    Status::Disabled
-                } else {
-                    Status::Off
-                };
+                p.status = if prefs.run_plugins { Status::Disabled } else { Status::Off };
             }
         }
     }
 
     /// A new Lua state for plugin `id` with its loading jobs, or why not.
-    fn spawn_runner(
-        &mut self,
-        id: &str,
-        state: Option<&PluginState>,
-    ) -> Result<Runner, (String, bool)> {
+    fn spawn_runner(&mut self, id: &str, state: Option<&PluginState>) -> Result<Runner, (String, bool)> {
         let scripts = self.scripts.clone();
         let limits = self.limits;
         let data_root = self.data_root.clone();
-        let p = self
-            .plugin_mut(id)
-            .ok_or_else(|| ("not installed".to_owned(), false))?;
+        let p = self.plugin_mut(id).ok_or_else(|| ("not installed".to_owned(), false))?;
         let m = p.manifest.clone().map_err(|e| (e, false))?;
         m.compatible().map_err(|why| (why, true))?;
         let caps = p.effective(state);
@@ -894,11 +815,7 @@ impl PluginManager {
                 "Loading {} {} (allowed: {}).",
                 m.name,
                 m.version,
-                if names.is_empty() {
-                    "nothing beyond the sandbox".to_owned()
-                } else {
-                    names.join(", ")
-                }
+                if names.is_empty() { "nothing beyond the sandbox".to_owned() } else { names.join(", ") }
             ),
         );
         Ok(Runner {
@@ -984,31 +901,16 @@ impl PluginManager {
 
     /// Enables or disables plugin `id` (recorded in `prefs`).
     pub fn set_enabled(&mut self, id: &str, enabled: bool, prefs: &mut PluginPrefs) {
-        let origin = prefs
-            .installed
-            .get(id)
-            .map_or(Origin::LocalFolder, |s| s.origin);
-        let st = prefs.installed.entry(id.to_owned()).or_insert(PluginState {
-            enabled,
-            granted: Vec::new(),
-            origin,
-        });
+        let origin = prefs.installed.get(id).map_or(Origin::LocalFolder, |s| s.origin);
+        let st = prefs.installed.entry(id.to_owned()).or_insert(PluginState { enabled, granted: Vec::new(), origin });
         st.enabled = enabled;
         if let Some(p) = self.plugin_mut(id) {
-            p.log.push(
-                Level::Info,
-                if enabled {
-                    "Enabled by the user."
-                } else {
-                    "Disabled by the user."
-                },
-            );
+            p.log.push(Level::Info, if enabled { "Enabled by the user." } else { "Disabled by the user." });
         }
         self.apply_state(id, prefs);
     }
 
-    /// Grants or withdraws capability `cap` of plugin `id`; a loaded plugin
-    /// is reloaded with the new set.
+    /// Grants or withdraws capability `cap` of plugin `id`; a loaded plugin is reloaded with the new set.
     pub fn set_granted(&mut self, id: &str, cap: &str, on: bool, prefs: &mut PluginPrefs) {
         let st = prefs.installed.entry(id.to_owned()).or_insert(PluginState {
             enabled: false,
@@ -1021,13 +923,7 @@ impl PluginManager {
             st.granted.sort();
         }
         if let Some(p) = self.plugin_mut(id) {
-            p.log.push(
-                Level::Info,
-                format!(
-                    "{} \u{201C}{cap}\u{201D}.",
-                    if on { "Allowed" } else { "Withdrew" }
-                ),
-            );
+            p.log.push(Level::Info, format!("{} \u{201C}{cap}\u{201D}.", if on { "Allowed" } else { "Withdrew" }));
         }
         self.reload(id, prefs);
     }
@@ -1039,36 +935,21 @@ impl PluginManager {
     }
 
     /// Installs a package folder (or, `file`, a single `.lua` file).
-    pub fn install(
-        &mut self,
-        src: &Path,
-        file: bool,
-        prefs: &mut PluginPrefs,
-    ) -> Result<InstallReport, String> {
-        let origin = if file {
-            Origin::LocalFile
-        } else {
-            Origin::LocalFolder
-        };
+    pub fn install(&mut self, src: &Path, file: bool, prefs: &mut PluginPrefs) -> Result<InstallReport, String> {
+        let origin = if file { Origin::LocalFile } else { Origin::LocalFolder };
         self.install_as(src, file, origin, prefs)
     }
 
-    /// Installs (or, when it is installed already, updates) the example
-    /// plugin `ex` (B1-0049): its files are written into a fresh folder under
-    /// the system's temporary folder and installed from there like any
-    /// package, marked [`Origin::Example`]. Nothing is allowed or enabled
-    /// beyond what [`PluginPrefs::enable_on_install`] says.
+    /// Installs (or, when it is installed already, updates) the example plugin `ex` (B1-0049): its files are written
+    /// into a fresh folder under the system's temporary folder and installed from there like any package, marked
+    /// [`Origin::Example`]. Nothing is allowed or enabled beyond what [`PluginPrefs::enable_on_install`] says.
     pub fn install_example(
-        &mut self,
-        ex: &super::examples::Example,
-        prefs: &mut PluginPrefs,
+        &mut self, ex: &super::examples::Example, prefs: &mut PluginPrefs,
     ) -> Result<InstallReport, String> {
         let parent = std::env::temp_dir().join(format!(
             "plumspirit-example-{}-{}",
             std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
+            SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())
         ));
         let src = ex.write_to(&parent)?;
         let r = if self.plugin(ex.id).is_some() {
@@ -1085,30 +966,19 @@ impl PluginManager {
     }
 
     fn install_as(
-        &mut self,
-        src: &Path,
-        file: bool,
-        origin: Origin,
-        prefs: &mut PluginPrefs,
+        &mut self, src: &Path, file: bool, origin: Origin, prefs: &mut PluginPrefs,
     ) -> Result<InstallReport, String> {
-        let store = self.store.clone().ok_or_else(|| {
-            "There is no plugins folder (the settings folder is unavailable).".to_owned()
-        })?;
-        let report = if file {
-            store.install_file(src, false)?
-        } else {
-            store.install_folder(src, false)?
-        };
+        let store = self
+            .store
+            .clone()
+            .ok_or_else(|| "There is no plugins folder (the settings folder is unavailable).".to_owned())?;
+        let report = if file { store.install_file(src, false)? } else { store.install_folder(src, false)? };
         let id = report.manifest.id.clone();
         prefs.installed.insert(
             id.clone(),
             PluginState {
                 enabled: prefs.enable_on_install,
-                granted: if prefs.enable_on_install {
-                    report.manifest.capabilities.clone()
-                } else {
-                    Vec::new()
-                },
+                granted: if prefs.enable_on_install { report.manifest.capabilities.clone() } else { Vec::new() },
                 origin,
             },
         );
@@ -1133,20 +1003,12 @@ impl PluginManager {
         Ok(report)
     }
 
-    /// Replaces installed plugin `id` with the package at `src` (same id).
-    /// Capabilities the new version no longer asks for are withdrawn; new
-    /// ones wait for the user.
+    /// Replaces installed plugin `id` with the package at `src` (same id). Capabilities the new version no longer asks
+    /// for are withdrawn; new ones wait for the user.
     pub fn update(
-        &mut self,
-        id: &str,
-        src: &Path,
-        file: bool,
-        prefs: &mut PluginPrefs,
+        &mut self, id: &str, src: &Path, file: bool, prefs: &mut PluginPrefs,
     ) -> Result<InstallReport, String> {
-        let store = self
-            .store
-            .clone()
-            .ok_or_else(|| "There is no plugins folder.".to_owned())?;
+        let store = self.store.clone().ok_or_else(|| "There is no plugins folder.".to_owned())?;
         if !file {
             let m = super::package::read_manifest(src)?;
             if m.id != id {
@@ -1157,27 +1019,18 @@ impl PluginManager {
             }
         }
         self.unload(id);
-        let report = if file {
-            store.install_file(src, true)?
-        } else {
-            store.install_folder(src, true)?
-        };
+        let report = if file { store.install_file(src, true)? } else { store.install_folder(src, true)? };
         if report.manifest.id != id {
             return Err("The updated plugin has another id.".into());
         }
         if let Some(st) = prefs.installed.get_mut(id) {
-            st.granted
-                .retain(|c| report.manifest.capabilities.contains(c));
+            st.granted.retain(|c| report.manifest.capabilities.contains(c));
         }
         self.rescan();
         if let Some(p) = self.plugin_mut(id) {
             p.log.push(
                 Level::Info,
-                format!(
-                    "Updated from {} to {}.",
-                    report.replaced.as_deref().unwrap_or("?"),
-                    report.manifest.version
-                ),
+                format!("Updated from {} to {}.", report.replaced.as_deref().unwrap_or("?"), report.manifest.version),
             );
             p.status = Status::Disabled;
         }
@@ -1188,10 +1041,7 @@ impl PluginManager {
     /// Removes plugin `id` (unloaded first) and forgets its settings.
     pub fn remove(&mut self, id: &str, prefs: &mut PluginPrefs) -> Result<(), String> {
         self.unload(id);
-        let store = self
-            .store
-            .clone()
-            .ok_or_else(|| "There is no plugins folder.".to_owned())?;
+        let store = self.store.clone().ok_or_else(|| "There is no plugins folder.".to_owned())?;
         store.remove(id)?;
         prefs.installed.remove(id);
         self.rescan();
@@ -1200,57 +1050,35 @@ impl PluginManager {
 
     /// The ready plugin `plugin`, or why a job cannot be queued for it.
     fn ready_runner(&mut self, plugin: &str) -> Result<&mut Plugin, String> {
-        let p = self
-            .plugin_mut(plugin)
-            .ok_or_else(|| format!("The plugin \u{201C}{plugin}\u{201D} is not installed."))?;
+        let p =
+            self.plugin_mut(plugin).ok_or_else(|| format!("The plugin \u{201C}{plugin}\u{201D} is not installed."))?;
         if p.status != Status::Ready || p.runner.is_none() {
             return Err(format!("{} is not ready ({}).", p.name(), p.status.label()));
         }
         Ok(p)
     }
 
-    /// Runs command `command` of plugin `plugin` on `world` (the open
-    /// project's snapshot).
-    pub fn run_command(
-        &mut self,
-        plugin: &str,
-        command: &str,
-        world: Option<World>,
-    ) -> Result<(), String> {
+    /// Runs command `command` of plugin `plugin` on `world` (the open project's snapshot).
+    pub fn run_command(&mut self, plugin: &str, command: &str, world: Option<World>) -> Result<(), String> {
         self.run_command_with(plugin, command, "nil".into(), world)
     }
 
-    /// [`PluginManager::run_command`] with the values of the command's
-    /// options dialog (`params`: a Lua table literal from
-    /// [`super::custom::params_literal`]).
+    /// [`PluginManager::run_command`] with the values of the command's options dialog (`params`: a Lua table literal
+    /// from [`super::custom::params_literal`]).
     pub fn run_command_with(
-        &mut self,
-        plugin: &str,
-        command: &str,
-        params: String,
-        world: Option<World>,
+        &mut self, plugin: &str, command: &str, params: String, world: Option<World>,
     ) -> Result<(), String> {
         let p = self.ready_runner(plugin)?;
         if !p.decls.commands.iter().any(|c| c.id == command) {
-            return Err(format!(
-                "{} has no command \u{201C}{command}\u{201D}.",
-                p.name()
-            ));
+            return Err(format!("{} has no command \u{201C}{command}\u{201D}.", p.name()));
         }
         // Lifecycle hooks in progress run first; one command or tool at a time.
         if p.user_job_pending() {
-            return Err(format!(
-                "{} is still running a command or tool; wait for it or cancel it.",
-                p.name()
-            ));
+            return Err(format!("{} is still running a command or tool; wait for it or cancel it.", p.name()));
         }
         if let Some(r) = p.runner.as_mut() {
             r.preempt_automatic();
-            r.queue.push_back(Pending::Command {
-                id: command.to_owned(),
-                params,
-                world,
-            });
+            r.queue.push_back(Pending::Command { id: command.to_owned(), params, world });
         }
         self.pump();
         Ok(())
@@ -1258,61 +1086,35 @@ impl PluginManager {
 
     /// An explicit native format action. Imported commits must be reviewed before Apply.
     pub fn run_format(
-        &mut self,
-        plugin: &str,
-        id: &str,
-        mode: super::formats::Mode,
-        world: Option<World>,
+        &mut self, plugin: &str, id: &str, mode: super::formats::Mode, world: Option<World>,
     ) -> Result<(), String> {
         let p = self.ready_runner(plugin)?;
-        if !p
-            .decls
-            .formats
-            .iter()
-            .any(|d| d.id == id && d.supports(mode))
-        {
+        if !p.decls.formats.iter().any(|d| d.id == id && d.supports(mode)) {
             return Err("The plugin has no such format operation.".into());
         }
         if p.user_job_pending() {
-            return Err(
-                "The plugin is still processing a user action; finish or cancel it first.".into(),
-            );
+            return Err("The plugin is still processing a user action; finish or cancel it first.".into());
         }
         if let Some(r) = p.runner.as_mut() {
             r.preempt_automatic();
-            r.queue.push_back(Pending::Format {
-                request: super::formats::Request {
-                    id: id.to_owned(),
-                    mode,
-                },
-                world,
-            });
+            r.queue.push_back(Pending::Format { request: super::formats::Request { id: id.to_owned(), mode }, world });
         }
         self.pump();
         Ok(())
     }
 
-    /// Runs custom tool `job.tool` of plugin `plugin`. A tool run waiting
-    /// behind another one is replaced by the newer request (a preview that
-    /// follows the controls never queues up).
+    /// Runs custom tool `job.tool` of plugin `plugin`. A tool run waiting behind another one is replaced by the newer
+    /// request (a preview that follows the controls never queues up).
     pub fn run_tool(&mut self, plugin: &str, job: ToolJob) -> Result<(), String> {
         let p = self.ready_runner(plugin)?;
         if !p.decls.tools.iter().any(|t| t.id == job.tool) {
-            return Err(format!(
-                "{} has no tool \u{201C}{}\u{201D}.",
-                p.name(),
-                job.tool
-            ));
+            return Err(format!("{} has no tool \u{201C}{}\u{201D}.", p.name(), job.tool));
         }
         let Some(r) = p.runner.as_mut() else {
             return Err("The plugin stopped.".into());
         };
-        if r.queue
-            .iter()
-            .any(|j| matches!(j, Pending::Command { .. } | Pending::Format { .. }))
-            || r.running
-                .as_ref()
-                .is_some_and(|j| matches!(j, Pending::Command { .. } | Pending::Format { .. }))
+        if r.queue.iter().any(|j| matches!(j, Pending::Command { .. } | Pending::Format { .. }))
+            || r.running.as_ref().is_some_and(|j| matches!(j, Pending::Command { .. } | Pending::Format { .. }))
         {
             return Err(format!("{} is running a command; wait for it.", p.name()));
         }
@@ -1323,14 +1125,12 @@ impl PluginManager {
         Ok(())
     }
 
-    /// Cancels what plugin `id` runs for the user (commands, tools); the
-    /// script stops at its next check.
+    /// Cancels what plugin `id` runs for the user (commands, tools); the script stops at its next check.
     pub fn cancel(&mut self, id: &str) {
         if let Some(p) = self.plugin_mut(id)
             && let Some(r) = p.runner.as_mut()
         {
-            r.queue
-                .retain(|j| !j.is_user_job() && j.delivery().is_none());
+            r.queue.retain(|j| !j.is_user_job() && j.delivery().is_none());
             r.worker.cancel_midi_output();
             if r.running.as_ref().is_some_and(Pending::is_user_job) {
                 r.worker.cancel_job();
@@ -1341,10 +1141,8 @@ impl PluginManager {
     /// A project was opened (or the open one replaced).
     pub fn project_opened(&mut self, world: World) {
         self.project_open = true;
-        self.observation_stamp = Some(super::bridge::ProjectStamp {
-            serial: world.project_serial(),
-            revision: world.info.revision,
-        });
+        self.observation_stamp =
+            Some(super::bridge::ProjectStamp { serial: world.project_serial(), revision: world.info.revision });
         for p in &mut self.plugins {
             if let Some(r) = p.runner.as_mut() {
                 r.observations.clear();
@@ -1354,14 +1152,10 @@ impl PluginManager {
                 for d in r.queue.iter().filter_map(Pending::delivery) {
                     d.fence.invalidate();
                 }
-                if r.running
-                    .as_ref()
-                    .is_some_and(|j| j.is_user_job() || j.delivery().is_some())
-                {
+                if r.running.as_ref().is_some_and(|j| j.is_user_job() || j.delivery().is_some()) {
                     r.worker.cancel();
                 }
-                r.queue
-                    .retain(|j| !j.is_user_job() && j.delivery().is_none());
+                r.queue.retain(|j| !j.is_user_job() && j.delivery().is_none());
                 r.queue.push_back(Pending::ProjectOpen(Some(world.clone())));
             }
         }
@@ -1410,28 +1204,17 @@ impl PluginManager {
                 for d in r.queue.iter().filter_map(Pending::delivery) {
                     d.fence.invalidate();
                 }
-                if r.running
-                    .as_ref()
-                    .is_some_and(|j| j.is_user_job() || j.delivery().is_some())
-                {
+                if r.running.as_ref().is_some_and(|j| j.is_user_job() || j.delivery().is_some()) {
                     r.worker.cancel();
                 }
-                r.queue.retain(|j| {
-                    !j.is_user_job()
-                        && j.delivery().is_none()
-                        && !matches!(j, Pending::ProjectOpen(_))
-                });
+                r.queue.retain(|j| !j.is_user_job() && j.delivery().is_none() && !matches!(j, Pending::ProjectOpen(_)));
                 if r.ready {
                     r.queue.push_back(Pending::ProjectClose);
                 }
             }
         }
         if let Some(stamp) = closed {
-            self.publish_observation(
-                super::reactive::Kind::ProjectClosed,
-                stamp,
-                super::reactive::Data::Closed,
-            );
+            self.publish_observation(super::reactive::Kind::ProjectClosed, stamp, super::reactive::Data::Closed);
         }
         self.pump();
     }
@@ -1446,8 +1229,7 @@ impl PluginManager {
                         d.kinds.iter().any(|k| {
                             !matches!(
                                 k,
-                                super::reactive::Kind::TransportChanged
-                                    | super::reactive::Kind::SurfaceChanged
+                                super::reactive::Kind::TransportChanged | super::reactive::Kind::SurfaceChanged
                             )
                         })
                     })
@@ -1460,10 +1242,7 @@ impl PluginManager {
             p.status == Status::Ready
                 && p.runner.as_ref().is_some_and(|r| {
                     !r.observation_failed
-                        && r.decls
-                            .observers
-                            .iter()
-                            .any(|d| d.kinds.contains(&super::reactive::Kind::TransportChanged))
+                        && r.decls.observers.iter().any(|d| d.kinds.contains(&super::reactive::Kind::TransportChanged))
                 })
         })
     }
@@ -1472,10 +1251,7 @@ impl PluginManager {
             p.status == Status::Ready
                 && p.runner.as_ref().is_some_and(|r| {
                     !r.observation_failed
-                        && r.decls
-                            .observers
-                            .iter()
-                            .any(|d| d.kinds.contains(&super::reactive::Kind::SurfaceChanged))
+                        && r.decls.observers.iter().any(|d| d.kinds.contains(&super::reactive::Kind::SurfaceChanged))
                 })
         })
     }
@@ -1483,9 +1259,7 @@ impl PluginManager {
         self.plugins.iter().any(|p| {
             p.status == Status::Ready
                 && p.runner.as_ref().is_some_and(|r| {
-                    !r.observation_failed
-                        && r.worker.overlay_reads()[1]
-                        && !r.decls.observers.is_empty()
+                    !r.observation_failed && r.worker.overlay_reads()[1] && !r.decls.observers.is_empty()
                 })
         })
     }
@@ -1519,8 +1293,7 @@ impl PluginManager {
         for p in &mut self.plugins {
             if let Some(r) = p.runner.as_mut()
                 && let Some(delivery) = r.running.as_ref().and_then(Pending::delivery)
-                && (Some(delivery.event.stamp) != stamp
-                    || delivery.event.kind == super::reactive::Kind::ProjectClosed)
+                && (Some(delivery.event.stamp) != stamp || delivery.event.kind == super::reactive::Kind::ProjectClosed)
             {
                 delivery.fence.invalidate();
                 r.observations.invalidate_running();
@@ -1532,28 +1305,17 @@ impl PluginManager {
     /// Trusted native owner notification. This is a coalesced state signal, not
     /// an edit log. Queues contain no document snapshots or per-note payloads.
     pub fn publish_observation(
-        &mut self,
-        kind: super::reactive::Kind,
-        stamp: super::bridge::ProjectStamp,
-        data: super::reactive::Data,
+        &mut self, kind: super::reactive::Kind, stamp: super::bridge::ProjectStamp, data: super::reactive::Data,
     ) -> bool {
         use super::reactive::{Event, Kind};
         if kind != Kind::ProjectClosed {
-            if !self.project_open
-                || self
-                    .observation_stamp
-                    .is_none_or(|s| s.serial != stamp.serial)
-            {
+            if !self.project_open || self.observation_stamp.is_none_or(|s| s.serial != stamp.serial) {
                 return false;
             }
         } else if self.project_open {
             return false;
         }
-        let Some(sequence) = self
-            .observation_sequence
-            .checked_add(1)
-            .filter(|s| *s <= i64::MAX as u64)
-        else {
+        let Some(sequence) = self.observation_sequence.checked_add(1).filter(|s| *s <= i64::MAX as u64) else {
             return false;
         };
         let Some(mut event) = Event::new(kind, stamp, sequence, data) else {
@@ -1581,8 +1343,7 @@ impl PluginManager {
                 continue;
             }
             if let Some(d) = r.running.as_ref().and_then(Pending::delivery)
-                && (d.event.stamp != stamp
-                    || (d.event.kind == kind && kind != Kind::TransportChanged))
+                && (d.event.stamp != stamp || (d.event.kind == kind && kind != Kind::TransportChanged))
             {
                 d.fence.invalidate();
                 r.observations.invalidate_running();
@@ -1596,10 +1357,7 @@ impl PluginManager {
             if let Err(e) = r.observations.push(&r.decls, &event, now, &budget) {
                 r.observations.dropped = r.observations.dropped.saturating_add(1);
                 if r.observations.dropped.is_power_of_two() {
-                    p.log.push(
-                        Level::Warning,
-                        format!("Project observation queue refused native resources: {e:?}."),
-                    );
+                    p.log.push(Level::Warning, format!("Project observation queue refused native resources: {e:?}."));
                 }
             }
         }
@@ -1634,11 +1392,7 @@ impl PluginManager {
             .all(|c| caps.contains(c))
     }
     pub fn queue_response(
-        &mut self,
-        id: &str,
-        mut delivery: super::reactive::Delivery,
-        request: super::response::Request,
-        world: World,
+        &mut self, id: &str, mut delivery: super::reactive::Delivery, request: super::response::Request, world: World,
         prefs: &PluginPrefs,
     ) -> Result<(), String> {
         if self.automation_barrier == Some(delivery.event.stamp)
@@ -1651,9 +1405,7 @@ impl PluginManager {
         {
             return Err("The automatic response source expired.".into());
         }
-        let p = self
-            .plugin_mut(id)
-            .ok_or_else(|| "The response plugin is unavailable.".to_owned())?;
+        let p = self.plugin_mut(id).ok_or_else(|| "The response plugin is unavailable.".to_owned())?;
         let state = prefs.installed.get(id);
         let caps = p.effective(state);
         if !prefs.run_plugins
@@ -1668,27 +1420,16 @@ impl PluginManager {
             .iter()
             .any(|c| !caps.contains(c))
         {
-            return Err(
-                "The plugin is not allowed to make automatic transaction responses.".into(),
-            );
+            return Err("The plugin is not allowed to make automatic transaction responses.".into());
         }
-        let r = p
-            .runner
-            .as_mut()
-            .ok_or_else(|| "The response plugin stopped.".to_owned())?;
+        let r = p.runner.as_mut().ok_or_else(|| "The response plugin stopped.".to_owned())?;
         if r.observation_failed
             || !r.decls.observers.iter().any(|d| d.id == delivery.id)
             || !r.decls.commands.iter().any(|c| c.id == request.command)
-            || r.queue
-                .iter()
-                .any(|j| j.is_user_job() || matches!(j, Pending::Response { .. }))
-            || r.running
-                .as_ref()
-                .is_some_and(|j| j.is_user_job() || matches!(j, Pending::Response { .. }))
+            || r.queue.iter().any(|j| j.is_user_job() || matches!(j, Pending::Response { .. }))
+            || r.running.as_ref().is_some_and(|j| j.is_user_job() || matches!(j, Pending::Response { .. }))
         {
-            return Err(
-                "The response is unavailable while user work or another response is active.".into(),
-            );
+            return Err("The response is unavailable while user work or another response is active.".into());
         }
         if let Some(d) = r.running.as_ref().and_then(Pending::delivery) {
             d.fence.invalidate();
@@ -1696,11 +1437,7 @@ impl PluginManager {
             r.worker.cancel();
         }
         delivery.fence = super::reactive::Fence::live();
-        r.queue.push_front(Pending::Response {
-            delivery,
-            request,
-            world: Some(world),
-        });
+        r.queue.push_front(Pending::Response { delivery, request, world: Some(world) });
         self.pump();
         Ok(())
     }
@@ -1716,18 +1453,12 @@ impl PluginManager {
             .plugins
             .iter()
             .filter(|p| {
-                p.runner
-                    .as_ref()
-                    .is_some_and(|r| matches!(r.running, Some(Pending::Service { .. })))
+                p.runner.as_ref().is_some_and(|r| matches!(r.running, Some(Pending::Service { .. })))
                     && !self.service_graph.waiting(&p.id)
             })
             .count();
         for p in &mut self.plugins {
-            let entry = p
-                .manifest
-                .as_ref()
-                .map(|m| m.entry.clone())
-                .unwrap_or_default();
+            let entry = p.manifest.as_ref().map(|m| m.entry.clone()).unwrap_or_default();
             let dir = p.dir.clone();
             let mut failures: Vec<(u8, String)> = Vec::new();
             let mut slots: Vec<(u8, &mut Runner)> = Vec::new();
@@ -1752,24 +1483,17 @@ impl PluginManager {
                     None if which == 0 && r.ready && !r.worker.has_pending_overlay() => {
                         match r.observations.take(Instant::now(), self.observation_stamp) {
                             Some(mut delivery) => {
-                                if let super::reactive::Data::Surface {
-                                    index,
-                                    view_revision,
-                                } = delivery.event.data
-                                    && self.observation_views[usize::from(index)]
-                                        .map(|v| v.revision)
-                                        != view_revision
+                                if let super::reactive::Data::Surface { index, view_revision } = delivery.event.data
+                                    && self.observation_views[usize::from(index)].map(|v| v.revision) != view_revision
                                 {
                                     continue;
                                 }
                                 let reads = r.worker.overlay_reads();
                                 delivery.views = std::array::from_fn(|i| {
-                                    self.observation_views[i]
-                                        .filter(|v| reads[i] && v.stamp == delivery.event.stamp)
+                                    self.observation_views[i].filter(|v| reads[i] && v.stamp == delivery.event.stamp)
                                 });
-                                delivery.playback = self
-                                    .observation_playback
-                                    .filter(|s| reads[1] && s.stamp == delivery.event.stamp);
+                                delivery.playback =
+                                    self.observation_playback.filter(|s| reads[1] && s.stamp == delivery.event.stamp);
                                 delivery.lifecycle = std::sync::Arc::clone(&r.lifetime);
                                 Pending::Observe(delivery)
                             }
@@ -1778,12 +1502,8 @@ impl PluginManager {
                     }
                     None => continue,
                 };
-                if let Pending::Service {
-                    call_id, request, ..
-                } = &mut job
-                    && request
-                        .as_ref()
-                        .is_none_or(|q| !q.frame.matches(self.observation_stamp))
+                if let Pending::Service { call_id, request, .. } = &mut job
+                    && request.as_ref().is_none_or(|q| !q.frame.matches(self.observation_stamp))
                 {
                     self.service_graph.complete(*call_id);
                     if let Some(request) = request.take() {
@@ -1799,7 +1519,7 @@ impl PluginManager {
                     continue;
                 }
                 let is_service = matches!(job, Pending::Service { .. });
-                match submit(&mut r.worker, &mut job, &dir, &entry) {
+                match submit(&mut r.worker, &mut job, &dir, &entry, &p.id) {
                     Ok(()) => {
                         if is_service {
                             active_services += 1;
@@ -1825,9 +1545,8 @@ impl PluginManager {
         }
     }
 
-    /// Collects finished jobs and starts the next ones; call it every frame
-    /// while [`PluginManager::is_busy`] (never blocks). Returns what the app
-    /// must apply or show.
+    /// Collects finished jobs and starts the next ones; call it every frame while [`PluginManager::is_busy`] (never
+    /// blocks). Returns what the app must apply or show.
     pub fn poll(&mut self, prefs: &PluginPrefs) -> Vec<PluginEvent> {
         self.poll_service_calls(prefs);
         let mut service_results = Vec::new();
@@ -1840,11 +1559,7 @@ impl PluginManager {
                 let r = &mut p.retiring[k];
                 let done = match r.worker.poll() {
                     Some(res) => {
-                        let stale = r
-                            .running
-                            .as_ref()
-                            .and_then(Pending::delivery)
-                            .is_some_and(|d| !d.valid())
+                        let stale = r.running.as_ref().and_then(Pending::delivery).is_some_and(|d| !d.valid())
                             || matches!(&r.running,Some(Pending::Service {job,..}) if !job.lifecycle.active());
                         if !stale {
                             for line in &res.output {
@@ -1863,11 +1578,7 @@ impl PluginManager {
                     let timed_out = p.retiring[k].running.is_some();
                     p.retiring.remove(k);
                     p.log.push(
-                        if timed_out {
-                            Level::Warning
-                        } else {
-                            Level::Info
-                        },
+                        if timed_out { Level::Warning } else { Level::Info },
                         if timed_out {
                             "on_unload() did not finish in time; the old state was stopped."
                         } else {
@@ -1919,14 +1630,9 @@ impl PluginManager {
                         events.push(PluginEvent::DeclsChanged);
                     }
                     (Err(e), _) => {
-                        let msg = format!(
-                            "The edited plugin failed to load; the previous version keeps running: {e}"
-                        );
+                        let msg = format!("The edited plugin failed to load; the previous version keeps running: {e}");
                         p.log.push(Level::Error, msg.clone());
-                        events.push(PluginEvent::Notice {
-                            text: format!("{}: {msg}", p.name()),
-                            error: true,
-                        });
+                        events.push(PluginEvent::Notice { text: format!("{}: {msg}", p.name()), error: true });
                         p.candidate = None;
                     }
                     _ => {}
@@ -1939,12 +1645,7 @@ impl PluginManager {
                 Some((job, res))
             });
             if let Some((job, res)) = res {
-                if let Pending::Service {
-                    call_id,
-                    job: service,
-                    request: Some(request),
-                } = job
-                {
+                if let Pending::Service { call_id, job: service, request: Some(request) } = job {
                     service_results.push((p.id.clone(), call_id, service, request, res));
                 } else {
                     finish(p, job, res, &mut events);
@@ -1956,18 +1657,13 @@ impl PluginManager {
         }
         self.poll_service_calls(prefs);
         // Give staged native intents their owner turn before starting another run scope.
-        if !events.iter().any(|e| {
-            matches!(
-                e,
-                PluginEvent::TransportLoop { .. } | PluginEvent::TransportMidi { .. }
-            )
-        }) {
+        if !events.iter().any(|e| matches!(e, PluginEvent::TransportLoop { .. } | PluginEvent::TransportMidi { .. })) {
             self.pump();
         }
         let waiting = self.plugins.iter().any(|p| {
-            p.runner.as_ref().is_some_and(|r| {
-                r.running.is_none() && matches!(r.queue.front(), Some(Pending::ProjectOpen(None)))
-            })
+            p.runner
+                .as_ref()
+                .is_some_and(|r| r.running.is_none() && matches!(r.queue.front(), Some(Pending::ProjectOpen(None))))
         });
         if waiting && !self.asked_world {
             self.asked_world = true;
@@ -1979,77 +1675,54 @@ impl PluginManager {
     /// Only the active, user-invoked worker can produce UI effects. Loading
     /// candidates and retiring states never acquire UI authority.
     pub fn poll_panel_request(&self) -> Option<std::sync::Arc<super::ui::Shared>> {
-        self.plugins
-            .iter()
-            .filter_map(|p| p.runner.as_ref())
-            .find_map(|r| r.worker.poll_panel_request())
+        self.plugins.iter().filter_map(|p| p.runner.as_ref()).find_map(|r| r.worker.poll_panel_request())
     }
     pub fn poll_overlay_request(&self) -> Option<(String, super::overlays::Batch)> {
         self.plugins
             .iter()
             .filter(|p| p.status == Status::Ready)
-            .find_map(|p| {
-                p.runner
-                    .as_ref()?
-                    .worker
-                    .poll_overlay_request()
-                    .map(|b| (p.id.clone(), b))
-            })
+            .find_map(|p| p.runner.as_ref()?.worker.poll_overlay_request().map(|b| (p.id.clone(), b)))
     }
     pub fn poll_playback_request(&self) -> Option<super::playback::control::Request> {
-        self.plugins
-            .iter()
-            .filter_map(|p| p.runner.as_ref())
-            .find_map(|r| r.worker.poll_playback_request())
+        self.plugins.iter().filter_map(|p| p.runner.as_ref()).find_map(|r| r.worker.poll_playback_request())
     }
     pub fn poll_ui_request(&self) -> Option<super::bridge::UiRequest> {
-        self.plugins
-            .iter()
-            .filter_map(|p| p.runner.as_ref())
-            .find_map(|runner| runner.worker.poll_ui_request())
+        self.plugins.iter().filter_map(|p| p.runner.as_ref()).find_map(|runner| runner.worker.poll_ui_request())
     }
     pub fn poll_midi_input_request(&self) -> Option<super::midi_input::ConsentRequest> {
-        self.plugins
-            .iter()
-            .filter_map(|p| p.runner.as_ref())
-            .find_map(|runner| runner.worker.poll_midi_input_request())
+        self.plugins.iter().filter_map(|p| p.runner.as_ref()).find_map(|runner| runner.worker.poll_midi_input_request())
+    }
+}
+
+/// The owner's own plugin and its command that may run without a time limit. The
+/// plugin is private: it is never part of the source or of a package.
+pub(super) const UNTIMED_PLUGIN: &str = "private.plumspirit.arrangement-generator";
+pub(super) const UNTIMED_COMMAND: &str = "open-arrangement";
+
+/// User-authorized local exception. Lua cannot request this policy, and loads,
+/// hooks, tools, services and other commands (including this plugin's) stay bounded.
+pub(super) fn command_runtime(plugin: &str, command: Option<&str>) -> super::RunTime {
+    if plugin == UNTIMED_PLUGIN && command == Some(UNTIMED_COMMAND) {
+        super::RunTime::Unlimited
+    } else {
+        super::RunTime::Inherit
     }
 }
 
 /// Starts `job` on `worker`.
-fn submit(
-    worker: &mut ScriptWorker,
-    job: &mut Pending,
-    dir: &Path,
-    entry: &str,
-) -> Result<(), String> {
+fn submit(worker: &mut ScriptWorker, job: &mut Pending, dir: &Path, entry: &str, plugin: &str) -> Result<(), String> {
     if let Pending::Service { job, .. } = job {
-        return worker
-            .submit_service(job.clone())
-            .map_err(|e| e.to_string());
+        return worker.submit_service(job.clone()).map_err(|e| e.to_string());
     }
-    if let Pending::Response {
-        delivery,
-        request,
-        world,
-    } = job
-    {
-        let world = world
-            .take()
-            .ok_or_else(|| "The automatic response snapshot was already submitted.".to_owned())?;
-        return worker
-            .submit_response(world, delivery.clone(), request.clone())
-            .map_err(|e| e.to_string());
+    if let Pending::Response { delivery, request, world } = job {
+        let world = world.take().ok_or_else(|| "The automatic response snapshot was already submitted.".to_owned())?;
+        return worker.submit_response(world, delivery.clone(), request.clone()).map_err(|e| e.to_string());
     }
     if let Pending::Format { request, world } = job {
-        return worker
-            .submit_format(request.clone(), world.take())
-            .map_err(|e| e.to_string());
+        return worker.submit_format(request.clone(), world.take()).map_err(|e| e.to_string());
     }
     if let Pending::Observe(delivery) = job {
-        return worker
-            .submit_observation(delivery.clone())
-            .map_err(|e| e.to_string());
+        return worker.submit_observation(delivery.clone()).map_err(|e| e.to_string());
     }
     let (file, source, world) = match job {
         Pending::Entry => (
@@ -2062,18 +1735,13 @@ fn submit(
         Pending::ProjectOpen(w) => ("=on_project_open".into(), OPEN_SRC.into(), w.clone()),
         Pending::ProjectClose => ("=on_project_close".into(), CLOSE_SRC.into(), None),
         Pending::Unload => ("=on_unload".into(), UNLOAD_SRC.into(), None),
-        Pending::Observe(_)
-        | Pending::Response { .. }
-        | Pending::Service { .. }
-        | Pending::Format { .. } => {
+        Pending::Observe(_) | Pending::Response { .. } | Pending::Service { .. } | Pending::Format { .. } => {
             unreachable!("typed native work handled above")
         }
         // Ids are checked: a - z, 0 - 9, '.', '_', '-'.
-        Pending::Command { id, params, world } => (
-            format!("={id}"),
-            format!("return plum.plugin.__run('{id}', {params})"),
-            world.clone(),
-        ),
+        Pending::Command { id, params, world } => {
+            (format!("={id}"), format!("return plum.plugin.__run('{id}', {params})"), world.clone())
+        }
         Pending::Tool(t) => (
             format!("={}", t.tool),
             format!(
@@ -2081,8 +1749,7 @@ fn submit(
                 t.tool,
                 t.params,
                 t.track,
-                t.content
-                    .map_or_else(|| "nil".to_owned(), |c| c.to_string()),
+                t.content.map_or_else(|| "nil".to_owned(), |c| c.to_string()),
                 t.preview,
                 t.seed,
                 t.keys
@@ -2091,21 +1758,21 @@ fn submit(
         ),
     };
     // B1-0040: what the user started (and can Cancel) may run long.
-    let time_limit =
-        matches!(job, Pending::Command { .. } | Pending::Tool(_)).then_some(super::USER_RUN_TIME);
+    let time_limit = matches!(job, Pending::Command { .. } | Pending::Tool(_)).then_some(super::USER_RUN_TIME);
+    let command = match &*job {
+        Pending::Command { id, .. } => Some(id.as_str()),
+        _ => None,
+    };
+    let runtime = command_runtime(plugin, command);
     worker
-        .submit_with_stroke(
-            ScriptJob {
-                file,
-                source,
-                world,
-                time_limit,
-            },
+        .submit_with_stroke_runtime(
+            ScriptJob { file, source, world, time_limit },
             matches!(job, Pending::Command { .. }) || matches!(job, Pending::Tool(t) if !t.preview),
             match job {
                 Pending::Tool(t) => t.stroke.clone(),
                 _ => None,
             },
+            runtime,
         )
         .map_err(|e| e.to_string())
 }
@@ -2128,22 +1795,9 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
     {
         return;
     }
-    let ScriptResult {
-        result,
-        commits,
-        ui,
-        output,
-        decls,
-        plugin,
-        response_guard,
-        service_reply: _,
-    } = res;
+    let ScriptResult { result, commits, ui, output, decls, plugin, response_guard, service_reply: _ } = res;
     if let Some(intent) = plugin.loop_intent {
-        if result.is_ok()
-            && matches!(job, Pending::Command { .. })
-            && commits.is_none()
-            && intent.valid()
-        {
+        if result.is_ok() && matches!(job, Pending::Command { .. }) && commits.is_none() && intent.valid() {
             if let Some(r) = p.runner.as_ref() {
                 events.push(PluginEvent::TransportLoop {
                     plugin: p.id.clone(),
@@ -2152,15 +1806,14 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
                 });
             }
         } else {
-            p.log.push(Level::Warning,"The staged loop was discarded: use a successful standalone command without musical transactions.");
+            p.log.push(
+                Level::Warning,
+                "The staged loop was discarded: use a successful standalone command without musical transactions.",
+            );
         }
     }
     if let Some(intent) = plugin.midi_intent {
-        if result.is_ok()
-            && matches!(job, Pending::Command { .. })
-            && commits.is_none()
-            && intent.valid()
-        {
+        if result.is_ok() && matches!(job, Pending::Command { .. }) && commits.is_none() && intent.valid() {
             if let Some(r) = p.runner.as_ref() {
                 events.push(PluginEvent::TransportMidi {
                     plugin: p.id.clone(),
@@ -2171,7 +1824,10 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
         } else {
             intent.refuse();
             events.push(PluginEvent::DiscardMidi(intent));
-            p.log.push(Level::Warning,"The staged MIDI plan was discarded: use a successful standalone command without musical transactions.");
+            p.log.push(
+                Level::Warning,
+                "The staged MIDI plan was discarded: use a successful standalone command without musical transactions.",
+            );
         }
     }
     for line in output {
@@ -2184,29 +1840,19 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
         && !matches!(job, Pending::Format { .. })
         && let Some(text) = plugin.project_data
     {
-        events.push(PluginEvent::ProjectData {
-            plugin: p.id.clone(),
-            text,
-        });
+        events.push(PluginEvent::ProjectData { plugin: p.id.clone(), text });
     }
     let mut response_notices = Vec::new();
     for (text, kind) in plugin.notices {
         if matches!(job, Pending::Response { .. }) {
-            response_notices.push((
-                format!("{}: {text}", p.name()),
-                kind == super::plugin_api::NoticeKind::Error,
-            ));
+            response_notices.push((format!("{}: {text}", p.name()), kind == super::plugin_api::NoticeKind::Error));
             continue;
         }
         p.log.push(Level::Info, format!("notify: {text}"));
         let text = format!("{}: {text}", p.name());
         let error = kind == super::plugin_api::NoticeKind::Error;
         events.push(if let Some(delivery) = job.delivery() {
-            PluginEvent::ObservationNotice {
-                delivery: delivery.clone(),
-                text,
-                error,
-            }
+            PluginEvent::ObservationNotice { delivery: delivery.clone(), text, error }
         } else {
             PluginEvent::Notice { text, error }
         });
@@ -2215,19 +1861,12 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
         && let Pending::Observe(delivery) = &job
         && let Some(request) = plugin.response_request
     {
-        events.push(PluginEvent::ResponseRequest {
-            plugin: p.id.clone(),
-            delivery: delivery.clone(),
-            request,
-        });
+        events.push(PluginEvent::ResponseRequest { plugin: p.id.clone(), delivery: delivery.clone(), request });
     }
     let what = job.label();
     let failed = |p: &mut Plugin, e: &ScriptError, events: &mut Vec<PluginEvent>| {
         p.log.push(Level::Error, format!("{what}: {e}"));
-        events.push(PluginEvent::Notice {
-            text: format!("{}: {e}", p.name()),
-            error: true,
-        });
+        events.push(PluginEvent::Notice { text: format!("{}: {e}", p.name()), error: true });
     };
     match job {
         Pending::Entry | Pending::Load => match &result {
@@ -2243,27 +1882,16 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
                     }
                 }
                 if load {
-                    p.decls = p
-                        .runner
-                        .as_ref()
-                        .map(|r| r.decls.clone())
-                        .unwrap_or_default();
+                    p.decls = p.runner.as_ref().map(|r| r.decls.clone()).unwrap_or_default();
                     p.status = Status::Ready;
                     p.log.push(
                         Level::Info,
-                        format!(
-                            "Ready: {} command(s), {} tool(s).",
-                            p.decls.commands.len(),
-                            p.decls.tools.len()
-                        ),
+                        format!("Ready: {} command(s), {} tool(s).", p.decls.commands.len(), p.decls.tools.len()),
                     );
                     events.push(PluginEvent::DeclsChanged);
                 }
                 if commits.is_some() {
-                    p.log.push(
-                        Level::Warning,
-                        format!("{what}: changes made while loading are not applied."),
-                    );
+                    p.log.push(Level::Warning, format!("{what}: changes made while loading are not applied."));
                 }
             }
             Err(e) => {
@@ -2280,9 +1908,7 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
             if commits.is_some() {
                 p.log.push(
                     Level::Warning,
-                    format!(
-                        "{what}: lifecycle hooks may only read the project; its changes were not applied."
-                    ),
+                    format!("{what}: lifecycle hooks may only read the project; its changes were not applied."),
                 );
             }
         }
@@ -2345,17 +1971,10 @@ fn finish(p: &mut Plugin, job: Pending, res: ScriptResult, events: &mut Vec<Plug
             Ok(v) => {
                 p.log.push(Level::Info, format!("Ran {id}."));
                 if let Some(c) = commits {
-                    events.push(PluginEvent::Commits {
-                        plugin: p.id.clone(),
-                        command: id.clone(),
-                        commits: c,
-                    });
+                    events.push(PluginEvent::Commits { plugin: p.id.clone(), command: id.clone(), commits: c });
                 }
                 if let Some(u) = ui {
-                    events.push(PluginEvent::Select {
-                        plugin: p.id.clone(),
-                        ui: u,
-                    });
+                    events.push(PluginEvent::Select { plugin: p.id.clone(), ui: u });
                 }
                 if let super::Plain::String(s) = v
                     && !s.is_empty()

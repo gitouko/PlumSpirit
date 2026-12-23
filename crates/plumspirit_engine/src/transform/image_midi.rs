@@ -4,21 +4,17 @@
 //! A native reimplementation of the behaviour of arduano's ImageToMidi (no
 //! licence upstream: nothing copied; `docs/references/v0_8/IMAGE_TO_MIDI.md`):
 //!
-//! 1. the picture is resized with an area-weighted **box filter** so one pixel
-//!    is one key (rows in the Piano Roll orientation, columns in the upstream
-//!    one) and keeps its aspect ratio along time;
-//! 2. a **palette** is chosen: automatic (deterministic median cut, optionally
-//!    refined by the upstream's k-means "Clusterise" with a seeded generator),
-//!    or edited by hand; palette entries can be **ignored** (background);
+//! 1. the picture is resized with an area-weighted **box filter** so one pixel is one key (rows in the Piano Roll
+//!    orientation, columns in the upstream one) and keeps its aspect ratio along time;
+//! 2. a **palette** is chosen: automatic (deterministic median cut, optionally refined by the upstream's k-means
+//!    "Clusterise" with a seeded generator), or edited by hand; palette entries can be **ignored** (background);
 //! 3. every pixel takes the **nearest** palette colour (squared RGB distance,
 //!    first minimum wins); pixels below the alpha threshold are transparent;
-//! 4. along time, equal neighbouring pixels form **one note** (run length), cut
-//!    by the maximum note length (from the image start or from the note start)
-//!    — or one note per pixel when asked for.
+//! 4. along time, equal neighbouring pixels form **one note** (run length), cut by the maximum note length (from the
+//!    image start or from the note start) — or one note per pixel when asked for.
 //!
-//! Rotation, flips and scaling are applied to the picture before the notes are
-//! formed (nearest-pixel inverse mapping), so rotated artwork stays solid.
-//! Decoding (PNG / JPEG / …) happens in the app; this module only sees RGBA.
+//! Rotation, flips and scaling are applied to the picture before the notes are formed (nearest-pixel inverse mapping),
+//! so rotated artwork stays solid. Decoding (PNG / JPEG / …) happens in the app; this module only sees RGBA.
 
 use super::paste::{ColorInfo, ColorNote, Generated};
 use super::rng::Rng;
@@ -73,20 +69,15 @@ pub fn check_size(w: u32, h: u32) -> Result<(), String> {
 
 /// Area-weighted box-filter resize (premultiplied by coverage, RGBA averaged).
 pub fn box_resize(src: &Rgba, nw: u32, nh: u32) -> Rgba {
-    box_resize_controlled(src, nw, nh, |_, _, _| Ok(()), || Ok(()))
-        .expect("Image resize allocation failed")
+    box_resize_controlled(src, nw, nh, |_, _, _| Ok(()), || Ok(())).expect("Image resize allocation failed")
 }
 
-/// The same box filter, with allocation preflight and cooperative checkpoints.
-/// `before` receives output dimensions and an upper bound on temporary span bytes
-/// (excluding output pixels). No output or span storage is allocated before it.
-/// The caller enforces its own dimensional/workspace quotas; native conversion
-/// deliberately retains its historical wider time-axis limits.
+/// The same box filter, with allocation preflight and cooperative checkpoints. `before` receives output dimensions and
+/// an upper bound on temporary span bytes (excluding output pixels). No output or span storage is allocated before it.
+/// The caller enforces its own dimensional/workspace quotas; native conversion deliberately retains its historical
+/// wider time-axis limits.
 pub fn box_resize_controlled(
-    src: &Rgba,
-    nw: u32,
-    nh: u32,
-    mut before: impl FnMut(u32, u32, usize) -> Result<(), String>,
+    src: &Rgba, nw: u32, nh: u32, mut before: impl FnMut(u32, u32, usize) -> Result<(), String>,
     mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<Rgba, String> {
     let (nw, nh) = (nw.max(1), nh.max(1));
@@ -99,8 +90,7 @@ pub fn box_resize_controlled(
         // cells per output span are added to the source cells' total count.
         let entries = u64::from(src.w) + u64::from(src.h) + 2 * axes;
         usize::try_from(
-            axes * std::mem::size_of::<Vec<(u32, f64)>>() as u64
-                + entries * std::mem::size_of::<(u32, f64)>() as u64,
+            axes * std::mem::size_of::<Vec<(u32, f64)>>() as u64 + entries * std::mem::size_of::<(u32, f64)>() as u64,
         )
         .map_err(|_| "Image resize workspace overflows this platform.".to_string())?
     };
@@ -180,8 +170,7 @@ fn pixel_buffer(w: u32, h: u32) -> Result<Vec<[u8; 4]>, String> {
     let count = usize::try_from(u64::from(w) * u64::from(h))
         .map_err(|_| "Image pixel count overflows this platform.".to_string())?;
     let mut px = Vec::new();
-    px.try_reserve_exact(count)
-        .map_err(|_| "memory: image pixels could not be allocated".to_string())?;
+    px.try_reserve_exact(count).map_err(|_| "memory: image pixels could not be allocated".to_string())?;
     Ok(px)
 }
 
@@ -199,13 +188,7 @@ pub struct ImageTransform {
 
 impl Default for ImageTransform {
     fn default() -> Self {
-        ImageTransform {
-            rotate: 0.0,
-            flip_x: false,
-            flip_y: false,
-            scale_x: 1.0,
-            scale_y: 1.0,
-        }
+        ImageTransform { rotate: 0.0, flip_x: false, flip_y: false, scale_x: 1.0, scale_y: 1.0 }
     }
 }
 
@@ -215,9 +198,8 @@ impl ImageTransform {
     }
 }
 
-/// Applies `t` (scale, flips, rotation about the centre) by inverse mapping
-/// to the nearest source pixel; the canvas grows to hold the rotated picture
-/// and uncovered pixels are transparent.
+/// Applies `t` (scale, flips, rotation about the centre) by inverse mapping to the nearest source pixel; the canvas
+/// grows to hold the rotated picture and uncovered pixels are transparent.
 pub fn transform(src: &Rgba, t: &ImageTransform) -> Result<Rgba, String> {
     transform_controlled(src, t, |_, _, _| Ok(()), || Ok(()))
 }
@@ -225,9 +207,7 @@ pub fn transform(src: &Rgba, t: &ImageTransform) -> Result<Rgba, String> {
 /// Existing inverse mapping with caller allocation preflight and cancellation.
 /// The temporary byte count is zero: this operation only allocates output pixels.
 pub fn transform_controlled(
-    src: &Rgba,
-    t: &ImageTransform,
-    mut before: impl FnMut(u32, u32, usize) -> Result<(), String>,
+    src: &Rgba, t: &ImageTransform, mut before: impl FnMut(u32, u32, usize) -> Result<(), String>,
     mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<Rgba, String> {
     check()?;
@@ -238,11 +218,7 @@ pub fn transform_controlled(
             check()?;
             px.extend_from_slice(row);
         }
-        return Ok(Rgba {
-            w: src.w,
-            h: src.h,
-            px,
-        });
+        return Ok(Rgba { w: src.w, h: src.h, px });
     }
     let (sx, sy) = (t.scale_x, t.scale_y);
     if !(sx.is_finite() && sy.is_finite()) || sx.abs() < 1e-3 || sy.abs() < 1e-3 {
@@ -259,9 +235,7 @@ pub fn transform_controlled(
     let nw = (sw * c.abs() + sh * s.abs()).round().max(1.0);
     let nh = (sw * s.abs() + sh * c.abs()).round().max(1.0);
     if nw > f64::from(MAX_SIDE) || nh > f64::from(MAX_SIDE) || nw * nh > MAX_PIXELS as f64 {
-        return Err(format!(
-            "The transformed picture would be {nw} × {nh} pixels; reduce the scale."
-        ));
+        return Err(format!("The transformed picture would be {nw} × {nh} pixels; reduce the scale."));
     }
     let (nw, nh) = (nw as u32, nh as u32);
     before(nw, nh, 0)?;
@@ -316,12 +290,7 @@ pub fn nearest(palette: &[[u8; 3]], c: [u8; 3]) -> usize {
 fn opaque_sample(img: &Rgba, alpha_min: u8, limit: usize) -> Vec<[u8; 3]> {
     let n = img.px.len();
     let step = n.div_ceil(limit.max(1)).max(1);
-    img.px
-        .iter()
-        .step_by(step)
-        .filter(|p| p[3] >= alpha_min)
-        .map(|p| [p[0], p[1], p[2]])
-        .collect()
+    img.px.iter().step_by(step).filter(|p| p[3] >= alpha_min).map(|p| [p[0], p[1], p[2]]).collect()
 }
 
 /// A deterministic median-cut palette of up to `n` colours, most used first.
@@ -335,9 +304,7 @@ pub fn median_cut(img: &Rgba, n: usize, alpha_min: u8) -> Vec<[u8; 3]> {
     let range = |v: &[[u8; 3]]| -> (usize, u8) {
         let mut best = (0, 0u8);
         for c in 0..3 {
-            let (lo, hi) = v
-                .iter()
-                .fold((255u8, 0u8), |(lo, hi), p| (lo.min(p[c]), hi.max(p[c])));
+            let (lo, hi) = v.iter().fold((255u8, 0u8), |(lo, hi), p| (lo.min(p[c]), hi.max(p[c])));
             let r = hi.saturating_sub(lo);
             if r > best.1 {
                 best = (c, r);
@@ -346,8 +313,7 @@ pub fn median_cut(img: &Rgba, n: usize, alpha_min: u8) -> Vec<[u8; 3]> {
         best
     };
     while boxes.len() < n.min(MAX_PALETTE) {
-        // Split the box with the widest channel range (ties: the larger box,
-        // then the earlier one).
+        // Split the box with the widest channel range (ties: the larger box, then the earlier one).
         let mut pick: Option<(usize, usize, u8, usize)> = None; // (box, channel, range, size)
         for (i, &(a, b)) in boxes.iter().enumerate() {
             if b - a < 2 {
@@ -370,8 +336,7 @@ pub fn median_cut(img: &Rgba, n: usize, alpha_min: u8) -> Vec<[u8; 3]> {
         };
         let (a, b) = boxes[i];
         pts[a..b].sort_unstable_by_key(|p| (p[c], p[(c + 1) % 3], p[(c + 2) % 3]));
-        // Split at the median, moved to the nearest change of value so equal
-        // colours stay together.
+        // Split at the median, moved to the nearest change of value so equal colours stay together.
         let mid = a + (b - a) / 2;
         let v = pts[mid][c];
         let lo = a + pts[a..b].partition_point(|p| p[c] < v);
@@ -396,14 +361,7 @@ pub fn median_cut(img: &Rgba, n: usize, alpha_min: u8) -> Vec<[u8; 3]> {
                 }
             }
             let k = (b - a).max(1) as u64;
-            (
-                [
-                    ((s[0] + k / 2) / k) as u8,
-                    ((s[1] + k / 2) / k) as u8,
-                    ((s[2] + k / 2) / k) as u8,
-                ],
-                b - a,
-            )
+            ([((s[0] + k / 2) / k) as u8, ((s[1] + k / 2) / k) as u8, ((s[2] + k / 2) / k) as u8], b - a)
         })
         .collect();
     out.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
@@ -411,11 +369,10 @@ pub fn median_cut(img: &Rgba, n: usize, alpha_min: u8) -> Vec<[u8; 3]> {
     out.into_iter().map(|x| x.0).collect()
 }
 
-/// The upstream's "Clusterise": k-means refinement of `palette` (10 rounds on
-/// a copy at most 128 pixels wide, each centre moving 30 % of the way to its
-/// cluster's mean; an empty cluster restarts at a random opaque pixel). Seeded
-/// (upstream used an unseeded generator); transparent pixels take no part
-/// (upstream put them into cluster 0). Sorted by use, most used first.
+/// The upstream's "Clusterise": k-means refinement of `palette` (10 rounds on a copy at most 128 pixels wide, each
+/// centre moving 30 % of the way to its cluster's mean; an empty cluster restarts at a random opaque pixel). Seeded
+/// (upstream used an unseeded generator); transparent pixels take no part (upstream put them into cluster 0). Sorted by
+/// use, most used first.
 pub fn clusterise(img: &Rgba, palette: &[[u8; 3]], alpha_min: u8, seed: u64) -> Vec<[u8; 3]> {
     if palette.is_empty() {
         return Vec::new();
@@ -430,17 +387,12 @@ pub fn clusterise(img: &Rgba, palette: &[[u8; 3]], alpha_min: u8, seed: u64) -> 
     if pts.is_empty() {
         return palette.to_vec();
     }
-    let mut centres: Vec<[f64; 3]> = palette
-        .iter()
-        .map(|c| [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])])
-        .collect();
+    let mut centres: Vec<[f64; 3]> =
+        palette.iter().map(|c| [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])]).collect();
     let mut rng = Rng::new(seed ^ 0x1A6E_70D1);
     let mut counts = vec![0usize; centres.len()];
     for _ in 0..10 {
-        let rounded: Vec<[u8; 3]> = centres
-            .iter()
-            .map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8))
-            .collect();
+        let rounded: Vec<[u8; 3]> = centres.iter().map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8)).collect();
         let mut sums = vec![[0.0f64; 3]; centres.len()];
         counts.iter_mut().for_each(|c| *c = 0);
         for p in &pts {
@@ -462,11 +414,8 @@ pub fn clusterise(img: &Rgba, palette: &[[u8; 3]], alpha_min: u8, seed: u64) -> 
             }
         }
     }
-    let mut out: Vec<([u8; 3], usize)> = centres
-        .iter()
-        .zip(&counts)
-        .map(|(c, &n)| (c.map(|v| v.round().clamp(0.0, 255.0) as u8), n))
-        .collect();
+    let mut out: Vec<([u8; 3], usize)> =
+        centres.iter().zip(&counts).map(|(c, &n)| (c.map(|v| v.round().clamp(0.0, 255.0) as u8), n)).collect();
     out.sort_by_key(|x| std::cmp::Reverse(x.1));
     out.into_iter().map(|x| x.0).collect()
 }
@@ -474,18 +423,15 @@ pub fn clusterise(img: &Rgba, palette: &[[u8; 3]], alpha_min: u8, seed: u64) -> 
 /// How the picture lies on the Piano Roll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Orientation {
-    /// x → time, y → pitch (top row = highest key): the picture appears upright
-    /// in PlumSpirit's horizontal Piano Roll.
+    /// x → time, y → pitch (top row = highest key): the picture appears upright in PlumSpirit's horizontal Piano Roll.
     PianoRoll,
     /// ImageToMidi's own layout: x → key, bottom row first in time (upright in
     /// falling-note players, rotated in a horizontal Piano Roll).
     Upstream,
 }
 
-pub const ORIENTATIONS: &[&str] = &[
-    "Upright in the Piano Roll (x = time, y = pitch)",
-    "Original Image to MIDI (x = key, bottom row first)",
-];
+pub const ORIENTATIONS: &[&str] =
+    &["Upright in the Piano Roll (x = time, y = pitch)", "Original Image to MIDI (x = key, bottom row first)"];
 
 /// Where a long note is cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -501,8 +447,7 @@ pub const SPLITS: &[&str] = &["From the start of the image", "From the start of 
 /// Conversion settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// The project's keyboard (v0.9 256-Key Mode): the keys may reach its
-    /// highest key (127, or 255).
+    /// The project's keyboard (v0.9 256-Key Mode): the keys may reach its highest key (127, or 255).
     pub keys: crate::model::project::KeyRange,
     pub first_key: u8,
     pub last_key: u8,
@@ -521,8 +466,7 @@ pub struct Settings {
     /// One note per pixel (no run-length joining).
     pub pixel_notes: bool,
     pub velocity: u8,
-    /// Colour shown for each palette entry: the palette itself, or seeded
-    /// random colours (upstream "random colours").
+    /// Colour shown for each palette entry: the palette itself, or seeded random colours (upstream "random colours").
     pub random_colors: Option<u64>,
     pub transform: ImageTransform,
 }
@@ -554,31 +498,25 @@ impl Default for Settings {
 pub fn prepare(src: &Rgba, s: &Settings) -> Result<Rgba, String> {
     let top = s.keys.max_pitch();
     if s.last_key < s.first_key || s.last_key > top {
-        return Err(format!(
-            "The last key must be at or above the first key (0 to {top})."
-        ));
+        return Err(format!("The last key must be at or above the first key (0 to {top})."));
     }
     let img = transform(src, &s.transform)?;
     let keys = u32::from(s.last_key - s.first_key) + 1;
     let (w, h) = match s.orientation {
         Orientation::PianoRoll => {
-            let t = s.time_pixels.unwrap_or_else(|| {
-                ((u64::from(img.w) * u64::from(keys)) / u64::from(img.h)).max(1) as u32
-            });
+            let t = s
+                .time_pixels
+                .unwrap_or_else(|| ((u64::from(img.w) * u64::from(keys)) / u64::from(img.h)).max(1) as u32);
             (t, keys)
         }
         Orientation::Upstream => {
-            let t = s.time_pixels.unwrap_or_else(|| {
-                ((u64::from(img.h) * u64::from(keys)) / u64::from(img.w)).max(1) as u32
-            });
+            let t = s
+                .time_pixels
+                .unwrap_or_else(|| ((u64::from(img.h) * u64::from(keys)) / u64::from(img.w)).max(1) as u32);
             (keys, t)
         }
     };
-    let time = if s.orientation == Orientation::PianoRoll {
-        w
-    } else {
-        h
-    };
+    let time = if s.orientation == Orientation::PianoRoll { w } else { h };
     if time > MAX_TIME_PIXELS {
         return Err(format!(
             "The picture would be {time} pixels long in time; at most {MAX_TIME_PIXELS} are allowed. Set a time resolution."
@@ -589,8 +527,7 @@ pub fn prepare(src: &Rgba, s: &Settings) -> Result<Rgba, String> {
 
 /// Palette index of every pixel of `img` (`u32::MAX` = transparent / ignored).
 pub fn index_pixels(img: &Rgba, s: &Settings) -> Vec<u32> {
-    runs::index_controlled(img, s, |_| Ok(()), || Ok(()))
-        .expect("Image palette index allocation failed")
+    runs::index_controlled(img, s, |_| Ok(()), || Ok(())).expect("Image palette index allocation failed")
 }
 
 /// The display colour of palette entry `k`.
@@ -620,9 +557,8 @@ fn hsv(c: [f64; 3]) -> [u8; 3] {
     [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
-/// Converts the processed picture into notes (ticks from 0). Refuses with a
-/// sentence when more than `limit` notes would be made (counted while
-/// forming them, before they are stored).
+/// Converts the processed picture into notes (ticks from 0). Refuses with a sentence when more than `limit` notes would
+/// be made (counted while forming them, before they are stored).
 pub fn convert(img: &Rgba, s: &Settings, limit: usize) -> Result<Generated, String> {
     let idx = runs::index_controlled(img, s, |_| Ok(()), || Ok(()))?;
     let tpp = s.ticks_per_pixel.max(1);
@@ -647,6 +583,9 @@ pub fn convert(img: &Rgba, s: &Settings, limit: usize) -> Result<Generated, Stri
                         crate::midi::group_digits(limit as u64)
                     ));
                 }
+                if notes.len() == notes.capacity() && notes.try_reserve(notes.len().max(1024)).is_err() {
+                    return Err("There is not enough memory for this picture's notes; lower the resolution or the palette size.".to_owned());
+                }
                 notes.push(ColorNote {
                     start: u64::from(run.start) * tpp,
                     dur: u64::from(run.length) * tpp,
@@ -668,10 +607,7 @@ pub fn convert(img: &Rgba, s: &Settings, limit: usize) -> Result<Generated, Stri
     let colors = (0..s.palette.len())
         .map(|k| {
             let mut ci = ColorInfo::new(display_color(s, k));
-            ci.name = format!(
-                "#{:02X}{:02X}{:02X}",
-                s.palette[k][0], s.palette[k][1], s.palette[k][2]
-            );
+            ci.name = format!("#{:02X}{:02X}{:02X}", s.palette[k][0], s.palette[k][1], s.palette[k][2]);
             ci
         })
         .collect();
@@ -728,11 +664,7 @@ mod tests {
                 checks.set(checks.get() + 1);
                 // Initial, X/Y span, row and first source-pixel checkpoints
                 // precede the next check inside this million-pixel output cell.
-                if checks.get() == 6 {
-                    Err("cancel inside sample accumulation".into())
-                } else {
-                    Ok(())
-                }
+                if checks.get() == 6 { Err("cancel inside sample accumulation".into()) } else { Ok(()) }
             },
         )
         .unwrap_err();
@@ -755,18 +687,11 @@ mod tests {
         let checks = Cell::new(0);
         let error = transform_controlled(
             &a,
-            &ImageTransform {
-                flip_x: true,
-                ..Default::default()
-            },
+            &ImageTransform { flip_x: true, ..Default::default() },
             |_, _, _| Ok(()),
             || {
                 checks.set(checks.get() + 1);
-                if checks.get() == 3 {
-                    Err("cancel inside mapping".into())
-                } else {
-                    Ok(())
-                }
+                if checks.get() == 3 { Err("cancel inside mapping".into()) } else { Ok(()) }
             },
         )
         .unwrap_err();
@@ -822,20 +747,8 @@ mod tests {
         };
         let p = prepare(&a, &s).unwrap();
         let g = convert(&p, &s, 1000).unwrap();
-        let v: Vec<(u64, u64, u8, u32)> = g
-            .notes
-            .iter()
-            .map(|n| (n.start, n.dur, n.pitch, n.color))
-            .collect();
-        assert_eq!(
-            v,
-            vec![
-                (0, 20, 61, 0),
-                (20, 20, 61, 1),
-                (30, 30, 60, 0),
-                (40, 20, 61, 0)
-            ]
-        );
+        let v: Vec<(u64, u64, u8, u32)> = g.notes.iter().map(|n| (n.start, n.dur, n.pitch, n.color)).collect();
+        assert_eq!(v, vec![(0, 20, 61, 0), (20, 20, 61, 1), (30, 30, 60, 0), (40, 20, 61, 0)]);
         assert!(g.notes.iter().all(|n| n.vel == 1));
     }
 
@@ -852,24 +765,12 @@ mod tests {
             ..Default::default()
         };
         let lens = |s: &Settings| -> Vec<(u64, u64)> {
-            convert(&prepare(&a, s).unwrap(), s, 100)
-                .unwrap()
-                .notes
-                .iter()
-                .map(|n| (n.start, n.dur))
-                .collect()
+            convert(&prepare(&a, s).unwrap(), s, 100).unwrap().notes.iter().map(|n| (n.start, n.dur)).collect()
         };
         assert_eq!(lens(&base), vec![(1, 4), (5, 4), (9, 1)]);
-        let s2 = Settings {
-            split: SplitFrom::ImageStart,
-            ..base.clone()
-        };
+        let s2 = Settings { split: SplitFrom::ImageStart, ..base.clone() };
         assert_eq!(lens(&s2), vec![(1, 3), (4, 4), (8, 2)]);
-        let s3 = Settings {
-            pixel_notes: true,
-            max_len: 0,
-            ..base.clone()
-        };
+        let s3 = Settings { pixel_notes: true, max_len: 0, ..base.clone() };
         assert_eq!(lens(&s3).len(), 9);
         // The note cap refuses before storing more.
         assert!(convert(&prepare(&a, &s3).unwrap(), &s3, 5).is_err());
@@ -893,11 +794,7 @@ mod tests {
             ..Default::default()
         };
         let g = convert(&prepare(&a, &s).unwrap(), &s, 100).unwrap();
-        let v: Vec<(u64, u64, u8, u32)> = g
-            .notes
-            .iter()
-            .map(|n| (n.start, n.dur, n.pitch, n.color))
-            .collect();
+        let v: Vec<(u64, u64, u8, u32)> = g.notes.iter().map(|n| (n.start, n.dur, n.pitch, n.color)).collect();
         assert_eq!(v, vec![(0, 10, 40, 0), (10, 5, 41, 1)]);
     }
 
@@ -926,64 +823,20 @@ mod tests {
     #[test]
     fn flips_rotation_and_scale_move_pixels_exactly() {
         let a = img(3, 2, |x, y| if (x, y) == (0, 0) { R } else { B });
-        let fx = transform(
-            &a,
-            &ImageTransform {
-                flip_x: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let fx = transform(&a, &ImageTransform { flip_x: true, ..Default::default() }).unwrap();
         assert_eq!(fx.at(2, 0), R);
-        let fy = transform(
-            &a,
-            &ImageTransform {
-                scale_y: -1.0,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let fy = transform(&a, &ImageTransform { scale_y: -1.0, ..Default::default() }).unwrap();
         assert_eq!(fy.at(0, 1), R);
-        let r = transform(
-            &a,
-            &ImageTransform {
-                rotate: 90.0,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let r = transform(&a, &ImageTransform { rotate: 90.0, ..Default::default() }).unwrap();
         assert_eq!((r.w, r.h), (2, 3));
         // Clockwise: the top-left pixel goes to the top-right.
         assert_eq!(r.at(1, 0), R);
-        let s = transform(
-            &a,
-            &ImageTransform {
-                scale_x: 2.0,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let s = transform(&a, &ImageTransform { scale_x: 2.0, ..Default::default() }).unwrap();
         assert_eq!((s.w, s.h), (6, 2));
         assert_eq!((s.at(0, 0), s.at(1, 0), s.at(2, 0)), (R, R, B));
-        let r45 = transform(
-            &a,
-            &ImageTransform {
-                rotate: 45.0,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let r45 = transform(&a, &ImageTransform { rotate: 45.0, ..Default::default() }).unwrap();
         assert!(r45.px.contains(&T) && r45.px.contains(&B));
-        assert!(
-            transform(
-                &a,
-                &ImageTransform {
-                    scale_x: 0.0,
-                    ..Default::default()
-                }
-            )
-            .is_err()
-        );
+        assert!(transform(&a, &ImageTransform { scale_x: 0.0, ..Default::default() }).is_err());
     }
 
     #[test]

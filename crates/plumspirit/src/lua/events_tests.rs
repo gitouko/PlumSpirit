@@ -7,45 +7,24 @@ use plumspirit_engine::model::{Bpm, PlumDocument, RawEvent, RawKind};
 use std::sync::Arc;
 
 fn ch(tick: u64, status: u8, d0: u8, d1: u8) -> RawEvent {
-    RawEvent {
-        tick,
-        anchor: 0,
-        kind: RawKind::Channel {
-            status,
-            data: [d0, d1],
-        },
-    }
+    RawEvent { tick, anchor: 0, kind: RawKind::Channel { status, data: [d0, d1] } }
 }
 
-/// Track 1: a text meta event, CC 7 on channels 0 / 1, pitch bend (min,
-/// center, max), a program change, a SysEx.
+/// Track 1: a text meta event, CC 7 on channels 0 / 1, pitch bend (min, center, max), a program change, a SysEx.
 fn project() -> (Arc<PlumDocument>, History) {
     let mut d = PlumDocument::new_project("Song".into(), Bpm::DEFAULT, 960);
     d.add_track().unwrap();
     let ev = &mut d.track_mut(0).unwrap().events;
     let text = ev.store_payload(b"hello").unwrap();
     let sysex = ev.store_payload(&[0x7E, 0x7F, 0x09, 0x01, 0xF7]).unwrap();
-    ev.push(RawEvent {
-        tick: 0,
-        anchor: 0,
-        kind: RawKind::Meta {
-            meta_type: 0x01,
-            payload: text,
-        },
-    })
-    .unwrap();
+    ev.push(RawEvent { tick: 0, anchor: 0, kind: RawKind::Meta { meta_type: 0x01, payload: text } }).unwrap();
     ev.push(ch(0, 0xB0, 7, 100)).unwrap();
     ev.push(ch(0, 0xC0, 5, 0)).unwrap();
     ev.push(ch(480, 0xB1, 7, 90)).unwrap();
     ev.push(ch(480, 0xE0, 0, 0)).unwrap();
     ev.push(ch(960, 0xE0, 0, 64)).unwrap();
     ev.push(ch(1440, 0xE0, 127, 127)).unwrap();
-    ev.push(RawEvent {
-        tick: 1920,
-        anchor: 0,
-        kind: RawKind::SysEx { payload: sysex },
-    })
-    .unwrap();
+    ev.push(RawEvent { tick: 1920, anchor: 0, kind: RawKind::SysEx { payload: sysex } }).unwrap();
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     (Arc::new(d), h)
@@ -53,21 +32,13 @@ fn project() -> (Arc<PlumDocument>, History) {
 
 fn host_for(doc: &Arc<PlumDocument>, h: &mut History) -> Host {
     h.observe_ids(doc);
-    let host = Host::new(
-        Limits::default(),
-        [Capability::ReadProject, Capability::EditNotes],
-    )
-    .unwrap();
-    host.set_world(Some(World::new(
-        Arc::clone(doc),
-        h.incarnations().snapshot(),
-    )));
+    let host = Host::new(Limits::default(), [Capability::ReadProject, Capability::EditNotes]).unwrap();
+    host.set_world(Some(World::new(Arc::clone(doc), h.incarnations().snapshot())));
     host
 }
 
 fn run(host: &Host, src: &str) -> Plain {
-    host.run("events.lua", src)
-        .unwrap_or_else(|e| panic!("{e}"))
+    host.run("events.lua", src).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[test]
@@ -150,11 +121,7 @@ fn channel_events_are_written_in_one_undo_step_and_metadata_is_kept() {
     );
     let mut commits = host.take_commits().unwrap();
     assert_eq!(commits.apply(&mut h, &mut doc).unwrap(), 1);
-    assert_eq!(
-        Plain::String(format!("{:016x}", doc.export_fingerprint())),
-        preview,
-        "Preview = Apply"
-    );
+    assert_eq!(Plain::String(format!("{:016x}", doc.export_fingerprint())), preview, "Preview = Apply");
     let ev = doc.track(0).unwrap().events.events().to_vec();
     assert!(ev.windows(2).all(|w| w[0].tick <= w[1].tick), "sorted");
     assert_eq!(ev.len(), 8 + 5 - 1 - 1);

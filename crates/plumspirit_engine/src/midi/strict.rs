@@ -1,37 +1,27 @@
 //! Strict no-edit export (v1.0-beta1 B1-0121 / B1-0123, contract §019).
 //!
-//! A project imported from a MIDI file and not edited since (see
-//! [`super::provenance`]) is written from the original file instead of from
-//! the editable model: every chunk in its order, every event of every track
-//! in its order with its tick — duplicate tempo events, a tempo on another
-//! track than the first, same-tick order, Note On velocity 0 against Note
-//! Off, names, SysEx, unknown chunks — exactly as the source has them. Only
-//! the encoding of status bytes follows the setting:
+//! A project imported from a MIDI file and not edited since (see [`super::provenance`]) is written from the original
+//! file instead of from the editable model: every chunk in its order, every event of every track in its order with its
+//! tick — duplicate tempo events, a tempo on another track than the first, same-tick order, Note On velocity 0 against
+//! Note Off, names, SysEx, unknown chunks — exactly as the source has them. Only the encoding of status bytes follows
+//! the setting:
 //!
-//! * [`StatusBytes::Running`] ("Use Running Status Compression" on): a
-//!   channel message omits its status byte when it repeats the previous one;
-//!   the status is written again after every meta, SysEx or system event
-//!   (SMF 1.0) and for a key above 127 in a 256-key file. A compact,
-//!   standard source comes out byte for byte.
-//! * [`StatusBytes::Explicit`] (off): every channel message carries its
-//!   status byte.
+//! * [`StatusBytes::Running`] ("Use Running Status Compression" on): a channel message omits its status byte when it
+//!   repeats the previous one; the status is written again after every meta, SysEx or system event (SMF 1.0) and for a
+//!   key above 127 in a 256-key file. A compact, standard source comes out byte for byte.
+//! * [`StatusBytes::Explicit`] (off): every channel message carries its status byte.
 //!
-//! Nothing of the file is held in memory: it is streamed through the shared
-//! tokenizer ([`super::reader`]) while its size and hash are checked against
-//! the record made at the import, so a file that changed is never written
-//! as if it were the project's. The output goes to a temporary file, is read
-//! back by the same tokenizer and must decode to the same ordered events
-//! (a digest of every token, End of Track and chunk) before it replaces the
-//! destination.
+//! Nothing of the file is held in memory: it is streamed through the shared tokenizer ([`super::reader`]) while its
+//! size and hash are checked against the record made at the import, so a file that changed is never written as if it
+//! were the project's. The output goes to a temporary file, is read back by the same tokenizer and must decode to the
+//! same ordered events (a digest of every token, End of Track and chunk) before it replaces the destination.
 //!
-//! What a writer cannot keep — bytes after an End of Track, a header longer
-//! than 6 bytes, a wrong declared track count, trailing garbage, a missing
-//! End of Track (added at the track's last event), non-standard running
-//! status across meta events — is normalised and listed in
-//! [`StrictReport::normalised`].
+//! What a writer cannot keep — bytes after an End of Track, a header longer than 6 bytes, a wrong declared track count,
+//! trailing garbage, a missing End of Track (added at the track's last event), non-standard running status across meta
+//! events — is normalised and listed in [`StrictReport::normalised`].
 
 use super::error::{ImportWarning, MidiError, MidiErrorKind, group_digits};
-use super::export::{ExportControl, ExportError, ExportStage, TempGuard, temp_path_for};
+use super::export::{ExportControl, ExportError, ExportStage, create_temp};
 use super::provenance::{HashingReader, SourceStatus, source_status};
 use super::reader::{ByteSource, SmfHandler, Token, decode_track_bytes, read_smf};
 use super::vlq::write_vlq;
@@ -40,7 +30,7 @@ use crate::codec::WordHash;
 use crate::model::PlumDocument;
 use crate::model::events::{channel_data_len, system_data_len};
 use crate::model::project::KeyRange;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -68,8 +58,7 @@ pub struct StrictReport {
     pub notes: u64,
     /// Status bytes running status left out (0 with [`StatusBytes::Explicit`]).
     pub status_bytes_saved: u64,
-    /// `WordHash` of the written file (a strict export over the source file
-    /// keeps the project's provenance with it).
+    /// `WordHash` of the written file (a strict export over the source file keeps the project's provenance with it).
     pub hash: u64,
     /// The file is byte for byte the source.
     pub identical_to_source: bool,
@@ -94,20 +83,15 @@ impl StrictReport {
             group_digits(self.bytes)
         );
         if self.status_bytes_saved > 0 {
-            s.push_str(&format!(
-                " Running status saved {} bytes.",
-                group_digits(self.status_bytes_saved)
-            ));
+            s.push_str(&format!(" Running status saved {} bytes.", group_digits(self.status_bytes_saved)));
         }
         s
     }
 }
 
-/// The ordered content of a MIDI file as the tokenizer reads it: header,
-/// every track chunk (the digest of its tokens and End of Track, in order),
-/// every other chunk in place. Equal digests = the same events in the same
-/// order. Chunk digests are made separately so chunks can be read on worker
-/// threads (B1-0162).
+/// The ordered content of a MIDI file as the tokenizer reads it: header, every track chunk (the digest of its tokens
+/// and End of Track, in order), every other chunk in place. Equal digests = the same events in the same order. Chunk
+/// digests are made separately so chunks can be read on worker threads (B1-0162).
 #[derive(Clone)]
 struct Digest {
     h: WordHash,
@@ -118,15 +102,13 @@ impl Digest {
         Digest { h: WordHash::new() }
     }
     fn header(&mut self, format: u16, division: u16) {
-        self.h
-            .words(&[0x4D54_6864, u64::from(format), u64::from(division)]);
+        self.h.words(&[0x4D54_6864, u64::from(format), u64::from(division)]);
     }
     fn chunk(&mut self, digest: u64) {
         self.h.pair(0x4D54_726B, digest);
     }
     fn extra_chunk(&mut self, chunk_type: [u8; 4], data: &[u8], after: usize) {
-        self.h
-            .pair(u64::from(u32::from_be_bytes(chunk_type)), after as u64);
+        self.h.pair(u64::from(u32::from_be_bytes(chunk_type)), after as u64);
         self.h.field(data);
     }
     fn finish(&self, tracks: usize) -> u64 {
@@ -196,17 +178,12 @@ impl ChunkEnc {
                 } else {
                     self.saved += 1;
                 }
-                self.buf
-                    .extend_from_slice(&data[..channel_data_len(status)]);
+                self.buf.extend_from_slice(&data[..channel_data_len(status)]);
                 if status & 0xF0 == 0x90 && data[1] > 0 {
                     self.notes += 1;
                 }
             }
-            Token::Meta {
-                tick,
-                meta_type,
-                payload,
-            } => {
+            Token::Meta { tick, meta_type, payload } => {
                 self.delta(tick);
                 self.running = None;
                 self.buf.extend_from_slice(&[0xFF, meta_type]);
@@ -214,11 +191,7 @@ impl ChunkEnc {
                 self.buf.extend_from_slice(payload);
             }
             Token::SysEx { tick, payload } | Token::SysExEscape { tick, payload } => {
-                let status = if matches!(t, Token::SysEx { .. }) {
-                    0xF0
-                } else {
-                    0xF7
-                };
+                let status = if matches!(t, Token::SysEx { .. }) { 0xF0 } else { 0xF7 };
                 self.delta(tick);
                 self.running = None;
                 self.buf.push(status);
@@ -235,8 +208,7 @@ impl ChunkEnc {
         }
     }
 
-    /// Ends the chunk at `eot` (the last event's tick when the source had
-    /// none); returns the chunk's digest.
+    /// Ends the chunk at `eot` (the last event's tick when the source had none); returns the chunk's digest.
     fn end(&mut self, eot: u64) -> u64 {
         self.events += 1;
         self.delta(eot);
@@ -306,11 +278,7 @@ impl SmfHandler for ChunkWorker<'_> {
 }
 
 fn encode_job(
-    job: ChunkJob,
-    file_len: Option<u64>,
-    explicit: bool,
-    wide: bool,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
+    job: ChunkJob, file_len: Option<u64>, explicit: bool, wide: bool, cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Encoded, MidiError> {
     let mut w = ChunkWorker {
         enc: ChunkEnc::new(explicit, job.bytes.len() + job.bytes.len() / 8 + 16),
@@ -378,8 +346,7 @@ impl<W: Write + Seek> Writer<'_, '_, W> {
         }
     }
 
-    /// Writes the oldest chunk the workers re-encoded (chunks are written in
-    /// file order).
+    /// Writes the oldest chunk the workers re-encoded (chunks are written in file order).
     fn write_oldest(&mut self) -> Result<(), MidiError> {
         let cancel = self.control.cancel;
         let Some(pipe) = self.pipe.as_mut() else {
@@ -422,11 +389,7 @@ impl<W: Write + Seek> Writer<'_, '_, W> {
         self.io(r)?;
         self.tracks += 1;
         self.report_notes();
-        if self
-            .control
-            .cancel
-            .is_some_and(|c| c.load(Ordering::Relaxed))
-        {
+        if self.control.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             self.cancelled = true;
             return Err(MidiError::new(MidiErrorKind::Cancelled));
         }
@@ -475,11 +438,7 @@ impl<W: Write + Seek> SmfHandler for Writer<'_, '_, W> {
         if self.since_check >= 65_536 {
             self.since_check = 0;
             self.report_notes();
-            if self
-                .control
-                .cancel
-                .is_some_and(|c| c.load(Ordering::Relaxed))
-            {
+            if self.control.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 self.cancelled = true;
                 return Err(MidiError::new(MidiErrorKind::Cancelled));
             }
@@ -513,25 +472,16 @@ impl<W: Write + Seek> SmfHandler for Writer<'_, '_, W> {
         Ok(())
     }
 
-    fn extra_chunk(
-        &mut self,
-        chunk_type: [u8; 4],
-        data: Vec<u8>,
-        after_track_chunks: usize,
-    ) -> Result<(), MidiError> {
+    fn extra_chunk(&mut self, chunk_type: [u8; 4], data: Vec<u8>, after_track_chunks: usize) -> Result<(), MidiError> {
         self.drain()?;
-        self.digest
-            .extra_chunk(chunk_type, &data, after_track_chunks);
+        self.digest.extra_chunk(chunk_type, &data, after_track_chunks);
         let mut head = [0u8; 8];
         head[..4].copy_from_slice(&chunk_type);
         let Ok(len) = u32::try_from(data.len()) else {
             return self.io(Err(io::Error::other("a chunk is larger than 4 GiB")));
         };
         head[4..].copy_from_slice(&len.to_be_bytes());
-        let r = self
-            .w
-            .write_all(&head)
-            .and_then(|()| self.w.write_all(&data));
+        let r = self.w.write_all(&head).and_then(|()| self.w.write_all(&data));
         self.io(r)
     }
 
@@ -550,26 +500,13 @@ impl<W: Write + Seek> SmfHandler for Writer<'_, '_, W> {
         self.pipe.as_ref().is_some_and(|p| len <= p.window())
     }
 
-    fn track_bytes(
-        &mut self,
-        index: usize,
-        data_start: u64,
-        bytes: Vec<u8>,
-    ) -> Result<(), MidiError> {
+    fn track_bytes(&mut self, index: usize, data_start: u64, bytes: Vec<u8>) -> Result<(), MidiError> {
         let len = bytes.len() as u64;
         while self.pipe.as_ref().is_some_and(|p| !p.has_room(len)) {
             self.write_oldest()?;
         }
         if let Some(pipe) = self.pipe.as_mut() {
-            pipe.submit(
-                index,
-                ChunkJob {
-                    index,
-                    data_start,
-                    bytes,
-                },
-                len,
-            );
+            pipe.submit(index, ChunkJob { index, data_start, bytes }, len);
         }
         Ok(())
     }
@@ -680,26 +617,13 @@ impl SmfHandler for Reread<'_> {
     fn defer_track(&mut self, _index: usize, len: u64) -> bool {
         self.pipe.as_ref().is_some_and(|p| len <= p.window())
     }
-    fn track_bytes(
-        &mut self,
-        index: usize,
-        data_start: u64,
-        bytes: Vec<u8>,
-    ) -> Result<(), MidiError> {
+    fn track_bytes(&mut self, index: usize, data_start: u64, bytes: Vec<u8>) -> Result<(), MidiError> {
         let len = bytes.len() as u64;
         while self.pipe.as_ref().is_some_and(|p| !p.has_room(len)) {
             self.take_oldest()?;
         }
         if let Some(pipe) = self.pipe.as_mut() {
-            pipe.submit(
-                index,
-                ChunkJob {
-                    index,
-                    data_start,
-                    bytes,
-                },
-                len,
-            );
+            pipe.submit(index, ChunkJob { index, data_start, bytes }, len);
         }
         Ok(())
     }
@@ -723,10 +647,7 @@ fn normalised(warnings: &[ImportWarning], missing_eot: &[usize]) -> Vec<String> 
         .map(ImportWarning::user_message)
         .collect();
     for t in missing_eot {
-        out.push(format!(
-            "Track {} had no End of Track; one was written at its last event.",
-            t + 1
-        ));
+        out.push(format!("Track {} had no End of Track; one was written at its last event.", t + 1));
     }
     out
 }
@@ -744,64 +665,30 @@ struct WriterOutcome {
     normalised: Vec<String>,
 }
 
-/// Writes the project's source file to `dest` (see the module docs). Refused
-/// — with the reason, nothing written — unless [`source_status`] is
-/// [`SourceStatus::Unchanged`].
+/// Writes the project's source file to `dest` (see the module docs). Refused — with the reason, nothing written —
+/// unless [`source_status`] is [`SourceStatus::Unchanged`].
 pub fn export_strict(
-    doc: &PlumDocument,
-    dest: &Path,
-    status: StatusBytes,
-    control: ExportControl<'_>,
+    doc: &PlumDocument, dest: &Path, status: StatusBytes, control: ExportControl<'_>,
 ) -> Result<StrictReport, ExportError> {
     export_strict_threads(doc, dest, status, control, None, workers::WINDOW)
 }
 
-/// [`export_strict`] with a worker count (`None`: by the file's size, see
-/// [`super::workers`]; `Some(0)`: one thread) and a chunk window. Chunks are
-/// re-encoded and re-read on the workers and written in file order: the
-/// output, the report and the first error are the same (B1-0162).
+/// [`export_strict`] with a worker count (`None`: by the file's size, see [`super::workers`]; `Some(0)`: one thread)
+/// and a chunk window. Chunks are re-encoded and re-read on the workers and written in file order: the output, the
+/// report and the first error are the same (B1-0162).
 pub(crate) fn export_strict_threads(
-    doc: &PlumDocument,
-    dest: &Path,
-    status: StatusBytes,
-    control: ExportControl<'_>,
-    threads: Option<usize>,
+    doc: &PlumDocument, dest: &Path, status: StatusBytes, control: ExportControl<'_>, threads: Option<usize>,
     window: u64,
 ) -> Result<StrictReport, ExportError> {
     match source_status(doc) {
         SourceStatus::Unchanged => {}
         other => return Err(ExportError::Blocked(other.sentence())),
     }
-    let src = doc
-        .project()
-        .source
-        .clone()
-        .expect("Unchanged has a source");
+    let src = doc.project().source.clone().expect("Unchanged has a source");
     let wide = doc.project().keys == KeyRange::Extended256;
     let started = Instant::now();
 
-    let mut guard = TempGuard { path: None };
-    let mut file = None;
-    for attempt in 0..16 {
-        let p = temp_path_for(dest, attempt);
-        match OpenOptions::new().write(true).create_new(true).open(&p) {
-            Ok(f) => {
-                guard.path = Some(p);
-                file = Some(f);
-                break;
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(ExportError::io(ExportStage::CreateTemp, e)),
-        }
-    }
-    let Some(file) = file else {
-        return Err(ExportError::Io {
-            stage: ExportStage::CreateTemp,
-            kind: io::ErrorKind::AlreadyExists,
-            message: "too many leftover temporary files".into(),
-        });
-    };
-    let temp = guard.path.clone().expect("set with file");
+    let (mut guard, file, temp) = create_temp(dest)?;
     let mut out = BufWriter::with_capacity(1 << 20, file);
 
     let source = File::open(&src.path)
@@ -836,8 +723,7 @@ pub(crate) fn export_strict_threads(
                 let mut bs = ByteSource::new(&mut *hashing, file_len);
                 read_smf(&mut bs, &mut w)
             };
-            // The chunks still with the workers, in order: an earlier chunk's
-            // failure comes before a later one's.
+            // The chunks still with the workers, in order: an earlier chunk's failure comes before a later one's.
             let drained = w.drain();
             if read.is_ok() {
                 read = drained;
@@ -858,11 +744,7 @@ pub(crate) fn export_strict_threads(
             }
         };
         let threads = threads.unwrap_or_else(|| workers::threads_for(file_len));
-        if threads == 0 {
-            body(None)
-        } else {
-            workers::run(threads, window, encode, |pipe| body(Some(pipe)))
-        }
+        if threads == 0 { body(None) } else { workers::run(threads, window, encode, |pipe| body(Some(pipe))) }
     };
     if let Some(e) = written.write_error {
         return Err(ExportError::io(ExportStage::Write, e));
@@ -880,8 +762,7 @@ pub(crate) fn export_strict_threads(
     if changed {
         return Err(ExportError::Blocked(SourceStatus::SourceChanged.sentence()));
     }
-    let (tracks, events, notes, saved) =
-        (written.tracks, written.events, written.notes, written.saved);
+    let (tracks, events, notes, saved) = (written.tracks, written.events, written.notes, written.saved);
     let expected = written.expected;
     let notes_list = written.normalised;
     // The declared track count: what was written.
@@ -889,11 +770,8 @@ pub(crate) fn export_strict_threads(
     out.seek(SeekFrom::Start(10))
         .and_then(|_| out.write_all(&count.to_be_bytes()))
         .map_err(|e| ExportError::io(ExportStage::Write, e))?;
-    let file = out
-        .into_inner()
-        .map_err(|e| ExportError::io(ExportStage::Flush, e.into_error()))?;
-    file.sync_all()
-        .map_err(|e| ExportError::io(ExportStage::Flush, e))?;
+    let file = out.into_inner().map_err(|e| ExportError::io(ExportStage::Flush, e.into_error()))?;
+    file.sync_all().map_err(|e| ExportError::io(ExportStage::Flush, e))?;
     drop(file);
     let write_duration = started.elapsed();
 
@@ -902,24 +780,15 @@ pub(crate) fn export_strict_threads(
     let back_len = f.metadata().ok().map(|m| m.len());
     let mut back_hash = HashingReader::new(BufReader::with_capacity(1 << 20, f));
     let digest = |job: ChunkJob| -> Result<u64, MidiError> {
-        let mut h = ChunkHasher {
-            hash: WordHash::new(),
-            wide,
-        };
+        let mut h = ChunkHasher { hash: WordHash::new(), wide };
         let eot = decode_track_bytes(&job.bytes, job.data_start, back_len, job.index, &mut h)?;
         Ok(chunk_digest(h.hash, eot.unwrap_or(u64::MAX)))
     };
     let (back_tracks, back_digest) = {
         let back_hash = &mut back_hash;
         let mut body = move |pipe: Option<&mut Pipeline<ChunkJob, Result<u64, MidiError>>>| {
-            let mut back = Reread {
-                digest: Digest::new(),
-                chunk: WordHash::new(),
-                wide,
-                tracks: 0,
-                deferred_error: None,
-                pipe,
-            };
+            let mut back =
+                Reread { digest: Digest::new(), chunk: WordHash::new(), wide, tracks: 0, deferred_error: None, pipe };
             let mut r = {
                 let mut bs = ByteSource::new(&mut *back_hash, back_len);
                 read_smf(&mut bs, &mut back)
@@ -934,18 +803,10 @@ pub(crate) fn export_strict_threads(
             r.map(|()| (back.tracks, back.digest.finish(back.tracks)))
         };
         let threads = threads.unwrap_or_else(|| workers::threads_for(back_len));
-        let r = if threads == 0 {
-            body(None)
-        } else {
-            workers::run(threads, window, digest, |pipe| body(Some(pipe)))
-        };
-        r.map_err(|e| ExportError::Validation {
-            detail: e.user_message().trim_end_matches('.').to_owned(),
-        })?
+        let r = if threads == 0 { body(None) } else { workers::run(threads, window, digest, |pipe| body(Some(pipe))) };
+        r.map_err(|e| ExportError::Validation { detail: e.user_message().trim_end_matches('.').to_owned() })?
     };
-    let (bytes, out_hash) = back_hash
-        .finish()
-        .map_err(|e| ExportError::io(ExportStage::Validate, e))?;
+    let (bytes, out_hash) = back_hash.finish().map_err(|e| ExportError::io(ExportStage::Validate, e))?;
     if back_tracks != tracks || back_digest != expected {
         return Err(ExportError::Validation {
             detail: "the written file does not hold the original events in their order".into(),
@@ -979,40 +840,17 @@ mod worker_tests {
 
     type Outcome = Result<(Vec<u8>, usize, u64, u64, u64, u64, bool, Vec<String>), ExportError>;
 
-    fn outcome(
-        doc: &PlumDocument,
-        dir: &Path,
-        status: StatusBytes,
-        threads: usize,
-        window: u64,
-    ) -> Outcome {
+    fn outcome(doc: &PlumDocument, dir: &Path, status: StatusBytes, threads: usize, window: u64) -> Outcome {
         let dest = dir.join(format!("out-{threads}-{window}.mid"));
-        let r = export_strict_threads(
-            doc,
-            &dest,
-            status,
-            ExportControl::default(),
-            Some(threads),
-            window,
-        )?;
+        let r = export_strict_threads(doc, &dest, status, ExportControl::default(), Some(threads), window)?;
         let bytes = fs::read(&dest).expect("written");
         let _ = fs::remove_file(&dest);
-        Ok((
-            bytes,
-            r.tracks,
-            r.events,
-            r.notes,
-            r.status_bytes_saved,
-            r.hash,
-            r.identical_to_source,
-            r.normalised,
-        ))
+        Ok((bytes, r.tracks, r.events, r.notes, r.status_bytes_saved, r.hash, r.identical_to_source, r.normalised))
     }
 
     #[test]
     fn workers_write_the_same_strict_file_and_report() {
-        let dir =
-            std::env::temp_dir().join(format!("plumspirit-strict-workers-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plumspirit-strict-workers-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let src = dir.join("source.mid");
         let mut files = vec![rich()];
@@ -1036,10 +874,7 @@ mod worker_tests {
             }
         }
         let _ = fs::remove_dir_all(&dir);
-        assert!(
-            exported > 100,
-            "the cases exercise strict exports ({exported})"
-        );
+        assert!(exported > 100, "the cases exercise strict exports ({exported})");
     }
 
     const WINDOW_ALL: u64 = workers::WINDOW;

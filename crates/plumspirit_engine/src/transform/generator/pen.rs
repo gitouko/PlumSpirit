@@ -1,41 +1,33 @@
-//! The generators' pen (V09-S51, `docs/GENERATORS.md` "The pen"): shapes in
-//! note space — x = ticks, y = pitch rows (row r covers [r, r + 1), its
-//! centre is r + ½) — rasterized onto the resolution grid, straight into a
+//! The generators' pen (V09-S51, `docs/GENERATORS.md` "The pen"): shapes in note space — x = ticks, y = pitch rows (row
+//! r covers [r, r + 1), its centre is r + ½) — rasterized onto the resolution grid, straight into a
 //! [`Sink`]: a [`Counter`] (the exact preflight, nothing allocated) or an
 //! [`Emitter`] (the notes, into the run's `Output`). Both passes make the
 //! same calls in the same order, so the count is exact.
 //!
 //! Rules (deterministic):
-//! * a **stroke** (polyline) becomes one note per row each segment stays on:
-//!   the segment's x interval on that row, start and end rounded to the
-//!   grid, at least one step; consecutive pieces on one row with the same
-//!   brush merge (a horizontal line is one note, a diagonal a staircase, a
-//!   steep line one step per row);
-//! * a **fill** (polygon, even–odd) becomes one note per row interval of its
-//!   scanline at the row's centre;
+//! * a **stroke** (polyline) becomes one note per row each segment stays on: the segment's x interval on that row,
+//!   start and end rounded to the grid, at least one step; consecutive pieces on one row with the same brush merge (a
+//!   horizontal line is one note, a diagonal a staircase, a steep line one step per row);
+//! * a **fill** (polygon, even–odd) becomes one note per row interval of its scanline at the row's centre;
 //! * a **note** is one piece `[x0, x1)` on a row.
 //!
-//! Rows are clipped to one keyboard below and above the project's
-//! ([`Band`]): what lands outside the keyboard inside that band goes through
-//! the run's boundary policy; beyond it nothing is drawn, so a segment costs
-//! at most three keyboards of rows whatever its coordinates.
+//! Rows are clipped to one keyboard below and above the project's ([`Band`]): what lands outside the keyboard inside
+//! that band goes through the run's boundary policy; beyond it nothing is drawn, so a segment costs at most three
+//! keyboards of rows whatever its coordinates.
 //!
-//! **Maps** (V09-S52, shared by every generator — [`Maps`]): a [`RowMap`]
-//! moves each piece's row before it is merged (a fold back into a row range
-//! — wrap or reflect — then a snap onto a scale), a [`TimeMap`] pulls each
-//! finished note's start towards a musical grid by a strength, its length
-//! kept, and an [`Accent`] raises the velocity of notes near given points
-//! or beat lines. Maps never add a note (they move pieces; moved pieces may
-//! merge), so a shape's bound holds with any maps.
+//! **Maps** (V09-S52, shared by every generator — [`Maps`]): a [`RowMap`] moves each piece's row before it is merged (a
+//! fold back into a row range — wrap or reflect — then a snap onto a scale), a [`TimeMap`] pulls each finished note's
+//! start towards a musical grid by a strength, its length kept, and an [`Accent`] raises the velocity of notes near
+//! given points or beat lines. Maps never add a note (they move pieces; moved pieces may merge), so a shape's bound
+//! holds with any maps.
 
 use super::super::shared::fast_hash::FastMap;
 use super::super::shared::scale_lattice::Lattice;
 use super::super::{Output, TNote};
 use std::sync::Arc;
 
-/// How a piece of a shape plays: velocity, the part of each note kept
-/// (gate, 0 < g ≤ 1) and the subchannel as a position in the target track's
-/// subchannel table.
+/// How a piece of a shape plays: velocity, the part of each note kept (gate, 0 < g ≤ 1) and the subchannel as a
+/// position in the target track's subchannel table.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Brush {
     pub vel: u8,
@@ -45,14 +37,12 @@ pub struct Brush {
 
 /// Where finished notes go.
 pub trait Sink {
-    /// One note `[start, start + dur)` on row `row` (= pitch); false stops
-    /// drawing (the output is full or cancelled).
+    /// One note `[start, start + dur)` on row `row` (= pitch); false stops drawing (the output is full or cancelled).
     fn note(&mut self, start: i128, dur: i128, row: i64, brush: &Brush) -> bool;
 }
 
-/// Counts notes (the exact preflight; allocates nothing). Counting stops
-/// once `cap` is passed: such a run is refused anyway, so a huge request
-/// costs at most `cap` steps to refuse.
+/// Counts notes (the exact preflight; allocates nothing). Counting stops once `cap` is passed: such a run is refused
+/// anyway, so a huge request costs at most `cap` steps to refuse.
 #[derive(Clone, Copy, Debug)]
 pub struct Counter {
     pub notes: u64,
@@ -80,9 +70,8 @@ impl Sink for Counter {
     }
 }
 
-/// Emits notes into a run's `Output`: the template's track slot, release
-/// velocity and group; the brush's velocity and subchannel (its position in
-/// `subs`, the target track's table, modulo its length).
+/// Emits notes into a run's `Output`: the template's track slot, release velocity and group; the brush's velocity and
+/// subchannel (its position in `subs`, the target track's table, modulo its length).
 pub struct Emitter<'a> {
     pub out: &'a mut Output,
     pub tpl: TNote,
@@ -127,20 +116,17 @@ pub enum Fold {
     /// Modulo the range: the row above the top is the bottom row (a line
     /// leaving the top re-enters at the bottom — split at the seam).
     Wrap,
-    /// A triangle fold: the row above the top is the top row again, then
-    /// downwards (a line bounces off the edges; the continuous reflection
-    /// of row space at the range's edges).
+    /// A triangle fold: the row above the top is the top row again, then downwards (a line bounces off the edges; the
+    /// continuous reflection of row space at the range's edges).
     Reflect,
 }
 
-/// How far (in ranges) beyond a folded range a shape may reach: the clip
-/// band of a folding pen ([`RowMap::clip`]) — generators keep their travel
-/// inside it.
+/// How far (in ranges) beyond a folded range a shape may reach: the clip band of a folding pen ([`RowMap::clip`]) —
+/// generators keep their travel inside it.
 pub const FOLD_REACH: i64 = 9;
 
-/// The row map: every piece's row is folded into `lo ..= hi` (when asked),
-/// then snapped onto `scale` (when set; the nearest scale pitch, the lower
-/// one on a tie — `Lattice::nearest`). Identity by default.
+/// The row map: every piece's row is folded into `lo ..= hi` (when asked), then snapped onto `scale` (when set; the
+/// nearest scale pitch, the lower one on a tie — `Lattice::nearest`). Identity by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RowMap {
     pub fold: Fold,
@@ -174,26 +160,20 @@ impl RowMap {
         }
     }
 
-    /// The rows a segment is clipped to before mapping: `band` itself, or
-    /// for a fold [`FOLD_REACH`] ranges below and above the range (every
-    /// row there folds back into it), so a folded segment still costs a
-    /// bounded number of rows.
+    /// The rows a segment is clipped to before mapping: `band` itself, or for a fold [`FOLD_REACH`] ranges below and
+    /// above the range (every row there folds back into it), so a folded segment still costs a bounded number of rows.
     pub fn clip(&self, band: Band) -> Band {
         if self.fold == Fold::None {
             return band;
         }
         let n = (self.hi - self.lo + 1).max(1);
-        Band {
-            lo: self.lo - FOLD_REACH * n,
-            hi: self.hi + 1 + FOLD_REACH * n,
-        }
+        Band { lo: self.lo - FOLD_REACH * n, hi: self.hi + 1 + FOLD_REACH * n }
     }
 }
 
-/// The time map: each finished note's start pulled towards the nearest
-/// line of a `grid` (ticks; 0 or 1 = off) by `strength` (0 – 1), its length
-/// kept. The pull is rounded to the resolution grid; at full strength the
-/// start is the grid line itself.
+/// The time map: each finished note's start pulled towards the nearest line of a `grid` (ticks; 0 or 1 = off) by
+/// `strength` (0 – 1), its length kept. The pull is rounded to the resolution grid; at full strength the start is the
+/// grid line itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TimeMap {
     pub grid: u64,
@@ -227,10 +207,9 @@ impl TimeMap {
     }
 }
 
-/// Accents: a finished note (its whole extent, before the gate and the
-/// time map, on its mapped row) within `radius` grid units (a step across,
-/// a row up) of one of the points, or of a beat line (every `beat` ticks
-/// from tick 0; 0 = none), gets velocity `vel`.
+/// Accents: a finished note (its whole extent, before the gate and the time map, on its mapped row) within `radius`
+/// grid units (a step across, a row up) of one of the points, or of a beat line (every `beat` ticks from tick 0; 0 =
+/// none), gets velocity `vel`.
 #[derive(Clone, Debug, Default)]
 pub struct Accent {
     pub vel: u8,
@@ -244,13 +223,7 @@ pub struct Accent {
 impl Accent {
     /// Accents at `points` (note space, before the row map — moved through
     /// `map` like the notes) and at beat lines every `beat` ticks.
-    pub fn new(
-        vel: u8,
-        radius: f64,
-        beat: u64,
-        points: impl IntoIterator<Item = (f64, f64)>,
-        map: &RowMap,
-    ) -> Accent {
+    pub fn new(vel: u8, radius: f64, beat: u64, points: impl IntoIterator<Item = (f64, f64)>, map: &RowMap) -> Accent {
         let mut rows: FastMap<i64, Vec<(f64, f64)>> = FastMap::default();
         let mut count = 0;
         for (x, y) in points {
@@ -267,11 +240,7 @@ impl Accent {
         }
         Accent {
             vel: vel.clamp(1, 127),
-            radius: if radius.is_finite() {
-                radius.max(0.0)
-            } else {
-                0.0
-            },
+            radius: if radius.is_finite() { radius.max(0.0) } else { 0.0 },
             beat,
             rows,
             count,
@@ -283,8 +252,7 @@ impl Accent {
         self.count
     }
 
-    /// Whether the note `[start, end)` on `row` is accented (grid of `step`
-    /// ticks).
+    /// Whether the note `[start, end)` on `row` is accented (grid of `step` ticks).
     pub fn hits(&self, start: i128, end: i128, row: i64, step: i128) -> bool {
         let step = step.max(1) as f64;
         let reach = self.radius * step;
@@ -292,11 +260,7 @@ impl Accent {
             let b = i128::from(self.beat);
             let k0 = start.div_euclid(b) * b;
             let k1 = k0 + b;
-            let d = if k0 == start || k1 < end {
-                0
-            } else {
-                (start - k0).min(k1 - end)
-            };
+            let d = if k0 == start || k1 < end { 0 } else { (start - k0).min(k1 - end) };
             if d as f64 <= reach {
                 return true;
             }
@@ -326,8 +290,7 @@ impl Accent {
     }
 }
 
-/// The maps a pen applies ([`RowMap`], [`TimeMap`], [`Accent`]); identity
-/// by default.
+/// The maps a pen applies ([`RowMap`], [`TimeMap`], [`Accent`]); identity by default.
 #[derive(Clone, Debug, Default)]
 pub struct Maps {
     pub rows: RowMap,
@@ -335,8 +298,7 @@ pub struct Maps {
     pub accent: Option<Arc<Accent>>,
 }
 
-/// What a generator draws with (object-safe: the counting and the emitting
-/// pen are the same calls).
+/// What a generator draws with (object-safe: the counting and the emitting pen are the same calls).
 pub trait Draw {
     /// A polyline through `pts` (ticks, rows) with one brush. The stroke
     /// ends with it (a later shape never merges into it).
@@ -344,12 +306,10 @@ pub trait Draw {
     /// A polyline whose segment `i` (from `pts[i]` to `pts[i + 1]`) is drawn
     /// with `brushes[i]` (the last brush for the rest when shorter).
     fn stroke_with(&mut self, pts: &[(f64, f64)], brushes: &[Brush]) -> bool;
-    /// A part of a polyline drawn like [`Draw::stroke_with`] whose stroke
-    /// goes on: nothing ends with it (the piece open at its last point
-    /// merges with the next part's), so a polyline sent as parts sharing
-    /// their joints — the last with `stroke_with` — makes exactly the notes
-    /// of one call (V09-S60: a long stroke's pieces stay bounded in memory
-    /// and a capped count stops as soon as it passes the cap).
+    /// A part of a polyline drawn like [`Draw::stroke_with`] whose stroke goes on: nothing ends with it (the piece open
+    /// at its last point merges with the next part's), so a polyline sent as parts sharing their joints — the last with
+    /// `stroke_with` — makes exactly the notes of one call (V09-S60: a long stroke's pieces stay bounded in memory and
+    /// a capped count stops as soon as it passes the cap).
     fn stroke_part(&mut self, pts: &[(f64, f64)], brushes: &[Brush]) -> bool;
     /// A filled polygon (even–odd), scanned at each row's centre.
     fn fill(&mut self, poly: &[(f64, f64)], brush: Brush) -> bool;
@@ -364,8 +324,7 @@ struct Piece {
     end: i128,
     row: i64,
     brush: Brush,
-    /// The merged pieces' extent before rounding (ticks): the note is
-    /// rounded once from it, not piece by piece.
+    /// The merged pieces' extent before rounding (ticks): the note is rounded once from it, not piece by piece.
     lo: f64,
     hi: f64,
 }
@@ -376,8 +335,7 @@ pub struct Pen<S: Sink> {
     step: i128,
     /// The rows notes are written on.
     band: Band,
-    /// The rows segments are clipped to before the row map (`band` unless
-    /// the map folds, [`RowMap::clip`]).
+    /// The rows segments are clipped to before the row map (`band` unless the map folds, [`RowMap::clip`]).
     clip: Band,
     maps: Maps,
     open: Option<Piece>,
@@ -386,15 +344,7 @@ pub struct Pen<S: Sink> {
 
 impl<S: Sink> Pen<S> {
     pub fn new(sink: S, step: u64, band: Band) -> Pen<S> {
-        Pen {
-            sink,
-            step: i128::from(step.max(1)),
-            band,
-            clip: band,
-            maps: Maps::default(),
-            open: None,
-            xs: Vec::new(),
-        }
+        Pen { sink, step: i128::from(step.max(1)), band, clip: band, maps: Maps::default(), open: None, xs: Vec::new() }
     }
 
     /// The same pen applying `maps` to every piece / note.
@@ -405,17 +355,21 @@ impl<S: Sink> Pen<S> {
     }
 
     /// The sink, after the last piece was written.
+    /// v1.4: the sink itself, for notes made elsewhere (Tumours V2's
+    /// Spiderweb raster); nothing must be waiting to be merged.
+    pub fn sink_mut(&mut self) -> &mut S {
+        &mut self.sink
+    }
+
     pub fn finish(mut self) -> S {
         self.flush();
         self.sink
     }
 
-    /// The grid cells piece `[lo, hi]` covers: those whose centres it spans
-    /// (its ends rounded to the grid), or — spanning none — the cell
-    /// containing its middle (on a grid line, within 10⁻⁷ of a step: the
-    /// cell after it).
+    /// The grid cells piece `[lo, hi]` covers: those whose centres it spans (its ends rounded to the grid), or —
+    /// spanning none — the cell containing its middle (on a grid line, within 10⁻⁷ of a step: the cell after it).
     #[inline]
-    fn span(step: i128, lo: f64, hi: f64) -> (i128, i128) {
+    pub(super) fn span(step: i128, lo: f64, hi: f64) -> (i128, i128) {
         let s = Self::snap(step, lo);
         let e = Self::snap(step, hi);
         if e > s {
@@ -428,14 +382,12 @@ impl<S: Sink> Pen<S> {
         (c, c.saturating_add(step))
     }
 
-    /// `x` rounded to a grid of `step` ticks (saturating far outside the
-    /// tick range).
+    /// `x` rounded to a grid of `step` ticks (saturating far outside the tick range).
     #[inline]
     fn snap(step: i128, x: f64) -> i128 {
         let q = (x / step as f64).round();
         let q = if q.abs() < 4e18 {
-            // The same value through the hardware's 64-bit conversion (the
-            // 128-bit one is a slow library call).
+            // The same value through the hardware's 64-bit conversion (the 128-bit one is a slow library call).
             i128::from(q as i64)
         } else if q.is_finite() {
             q.clamp(-1e30, 1e30) as i128
@@ -445,18 +397,13 @@ impl<S: Sink> Pen<S> {
         q.saturating_mul(step)
     }
 
-    /// Writes the open piece (gate applied: the part kept from its start, at
-    /// least one tick).
+    /// Writes the open piece (gate applied: the part kept from its start, at least one tick).
     fn flush(&mut self) -> bool {
         let Some(o) = self.open.take() else {
             return true;
         };
         let len = (o.end - o.start).max(1);
-        let gate = if o.brush.gate.is_finite() {
-            o.brush.gate.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
+        let gate = if o.brush.gate.is_finite() { o.brush.gate.clamp(0.0, 1.0) } else { 1.0 };
         let dur = if gate >= 1.0 {
             // round(len × 1) = len (a full gate needs no float round trip).
             len
@@ -479,11 +426,7 @@ impl<S: Sink> Pen<S> {
 
     /// A piece `[xa, xb)` (either order) on `row` (before the row map).
     fn piece(&mut self, xa: f64, xb: f64, row: i64, brush: Brush) -> bool {
-        let row = if self.maps.rows.is_identity() {
-            row
-        } else {
-            self.maps.rows.map(row)
-        };
+        let row = if self.maps.rows.is_identity() { row } else { self.maps.rows.map(row) };
         if row < self.band.lo || row >= self.band.hi || !xa.is_finite() || !xb.is_finite() {
             return true;
         }
@@ -501,9 +444,8 @@ impl<S: Sink> Pen<S> {
                 (o.start, o.end) = Self::span(step, o.lo, o.hi);
                 return true;
             }
-            // A neighbour of another brush on the row (a stroke whose brush
-            // changes): the new piece keeps only what lies beyond it, so a
-            // stroke's consecutive pieces never overlap.
+            // A neighbour of another brush on the row (a stroke whose brush changes): the new piece keeps only what
+            // lies beyond it, so a stroke's consecutive pieces never overlap.
             if s < o.end && e > o.start {
                 if s >= o.start {
                     s = o.end;
@@ -518,25 +460,13 @@ impl<S: Sink> Pen<S> {
         if !self.flush() {
             return false;
         }
-        self.open = Some(Piece {
-            start: s,
-            end: e,
-            row,
-            brush,
-            lo: a,
-            hi: b,
-        });
+        self.open = Some(Piece { start: s, end: e, row, brush, lo: a, hi: b });
         true
     }
 
-    /// One segment: a piece per row it stays on (rows outside the band are
-    /// clipped away first).
+    /// One segment: a piece per row it stays on (rows outside the band are clipped away first).
     fn segment_controlled(
-        &mut self,
-        p0: (f64, f64),
-        p1: (f64, f64),
-        brush: Brush,
-        check: &mut impl FnMut() -> bool,
+        &mut self, p0: (f64, f64), p1: (f64, f64), brush: Brush, check: &mut impl FnMut() -> bool,
     ) -> bool {
         if !check() {
             return false;
@@ -555,11 +485,7 @@ impl<S: Sink> Pen<S> {
             }
         } else {
             let (t_lo, t_hi) = ((lo - y0) / dy, (hi - y0) / dy);
-            let (u, v) = if t_lo < t_hi {
-                (t_lo, t_hi)
-            } else {
-                (t_hi, t_lo)
-            };
+            let (u, v) = if t_lo < t_hi { (t_lo, t_hi) } else { (t_hi, t_lo) };
             ta = ta.max(u);
             tb = tb.min(v);
             if ta > tb {
@@ -604,30 +530,17 @@ impl<S: Sink> Pen<S> {
         true
     }
     /// Preflight the fill crossing workspace before an untrusted bounded call.
-    pub fn reserve_fill(
-        &mut self,
-        vertices: usize,
-    ) -> Result<(), std::collections::TryReserveError> {
+    pub fn reserve_fill(&mut self, vertices: usize) -> Result<(), std::collections::TryReserveError> {
         self.xs.try_reserve_exact(vertices)
     }
 
     /// Same native stroke/merging rules with bounded segment and row stop checks.
-    pub fn stroke_controlled(
-        &mut self,
-        pts: &[(f64, f64)],
-        brush: Brush,
-        mut check: impl FnMut() -> bool,
-    ) -> bool {
-        self.stroke_part_controlled(pts, std::slice::from_ref(&brush), &mut check)
-            && check()
-            && self.flush()
+    pub fn stroke_controlled(&mut self, pts: &[(f64, f64)], brush: Brush, mut check: impl FnMut() -> bool) -> bool {
+        self.stroke_part_controlled(pts, std::slice::from_ref(&brush), &mut check) && check() && self.flush()
     }
 
     fn stroke_part_controlled(
-        &mut self,
-        pts: &[(f64, f64)],
-        brushes: &[Brush],
-        check: &mut impl FnMut() -> bool,
+        &mut self, pts: &[(f64, f64)], brushes: &[Brush], check: &mut impl FnMut() -> bool,
     ) -> bool {
         if !check() {
             return false;
@@ -651,12 +564,7 @@ impl<S: Sink> Pen<S> {
     }
 
     /// Same native even-odd rasterizer with cooperative stop checks, including empty rows.
-    pub fn fill_controlled(
-        &mut self,
-        poly: &[(f64, f64)],
-        brush: Brush,
-        mut check: impl FnMut() -> bool,
-    ) -> bool {
+    pub fn fill_controlled(&mut self, poly: &[(f64, f64)], brush: Brush, mut check: impl FnMut() -> bool) -> bool {
         if !check() {
             return false;
         }
@@ -666,11 +574,7 @@ impl<S: Sink> Pen<S> {
         if poly.len() < 3 || poly.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
             return true;
         }
-        let (ymin, ymax) = poly
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
-                (a.min(p.1), b.max(p.1))
-            });
+        let (ymin, ymax) = poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.1), b.max(p.1)));
         // Rows whose centre r + ½ lies in [ymin, ymax), inside the clip band.
         let r0 = ((ymin - 0.5).ceil() as i64).max(self.clip.lo);
         let r1 = (((ymax - 0.5).ceil() as i64) - 1).min(self.clip.hi - 1);
@@ -750,23 +654,17 @@ mod tests {
         }
     }
 
-    const B: Brush = Brush {
-        vel: 100,
-        gate: 1.0,
-        sub: 0,
-    };
+    const B: Brush = Brush { vel: 100, gate: 1.0, sub: 0 };
 
     #[test]
     fn controlled_empty_fill_stops_and_preserves_preflight_workspace_for_reuse() {
         let mut p = Pen::new(Rec::default(), 1, Band { lo: 0, hi: 4096 });
         p.reserve_fill(4).unwrap();
         let mut checks = 0;
-        assert!(
-            !p.fill_controlled(&[(1., 0.), (1., 4096.), (1., 4096.)], B, || {
-                checks += 1;
-                checks < 10
-            })
-        );
+        assert!(!p.fill_controlled(&[(1., 0.), (1., 4096.), (1., 4096.)], B, || {
+            checks += 1;
+            checks < 10
+        }));
         assert_eq!(checks, 10);
         assert!(p.xs.capacity() >= 4);
         assert!(p.fill(&[(0., 0.), (4., 0.), (4., 2.), (0., 2.)], B));
@@ -802,20 +700,14 @@ mod tests {
         // Four rows over 480 ticks: 120 each.
         let mut p = pen();
         p.stroke(&[(0.0, 60.0), (480.0, 64.0)], B);
-        assert_eq!(
-            p.finish().0,
-            vec![(0, 120, 60), (120, 240, 61), (240, 360, 62), (360, 480, 63)]
-        );
+        assert_eq!(p.finish().0, vec![(0, 120, 60), (120, 240, 61), (240, 360, 62), (360, 480, 63)]);
         // Vertical: one step on every row, both directions.
         let mut p = pen();
         p.stroke(&[(240.0, 70.5), (240.0, 66.5)], B);
         let v = p.finish().0;
         assert_eq!(v.len(), 5);
         assert!(v.iter().all(|&(s, e, _)| (s, e) == (240, 360)));
-        assert_eq!(
-            v.iter().map(|x| x.2).collect::<Vec<_>>(),
-            vec![70, 69, 68, 67, 66]
-        );
+        assert_eq!(v.iter().map(|x| x.2).collect::<Vec<_>>(), vec![70, 69, 68, 67, 66]);
     }
 
     #[test]
@@ -852,45 +744,25 @@ mod tests {
         // Only rows −128 … 255 were drawn: the stroke crosses all 384 (one
         // step each, near its middle), the note on row 900 is not drawn.
         assert!(v.iter().all(|x| (-128..256).contains(&x.2)));
-        let stroke: Vec<_> = v
-            .iter()
-            .filter(|x| (49_000..51_000).contains(&x.0))
-            .collect();
+        let stroke: Vec<_> = v.iter().filter(|x| (49_000..51_000).contains(&x.0)).collect();
         assert_eq!(stroke.len(), 384);
     }
 
     #[test]
     fn row_maps_wrap_reflect_and_snap_onto_a_scale() {
-        let wrap = RowMap {
-            fold: Fold::Wrap,
-            lo: 60,
-            hi: 63,
-            scale: None,
-        };
+        let wrap = RowMap { fold: Fold::Wrap, lo: 60, hi: 63, scale: None };
         // Rows 60 … 63 repeat every four rows, both ways.
         let w: Vec<i64> = (56..70).map(|r| wrap.map(r)).collect();
-        assert_eq!(
-            w,
-            vec![60, 61, 62, 63, 60, 61, 62, 63, 60, 61, 62, 63, 60, 61]
-        );
-        let refl = RowMap {
-            fold: Fold::Reflect,
-            ..wrap
-        };
+        assert_eq!(w, vec![60, 61, 62, 63, 60, 61, 62, 63, 60, 61, 62, 63, 60, 61]);
+        let refl = RowMap { fold: Fold::Reflect, ..wrap };
         // The edge rows repeat: 60 61 62 63 63 62 61 60 60 61 …
         let r: Vec<i64> = (60..72).map(|r| refl.map(r)).collect();
         assert_eq!(r, vec![60, 61, 62, 63, 63, 62, 61, 60, 60, 61, 62, 63]);
         assert_eq!(refl.map(59), 60);
         assert_eq!(refl.map(55), 63);
         // C major: C♯ (61) → C (tie: the lower), D♯ (63) → D, F♯ → F.
-        let major = RowMap {
-            scale: Some(Lattice::from_mask(0b1010_1011_0101)),
-            ..RowMap::default()
-        };
-        assert_eq!(
-            [60, 61, 62, 63, 64, 66, 71].map(|r| major.map(r)),
-            [60, 60, 62, 62, 64, 65, 71]
-        );
+        let major = RowMap { scale: Some(Lattice::from_mask(0b1010_1011_0101)), ..RowMap::default() };
+        assert_eq!([60, 61, 62, 63, 64, 66, 71].map(|r| major.map(r)), [60, 60, 62, 62, 64, 65, 71]);
         assert!(RowMap::default().is_identity() && !major.is_identity());
         // A fold clips segments to its reach, not the band.
         assert_eq!(wrap.clip(Band::around(128)), Band { lo: 24, hi: 100 });
@@ -900,25 +772,14 @@ mod tests {
     #[test]
     fn a_folded_stroke_stays_in_its_range_and_a_scale_merges_rows() {
         // A line over 8 rows (60 → 68) folded into 60 … 63.
-        let maps = |fold| Maps {
-            rows: RowMap {
-                fold,
-                lo: 60,
-                hi: 63,
-                scale: None,
-            },
-            ..Maps::default()
-        };
+        let maps = |fold| Maps { rows: RowMap { fold, lo: 60, hi: 63, scale: None }, ..Maps::default() };
         let draw = |m: Maps| {
             let mut p = pen().with_maps(m);
             p.stroke(&[(0.0, 60.0), (960.0, 68.0)], B);
             p.finish().0
         };
         let rows = |v: &[(i128, i128, i64)]| v.iter().map(|x| x.2).collect::<Vec<_>>();
-        assert_eq!(
-            rows(&draw(maps(Fold::Wrap))),
-            vec![60, 61, 62, 63, 60, 61, 62, 63]
-        );
+        assert_eq!(rows(&draw(maps(Fold::Wrap))), vec![60, 61, 62, 63, 60, 61, 62, 63]);
         // Reflect: the two pieces on row 63 touch and merge (one note).
         let r = draw(maps(Fold::Reflect));
         assert_eq!(rows(&r), vec![60, 61, 62, 63, 62, 61, 60]);
@@ -933,64 +794,33 @@ mod tests {
         let mut p = pen().with_maps(maps(Fold::Wrap));
         p.stroke(&[(0.0, 300.0), (960.0, 330.5)], B);
         assert!(p.finish().0.is_empty());
-        // Scale snap: the staircase over C … E in C major is C C D D E —
-        // pieces snapped onto one row merge.
+        // Scale snap: the staircase over C … E in C major is C C D D E — pieces snapped onto one row merge.
         let mut p = pen().with_maps(Maps {
-            rows: RowMap {
-                scale: Some(Lattice::from_mask(0b1010_1011_0101)),
-                ..RowMap::default()
-            },
+            rows: RowMap { scale: Some(Lattice::from_mask(0b1010_1011_0101)), ..RowMap::default() },
             ..Maps::default()
         });
         p.stroke(&[(0.0, 60.0), (600.0, 65.0)], B);
-        assert_eq!(
-            p.finish().0,
-            vec![(0, 240, 60), (240, 480, 62), (480, 600, 64)]
-        );
+        assert_eq!(p.finish().0, vec![(0, 240, 60), (240, 480, 62), (480, 600, 64)]);
     }
 
     #[test]
     fn a_time_map_pulls_starts_towards_the_grid_and_keeps_lengths() {
-        let t = TimeMap {
-            grid: 960,
-            strength: 0.5,
-        };
+        let t = TimeMap { grid: 960, strength: 0.5 };
         // 360 → the line at 0: pull −360 × ½ = −180 = −1.5 steps, rounded
         // away from zero to −2 steps → 120; 600 → 960: +180 → +240 = 840.
         assert_eq!(t.map(360, 120), 120);
         assert_eq!(t.map(600, 120), 840);
         assert_eq!(t.map(480, 120), 720); // half way: forwards
         let full = TimeMap { strength: 1.0, ..t };
-        assert_eq!(
-            [0, 120, 470, 481, -100].map(|s| full.map(s, 120)),
-            [0, 0, 0, 960, 0]
-        );
-        assert!(
-            TimeMap::default().is_identity()
-                && TimeMap {
-                    grid: 1,
-                    strength: 1.0
-                }
-                .is_identity()
-        );
+        assert_eq!([0, 120, 470, 481, -100].map(|s| full.map(s, 120)), [0, 0, 0, 960, 0]);
+        assert!(TimeMap::default().is_identity() && TimeMap { grid: 1, strength: 1.0 }.is_identity());
         // Through a pen: starts move, lengths stay; the count is the same.
-        let mut p = pen().with_maps(Maps {
-            time: full,
-            ..Maps::default()
-        });
+        let mut p = pen().with_maps(Maps { time: full, ..Maps::default() });
         p.stroke(&[(0.0, 60.0), (480.0, 64.0)], B);
-        assert_eq!(
-            p.finish().0,
-            vec![(0, 120, 60), (0, 120, 61), (0, 120, 62), (0, 120, 63)]
-        );
+        assert_eq!(p.finish().0, vec![(0, 120, 60), (0, 120, 61), (0, 120, 62), (0, 120, 63)]);
         let mut c = Pen::new(Counter::default(), 120, Band::around(128)).with_maps(Maps {
             time: full,
-            rows: RowMap {
-                fold: Fold::Reflect,
-                lo: 60,
-                hi: 61,
-                scale: None,
-            },
+            rows: RowMap { fold: Fold::Reflect, lo: 60, hi: 61, scale: None },
             accent: None,
         });
         c.stroke(&[(0.0, 60.0), (480.0, 64.0)], B);
@@ -1020,8 +850,7 @@ mod tests {
         assert!(!a.hits(840, 960, 62, 120)); // two steps after
         assert!(a.hits(600, 720, 63, 120)); // half a row above
         assert!(!a.hits(600, 720, 64, 120)); // 1.5 rows above
-        // Beat lines every 960 ticks, radius 0: a note containing or
-        // touching one.
+        // Beat lines every 960 ticks, radius 0: a note containing or touching one.
         let b = Accent::new(110, 0.0, 960, [], &rows);
         assert!(b.hits(960, 1080, 60, 120) && b.hits(900, 1000, 60, 120));
         assert!(b.hits(840, 960, 60, 120));
@@ -1032,17 +861,9 @@ mod tests {
             ..Maps::default()
         });
         p.stroke(&[(0.0, 60.0), (480.0, 64.0)], B);
-        assert_eq!(
-            p.finish().0,
-            vec![(0, 60, 100), (120, 61, 100), (240, 62, 127), (360, 63, 100)]
-        );
+        assert_eq!(p.finish().0, vec![(0, 60, 100), (120, 61, 100), (240, 62, 127), (360, 63, 100)]);
         // Points are moved through the row map like the notes.
-        let fold = RowMap {
-            fold: Fold::Wrap,
-            lo: 60,
-            hi: 63,
-            scale: None,
-        };
+        let fold = RowMap { fold: Fold::Wrap, lo: 60, hi: 63, scale: None };
         let c = Accent::new(127, 0.0, 0, [(0.0, 64.5)], &fold);
         assert!(c.hits(0, 120, 60, 120) && !c.hits(0, 120, 64, 120));
     }
@@ -1060,9 +881,8 @@ mod tests {
 
     #[test]
     fn a_stroke_sent_in_parts_sharing_their_joints_makes_the_notes_of_one_call() {
-        // A wandering polyline with a brush per segment: runs of equal
-        // brushes (pieces merge across a joint) and changes (neighbours
-        // trimmed), flat and steep segments.
+        // A wandering polyline with a brush per segment: runs of equal brushes (pieces merge across a joint) and
+        // changes (neighbours trimmed), flat and steep segments.
         let mut pts = Vec::new();
         let mut brushes = Vec::new();
         let mut s = 0x2545_F491_4F6C_DD1Du64;
@@ -1078,11 +898,7 @@ mod tests {
             x += (next() % 400) as f64;
             y = (y + (next() % 7) as f64 - 3.0).clamp(0.0, 127.9);
             let v = (next() % 3) as u8;
-            brushes.push(Brush {
-                vel: 90 + v,
-                gate: if i % 5 == 0 { 0.5 } else { 1.0 },
-                sub: 0,
-            });
+            brushes.push(Brush { vel: 90 + v, gate: if i % 5 == 0 { 0.5 } else { 1.0 }, sub: 0 });
         }
         pts.push((x, y));
         let whole = {

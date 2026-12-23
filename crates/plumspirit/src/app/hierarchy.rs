@@ -1,10 +1,8 @@
-//! Track tree (v0.5): subtracks, the collapsible track list, subtree deletion and
-//! the Onion Skin layer order.
+//! Track tree (v0.5): subtracks, the collapsible track list, subtree deletion and the Onion Skin layer order.
 //!
-//! The document stores tracks depth first with parent ids (see the engine's
-//! `PlumDocument::tree_rows`); the track list shows a flattened, virtualized
-//! view of it. Collapsing is view state only: it never mutes, hides from
-//! playback or export, or changes the document.
+//! The document stores tracks depth first with parent ids (see the engine's `PlumDocument::tree_rows`); the track list
+//! shows a flattened, virtualized view of it. Collapsing is view state only: it never mutes, hides from playback or
+//! export, or changes the document.
 
 use super::PlumSpiritApp;
 use super::dialogs::Dialog;
@@ -13,9 +11,7 @@ use crate::ui::status_bar::StatusKind;
 use plumspirit_engine::history::{Operation, Outcome};
 use plumspirit_engine::midi::group_digits;
 use plumspirit_engine::model::project::{DensityBasis, OnionOrder, OnionRanking};
-use plumspirit_engine::model::{
-    ContentId, ContentRef, NoteStore, OnionConfig, PlumDocument, TrackId,
-};
+use plumspirit_engine::model::{ContentId, ContentRef, NoteStore, OnionConfig, PlumDocument, TrackId};
 use plumspirit_engine::view::tiles::SourcePlace;
 use std::collections::HashSet;
 
@@ -30,15 +26,13 @@ pub struct TreeRow {
     pub collapsed: bool,
     /// 1-based position among its siblings (labels of unnamed tracks).
     pub ordinal: u32,
-    /// v0.8: a folder header row (`folder` is its id; `ordinal` its number of
-    /// top-level tracks).
+    /// v0.8: a folder header row (`folder` is its id; `ordinal` its number of top-level tracks).
     pub header: bool,
     /// v0.8: the folder this row belongs to (0: none).
     pub folder: u32,
 }
 
-/// The visible rows, rebuilt only when the tree or the collapse state changes
-/// (never per frame).
+/// The visible rows, rebuilt only when the tree or the collapse state changes (never per frame).
 #[derive(Default)]
 pub struct TreeCache {
     key: Option<(u64, u64, u64)>,
@@ -50,19 +44,9 @@ pub struct TreeCache {
 }
 
 impl TreeCache {
-    /// Visible rows for `doc` with the given collapsed tracks. O(tracks) when
-    /// rebuilt, free otherwise.
-    pub fn rows(
-        &mut self,
-        doc: &PlumDocument,
-        generation: u64,
-        collapsed: &HashSet<TrackId>,
-    ) -> &[TreeRow] {
-        let key = (
-            generation,
-            doc.structure_revision() ^ (doc.layout_revision() << 32),
-            self.collapse_revision,
-        );
+    /// Visible rows for `doc` with the given collapsed tracks. O(tracks) when rebuilt, free otherwise.
+    pub fn rows(&mut self, doc: &PlumDocument, generation: u64, collapsed: &HashSet<TrackId>) -> &[TreeRow] {
+        let key = (generation, doc.structure_revision() ^ (doc.layout_revision() << 32), self.collapse_revision);
         if self.key != Some(key) {
             self.ordinals = doc.track_ordinals();
             self.rows = visible_rows(doc, collapsed, &self.ordinals);
@@ -72,9 +56,8 @@ impl TreeCache {
     }
 }
 
-/// Notes each track plays through its clips (B1-0095), rebuilt only when a
-/// placement or a placed content changes (`analysis_revision`), never per
-/// frame.
+/// Notes each track plays through its clips (B1-0095), rebuilt only when a placement or a placed content changes
+/// (`analysis_revision`), never per frame.
 #[derive(Default)]
 pub struct NoteCountCache {
     key: Option<(u64, u64)>,
@@ -92,15 +75,10 @@ impl NoteCountCache {
     }
 }
 
-/// Flattened visible rows: children of a collapsed track are skipped
-/// (iterative). v0.8: a folder header precedes each run of its top-level
-/// tracks (hidden while the folder is collapsed); empty folders are shown
-/// before their anchor track or at the end.
-pub fn visible_rows(
-    doc: &PlumDocument,
-    collapsed: &HashSet<TrackId>,
-    ordinals: &[u32],
-) -> Vec<TreeRow> {
+/// Flattened visible rows: children of a collapsed track are skipped (iterative). v0.8: a folder header precedes each
+/// run of its top-level tracks (hidden while the folder is collapsed); empty folders are shown before their anchor
+/// track or at the end.
+pub fn visible_rows(doc: &PlumDocument, collapsed: &HashSet<TrackId>, ordinals: &[u32]) -> Vec<TreeRow> {
     let tree = doc.tree_rows();
     let folders = &doc.project().folders;
     let folded = &doc.project().folders_collapsed;
@@ -124,11 +102,8 @@ pub fn visible_rows(
         header: true,
         folder: id,
     };
-    let empty: Vec<&plumspirit_engine::model::FolderInfo> = folders
-        .folders()
-        .iter()
-        .filter(|f| !counts.contains_key(&f.id))
-        .collect();
+    let empty: Vec<&plumspirit_engine::model::FolderInfo> =
+        folders.folders().iter().filter(|f| !counts.contains_key(&f.id)).collect();
     let mut shown_empty: HashSet<u32> = HashSet::new();
     // Depth below which rows are hidden (a collapsed ancestor's depth).
     let mut hide_below: Option<u32> = None;
@@ -183,21 +158,18 @@ pub fn visible_rows(
     out
 }
 
-/// Onion Skin layer order, cached per (sources, view range, note revisions);
-/// ranked with hysteresis (`OnionRanking`, v0.8 §116 – §118) so the front
-/// layer never flickers. Since v0.9 V09-S11 also where each Onion track's
-/// clips play ([`OnionOrderCache::places`]), resolved once per clip layout.
+/// Onion Skin layer order, cached per (sources, view range, note revisions); ranked with hysteresis (`OnionRanking`,
+/// v0.8 §116 – §118) so the front layer never flickers. Since v0.9 V09-S11 also where each Onion track's clips play
+/// ([`OnionOrderCache::places`]), resolved once per clip layout.
 ///
-/// B1-0151: a moving view keeps the order it had until the view rests
-/// ([`VIEW_REST`]): each new order is a new Onion picture whose tiles are
-/// rebuilt, and re-ranking every few frames of a pan or zoom over dense
-/// notes kept the Onion under the loading placeholder (owner's Hypernova).
+/// B1-0151: a moving view keeps the order it had until the view rests ([`VIEW_REST`]): each new order is a new Onion
+/// picture whose tiles are rebuilt, and re-ranking every few frames of a pan or zoom over dense notes kept the Onion
+/// under the loading placeholder (owner's Hypernova).
 #[derive(Default)]
 pub struct OnionOrderCache {
     /// What the order was ranked for, without the view range.
     key: Option<u64>,
-    /// The view range (1/64 of its width) the order was ranked for, the
-    /// range seen last and since when.
+    /// The view range (1/64 of its width) the order was ranked for, the range seen last and since when.
     ranked_range: Option<(u64, u64)>,
     seen_range: Option<((u64, u64), std::time::Instant)>,
     order: Vec<usize>,
@@ -209,9 +181,8 @@ pub struct OnionOrderCache {
 /// re-ranks and the dense tiles build the shown zoom level).
 pub use crate::piano_roll::dense::VIEW_REST;
 
-/// What the cached placements were resolved for: the project, its clip
-/// table and its track list (any change to a placement, an owned content's
-/// existence or a track index changes one of them).
+/// What the cached placements were resolved for: the project, its clip table and its track list (any change to a
+/// placement, an owned content's existence or a track index changes one of them).
 type PlacesKey = (u64, u64, u64);
 
 /// One clip of an Onion track (V09-S11): its content and where it plays.
@@ -221,8 +192,7 @@ pub struct OnionPlace {
     pub place: SourcePlace,
 }
 
-/// A clip's content: a track's own notes (by index, valid for the cached
-/// track list) or an owned content.
+/// A clip's content: a track's own notes (by index, valid for the cached track list) or an owned content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnionContent {
     Track(usize),
@@ -239,19 +209,13 @@ impl OnionContent {
 }
 
 impl OnionOrderCache {
-    /// Every track's clips as Onion sources (`placed_contents_by_track`),
-    /// rebuilt only when the clip layout, the track list or the project
-    /// changes — never per frame (V09-S11: one pass over 10,000 clips
-    /// costs about 0.7 ms).
+    /// Every track's clips as Onion sources (`placed_contents_by_track`), rebuilt only when the clip layout, the track
+    /// list or the project changes — never per frame (V09-S11: one pass over 10,000 clips costs about 0.7 ms).
     pub fn places(&mut self, doc: &PlumDocument, generation: u64) -> &[Vec<OnionPlace>] {
         let key = (generation, doc.clips().revision(), doc.structure_revision());
         if self.places.as_ref().is_none_or(|(k, _)| *k != key) {
-            let index: std::collections::HashMap<TrackId, usize> = doc
-                .tracks()
-                .iter()
-                .enumerate()
-                .map(|(i, t)| (t.id(), i))
-                .collect();
+            let index: std::collections::HashMap<TrackId, usize> =
+                doc.tracks().iter().enumerate().map(|(i, t)| (t.id(), i)).collect();
             let by_track = doc
                 .placed_contents_by_track()
                 .into_iter()
@@ -262,10 +226,7 @@ impl OnionOrderCache {
                                 ContentRef::Track(t) => OnionContent::Track(*index.get(&t)?),
                                 ContentRef::Owned(c) => OnionContent::Owned(c),
                             };
-                            Some(OnionPlace {
-                                content,
-                                place: SourcePlace::of(&pc.placement),
-                            })
+                            Some(OnionPlace { content, place: SourcePlace::of(&pc.placement) })
                         })
                         .collect()
                 })
@@ -275,19 +236,13 @@ impl OnionOrderCache {
         self.places.as_ref().map_or(&[], |(_, v)| v.as_slice())
     }
 
-    /// Ghost sources in drawing order (back to front). Density uses the notes
-    /// that start in the visible range (two binary searches per chunk, no note
-    /// visited) or the whole track, per the project's setting; small density
-    /// changes keep the shown order, ties go by TrackId. Project order
-    /// returns `sources` unchanged. `t0 ..= t1` is song time; with clips
-    /// (`placed[k]`: the clips of `sources[k]`, V09-S11) a track's density
-    /// is that of the notes its clips play there, else of its own notes.
+    /// Ghost sources in drawing order (back to front). Density uses the notes that start in the visible range (two
+    /// binary searches per chunk, no note visited) or the whole track, per the project's setting; small density changes
+    /// keep the shown order, ties go by TrackId. Project order returns `sources` unchanged. `t0 ..= t1` is song time;
+    /// with clips (`placed[k]`: the clips of `sources[k]`, V09-S11) a track's density is that of the notes its clips
+    /// play there, else of its own notes.
     pub fn order(
-        &mut self,
-        doc: &PlumDocument,
-        sources: &[usize],
-        cfg: &OnionConfig,
-        (t0, t1): (u64, u64),
+        &mut self, doc: &PlumDocument, sources: &[usize], cfg: &OnionConfig, (t0, t1): (u64, u64),
         placed: Option<&[&[OnionSource<'_>]]>,
     ) -> Vec<usize> {
         if cfg.order == OnionOrder::Project || sources.len() < 2 {
@@ -320,8 +275,7 @@ impl OnionOrderCache {
                     if self.seen_range.is_none_or(|(s, _)| s != r) {
                         self.seen_range = Some((r, now));
                     }
-                    self.seen_range
-                        .is_some_and(|(_, since)| now.duration_since(since) >= VIEW_REST)
+                    self.seen_range.is_some_and(|(_, since)| now.duration_since(since) >= VIEW_REST)
                 }
                 _ => false,
             };
@@ -333,12 +287,8 @@ impl OnionOrderCache {
                     Some(srcs) => srcs
                         .iter()
                         .map(|s| match cfg.density {
-                            DensityBasis::VisibleRange => {
-                                s.place.count_starting_in(s.store, t0, t1)
-                            }
-                            DensityBasis::WholeTrack => {
-                                s.place.count_starting_in(s.store, 0, u64::MAX)
-                            }
+                            DensityBasis::VisibleRange => s.place.count_starting_in(s.store, t0, t1),
+                            DensityBasis::WholeTrack => s.place.count_starting_in(s.store, 0, u64::MAX),
                         })
                         .sum(),
                     None => doc.track(i).map_or(0, |t| match cfg.density {
@@ -347,10 +297,8 @@ impl OnionOrderCache {
                     }),
                 })
                 .collect();
-            let ids: Vec<TrackId> = sources
-                .iter()
-                .map(|&i| doc.track(i).map_or(TrackId(u32::MAX), |t| t.id()))
-                .collect();
+            let ids: Vec<TrackId> =
+                sources.iter().map(|&i| doc.track(i).map_or(TrackId(u32::MAX), |t| t.id())).collect();
             self.order = self.ranking.order(cfg.order, sources, &ids, &counts);
             self.key = Some(key);
             self.ranked_range = range;
@@ -359,9 +307,8 @@ impl OnionOrderCache {
         self.order.clone()
     }
 
-    /// When a held order is due to be re-ranked (the view moved and has not
-    /// rested yet): the caller repaints then, so a view that stopped gets
-    /// its order without another input.
+    /// When a held order is due to be re-ranked (the view moved and has not rested yet): the caller repaints then, so a
+    /// view that stopped gets its order without another input.
     pub fn rerank_due(&self) -> Option<std::time::Instant> {
         match (self.ranked_range, self.seen_range) {
             (Some(r), Some((s, since))) if r != s => Some(since + VIEW_REST),
@@ -378,8 +325,7 @@ impl PlumSpiritApp {
         self.tree_rows.collapse_revision += 1;
     }
 
-    /// Adds `count` subtracks to the track at `parent` (one undo step) and makes
-    /// the first new one active.
+    /// Adds `count` subtracks to the track at `parent` (one undo step) and makes the first new one active.
     pub(super) fn add_subtracks(&mut self, parent: usize, count: usize) {
         let Some(doc) = self.doc() else {
             return;
@@ -412,14 +358,12 @@ impl PlumSpiritApp {
             } else {
                 format!("Added {} subtracks", group_digits(count as u64))
             };
-            self.tasks
-                .finish(label.clone(), started, super::tasks::TaskOutcome::Done);
+            self.tasks.finish(label.clone(), started, super::tasks::TaskOutcome::Done);
             self.set_status(format!("{label}."), StatusKind::Success);
         }
     }
 
-    /// The name the track list shows for track `i` ("Track 3", "Subtrack 2" or
-    /// its own name).
+    /// The name the track list shows for track `i` ("Track 3", "Subtrack 2" or its own name).
     pub(super) fn track_display_name(&self, i: usize) -> String {
         self.doc().map(|d| d.track_label(i)).unwrap_or_default()
     }
@@ -450,11 +394,7 @@ impl PlumSpiritApp {
             }
             tracks += end - index;
         }
-        let name = if roots.len() == 1 {
-            doc.track_label(roots[0])
-        } else {
-            format!("{} tracks", roots.len())
-        };
+        let name = if roots.len() == 1 { doc.track_label(roots[0]) } else { format!("{} tracks", roots.len()) };
         Some(Dialog::DeleteTrack {
             roots: roots.to_vec(),
             name,
@@ -479,8 +419,7 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Solo a track together with all of its subtracks (every other track is
-    /// un-soloed).
+    /// Solo a track together with all of its subtracks (every other track is un-soloed).
     pub(super) fn solo_subtree(&mut self, index: usize) {
         let Some(d) = self.doc_mut() else {
             return;
@@ -504,22 +443,8 @@ mod tests {
         let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 960);
         let mut h = History::default();
         h.apply(&mut d, Operation::AddTrack).unwrap();
-        h.apply(
-            &mut d,
-            Operation::AddSubtracks {
-                parent: 0,
-                count: 3,
-            },
-        )
-        .unwrap();
-        h.apply(
-            &mut d,
-            Operation::AddSubtracks {
-                parent: 1,
-                count: 2,
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 3 }).unwrap();
+        h.apply(&mut d, Operation::AddSubtracks { parent: 1, count: 2 }).unwrap();
         d
     }
 
@@ -541,10 +466,7 @@ mod tests {
         assert_eq!(idx, vec![0, 6]);
         // Collapsing a track without children changes nothing.
         let leaf = d.track(6).unwrap().id();
-        assert_eq!(
-            visible_rows(&d, &HashSet::from([leaf]), &d.track_ordinals()).len(),
-            7
-        );
+        assert_eq!(visible_rows(&d, &HashSet::from([leaf]), &d.track_ordinals()).len(), 7);
         let mut cache = TreeCache::default();
         let c = HashSet::new();
         assert_eq!(cache.rows(&d, 1, &c).len(), 7);
@@ -563,8 +485,7 @@ mod tests {
         let (op, e) = plan_create(&d, &[], "Empty", anchor).unwrap();
         h.apply(&mut d, op).unwrap();
         let rows = visible_rows(&d, &HashSet::new(), &d.track_ordinals());
-        let shape: Vec<(bool, usize, u32)> =
-            rows.iter().map(|r| (r.header, r.index, r.folder)).collect();
+        let shape: Vec<(bool, usize, u32)> = rows.iter().map(|r| (r.header, r.index, r.folder)).collect();
         assert_eq!(
             shape,
             vec![
@@ -590,34 +511,22 @@ mod tests {
         let (op, g) = plan_create(&d, &[0], "Big", None).unwrap();
         h.apply(&mut d, op).unwrap();
         let rows = visible_rows(&d, &HashSet::new(), &d.track_ordinals());
-        assert!(
-            rows.iter()
-                .filter(|r| !r.header && r.index <= 5)
-                .all(|r| r.folder == g)
-        );
+        assert!(rows.iter().filter(|r| !r.header && r.index <= 5).all(|r| r.folder == g));
     }
 
     #[test]
     fn a_thousand_subtracks_build_rows_quickly() {
         let mut d = PlumDocument::new_project("t".into(), Bpm::DEFAULT, 960);
         let mut h = History::default();
-        h.apply(
-            &mut d,
-            Operation::AddSubtracks {
-                parent: 0,
-                count: 1000,
-            },
-        )
-        .unwrap();
+        h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 1000 }).unwrap();
         let t = std::time::Instant::now();
         let rows = visible_rows(&d, &HashSet::new(), &d.track_ordinals());
         assert_eq!(rows.len(), 1001);
         assert!(t.elapsed() < std::time::Duration::from_millis(50));
     }
 
-    /// §225 through the app's cache: tracks with 1,000 / 5,000 / 10,000 notes
-    /// in view; Dense First keeps C in front and Sparse First A, over hundreds
-    /// of frames of small pans (visible counts change every frame).
+    /// §225 through the app's cache: tracks with 1,000 / 5,000 / 10,000 notes in view; Dense First keeps C in front and
+    /// Sparse First A, over hundreds of frames of small pans (visible counts change every frame).
     #[test]
     fn onion_order_cache_keeps_the_front_layer_while_panning() {
         use plumspirit_engine::model::project::OnionOrder;
@@ -632,27 +541,16 @@ mod tests {
                 .map(|k| NoteRecord {
                     start_tick: k * step,
                     duration_ticks: step.max(2) / 2,
-                    attrs: NoteAttrs::new((k % 90) as u8, 100, 0, 64, NoteOffKind::NoteOff)
-                        .unwrap(),
+                    attrs: NoteAttrs::new((k % 90) as u8, 100, 0, 64, NoteOffKind::NoteOff).unwrap(),
                     sub: SubchannelId(0),
                     group: 0,
                 })
                 .collect();
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         }
         let sources = [1usize, 2, 3];
-        for (order, front) in [
-            (OnionOrder::DenseFirst, 3usize),
-            (OnionOrder::SparseFirst, 1),
-        ] {
-            let cfg = OnionConfig {
-                order,
-                ..OnionConfig::default()
-            };
+        for (order, front) in [(OnionOrder::DenseFirst, 3usize), (OnionOrder::SparseFirst, 1)] {
+            let cfg = OnionConfig { order, ..OnionConfig::default() };
             let mut cache = OnionOrderCache::default();
             let mut shown: Option<Vec<usize>> = None;
             for frame in 0..400u64 {
@@ -667,10 +565,9 @@ mod tests {
         }
     }
 
-    /// B1-0151: a moving view keeps its Onion order (each new order is a new
-    /// Onion picture to rebuild); once the view rests for [`VIEW_REST`] the
-    /// order follows what is in view, and `rerank_due` tells the app when to
-    /// repaint for it.
+    /// B1-0151: a moving view keeps its Onion order (each new order is a new Onion picture to rebuild); once the view
+    /// rests for [`VIEW_REST`] the order follows what is in view, and `rerank_due` tells the app when to repaint for
+    /// it.
     #[test]
     fn a_moving_view_holds_the_onion_order_until_it_rests() {
         use plumspirit_engine::model::project::OnionOrder;
@@ -690,11 +587,7 @@ mod tests {
                     )
                 })
                 .collect();
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         }
         let sources = [1usize, 2, 3];
         let cfg = OnionConfig {
@@ -704,10 +597,7 @@ mod tests {
         };
         let mut cache = OnionOrderCache::default();
         let front = |o: Vec<usize>| *o.last().unwrap();
-        assert_eq!(
-            front(cache.order(&d, &sources, &cfg, (0, 100_000), None)),
-            1
-        );
+        assert_eq!(front(cache.order(&d, &sources, &cfg, (0, 100_000), None)), 1);
         assert_eq!(cache.rerank_due(), None);
         // Panned to track 3's notes: held while moving.
         for t0 in [150_000u64, 180_000, 200_000] {
@@ -721,39 +611,24 @@ mod tests {
         assert_eq!(cache.rerank_due(), None);
     }
 
-    /// B1-0095: the panel counts follow a clip moved to a subtrack, its undo
-    /// and a note edit inside the moved content — the cache never shows the
-    /// stale own-content count.
+    /// B1-0095: the panel counts follow a clip moved to a subtrack, its undo and a note edit inside the moved content —
+    /// the cache never shows the stale own-content count.
     #[test]
     fn note_counts_follow_clips_between_tracks_and_refresh_on_every_change() {
         use plumspirit_engine::editor::clips::move_clips;
         use plumspirit_engine::model::{ClipId, NoteAttrs, NoteOffKind, NoteRecord};
         let mut d = tree();
         let mut h = History::default();
-        let note = |t: u64| {
-            NoteRecord::new(
-                t,
-                60,
-                NoteAttrs::new(60, 90, 0, 0, NoteOffKind::NoteOff).unwrap(),
-            )
-        };
+        let note = |t: u64| NoteRecord::new(t, 60, NoteAttrs::new(60, 90, 0, 0, NoteOffKind::NoteOff).unwrap());
         let recs: Vec<NoteRecord> = (0..50u64).map(|k| note(k * 120)).collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         let mut cache = NoteCountCache::default();
         assert_eq!(cache.counts(&d, 1)[..2], [50, 0]);
         let t0 = d.track(0).unwrap().id();
         let op = move_clips(&d, &[(ClipId::Primary(t0), 1, 0)]).unwrap();
         h.apply(&mut d, op).unwrap();
         assert_eq!(cache.counts(&d, 1)[..2], [0, 50]);
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[note(99_999)], false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(99_999)], false).unwrap();
         assert_eq!(cache.counts(&d, 1)[..2], [0, 51]);
         h.undo(&mut d).unwrap();
         assert_eq!(cache.counts(&d, 1)[..2], [51, 0]);

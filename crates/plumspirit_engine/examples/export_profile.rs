@@ -7,20 +7,16 @@
 //!
 //! For every file: import it, then per repetition
 //!
-//! * **strict** (the unchanged-tape fast path the app takes for a project not
-//!   edited since its import): `export_strict` with running status, then with
-//!   explicit status bytes — `write` (stream the source through the tokenizer
-//!   into a temporary file) and `validate` (re-read the output) separately;
+//! * **strict** (the unchanged-tape fast path the app takes for a project not edited since its import): `export_strict`
+//!   with running status, then with explicit status bytes — `write` (stream the source through the tokenizer into a
+//!   temporary file) and `validate` (re-read the output) separately;
 //! * **model** (the path of an edited project): `plan_export` + `export_to_path`
 //!   — plan, `write` and `validate` separately.
 //!
-//! Output files go to `--out` (default: the system temp folder) and are removed
-//! (`--keep` keeps the last model export).
+//! Output files go to `--out` (default: the system temp folder) and are removed (`--keep` keeps the last model export).
 
 use plumspirit_engine::midi::strict::{StatusBytes, export_strict};
-use plumspirit_engine::midi::{
-    ExportControl, ImportControl, export_to_path, import_file, plan_export,
-};
+use plumspirit_engine::midi::{ExportControl, ImportControl, export_to_path, import_file, plan_export};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -52,43 +48,24 @@ fn main() {
     }
     for f in &files {
         let path = Path::new(f);
-        let name = path
-            .file_name()
-            .map_or(f.clone(), |n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map_or(f.clone(), |n| n.to_string_lossy().into_owned());
         let t = Instant::now();
         let (doc, _) = import_file(path, ImportControl::default()).expect("import");
-        println!(
-            "{name}: imported in {:.3} s, {} notes",
-            t.elapsed().as_secs_f64(),
-            doc.note_count()
-        );
-        let dest = out.join(format!(
-            "plumspirit-export-probe-{}.mid",
-            std::process::id()
-        ));
+        println!("{name}: imported in {:.3} s, {} notes", t.elapsed().as_secs_f64(), doc.note_count());
+        let dest = out.join(format!("plumspirit-export-probe-{}.mid", std::process::id()));
         let mut cols: [Vec<f64>; 7] = Default::default();
         for rep in 0..reps {
-            let r = export_strict(&doc, &dest, StatusBytes::Running, ExportControl::default())
-                .expect("strict export");
-            let (sw, sv) = (
-                r.write_duration.as_secs_f64(),
-                r.validate_duration.as_secs_f64(),
-            );
+            let r = export_strict(&doc, &dest, StatusBytes::Running, ExportControl::default()).expect("strict export");
+            let (sw, sv) = (r.write_duration.as_secs_f64(), r.validate_duration.as_secs_f64());
             let identical = r.identical_to_source;
             let r = export_strict(&doc, &dest, StatusBytes::Explicit, ExportControl::default())
                 .expect("strict export (explicit status)");
-            let (ew, ev) = (
-                r.write_duration.as_secs_f64(),
-                r.validate_duration.as_secs_f64(),
-            );
+            let (ew, ev) = (r.write_duration.as_secs_f64(), r.validate_duration.as_secs_f64());
             let t = Instant::now();
             let plan = plan_export(&doc);
             let plan_s = t.elapsed().as_secs_f64();
             let r = export_to_path(&doc, &plan, &dest, ExportControl::default()).expect("export");
-            let (mw, mv) = (
-                r.write_duration.as_secs_f64(),
-                r.validate_duration.as_secs_f64(),
-            );
+            let (mw, mv) = (r.write_duration.as_secs_f64(), r.validate_duration.as_secs_f64());
             println!(
                 "{name} rep {rep}: strict RSB write {sw:.3} s + validate {sv:.3} s (identical to \
                  source: {identical}); strict explicit write {ew:.3} s + validate {ev:.3} s; model \

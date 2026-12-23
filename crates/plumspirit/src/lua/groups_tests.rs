@@ -9,17 +9,9 @@ fn fixture() -> (Host, Arc<PlumDocument>, History) {
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     h.observe_ids(&d);
-    let host = Host::new(
-        Limits::default(),
-        [
-            Capability::ReadProject,
-            Capability::EditNotes,
-            Capability::EditTracks,
-        ],
-    )
-    .unwrap();
-    host.lua
-        .set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
+    let host =
+        Host::new(Limits::default(), [Capability::ReadProject, Capability::EditNotes, Capability::EditTracks]).unwrap();
+    host.lua.set_app_data(NativeBudget::isolated(256 * 1024 * 1024));
     bind(&host, &d, &h);
     (host, d, h)
 }
@@ -27,8 +19,7 @@ fn bind(host: &Host, d: &Arc<PlumDocument>, h: &History) {
     host.set_world(Some(World::new(Arc::clone(d), h.incarnations().snapshot())));
 }
 fn run(host: &Host, src: &str) -> Plain {
-    host.run("groups.lua", src)
-        .unwrap_or_else(|e| panic!("{e}"))
+    host.run("groups.lua", src).unwrap_or_else(|e| panic!("{e}"))
 }
 fn used(host: &Host) -> usize {
     host.lua.app_data_ref::<NativeBudget>().unwrap().used()
@@ -70,37 +61,19 @@ fn native_groups_nested_linked_temporary_cross_track_and_clip_roundtrip_undo() {
     c.apply(&mut history, &mut doc).unwrap();
     drop(c);
     assert_eq!(used(&host), 0);
-    assert_eq!(
-        Plain::String(format!("{:016x}", doc.export_fingerprint())),
-        result
-    );
+    assert_eq!(Plain::String(format!("{:016x}", doc.export_fingerprint())), result);
     let groups = doc.project().groups.clone();
     let bytes = plumspirit_engine::native::lup::project_to_bytes(&doc).unwrap();
     let (reopened, _) = plumspirit_engine::native::lup::project_from_bytes(&bytes).unwrap();
-    assert!(
-        reopened.project().groups.get(4).is_none(),
-        "temporary group omitted"
-    );
+    assert!(reopened.project().groups.get(4).is_none(), "temporary group omitted");
     assert_eq!(reopened.project().groups.get(2).unwrap().parent, 3);
     assert_eq!(reopened.project().groups.get(3).unwrap().link, 1);
-    let temp_note = reopened
-        .track(0)
-        .unwrap()
-        .notes
-        .iter()
-        .find(|n| n.attrs.pitch() == 63)
-        .unwrap();
+    let temp_note = reopened.track(0).unwrap().notes.iter().find(|n| n.attrs.pitch() == 63).unwrap();
     assert_eq!(temp_note.group, 0);
-    history
-        .undo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert!(doc.project().groups.is_empty());
     assert_eq!(doc.stored_note_count(), 0);
-    history
-        .redo(Arc::get_mut(&mut doc).unwrap())
-        .unwrap()
-        .unwrap();
+    history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     assert_eq!(doc.project().groups, groups);
     assert_eq!(doc.stored_note_count(), 4);
 }
@@ -219,10 +192,7 @@ fn group_cycles_invalid_inputs_safe_deletion_and_handle_expiry_are_explicit() {
 #[test]
 fn group_handle_cannot_revive_after_undo_and_native_id_reuse() {
     let (host, mut doc, mut h) = fixture();
-    run(
-        &host,
-        "local tx=plum.transaction{};old=tx:create_group{name='Old'};oldkey=old:key();tx:commit()",
-    );
+    run(&host, "local tx=plum.transaction{};old=tx:create_group{name='Old'};oldkey=old:key();tx:commit()");
     let mut c = host.take_commits().unwrap();
     c.apply(&mut h, &mut doc).unwrap();
     drop(c);
@@ -280,24 +250,18 @@ fn canceled_transaction_handles_expire_before_reused_id_and_published_handles_st
     h.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     h.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
     bind(&host, &doc, &h);
-    run(
-        &host,
-        "assert(not published:valid() and plum.project.current():group(1):key()~=published_key)",
-    );
+    run(&host, "assert(not published:valid() and plum.project.current():group(1):key()~=published_key)");
 }
 
 #[test]
 fn group_authority_native_quota_job_limit_and_retained_cleanup_are_bounded() {
     let (host, doc, mut h) = fixture();
     host.lua.set_app_data(NativeBudget::isolated(0));
-    let error = host
-        .run("quota.lua", "local tx=plum.transaction{};tx:create_group{}")
-        .unwrap_err();
+    let error = host.run("quota.lua", "local tx=plum.transaction{};tx:create_group{}").unwrap_err();
     assert_eq!(error.category, Category::Budget);
     assert!(host.take_commits().is_none());
     assert_eq!(used(&host), 0);
-    host.lua
-        .set_app_data(NativeBudget::isolated(32 * 1024 * 1024));
+    host.lua.set_app_data(NativeBudget::isolated(32 * 1024 * 1024));
     run(
         &host,
         r#"
@@ -311,10 +275,7 @@ fn group_authority_native_quota_job_limit_and_retained_cleanup_are_bounded() {
     h.observe_ids(&doc);
     bind(&denied, &doc, &h);
     assert_eq!(
-        denied
-            .run("denied.lua", "plum.transaction{}:create_group{}")
-            .unwrap_err()
-            .category,
+        denied.run("denied.lua", "plum.transaction{}:create_group{}").unwrap_err().category,
         Category::Capability
     );
 }
@@ -322,26 +283,14 @@ fn group_authority_native_quota_job_limit_and_retained_cleanup_are_bounded() {
 #[test]
 fn published_native_groups_example_executes_and_matches_apply() {
     let docs = include_str!("../../../../docs/LUA_API.md").replace("\r\n", "\n");
-    let section = docs
-        .split("### Native note groups (API 0.2)")
-        .nth(1)
-        .unwrap();
-    let source = section
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let section = docs.split("### Native note groups (API 0.2)").nth(1).unwrap();
+    let source = section.split("```lua\n").nth(1).unwrap().split("```").next().unwrap();
     let (host, mut doc, mut h) = fixture();
     let preview = run(&host, source);
     let mut c = host.take_commits().unwrap();
     c.apply(&mut h, &mut doc).unwrap();
     drop(c);
-    assert_eq!(
-        Plain::String(format!("{:016x}", doc.export_fingerprint())),
-        preview
-    );
+    assert_eq!(Plain::String(format!("{:016x}", doc.export_fingerprint())), preview);
     assert_eq!(doc.project().groups.len(), 2);
     assert_eq!(doc.stored_note_count(), 1);
     assert_eq!(used(&host), 0);

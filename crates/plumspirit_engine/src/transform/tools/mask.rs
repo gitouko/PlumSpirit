@@ -17,26 +17,19 @@ use super::super::registry::{BuildCtx, Family, FunctionSpec, ToolDef, ToolSpec};
 use super::super::rng::{Rng, salt};
 use super::super::spatial::RowMask;
 use super::super::{
-    Estimate, Growth, Kernel, Output, Source, SourceStats, SourceTrack, TNote, TrackScope,
-    TransformError,
+    Estimate, Growth, Kernel, Output, Source, SourceStats, SourceTrack, TNote, TrackScope, TransformError,
 };
-use super::{Contextual, NOTE_VALUES, boxed, note_value, pos};
+use super::{NOTE_VALUES, note_value, pos};
 use crate::model::PlumDocument;
+use crate::transform::shared::fast_hash::FastMap;
 
 // =============================================================== Clipping Mask
 
-pub const CLIP_MASK: ToolDef = ToolDef {
-    id: "clip_mask",
-    spec: clip_spec,
-    build: clip_build,
-};
+pub const CLIP_MASK: ToolDef = ToolDef { id: "clip_mask", spec: clip_spec, build: clip_build };
 
 const BASES: &[&str] = &["The track below", "The track above", "Track number…"];
-const RESULTS: &[&str] = &[
-    "Add to the mask's track (art untouched)",
-    "Replace the art with the clipped part",
-    "Add to the art's track",
-];
+const RESULTS: &[&str] =
+    &["Add to the mask's track (art untouched)", "Replace the art with the clipped part", "Add to the art's track"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const CLIP_MASK_HELP: &[(&str, &str)] = &[
@@ -44,195 +37,75 @@ const CLIP_MASK_HELP: &[(&str, &str)] = &[
         "base",
         "The track whose notes form the mask: the track below the selection's, the one above, or a track by number.",
     ),
-    (
-        "base.n",
-        "For Track Number: the mask track's number in the track list.",
-    ),
-    (
-        "vice",
-        "Swaps the roles: the selected notes become the mask and the base track's notes are clipped by them.",
-    ),
+    ("base.n", "For Track Number: the mask track's number in the track list."),
+    ("vice", "Swaps the roles: the selected notes become the mask and the base track's notes are clipped by them."),
     (
         "result",
         "Where the clipped notes go: added to the mask's track (the art stays), replacing the art, or added to the art's track.",
     ),
-    (
-        "tracks",
-        "Further mask tracks by number, combined by the union, intersection or subtract functions below.",
-    ),
-    (
-        "a1",
-        "Keeps the parts of the notes outside the mask instead of inside it.",
-    ),
-    (
-        "a2",
-        "Thins the clipped notes near the mask's edge at random (seeded), for a soft edge.",
-    ),
-    (
-        "a2.width",
-        "How far from the edge, in ticks, the thinning reaches.",
-    ),
+    ("tracks", "Further mask tracks by number, combined by the union, intersection or subtract functions below."),
+    ("a1", "Keeps the parts of the notes outside the mask instead of inside it."),
+    ("a2", "Thins the clipped notes near the mask's edge at random (seeded), for a soft edge."),
+    ("a2.width", "How far from the edge, in ticks, the thinning reaches."),
     ("a3", "Grows the mask before clipping."),
     ("a3.ticks", "How far the mask grows in time, in ticks."),
     ("a3.rows", "How many keys the mask grows up and down."),
     ("a4", "Shrinks the mask before clipping."),
     ("a4.ticks", "How far the mask shrinks in time, in ticks."),
     ("a4.rows", "How many keys the mask shrinks up and down."),
-    (
-        "a5",
-        "Uses the union of the base track and the further mask tracks as the mask.",
-    ),
-    (
-        "a6",
-        "Uses only where the base track and every further mask track overlap as the mask.",
-    ),
-    (
-        "a7",
-        "Uses the base track minus the further mask tracks as the mask.",
-    ),
-    (
-        "a8",
-        "Clips each subchannel only by mask notes of the same subchannel.",
-    ),
-    (
-        "a9",
-        "Slides the mask in time across the selection: no offset at its start, the offset below at its end.",
-    ),
-    (
-        "a9.ticks",
-        "How far the mask has moved by the selection's end, in ticks.",
-    ),
-    (
-        "a10",
-        "Puts the result into a new subtrack instead of an existing track.",
-    ),
-    (
-        "n01",
-        "Uses a drawn shape as the mask instead of (or with) a track.",
-    ),
-    (
-        "n01.shape",
-        "The shape: an ellipse, a rectangle, a triangle, a star, or your polygon.",
-    ),
-    (
-        "n01.cx",
-        "The shape's center in time, as a share of the selection's span.",
-    ),
-    (
-        "n01.cy",
-        "The shape's center in pitch, as a share of the selection's range.",
-    ),
-    (
-        "n01.size",
-        "The shape's size, as a share of the selection's box.",
-    ),
-    (
-        "n01.polygon",
-        "For Polygon: the corners as x, y pairs in thousandths of the shape's square.",
-    ),
-    (
-        "n02",
-        "Uses only the base notes within a velocity range as the mask.",
-    ),
+    ("a5", "Uses the union of the base track and the further mask tracks as the mask."),
+    ("a6", "Uses only where the base track and every further mask track overlap as the mask."),
+    ("a7", "Uses the base track minus the further mask tracks as the mask."),
+    ("a8", "Clips each subchannel only by mask notes of the same subchannel."),
+    ("a9", "Slides the mask in time across the selection: no offset at its start, the offset below at its end."),
+    ("a9.ticks", "How far the mask has moved by the selection's end, in ticks."),
+    ("a10", "Puts the result into a new subtrack instead of an existing track."),
+    ("n01", "Uses a drawn shape as the mask instead of (or with) a track."),
+    ("n01.shape", "The shape: an ellipse, a rectangle, a triangle, a star, or your polygon."),
+    ("n01.cx", "The shape's center in time, as a share of the selection's span."),
+    ("n01.cy", "The shape's center in pitch, as a share of the selection's range."),
+    ("n01.size", "The shape's size, as a share of the selection's box."),
+    ("n01.polygon", "For Polygon: the corners as x, y pairs in thousandths of the shape's square."),
+    ("n02", "Uses only the base notes within a velocity range as the mask."),
     ("n02.lo", "The lowest velocity of a mask note."),
     ("n02.hi", "The highest velocity of a mask note."),
-    (
-        "n03",
-        "Fades the clipped notes' velocity toward the mask's edge.",
-    ),
-    (
-        "n03.width",
-        "How far from the edge, in ticks, the fade reaches.",
-    ),
+    ("n03", "Fades the clipped notes' velocity toward the mask's edge."),
+    ("n03.width", "How far from the edge, in ticks, the fade reaches."),
     ("n03.rows", "How many keys from the edge the fade reaches."),
-    (
-        "n03.floor",
-        "The velocity at the very edge, as a share of the note's.",
-    ),
+    ("n03.floor", "The velocity at the very edge, as a share of the note's."),
     ("n04", "Moves and scales the mask before clipping."),
     ("n04.dx", "Moves the mask in time, in ticks."),
     ("n04.dy", "Moves the mask in pitch, in keys."),
     ("n04.sx", "Stretches the mask in time."),
     ("n04.sy", "Stretches the mask in pitch."),
-    (
-        "n05",
-        "Clips to a stroke along the mask's outline instead of its whole area.",
-    ),
+    ("n05", "Clips to a stroke along the mask's outline instead of its whole area."),
     ("n05.width", "The stroke's width in time, in ticks."),
     ("n05.rows", "The stroke's height in pitch, in keys."),
-    (
-        "n05.side",
-        "Where the stroke lies: inside the outline, outside it, or centered on it.",
-    ),
+    ("n05.side", "Where the stroke lies: inside the outline, outside it, or centered on it."),
     ("n06", "Repeats the mask along time."),
     ("n06.period", "The distance between repeats, in ticks."),
     ("n06.count", "How many times the mask repeats."),
     ("n06.mirror", "Mirrors every other repeat in time."),
-    (
-        "n07",
-        "Masks by density: only places where the base track has many notes count.",
-    ),
-    (
-        "n07.window",
-        "The time, in ticks, over which base notes are counted.",
-    ),
-    (
-        "n07.threshold",
-        "The fewest base notes that make a place part of the mask.",
-    ),
+    ("n07", "Masks by density: only places where the base track has many notes count."),
+    ("n07.window", "The time, in ticks, over which base notes are counted."),
+    ("n07.threshold", "The fewest base notes that make a place part of the mask."),
     ("n07.rows", "How many keys above and below are counted too."),
-    (
-        "n08",
-        "Keeps the notes outside the mask too, marked differently.",
-    ),
-    (
-        "n08.mode",
-        "Outside notes move to another subchannel, get a scaled velocity, or are removed.",
-    ),
-    (
-        "n08.offset",
-        "For Subchannel Offset: how many subchannels the outside notes move.",
-    ),
-    (
-        "n08.vel",
-        "For Velocity Scaled: the outside notes' velocity as a share of their own.",
-    ),
+    ("n08", "Keeps the notes outside the mask too, marked differently."),
+    ("n08.mode", "Outside notes move to another subchannel, get a scaled velocity, or are removed."),
+    ("n08.offset", "For Subchannel Offset: how many subchannels the outside notes move."),
+    ("n08.vel", "For Velocity Scaled: the outside notes' velocity as a share of their own."),
     (
         "n09",
         "Uses only the mask's timing: any mask note sounding at a time opens the gate, at any key or near the note.",
     ),
-    (
-        "n09.rows",
-        "Any Key opens the gate whatever the pitch; Within the Rows needs a mask note near the note's key.",
-    ),
-    (
-        "n09.within",
-        "For Within the Rows: how many keys away a mask note may be.",
-    ),
-    (
-        "n10",
-        "Masks by marker sections, chapters or the time selection.",
-    ),
-    (
-        "n10.ranges",
-        "The ranges used: marker sections, chapters, or the time selection.",
-    ),
-    (
-        "n10.keep",
-        "Keep the notes inside the ranges, or outside them.",
-    ),
-    (
-        "n11",
-        "Copies a property of the mask notes onto the clipped notes under them.",
-    ),
-    (
-        "n11.prop",
-        "The property copied: velocity, subchannel or channel.",
-    ),
-    (
-        "n11.mode",
-        "For Velocity: replace it, multiply by it, or average with it.",
-    ),
+    ("n09.rows", "Any Key opens the gate whatever the pitch; Within the Rows needs a mask note near the note's key."),
+    ("n09.within", "For Within the Rows: how many keys away a mask note may be."),
+    ("n10", "Masks by marker sections, chapters or the time selection."),
+    ("n10.ranges", "The ranges used: marker sections, chapters, or the time selection."),
+    ("n10.keep", "Keep the notes inside the ranges, or outside them."),
+    ("n11", "Copies a property of the mask notes onto the clipped notes under them."),
+    ("n11.prop", "The property copied: velocity, subchannel or channel."),
+    ("n11.mode", "For Velocity: replace it, multiply by it, or average with it."),
     ("n11.amount", "How much of the copied value applies."),
 ];
 
@@ -240,20 +113,9 @@ fn clip_spec() -> ToolSpec {
     let mut p = vec![
         choice("base", "Base (mask) track", BASES, 0),
         int("base.n", "Base track number", 1, 65_535, 1),
-        flag(
-            "vice",
-            "Vice Versa (the selection masks the base track's notes)",
-            false,
-        ),
+        flag("vice", "Vice Versa (the selection masks the base track's notes)", false),
         choice("result", "Result", RESULTS, 0),
-        list(
-            "tracks",
-            "More mask tracks (numbers, for union / intersection / subtract)",
-            1,
-            65_535,
-            64,
-            &[3],
-        ),
+        list("tracks", "More mask tracks (numbers, for union / intersection / subtract)", 1, 65_535, 64, &[3]),
         seed("seed"),
         adv_switch(1, "Invert mask"),
         adv_switch(2, "Soft edge (thinning)"),
@@ -269,14 +131,7 @@ fn clip_spec() -> ToolSpec {
         adv_switch(7, "Subtract mask"),
         adv_switch(8, "Subchannel-sensitive masking"),
         adv_switch(9, "Animated / time-shifted mask"),
-        int(
-            "a9.ticks",
-            "Mask offset at the end of the selection (ticks)",
-            -1_000_000_000,
-            1_000_000_000,
-            480,
-        )
-        .adv(9),
+        int("a9.ticks", "Mask offset at the end of the selection (ticks)", -1_000_000_000, 1_000_000_000, 480).adv(9),
         adv_switch(10, "Result to a new subtrack"),
         // V09-S38 step 3: functions declared by stable id (TOOL_CATALOG
         // n01 … n11).
@@ -341,16 +196,9 @@ fn clip_spec() -> ToolSpec {
         summary: "Keeps only the parts of the selected notes that lie inside the base track's notes (notes are rectangles in time × pitch). The result is added to the base track by default; the selection stays as it is.",
         params: p,
         advanced: vec![
-            "Invert mask",
-            "Soft edge",
-            "Expand mask",
-            "Contract mask",
-            "Multi-track union",
-            "Multi-track intersection",
-            "Subtract mask",
-            "Subchannel-sensitive masking",
-            "Animated / time-shifted mask",
-            "Result to a new subtrack",
+            "Invert mask", "Soft edge", "Expand mask", "Contract mask", "Multi-track union",
+            "Multi-track intersection", "Subtract mask", "Subchannel-sensitive masking",
+            "Animated / time-shifted mask", "Result to a new subtrack",
         ],
         // The catalog's orders = the run order (`Clip9`).
         functions: [
@@ -374,20 +222,14 @@ fn clip_spec() -> ToolSpec {
     }
 }
 
-/// Adds the base track (layer 0, also a destination) and the extra mask tracks
-/// (layer 1) to the source. With a generated mask (v0.9 n01 Shape mask, n10
-/// Marker mask) the base track is needed only as the art (Vice Versa) or as
-/// the destination (Add to the mask's track); without one the source gets
-/// the extra layer alone. B2-F16: every track is read as the song shows it
-/// (its clips, at their places) on the edited notes' ticks, the base counted
-/// from the track the edited clip sits on, the results going into the clip
-/// the base track plays ([`placed_destination`](super::super::source::placed_destination)).
+/// Adds the base track (layer 0, also a destination) and the extra mask tracks (layer 1) to the source. With a
+/// generated mask (v0.9 n01 Shape mask, n10 Marker mask) the base track is needed only as the art (Vice Versa) or as
+/// the destination (Add to the mask's track); without one the source gets the extra layer alone. B2-F16: every track is
+/// read as the song shows it (its clips, at their places) on the edited notes' ticks, the base counted from the track
+/// the edited clip sits on, the results going into the clip the base track plays
+/// ([`placed_destination`](super::super::source::placed_destination)).
 pub fn prepare(
-    doc: &PlumDocument,
-    scopes: &[TrackScope],
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
+    doc: &PlumDocument, scopes: &[TrackScope], p: &Params, src: &mut Source, limit: usize,
     ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     let Some((active, shift)) = super::super::source::edit_place(scopes, ctx) else {
@@ -419,11 +261,7 @@ pub fn prepare(
     let dest = super::super::source::placed_destination(doc, base, shift)
         .ok_or_else(|| TransformError::Invalid("The base track does not exist.".into()))?;
     let layer = src.placed_layer_slots(doc, base, limit, shift)?;
-    let slot = match src
-        .tracks
-        .iter()
-        .position(|t| t.host() == dest.host() && t.frame == dest.frame)
-    {
+    let slot = match src.tracks.iter().position(|t| t.host() == dest.host() && t.frame == dest.frame) {
         Some(s) => s,
         None => {
             src.tracks.push(dest);
@@ -435,9 +273,8 @@ pub fn prepare(
     Ok(())
 }
 
-/// Whether the run needs a base track: always, except with a generated mask
-/// (n01, n10) whose result does not go to the base track and whose art is
-/// the selection.
+/// Whether the run needs a base track: always, except with a generated mask (n01, n10) whose result does not go to the
+/// base track and whose art is the selection.
 fn needs_base(p: &Params) -> bool {
     !(p.flag("n01") || p.flag("n10")) || p.flag("vice") || p.choice("result") == 0
 }
@@ -445,11 +282,7 @@ fn needs_base(p: &Params) -> bool {
 /// Subchannel `id` of track `t`, or the track's first one (keeps the MIDI
 /// channel of the note: only the colour identity is mapped).
 fn sub_in(t: &SourceTrack, id: u32) -> u32 {
-    if t.sub_index(id).is_some() {
-        id
-    } else {
-        t.subs.first().map_or(0, |s| s.0)
-    }
+    if t.sub_index(id).is_some() { id } else { t.subs.first().map_or(0, |s| s.0) }
 }
 
 fn clip_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
@@ -460,194 +293,11 @@ fn clip_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErro
             "In Vice Versa mode the clipped base notes can only be added (choose an “Add …” result).".into(),
         ));
     }
-    // V09-0143: with Control Sweeps the v0.9 kernel evaluates them per note.
-    if CLIP_NEW.iter().any(|k| p.flag(k)) || b.ctx.sweeps.as_ref().is_some_and(|s| !s.is_empty()) {
-        return clip9_build(p, b);
-    }
-    let seed = p.seed("seed");
-    let invert = p.adv(1);
-    let soft = p.adv(2).then(|| p.ticks("a2.width"));
-    let expand = p
-        .adv(3)
-        .then(|| (p.ticks("a3.ticks"), p.int("a3.rows").clamp(0, 24) as u8));
-    let contract = p
-        .adv(4)
-        .then(|| (p.ticks("a4.ticks"), p.int("a4.rows").clamp(0, 24) as u8));
-    let combine = if p.adv(6) {
-        2
-    } else if p.adv(7) {
-        3
-    } else if p.adv(5) {
-        1
-    } else {
-        0
-    };
-    let by_sub = p.adv(8);
-    let animate = p.adv(9).then(|| p.int("a9.ticks"));
-    let new_sub = p.adv(10);
-    boxed(Contextual {
-        f: move |src: &Source, out: &mut Output| {
-            let Some(base_slot) = src.aux_slot else {
-                return Err(TransformError::Invalid(
-                    "Choose a base (mask) track first.".into(),
-                ));
-            };
-            let empty = Vec::new();
-            let base_notes = src.aux.first().unwrap_or(&empty);
-            let extra = src.aux.get(1).unwrap_or(&empty);
-            let (art, mask_notes): (&[TNote], &[TNote]) = if vice {
-                (base_notes, &src.notes)
-            } else {
-                (&src.notes, base_notes)
-            };
-            if art.is_empty() {
-                return Ok(());
-            }
-            let t0 = art.iter().map(|n| n.start).min().unwrap_or(0);
-            let t1 = art.iter().map(TNote::end).max().unwrap_or(1).max(t0 + 1);
-            let sub_key = |n: &TNote| -> usize {
-                if !by_sub {
-                    return 0;
-                }
-                src.track(n.track)
-                    .and_then(|t| t.sub_index(n.sub))
-                    .unwrap_or(0)
-                    + 1
-            };
-            // One mask per subchannel position (or a single one).
-            let keys: Vec<usize> = if by_sub {
-                let mut k: Vec<usize> = mask_notes.iter().map(sub_key).collect();
-                k.sort_unstable();
-                k.dedup();
-                k
-            } else {
-                vec![0]
-            };
-            let extra_mask = RowMask::from_notes(src.keys, extra);
-            let build = |key: usize| -> RowMask {
-                let mut m =
-                    RowMask::from_notes(src.keys, mask_notes.iter().filter(|n| sub_key(n) == key));
-                m = match combine {
-                    1 => m.union(&extra_mask),
-                    2 => m.intersect(&extra_mask),
-                    3 => m.subtract(&extra_mask, 0, u64::MAX),
-                    _ => m,
-                };
-                if let Some((t, r)) = expand {
-                    m = m.expand(t, r);
-                }
-                if let Some((t, r)) = contract {
-                    m = m.contract(t, r, 0, t1.saturating_add(t));
-                }
-                if invert {
-                    m = m.invert(t0, t1);
-                }
-                m
-            };
-            let masks: Vec<(usize, RowMask)> = keys.iter().map(|&k| (k, build(k))).collect();
-            let empty_mask = RowMask::empty(src.keys);
-            let mask_for = |n: &TNote| -> &RowMask {
-                let k = sub_key(n);
-                masks
-                    .iter()
-                    .find(|m| m.0 == k)
-                    .map_or(&empty_mask, |m| &m.1)
-            };
-            // Keep the selection (except when it is the art being replaced).
-            let replace = !vice && result == 1 && !new_sub;
-            if !replace {
-                for n in &src.notes {
-                    out.emit(
-                        i128::from(n.start),
-                        i128::from(n.dur),
-                        i64::from(n.pitch),
-                        i64::from(n.vel),
-                        n,
-                    );
-                }
-            }
-            // Where the clipped notes go.
-            let first_slot = src.notes.first().map_or(0, |n| n.track);
-            let dest = |n: &TNote| -> u16 {
-                match (vice, result) {
-                    (false, 0) => base_slot,
-                    (true, 0) => first_slot,
-                    (false, _) => n.track,
-                    (true, _) => base_slot,
-                }
-            };
-            if new_sub {
-                out.new_subtrack_parent = Some(match (vice, result) {
-                    (false, 0) | (true, 2) => base_slot,
-                    _ => first_slot,
-                });
-            }
-            let mut kept = 0u64;
-            for n in art {
-                let m = mask_for(n);
-                let off = animate.map_or(0i64, |a| {
-                    let span = (t1 - t0).max(1) as f64;
-                    (a as f64 * (n.start.saturating_sub(t0)) as f64 / span).round() as i64
-                });
-                let (qs, qe) = (
-                    (i128::from(n.start) - i128::from(off)).max(0) as u64,
-                    (i128::from(n.end()) - i128::from(off)).max(0) as u64,
-                );
-                let d = dest(n);
-                let mut t = *n;
-                t.track = if new_sub { NEW_SUBTRACK } else { d };
-                if let Some(st) = src.track(d) {
-                    t.sub = sub_in(st, n.sub);
-                }
-                let mut pieces: Vec<(u64, u64)> = Vec::new();
-                m.clip(n.pitch, qs, qe, |a, b| pieces.push((a, b)));
-                for (a, b) in pieces {
-                    let (a, b) = (
-                        (i128::from(a) + i128::from(off)).max(0),
-                        (i128::from(b) + i128::from(off)).max(0),
-                    );
-                    if let Some(w) = soft {
-                        let mid = ((a + b) / 2) as u64;
-                        let dist = m.edge_distance(n.pitch, mid.saturating_sub(off.max(0) as u64));
-                        if dist < w {
-                            let keep = dist as f64 / w as f64;
-                            if !Rng::for_index(
-                                seed ^ super::super::rng::note_key(n),
-                                salt::KEEP,
-                                a as u64,
-                            )
-                            .chance(keep)
-                            {
-                                continue;
-                            }
-                        }
-                    }
-                    kept += 1;
-                    if !out.emit(a, b - a, i64::from(n.pitch), i64::from(n.vel), &t) {
-                        return out.check();
-                    }
-                }
-                out.check()?;
-            }
-            out.message = Some(format!(
-                "{} clipped note piece(s).",
-                crate::midi::group_digits(kept)
-            ));
-            Ok(())
-        },
-        // The selection plus the clipped pieces (a piece per mask gap; the
-        // output cap bounds the rest).
-        growth: Growth::Expand(4),
-        estimate: None,
-    })
+    clip9_build(p, b)
 }
 
 // ------------------------------------------------- v0.9 (V09-S38 step 3)
 
-/// The functions declared by id (TOOL_CATALOG n01 … n11).
-const CLIP_NEW: [&str; 11] = [
-    "n01", "n02", "n03", "n04", "n05", "n06", "n07", "n08", "n09", "n10", "n11",
-];
 const SHAPES: &[&str] = &["Ellipse", "Rectangle", "Triangle", "Star", "Polygon"];
 const SIDES: &[&str] = &["Inside", "Outside", "Centered"];
 const NO_YES: &[&str] = &["No", "Yes"];
@@ -658,21 +308,11 @@ const KEEP: &[&str] = &["Inside", "Outside"];
 const TRANSFER: &[&str] = &["Velocity", "Subchannel", "Channel"];
 const TRANSFER_MODES: &[&str] = &["Replace", "Multiply", "Average"];
 
-/// Mask parameters a Control Sweep drives by levels: each value builds its
-/// own mask (the platform's quantization, [`UnitSweeps::levels`]); the
-/// other swept parameters are read at each note.
-const MASK_SWEPT: [&str; 7] = [
-    "n01.size",
-    "n02.lo",
-    "n04.dx",
-    "n04.dy",
-    "n05.width",
-    "n06.period",
-    "n07.threshold",
-];
+/// Mask parameters a Control Sweep drives by levels: each value builds its own mask (the platform's quantization,
+/// [`UnitSweeps::levels`]); the other swept parameters are read at each note.
+const MASK_SWEPT: [&str; 7] = ["n01.size", "n02.lo", "n04.dx", "n04.dy", "n05.width", "n06.period", "n07.threshold"];
 
-/// The inner radius of n01's star relative to the outer one (a regular
-/// pentagram: sin 18° / sin 126°).
+/// The inner radius of n01's star relative to the outer one (a regular pentagram: sin 18° / sin 126°).
 const STAR_INNER: f64 = 0.381_966_011_250_105_1;
 
 /// n01's shape, in units of the art's box (time × rows, y up).
@@ -703,8 +343,7 @@ struct MaskSet {
     outline: Option<(u64, u8, usize)>,
     /// n06: period, count, mirror.
     tile: Option<(u64, u64, bool)>,
-    /// B2-F01: n05's outline before n04's transform (`order::CLIP_MASK_EDITS`;
-    /// declared: the transform first).
+    /// B2-F01: n05's outline before n04's transform (`order::CLIP_MASK_EDITS`; declared: the transform first).
     outline_first: bool,
 }
 
@@ -717,9 +356,8 @@ struct ArtBox {
     phi: u8,
 }
 
-/// A mask's region: rows of time intervals, or one interval list for every
-/// pitch (`uniform`: n09's any-key gate, n10's ranges — unbounded in pitch,
-/// so row operations leave it alone).
+/// A mask's region: rows of time intervals, or one interval list for every pitch (`uniform`: n09's any-key gate, n10's
+/// ranges — unbounded in pitch, so row operations leave it alone).
 #[derive(Clone, Debug)]
 struct Region {
     m: RowMask,
@@ -737,11 +375,7 @@ impl Region {
 
     /// The region on `rows` rows (a uniform one copied to each).
     fn materialized(self, rows: usize) -> RowMask {
-        if self.uniform {
-            RowMask::from_rows(vec![self.m.row(0).to_vec(); rows])
-        } else {
-            self.m
-        }
+        if self.uniform { RowMask::from_rows(vec![self.m.row(0).to_vec(); rows]) } else { self.m }
     }
 
     /// a5 / a6 / a7 with the extra layer's mask.
@@ -774,9 +408,7 @@ impl Region {
         if self.uniform {
             return self;
         }
-        let all: Vec<(u64, u64)> = (0..self.m.row_count())
-            .flat_map(|p| self.m.row(p as u8).iter().copied())
-            .collect();
+        let all: Vec<(u64, u64)> = (0..self.m.row_count()).flat_map(|p| self.m.row(p as u8).iter().copied()).collect();
         Region::new(RowMask::from_rows(vec![all]), true)
     }
 
@@ -787,11 +419,8 @@ impl Region {
             return self;
         };
         let tc = (e0 as f64 + e1 as f64) / 2.0;
-        let map =
-            |x: u64| -> u64 { ((tc + (x as f64 - tc) * sx).round() + dx as f64).max(0.0) as u64 };
-        let moved = |r: &[(u64, u64)]| -> Vec<(u64, u64)> {
-            r.iter().map(|&(a, b)| (map(a), map(b))).collect()
-        };
+        let map = |x: u64| -> u64 { ((tc + (x as f64 - tc) * sx).round() + dx as f64).max(0.0) as u64 };
+        let moved = |r: &[(u64, u64)]| -> Vec<(u64, u64)> { r.iter().map(|&(a, b)| (map(a), map(b))).collect() };
         if self.uniform {
             return Region::new(RowMask::from_rows(vec![moved(self.m.row(0))]), true);
         }
@@ -804,19 +433,14 @@ impl Region {
             .map(|r2| {
                 let r1 = r2 as f64 - dy as f64;
                 let src = (pc + (r1 + 0.5 - pc) / sy).floor();
-                if src < 0.0 || src >= rows as f64 {
-                    Vec::new()
-                } else {
-                    moved(self.m.row(src as u8))
-                }
+                if src < 0.0 || src >= rows as f64 { Vec::new() } else { moved(self.m.row(src as u8)) }
             })
             .collect();
         Region::rows(RowMask::from_rows(out))
     }
 
-    /// n05: the band of `w` ticks and `r` rows along the region's outline
-    /// (inside: the region minus its erosion; outside: the dilation minus
-    /// the region; centred: half of each).
+    /// n05: the band of `w` ticks and `r` rows along the region's outline (inside: the region minus its erosion;
+    /// outside: the dilation minus the region; centred: half of each).
     fn outline(self, w: u64, r: u8, side: usize) -> Region {
         let Some((_, end)) = self.m.extent() else {
             return self;
@@ -829,17 +453,15 @@ impl Region {
             1 => m.expand(w, r).subtract(m, 0, u64::MAX),
             _ => {
                 let (w1, r1) = (w / 2, r / 2);
-                m.expand(w1, r1)
-                    .subtract(&erode(w - w1, r - r1), 0, u64::MAX)
+                m.expand(w1, r1).subtract(&erode(w - w1, r - r1), 0, u64::MAX)
             }
         };
         Region::new(band, self.uniform)
     }
 }
 
-/// n06: copies of the mask every `period` ticks from its extent `[e0, e1)`,
-/// odd copies mirrored in time when asked — evaluated per query, never
-/// stored.
+/// n06: copies of the mask every `period` ticks from its extent `[e0, e1)`, odd copies mirrored in time when asked —
+/// evaluated per query, never stored.
 #[derive(Clone, Copy, Debug)]
 struct Tile {
     period: u64,
@@ -856,9 +478,8 @@ struct View {
     tile: Option<Tile>,
 }
 
-/// The first index of `r` (partitioned by `pred`: true … true, false …
-/// false) where `pred` is false, searched outward from `at` (exponential
-/// steps, then a binary search inside the last step) — O(log distance).
+/// The first index of `r` (partitioned by `pred`: true … true, false … false) where `pred` is false, searched outward
+/// from `at` (exponential steps, then a binary search inside the last step) — O(log distance).
 fn gallop(r: &[(u64, u64)], at: usize, pred: impl Fn(&(u64, u64)) -> bool) -> usize {
     let n = r.len();
     let at = at.min(n);
@@ -891,8 +512,7 @@ fn gallop(r: &[(u64, u64)], at: usize, pred: impl Fn(&(u64, u64)) -> bool) -> us
     }
 }
 
-/// Merges the sorted, possibly overlapping intervals of `v[from..]`
-/// (touching ones too).
+/// Merges the sorted, possibly overlapping intervals of `v[from..]` (touching ones too).
 fn merge_from(v: &mut Vec<(u64, u64)>, from: usize) {
     v[from..].sort_unstable();
     let mut w = from;
@@ -913,34 +533,20 @@ impl View {
         if self.r.uniform { 0 } else { p }
     }
 
-    /// For each copy of `t` that meets `[s, e)` on row `rp`: the base
-    /// intervals overlapping its query `[qs, qe)` (a slice of the row, found
-    /// by galloping from the previous copy's — consecutive copies' queries
-    /// lie a period apart), the query, and the copy's placement: `(shift,
-    /// false)` maps base `[a, b)` to `[a + shift, b + shift)`, `(m, true)`
-    /// (a mirrored copy) to `[m − b, m − a)`.
-    fn copies(
-        &self,
-        t: &Tile,
-        rp: u8,
-        s: u64,
-        e: u64,
-        mut f: impl FnMut(&[(u64, u64)], u64, u64, i128, bool),
-    ) {
+    /// For each copy of `t` that meets `[s, e)` on row `rp`: the base intervals overlapping its query `[qs, qe)` (a
+    /// slice of the row, found by galloping from the previous copy's — consecutive copies' queries lie a period apart),
+    /// the query, and the copy's placement: `(shift, false)` maps base `[a, b)` to `[a + shift, b + shift)`, `(m,
+    /// true)` (a mirrored copy) to `[m − b, m − a)`.
+    fn copies(&self, t: &Tile, rp: u8, s: u64, e: u64, mut f: impl FnMut(&[(u64, u64)], u64, u64, i128, bool)) {
         let (s, e) = (i128::from(s), i128::from(e));
-        let (p, e0, e1) = (
-            i128::from(t.period.max(1)),
-            i128::from(t.e0),
-            i128::from(t.e1),
-        );
+        let (p, e0, e1) = (i128::from(t.period.max(1)), i128::from(t.e0), i128::from(t.e1));
         if s >= e || e <= e0 {
             return;
         }
         let row = self.r.m.row(rp);
         let k_lo = if s < e1 { 0 } else { (s - e1) / p + 1 };
         let k_hi = ((e - e0 - 1) / p).min(i128::from(t.count) - 1);
-        // Cursors (first overlapping, first past) of the plain and the
-        // mirrored copies.
+        // Cursors (first overlapping, first past) of the plain and the mirrored copies.
         let mut cur = [(0usize, 0usize); 2];
         for k in k_lo..=k_hi {
             let sh = k * p;
@@ -963,8 +569,7 @@ impl View {
         }
     }
 
-    /// Appends the pieces of `[s, e)` on row `p` inside the mask to `out`
-    /// (sorted, disjoint, never touching).
+    /// Appends the pieces of `[s, e)` on row `p` inside the mask to `out` (sorted, disjoint, never touching).
     fn clip(&self, p: u8, s: u64, e: u64, out: &mut Vec<(u64, u64)>) {
         let rp = self.rp(p);
         match &self.tile {
@@ -999,9 +604,8 @@ impl View {
         }
     }
 
-    /// Distance from tick `t` on row `p` to the nearest mask edge — the
-    /// v0.8 rule without tiling; with it, at most `w + 1` (edges looked
-    /// for within `w` ticks).
+    /// Distance from tick `t` on row `p` to the nearest mask edge — the v0.8 rule without tiling; with it, at most `w +
+    /// 1` (edges looked for within `w` ticks).
     fn edge(&self, p: u8, t: u64, w: u64) -> u64 {
         if self.tile.is_none() {
             return self.r.m.edge_distance(self.rp(p), t);
@@ -1021,8 +625,7 @@ impl View {
         d
     }
 
-    /// Whether the mask covers tick `t` on row `p` (rows off the keyboard
-    /// are outside; a uniform mask has every row).
+    /// Whether the mask covers tick `t` on row `p` (rows off the keyboard are outside; a uniform mask has every row).
     fn covers(&self, p: i64, t: u64) -> bool {
         let rp = if self.r.uniform {
             0
@@ -1050,15 +653,11 @@ impl View {
     }
 }
 
-/// n01: the shape rasterized at each row's centre (ellipse and rectangle in
-/// closed form, the others as polygons by the even-odd scanline rule of
-/// Select's lasso).
+/// n01: the shape rasterized at each row's centre (ellipse and rectangle in closed form, the others as polygons by the
+/// even-odd scanline rule of Select's lasso).
 fn shape_mask(sh: &Shape9, b: &ArtBox, rows: usize) -> RowMask {
     let (t0, w) = (b.t0 as f64, b.t1.saturating_sub(b.t0).max(1) as f64);
-    let (p0, h) = (
-        f64::from(b.plo),
-        (f64::from(b.phi) + 1.0 - f64::from(b.plo)).max(1.0),
-    );
+    let (p0, h) = (f64::from(b.plo), (f64::from(b.phi) + 1.0 - f64::from(b.plo)).max(1.0));
     let half = sh.size / 2.0;
     let (cx, cy) = (sh.cx, sh.cy);
     // ‰-square coordinates (0 … 1) → box units.
@@ -1109,25 +708,15 @@ fn shape_mask(sh: &Shape9, b: &ArtBox, rows: usize) -> RowMask {
                     }
                 }
             }
-            xs.chunks_exact(2)
-                .map(|c| (tick(c[0]), tick(c[1])))
-                .filter(|(a, b)| a < b)
-                .collect()
+            xs.chunks_exact(2).map(|c| (tick(c[0]), tick(c[1]))).filter(|(a, b)| a < b).collect()
         })
         .collect();
     RowMask::from_rows(out)
 }
 
-/// n07: where at least `n` starts of the notes on rows within ± `rr` lie in
-/// the window `(t − ⌊W/2⌋, t + ⌈W/2⌉]` (`density_window`'s trailing NPS
-/// window, centred on the point).
-fn density_mask<'a>(
-    notes: impl Iterator<Item = &'a TNote>,
-    w: u64,
-    n: usize,
-    rr: u8,
-    rows: usize,
-) -> RowMask {
+/// n07: where at least `n` starts of the notes on rows within ± `rr` lie in the window `(t − ⌊W/2⌋, t + ⌈W/2⌉]`
+/// (`density_window`'s trailing NPS window, centred on the point).
+fn density_mask<'a>(notes: impl Iterator<Item = &'a TNote>, w: u64, n: usize, rr: u8, rows: usize) -> RowMask {
     let mut by: Vec<Vec<u64>> = vec![Vec::new(); rows];
     for x in notes {
         if let Some(v) = by.get_mut(usize::from(x.pitch)) {
@@ -1163,9 +752,8 @@ fn density_mask<'a>(
     RowMask::from_rows(out)
 }
 
-/// n11: the mask notes by row, start-ordered, with each prefix's note that
-/// ends last — the note sounding at a tick that lasts longest (ties: the
-/// earliest in time order).
+/// n11: the mask notes by row, start-ordered, with each prefix's note that ends last — the note sounding at a tick that
+/// lasts longest (ties: the earliest in time order).
 struct Lookup<'a> {
     rows: Vec<Vec<&'a TNote>>,
     best: Vec<Vec<u32>>,
@@ -1205,9 +793,8 @@ impl<'a> Lookup<'a> {
     }
 }
 
-/// The v0.9 Clipping Mask: the v0.8 rule (`clip_build`'s closure, the same
-/// arithmetic) with the functions declared by id; see
-/// `docs/TRANSFORM_ENGINE.md` "Clipping Mask".
+/// The v0.9 Clipping Mask: the v0.8 rule with the functions declared by
+/// id; see `docs/TRANSFORM_ENGINE.md` "Clipping Mask".
 struct Clip9 {
     // ----- v0.8, as `clip_build` reads them
     vice: bool,
@@ -1236,8 +823,7 @@ struct Clip9 {
     cache: std::sync::Mutex<Option<(PlanKey, Plan)>>,
 }
 
-/// What a run of [`Clip9`] works with: the art's masks and per-note values
-/// (the art itself is [`Clip9::art`]).
+/// What a run of [`Clip9`] works with: the art's masks and per-note values (the art itself is [`Clip9::art`]).
 struct Plan {
     views: Vec<View>,
     /// Each art note's view (`u32::MAX`: an empty mask — a8 with no mask
@@ -1262,14 +848,12 @@ impl Plan {
     }
 
     fn bytes(&self) -> u64 {
-        self.views.iter().map(View::bytes).sum::<u64>()
-            + self.which.as_ref().map_or(0, |w| w.len() as u64 * 4)
+        self.views.iter().map(View::bytes).sum::<u64>() + self.which.as_ref().map_or(0, |w| w.len() as u64 * 4)
     }
 }
 
-/// The source a [`Plan`] was built for: its note and layer storage and its
-/// statistics (the preflight's plan is handed to the run that follows on
-/// the same source; any other source builds its own).
+/// The source a [`Plan`] was built for: its note and layer storage and its statistics (the preflight's plan is handed
+/// to the run that follows on the same source; any other source builds its own).
 #[derive(Debug, PartialEq)]
 struct PlanKey {
     notes: (usize, usize),
@@ -1307,49 +891,21 @@ fn clip9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
             cx: p.float("n01.cx") / 100.0,
             cy: p.float("n01.cy") / 100.0,
             size: p.float("n01.size") / 100.0,
-            poly: p
-                .list("n01.polygon")
-                .chunks_exact(2)
-                .map(|c| (c[0] as f64 / 1000.0, c[1] as f64 / 1000.0))
-                .collect(),
+            poly: p.list("n01.polygon").chunks_exact(2).map(|c| (c[0] as f64 / 1000.0, c[1] as f64 / 1000.0)).collect(),
         }),
-        vel: p.flag("n02").then(|| {
-            (
-                p.int("n02.lo").clamp(1, 127) as u8,
-                p.int("n02.hi").clamp(1, 127) as u8,
-            )
-        }),
+        vel: p.flag("n02").then(|| (p.int("n02.lo").clamp(1, 127) as u8, p.int("n02.hi").clamp(1, 127) as u8)),
         density: p.flag("n07").then(|| {
-            (
-                p.ticks("n07.window").max(1),
-                p.int("n07.threshold").max(1) as usize,
-                p.int("n07.rows").clamp(0, 24) as u8,
-            )
+            (p.ticks("n07.window").max(1), p.int("n07.threshold").max(1) as usize, p.int("n07.rows").clamp(0, 24) as u8)
         }),
-        gate: p
-            .flag("n09")
-            .then(|| (p.choice("n09.rows") == 1).then(|| p.int("n09.within").clamp(0, 48) as u8)),
+        gate: p.flag("n09").then(|| (p.choice("n09.rows") == 1).then(|| p.int("n09.within").clamp(0, 48) as u8)),
         xform: p.flag("n04").then(|| {
-            (
-                p.int("n04.dx"),
-                p.int("n04.dy"),
-                p.float("n04.sx").max(1.0) / 100.0,
-                p.float("n04.sy").max(1.0) / 100.0,
-            )
+            (p.int("n04.dx"), p.int("n04.dy"), p.float("n04.sx").max(1.0) / 100.0, p.float("n04.sy").max(1.0) / 100.0)
         }),
-        outline: p.flag("n05").then(|| {
-            (
-                p.ticks("n05.width").max(1),
-                p.int("n05.rows").clamp(1, 24) as u8,
-                p.choice("n05.side"),
-            )
-        }),
+        outline: p
+            .flag("n05")
+            .then(|| (p.ticks("n05.width").max(1), p.int("n05.rows").clamp(1, 24) as u8, p.choice("n05.side"))),
         tile: p.flag("n06").then(|| {
-            (
-                p.ticks("n06.period").max(1),
-                p.int("n06.count").clamp(1, 1024) as u64,
-                p.choice("n06.mirror") == 1,
-            )
+            (p.ticks("n06.period").max(1), p.int("n06.count").clamp(1, 1024) as u64, p.choice("n06.mirror") == 1)
         }),
         outline_first: p.sequence(crate::transform::order::CLIP_MASK_EDITS.members)[0] == "n05",
     };
@@ -1359,44 +915,24 @@ fn clip9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformErr
         seed: p.seed("seed"),
         invert: p.adv(1),
         soft: p.adv(2).then(|| p.ticks("a2.width")),
-        expand: p
-            .adv(3)
-            .then(|| (p.ticks("a3.ticks"), p.int("a3.rows").clamp(0, 24) as u8)),
-        contract: p
-            .adv(4)
-            .then(|| (p.ticks("a4.ticks"), p.int("a4.rows").clamp(0, 24) as u8)),
+        expand: p.adv(3).then(|| (p.ticks("a3.ticks"), p.int("a3.rows").clamp(0, 24) as u8)),
+        contract: p.adv(4).then(|| (p.ticks("a4.ticks"), p.int("a4.rows").clamp(0, 24) as u8)),
         combine,
         by_sub: p.adv(8),
         animate: p.adv(9).then(|| p.int("a9.ticks")),
         new_sub: p.adv(10),
         mask,
-        ranges: p
-            .flag("n10")
-            .then(|| (p.choice("n10.ranges"), p.choice("n10.keep") == 0)),
+        ranges: p.flag("n10").then(|| (p.choice("n10.ranges"), p.choice("n10.keep") == 0)),
         split: p
             .flag("n08")
-            .then(|| {
-                (
-                    p.choice("n08.mode"),
-                    p.int("n08.offset"),
-                    p.float("n08.vel") / 100.0,
-                )
-            })
+            .then(|| (p.choice("n08.mode"), p.int("n08.offset"), p.float("n08.vel") / 100.0))
             .filter(|s| s.0 < 2),
         fade: p.flag("n03").then(|| {
-            (
-                p.ticks("n03.width"),
-                p.int("n03.rows").clamp(0, 24) as u8,
-                p.float("n03.floor").clamp(0.0, 100.0) / 100.0,
-            )
+            (p.ticks("n03.width"), p.int("n03.rows").clamp(0, 24) as u8, p.float("n03.floor").clamp(0.0, 100.0) / 100.0)
         }),
-        transfer: p.flag("n11").then(|| {
-            (
-                p.choice("n11.prop"),
-                p.choice("n11.mode"),
-                p.float("n11.amount").clamp(0.0, 100.0) / 100.0,
-            )
-        }),
+        transfer: p
+            .flag("n11")
+            .then(|| (p.choice("n11.prop"), p.choice("n11.mode"), p.float("n11.amount").clamp(0.0, 100.0) / 100.0)),
         ctx: b.ctx.clone(),
         cache: Default::default(),
     };
@@ -1412,8 +948,7 @@ impl Clip9 {
         !self.vice && self.result == 1 && !self.new_sub
     }
 
-    /// Whether a mask parameter's function is on (its sweep then builds a
-    /// mask per level).
+    /// Whether a mask parameter's function is on (its sweep then builds a mask per level).
     fn mask_drives(&self, key: &str) -> bool {
         let m = &self.mask;
         match key {
@@ -1429,10 +964,8 @@ impl Clip9 {
 
     /// The mask settings at level key `g` of the swept mask parameters.
     fn mask_at(
-        &self,
-        sw: &super::super::sweep::UnitSweeps,
-        lv: &super::super::sweep::SweepLevels,
-        g: u64,
+        &self, sw: &super::super::sweep::UnitSweeps, lv: &super::super::sweep::SweepLevels,
+        g: super::super::sweep::GroupKey,
     ) -> MaskSet {
         let mut m = self.mask.clone();
         if let Some(s) = &mut m.shape {
@@ -1457,13 +990,11 @@ impl Clip9 {
         m
     }
 
-    /// n10's ranges in the tools' ticks (kept inside, or their complement),
-    /// and whether there were none.
+    /// n10's ranges in the tools' ticks (kept inside, or their complement), and whether there were none.
     fn ranges(&self) -> Option<(Vec<(u64, u64)>, bool)> {
         let (kind, inside) = self.ranges?;
         let shift = self.ctx.shift;
-        let tool =
-            |t: u64| -> u64 { (i128::from(t) - shift).clamp(0, i128::from(u64::MAX)) as u64 };
+        let tool = |t: u64| -> u64 { (i128::from(t) - shift).clamp(0, i128::from(u64::MAX)) as u64 };
         let v: Vec<(u64, u64)> = match kind {
             // Point markers (every marker start but the chapters'), paired:
             // [m0, m1), [m2, m3), …; an odd last one opens a range to the end.
@@ -1484,16 +1015,9 @@ impl Clip9 {
                     }
                     pts.push(tool(m));
                 }
-                pts.chunks(2)
-                    .map(|c| (c[0], c.get(1).copied().unwrap_or(u64::MAX)))
-                    .collect()
+                pts.chunks(2).map(|c| (c[0], c.get(1).copied().unwrap_or(u64::MAX))).collect()
             }
-            1 => self
-                .ctx
-                .chapters
-                .iter()
-                .map(|&(a, b)| (tool(a), tool(b)))
-                .collect(),
+            1 => self.ctx.chapters.iter().map(|&(a, b)| (tool(a), tool(b))).collect(),
             _ => self.ctx.time_range.into_iter().collect(),
         };
         let m = RowMask::from_rows(vec![v]);
@@ -1502,17 +1026,11 @@ impl Clip9 {
         Some((m.row(0).to_vec(), none))
     }
 
-    /// A mask's region before its level-swept geometry: the source (n01
-    /// shape, n10 ranges, or the mask notes — n02's velocities, n07's
-    /// density), the frozen a5 – a7, a3, a4, a1, then n09.
+    /// A mask's region before its level-swept geometry: the source (n01 shape, n10 ranges, or the mask notes — n02's
+    /// velocities, n07's density), the frozen a5 – a7, a3, a4, a1, then n09.
     fn source<'a>(
-        &self,
-        ms: &MaskSet,
-        notes: impl Iterator<Item = &'a TNote>,
-        extra: Option<&RowMask>,
-        ranges: Option<&Vec<(u64, u64)>>,
-        b: &ArtBox,
-        keys: crate::model::project::KeyRange,
+        &self, ms: &MaskSet, notes: impl Iterator<Item = &'a TNote>, extra: Option<&RowMask>,
+        ranges: Option<&Vec<(u64, u64)>>, b: &ArtBox, keys: crate::model::project::KeyRange,
     ) -> Region {
         let rows = keys.keys();
         let mut region = if let Some(sh) = &ms.shape {
@@ -1552,8 +1070,7 @@ impl Clip9 {
         region
     }
 
-    /// The finished mask: [`Clip9::source`]'s region through n04, n05 and
-    /// n06.
+    /// The finished mask: [`Clip9::source`]'s region through n04, n05 and n06.
     fn finish(ms: &MaskSet, mut region: Region) -> View {
         // B2-F01: n04 and n05 in the user's order (declared: n04 first).
         let transform = |region: Region| match ms.xform {
@@ -1566,49 +1083,27 @@ impl Clip9 {
             Some((w, r, side)) => region.outline(w, r, side),
             None => region,
         };
-        region = if ms.outline_first {
-            transform(outline(region))
-        } else {
-            outline(transform(region))
-        };
-        let tile = ms
-            .tile
-            .filter(|t| t.1 > 1)
-            .and_then(|(period, count, mirror)| {
-                region.m.extent().map(|(e0, e1)| Tile {
-                    period,
-                    count,
-                    mirror,
-                    e0,
-                    e1,
-                })
-            });
+        region = if ms.outline_first { transform(outline(region)) } else { outline(transform(region)) };
+        let tile = ms.tile.filter(|t| t.1 > 1).and_then(|(period, count, mirror)| {
+            region.m.extent().map(|(e0, e1)| Tile { period, count, mirror, e0, e1 })
+        });
         View { r: region, tile }
     }
 
     /// The notes clipped: the selection, or the base track's in Vice Versa.
     fn art<'a>(&self, src: &'a Source) -> &'a [TNote] {
-        if self.vice {
-            src.aux.first().map_or(&[], Vec::as_slice)
-        } else {
-            &src.notes
-        }
+        if self.vice { src.aux.first().map_or(&[], Vec::as_slice) } else { &src.notes }
     }
 
     fn plan(&self, src: &Source) -> Result<Plan, TransformError> {
         let base_slot = src.aux_slot;
         if base_slot.is_none() && (!self.generated() || self.vice || self.result == 0) {
-            return Err(TransformError::Invalid(
-                "Choose a base (mask) track first.".into(),
-            ));
+            return Err(TransformError::Invalid("Choose a base (mask) track first.".into()));
         }
         let base_notes: &[TNote] = src.aux.first().map_or(&[], Vec::as_slice);
         let extra_notes: &[TNote] = src.aux.get(1).map_or(&[], Vec::as_slice);
-        let (art, mask_notes): (&[TNote], &[TNote]) = if self.vice {
-            (base_notes, &src.notes)
-        } else {
-            (&src.notes, base_notes)
-        };
+        let (art, mask_notes): (&[TNote], &[TNote]) =
+            if self.vice { (base_notes, &src.notes) } else { (&src.notes, base_notes) };
         let mut plan = Plan {
             views: Vec::new(),
             which: None,
@@ -1635,10 +1130,7 @@ impl Clip9 {
         // Per-note sweeps in the art's frame (the base track's in Vice Versa).
         if let Some(sw) = self.ctx.sweeps.as_deref().filter(|s| !s.is_empty()) {
             let (sw, places) = if self.vice {
-                (
-                    sw.in_frame(super::super::drivers::Frame::of_notes(art)),
-                    super::super::sweep::places_of(src, art),
-                )
+                (sw.in_frame(super::super::drivers::Frame::of_notes(art)), super::super::sweep::places_of(src, art))
             } else {
                 (sw.clone(), super::super::sweep::note_places(src))
             };
@@ -1650,11 +1142,7 @@ impl Clip9 {
         let ranges = ranges.map(|r| r.0);
         let extra = (self.combine != 0).then(|| RowMask::from_notes(src.keys, extra_notes));
         // The level groups of the swept mask parameters (one group without).
-        let swept: Vec<&str> = MASK_SWEPT
-            .iter()
-            .copied()
-            .filter(|k| self.mask_drives(k))
-            .collect();
+        let swept: Vec<&str> = MASK_SWEPT.iter().copied().filter(|k| self.mask_drives(k)).collect();
         let levels = plan
             .sweeps
             .as_ref()
@@ -1662,11 +1150,7 @@ impl Clip9 {
             .and_then(|sw| sw.levels(&swept, art, &plan.places).map(|lv| (sw, lv)));
         let groups: Vec<(MaskSet, Option<Vec<usize>>)> = match &levels {
             None => vec![(self.mask.clone(), None)],
-            Some((sw, lv)) => lv
-                .groups
-                .iter()
-                .map(|(g, idx)| (self.mask_at(sw, lv, *g), Some(idx.clone())))
-                .collect(),
+            Some((sw, lv)) => lv.groups.iter().map(|(g, idx)| (self.mask_at(sw, lv, *g), Some(idx.clone()))).collect(),
         };
         // a8: one mask per subchannel position of the mask notes (not for a
         // generated mask, which has no notes to split).
@@ -1675,21 +1159,11 @@ impl Clip9 {
             if !by_sub {
                 return 0;
             }
-            src.track(n.track)
-                .and_then(|t| t.sub_index(n.sub))
-                .unwrap_or(0)
-                + 1
+            src.track(n.track).and_then(|t| t.sub_index(n.sub)).unwrap_or(0) + 1
         };
         if !by_sub && groups.len() == 1 {
             let (ms, _) = &groups[0];
-            let region = self.source(
-                ms,
-                mask_notes.iter(),
-                extra.as_ref(),
-                ranges.as_ref(),
-                &bx,
-                src.keys,
-            );
+            let region = self.source(ms, mask_notes.iter(), extra.as_ref(), ranges.as_ref(), &bx, src.keys);
             plan.views.push(Self::finish(ms, region));
             return Ok(plan);
         }
@@ -1697,9 +1171,8 @@ impl Clip9 {
         let mut mask_keys: Vec<usize> = mask_notes.iter().map(sub_key).collect();
         mask_keys.sort_unstable();
         mask_keys.dedup();
-        // Source regions by what shapes them (the levels of n01's size,
-        // n02's velocity and n07's threshold, and the subchannel), each
-        // built once: levels of n04 / n05 / n06 alone share one.
+        // Source regions by what shapes them (the levels of n01's size, n02's velocity and n07's threshold, and the
+        // subchannel), each built once: levels of n04 / n05 / n06 alone share one.
         type SourceKey = (u64, Option<(u8, u8)>, Option<usize>, usize);
         let mut sources: Vec<(SourceKey, Region)> = Vec::new();
         for (ms, idx) in &groups {
@@ -1712,12 +1185,8 @@ impl Clip9 {
                 if by_sub && mask_keys.binary_search(&key).is_err() {
                     continue;
                 }
-                let sk: SourceKey = (
-                    ms.shape.as_ref().map_or(0, |s| s.size.to_bits()),
-                    ms.vel,
-                    ms.density.map(|d| d.1),
-                    key,
-                );
+                let sk: SourceKey =
+                    (ms.shape.as_ref().map_or(0, |s| s.size.to_bits()), ms.vel, ms.density.map(|d| d.1), key);
                 let region = match sources.iter().find(|x| x.0 == sk) {
                     Some(x) => x.1.clone(),
                     None => {
@@ -1758,11 +1227,9 @@ impl Kernel for Clip9 {
         Growth::Expand(4)
     }
 
-    /// From the statistics alone: the kept selection plus, per art note of
-    /// length d, at most ⌊(d + 1) / 2⌋ pieces (a mask's intervals are
-    /// separated by at least a tick) and, with n08, at most d outside
-    /// parts. In Vice Versa the art is the base track, which the
-    /// selection's statistics do not bound (the run's preflight,
+    /// From the statistics alone: the kept selection plus, per art note of length d, at most ⌊(d + 1) / 2⌋ pieces (a
+    /// mask's intervals are separated by at least a tick) and, with n08, at most d outside parts. In Vice Versa the art
+    /// is the base track, which the selection's statistics do not bound (the run's preflight,
     /// [`Kernel::estimate_source`], counts exactly).
     fn estimate(&self, stats: &SourceStats) -> Estimate {
         let n = stats.count as u64;
@@ -1776,8 +1243,7 @@ impl Kernel for Clip9 {
         Estimate::for_notes(n, kept.saturating_add(pieces).saturating_add(parts))
     }
 
-    /// The masks built and every art note's pieces counted (two binary
-    /// searches each), without writing a note.
+    /// The masks built and every art note's pieces counted (two binary searches each), without writing a note.
     fn estimate_source(&self, src: &Source) -> Estimate {
         let Ok(plan) = self.plan(src) else {
             // The run reports the sentence.
@@ -1821,13 +1287,7 @@ impl Kernel for Clip9 {
         // Keep the selection (except when it is the art being replaced).
         if !self.replace() {
             for n in &src.notes {
-                out.emit(
-                    i128::from(n.start),
-                    i128::from(n.dur),
-                    i64::from(n.pitch),
-                    i64::from(n.vel),
-                    n,
-                );
+                out.emit(i128::from(n.start), i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), n);
             }
         }
         let first_slot = src.notes.first().map_or(0, |n| n.track);
@@ -1847,11 +1307,7 @@ impl Kernel for Clip9 {
             });
         }
         let lookup = self.transfer.map(|_| {
-            let mask_notes: &[TNote] = if self.vice {
-                &src.notes
-            } else {
-                src.aux.first().map_or(&[], Vec::as_slice)
-            };
+            let mask_notes: &[TNote] = if self.vice { &src.notes } else { src.aux.first().map_or(&[], Vec::as_slice) };
             Lookup::new(mask_notes, src.keys.keys())
         });
         let transfer_salt = super::super::shared::seeded_stream::salt_of("n11");
@@ -1881,29 +1337,20 @@ impl Kernel for Clip9 {
             };
             let fade = self.fade.map(|(w, r, floor)| {
                 let w = match sw {
-                    Some(s) if s.drives("n03.width") => {
-                        s.int("n03.width", w as i64, n, place).max(0) as u64
-                    }
+                    Some(s) if s.drives("n03.width") => s.int("n03.width", w as i64, n, place).max(0) as u64,
                     _ => w,
                 };
                 (w, r, floor)
             });
-            let split = self
-                .split
-                .map(|(m, o, v)| (m, o, pct("n08.vel", v).max(0.0)));
-            let transfer = self
-                .transfer
-                .map(|(p, m, a)| (p, m, pct("n11.amount", a).clamp(0.0, 1.0)));
+            let split = self.split.map(|(m, o, v)| (m, o, pct("n08.vel", v).max(0.0)));
+            let transfer = self.transfer.map(|(p, m, a)| (p, m, pct("n11.amount", a).clamp(0.0, 1.0)));
             pieces.clear();
             inside.clear();
             if let Some(v) = view {
                 v.clip(n.pitch, qs, qe, &mut pieces);
             }
             for &(a, b) in &pieces {
-                let (a, b) = (
-                    (i128::from(a) + i128::from(off)).max(0),
-                    (i128::from(b) + i128::from(off)).max(0),
-                );
+                let (a, b) = ((i128::from(a) + i128::from(off)).max(0), (i128::from(b) + i128::from(off)).max(0));
                 if split.is_some() {
                     inside.push((a, b));
                 }
@@ -1913,12 +1360,8 @@ impl Kernel for Clip9 {
                     let dist = v.edge(n.pitch, mid.saturating_sub(off.max(0) as u64), w);
                     if dist < w {
                         let keep = dist as f64 / w as f64;
-                        if !Rng::for_index(
-                            self.seed ^ super::super::rng::note_key(n),
-                            salt::KEEP,
-                            a as u64,
-                        )
-                        .chance(keep)
+                        if !Rng::for_index(self.seed ^ super::super::rng::note_key(n), salt::KEEP, a as u64)
+                            .chance(keep)
                         {
                             continue;
                         }
@@ -1930,11 +1373,7 @@ impl Kernel for Clip9 {
                 // n03: the velocity fades toward the mask's edge.
                 if let Some((w, rows, floor)) = fade {
                     let tm = ((a + b) / 2 - i128::from(off)).max(0) as u64;
-                    let ft = if w == 0 {
-                        1.0
-                    } else {
-                        (v.edge(n.pitch, tm, w) as f64 / w as f64).min(1.0)
-                    };
+                    let ft = if w == 0 { 1.0 } else { (v.edge(n.pitch, tm, w) as f64 / w as f64).min(1.0) };
                     let mut fr = 1.0;
                     for k in 1..=i64::from(rows) {
                         let p = i64::from(n.pitch);
@@ -2022,10 +1461,7 @@ impl Kernel for Clip9 {
         }
         let mut msg = format!("{} clipped note piece(s).", crate::midi::group_digits(kept));
         if self.split.is_some() {
-            msg.push_str(&format!(
-                " {} outside part(s) kept.",
-                crate::midi::group_digits(outside)
-            ));
+            msg.push_str(&format!(" {} outside part(s) kept.", crate::midi::group_digits(outside)));
         }
         if plan.no_ranges {
             msg.push_str(match self.ranges.map_or(0, |r| r.0) {
@@ -2041,30 +1477,21 @@ impl Kernel for Clip9 {
 
 // ================================================================ Paint Color
 
-pub const PAINT_COLOR: ToolDef = ToolDef {
-    id: "paint_color",
-    spec: paint_spec,
-    build: paint_build,
-};
+pub const PAINT_COLOR: ToolDef = ToolDef { id: "paint_color", spec: paint_spec, build: paint_build };
 
 const PROPS: &[&str] = &["Velocity", "Length", "Pitch", "Release"];
 /// Notes per (track, cell).
-type CellCounts = std::collections::HashMap<(u16, u64), u32>;
+type CellCounts = FastMap<(u16, u64), u32>;
 
-const REGION_SEEDS: &[&str] = &[
-    "The region of the first selected note",
-    "The largest region",
-    "Every region (palette cycles per region)",
-];
+const REGION_SEEDS: &[&str] =
+    &["The region of the first selected note", "The largest region", "Every region (palette cycles per region)"];
 
-/// Connected regions of note art: two notes of the same track touch when
-/// their pitches differ by at most one row and their time spans (closed,
-/// widened by `gap` on the right) intersect. Returns each note's region
-/// representative (the smallest note index of the region).
+/// Connected regions of note art: two notes of the same track touch when their pitches differ by at most one row and
+/// their time spans (closed, widened by `gap` on the right) intersect. Returns each note's region representative (the
+/// smallest note index of the region).
 ///
-/// `O(n log n)`: notes of one row are merged into disjoint runs by a sweep;
-/// runs of adjacent rows are joined by a two-pointer merge (union–find), so
-/// dense art never compares every note with every note.
+/// `O(n log n)`: notes of one row are merged into disjoint runs by a sweep; runs of adjacent rows are joined by a
+/// two-pointer merge (union–find), so dense art never compares every note with every note.
 pub fn connected_regions(ns: &[TNote], gap: u64) -> Vec<u32> {
     let n = ns.len();
     let mut parent: Vec<u32> = (0..n as u32).collect();
@@ -2134,345 +1561,145 @@ pub fn connected_regions(ns: &[TNote], gap: u64) -> Vec<u32> {
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const PAINT_COLOR_HELP: &[(&str, &str)] = &[
+    // v1.2 V12-PAINT-TIME-INDEX (owner DOCX item 14).
     (
-        "sub",
-        "The subchannel (color) the notes are painted, by its place in the track's list (0 = the first).",
+        "n12",
+        "Colors the notes by their place in time (the 1st, 2nd, 3rd … note, chord or onset) instead of by pitch: a subchannel pattern stepped along the notes' time order.",
     ),
+    (
+        "n12.unit",
+        "What one step counts: every note, every chord (notes starting together on a track) or every onset tick (all tracks).",
+    ),
+    ("n12.start", "The index of the first note, chord or onset (shifts the pattern)."),
+    ("n12.stride", "How far the pattern moves per note, chord or onset (negative: backwards)."),
+    ("n12.pattern", "Subchannel positions taken in turn (0 = the track's first subchannel)."),
+    ("n12.offset", "Added to every position (+/−)."),
+    ("n12.from", "Count the positions from the track's first subchannel or from the note's own subchannel."),
+    (
+        "n12.edge",
+        "A position past the track's list wraps around, stops at the last subchannel, or creates the missing subchannels.",
+    ),
+    ("sub", "The subchannel (color) the notes are painted, by its place in the track's list (0 = the first)."),
     (
         "set_channel",
         "Also gives each painted note the MIDI channel of its new subchannel; off keeps each note's MIDI channel.",
     ),
-    (
-        "a1",
-        "Repaints only the notes that already have one color, leaving the others alone.",
-    ),
-    (
-        "a1.from",
-        "The subchannel (by place in the list) whose notes are repainted.",
-    ),
-    (
-        "a2",
-        "Paints the notes with a palette in turn, note after note.",
-    ),
-    (
-        "a2.palette",
-        "The subchannels used in turn, by place in the track's list; the list repeats.",
-    ),
-    (
-        "a3",
-        "Paints a gradient across time: the palette spread from the selection's start to its end.",
-    ),
-    (
-        "a3.palette",
-        "The subchannels from start to end, by place in the track's list.",
-    ),
-    (
-        "a4",
-        "Paints a gradient across pitch: the palette spread from the lowest note to the highest.",
-    ),
-    (
-        "a4.palette",
-        "The subchannels from bottom to top, by place in the track's list.",
-    ),
-    (
-        "a5",
-        "Paints a checkerboard of the main color and a second color.",
-    ),
+    ("a1", "Repaints only the notes that already have one color, leaving the others alone."),
+    ("a1.from", "The subchannel (by place in the list) whose notes are repainted."),
+    ("a2", "Paints the notes with a palette in turn, note after note."),
+    ("a2.palette", "The subchannels used in turn, by place in the track's list; the list repeats."),
+    ("a3", "Paints a gradient across time: the palette spread from the selection's start to its end."),
+    ("a3.palette", "The subchannels from start to end, by place in the track's list."),
+    ("a4", "Paints a gradient across pitch: the palette spread from the lowest note to the highest."),
+    ("a4.palette", "The subchannels from bottom to top, by place in the track's list."),
+    ("a5", "Paints a checkerboard of the main color and a second color."),
     ("a5.cell", "The width of one checker cell, as a note value."),
     ("a5.rows", "The height of one checker cell, in keys."),
-    (
-        "a5.other",
-        "The second color of the checkerboard (place in the track's list).",
-    ),
+    ("a5.other", "The second color of the checkerboard (place in the track's list)."),
     ("a6", "Paints stripes across pitch or time."),
-    (
-        "a6.dir",
-        "Horizontal stripes change with pitch; vertical stripes change with time.",
-    ),
-    (
-        "a6.width",
-        "The width of each stripe: keys for horizontal stripes, time cells for vertical ones.",
-    ),
-    (
-        "a6.palette",
-        "The stripes' colors in turn (places in the track's list); the list repeats.",
-    ),
-    (
-        "a7",
-        "Gives every note a random color from the palette (seeded).",
-    ),
-    (
-        "a7.palette",
-        "The colors drawn from (places in the track's list).",
-    ),
+    ("a6.dir", "Horizontal stripes change with pitch; vertical stripes change with time."),
+    ("a6.width", "The width of each stripe: keys for horizontal stripes, time cells for vertical ones."),
+    ("a6.palette", "The stripes' colors in turn (places in the track's list); the list repeats."),
+    ("a7", "Gives every note a random color from the palette (seeded)."),
+    ("a7.palette", "The colors drawn from (places in the track's list)."),
     ("a8", "Colors notes by how crowded their surroundings are."),
-    (
-        "a8.cell",
-        "The size of the cells in which notes are counted.",
-    ),
-    (
-        "a8.palette",
-        "The colors from sparsest (first) to densest (last).",
-    ),
-    (
-        "a9",
-        "Colors notes by a property: velocity, length, pitch or release.",
-    ),
+    ("a8.cell", "The size of the cells in which notes are counted."),
+    ("a8.palette", "The colors from sparsest (first) to densest (last)."),
+    ("a9", "Colors notes by a property: velocity, length, pitch or release."),
     ("a9.prop", "The property that picks the color."),
-    (
-        "a9.palette",
-        "The colors from the lowest value (first) to the highest (last).",
-    ),
+    ("a9.palette", "The colors from the lowest value (first) to the highest (last)."),
     (
         "a10",
         "Paints only one connected shape of notes (notes touching in time and a key apart), or every shape its own color.",
     ),
-    (
-        "a10.gap",
-        "Notes up to this many ticks apart still count as touching.",
-    ),
+    ("a10.gap", "Notes up to this many ticks apart still count as touching."),
     (
         "a10.seed",
         "Which shape is painted: the one holding the first selected note, the largest, or every shape (each with the next palette color).",
     ),
-    (
-        "a10.palette",
-        "For Every Region: the colors given to the shapes in turn.",
-    ),
-    (
-        "n01",
-        "Paints rings, a pinwheel, a spiral or box frames around a center point.",
-    ),
-    (
-        "n01.by",
-        "The pattern: rings by distance, a pinwheel by angle, a spiral, or rectangular frames.",
-    ),
-    (
-        "n01.cx",
-        "The center's place in time, as a share of the selection's span.",
-    ),
-    (
-        "n01.cy",
-        "The center's place in pitch, as a share of the selection's range.",
-    ),
-    (
-        "n01.band",
-        "How wide each ring or band is, as a share of the selection's size.",
-    ),
-    (
-        "n01.palette",
-        "The bands' colors in turn, outward from the center.",
-    ),
-    (
-        "n02",
-        "Paints the edge of each note shape one color and, optionally, its inside another.",
-    ),
+    ("a10.palette", "For Every Region: the colors given to the shapes in turn."),
+    ("n01", "Paints rings, a pinwheel, a spiral or box frames around a center point."),
+    ("n01.by", "The pattern: rings by distance, a pinwheel by angle, a spiral, or rectangular frames."),
+    ("n01.cx", "The center's place in time, as a share of the selection's span."),
+    ("n01.cy", "The center's place in pitch, as a share of the selection's range."),
+    ("n01.band", "How wide each ring or band is, as a share of the selection's size."),
+    ("n01.palette", "The bands' colors in turn, outward from the center."),
+    ("n02", "Paints the edge of each note shape one color and, optionally, its inside another."),
     ("n02.edge", "The edge color (place in the track's list)."),
-    (
-        "n02.interior",
-        "Keep the inside's colors, or paint the inside too.",
-    ),
+    ("n02.interior", "Keep the inside's colors, or paint the inside too."),
     ("n02.inner", "For Paint: the inside color."),
-    (
-        "n02.hood",
-        "Which neighbors decide the edge: the 4 sides, or the sides and corners.",
-    ),
-    (
-        "n03",
-        "Blends two colors in a fine ordered pattern along a gradient (dithering).",
-    ),
+    ("n02.hood", "Which neighbors decide the edge: the 4 sides, or the sides and corners."),
+    ("n03", "Blends two colors in a fine ordered pattern along a gradient (dithering)."),
     ("n03.a", "The color at the gradient's start."),
     ("n03.b", "The color at the gradient's end."),
-    (
-        "n03.dir",
-        "The gradient runs across time, across pitch, or outward from the center.",
-    ),
-    (
-        "n03.matrix",
-        "The size of the dither pattern (larger = smoother blend).",
-    ),
-    (
-        "n03.curve",
-        "How the blend moves from color A to color B along the direction.",
-    ),
+    ("n03.dir", "The gradient runs across time, across pitch, or outward from the center."),
+    ("n03.matrix", "The size of the dither pattern (larger = smoother blend)."),
+    ("n03.curve", "How the blend moves from color A to color B along the direction."),
     ("n04", "Gives each pitch class its own color."),
-    (
-        "n04.classes",
-        "The color of C, C♯ … B in order (places in the track's list).",
-    ),
+    ("n04.classes", "The color of C, C♯ … B in order (places in the track's list)."),
     ("n05", "Paints diagonal hatch lines across the notes."),
     ("n05.angle", "The angle of the hatch lines."),
     ("n05.spacing", "The distance between lines, in keys."),
     ("n05.width", "The thickness of each line, in keys."),
     ("n05.colour", "The hatch color (place in the track's list)."),
-    (
-        "n05.cross",
-        "Single lines, or crossed lines in both directions.",
-    ),
+    ("n05.cross", "Single lines, or crossed lines in both directions."),
     ("n06", "Paints text onto the notes in a pixel font."),
     ("n06.text", "The text written."),
     ("n06.size", "The letter height, in keys."),
-    (
-        "n06.x",
-        "Where the text starts in time, as a share of the selection's span.",
-    ),
-    (
-        "n06.y",
-        "Where the text sits in pitch, as a share of the selection's range.",
-    ),
+    ("n06.x", "Where the text starts in time, as a share of the selection's span."),
+    ("n06.y", "Where the text sits in pitch, as a share of the selection's range."),
     ("n06.colour", "The text color (place in the track's list)."),
     ("n07", "Colors notes by their place in the bar."),
     ("n07.grid", "The grid the bar is divided into."),
-    (
-        "n07.palette",
-        "The color of each grid position in turn; the list repeats.",
-    ),
+    ("n07.palette", "The color of each grid position in turn; the list repeats."),
     ("n08", "Cycles colors in waves through the notes."),
-    (
-        "n08.period",
-        "How long, in ticks, one full cycle through the palette takes.",
-    ),
+    ("n08.period", "How long, in ticks, one full cycle through the palette takes."),
     ("n08.palette", "The colors cycled through."),
-    (
-        "n08.dir",
-        "The waves run along time, along pitch, or diagonally.",
-    ),
-    (
-        "n09",
-        "Colors notes by how many other notes are stacked under them.",
-    ),
-    (
-        "n09.palette",
-        "The colors by stack depth (the first = no notes under it).",
-    ),
-    (
-        "n09.count",
-        "Count only notes on the same key, or any note at that time.",
-    ),
-    (
-        "n10",
-        "Blurs the colors: each note takes the most common color around it.",
-    ),
-    (
-        "n10.radius",
-        "How far in time, in ticks, the neighbors reach.",
-    ),
-    (
-        "n10.rows",
-        "How many keys above and below the neighbors reach.",
-    ),
+    ("n08.dir", "The waves run along time, along pitch, or diagonally."),
+    ("n09", "Colors notes by how many other notes are stacked under them."),
+    ("n09.palette", "The colors by stack depth (the first = no notes under it)."),
+    ("n09.count", "Count only notes on the same key, or any note at that time."),
+    ("n10", "Blurs the colors: each note takes the most common color around it."),
+    ("n10.radius", "How far in time, in ticks, the neighbors reach."),
+    ("n10.rows", "How many keys above and below the neighbors reach."),
     ("n10.iter", "How many times the blur is repeated."),
     ("n11", "Replaces colors through a table of pairs."),
-    (
-        "n11.pairs",
-        "Pairs of colors, from then to (places in the track's list): 0 1 1 0 swaps the first two colors.",
-    ),
+    ("n11.pairs", "Pairs of colors, from then to (places in the track's list): 0 1 1 0 swaps the first two colors."),
 ];
 
 fn paint_spec() -> ToolSpec {
     let mut p = vec![
-        int(
-            "sub",
-            "Subchannel (position in the track's list)",
-            0,
-            4095,
-            1,
-        ),
-        flag(
-            "set_channel",
-            "Also set the subchannel's MIDI channel",
-            false,
-        ),
+        int("sub", "Subchannel (position in the track's list)", 0, 4095, 1),
+        flag("set_channel", "Also set the subchannel's MIDI channel", false),
         seed("seed"),
         adv_switch(1, "Single subchannel paint (only notes of one color)"),
         int("a1.from", "Repaint only subchannel position", 0, 4095, 0).adv(1),
         adv_switch(2, "Cyclic palette brush"),
-        list(
-            "a2.palette",
-            "Palette (subchannel positions)",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        )
-        .adv(2),
+        list("a2.palette", "Palette (subchannel positions)", 0, 4095, 64, &[0, 1, 2, 3]).adv(2),
         adv_switch(3, "Gradient by X (time)"),
-        list(
-            "a3.palette",
-            "Palette from start to end",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        )
-        .adv(3),
+        list("a3.palette", "Palette from start to end", 0, 4095, 64, &[0, 1, 2, 3]).adv(3),
         adv_switch(4, "Gradient by Y (pitch)"),
-        list(
-            "a4.palette",
-            "Palette from bottom to top",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        )
-        .adv(4),
+        list("a4.palette", "Palette from bottom to top", 0, 4095, 64, &[0, 1, 2, 3]).adv(4),
         adv_switch(5, "Checker pattern"),
         choice("a5.cell", "Cell width", NOTE_VALUES, 2).adv(5),
         int("a5.rows", "Cell height (rows)", 1, 64, 2).adv(5),
         int("a5.other", "Second subchannel position", 0, 4095, 0).adv(5),
         adv_switch(6, "Stripe pattern"),
-        choice(
-            "a6.dir",
-            "Stripes",
-            &["Horizontal (by pitch)", "Vertical (by time)"],
-            0,
-        )
-        .adv(6),
+        choice("a6.dir", "Stripes", &["Horizontal (by pitch)", "Vertical (by time)"], 0).adv(6),
         int("a6.width", "Stripe width (rows / cells)", 1, 64, 2).adv(6),
         list("a6.palette", "Palette", 0, 4095, 64, &[0, 1]).adv(6),
         adv_switch(7, "Seeded scatter colors"),
         list("a7.palette", "Palette", 0, 4095, 64, &[0, 1, 2, 3]).adv(7),
         adv_switch(8, "Density-based coloring"),
         choice("a8.cell", "Density cell", NOTE_VALUES, 2).adv(8),
-        list(
-            "a8.palette",
-            "Palette from sparse to dense",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        )
-        .adv(8),
+        list("a8.palette", "Palette from sparse to dense", 0, 4095, 64, &[0, 1, 2, 3]).adv(8),
         adv_switch(9, "Property-based coloring"),
         choice("a9.prop", "Property", PROPS, 0).adv(9),
-        list(
-            "a9.palette",
-            "Palette from low to high",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        )
-        .adv(9),
+        list("a9.palette", "Palette from low to high", 0, 4095, 64, &[0, 1, 2, 3]).adv(9),
         adv_switch(10, "Flood fill a connected region"),
-        int(
-            "a10.gap",
-            "Join notes up to this many ticks apart",
-            0,
-            1_000_000,
-            0,
-        )
-        .adv(10),
+        int("a10.gap", "Join notes up to this many ticks apart", 0, 1_000_000, 0).adv(10),
         choice("a10.seed", "Region", REGION_SEEDS, 0).adv(10),
-        list(
-            "a10.palette",
-            "Palette for “every region”",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        )
-        .adv(10),
+        list("a10.palette", "Palette for “every region”", 0, 4095, 64, &[0, 1, 2, 3]).adv(10),
         // V09-S38 step 4: functions declared by stable id (TOOL_CATALOG
         // n01 … n11).
         flag("n01", "Polar gradient", false),
@@ -2493,14 +1720,7 @@ fn paint_spec() -> ToolSpec {
         choice("n03.matrix", "Matrix", MATRICES, 1),
         curve("n03.curve", "Gradient", Curve::line(0.0, 1.0)),
         flag("n04", "Pitch-class colors", false),
-        list(
-            "n04.classes",
-            "Color per pitch class (C, C♯ … B)",
-            0,
-            4095,
-            12,
-            &[0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3],
-        ),
+        list("n04.classes", "Color per pitch class (C, C♯ … B)", 0, 4095, 12, &[0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3]),
         flag("n05", "Hatch", false),
         float("n05.angle", "Angle", -90.0, 90.0, 45.0, "°"),
         int("n05.spacing", "Spacing (rows)", 2, 64, 6),
@@ -2515,41 +1735,28 @@ fn paint_spec() -> ToolSpec {
         int("n06.colour", "Color", 0, 4095, 1),
         flag("n07", "Metric paint", false),
         choice("n07.grid", "Grid", NOTE_VALUES, 2),
-        list(
-            "n07.palette",
-            "Palette per position",
-            0,
-            4095,
-            64,
-            &[1, 0, 0, 0],
-        ),
+        list("n07.palette", "Palette per position", 0, 4095, 64, &[1, 0, 0, 0]),
         flag("n08", "Palette cycle", false),
         ticks("n08.period", "Period", 1, 1 << 40, 3840),
         list("n08.palette", "Palette", 0, 4095, 64, &[0, 1, 2, 3]),
         choice("n08.dir", "Direction", CYCLE_DIRS, 0),
         flag("n09", "Stack depth", false),
-        list(
-            "n09.palette",
-            "Palette by depth",
-            0,
-            4095,
-            64,
-            &[0, 1, 2, 3],
-        ),
+        list("n09.palette", "Palette by depth", 0, 4095, 64, &[0, 1, 2, 3]),
         choice("n09.count", "Count", DEPTH_COUNT, 0),
         flag("n10", "Color blur", false),
         ticks("n10.radius", "Radius", 0, 1 << 30, 480),
         int("n10.rows", "Rows", 1, 24, 1),
         int("n10.iter", "Iterations", 1, 16, 2),
         flag("n11", "Replace table", false),
-        list(
-            "n11.pairs",
-            "Pairs (from, to, …)",
-            0,
-            4095,
-            128,
-            &[0, 1, 1, 0],
-        ),
+        list("n11.pairs", "Pairs (from, to, …)", 0, 4095, 128, &[0, 1, 1, 0]),
+        flag("n12", "Time-index subchannel pattern", false),
+        choice("n12.unit", "Count", TIME_UNITS, 0),
+        int("n12.start", "Index start", -1_000_000, 1_000_000, 0),
+        int("n12.stride", "Stride", -64, 64, 1),
+        list("n12.pattern", "Subchannel pattern", -4095, 4095, 256, &[0, 1, 2, 3]),
+        int("n12.offset", "Offset (+/−)", -4095, 4095, 0),
+        choice("n12.from", "Relative to", TIME_FROM, 0),
+        choice("n12.edge", "Past the list", TIME_EDGE, 0),
     ];
     p.extend(boundary::specs(PitchPolicy::Discard));
     with_help(&mut p, PAINT_COLOR_HELP);
@@ -2560,15 +1767,8 @@ fn paint_spec() -> ToolSpec {
         summary: "Paints the selected notes into a subchannel (its color) — subchannel identity only; the notes keep their MIDI channel unless asked.",
         params: p,
         advanced: vec![
-            "Single subchannel paint",
-            "Cyclic palette brush",
-            "Gradient by X",
-            "Gradient by Y",
-            "Checker pattern",
-            "Stripe pattern",
-            "Seeded scatter",
-            "Density-based coloring",
-            "Property-based coloring",
+            "Single subchannel paint", "Cyclic palette brush", "Gradient by X", "Gradient by Y", "Checker pattern",
+            "Stripe pattern", "Seeded scatter", "Density-based coloring", "Property-based coloring",
             "Flood fill connected region",
         ],
         // The catalog's orders = the run order (`Paint9`).
@@ -2584,6 +1784,7 @@ fn paint_spec() -> ToolSpec {
             ("n09", "Stack depth", 190),
             ("n10", "Color blur", 200),
             ("n11", "Replace table", 210),
+            ("n12", "Time-index subchannel pattern", 220),
         ]
         .into_iter()
         .map(|(id, name, order)| FunctionSpec { id, name, order })
@@ -2592,6 +1793,12 @@ fn paint_spec() -> ToolSpec {
         context: false,
     }
 }
+
+/// v1.2 n12: what one index step counts.
+pub const TIME_UNITS: &[&str] =
+    &["Every note", "Every chord (notes starting together)", "Every onset tick (all tracks)"];
+pub const TIME_FROM: &[&str] = &["The track's first subchannel", "The note's own subchannel"];
+pub const TIME_EDGE: &[&str] = &["Wrap", "Clamp", "Create subchannels"];
 
 /// Palette entry `t ∈ [0, 1]` of `pal` (or `fallback`).
 fn pick(pal: &[i64], t: f64, fallback: usize) -> usize {
@@ -2603,203 +1810,7 @@ fn pick(pal: &[i64], t: f64, fallback: usize) -> usize {
 }
 
 fn paint_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
-    // V09-0143: with Control Sweeps the v0.9 kernel evaluates them per note.
-    if CLIP_NEW.iter().any(|k| p.flag(k)) || b.ctx.sweeps.as_ref().is_some_and(|s| !s.is_empty()) {
-        return paint9_build(p, b);
-    }
-    let target = p.int("sub").max(0) as usize;
-    let set_channel = p.flag("set_channel");
-    let seed = p.seed("seed");
-    let only = p.adv(1).then(|| p.int("a1.from").max(0) as usize);
-    let cyclic = p.adv(2).then(|| p.list("a2.palette"));
-    let grad_x = p.adv(3).then(|| p.list("a3.palette"));
-    let grad_y = p.adv(4).then(|| p.list("a4.palette"));
-    let checker = p.adv(5).then(|| {
-        (
-            note_value(p.choice("a5.cell"), 240, b.ctx),
-            p.int("a5.rows").max(1) as u64,
-            p.int("a5.other").max(0) as usize,
-        )
-    });
-    let stripes = p.adv(6).then(|| {
-        (
-            p.choice("a6.dir"),
-            p.int("a6.width").max(1) as u64,
-            p.list("a6.palette"),
-        )
-    });
-    let scatter = p.adv(7).then(|| p.list("a7.palette"));
-    let density = p.adv(8).then(|| {
-        (
-            note_value(p.choice("a8.cell"), 240, b.ctx),
-            p.list("a8.palette"),
-        )
-    });
-    let prop = p
-        .adv(9)
-        .then(|| (p.choice("a9.prop"), p.list("a9.palette")));
-    let flood = p
-        .adv(10)
-        .then(|| (p.int("a10.gap").max(0) as u64, p.choice("a10.seed")));
-    let flood_pal = p.adv(10).then(|| p.list("a10.palette"));
-    let cell_x = b.ctx.ppq.max(1);
-    boxed(Contextual {
-        f: move |src: &Source, out: &mut Output| {
-            let ns = &src.notes;
-            let st = &src.stats;
-            // Density per (track, cell) (function 8).
-            let dens: Option<(u64, CellCounts, u32)> = density.as_ref().map(|(cell, _)| {
-                let mut m = std::collections::HashMap::new();
-                for n in ns {
-                    *m.entry((n.track, n.start / cell.max(&1))).or_insert(0u32) += 1;
-                }
-                let max = m.values().copied().max().unwrap_or(1);
-                (*cell, m, max)
-            });
-            // Flood fill (function 10): connected regions (notes touching in time
-            // within `gap` on the same or an adjacent row of the same track).
-            let regions: Option<(Vec<u32>, Vec<bool>)> = flood.map(|(gap, mode)| {
-                let comp = connected_regions(ns, gap);
-                let paint: Vec<bool> = match mode {
-                    // The region of the first selected note.
-                    0 => comp
-                        .iter()
-                        .map(|&c| Some(c) == comp.first().copied())
-                        .collect(),
-                    // The largest region (ties → the earliest).
-                    1 => {
-                        let mut size = vec![0u32; ns.len()];
-                        for &c in &comp {
-                            size[c as usize] += 1;
-                        }
-                        let best = comp
-                            .iter()
-                            .copied()
-                            .max_by_key(|&c| (size[c as usize], std::cmp::Reverse(c)))
-                            .unwrap_or(0);
-                        comp.iter().map(|&c| c == best).collect()
-                    }
-                    _ => vec![true; ns.len()],
-                };
-                (comp, paint)
-            });
-            // Region number in order of first appearance (mode 2 palette).
-            let region_rank: Vec<u32> = match &regions {
-                Some((comp, _)) => {
-                    let mut rank = vec![u32::MAX; ns.len()];
-                    let mut next = 0u32;
-                    comp.iter()
-                        .map(|&c| {
-                            if rank[c as usize] == u32::MAX {
-                                rank[c as usize] = next;
-                                next += 1;
-                            }
-                            rank[c as usize]
-                        })
-                        .collect()
-                }
-                None => Vec::new(),
-            };
-            for (i, n) in ns.iter().enumerate() {
-                let Some(tr) = src.track(n.track) else {
-                    continue;
-                };
-                let cur = tr.sub_index(n.sub).unwrap_or(0);
-                let mut paint = true;
-                if let Some(f) = only {
-                    paint &= cur == f;
-                }
-                if let Some((_, r)) = &regions {
-                    paint &= r[i];
-                }
-                let mut want = target;
-                if let Some(pal) = &cyclic
-                    && !pal.is_empty()
-                {
-                    want = pal[i % pal.len()].max(0) as usize;
-                }
-                if let Some(pal) = &grad_x {
-                    want = pick(pal, pos(n, st), want);
-                }
-                if let Some(pal) = &grad_y {
-                    let span = f64::from(st.max_pitch.saturating_sub(st.min_pitch)).max(1.0);
-                    want = pick(
-                        pal,
-                        f64::from(n.pitch.saturating_sub(st.min_pitch)) / span,
-                        want,
-                    );
-                }
-                if let Some((cell, rows, other)) = checker {
-                    let cx = n.start / cell.max(1);
-                    let cy = u64::from(n.pitch) / rows;
-                    if (cx + cy) % 2 == 1 {
-                        want = other;
-                    }
-                }
-                if let Some((dir, w, pal)) = &stripes
-                    && !pal.is_empty()
-                {
-                    let k = if *dir == 0 {
-                        u64::from(n.pitch) / w
-                    } else {
-                        n.start / (cell_x * w)
-                    };
-                    want = pal[(k % pal.len() as u64) as usize].max(0) as usize;
-                }
-                if let Some(pal) = &scatter
-                    && !pal.is_empty()
-                {
-                    let k = Rng::for_note(seed, salt::SUB, n).range_i64(0, pal.len() as i64 - 1);
-                    want = pal[k as usize].max(0) as usize;
-                }
-                if let (Some((cell, m, max)), Some((_, pal))) = (&dens, &density) {
-                    let c = m
-                        .get(&(n.track, n.start / (*cell).max(1)))
-                        .copied()
-                        .unwrap_or(0);
-                    want = pick(
-                        pal,
-                        f64::from(c.saturating_sub(1)) / f64::from((*max).max(2) - 1),
-                        want,
-                    );
-                }
-                if let Some((k, pal)) = &prop {
-                    let t = match k {
-                        0 => f64::from(n.vel.saturating_sub(1)) / 126.0,
-                        1 => (n.dur as f64 / st.max_dur.max(1) as f64).min(1.0),
-                        // Pitch from the lowest to the highest key of the project.
-                        2 => f64::from(n.pitch) / f64::from(src.keys.max_pitch()),
-                        _ => f64::from(n.rel) / 127.0,
-                    };
-                    want = pick(pal, t, want);
-                }
-                if let (Some((_, 2)), Some(pal)) = (flood, &flood_pal)
-                    && !pal.is_empty()
-                {
-                    want = pal[region_rank[i] as usize % pal.len()].max(0) as usize;
-                }
-                let mut t = *n;
-                if paint && !tr.subs.is_empty() {
-                    let (id, ch) = tr.subs[want.min(tr.subs.len() - 1)];
-                    t.sub = id;
-                    if set_channel {
-                        t.ch = ch;
-                    }
-                }
-                out.emit(
-                    i128::from(t.start),
-                    i128::from(t.dur),
-                    i64::from(t.pitch),
-                    i64::from(t.vel),
-                    &t,
-                );
-                out.check()?;
-            }
-            Ok(())
-        },
-        growth: Growth::Map,
-        estimate: None,
-    })
+    paint9_build(p, b)
 }
 
 // ------------------------------------------------- v0.9 (V09-S38 step 4)
@@ -2813,350 +1824,72 @@ const CROSS: &[&str] = &["Single", "Crossed"];
 const CYCLE_DIRS: &[&str] = &["Time", "Pitch", "Diagonal"];
 const DEPTH_COUNT: &[&str] = &["Same key", "Any key in the column"];
 
-/// PlumSpirit's own 5 × 7 bitmap font (n06 Glyph paint): rows top to
-/// bottom, bit 4 = the leftmost column. Lower-case letters are drawn as
-/// capitals; any other character is a hollow box.
+/// PlumSpirit's own 5 × 7 bitmap font (n06 Glyph paint): rows top to bottom, bit 4 = the leftmost column. Lower-case
+/// letters are drawn as capitals; any other character is a hollow box.
 const FONT: &[(char, [u8; 7])] = &[
     (' ', [0, 0, 0, 0, 0, 0, 0]),
-    (
-        'A',
-        [
-            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-        ],
-    ),
-    (
-        'B',
-        [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
-        ],
-    ),
-    (
-        'C',
-        [
-            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        'D',
-        [
-            0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110,
-        ],
-    ),
-    (
-        'E',
-        [
-            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
-        ],
-    ),
-    (
-        'F',
-        [
-            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
-        ],
-    ),
-    (
-        'G',
-        [
-            0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111,
-        ],
-    ),
-    (
-        'H',
-        [
-            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-        ],
-    ),
-    (
-        'I',
-        [
-            0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-        ],
-    ),
-    (
-        'J',
-        [
-            0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100,
-        ],
-    ),
-    (
-        'K',
-        [
-            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
-        ],
-    ),
-    (
-        'L',
-        [
-            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
-        ],
-    ),
-    (
-        'M',
-        [
-            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
-        ],
-    ),
-    (
-        'N',
-        [
-            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
-        ],
-    ),
-    (
-        'O',
-        [
-            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        'P',
-        [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
-        ],
-    ),
-    (
-        'Q',
-        [
-            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
-        ],
-    ),
-    (
-        'R',
-        [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
-        ],
-    ),
-    (
-        'S',
-        [
-            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
-        ],
-    ),
-    (
-        'T',
-        [
-            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
-        ],
-    ),
-    (
-        'U',
-        [
-            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        'V',
-        [
-            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
-        ],
-    ),
-    (
-        'W',
-        [
-            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010,
-        ],
-    ),
-    (
-        'X',
-        [
-            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
-        ],
-    ),
-    (
-        'Y',
-        [
-            0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
-        ],
-    ),
-    (
-        'Z',
-        [
-            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
-        ],
-    ),
-    (
-        '0',
-        [
-            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        '1',
-        [
-            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-        ],
-    ),
-    (
-        '2',
-        [
-            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
-        ],
-    ),
-    (
-        '3',
-        [
-            0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        '4',
-        [
-            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
-        ],
-    ),
-    (
-        '5',
-        [
-            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        '6',
-        [
-            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        '7',
-        [
-            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
-        ],
-    ),
-    (
-        '8',
-        [
-            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
-        ],
-    ),
-    (
-        '9',
-        [
-            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
-        ],
-    ),
-    (
-        '!',
-        [
-            0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100,
-        ],
-    ),
-    (
-        '?',
-        [
-            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100,
-        ],
-    ),
-    (
-        '.',
-        [
-            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
-        ],
-    ),
-    (
-        ',',
-        [
-            0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b00100, 0b01000,
-        ],
-    ),
-    (
-        '-',
-        [
-            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
-        ],
-    ),
-    (
-        '+',
-        [
-            0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
-        ],
-    ),
-    (
-        ':',
-        [
-            0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000,
-        ],
-    ),
-    (
-        '\'',
-        [
-            0b00100, 0b00100, 0b01000, 0b00000, 0b00000, 0b00000, 0b00000,
-        ],
-    ),
-    (
-        '"',
-        [
-            0b01010, 0b01010, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000,
-        ],
-    ),
-    (
-        '/',
-        [
-            0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000,
-        ],
-    ),
-    (
-        '(',
-        [
-            0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010,
-        ],
-    ),
-    (
-        ')',
-        [
-            0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
-        ],
-    ),
-    (
-        '=',
-        [
-            0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000,
-        ],
-    ),
-    (
-        '#',
-        [
-            0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010,
-        ],
-    ),
-    (
-        '*',
-        [
-            0b00000, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00000,
-        ],
-    ),
-    (
-        '&',
-        [
-            0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101,
-        ],
-    ),
-    (
-        '_',
-        [
-            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111,
-        ],
-    ),
-    (
-        '<',
-        [
-            0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010,
-        ],
-    ),
-    (
-        '>',
-        [
-            0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000,
-        ],
-    ),
+    ('A', [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
+    ('B', [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110]),
+    ('C', [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110]),
+    ('D', [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110]),
+    ('E', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111]),
+    ('F', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000]),
+    ('G', [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111]),
+    ('H', [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
+    ('I', [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
+    ('J', [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100]),
+    ('K', [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001]),
+    ('L', [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111]),
+    ('M', [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001]),
+    ('N', [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001]),
+    ('O', [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
+    ('P', [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000]),
+    ('Q', [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101]),
+    ('R', [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001]),
+    ('S', [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110]),
+    ('T', [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100]),
+    ('U', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
+    ('V', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100]),
+    ('W', [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010]),
+    ('X', [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001]),
+    ('Y', [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100]),
+    ('Z', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111]),
+    ('0', [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110]),
+    ('1', [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
+    ('2', [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111]),
+    ('3', [0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110]),
+    ('4', [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010]),
+    ('5', [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110]),
+    ('6', [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110]),
+    ('7', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000]),
+    ('8', [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110]),
+    ('9', [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100]),
+    ('!', [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100]),
+    ('?', [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100]),
+    ('.', [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100]),
+    (',', [0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b00100, 0b01000]),
+    ('-', [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000]),
+    ('+', [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000]),
+    (':', [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000]),
+    ('\'', [0b00100, 0b00100, 0b01000, 0b00000, 0b00000, 0b00000, 0b00000]),
+    ('"', [0b01010, 0b01010, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000]),
+    ('/', [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000]),
+    ('(', [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010]),
+    (')', [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000]),
+    ('=', [0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000]),
+    ('#', [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010]),
+    ('*', [0b00000, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00000]),
+    ('&', [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101]),
+    ('_', [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111]),
+    ('<', [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010]),
+    ('>', [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000]),
 ];
 
 /// A 5 × 7 glyph's rows, top to bottom (bit 4 = the leftmost column).
 type Glyph = [u8; 7];
 
 /// The hollow box drawn for characters the font lacks.
-const NO_GLYPH: [u8; 7] = [
-    0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111,
-];
+const NO_GLYPH: [u8; 7] = [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111];
 
 /// The 5 × 7 bitmap of `c` (rows top to bottom).
 fn glyph(c: char) -> [u8; 7] {
@@ -3186,9 +1919,8 @@ fn bayer(m: usize) -> Vec<u32> {
     b
 }
 
-/// The v0.9 Paint Color: the v0.8 colour choice (`paint_build`'s closure,
-/// the same order of overrides) with the functions declared by id; see
-/// `docs/TRANSFORM_ENGINE.md` "Paint Color".
+/// The v0.9 Paint Color: the v0.8 colour choice (`paint_build`'s closure, the same order of overrides) with the
+/// functions declared by id; see `docs/TRANSFORM_ENGINE.md` "Paint Color".
 struct Paint9 {
     // ----- v0.8, as `paint_build` reads them
     target: usize,
@@ -3229,8 +1961,9 @@ struct Paint9 {
     blur: Option<(u64, u8, u32)>,
     /// n11: (from, to) pairs.
     table: Option<Vec<(usize, usize)>>,
-    /// B2-F01: the colour functions n01 – n11 in run order
-    /// (`order::PAINT_COLOR_PASSES`).
+    /// v1.2 n12: unit, start, stride, pattern, offset, from own, edge.
+    time_index: Option<(usize, i64, i64, Vec<i64>, i64, bool, usize)>,
+    /// B2-F01: the colour functions n01 – n11 in run order (`order::PAINT_COLOR_PASSES`).
     order: Vec<&'static str>,
     ctx: super::super::Ctx,
 }
@@ -3252,26 +1985,11 @@ fn paint9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformEr
                 p.int("a5.other").max(0) as usize,
             )
         }),
-        stripes: p.adv(6).then(|| {
-            (
-                p.choice("a6.dir"),
-                p.int("a6.width").max(1) as u64,
-                p.list("a6.palette"),
-            )
-        }),
+        stripes: p.adv(6).then(|| (p.choice("a6.dir"), p.int("a6.width").max(1) as u64, p.list("a6.palette"))),
         scatter: p.adv(7).then(|| p.list("a7.palette")),
-        density: p.adv(8).then(|| {
-            (
-                note_value(p.choice("a8.cell"), 240, b.ctx),
-                p.list("a8.palette"),
-            )
-        }),
-        prop: p
-            .adv(9)
-            .then(|| (p.choice("a9.prop"), p.list("a9.palette"))),
-        flood: p
-            .adv(10)
-            .then(|| (p.int("a10.gap").max(0) as u64, p.choice("a10.seed"))),
+        density: p.adv(8).then(|| (note_value(p.choice("a8.cell"), 240, b.ctx), p.list("a8.palette"))),
+        prop: p.adv(9).then(|| (p.choice("a9.prop"), p.list("a9.palette"))),
+        flood: p.adv(10).then(|| (p.int("a10.gap").max(0) as u64, p.choice("a10.seed"))),
         flood_pal: p.adv(10).then(|| p.list("a10.palette")),
         cell_x: b.ctx.ppq.max(1),
         polar: p.flag("n01").then(|| {
@@ -3319,34 +2037,25 @@ fn paint9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformEr
                 p.int("n06.colour").max(0) as usize,
             )
         }),
-        metric: p.flag("n07").then(|| {
-            (
-                note_value(p.choice("n07.grid"), 240, b.ctx).max(1),
-                p.list("n07.palette"),
-            )
-        }),
-        cycle: p.flag("n08").then(|| {
-            (
-                p.ticks("n08.period").max(1),
-                p.list("n08.palette"),
-                p.choice("n08.dir"),
-            )
-        }),
-        depth: p
-            .flag("n09")
-            .then(|| (p.list("n09.palette"), p.choice("n09.count") == 1)),
+        metric: p.flag("n07").then(|| (note_value(p.choice("n07.grid"), 240, b.ctx).max(1), p.list("n07.palette"))),
+        cycle: p.flag("n08").then(|| (p.ticks("n08.period").max(1), p.list("n08.palette"), p.choice("n08.dir"))),
+        depth: p.flag("n09").then(|| (p.list("n09.palette"), p.choice("n09.count") == 1)),
         blur: p.flag("n10").then(|| {
-            (
-                p.ticks("n10.radius"),
-                p.int("n10.rows").clamp(1, 24) as u8,
-                p.int("n10.iter").clamp(1, 16) as u32,
-            )
+            (p.ticks("n10.radius"), p.int("n10.rows").clamp(1, 24) as u8, p.int("n10.iter").clamp(1, 16) as u32)
         }),
         table: p.flag("n11").then(|| {
-            p.list("n11.pairs")
-                .chunks_exact(2)
-                .map(|c| (c[0].max(0) as usize, c[1].max(0) as usize))
-                .collect()
+            p.list("n11.pairs").chunks_exact(2).map(|c| (c[0].max(0) as usize, c[1].max(0) as usize)).collect()
+        }),
+        time_index: p.flag("n12").then(|| {
+            (
+                p.choice("n12.unit"),
+                p.int("n12.start"),
+                p.int("n12.stride"),
+                p.list("n12.pattern"),
+                p.int("n12.offset"),
+                p.choice("n12.from") == 1,
+                p.choice("n12.edge"),
+            )
         }),
         order: p.sequence(crate::transform::order::PAINT_COLOR_PASSES.members),
         ctx: b.ctx.clone(),
@@ -3363,33 +2072,87 @@ fn cycle_pick(pal: &[i64], k: i64, fallback: usize) -> usize {
 }
 
 impl Paint9 {
-    /// n02: whether each note touches an empty cell (cells of the snap step
-    /// from the first start × one row; rows off the keyboard empty) on a
-    /// side, or also on a corner. The occupied cells of each row are merged
-    /// into runs (`RowMask`), so a note is checked by binary searches: its
-    /// run starts or ends with it (left / right), or the rows above and
-    /// below do not cover its cells (one more cell each way for corners) —
-    /// O(n log n), whatever the span.
-    fn edges(&self, src: &Source, eight: bool) -> Vec<bool> {
-        super::super::spatial::cell_edges(
-            &src.notes,
-            src.keys,
-            src.stats.min_start,
-            self.ctx.snap.max(1),
-            eight,
-        )
+    /// Whether colour function `id` is on.
+    fn colours(&self, id: &str) -> bool {
+        match id {
+            "n01" => self.polar.is_some(),
+            "n02" => self.edge.is_some(),
+            "n03" => self.dither.is_some(),
+            "n04" => self.classes.is_some(),
+            "n05" => self.hatch.is_some(),
+            "n06" => self.glyphs.is_some(),
+            "n07" => self.metric.is_some(),
+            "n08" => self.cycle.is_some(),
+            "n09" => self.depth.is_some(),
+            _ => false,
+        }
     }
 
-    /// n09: how many other selected notes overlap each note's span — on its
-    /// key, or on any key — O(n log n).
+    /// v1.2 n12 (contract §028): each painted note's subchannel from its place in time. Notes are ordered by (start,
+    /// pitch, MIDI channel, input order) — deterministic for notes starting together; a chord is the notes of one track
+    /// starting at one tick, an onset every note at one tick. Index k = start + rank × stride; position = pattern[k] (+
+    /// the note's own position when relative) + offset; wrap / clamp to the track's list, or past it (create).
+    fn time_index(
+        ns: &[TNote], src: &Source, colour: &mut [usize], painted: &[bool],
+        ti: &(usize, i64, i64, Vec<i64>, i64, bool, usize),
+    ) {
+        let (unit, start, stride, pattern, offset, own, edge) = ti;
+        let mut idx: Vec<usize> = (0..ns.len()).filter(|&i| painted[i]).collect();
+        idx.sort_by_key(|&i| (ns[i].start, ns[i].pitch, ns[i].ch, i));
+        // Per track: (last chord start, chord count); onsets: (last tick, count).
+        let mut chords: FastMap<u16, (u64, i64)> = Default::default();
+        let mut onset: Option<(u64, i64)> = None;
+        for (k, &i) in idx.iter().enumerate() {
+            let t = ns[i].start;
+            let rank = match unit {
+                1 => {
+                    let e = chords.entry(ns[i].track).or_insert((t, -1));
+                    if e.1 < 0 || e.0 != t {
+                        *e = (t, e.1 + 1);
+                    }
+                    e.1
+                }
+                2 => {
+                    let r = match onset {
+                        Some((pt, r)) if pt == t => r,
+                        Some((_, r)) => r + 1,
+                        None => 0,
+                    };
+                    onset = Some((t, r));
+                    r
+                }
+                _ => k as i64,
+            };
+            let step = start.saturating_add(rank.saturating_mul(*stride));
+            let base = if pattern.is_empty() { 0 } else { pattern[step.rem_euclid(pattern.len() as i64) as usize] };
+            let len = src.track(ns[i].track).map_or(1, |t| t.subs.len().max(1)) as i64;
+            let mut pos = base + offset;
+            if *own {
+                pos += colour[i] as i64;
+            }
+            pos = match edge {
+                0 => pos.rem_euclid(len),
+                1 => pos.clamp(0, len - 1),
+                _ => pos.max(0),
+            };
+            colour[i] = pos as usize;
+        }
+    }
+
+    /// n02: whether each note touches an empty cell (cells of the snap step from the first start × one row; rows off
+    /// the keyboard empty) on a side, or also on a corner. The occupied cells of each row are merged into runs
+    /// (`RowMask`), so a note is checked by binary searches: its run starts or ends with it (left / right), or the rows
+    /// above and below do not cover its cells (one more cell each way for corners) — O(n log n), whatever the span.
+    fn edges(&self, src: &Source, eight: bool) -> Vec<bool> {
+        super::super::spatial::cell_edges(&src.notes, src.keys, src.stats.min_start, self.ctx.snap.max(1), eight)
+    }
+
+    /// n09: how many other selected notes overlap each note's span — on its key, or on any key — O(n log n).
     fn depths(ns: &[TNote], any_key: bool) -> Vec<u32> {
         let mut out = vec![0u32; ns.len()];
         let mut groups: std::collections::BTreeMap<u8, Vec<usize>> = Default::default();
         for (i, n) in ns.iter().enumerate() {
-            groups
-                .entry(if any_key { 0 } else { n.pitch })
-                .or_default()
-                .push(i);
+            groups.entry(if any_key { 0 } else { n.pitch }).or_default().push(i);
         }
         for idx in groups.values() {
             let mut starts: Vec<u64> = idx.iter().map(|&i| ns[i].start).collect();
@@ -3414,14 +2177,7 @@ impl Paint9 {
     /// counting window advanced on each row of its band (no merging; the
     /// rows' starts and colours contiguous), O(iter · n · (2 rows + 1 +
     /// colours)).
-    fn blur(
-        ns: &[TNote],
-        colour: &mut [usize],
-        painted: &[bool],
-        radius: u64,
-        rows: u8,
-        iter: u32,
-    ) {
+    fn blur(ns: &[TNote], colour: &mut [usize], painted: &[bool], radius: u64, rows: u8, iter: u32) {
         let mut ids: Vec<usize> = colour.to_vec();
         ids.sort_unstable();
         ids.dedup();
@@ -3433,10 +2189,7 @@ impl Paint9 {
         for v in &mut by_row {
             v.sort_by_key(|&i| (ns[i].start, i));
         }
-        let starts: Vec<Vec<u64>> = by_row
-            .iter()
-            .map(|v| v.iter().map(|&i| ns[i].start).collect())
-            .collect();
+        let starts: Vec<Vec<u64>> = by_row.iter().map(|v| v.iter().map(|&i| ns[i].start).collect()).collect();
         let rr = usize::from(rows);
         let mut count = vec![0u32; k];
         let mut lo = vec![0usize; 2 * rr + 1];
@@ -3445,11 +2198,7 @@ impl Paint9 {
             // Each row's colours (dense ids) in its start order.
             let cols: Vec<Vec<u32>> = by_row
                 .iter()
-                .map(|v| {
-                    v.iter()
-                        .map(|&i| ids.binary_search(&colour[i]).unwrap_or(0) as u32)
-                        .collect()
-                })
+                .map(|v| v.iter().map(|&i| ids.binary_search(&colour[i]).unwrap_or(0) as u32).collect())
                 .collect();
             let mut next: Vec<usize> = colour.to_vec();
             for r in 0..256usize {
@@ -3479,11 +2228,8 @@ impl Paint9 {
                     }
                     let own = cols[r][j] as usize;
                     let best = count.iter().copied().max().unwrap_or(0);
-                    let pick = if count[own] == best {
-                        own
-                    } else {
-                        count.iter().position(|&c| c == best).unwrap_or(own)
-                    };
+                    let pick =
+                        if count[own] == best { own } else { count.iter().position(|&c| c == best).unwrap_or(own) };
                     next[i] = ids[pick];
                 }
             }
@@ -3501,11 +2247,7 @@ impl Kernel for Paint9 {
         let ns = &src.notes;
         let st = &src.stats;
         let sw = self.ctx.sweeps.as_deref().filter(|s| !s.is_empty());
-        let places = if sw.is_some() {
-            super::super::sweep::note_places(src)
-        } else {
-            Vec::new()
-        };
+        let places = if sw.is_some() { super::super::sweep::note_places(src) } else { Vec::new() };
         let place = |i: usize| places.get(i).copied().unwrap_or_default();
         let fl = |key: &str, v: f64, i: usize| match sw {
             Some(s) if s.drives(key) => s.float(key, v, &ns[i], place(i)),
@@ -3517,7 +2259,7 @@ impl Kernel for Paint9 {
         };
         // ----- the v0.8 choice (`paint_build`'s closure)
         let dens: Option<(u64, CellCounts, u32)> = self.density.as_ref().map(|(cell, _)| {
-            let mut m = std::collections::HashMap::new();
+            let mut m = FastMap::default();
             for n in ns {
                 *m.entry((n.track, n.start / cell.max(&1))).or_insert(0u32) += 1;
             }
@@ -3527,20 +2269,14 @@ impl Kernel for Paint9 {
         let regions: Option<(Vec<u32>, Vec<bool>)> = self.flood.map(|(gap, mode)| {
             let comp = connected_regions(ns, gap);
             let paint: Vec<bool> = match mode {
-                0 => comp
-                    .iter()
-                    .map(|&c| Some(c) == comp.first().copied())
-                    .collect(),
+                0 => comp.iter().map(|&c| Some(c) == comp.first().copied()).collect(),
                 1 => {
                     let mut size = vec![0u32; ns.len()];
                     for &c in &comp {
                         size[c as usize] += 1;
                     }
-                    let best = comp
-                        .iter()
-                        .copied()
-                        .max_by_key(|&c| (size[c as usize], std::cmp::Reverse(c)))
-                        .unwrap_or(0);
+                    let best =
+                        comp.iter().copied().max_by_key(|&c| (size[c as usize], std::cmp::Reverse(c))).unwrap_or(0);
                     comp.iter().map(|&c| c == best).collect()
                 }
                 _ => vec![true; ns.len()],
@@ -3573,13 +2309,15 @@ impl Kernel for Paint9 {
         let n = ns.len();
         let mut colour = vec![0usize; n];
         let mut painted = vec![false; n];
-        let mut own = vec![0usize; n];
-        for (i, nt) in ns.iter().enumerate() {
+        // One look at each note by itself, for the passes below.
+        const PART: usize = 1 << 14;
+        let threads = crate::par::threads(n);
+        let first = |i: usize, colour: &mut usize, painted: &mut bool| {
+            let nt = &ns[i];
             let Some(tr) = src.track(nt.track) else {
-                continue;
+                return;
             };
             let cur = tr.sub_index(nt.sub).unwrap_or(0);
-            own[i] = cur;
             let mut paint = true;
             if let Some(f) = self.only {
                 paint &= cur == f;
@@ -3588,11 +2326,7 @@ impl Kernel for Paint9 {
                 paint &= r[i];
             }
             // n11 starts from the note's own colour.
-            let mut want = if self.table.is_some() {
-                cur
-            } else {
-                int("sub", self.target as i64, i).max(0) as usize
-            };
+            let mut want = if self.table.is_some() { cur } else { int("sub", self.target as i64, i).max(0) as usize };
             if let Some(pal) = &self.cyclic
                 && !pal.is_empty()
             {
@@ -3603,11 +2337,7 @@ impl Kernel for Paint9 {
             }
             if let Some(pal) = &self.grad_y {
                 let span = f64::from(st.max_pitch.saturating_sub(st.min_pitch)).max(1.0);
-                want = pick(
-                    pal,
-                    f64::from(nt.pitch.saturating_sub(st.min_pitch)) / span,
-                    want,
-                );
+                want = pick(pal, f64::from(nt.pitch.saturating_sub(st.min_pitch)) / span, want);
             }
             if let Some((cell, rows, other)) = self.checker {
                 let cx = nt.start / cell.max(1);
@@ -3619,11 +2349,7 @@ impl Kernel for Paint9 {
             if let Some((dir, w, pal)) = &self.stripes
                 && !pal.is_empty()
             {
-                let k = if *dir == 0 {
-                    u64::from(nt.pitch) / w
-                } else {
-                    nt.start / (self.cell_x * w)
-                };
+                let k = if *dir == 0 { u64::from(nt.pitch) / w } else { nt.start / (self.cell_x * w) };
                 want = pal[(k % pal.len() as u64) as usize].max(0) as usize;
             }
             if let Some(pal) = &self.scatter
@@ -3633,15 +2359,8 @@ impl Kernel for Paint9 {
                 want = pal[k as usize].max(0) as usize;
             }
             if let (Some((cell, m, max)), Some((_, pal))) = (&dens, &self.density) {
-                let c = m
-                    .get(&(nt.track, nt.start / (*cell).max(1)))
-                    .copied()
-                    .unwrap_or(0);
-                want = pick(
-                    pal,
-                    f64::from(c.saturating_sub(1)) / f64::from((*max).max(2) - 1),
-                    want,
-                );
+                let c = m.get(&(nt.track, nt.start / (*cell).max(1))).copied().unwrap_or(0);
+                want = pick(pal, f64::from(c.saturating_sub(1)) / f64::from((*max).max(2) - 1), want);
             }
             if let Some((k, pal)) = &self.prop {
                 let t = match k {
@@ -3657,12 +2376,17 @@ impl Kernel for Paint9 {
             {
                 want = pal[region_rank[i] as usize % pal.len()].max(0) as usize;
             }
-            colour[i] = if paint { want } else { cur };
-            painted[i] = paint;
-        }
-        // B2-F01: the colour functions in run order (declared: n01 … n09,
-        // n10, n11 — each overrides or repaints the colour so far) over the
-        // painted notes.
+            *colour = if paint { want } else { cur };
+            *painted = paint;
+        };
+        let parts = colour.chunks_mut(PART).zip(painted.chunks_mut(PART)).enumerate();
+        crate::par::each(parts, threads, |(p, (colour, painted))| {
+            for (k, (c, d)) in colour.iter_mut().zip(painted).enumerate() {
+                first(p * PART + k, c, d);
+            }
+        });
+        // B2-F01: the colour functions in run order (declared: n01 … n09, n10, n11 — each overrides or repaints the
+        // colour so far) over the painted notes.
         let stage = |id: &str, i: usize, mut want: usize| -> usize {
             let nt = &ns[i];
             let u = pos(nt, st);
@@ -3696,14 +2420,12 @@ impl Kernel for Paint9 {
                     }
                 }
                 "n03" => {
-                    if let (Some((a, b, dir, _, curve)), Some((m, mat))) = (&self.dither, &bayer_m)
-                    {
+                    if let (Some((a, b, dir, _, curve)), Some((m, mat))) = (&self.dither, &bayer_m) {
                         let a = int("n03.a", *a as i64, i).max(0) as usize;
                         let t = match dir {
                             0 => u,
                             1 => v,
-                            _ => ((u - 0.5).hypot(v - 0.5) / std::f64::consts::FRAC_1_SQRT_2)
-                                .min(1.0),
+                            _ => ((u - 0.5).hypot(v - 0.5) / std::f64::consts::FRAC_1_SQRT_2).min(1.0),
                         };
                         let (cx, cy) = ((nt.start / snap) as usize % m, usize::from(nt.pitch) % m);
                         let threshold = (f64::from(mat[cy * m + cx]) + 0.5) / (m * m) as f64;
@@ -3721,8 +2443,7 @@ impl Kernel for Paint9 {
                         let spacing = int("n05.spacing", spacing, i).max(2) as f64;
                         let x = (nt.start.saturating_sub(st.min_start) / snap) as f64;
                         let y = f64::from(nt.pitch);
-                        let on =
-                            |a: f64| (y * a.cos() - x * a.sin()).rem_euclid(spacing) < width as f64;
+                        let on = |a: f64| (y * a.cos() - x * a.sin()).rem_euclid(spacing) < width as f64;
                         if on(angle) || (cross && on(angle + std::f64::consts::FRAC_PI_2)) {
                             want = c;
                         }
@@ -3740,11 +2461,7 @@ impl Kernel for Paint9 {
                         let py = ((f64::from(nt.pitch) + 0.5 - y0) / ph).floor();
                         if px >= 0.0 && (0.0..7.0).contains(&py) {
                             let (ch, col) = ((px as usize) / 6, (px as usize) % 6);
-                            if col < 5
-                                && text
-                                    .get(ch)
-                                    .is_some_and(|g| g[6 - py as usize] >> (4 - col) & 1 == 1)
-                            {
+                            if col < 5 && text.get(ch).is_some_and(|g| g[6 - py as usize] >> (4 - col) & 1 == 1) {
                                 want = *c;
                             }
                         }
@@ -3752,10 +2469,7 @@ impl Kernel for Paint9 {
                 }
                 "n07" => {
                     if let Some((grid, pal)) = &self.metric {
-                        let (bar, _) = super::super::shared::metric_position::bar_bounds(
-                            &self.ctx.meter,
-                            nt.start,
-                        );
+                        let (bar, _) = super::super::shared::metric_position::bar_bounds(&self.ctx.meter, nt.start);
                         want = cycle_pick(pal, ((nt.start - bar) / grid) as i64, want);
                     }
                 }
@@ -3790,6 +2504,11 @@ impl Kernel for Paint9 {
                         Self::blur(ns, &mut colour, &painted, radius, rows, iter);
                     }
                 }
+                "n12" => {
+                    if let Some(ti) = &self.time_index {
+                        Self::time_index(ns, src, &mut colour, &painted, ti);
+                    }
+                }
                 "n11" => {
                     if let Some(t) = &self.table {
                         for (c, p) in colour.iter_mut().zip(&painted) {
@@ -3801,37 +2520,40 @@ impl Kernel for Paint9 {
                         }
                     }
                 }
-                id => {
-                    for i in 0..n {
-                        if painted[i] {
-                            colour[i] = stage(id, i, colour[i]);
+                id if self.colours(id) => {
+                    crate::par::each(colour.chunks_mut(PART).enumerate(), threads, |(p, colour)| {
+                        for (k, c) in colour.iter_mut().enumerate() {
+                            if painted[p * PART + k] {
+                                *c = stage(id, p * PART + k, *c);
+                            }
                         }
-                    }
+                    });
                 }
+                _ => {}
             }
         }
-        for (i, nt) in ns.iter().enumerate() {
+        out.each_note(ns, |i, nt, out| {
             let Some(tr) = src.track(nt.track) else {
-                continue;
+                return Ok(true);
             };
             let mut t = *nt;
-            if painted[i] && !tr.subs.is_empty() {
+            let create = self.time_index.as_ref().is_some_and(|ti| ti.6 == 2);
+            if painted[i] && create && colour[i] >= tr.subs.len() {
+                // v1.2 n12 "Create subchannels": positions past the list get
+                // new subchannels after the highest id (the apply creates
+                // them in the same undo step).
+                let top = tr.subs.iter().map(|x| x.0).max().unwrap_or(0);
+                t.sub = top.saturating_add(1).saturating_add((colour[i] - tr.subs.len()) as u32);
+            } else if painted[i] && !tr.subs.is_empty() {
                 let (id, ch) = tr.subs[colour[i].min(tr.subs.len() - 1)];
                 t.sub = id;
                 if self.set_channel {
                     t.ch = ch;
                 }
             }
-            out.emit(
-                i128::from(t.start),
-                i128::from(t.dur),
-                i64::from(t.pitch),
-                i64::from(t.vel),
-                &t,
-            );
-            out.check()?;
-        }
-        Ok(())
+            out.emit(i128::from(t.start), i128::from(t.dur), i64::from(t.pitch), i64::from(t.vel), &t);
+            Ok(true)
+        })
     }
 }
 
@@ -3866,7 +2588,7 @@ mod tests {
 
     #[test]
     fn the_bitmap_font_and_the_bayer_matrices_are_well_formed() {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::transform::shared::fast_hash::FastSet::default();
         for (c, rows) in super::FONT {
             assert!(seen.insert(*c), "{c} twice");
             assert!(rows.iter().all(|r| *r < 32), "{c}");
@@ -3874,10 +2596,7 @@ mod tests {
         assert_eq!(super::glyph('h'), super::glyph('H'));
         assert_eq!(super::glyph('€'), super::NO_GLYPH);
         assert_eq!(super::bayer(2), vec![0, 2, 3, 1]);
-        assert_eq!(
-            super::bayer(4),
-            vec![0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
-        );
+        assert_eq!(super::bayer(4), vec![0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
         let mut b8 = super::bayer(8);
         b8.sort_unstable();
         assert_eq!(b8, (0..64).collect::<Vec<u32>>());
@@ -3899,9 +2618,8 @@ mod tests {
         }
     }
 
-    /// A tiled view's pieces and count against the tiled mask built
-    /// explicitly (every copy shifted or mirrored, then merged), on random
-    /// rows, periods, counts and queries.
+    /// A tiled view's pieces and count against the tiled mask built explicitly (every copy shifted or mirrored, then
+    /// merged), on random rows, periods, counts and queries.
     #[test]
     fn tiled_views_clip_like_the_explicit_union_of_their_copies() {
         let mut x: u64 = 0x711E_0038;
@@ -3922,17 +2640,8 @@ mod tests {
             let Some((e0, e1)) = m.extent() else {
                 continue;
             };
-            let t = super::Tile {
-                period: 1 + rnd(500),
-                count: 2 + rnd(6),
-                mirror: rnd(2) == 1,
-                e0,
-                e1,
-            };
-            let v = super::View {
-                r: super::Region::new(m.clone(), true),
-                tile: Some(t),
-            };
+            let t = super::Tile { period: 1 + rnd(500), count: 2 + rnd(6), mirror: rnd(2) == 1, e0, e1 };
+            let v = super::View { r: super::Region::new(m.clone(), true), tile: Some(t) };
             let mut all: Vec<(u64, u64)> = Vec::new();
             for k in 0..t.count {
                 for &(a, b) in m.row(0) {
@@ -3974,11 +2683,7 @@ mod tests {
                 .collect();
             ns.sort_by_key(|n| n.start);
             let gap = round % 3 * 50;
-            assert_eq!(
-                connected_regions(&ns, gap),
-                brute(&ns, gap),
-                "round {round}"
-            );
+            assert_eq!(connected_regions(&ns, gap), brute(&ns, gap), "round {round}");
         }
     }
 }

@@ -1,33 +1,25 @@
-//! Ripple (V09-S49, contract §146 – §148): an original MIDI adaptation of
-//! a video ripple as **radial note-space displacement** (the parameter
-//! accounting is in `docs/references/v0_9/RIPPLE.md`), drawn through the
-//! shared geometry engine ([`Geom`]).
+//! Ripple (V09-S49, contract §146 – §148): an original MIDI adaptation of a video ripple as **radial note-space
+//! displacement** (the parameter accounting is in `docs/references/v0_9/RIPPLE.md`), drawn through the shared geometry
+//! engine ([`Geom`]).
 //!
-//! In the selection's unit box (u = time, v = pitch), for a point P and a
-//! source centre C: r = P − C, its distance d measured with the **Stretch**
-//! (the axis at Stretch angle scaled), n̂ = r / |r| and t̂ its perpendicular;
+//! In the selection's unit box (u = time, v = pitch), for a point P and a source centre C: r = P − C, its distance d
+//! measured with the **Stretch** (the axis at Stretch angle scaled), n̂ = r / |r| and t̂ its perpendicular;
 //!
 //! * the envelope A(d): 0 inside the **Inside Radius**, 1 up to the
 //!   **Radius**, then (1 − (d − R) / R)^(1 + Falloff / 25) clamped at 0 —
 //!   with Falloff 0 nothing moves beyond 2 × Radius;
-//! * the phase φ = 2π (d / **Wave Width** − **Speed** · u) − **Phase**
-//!   (MIDI has no frames: Speed is waves across the selection; negative
-//!   runs inwards; 0 stands still);
-//! * the waveform w(φ) ∈ [−1, 1], each with its own formula ([`wave`]):
-//!   Sine, Triangle, Square, Sawtooth, Circle (alternating half discs),
-//!   Semi-Circle (upper half discs), Uncircle (the complement of a half
-//!   disc), Half-Sine (the positive half of a sine);
+//! * the phase φ = 2π (d / **Wave Width** − **Speed** · u) − **Phase** (MIDI has no frames: Speed is waves across the
+//!   selection; negative runs inwards; 0 stands still);
+//! * the waveform w(φ) ∈ [−1, 1], each with its own formula ([`wave`]): Sine, Triangle, Square, Sawtooth, Circle
+//!   (alternating half discs), Semi-Circle (upper half discs), Uncircle (the complement of a half disc), Half-Sine (the
+//!   positive half of a sine);
 //! * **Chaos** blends w with a seeded value per ring and source;
-//! * the displacement A · Intensity · (Height · w(φ) · n̂ + Perpendicular
-//!   Height · w(φ) · (1 + Twirl · d / R) · t̂) — Height along the wave's
-//!   motion, Perpendicular Height across it, Twirl (Off / On / Super / Hyper:
-//!   0 / 1 / 3 / 8) twisting with the distance, Intensity Low / Normal /
-//!   Super (×0.1 / ×1 / ×10);
-//! * several **sources** (a PlumSpirit extension): the centre and up to 7
-//!   more on a ring of Spread around it, combined by Sum, Strongest or
-//!   Average;
-//! * **Light**: the note's velocity scaled by 1 + Light · the wave's slope
-//!   at its middle (shading, no geometry).
+//! * the displacement A · Intensity · (Height · w(φ) · n̂ + Perpendicular Height · w(φ) · (1 + Twirl · d / R) · t̂) —
+//!   Height along the wave's motion, Perpendicular Height across it, Twirl (Off / On / Super / Hyper: 0 / 1 / 3 / 8)
+//!   twisting with the distance, Intensity Low / Normal / Super (×0.1 / ×1 / ×10);
+//! * several **sources** (a PlumSpirit extension): the centre and up to 7 more on a ring of Spread around it, combined
+//!   by Sum, Strongest or Average;
+//! * **Light**: the note's velocity scaled by 1 + Light · the wave's slope at its middle (shading, no geometry).
 
 use super::super::boundary::{self, PitchPolicy};
 use super::super::geom::{Geom, geom_specs};
@@ -41,23 +33,11 @@ use super::boxed;
 use super::xgeom::vel_scaled;
 use std::f64::consts::{PI, TAU};
 
-pub const RIPPLE: ToolDef = ToolDef {
-    id: "ripple",
-    spec: ripple_spec,
-    build: ripple_build,
-};
+pub const RIPPLE: ToolDef = ToolDef { id: "ripple", spec: ripple_spec, build: ripple_build };
 
 /// The waveforms (§148), each its own formula.
-pub const WAVES: &[&str] = &[
-    "Sine",
-    "Triangle",
-    "Square",
-    "Sawtooth",
-    "Circle",
-    "Semi-Circle",
-    "Uncircle",
-    "Half-Sine",
-];
+pub const WAVES: &[&str] =
+    &["Sine", "Triangle", "Square", "Sawtooth", "Circle", "Semi-Circle", "Uncircle", "Half-Sine"];
 const TWIRLS: &[&str] = &["Off", "On", "Super", "Hyper"];
 const INTENSITIES: &[&str] = &["Normal", "Low (×0.1)", "Super (×10)"];
 const COMBINE: &[&str] = &["Sum", "Strongest wins", "Average"];
@@ -66,120 +46,42 @@ pub const MAX_SOURCES: i64 = 8;
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const RIPPLE_HELP: &[(&str, &str)] = &[
-    (
-        "cx",
-        "Where the ripple's center lies in time, as a share of the selection's box.",
-    ),
-    (
-        "cy",
-        "Where the ripple's center lies in pitch, as a share of the selection's box.",
-    ),
-    (
-        "radius",
-        "How far the ripple reaches at full strength, as a share of the box; beyond it the ripple fades.",
-    ),
-    (
-        "inside",
-        "Notes closer to the center than this do not move, as a share of the box.",
-    ),
-    (
-        "height",
-        "How far notes move toward and away from the center as the wave passes, as a share of the box.",
-    ),
-    (
-        "perp",
-        "How far notes move sideways around the center as the wave passes, as a share of the box.",
-    ),
-    (
-        "width",
-        "The distance from one wave to the next, as a share of the box.",
-    ),
-    (
-        "speed",
-        "How many waves travel outward over the selection's time (negative = inward, 0 = still).",
-    ),
+    ("cx", "Where the ripple's center lies in time, as a share of the selection's box."),
+    ("cy", "Where the ripple's center lies in pitch, as a share of the selection's box."),
+    ("radius", "How far the ripple reaches at full strength, as a share of the box; beyond it the ripple fades."),
+    ("inside", "Notes closer to the center than this do not move, as a share of the box."),
+    ("height", "How far notes move toward and away from the center as the wave passes, as a share of the box."),
+    ("perp", "How far notes move sideways around the center as the wave passes, as a share of the box."),
+    ("width", "The distance from one wave to the next, as a share of the box."),
+    ("speed", "How many waves travel outward over the selection's time (negative = inward, 0 = still)."),
     ("phase", "Shifts the waves outward or inward, in degrees."),
-    (
-        "falloff",
-        "How fast the ripple fades beyond the radius (0 fades evenly to nothing at twice the radius).",
-    ),
-    (
-        "wave",
-        "The shape of each wave: sine, triangle, square, sawtooth, circle, semicircle, uncircle or half sine.",
-    ),
-    (
-        "twirl",
-        "Twists the sideways movement more with distance from the center: off, on, super or hyper.",
-    ),
-    (
-        "intensity",
-        "Multiplies the whole movement: normal, low (a tenth) or super (ten times).",
-    ),
-    (
-        "stretch",
-        "Stretches the rings into ovals: the distance along the stretch angle is scaled by this.",
-    ),
-    (
-        "stretch.angle",
-        "The direction the rings are stretched in, in degrees.",
-    ),
-    (
-        "chaos",
-        "Mixes a random value (seeded) into each ring, so the waves become uneven.",
-    ),
+    ("falloff", "How fast the ripple fades beyond the radius (0 fades evenly to nothing at twice the radius)."),
+    ("wave", "The shape of each wave: sine, triangle, square, sawtooth, circle, semicircle, uncircle or half sine."),
+    ("twirl", "Twists the sideways movement more with distance from the center: off, on, super or hyper."),
+    ("intensity", "Multiplies the whole movement: normal, low (a tenth) or super (ten times)."),
+    ("stretch", "Stretches the rings into ovals: the distance along the stretch angle is scaled by this."),
+    ("stretch.angle", "The direction the rings are stretched in, in degrees."),
+    ("chaos", "Mixes a random value (seeded) into each ring, so the waves become uneven."),
     (
         "light",
         "Shades the notes: the velocity rises on one slope of each wave and falls on the other (negative swaps them).",
     ),
-    (
-        "sources",
-        "How many ripple centers there are; the extra ones sit on a ring around the center.",
-    ),
-    (
-        "sources.spread",
-        "The radius of the ring the extra centers sit on, as a share of the box.",
-    ),
-    (
-        "sources.angle",
-        "Turns the ring of extra centers, in degrees.",
-    ),
-    (
-        "sources.mode",
-        "How the ripples of several centers combine: added up, the strongest one, or their average.",
-    ),
+    ("sources", "How many ripple centers there are; the extra ones sit on a ring around the center."),
+    ("sources.spread", "The radius of the ring the extra centers sit on, as a share of the box."),
+    ("sources.angle", "Turns the ring of extra centers, in degrees."),
+    ("sources.mode", "How the ripples of several centers combine: added up, the strongest one, or their average."),
 ];
 
 fn ripple_spec() -> ToolSpec {
     let mut p = vec![
-        float(
-            "cx",
-            "Center Point: time (of the box)",
-            -100.0,
-            200.0,
-            50.0,
-            "%",
-        ),
-        float(
-            "cy",
-            "Center Point: pitch (of the box)",
-            -100.0,
-            200.0,
-            50.0,
-            "%",
-        ),
+        float("cx", "Center Point: time (of the box)", -100.0, 200.0, 50.0, "%"),
+        float("cy", "Center Point: pitch (of the box)", -100.0, 200.0, 50.0, "%"),
         float("radius", "Radius", 0.0, 400.0, 25.0, "%"),
         float("inside", "Inside Radius", 0.0, 400.0, 0.0, "%"),
         float("height", "Height (along the wave)", -100.0, 100.0, 5.0, "%"),
         float("perp", "Perpendicular Height", -100.0, 100.0, 0.0, "%"),
         float("width", "Wave Width", 0.5, 200.0, 10.0, "%"),
-        float(
-            "speed",
-            "Speed (waves across the selection)",
-            -64.0,
-            64.0,
-            0.0,
-            "",
-        ),
+        float("speed", "Speed (waves across the selection)", -64.0, 64.0, 0.0, ""),
         float("phase", "Phase", -360.0, 360.0, 0.0, "°"),
         float("falloff", "Falloff", 0.0, 100.0, 0.0, ""),
         choice("wave", "Waveform", WAVES, 0),
@@ -189,31 +91,10 @@ fn ripple_spec() -> ToolSpec {
         float("stretch.angle", "Stretch Angle", -180.0, 180.0, 0.0, "°"),
         float("chaos", "Chaos (seeded rings)", 0.0, 100.0, 0.0, "%"),
         seed("seed"),
-        float(
-            "light",
-            "Light (velocity by the wave's slope)",
-            -100.0,
-            100.0,
-            0.0,
-            "%",
-        ),
+        float("light", "Light (velocity by the wave's slope)", -100.0, 100.0, 0.0, "%"),
         int("sources", "Ripple sources", 1, MAX_SOURCES, 1),
-        float(
-            "sources.spread",
-            "Sources: ring around the center",
-            0.0,
-            200.0,
-            25.0,
-            "%",
-        ),
-        float(
-            "sources.angle",
-            "Sources: ring rotation",
-            -360.0,
-            360.0,
-            0.0,
-            "°",
-        ),
+        float("sources.spread", "Sources: ring around the center", 0.0, 200.0, 25.0, "%"),
+        float("sources.angle", "Sources: ring rotation", -360.0, 360.0, 0.0, "°"),
         choice("sources.mode", "Sources combine", COMBINE, 0),
     ];
     p.extend(geom_specs());
@@ -333,9 +214,7 @@ impl Ripple {
         if r.radius <= 0.0 {
             return 0.0;
         }
-        (1.0 - (d - r.radius) / r.radius)
-            .max(0.0)
-            .powf(1.0 + r.falloff / 25.0)
+        (1.0 - (d - r.radius) / r.radius).max(0.0).powf(1.0 + r.falloff / 25.0)
     }
 
     /// The displacement (unit box) at a point.
@@ -354,16 +233,9 @@ impl Ripple {
             let (w, _) = self.w(r, i, d, u);
             let (nx, ny) = (dx / len, dy / len);
             let along = r.height * w;
-            let twist = if r.radius > 0.0 {
-                1.0 + self.twirl * d / r.radius
-            } else {
-                1.0
-            };
+            let twist = if r.radius > 0.0 { 1.0 + self.twirl * d / r.radius } else { 1.0 };
             let across = r.perp * w * twist;
-            let (x, y) = (
-                a * (along * nx - across * ny),
-                a * (along * ny + across * nx),
-            );
+            let (x, y) = (a * (along * nx - across * ny), a * (along * ny + across * nx));
             sum = (sum.0 + x, sum.1 + y);
             let m = x.hypot(y);
             if m > best.2 {
@@ -372,10 +244,7 @@ impl Ripple {
         }
         match self.combine {
             1 => (best.0, best.1),
-            2 => (
-                sum.0 / self.sources.len() as f64,
-                sum.1 / self.sources.len() as f64,
-            ),
+            2 => (sum.0 / self.sources.len() as f64, sum.1 / self.sources.len() as f64),
             _ => sum,
         }
     }
@@ -411,11 +280,7 @@ impl Ripple {
             .zip(&places)
             .map(|(n, &pl)| {
                 let f = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v, n, pl)
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v, n, pl) } else { v }
                 };
                 let pct = |k: &str, v: f64| f(k, v * 100.0) / 100.0;
                 Rip {
@@ -442,7 +307,8 @@ impl Kernel for Ripple {
 
     fn run(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         let rips = self.rips(src);
-        for (n, r) in src.notes.iter().zip(&rips) {
+        out.each_note(&src.notes, |i, n, out| {
+            let r = &rips[i];
             let mut t = *n;
             if r.light != 0.0 {
                 let mid = (n.start as f64 + n.end() as f64) / 2.0;
@@ -459,9 +325,10 @@ impl Kernel for Ripple {
                 out,
             );
             if !ok {
-                return out.check();
+                return out.check().map(|()| false);
             }
-        }
+            Ok(true)
+        })?;
         out.check()
     }
 }

@@ -1,14 +1,7 @@
 use super::*;
 use crate::lua::{Host, Limits};
 fn host(native: usize) -> (Host, NativeBudget) {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     let b = NativeBudget::isolated(native);
     h.lua.set_app_data(b.clone());
     (h, b)
@@ -20,7 +13,9 @@ fn clear(h: &Host, b: &NativeBudget) {
 #[test]
 fn every_coverage_byte_matches_independent_straight_alpha_reference_and_preserves_rgb() {
     let (h, b) = host(8 * 1024 * 1024);
-    h.run("mask-color-reference.lua",r#"
+    h.run(
+        "mask-color-reference.lua",
+        r#"
       local pixels={};for c=0,255 do pixels[#pixels+1]=string.char(0,0,0,c)end
       local source=plum.images.from_rgba(256,1,table.concat(pixels));local mask=source:mask{};source:close()
       for _,a in ipairs({0,1,127,128,254,255})do
@@ -32,7 +27,9 @@ fn every_coverage_byte_matches_independent_straight_alpha_reference_and_preserve
         assert(mask:pixel(127,0)==127);image:close()
       end
       mask:close()
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     assert!(h.take_commits().is_none());
     clear(&h, &b);
 }
@@ -61,12 +58,7 @@ fn strict_color_options_preflight_and_retained_job_cleanup_are_explicit() {
     "#).unwrap();
     h.lua.gc_collect().unwrap();
     assert_eq!(b.used(), super::super::HANDLE_BYTES);
-    assert_eq!(
-        h.run("expired-colored-mask.lua", "return held:pixel(0,0)")
-            .unwrap_err()
-            .category,
-        Category::Expired
-    );
+    assert_eq!(h.run("expired-colored-mask.lua", "return held:pixel(0,0)").unwrap_err().category, Category::Expired);
     h.lua.globals().set("held", Value::Nil).unwrap();
     clear(&h, &b);
     let (h, b) = host(2 * 512 + 1 + 3);
@@ -81,17 +73,7 @@ fn strict_color_options_preflight_and_retained_job_cleanup_are_explicit() {
                     let (job, b) = context(lua)?;
                     let handle = b.reserve(HANDLE_BYTES).map_err(|e| e.lua())?;
                     let pixels = b.reserve(1).map_err(|e| e.lua())?;
-                    store(
-                        lua,
-                        job,
-                        StoredMask {
-                            width: 1,
-                            height: 1,
-                            pixels: vec![255],
-                            _allocation: pixels,
-                        },
-                        handle,
-                    )
+                    store(lua, job, StoredMask { width: 1, height: 1, pixels: vec![255], _allocation: pixels }, handle)
                 })
                 .unwrap(),
         )
@@ -108,11 +90,7 @@ fn large_colorization_keeps_pixels_native_and_cancellation_discards_partial_rgba
     let mut checks = 0;
     let error = color_pixels(&coverage, [1, 2, 3, 4], || {
         checks += 1;
-        if checks == 4 {
-            Err(stop(Category::Canceled, "controlled color fill"))
-        } else {
-            Ok(())
-        }
+        if checks == 4 { Err(stop(Category::Canceled, "controlled color fill")) } else { Ok(()) }
     })
     .unwrap_err();
     assert_eq!(checks, 4);
@@ -140,16 +118,7 @@ fn colorized_images_share_creation_limit_and_retained_metadata_cannot_be_closed_
 #[test]
 fn published_mask_colorization_example_has_defined_straight_bytes() {
     let (h, b) = host(1024 * 1024);
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("## Native mask colorization (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::lua::test_support::doc_example("## Native mask colorization (API 0.2)", 1);
     h.run("published-colorize.lua", source).unwrap();
     clear(&h, &b);
 }

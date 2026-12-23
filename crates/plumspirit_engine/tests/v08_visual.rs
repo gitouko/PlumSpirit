@@ -1,12 +1,9 @@
-//! v0.8 Wave K visual stability (TEST_MATRIX T8-K-*): the stable Onion layer
-//! order (contract §116 – §118, test §225) and the dense tiles' layer
-//! priority (§116 / §122).
+//! v0.8 Wave K visual stability (TEST_MATRIX T8-K-*): the stable Onion layer order (contract §116 – §118, test §225)
+//! and the dense tiles' layer priority (§116 / §122).
 
 use plumspirit_engine::model::NoteView;
 use plumspirit_engine::model::project::{OnionOrder, OnionRanking};
-use plumspirit_engine::model::{
-    NoteAttrs, NoteOffKind, NoteRecord, NoteStore, SubchannelId, TrackId,
-};
+use plumspirit_engine::model::{NoteAttrs, NoteOffKind, NoteRecord, NoteStore, SubchannelId, TrackId};
 use plumspirit_engine::view::tiles::{self, Outline, Scratch, TileColors, TileOptions};
 
 fn rec(start: u64, dur: u64, pitch: u8) -> NoteRecord {
@@ -22,27 +19,20 @@ fn rec(start: u64, dur: u64, pitch: u8) -> NoteRecord {
 /// `n` notes spread evenly over ticks 0 … 1,000,000.
 fn spread(n: u64) -> NoteStore {
     let step = 1_000_000 / n;
-    let v: Vec<NoteRecord> = (0..n)
-        .map(|k| rec(k * step, step.max(2) / 2, (k % 100) as u8))
-        .collect();
+    let v: Vec<NoteRecord> = (0..n).map(|k| rec(k * step, step.max(2) / 2, (k % 100) as u8)).collect();
     NoteStore::from_sorted_records(&v, false).unwrap()
 }
 
-/// §225: A = 1,000, B = 5,000, C = 10,000 visible notes. Dense First keeps C in
-/// front, Sparse First keeps A in front, over hundreds of frames while the view
-/// pans a little (the visible counts change by a few notes every frame).
+/// §225: A = 1,000, B = 5,000, C = 10,000 visible notes. Dense First keeps C in front, Sparse First keeps A in front,
+/// over hundreds of frames while the view pans a little (the visible counts change by a few notes every frame).
 #[test]
 fn dense_order_test_a_b_c_never_flickers_while_panning() {
-    // Over the whole song: A 1,000, B 5,000, C 10,000; the view shows half of
-    // it, so the visible counts are about 500 / 2,500 / 5,000 and change by a
-    // few notes per pan step.
+    // Over the whole song: A 1,000, B 5,000, C 10,000; the view shows half of it, so the visible counts are about 500 /
+    // 2,500 / 5,000 and change by a few notes per pan step.
     let stores = [spread(1_000), spread(5_000), spread(10_000)];
     let ids = [TrackId(4), TrackId(2), TrackId(9)];
     let sources = [0usize, 1, 2];
-    for (order, front) in [
-        (OnionOrder::DenseFirst, 2usize),
-        (OnionOrder::SparseFirst, 0),
-    ] {
+    for (order, front) in [(OnionOrder::DenseFirst, 2usize), (OnionOrder::SparseFirst, 0)] {
         let mut r = OnionRanking::default();
         let mut shown = None;
         for frame in 0..600u64 {
@@ -52,11 +42,7 @@ fn dense_order_test_a_b_c_never_flickers_while_panning() {
             let t1 = t0 + 500_000;
             let counts: Vec<usize> = stores.iter().map(|s| s.count_starting_in(t0, t1)).collect();
             let o = r.order(order, &sources, &ids, &counts);
-            assert_eq!(
-                *o.last().unwrap(),
-                front,
-                "{order:?} frame {frame}: {o:?} {counts:?}"
-            );
+            assert_eq!(*o.last().unwrap(), front, "{order:?} frame {frame}: {o:?} {counts:?}");
             if let Some(prev) = &shown {
                 assert_eq!(prev, &o, "{order:?} order changed at frame {frame}");
             }
@@ -67,23 +53,13 @@ fn dense_order_test_a_b_c_never_flickers_while_panning() {
     let counts: Vec<usize> = stores.iter().map(NoteStore::len).collect();
     assert_eq!(counts, vec![1_000, 5_000, 10_000]);
     let mut r = OnionRanking::default();
-    assert_eq!(
-        r.order(OnionOrder::DenseFirst, &sources, &ids, &counts),
-        vec![0, 1, 2]
-    );
-    assert_eq!(
-        r.order(OnionOrder::SparseFirst, &sources, &ids, &counts),
-        vec![2, 1, 0]
-    );
-    assert_eq!(
-        r.order(OnionOrder::Project, &sources, &ids, &counts),
-        vec![0, 1, 2]
-    );
+    assert_eq!(r.order(OnionOrder::DenseFirst, &sources, &ids, &counts), vec![0, 1, 2]);
+    assert_eq!(r.order(OnionOrder::SparseFirst, &sources, &ids, &counts), vec![2, 1, 0]);
+    assert_eq!(r.order(OnionOrder::Project, &sources, &ids, &counts), vec![0, 1, 2]);
 }
 
-/// §117: two sources whose densities differ by a handful of notes, the larger
-/// one alternating every frame (a view boundary crossing notes), keep one order;
-/// a real change reorders at once and then stays.
+/// §117: two sources whose densities differ by a handful of notes, the larger one alternating every frame (a view
+/// boundary crossing notes), keep one order; a real change reorders at once and then stays.
 #[test]
 fn near_equal_densities_do_not_alternate_and_real_changes_reorder() {
     let ids = [TrackId(1), TrackId(2)];
@@ -92,16 +68,8 @@ fn near_equal_densities_do_not_alternate_and_real_changes_reorder() {
         let mut r = OnionRanking::default();
         let first = r.order(order, &sources, &ids, &[1_000, 1_003]);
         for frame in 0..400usize {
-            let counts = if frame % 2 == 0 {
-                [1_004, 1_000]
-            } else {
-                [1_000, 1_005]
-            };
-            assert_eq!(
-                r.order(order, &sources, &ids, &counts),
-                first,
-                "{order:?} {frame}"
-            );
+            let counts = if frame % 2 == 0 { [1_004, 1_000] } else { [1_000, 1_005] };
+            assert_eq!(r.order(order, &sources, &ids, &counts), first, "{order:?} {frame}");
         }
         // Track 2 becomes clearly denser (+50 %): it moves at once …
         let o = r.order(order, &sources, &ids, &[1_000, 1_500]);
@@ -116,28 +84,17 @@ fn near_equal_densities_do_not_alternate_and_real_changes_reorder() {
     // Equal densities: the lower TrackId in front, whatever the input order.
     let mut r = OnionRanking::default();
     assert_eq!(
-        r.order(
-            OnionOrder::DenseFirst,
-            &[5, 6, 7],
-            &[TrackId(30), TrackId(10), TrackId(20)],
-            &[9, 9, 9]
-        ),
+        r.order(OnionOrder::DenseFirst, &[5, 6, 7], &[TrackId(30), TrackId(10), TrackId(20)], &[9, 9, 9]),
         vec![5, 7, 6]
     );
     let mut r = OnionRanking::default();
     assert_eq!(
-        r.order(
-            OnionOrder::DenseFirst,
-            &[7, 5, 6],
-            &[TrackId(20), TrackId(30), TrackId(10)],
-            &[9, 9, 9]
-        ),
+        r.order(OnionOrder::DenseFirst, &[7, 5, 6], &[TrackId(20), TrackId(30), TrackId(10)], &[9, 9, 9]),
         vec![5, 7, 6]
     );
 }
 
-/// Many sources (an "All Other Tracks" Onion of a big project): ranking stays
-/// a deterministic total order and is fast.
+/// Many sources (an "All Other Tracks" Onion of a big project): ranking stays a deterministic total order and is fast.
 #[test]
 fn many_sources_rank_deterministically() {
     let n = 2_000usize;
@@ -162,9 +119,8 @@ fn many_sources_rank_deterministically() {
     assert_eq!(b.order(OnionOrder::DenseFirst, &rs, &ri, &rc), oa);
 }
 
-/// Onion layers in dense tiles: the front source owns a shared texel outright
-/// (its full colour — v0.9 §030: no blend can defeat the layer order) even
-/// when a back source has many more notes there; same input → same pixels.
+/// Onion layers in dense tiles: the front source owns a shared texel outright (its full colour — v0.9 §030: no blend
+/// can defeat the layer order) even when a back source has many more notes there; same input → same pixels.
 #[test]
 fn dense_tiles_put_the_front_layer_first() {
     struct Layers;
@@ -183,9 +139,7 @@ fn dense_tiles_put_the_front_layer_first() {
         }
     }
     // Back source: 30 notes on one texel; front source: 1 note.
-    let back =
-        NoteStore::from_sorted_records(&(0..30).map(|_| rec(0, 1, 60)).collect::<Vec<_>>(), false)
-            .unwrap();
+    let back = NoteStore::from_sorted_records(&(0..30).map(|_| rec(0, 1, 60)).collect::<Vec<_>>(), false).unwrap();
     let front = NoteStore::from_sorted_records(&[rec(0, 1, 60)], false).unwrap();
     let mut sc = Scratch::default();
     let opt = TileOptions::default();
@@ -201,9 +155,8 @@ fn dense_tiles_put_the_front_layer_first() {
     assert_eq!(red, 240, "the one note drawn last, not the 30 below it");
 }
 
-/// §121 / §122: dense edge texels take the outline colour (white at 0 %,
-/// black at 100 %, the note colour at 50 %), interiors keep their colour;
-/// outlines are deterministic.
+/// §121 / §122: dense edge texels take the outline colour (white at 0 %, black at 100 %, the note colour at 50 %),
+/// interiors keep their colour; outlines are deterministic.
 #[test]
 fn dense_outlines_follow_the_darkness() {
     struct C;
@@ -222,10 +175,7 @@ fn dense_outlines_follow_the_darkness() {
     };
     let mut sc = Scratch::default();
     let build = |d: u8, sc: &mut Scratch| {
-        let opt = TileOptions {
-            outline: Some(Outline::new(230, d)),
-            ..TileOptions::default()
-        };
+        let opt = TileOptions { outline: Some(Outline::new(230, d)), ..TileOptions::default() };
         tiles::build_tile(&[&s], &C, 0, 0, opt, sc, &|| false).unwrap()
     };
     let black = build(100, &mut sc);

@@ -1,28 +1,20 @@
-//! The Lua scripting host (v1.0-beta1, B1-0020 / B1-0021 / B1-0024;
-//! `docs/LUA_API.md`).
+//! The Lua scripting host (v1.0-beta1, B1-0020 / B1-0021 / B1-0024; `docs/LUA_API.md`).
 //!
-//! One [`Host`] is one sandboxed Lua 5.4 state (mlua, the interpreter built
-//! from source — the same on every PC). Community scripts are untrusted by
-//! default: only `table`, `string`, `math`, `utf8`, `coroutine` and a reduced
-//! base library are loaded — no `io`, `os` (but `os.clock`), `package` /
-//! `require`, `debug`, `dofile` / `loadfile`, binary chunks (`load` reads
-//! text only, `string.dump` is gone) or native modules; `print` goes to the
-//! host's output, never to a console. Everything else a plugin may do is a
-//! [`Capability`] the user grants per plugin; the API families that use them
-//! arrive with their slices (B1-S52 on) and check them.
+//! One [`Host`] is one sandboxed Lua 5.4 state (mlua, the interpreter built from source — the same on every PC).
+//! Community scripts are untrusted by default: only `table`, `string`, `math`, `utf8`, `coroutine` and a reduced base
+//! library are loaded — no `io`, `os` (but `os.clock`), `package` / `require`, `debug`, `dofile` / `loadfile`, binary
+//! chunks (`load` reads text only, `string.dump` is gone) or native modules; `print` goes to the host's output, never
+//! to a console. Everything else a plugin may do is a [`Capability`] the user grants per plugin; the API families that
+//! use them arrive with their slices (B1-S52 on) and check them.
 //!
-//! Every run has a memory quota and a time budget checked every
-//! [`CHECK_EVERY`] instructions, and can be canceled from any thread
-//! ([`Host::cancel_handle`], also what closing PlumSpirit uses). Every
-//! failure is a [`ScriptError`] with a [`Category`], the script's file and
-//! line when known, and the message; a Rust panic inside a host function
-//! never crosses into the app (it becomes an `Internal` error and the state
-//! stays usable).
+//! Every run has a memory quota and a time budget checked every [`CHECK_EVERY`] instructions, and can be canceled from
+//! any thread ([`Host::cancel_handle`], also what closing PlumSpirit uses). Every failure is a [`ScriptError`] with a
+//! [`Category`], the script's file and line when known, and the message; a Rust panic inside a host function never
+//! crosses into the app (it becomes an `Internal` error and the state stays usable).
 //!
-//! Integers: Lua 5.4 integers are 64-bit, so ticks and note counts are exact
-//! (no float rounding) up to 2⁶³ − 1; `plum.ticks` converts and computes
-//! with checks ([`ticks`]). Objects are reached through fresh-checked
-//! [`handles`] (B1-0022), resolved against one immutable [`World`] per run.
+//! Integers: Lua 5.4 integers are 64-bit, so ticks and note counts are exact (no float rounding) up to 2⁶³ − 1;
+//! `plum.ticks` converts and computes with checks ([`ticks`]). Objects are reached through fresh-checked [`handles`]
+//! (B1-0022), resolved against one immutable [`World`] per run.
 
 // The plugin manager and the API families (B1-S52 on) are its callers.
 #![allow(dead_code)]
@@ -74,9 +66,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The scripting API's version (semantic versioning, `docs/LUA_API.md`
-/// "Versions"): a script written for `major.minor` runs on any host of the
-/// same major and an equal or later minor; a major change may break scripts.
+/// The scripting API's version (semantic versioning, `docs/LUA_API.md` "Versions"): a script written for `major.minor`
+/// runs on any host of the same major and an equal or later minor; a major change may break scripts.
 pub const API_VERSION: (u32, u32, u32) = (0, 2, 0);
 
 /// The API version as `plum.api_version` shows it ("0.2.0").
@@ -195,18 +186,24 @@ pub struct Limits {
     /// Lua instructions one run may execute (`None`: only the time budget
     /// limits it), counted in steps of [`CHECK_EVERY`].
     pub instructions: Option<u64>,
-    /// Notes one run's transactions may create (inserted, changed or
-    /// duplicated) — checked before any is built.
+    /// Notes one run's transactions may create (inserted, changed or duplicated) — checked before any is built.
     pub max_output_notes: u64,
 }
 
-/// B1-0040: the time budget of a command or a custom tool the user started
-/// — it shows a running indicator with Cancel, so a long batch over millions
-/// of notes may finish; loading and lifecycle hooks keep [`Limits::time`].
+/// B1-0040: the time budget of a command or a custom tool the user started — it shows a running indicator with Cancel,
+/// so a long batch over millions of notes may finish; loading and lifecycle hooks keep [`Limits::time`].
 pub const USER_RUN_TIME: Duration = Duration::from_secs(600);
 
-/// Default [`Limits::max_output_notes`]: about 1.6 GB of note records at
-/// most, below what a 2 GB PC can hold twice.
+/// Host-only job policy. Unlimited removes the wall-clock deadline, not Cancel,
+/// capability checks, instruction/memory/output limits or transaction validity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunTime {
+    Inherit,
+    Limited(Duration),
+    Unlimited,
+}
+
+/// Default [`Limits::max_output_notes`]: about 1.6 GB of note records at most, below what a 2 GB PC can hold twice.
 pub const DEFAULT_MAX_OUTPUT_NOTES: u64 = 50_000_000;
 
 impl Default for Limits {
@@ -220,8 +217,7 @@ impl Default for Limits {
     }
 }
 
-/// How far a running script says it is (`plum.progress`), readable from
-/// any thread ([`Host::progress_handle`]).
+/// How far a running script says it is (`plum.progress`), readable from any thread ([`Host::progress_handle`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
     /// 0 – 1, or `None` before the script reports.
@@ -241,11 +237,7 @@ struct OutputBuffer {
 impl OutputBuffer {
     fn check_room(&self, bytes: usize) -> mlua::Result<()> {
         if self.lines.len() >= MAX_PRINT_LINES
-            || self
-                .bytes
-                .checked_add(bytes)
-                .and_then(|n| n.checked_add(1))
-                .is_none_or(|n| n > MAX_PRINT_BYTES)
+            || self.bytes.checked_add(bytes).and_then(|n| n.checked_add(1)).is_none_or(|n| n > MAX_PRINT_BYTES)
         {
             return Err(stop(
                 Category::Budget,
@@ -256,9 +248,7 @@ impl OutputBuffer {
     }
     fn push(&mut self, line: String) -> mlua::Result<()> {
         self.check_room(line.len())?;
-        self.lines
-            .try_reserve(1)
-            .map_err(|_| stop(Category::Memory, "Unable to reserve diagnostic output."))?;
+        self.lines.try_reserve(1).map_err(|_| stop(Category::Memory, "Unable to reserve diagnostic output."))?;
         self.bytes += line.len() + 1;
         self.lines.push(line);
         Ok(())
@@ -267,28 +257,17 @@ impl OutputBuffer {
 
 fn print_line(args: &[Value], stringify: &mlua::Function) -> mlua::Result<String> {
     fn append(line: &mut String, text: &str) -> mlua::Result<()> {
-        if line
-            .len()
-            .checked_add(text.len())
-            .is_none_or(|n| n > MAX_DIAGNOSTIC_LINE_BYTES)
-        {
-            return Err(stop(
-                Category::Budget,
-                "A print line exceeds the 16 KiB diagnostic limit.",
-            ));
+        if line.len().checked_add(text.len()).is_none_or(|n| n > MAX_DIAGNOSTIC_LINE_BYTES) {
+            return Err(stop(Category::Budget, "A print line exceeds the 16 KiB diagnostic limit."));
         }
-        line.try_reserve(text.len())
-            .map_err(|_| stop(Category::Memory, "Unable to reserve a diagnostic line."))?;
+        line.try_reserve(text.len()).map_err(|_| stop(Category::Memory, "Unable to reserve a diagnostic line."))?;
         line.push_str(text);
         Ok(())
     }
     fn string(line: &mut String, value: &mlua::LuaString) -> mlua::Result<()> {
         // Check borrowed Lua bytes before any potentially expanding lossy copy.
         if value.as_bytes().len() > MAX_DIAGNOSTIC_LINE_BYTES {
-            return Err(stop(
-                Category::Budget,
-                "A print line exceeds the 16 KiB diagnostic limit.",
-            ));
+            return Err(stop(Category::Budget, "A print line exceeds the 16 KiB diagnostic limit."));
         }
         let bytes = value.as_bytes();
         append(line, &String::from_utf8_lossy(&bytes))
@@ -325,14 +304,12 @@ fn diagnostic_text(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(format!("{}{SUFFIX}", &text[..end]))
 }
 
-/// Why a script failed (stable API: scripts and error reports use the
-/// names).
+/// Why a script failed (stable API: scripts and error reports use the names).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     /// The script does not parse.
     Syntax,
-    /// An error raised while running (by the script, or a host function it
-    /// called wrongly).
+    /// An error raised while running (by the script, or a host function it called wrongly).
     Runtime,
     /// The memory quota was reached.
     Memory,
@@ -409,25 +386,13 @@ impl fmt::Display for ScriptError {
 
 impl ScriptError {
     fn new(category: Category, message: impl Into<String>) -> ScriptError {
-        ScriptError {
-            category,
-            file: None,
-            line: None,
-            message: message.into(),
-            traceback: None,
-        }
+        ScriptError { category, file: None, line: None, message: message.into(), traceback: None }
     }
 
     /// From an error message that may start with Lua's `file:line:` place.
     fn located(category: Category, raw: &str) -> ScriptError {
         let (file, line, message) = split_place(raw);
-        ScriptError {
-            category,
-            file,
-            line,
-            message,
-            traceback: None,
-        }
+        ScriptError { category, file, line, message, traceback: None }
     }
 }
 
@@ -450,12 +415,7 @@ impl fmt::Display for HostStop {
 impl std::error::Error for HostStop {}
 
 fn stop(category: Category, message: impl Into<String>) -> LuaError {
-    LuaError::external(HostStop {
-        category,
-        message: message.into(),
-        file: None,
-        line: None,
-    })
+    LuaError::external(HostStop { category, message: message.into(), file: None, line: None })
 }
 
 /// Lua's `file:line: message` (or `[string "x"]:line: message`) split into
@@ -467,10 +427,7 @@ fn split_place(raw: &str) -> (Option<String>, Option<u32>, String) {
     let mut i = 0;
     while let Some(off) = first[i..].find(':') {
         let colon = i + off;
-        let digits = first[colon + 1..]
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .count();
+        let digits = first[colon + 1..].bytes().take_while(u8::is_ascii_digit).count();
         let after = colon + 1 + digits;
         if digits > 0 && bytes.get(after) == Some(&b':') {
             let file = first[..colon].trim();
@@ -496,8 +453,7 @@ fn split_place(raw: &str) -> (Option<String>, Option<u32>, String) {
     (None, None, raw.trim().to_owned())
 }
 
-/// The first frame of a Lua traceback that is script code (`file:line:`),
-/// skipping host (`[C]`) frames.
+/// The first frame of a Lua traceback that is script code (`file:line:`), skipping host (`[C]`) frames.
 fn script_frame(traceback: &str) -> Option<(String, u32)> {
     traceback.lines().skip(1).find_map(|l| {
         let l = l.trim_start();
@@ -511,8 +467,7 @@ fn script_frame(traceback: &str) -> Option<(String, u32)> {
     })
 }
 
-/// The message of a Lua error without its place (wrapping a host error in a
-/// longer sentence).
+/// The message of a Lua error without its place (wrapping a host error in a longer sentence).
 pub(crate) fn error_text(e: &LuaError) -> String {
     classify(e).message
 }
@@ -552,9 +507,7 @@ fn classify(e: &LuaError) -> ScriptError {
         | LuaError::FromLuaConversionError { .. }
         | LuaError::CoroutineUnresumable
         | LuaError::MetaMethodRestricted(_)
-        | LuaError::MetaMethodTypeError { .. } => {
-            ScriptError::located(Category::Runtime, &e.to_string())
-        }
+        | LuaError::MetaMethodTypeError { .. } => ScriptError::located(Category::Runtime, &e.to_string()),
         other => ScriptError::new(Category::Internal, other.to_string()),
     }
 }
@@ -584,14 +537,10 @@ impl Plain {
     }
 }
 
-/// The Lua hosts of one app (B1-0024): closing PlumSpirit cancels every
-/// running script through it, without waiting for one to end. Holds only weak
-/// references to the hosts' cancel flags.
+/// The Lua hosts of one app (B1-0024): closing PlumSpirit cancels every running script through it, without waiting for
+/// one to end. Holds only weak references to the hosts' cancel flags.
 #[derive(Clone, Default)]
-pub struct Scripts(
-    Arc<Mutex<Vec<std::sync::Weak<AtomicBool>>>>,
-    Arc<Mutex<Vec<std::sync::Weak<AtomicU64>>>>,
-);
+pub struct Scripts(Arc<Mutex<Vec<std::sync::Weak<AtomicBool>>>>, Arc<Mutex<Vec<std::sync::Weak<AtomicU64>>>>);
 
 impl Scripts {
     /// Follows `host` (its runs are canceled by [`Scripts::cancel_all`]).
@@ -616,9 +565,8 @@ impl Scripts {
         }
     }
 
-    /// Raises every live host's cancel flag; a running script stops at its
-    /// next check with the `canceled` category. Returns how many hosts were
-    /// told. O(hosts); never blocks on a script.
+    /// Raises every live host's cancel flag; a running script stops at its next check with the `canceled` category.
+    /// Returns how many hosts were told. O(hosts); never blocks on a script.
     pub fn cancel_all(&self) -> usize {
         if let Ok(mut v) = self.1.lock() {
             v.retain(|w| w.strong_count() > 0);
@@ -647,13 +595,12 @@ pub struct Host {
     limits: Limits,
     granted: Arc<BTreeSet<Capability>>,
     cancel: Arc<AtomicBool>,
-    /// The current run's deadline, nanoseconds after `epoch` (0: no run).
+    /// Current wall-clock deadline after `epoch` (0: no wall-clock deadline).
     deadline: Arc<AtomicU64>,
     /// The current run's time budget in nanoseconds (for messages).
     budget_ns: Arc<AtomicU64>,
-    /// B1-0040: a time budget for the next runs instead of
-    /// [`Limits::time`] (0: none) — [`Host::set_time_limit`].
-    time_override_ns: AtomicU64,
+    /// A worker-thread-only policy, reset explicitly for every submitted job.
+    runtime: std::cell::Cell<RunTime>,
     epoch: Instant,
     /// What `print` wrote.
     output: Arc<Mutex<OutputBuffer>>,
@@ -663,11 +610,9 @@ pub struct Host {
     executed: Arc<AtomicU64>,
     /// What `plum.progress` reported in the current run.
     progress: Arc<Mutex<Progress>>,
-    /// What the last successful run asked the app to select
-    /// ([`Host::take_ui_selection`]).
+    /// What the last successful run asked the app to select ([`Host::take_ui_selection`]).
     ui: Mutex<Option<selection::UiSelection>>,
-    /// A plugin's run: its project settings change, settings notes and
-    /// notifications ([`Host::take_plugin_out`]).
+    /// A plugin's run: its project settings change, settings notes and notifications ([`Host::take_plugin_out`]).
     plugin_out: Mutex<PluginOut>,
 }
 
@@ -686,12 +631,8 @@ pub struct PluginOut {
 }
 
 impl Host {
-    /// A new sandboxed state with `limits` and the capabilities the user
-    /// granted to this plugin.
-    pub fn new(
-        limits: Limits,
-        granted: impl IntoIterator<Item = Capability>,
-    ) -> Result<Host, ScriptError> {
+    /// A new sandboxed state with `limits` and the capabilities the user granted to this plugin.
+    pub fn new(limits: Limits, granted: impl IntoIterator<Item = Capability>) -> Result<Host, ScriptError> {
         let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE;
         let lua = Lua::new_with(libs, LuaOptions::new()).map_err(|e| classify(&e))?;
         let host = Host {
@@ -700,10 +641,8 @@ impl Host {
             granted: Arc::new(granted.into_iter().collect()),
             cancel: Arc::new(AtomicBool::new(false)),
             deadline: Arc::new(AtomicU64::new(0)),
-            budget_ns: Arc::new(AtomicU64::new(
-                u64::try_from(limits.time.as_nanos()).unwrap_or(u64::MAX),
-            )),
-            time_override_ns: AtomicU64::new(0),
+            budget_ns: Arc::new(AtomicU64::new(u64::try_from(limits.time.as_nanos()).unwrap_or(u64::MAX))),
+            runtime: std::cell::Cell::new(RunTime::Inherit),
             epoch: Instant::now(),
             output: Arc::new(Mutex::new(OutputBuffer::default())),
             commits: Mutex::new(None),
@@ -726,8 +665,7 @@ impl Host {
         host.lua.set_app_data(text::TextSlot::default());
         host.lua.set_app_data(reactive::Scope::default());
         host.lua.set_app_data(playback::control::Slot::default());
-        host.lua
-            .set_app_data(playback::loop_intent::Slot::default());
+        host.lua.set_app_data(playback::loop_intent::Slot::default());
         host.lua.set_app_data(playback::plan::Slot::default());
         host.lua.set_app_data(playback::midi::Slot::default());
         host.lua.set_app_data(visual::Slot::default());
@@ -741,29 +679,21 @@ impl Host {
             max_output_notes: limits.max_output_notes,
         });
         host.install_progress().map_err(|e| classify(&e))?;
-        host.lua
-            .set_app_data(handles::Granted(Arc::clone(&host.granted)));
-        host.lua
-            .set_memory_limit(limits.memory)
-            .map_err(|e| classify(&e))?;
+        host.lua.set_app_data(handles::Granted(Arc::clone(&host.granted)));
+        host.lua.set_memory_limit(limits.memory).map_err(|e| classify(&e))?;
         host.install_budget().map_err(|e| classify(&e))?;
         Ok(host)
     }
 
-    /// Makes this host a plugin's: installs `plum.plugin` (identity,
-    /// registrations, `include`) for `meta` (B1-0038).
+    /// Makes this host a plugin's: installs `plum.plugin` (identity, registrations, `include`) for `meta` (B1-0038).
     pub fn set_plugin(&self, meta: plugin_api::PluginMeta) -> Result<(), ScriptError> {
-        self.lua
-            .set_app_data(bridge::NativeBudget::for_plugin(&meta.id));
+        self.lua.set_app_data(bridge::NativeBudget::for_plugin(&meta.id));
         plugin_api::install(&self.lua, meta).map_err(|e| classify(&e))
     }
 
     /// What the last run of a plugin handed over besides transactions.
     pub fn take_plugin_out(&self) -> PluginOut {
-        self.plugin_out
-            .lock()
-            .map(|mut p| std::mem::take(&mut *p))
-            .unwrap_or_default()
+        self.plugin_out.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default()
     }
 
     /// What the plugin registered, when it changed since the last call.
@@ -771,9 +701,8 @@ impl Host {
         plugin_api::take_decls(&self.lua)
     }
 
-    /// Raise it (from any thread) to stop the running script at its next
-    /// check; the run fails with [`Category::Canceled`]. Lowered at the
-    /// start of every run.
+    /// Raise it (from any thread) to stop the running script at its next check; the run fails with
+    /// [`Category::Canceled`]. Lowered at the start of every run.
     pub fn cancel_handle(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancel)
     }
@@ -793,26 +722,21 @@ impl Host {
         c
     }
 
-    /// What the last successful run asked the app to select (active track,
-    /// selected tracks and clips, time selection); the app applies it so the
-    /// UI highlight follows. `None` when nothing was asked.
+    /// What the last successful run asked the app to select (active track, selected tracks and clips, time selection);
+    /// the app applies it so the UI highlight follows. `None` when nothing was asked.
     pub fn take_ui_selection(&self) -> Option<selection::UiSelection> {
         self.ui.lock().ok().and_then(|mut u| u.take())
     }
 
-    /// What the running script last reported with `plum.progress` (a
-    /// progress bar can poll it from the UI thread while the script runs on
-    /// a worker).
+    /// What the running script last reported with `plum.progress` (a progress bar can poll it from the UI thread while
+    /// the script runs on a worker).
     pub fn progress_handle(&self) -> Arc<Mutex<Progress>> {
         Arc::clone(&self.progress)
     }
 
     /// What `print` wrote since the last call.
     pub fn take_output(&self) -> Vec<String> {
-        self.output
-            .lock()
-            .map(|mut o| std::mem::take(&mut *o).lines)
-            .unwrap_or_default()
+        self.output.lock().map(|mut o| std::mem::take(&mut *o).lines).unwrap_or_default()
     }
 
     /// Runs `source` as the script file `file` (shown in errors), returning
@@ -821,35 +745,35 @@ impl Host {
     /// [`Limits::time`]). Commands and custom tools the user started (they
     /// show Cancel) run with [`USER_RUN_TIME`].
     pub fn set_time_limit(&self, t: Option<Duration>) {
-        let ns = t.map_or(0, |t| {
-            u64::try_from(t.as_nanos()).unwrap_or(u64::MAX).max(1)
-        });
-        self.time_override_ns.store(ns, Ordering::SeqCst);
+        self.set_runtime(t.map_or(RunTime::Inherit, RunTime::Limited));
+    }
+
+    pub(super) fn set_runtime(&self, runtime: RunTime) {
+        self.runtime.set(runtime);
     }
 
     pub fn run(&self, file: &str, source: &str) -> Result<Plain, ScriptError> {
         self.cancel.store(false, Ordering::SeqCst);
-        let budget = match self.time_override_ns.load(Ordering::SeqCst) {
-            0 => u64::try_from(self.limits.time.as_nanos()).unwrap_or(u64::MAX),
-            ns => ns,
+        let time = match self.runtime.get() {
+            RunTime::Inherit => Some(self.limits.time),
+            RunTime::Limited(time) => Some(time),
+            RunTime::Unlimited => None,
         };
+        // A zero *bounded* duration must still expire, including exhausted
+        // reactive budgets. Only explicit Unlimited has no deadline.
+        let budget = time.map_or(0, |time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX).max(1));
         self.budget_ns.store(budget, Ordering::SeqCst);
         if let Some(mut b) = self.lua.app_data_mut::<notes::Budget>() {
             b.seconds = Duration::from_nanos(budget).as_secs_f64();
         }
         let now = u64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        self.deadline
-            .store(now.saturating_add(budget).max(1), Ordering::SeqCst);
+        self.deadline.store(if time.is_some() { now.saturating_add(budget).max(1) } else { 0 }, Ordering::SeqCst);
         notes::end_automatic_run(&self.lua);
         service_calls::begin_run(&self.lua);
         response::begin_run(&self.lua);
         tx::begin_run(&self.lua);
         selection::begin_run(&self.lua);
-        bridge::begin_run(
-            &self.lua,
-            Duration::from_nanos(budget),
-            Arc::clone(&self.cancel),
-        );
+        bridge::begin_run(&self.lua, time, Arc::clone(&self.cancel));
         files::begin_run(&self.lua);
         midi_input::begin_run(&self.lua);
         images::end_run(&self.lua);
@@ -871,16 +795,11 @@ impl Host {
             *c = None;
         }
         let mut result = catch_unwind(AssertUnwindSafe(|| {
-            self.lua
-                .load(source)
-                .set_name(format!("@{file}"))
-                .set_mode(ChunkMode::Text)
-                .eval::<Value>()
-                .and_then(|v| {
-                    reactive::check_read(&self.lua)?;
-                    notes::check_budget(&self.lua)?;
-                    Ok(Plain::of(&v))
-                })
+            self.lua.load(source).set_name(format!("@{file}")).set_mode(ChunkMode::Text).eval::<Value>().and_then(|v| {
+                reactive::check_read(&self.lua)?;
+                notes::check_budget(&self.lua)?;
+                Ok(Plain::of(&v))
+            })
         }));
         if let Err(e) = ui::end_run(&self.lua) {
             result = Ok(Err(e));
@@ -954,9 +873,7 @@ impl Host {
 
     /// The world runs currently read.
     pub fn world(&self) -> Option<World> {
-        self.lua
-            .app_data_ref::<handles::WorldSlot>()
-            .and_then(|s| s.0.clone())
+        self.lua.app_data_ref::<handles::WorldSlot>().and_then(|s| s.0.clone())
     }
 
     /// `h` as a Lua value (the API families return handles this way).
@@ -964,15 +881,13 @@ impl Host {
         lua.create_userdata(LuaHandle(h)).map(Value::UserData)
     }
 
-    /// Sets the global `name` to `h` (hosts and tests hand a script its
-    /// starting objects this way).
+    /// Sets the global `name` to `h` (hosts and tests hand a script its starting objects this way).
     pub fn set_global_handle(&self, name: &str, h: Handle) -> Result<(), ScriptError> {
         let v = Host::handle_value(&self.lua, h).map_err(|e| classify(&e))?;
         self.lua.globals().set(name, v).map_err(|e| classify(&e))
     }
 
-    /// Registers a host function under `plum.<name>` (the API families use
-    /// it; tests register their own).
+    /// Registers a host function under `plum.<name>` (the API families use it; tests register their own).
     pub fn register<F>(&self, name: &str, f: F) -> Result<(), ScriptError>
     where
         F: Fn(&Lua, mlua::MultiValue) -> mlua::Result<mlua::MultiValue> + 'static,
@@ -1004,10 +919,7 @@ impl Host {
 
     /// The Lua interpreter's version ("Lua 5.4").
     pub fn lua_version(&self) -> String {
-        self.lua
-            .globals()
-            .get::<String>("_VERSION")
-            .unwrap_or_else(|_| "Lua".into())
+        self.lua.globals().get::<String>("_VERSION").unwrap_or_else(|_| "Lua".into())
     }
 
     // ------------------------------------------------------------ setup
@@ -1020,58 +932,42 @@ impl Host {
         }
         // `load`: text chunks only (binary chunks can crash the interpreter).
         let raw_load: mlua::Function = g.get("load")?;
-        let text_load = self.lua.create_function(
-            move |_, (chunk, name, _mode, env): (Value, Option<String>, Value, Value)| {
+        let text_load =
+            self.lua.create_function(move |_, (chunk, name, _mode, env): (Value, Option<String>, Value, Value)| {
                 raw_load.call::<mlua::MultiValue>((chunk, name, "t", env))
-            },
-        )?;
+            })?;
         g.set("load", text_load)?;
         if let Ok(string) = g.get::<mlua::Table>("string") {
             string.set("dump", Value::Nil)?;
         }
         // collectgarbage: reading and collecting only (no "stop" / tuning).
         let raw_gc: mlua::Function = g.get("collectgarbage")?;
-        let gc = self
-            .lua
-            .create_function(move |_, (opt, arg): (Option<String>, Value)| {
-                let opt = opt.unwrap_or_else(|| "collect".into());
-                match opt.as_str() {
-                    "collect" | "count" | "step" | "isrunning" => {
-                        raw_gc.call::<mlua::MultiValue>((opt, arg))
-                    }
-                    other => Err(stop(
-                        Category::Capability,
-                        format!("collectgarbage(\"{other}\") is not available to scripts"),
-                    )),
+        let gc = self.lua.create_function(move |_, (opt, arg): (Option<String>, Value)| {
+            let opt = opt.unwrap_or_else(|| "collect".into());
+            match opt.as_str() {
+                "collect" | "count" | "step" | "isrunning" => raw_gc.call::<mlua::MultiValue>((opt, arg)),
+                other => {
+                    Err(stop(Category::Capability, format!("collectgarbage(\"{other}\") is not available to scripts")))
                 }
-            })?;
+            }
+        })?;
         g.set("collectgarbage", gc)?;
         // print → the host's output.
         let out = Arc::clone(&self.output);
         let stringify: mlua::Function = g.get("tostring")?;
-        let print = self
-            .lua
-            .create_function(move |lua, args: mlua::Variadic<Value>| {
-                notes::check_budget(lua)?;
-                out.lock()
-                    .map_err(|_| stop(Category::Internal, "Diagnostic output is unavailable."))?
-                    .check_room(0)?;
-                // __tostring can call print recursively: never hold the mutex
-                // while invoking Lua, and recheck capacity at publication.
-                let line = print_line(&args, &stringify)?;
-                out.lock()
-                    .map_err(|_| stop(Category::Internal, "Diagnostic output is unavailable."))?
-                    .push(line)
-            })?;
+        let print = self.lua.create_function(move |lua, args: mlua::Variadic<Value>| {
+            notes::check_budget(lua)?;
+            out.lock().map_err(|_| stop(Category::Internal, "Diagnostic output is unavailable."))?.check_room(0)?;
+            // __tostring can call print recursively: never hold the mutex
+            // while invoking Lua, and recheck capacity at publication.
+            let line = print_line(&args, &stringify)?;
+            out.lock().map_err(|_| stop(Category::Internal, "Diagnostic output is unavailable."))?.push(line)
+        })?;
         g.set("print", print)?;
         // os: the script's own CPU-independent clock only.
         let epoch = self.epoch;
         let os = self.lua.create_table()?;
-        os.set(
-            "clock",
-            self.lua
-                .create_function(move |_, ()| Ok(epoch.elapsed().as_secs_f64()))?,
-        )?;
+        os.set("clock", self.lua.create_function(move |_, ()| Ok(epoch.elapsed().as_secs_f64()))?)?;
         g.set("os", os)?;
         Ok(())
     }
@@ -1129,22 +1025,18 @@ impl Host {
         )?;
         plum.set(
             "require_api",
-            self.lua
-                .create_function(|_, (major, minor): (u32, Option<u32>)| {
-                    let minor = minor.unwrap_or(0);
-                    let (a, b, _) = API_VERSION;
-                    if major == a && minor <= b {
-                        Ok(true)
-                    } else {
-                        Err(stop(
-                            Category::Compatibility,
-                            format!(
-                                "the script needs API {major}.{minor}; this PlumSpirit has {}",
-                                api_version()
-                            ),
-                        ))
-                    }
-                })?,
+            self.lua.create_function(|_, (major, minor): (u32, Option<u32>)| {
+                let minor = minor.unwrap_or(0);
+                let (a, b, _) = API_VERSION;
+                if major == a && minor <= b {
+                    Ok(true)
+                } else {
+                    Err(stop(
+                        Category::Compatibility,
+                        format!("the script needs API {major}.{minor}; this PlumSpirit has {}", api_version()),
+                    ))
+                }
+            })?,
         )?;
         self.lua.globals().set("plum", plum)?;
         Ok(())
@@ -1158,33 +1050,36 @@ impl Host {
         let plum: mlua::Table = self.lua.globals().get("plum")?;
         let progress = Arc::clone(&self.progress);
         plum.set(
-            "progress",
-            self.lua.create_function(
-                move |lua, (fraction, message): (f64, Option<mlua::LuaString>)| {
-                    if !fraction.is_finite() {
-                        return Err(stop(
-                            Category::Runtime,
-                            "plum.progress needs a fraction from 0 to 1.",
-                        ));
-                    }
-                    let message = message
-                        .map(|m| m.to_str().map(|s| s.chars().take(200).collect::<String>()))
-                        .transpose()?;
-                    if let Ok(mut p) = progress.lock() {
-                        p.fraction = Some(fraction.clamp(0.0, 1.0));
-                        if let Some(m) = message {
-                            p.message = m;
-                        }
-                    }
-                    notes::check_budget(lua)
-                },
-            )?,
+            "clear_progress",
+            self.lua.create_function(move |lua, message: Option<mlua::LuaString>| {
+                let message =
+                    message.map(|m| m.to_str().map(|s| s.chars().take(200).collect::<String>())).transpose()?;
+                if let Ok(mut p) = progress.lock() {
+                    p.fraction = None;
+                    p.message = message.unwrap_or_default();
+                }
+                notes::check_budget(lua)
+            })?,
         )?;
+        let progress = Arc::clone(&self.progress);
         plum.set(
-            "yield",
-            self.lua
-                .create_function(|lua, ()| notes::check_budget(lua))?,
+            "progress",
+            self.lua.create_function(move |lua, (fraction, message): (f64, Option<mlua::LuaString>)| {
+                if !fraction.is_finite() {
+                    return Err(stop(Category::Runtime, "plum.progress needs a fraction from 0 to 1."));
+                }
+                let message =
+                    message.map(|m| m.to_str().map(|s| s.chars().take(200).collect::<String>())).transpose()?;
+                if let Ok(mut p) = progress.lock() {
+                    p.fraction = Some(fraction.clamp(0.0, 1.0));
+                    if let Some(m) = message {
+                        p.message = m;
+                    }
+                }
+                notes::check_budget(lua)
+            })?,
         )?;
+        plum.set("yield", self.lua.create_function(|lua, ()| notes::check_budget(lua))?)?;
         Ok(())
     }
 
@@ -1195,57 +1090,48 @@ impl Host {
         let budget_ns = Arc::clone(&self.budget_ns);
         let executed = Arc::clone(&self.executed);
         let max_instructions = self.limits.instructions;
-        self.lua.set_hook(
-            HookTriggers::new().every_nth_instruction(CHECK_EVERY),
-            move |_, debug| {
-                let place = || {
-                    let src = debug.source();
-                    let file = src.short_src.map(|s| s.into_owned());
-                    let line = debug.current_line().and_then(|l| u32::try_from(l).ok());
-                    (file, line)
-                };
-                if cancel.load(Ordering::Relaxed) {
-                    let (file, line) = place();
-                    return Err(LuaError::external(HostStop {
-                        category: Category::Canceled,
-                        message: "the script was canceled".into(),
-                        file,
-                        line,
-                    }));
-                }
-                let ran = executed.fetch_add(u64::from(CHECK_EVERY), Ordering::Relaxed)
-                    + u64::from(CHECK_EVERY);
-                if let Some(max) = max_instructions
-                    && ran > max
-                {
-                    let (file, line) = place();
-                    return Err(LuaError::external(HostStop {
-                        category: Category::Budget,
-                        message: format!(
-                            "the script used more than its {max} instructions and was stopped"
-                        ),
-                        file,
-                        line,
-                    }));
-                }
-                let d = deadline.load(Ordering::Relaxed);
-                let now = u64::try_from(epoch.elapsed().as_nanos()).unwrap_or(u64::MAX);
-                if d != 0 && now > d {
-                    let (file, line) = place();
-                    let seconds =
-                        Duration::from_nanos(budget_ns.load(Ordering::Relaxed)).as_secs_f64();
-                    return Err(LuaError::external(HostStop {
-                        category: Category::TimeLimit,
-                        message: format!(
-                            "the script ran longer than {seconds:.1} s and was stopped"
-                        ),
-                        file,
-                        line,
-                    }));
-                }
-                Ok(VmState::Continue)
-            },
-        )
+        self.lua.set_hook(HookTriggers::new().every_nth_instruction(CHECK_EVERY), move |_, debug| {
+            let place = || {
+                let src = debug.source();
+                let file = src.short_src.map(|s| s.into_owned());
+                let line = debug.current_line().and_then(|l| u32::try_from(l).ok());
+                (file, line)
+            };
+            if cancel.load(Ordering::Relaxed) {
+                let (file, line) = place();
+                return Err(LuaError::external(HostStop {
+                    category: Category::Canceled,
+                    message: "the script was canceled".into(),
+                    file,
+                    line,
+                }));
+            }
+            let ran = executed.fetch_add(u64::from(CHECK_EVERY), Ordering::Relaxed) + u64::from(CHECK_EVERY);
+            if let Some(max) = max_instructions
+                && ran > max
+            {
+                let (file, line) = place();
+                return Err(LuaError::external(HostStop {
+                    category: Category::Budget,
+                    message: format!("the script used more than its {max} instructions and was stopped"),
+                    file,
+                    line,
+                }));
+            }
+            let d = deadline.load(Ordering::Relaxed);
+            let now = u64::try_from(epoch.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            if d != 0 && now > d {
+                let (file, line) = place();
+                let seconds = Duration::from_nanos(budget_ns.load(Ordering::Relaxed)).as_secs_f64();
+                return Err(LuaError::external(HostStop {
+                    category: Category::TimeLimit,
+                    message: format!("the script ran longer than {seconds:.1} s and was stopped"),
+                    file,
+                    line,
+                }));
+            }
+            Ok(VmState::Continue)
+        })
     }
 }
 
@@ -1274,6 +1160,8 @@ mod plugin_tests;
 #[cfg(test)]
 mod sel_timing_tests;
 #[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tx_tests;
@@ -1282,3 +1170,6 @@ mod worker_tests;
 
 #[cfg(all(test, windows))]
 mod perf_scaling_tests;
+
+#[cfg(test)]
+mod unlimited_runtime_tests;

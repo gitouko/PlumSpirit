@@ -1,31 +1,22 @@
-//! The Player's tile family (v0.9 V09-S17 step 4a): drawn by the dense
-//! renderer, its tiles equal `tiles::build_tile_read` of the export
-//! snapshot's sources as the engine's Player tests define them
-//! (`tests/v09_player.rs` `player_sources`, which are proved there equal to
-//! the tiles of the materialised export notes).
+//! The Player's tile family (v0.9 V09-S17 step 4a): drawn by the dense renderer, its tiles equal
+//! `tiles::build_tile_read` of the export snapshot's sources as the engine's Player tests define them
+//! (`tests/v09_player.rs` `player_sources`, which are proved there equal to the tiles of the materialised export
+//! notes).
 
 use super::*;
 use crate::piano_roll::Geometry;
 use crate::piano_roll::dense::{DenseRenderer, Role};
 use crate::piano_roll::viewport::RollView;
 use egui::{Pos2, Rect};
-use plumspirit_engine::editor::clips::{
-    add_clip, delete_clips, duplicate_clips, move_clips, resize_clip, set_muted,
-};
+use plumspirit_engine::editor::clips::{add_clip, delete_clips, duplicate_clips, move_clips, resize_clip, set_muted};
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::model::track::{GatePercent, TrackProps};
-use plumspirit_engine::model::{
-    Bpm, ClipId, ContentRef, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument,
-};
+use plumspirit_engine::model::{Bpm, ClipId, ContentRef, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument};
 use plumspirit_engine::view::tiles::{self, Scratch, TileOut};
 use plumspirit_engine::view::{PitchAxis, TimeAxis};
 
 fn note(start: u64, len: u64, pitch: u8, ch: u8) -> NoteRecord {
-    NoteRecord::new(
-        start,
-        len,
-        NoteAttrs::new_wide(pitch, 1 + pitch % 127, ch, 0, NoteOffKind::NoteOff).unwrap(),
-    )
+    NoteRecord::new(start, len, NoteAttrs::new_wide(pitch, 1 + pitch % 127, ch, 0, NoteOffKind::NoteOff).unwrap())
 }
 
 /// Three tracks of chords and runs on several subchannels, one muted note,
@@ -58,11 +49,7 @@ fn song(wide: bool) -> PlumDocument {
         if i == 1 {
             recs[5].attrs = recs[5].attrs.with_muted(true);
         }
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     d
 }
@@ -78,20 +65,11 @@ fn primary(d: &PlumDocument, track: usize) -> ClipId {
 
 fn props(d: &mut PlumDocument, track: usize, props: TrackProps) {
     let track = d.track(track).unwrap().id();
-    apply(
-        d,
-        Operation::TrackProps {
-            track,
-            props,
-            end: None,
-            label: "Track Properties",
-        },
-    );
+    apply(d, Operation::TrackProps { track, props, end: None, label: "Track Properties" });
 }
 
-/// Clips: track 1 moved, linked copies (one muted), a trimmed window, an
-/// independent copy and an owned clip with notes, the primary of track 3
-/// deleted while its linked copy stays.
+/// Clips: track 1 moved, linked copies (one muted), a trimmed window, an independent copy and an owned clip with notes,
+/// the primary of track 3 deleted while its linked copy stays.
 fn clip_song(wide: bool) -> PlumDocument {
     let q = 960u64;
     let mut d = song(wide);
@@ -122,13 +100,8 @@ fn clip_song(wide: bool) -> PlumDocument {
     let op = add_clip(&d, 2, 50 * q, 4 * q).unwrap();
     apply(&mut d, op);
     let id = d.clips().contents().last().unwrap().id;
-    let recs: Vec<NoteRecord> = (0..12u64)
-        .map(|k| note(k * 240, 200, 80 + k as u8, 9))
-        .collect();
-    d.notes_of_mut(ContentRef::Owned(id))
-        .unwrap()
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    let recs: Vec<NoteRecord> = (0..12u64).map(|k| note(k * 240, 200, 80 + k as u8, 9)).collect();
+    d.notes_of_mut(ContentRef::Owned(id)).unwrap().insert_sorted_batch(&recs, false).unwrap();
     let p2 = primary(&d, 2);
     let op = delete_clips(&d, &[p2]).unwrap();
     apply(&mut d, op);
@@ -173,15 +146,9 @@ fn cases() -> Vec<(&'static str, PlumDocument)> {
     ]
 }
 
-/// The engine's rule (`tests/v09_player.rs` `player_sources`), every source
-/// kept: a track's own store where it is, or one source per unmuted
-/// placement.
-type Rule<'a> = (
-    Vec<&'a NoteStore>,
-    Vec<SourcePlace>,
-    Vec<Reading>,
-    Vec<usize>,
-);
+/// The engine's rule (`tests/v09_player.rs` `player_sources`), every source kept: a track's own store where it is, or
+/// one source per unmuted placement.
+type Rule<'a> = (Vec<&'a NoteStore>, Vec<SourcePlace>, Vec<Reading>, Vec<usize>);
 
 fn rule(s: &ExportSnapshot) -> Rule<'_> {
     let doc = s.document();
@@ -212,11 +179,7 @@ fn geometry(span: u64, keys: KeyRange) -> Geometry {
     let full = Rect::from_min_size(Pos2::ZERO, egui::vec2(1300.0, 1400.0));
     let view = RollView {
         time: TimeAxis::new(0, 1200.0 / span as f64),
-        pitch: PitchAxis {
-            scroll_rows: 0.0,
-            row_height: 5.0,
-            top: keys.max_pitch(),
-        },
+        pitch: PitchAxis { scroll_rows: 0.0, row_height: 5.0, top: keys.max_pitch() },
     };
     Geometry::new(full, view, 1.0)
 }
@@ -227,9 +190,8 @@ fn song_end(s: &ExportSnapshot) -> u64 {
     end
 }
 
-/// Draws the Player family of `s` once (`sync`: tiles built inline; else on
-/// the worker, then settled) and returns its built tiles (level, index,
-/// content hash).
+/// Draws the Player family of `s` once (`sync`: tiles built inline; else on the worker, then settled) and returns its
+/// built tiles (level, index, content hash).
 fn drawn(s: &ExportSnapshot, span: u64, sync: bool) -> (FamilyId, Vec<(i32, i64, u64)>) {
     let keys = s.document().project().keys;
     let palette = Arc::new(NotePalette::default());
@@ -250,10 +212,7 @@ fn drawn(s: &ExportSnapshot, span: u64, sync: bool) -> (FamilyId, Vec<(i32, i64,
             d.settle(&ctx);
         }
     }
-    assert_eq!(
-        d.stats[Role::Player as usize].ready,
-        d.stats[Role::Player as usize].visible_tiles
-    );
+    assert_eq!(d.stats[Role::Player as usize].ready, d.stats[Role::Player as usize].visible_tiles);
     (id, d.tile_hashes(id))
 }
 
@@ -267,34 +226,15 @@ fn the_player_familys_tiles_are_build_tile_read_of_the_export_snapshot() {
         assert!(got.len() >= 3, "{name}: {got:?}");
         let (stores, places, reads, tracks) = rule(&s);
         let palette = Arc::new(NotePalette::default());
-        let colors = colors(
-            Arc::clone(&palette),
-            true,
-            &track_bases(s.document()),
-            &tracks,
-        );
+        let colors = colors(Arc::clone(&palette), true, &track_bases(s.document()), &tracks);
         let opt = tile_options(keys);
         let mut sc = Scratch::default();
         let mut notes = 0;
         for &(level, index, hash) in &got {
-            let want = tiles::build_tile_read(
-                &stores,
-                &places,
-                &reads,
-                &colors,
-                level,
-                index,
-                opt,
-                &mut sc,
-                &|| false,
-            )
-            .unwrap();
+            let want = tiles::build_tile_read(&stores, &places, &reads, &colors, level, index, opt, &mut sc, &|| false)
+                .unwrap();
             notes += want.notes;
-            assert_eq!(
-                hash,
-                TileOut::hash(&want),
-                "{name}: level {level} tile {index}"
-            );
+            assert_eq!(hash, TileOut::hash(&want), "{name}: level {level} tile {index}");
         }
         assert!(notes > 400, "{name}: the tiles show the notes ({notes})");
         // The worker builds the same pixels.
@@ -303,10 +243,9 @@ fn the_player_familys_tiles_are_build_tile_read_of_the_export_snapshot() {
     }
 }
 
-/// v1.0-beta1 B1-0142 golden frames: the Player's tile pixels for each case
-/// (every tile of a whole-song view, folded with FNV-1a over (level, index,
-/// pixel hash)). A deliberate visual change updates these numbers in the same
-/// commit and says why (`docs/PLAYER.md` "PFA behaviour matrix").
+/// v1.0-beta1 B1-0142 golden frames: the Player's tile pixels for each case (every tile of a whole-song view, folded
+/// with FNV-1a over (level, index, pixel hash)). A deliberate visual change updates these numbers in the same commit
+/// and says why (`docs/PLAYER.md` "PFA behaviour matrix").
 const GOLDEN_FRAMES: [(&str, u64); 5] = [
     ("song", 0xb0df_3e9d_4990_f54b),
     ("song corrected", 0x3c4d_16b9_4464_8240),
@@ -352,22 +291,11 @@ fn the_players_sources_share_linked_contents_and_leave_out_muted_clips() {
         assert_eq!(a.len(), b.len());
     }
     // Linked placements share one store; nothing is copied per note.
-    let unique: std::collections::HashSet<*const NoteStore> =
-        src.stores.iter().map(Arc::as_ptr).collect();
-    assert!(
-        unique.len() < src.len(),
-        "{} of {}",
-        unique.len(),
-        src.len()
-    );
+    let unique: std::collections::HashSet<*const NoteStore> = src.stores.iter().map(Arc::as_ptr).collect();
+    assert!(unique.len() < src.len(), "{} of {}", unique.len(), src.len());
     // The muted linked copy is not a source.
-    let muted: Vec<SourcePlace> = d
-        .clips()
-        .explicit_placements()
-        .iter()
-        .filter(|p| p.muted)
-        .map(SourcePlace::of)
-        .collect();
+    let muted: Vec<SourcePlace> =
+        d.clips().explicit_placements().iter().filter(|p| p.muted).map(SourcePlace::of).collect();
     assert_eq!(muted.len(), 1);
     assert!(!src.places.contains(&muted[0]));
 }
@@ -385,10 +313,7 @@ fn the_player_family_id_changes_with_what_its_tiles_show() {
     assert_eq!(id_of(&base, true, &palette), id);
     // Theme and palette.
     assert_ne!(id_of(&base, false, &palette), id);
-    let seeded = Arc::new(NotePalette::new(crate::ui::theme::NoteColorPrefs {
-        seed: 7,
-        ..Default::default()
-    }));
+    let seeded = Arc::new(NotePalette::new(crate::ui::theme::NoteColorPrefs { seed: 7, ..Default::default() }));
     assert_ne!(id_of(&base, true, &seeded), id);
     // A correction by value.
     let mut d = base.clone();
@@ -411,11 +336,7 @@ fn the_player_family_id_changes_with_what_its_tiles_show() {
     assert_ne!(id_of(&d, true, &palette), id);
     // A note added.
     let mut d = base.clone();
-    d.track_mut(1)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(7, 30, 60, 1)], false)
-        .unwrap();
+    d.track_mut(1).unwrap().notes.insert_sorted_batch(&[note(7, 30, 60, 1)], false).unwrap();
     assert_ne!(id_of(&d, true, &palette), id);
     // The key range.
     let mut d = base.clone();
@@ -435,17 +356,9 @@ fn player_settings_fall_back_field_by_field() {
     assert_eq!(got.template, stats::DEFAULT_TEMPLATE);
     // B2-F20: no upper limit any more — 1,000 s is kept as written.
     assert_eq!(got.fall_seconds, 1000.0);
-    // B2-F20: any finite positive falling time is kept exactly (an f32-era
-    // value, a microsecond, ten hours, the extremes); 0, negatives, NaN-like
-    // text and non-numbers fall back to 2 s with a problem line.
-    for f in [
-        7.25,
-        1e-6,
-        36_000.0,
-        f64::MIN_POSITIVE,
-        f64::MAX,
-        0.123_456_789_012_345,
-    ] {
+    // B2-F20: any finite positive falling time is kept exactly (an f32-era value, a microsecond, ten hours, the
+    // extremes); 0, negatives, NaN-like text and non-numbers fall back to 2 s with a problem line.
+    for f in [7.25, 1e-6, 36_000.0, f64::MIN_POSITIVE, f64::MAX, 0.123_456_789_012_345] {
         let mut p = Vec::new();
         let got = PlayerSettings::from_json(&serde_json::json!({ "fall_seconds": f }), &mut p);
         assert_eq!(got.fall_seconds.to_bits(), f.to_bits(), "{f}");
@@ -453,12 +366,7 @@ fn player_settings_fall_back_field_by_field() {
         let back = PlayerSettings::from_json(&got.to_json(), &mut p);
         assert_eq!(back.fall_seconds.to_bits(), f.to_bits(), "round trip {f}");
     }
-    for bad in [
-        serde_json::json!(0.0),
-        serde_json::json!(-2.0),
-        serde_json::json!("2"),
-        serde_json::json!(null),
-    ] {
+    for bad in [serde_json::json!(0.0), serde_json::json!(-2.0), serde_json::json!("2"), serde_json::json!(null)] {
         let mut p = Vec::new();
         let got = PlayerSettings::from_json(&serde_json::json!({ "fall_seconds": bad }), &mut p);
         assert_eq!(got.fall_seconds, DEFAULT_FALL_SECONDS);
@@ -476,19 +384,46 @@ fn player_settings_fall_back_field_by_field() {
         mapping: crate::player::rain::Mapping::Tick,
         gradient: 40,
         glow: 65,
+        style: crate::app::progressor::ProgressorSettings {
+            corner: crate::app::progressor::Corner::BottomRight,
+            offset: [12.0, -30.0],
+            font_size: 31.5,
+            text_color: Some([1, 2, 3]),
+            text_opacity: 70,
+            background: false,
+            background_opacity: 20,
+            align: crate::app::progressor::TextAlign::Right,
+            line_spacing: 1.75,
+            number_format: crate::app::progressor::NumberFormat::Plain,
+            window_ms: 250,
+            scope: crate::app::progressor::ScopeSetting::Audible,
+            ..default_stats_style()
+        },
     };
     let mut p = Vec::new();
     assert_eq!(PlayerSettings::from_json(&s.to_json(), &mut p), s);
     assert!(p.is_empty());
+    // v1.1 (V11-PLY-01): shorter falling time and the panel's own, larger, top-left style by default; a settings file
+    // without "style" (v1.0.3) opens with these defaults and keeps its falling time.
+    assert_eq!(DEFAULT_FALL_SECONDS, 1.0);
+    let d = PlayerSettings::default();
+    assert_eq!(d.style.corner, crate::app::progressor::Corner::TopLeft);
+    assert!(d.style.font_size > crate::app::progressor::ProgressorSettings::default().font_size);
+    assert_eq!(d.style.scope, crate::app::progressor::ScopeSetting::Project);
+    let mut p = Vec::new();
+    let old = PlayerSettings::from_json(&serde_json::json!({ "fall_seconds": 2.0 }), &mut p);
+    assert_eq!((old.fall_seconds, &old.style), (2.0, &default_stats_style()));
+    // a style naming a scope the Player does not offer falls back
+    let mut p = Vec::new();
+    let odd = PlayerSettings::from_json(
+        &serde_json::json!({ "style": { "scope": "active_track", "font_size": 40.0 } }),
+        &mut p,
+    );
+    assert_eq!(odd.style.scope, crate::app::progressor::ScopeSetting::Project);
+    assert_eq!(odd.style.font_size, 40.0);
     // v1.0-beta1 (B1-0143): the effects are off by default, clamped to
     // 100 %, and an invalid value falls back on its own.
-    assert_eq!(
-        (
-            PlayerSettings::default().gradient,
-            PlayerSettings::default().glow
-        ),
-        (0, 0)
-    );
+    assert_eq!((PlayerSettings::default().gradient, PlayerSettings::default().glow), (0, 0));
     let mut p = Vec::new();
     let got = PlayerSettings::from_json(&serde_json::json!({"gradient": 250, "glow": "x"}), &mut p);
     assert_eq!((got.gradient, got.glow), (100, 0));
@@ -504,15 +439,8 @@ fn the_player_takes_a_snapshot_only_when_the_exported_file_changes() {
     assert_eq!(v.taken, 1);
     let first = v.current().unwrap().snapshot.key();
     let palette = Arc::new(NotePalette::default());
-    let id_of = |v: &PlayerView, d: &PlumDocument| {
-        family(
-            &v.current().unwrap().sources,
-            d.project().keys,
-            &palette,
-            true,
-        )
-        .0
-    };
+    let id_of =
+        |v: &PlayerView, d: &PlumDocument| family(&v.current().unwrap().sources, d.project().keys, &palette, true).0;
     let id = id_of(&v, &d);
     // Nothing changed: nothing is taken (frames cost the export key only).
     for _ in 0..5 {
@@ -527,28 +455,16 @@ fn the_player_takes_a_snapshot_only_when_the_exported_file_changes() {
     // A tempo edit changes the file (a new snapshot) but not one tile.
     let edit = d
         .conductor()
-        .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(
-            Bpm::parse("90").unwrap(),
-        ))
+        .prepare_set_start_tempo(plumspirit_engine::model::TempoValue::Bpm(Bpm::parse("90").unwrap()))
         .unwrap();
-    apply(
-        &mut d,
-        Operation::Conductor {
-            edit,
-            label: "Change Tempo",
-        },
-    );
+    apply(&mut d, Operation::Conductor { edit, label: "Change Tempo" });
     assert!(!v.sync(&d));
     assert_eq!(v.taken, 2);
     assert_ne!(v.current().unwrap().snapshot.key(), first);
     assert_eq!(id_of(&v, &d), id, "a tempo edit keeps every tile");
     // A note edit: a new snapshot and new tiles.
     let taken = v.taken;
-    d.track_mut(1)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(5, 10, 64, 1)], false)
-        .unwrap();
+    d.track_mut(1).unwrap().notes.insert_sorted_batch(&[note(5, 10, 64, 1)], false).unwrap();
     assert!(!v.sync(&d));
     assert_eq!(v.taken, taken + 1);
     assert_ne!(id_of(&v, &d), id);
@@ -572,19 +488,11 @@ fn the_player_snapshot_worker_keeps_the_last_one_drawing_and_drops_stale_results
     let key = d.export_key();
     assert_eq!(v.current().unwrap().snapshot.key(), key);
     // An edit: the old snapshot keeps drawing until the new one is ready.
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(9, 10, 60, 0)], false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(9, 10, 60, 0)], false).unwrap();
     assert!(v.sync(&d));
     assert_eq!(v.current().unwrap().snapshot.key(), key);
     // Another edit before it arrives: only the newest document is shown.
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&[note(11, 10, 61, 0)], false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&[note(11, 10, 61, 0)], false).unwrap();
     wait(&mut v, &d);
     assert_eq!(v.current().unwrap().snapshot.key(), d.export_key());
     let notes = v.current().unwrap().snapshot.note_count();
@@ -593,9 +501,8 @@ fn the_player_snapshot_worker_keeps_the_last_one_drawing_and_drops_stale_results
     assert!(v.current().is_none());
 }
 
-/// L-H03: a raised cancel stops the snapshot (nothing is sent), a
-/// replaced or dropped job is cancelled, and `release` returns at once
-/// for a cancelled job; an uncancelled one gives exactly `Prepared::of`.
+/// L-H03: a raised cancel stops the snapshot (nothing is sent), a replaced or dropped job is cancelled, and `release`
+/// returns at once for a cancelled job; an uncancelled one gives exactly `Prepared::of`.
 #[test]
 fn a_cancelled_player_snapshot_stops_and_a_dropped_job_is_cancelled() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -628,42 +535,26 @@ fn ladder(keys: usize) -> PlumDocument {
     if keys > 128 {
         d.project_mut().keys = KeyRange::Extended256;
     }
-    let recs: Vec<NoteRecord> = (0..keys)
-        .map(|k| note(k as u64 * 120, 240, k as u8, 0))
-        .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    let recs: Vec<NoteRecord> = (0..keys).map(|k| note(k as u64 * 120, 240, k as u8, 0)).collect();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d
 }
 
 /// The meshes of one rainfall frame: (texture, vertices).
 type Meshes = Vec<(egui::TextureId, Vec<egui::epaint::Vertex>)>;
 
-/// Draws the Player family of `d` as rainfall over ticks `[t0, t1)` at
-/// `level` into a 1,000 × 600 area (`bend`: a split of the time axis at
-/// that tick, where the falling speed doubles) and returns the frame's
-/// meshes, the L4 / stand-in shapes and the stats.
+/// Draws the Player family of `d` as rainfall over ticks `[t0, t1)` at `level` into a 1,000 × 600 area (`bend`: a split
+/// of the time axis at that tick, where the falling speed doubles) and returns the frame's meshes, the L4 / stand-in
+/// shapes and the stats.
 fn rain_frame(
-    d: &mut DenseRenderer,
-    ctx: &egui::Context,
-    doc: &PlumDocument,
-    (t0, t1): (u64, u64),
-    bend: Option<f64>,
+    d: &mut DenseRenderer, ctx: &egui::Context, doc: &PlumDocument, (t0, t1): (u64, u64), bend: Option<f64>,
 ) -> (Meshes, usize, dense::DenseStats) {
     rain_frame_shaded(d, ctx, doc, (t0, t1), bend, 0.0)
 }
 
 /// [`rain_frame`] with the Player's note gradient (`Columns::shade`).
 fn rain_frame_shaded(
-    d: &mut DenseRenderer,
-    ctx: &egui::Context,
-    doc: &PlumDocument,
-    (t0, t1): (u64, u64),
-    bend: Option<f64>,
-    shade: f32,
+    d: &mut DenseRenderer, ctx: &egui::Context, doc: &PlumDocument, (t0, t1): (u64, u64), bend: Option<f64>, shade: f32,
 ) -> (Meshes, usize, dense::DenseStats) {
     let keys = doc.project().keys;
     let s = snapshot(doc);
@@ -686,27 +577,13 @@ fn rain_frame_shaded(
         clip.bottom() - (u * 600.0) as f32
     };
     let bends: Vec<f64> = bend.into_iter().collect();
-    let columns = dense::Columns {
-        cols: &cols,
-        y: &y,
-        bends: &bends,
-        clip,
-        shade,
-    };
+    let columns = dense::Columns { cols: &cols, y: &y, bends: &bends, clip, shade };
     let level = tiles::level_for(600.0 / (b - a));
     let mut fam = Some(fam);
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
         let p = ui.ctx().layer_painter(egui::LayerId::background());
         d.begin_frame();
-        d.draw_rainfall(
-            &p,
-            ui.ctx(),
-            id,
-            || fam.take().unwrap(),
-            &columns,
-            (t0, t1),
-            level,
-        );
+        d.draw_rainfall(&p, ui.ctx(), id, || fam.take().unwrap(), &columns, (t0, t1), level);
     });
     out.textures_delta.clear();
     let mut meshes = Vec::new();
@@ -767,31 +644,18 @@ fn rainfall_columns_sample_their_keys_row_white_keys_first() {
             assert_eq!(quads.len(), cols.len(), "{keys}");
             for (q, &(row, x0, x1)) in quads.iter().zip(&cols) {
                 let v = (row as f32 + 0.5) / keys as f32;
-                assert!(
-                    q.iter().all(|p| (p.uv.y - v).abs() < 1e-6),
-                    "row {row}: V at its center"
-                );
+                assert!(q.iter().all(|p| (p.uv.y - v).abs() < 1e-6), "row {row}: V at its center");
                 assert!((q[0].pos.x - x0).abs() < 1e-4 && (q[1].pos.x - x1).abs() < 1e-4);
                 // Later ticks higher: the top edge has the larger U.
                 assert!(q[0].pos.y < q[3].pos.y && q[0].uv.x > q[3].uv.x);
             }
             // White columns come before every black one.
-            let first_black = cols
-                .iter()
-                .position(|&(r, _, _)| crate::player::keys::is_black(keys - 1 - r))
-                .unwrap();
-            assert!(
-                cols[..first_black]
-                    .iter()
-                    .all(|&(r, _, _)| !crate::player::keys::is_black(keys - 1 - r))
-            );
+            let first_black = cols.iter().position(|&(r, _, _)| crate::player::keys::is_black(keys - 1 - r)).unwrap();
+            assert!(cols[..first_black].iter().all(|&(r, _, _)| !crate::player::keys::is_black(keys - 1 - r)));
         }
         // Inside the clip, the window only (the playhead up).
         for (_, vs) in &meshes {
-            assert!(
-                vs.iter()
-                    .all(|p| p.pos.y >= clip.top() - 1e-3 && p.pos.y <= clip.bottom() + 1e-3)
-            );
+            assert!(vs.iter().all(|p| p.pos.y >= clip.top() - 1e-3 && p.pos.y <= clip.bottom() + 1e-3));
         }
     }
 }
@@ -816,8 +680,7 @@ fn rainfall_quads_split_at_bends_and_stay_continuous() {
         assert!((lower[0].uv.x - upper[3].uv.x).abs() < 1e-6);
         assert!(upper[0].pos.y < upper[3].pos.y && lower[0].pos.y < lower[3].pos.y);
         // Above the bend a tick takes twice the height.
-        let px_per_u =
-            |q: &[egui::epaint::Vertex]| (q[3].pos.y - q[0].pos.y) / (q[0].uv.x - q[3].uv.x);
+        let px_per_u = |q: &[egui::epaint::Vertex]| (q[3].pos.y - q[0].pos.y) / (q[0].uv.x - q[3].uv.x);
         assert!((px_per_u(upper) / px_per_u(lower) - 2.0).abs() < 1e-3);
     }
 }
@@ -842,16 +705,12 @@ fn rainfall_is_never_blank_and_idle_frames_repeat_exactly_within_the_cache_budge
         assert_eq!(st2.pending, 0);
         let pos = |m: &Meshes| -> Vec<(u32, u32, u32)> {
             m.iter()
-                .flat_map(|(_, vs)| {
-                    vs.iter()
-                        .map(|v| (v.pos.x.to_bits(), v.pos.y.to_bits(), v.uv.x.to_bits()))
-                })
+                .flat_map(|(_, vs)| vs.iter().map(|v| (v.pos.x.to_bits(), v.pos.y.to_bits(), v.uv.x.to_bits())))
                 .collect()
         };
         assert_eq!(pos(&m2), pos(&m1));
     }
-    // Moving the window reuses the tiles it still shows; the cache stays
-    // within its budget.
+    // Moving the window reuses the tiles it still shows; the cache stays within its budget.
     for k in 0..30u64 {
         let a = k * end / 40;
         let _ = rain_frame(&mut d, &ctx, &doc, (a, a + end / 3), None);
@@ -875,11 +734,7 @@ fn the_players_colours_are_one_identity_per_track_and_subchannel() {
     for (s, sub) in [(0, 0), (1, 0), (1, 1), (1, 2), (2, 0)] {
         let f = pc.fill(s, sub);
         let want = palette.entry(pc.id(s, sub), 127, true).fill;
-        assert_eq!(
-            f,
-            [want.r(), want.g(), want.b(), 255],
-            "the palette's velocity-127 fill, opaque"
-        );
+        assert_eq!(f, [want.r(), want.g(), want.b(), 255], "the palette's velocity-127 fill, opaque");
         assert!(seen.insert(f), "every (track, subchannel) its own color");
     }
     // Track bases follow the document's tracks and subchannel tables.

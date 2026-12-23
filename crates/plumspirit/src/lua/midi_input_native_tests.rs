@@ -32,8 +32,7 @@ fn known_short_packets_and_all_channels_follow_native_data_lengths_without_runni
         let m = Message::decode(packet(status, 0, 0));
         assert_eq!(
             m.is_some(),
-            (0x80..=0xef).contains(&status)
-                || [0xf8, 0xfa, 0xfb, 0xfc, 0xfe, 0xff].contains(&status),
+            (0x80..=0xef).contains(&status) || [0xf8, 0xfa, 0xfb, 0xfc, 0xfe, 0xff].contains(&status),
             "{status:x}"
         );
     }
@@ -56,18 +55,9 @@ fn known_short_packets_and_all_channels_follow_native_data_lengths_without_runni
             assert!(Message::decode(packet(status, 0, 128)).is_none());
         }
     }
-    assert_eq!(
-        Message::decode(packet(0xe0, 0, 0)).unwrap().bend(),
-        Some(-8192)
-    );
-    assert_eq!(
-        Message::decode(packet(0xe0, 0, 64)).unwrap().bend(),
-        Some(0)
-    );
-    assert_eq!(
-        Message::decode(packet(0xe0, 127, 127)).unwrap().bend(),
-        Some(8191)
-    );
+    assert_eq!(Message::decode(packet(0xe0, 0, 0)).unwrap().bend(), Some(-8192));
+    assert_eq!(Message::decode(packet(0xe0, 0, 64)).unwrap().bend(), Some(0));
+    assert_eq!(Message::decode(packet(0xe0, 127, 127)).unwrap().bend(), Some(8191));
     assert_eq!(Message::decode(packet(0x90, 60, 1)).unwrap().bend(), None);
 }
 #[test]
@@ -76,10 +66,7 @@ fn clock_wrap_regressions_and_late_previous_epoch_keep_raw_time_and_arrival_orde
     let stamps = [u32::MAX - 2, u32::MAX, 1, u32::MAX - 1, 0, 2];
     let expected = [WRAP - 3, WRAP - 1, WRAP + 1, WRAP - 2, WRAP, WRAP + 2];
     for (i, raw) in stamps.into_iter().enumerate() {
-        assert_eq!(
-            c.ingest(packet(0x90, 60, 1), raw, i as u64, false),
-            Admission::Accepted
-        );
+        assert_eq!(c.ingest(packet(0x90, 60, 1), raw, i as u64, false), Admission::Accepted);
     }
     let batch = c.drain(16).unwrap();
     assert_eq!(batch.events.len(), 6);
@@ -156,9 +143,7 @@ fn rate_rejection_close_counter_exhaustion_and_native_capacity_never_wrap_or_lea
     assert!(Capture::new(0).is_err());
     assert!(Capture::new(MAX_QUEUE + 1).is_err());
     assert!(Capture::reservation_bytes(0).is_none());
-    assert!(
-        Capture::reservation_bytes(MAX_QUEUE).unwrap() >= MAX_QUEUE * std::mem::size_of::<Event>()
-    );
+    assert!(Capture::reservation_bytes(MAX_QUEUE).unwrap() >= MAX_QUEUE * std::mem::size_of::<Event>());
     let c = Capture::new(MAX_QUEUE).unwrap();
     let word = packet(0x90, 60, 1);
     for _ in 0..BURST {
@@ -227,10 +212,7 @@ fn deterministic_manufactured_replay_keeps_message_times_sequences_and_drop_poli
     let b = replay();
     assert_eq!(a, b);
     assert!(a.1.queue_dropped > 0);
-    assert_eq!(
-        a.1.accepted + a.1.queue_dropped + a.1.rate_dropped,
-        a.1.seen
-    );
+    assert_eq!(a.1.accepted + a.1.queue_dropped + a.1.rate_dropped, a.1.seen);
 }
 #[test]
 fn concurrent_manufactured_producers_and_worker_preserve_fifo_capacity_and_close_fence() {

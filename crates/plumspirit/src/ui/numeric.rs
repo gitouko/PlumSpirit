@@ -6,20 +6,14 @@ pub fn normalized(text: &str) -> Result<String, String> {
     if text.len() > MAX_TEXT {
         return Err("Numeric input is too long (16 KiB maximum).".into());
     }
-    let s: String = text
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| if c == '−' { '-' } else { c })
-        .collect();
+    let s: String = text.chars().filter(|c| !c.is_whitespace()).map(|c| if c == '−' { '-' } else { c }).collect();
     if s.is_empty() {
         return Err("Enter a number or arithmetic expression.".into());
     }
     Ok(s)
 }
 fn parts(s: &str) -> Option<(String, i32)> {
-    let (m, e) = s
-        .split_once(['e', 'E'])
-        .map_or(Some((s, 0)), |(m, e)| e.parse::<i32>().ok().map(|e| (m, e)))?;
+    let (m, e) = s.split_once(['e', 'E']).map_or(Some((s, 0)), |(m, e)| e.parse::<i32>().ok().map(|e| (m, e)))?;
     let sign = if m.starts_with('-') { "-" } else { "" };
     let m = m.strip_prefix(['-', '+']).unwrap_or(m);
     if m.matches('.').count() > 1
@@ -30,22 +24,13 @@ fn parts(s: &str) -> Option<(String, i32)> {
     }
     let frac = m.split_once('.').map_or(0, |(_, f)| f.len());
     let digits = m.replace('.', "");
-    Some((
-        format!("{sign}{digits}"),
-        e.checked_sub(i32::try_from(frac).ok()?)?,
-    ))
+    Some((format!("{sign}{digits}"), e.checked_sub(i32::try_from(frac).ok()?)?))
 }
 fn finite(v: f64, s: &str) -> Result<f64, String> {
     if !v.is_finite() {
         return Err("Enter a finite number; NaN, infinity and overflow are not supported.".into());
     }
-    if v == 0.0
-        && s.split(['e', 'E'])
-            .next()
-            .unwrap_or("")
-            .chars()
-            .any(|c| matches!(c, '1'..='9'))
-    {
+    if v == 0.0 && s.split(['e', 'E']).next().unwrap_or("").chars().any(|c| matches!(c, '1'..='9')) {
         return Err("This number underflows the floating-point representation.".into());
     }
     Ok(v)
@@ -81,28 +66,23 @@ pub fn float(text: &str) -> Result<f64, String> {
             i += 1;
         }
     }
-    let e = plumspirit_engine::editor::expr::Expr::parse_vars(&s, &[]).map_err(|_| {
-        "Enter a valid number or arithmetic expression; use a dot for decimals.".to_string()
-    })?;
-    let v = e.eval_vars(&[]).map_err(|_| {
-        "The expression is outside its domain (for example, division by zero).".to_string()
-    })?;
+    let e = plumspirit_engine::editor::expr::Expr::parse_vars(&s, &[])
+        .map_err(|_| "Enter a valid number or arithmetic expression; use a dot for decimals.".to_string())?;
+    let v = e
+        .eval_vars(&[])
+        .map_err(|_| "The expression is outside its domain (for example, division by zero).".to_string())?;
     finite(v, "")
 }
 pub fn integer(text: &str) -> Result<String, String> {
     let s = normalized(text)?;
     if let Some((digits, scale)) = parts(&s) {
         let negative = digits.starts_with('-');
-        let mut d = digits
-            .trim_start_matches('-')
-            .trim_start_matches('0')
-            .to_string();
+        let mut d = digits.trim_start_matches('-').trim_start_matches('0').to_string();
         if d.is_empty() {
             return Ok("0".into());
         }
         if scale < 0 {
-            let n = usize::try_from(scale.unsigned_abs())
-                .map_err(|_| "Enter a whole number.".to_string())?;
+            let n = usize::try_from(scale.unsigned_abs()).map_err(|_| "Enter a whole number.".to_string())?;
             if n > d.len() || !d[d.len() - n..].bytes().all(|b| b == b'0') {
                 return Err("Enter a whole number; fractional values are not rounded.".into());
             }
@@ -135,11 +115,7 @@ pub fn compare_integer(a: &str, b: &str) -> Ordering {
     let an = a.starts_with('-');
     let bn = b.starts_with('-');
     if an != bn {
-        return if an {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        };
+        return if an { Ordering::Less } else { Ordering::Greater };
     }
     let a = a.trim_start_matches('-');
     let b = b.trim_start_matches('-');
@@ -147,9 +123,9 @@ pub fn compare_integer(a: &str, b: &str) -> Ordering {
     if an { c.reverse() } else { c }
 }
 pub fn add_integer(value: &str, delta: i128, min: &str, max: &str) -> Result<String, String> {
-    let n = value.parse::<i128>().map_err(|_| {
-        "This integer is too large for step arithmetic; type an exact value instead.".to_string()
-    })?;
+    let n = value
+        .parse::<i128>()
+        .map_err(|_| "This integer is too large for step arithmetic; type an exact value instead.".to_string())?;
     let mut s = n.saturating_add(delta).to_string();
     if compare_integer(&s, min).is_lt() {
         s = min.into();
@@ -164,11 +140,8 @@ pub fn add_decimal(a: f64, b: f64) -> f64 {
         let (a, ea) = parts(&a.to_string())?;
         let (b, eb) = parts(&b.to_string())?;
         let e = ea.min(eb);
-        let scale = |n: String, x: i32| {
-            n.parse::<i128>()
-                .ok()?
-                .checked_mul(10i128.checked_pow((x - e).try_into().ok()?)?)
-        };
+        let scale =
+            |n: String, x: i32| n.parse::<i128>().ok()?.checked_mul(10i128.checked_pow((x - e).try_into().ok()?)?);
         let n = scale(a, ea)?.checked_add(scale(b, eb)?)?;
         format!("{n}e{e}").parse::<f64>().ok()
     };
@@ -189,28 +162,14 @@ mod tests {
     #[test]
     fn decimal_precision_domains_and_exact_integers_are_checked() {
         for s in ["0.123456789012345", "1e-9", "-2.5000001", "1e200", "-0"] {
-            assert_eq!(
-                float(s).unwrap().to_bits(),
-                s.parse::<f64>().unwrap().to_bits()
-            );
+            assert_eq!(float(s).unwrap().to_bits(), s.parse::<f64>().unwrap().to_bits());
         }
-        for s in [
-            "NaN", "inf", "1e400", "1e-400", "1e-400*2", "1/0", "sqrt(-1)", "2,5",
-        ] {
+        for s in ["NaN", "inf", "1e400", "1e-400", "1e-400*2", "1/0", "sqrt(-1)", "2,5"] {
             assert!(float(s).is_err(), "{s}");
         }
-        assert_eq!(
-            integer("18446744073709551615").unwrap(),
-            u64::MAX.to_string()
-        );
-        assert_eq!(
-            integer("18446744073709551615.000e0").unwrap(),
-            u64::MAX.to_string()
-        );
-        assert_eq!(
-            integer("−9223372036854775808").unwrap(),
-            i64::MIN.to_string()
-        );
+        assert_eq!(integer("18446744073709551615").unwrap(), u64::MAX.to_string());
+        assert_eq!(integer("18446744073709551615.000e0").unwrap(), u64::MAX.to_string());
+        assert_eq!(integer("−9223372036854775808").unwrap(), i64::MIN.to_string());
         assert_eq!(integer("1.25e3").unwrap(), "1250");
         assert_eq!(integer("960*4").unwrap(), "3840");
         for s in ["1.1", "1e-9", "18446744073709551615.1"] {

@@ -1,45 +1,14 @@
-//! B1-0067: every user-facing string literal of the app and the engine is in
-//! American English. Literals that are bare lowercase keys / ids (settings
-//! keys, parameter ids such as `a4.centres`, Spiderweb state keys) are kept
-//! for compatibility with stored files and presets; the Tumours tool keeps
-//! the owner's name. `tools/us_english.py fix` converts new strings.
+//! B1-0067: every user-facing string literal of the app and the engine is in American English. Literals that are bare
+//! lowercase keys / ids (settings keys, parameter ids such as `a4.centres`, Spiderweb state keys) are kept for
+//! compatibility with stored files and presets; the Tumours tool keeps the owner's name. `tools/us_english.py fix`
+//! converts new strings.
 
 /// British spellings that have an American form (lowercase stems).
 const BRITISH: &[&str] = &[
-    "colour",
-    "centre",
-    "centred",
-    "centring",
-    "neighbour",
-    "behaviour",
-    "analyse",
-    "analysing",
-    "licence",
-    "travelling",
-    "travelled",
-    "cancelled",
-    "cancelling",
-    "labelled",
-    "labelling",
-    "modelling",
-    "favourite",
-    "honour",
-    "catalogue",
-    "dialogue",
-    "grey",
-    "normalis",
-    "quantis",
-    "optimis",
-    "customis",
-    "initialis",
-    "recognis",
-    "synchronis",
-    "visualis",
-    "organis",
-    "randomis",
-    "summaris",
-    "maximis",
-    "minimis",
+    "colour", "centre", "centred", "centring", "neighbour", "behaviour", "analyse", "analysing", "licence",
+    "travelling", "travelled", "cancelled", "cancelling", "labelled", "labelling", "modelling", "favourite", "honour",
+    "catalogue", "dialogue", "grey", "normalis", "quantis", "optimis", "customis", "initialis", "recognis",
+    "synchronis", "visualis", "organis", "randomis", "summaris", "maximis", "minimis",
 ];
 
 /// The contents of every plain string literal in Rust source `src`, with
@@ -76,9 +45,7 @@ pub(super) fn literals(src: &str) -> Vec<(usize, String)> {
                 j += 1;
             }
             if j < n && b[j] == b'"' {
-                let close: Vec<u8> = std::iter::once(b'"')
-                    .chain(std::iter::repeat_n(b'#', hashes))
-                    .collect();
+                let close: Vec<u8> = std::iter::once(b'"').chain(std::iter::repeat_n(b'#', hashes)).collect();
                 j += 1;
                 while j < n && !b[j..].starts_with(&close) {
                     j += 1;
@@ -129,26 +96,16 @@ pub(super) fn literals(src: &str) -> Vec<(usize, String)> {
 
 /// A bare lowercase key / id (kept for stored files and presets).
 fn is_key(lit: &str) -> bool {
-    lit.bytes()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.:/-".contains(&c))
+    lit.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.:/-".contains(&c))
 }
 
 /// Stems that are British inside a word too (multicolour, epicentre).
-const INNER: &[&str] = &[
-    "colour",
-    "centre",
-    "centred",
-    "neighbour",
-    "behaviour",
-    "favourite",
-];
+const INNER: &[&str] = &["colour", "centre", "centred", "neighbour", "behaviour", "favourite"];
 
 fn british(lit: &str) -> Option<&'static str> {
     let low = lit.to_lowercase();
     BRITISH.iter().copied().find(|w| {
-        low.match_indices(w).any(|(k, _)| {
-            INNER.contains(w) || k == 0 || !low.as_bytes()[k - 1].is_ascii_alphabetic()
-        })
+        low.match_indices(w).any(|(k, _)| INNER.contains(w) || k == 0 || !low.as_bytes()[k - 1].is_ascii_alphabetic())
     })
 }
 
@@ -176,9 +133,8 @@ fn the_lexer_finds_literals_and_skips_comments_and_chars() {
     assert_eq!(british("greyhound"), Some("grey"));
 }
 
-/// B1-0067 guard: no British spelling in a user-facing string literal of
-/// `crates/plumspirit/src` or `crates/plumspirit_engine/src` (test code
-/// included: what it asserts is what users see).
+/// B1-0067 guard: no British spelling in a user-facing string literal of `crates/plumspirit/src` or
+/// `crates/plumspirit_engine/src` (test code included: what it asserts is what users see).
 #[test]
 fn user_facing_strings_are_american_english() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -209,12 +165,10 @@ fn user_facing_strings_are_american_english() {
     );
 }
 
-/// B1-0066 guard: no tooltip or label hard-codes a keyboard shortcut that the
-/// user can rebind — the default chord of a bindable command (with a
-/// modifier or a named key) never appears in a string literal of the app;
-/// tooltips take it from `keybinds::hint` / `Command::shortcut`, which follow
-/// the user's keybinds. Mouse gestures (Ctrl+click, Shift+drag, Ctrl+wheel)
-/// are not keybinds and stay as text.
+/// B1-0066 guard: no tooltip or label hard-codes a keyboard shortcut that the user can rebind — the default chord of a
+/// bindable command (with a modifier or a named key) never appears in a string literal of the app; tooltips take it
+/// from `keybinds::hint` / `Command::shortcut`, which follow the user's keybinds. Mouse gestures (Ctrl+click,
+/// Shift+drag, Ctrl+wheel) are not keybinds and stay as text.
 #[test]
 fn no_string_hard_codes_a_rebindable_shortcut() {
     use super::keybinds::{KEYBINDS, chord_text};
@@ -224,11 +178,7 @@ fn no_string_hard_codes_a_rebindable_shortcut() {
         .iter()
         .map(|k| {
             let c = chord_text(k.mods, k.key);
-            if k.mods.is_none() {
-                format!("({c})")
-            } else {
-                c
-            }
+            if k.mods.is_none() { format!("({c})") } else { c }
         })
         .filter(|c| c.contains('+') || c.len() > 3)
         .collect();
@@ -273,10 +223,5 @@ fn no_string_hard_codes_a_rebindable_shortcut() {
             }
         }
     }
-    assert!(
-        found.is_empty(),
-        "{} hard-coded shortcut(s) (use keybinds::hint):\n{}",
-        found.len(),
-        found.join("\n")
-    );
+    assert!(found.is_empty(), "{} hard-coded shortcut(s) (use keybinds::hint):\n{}", found.len(), found.join("\n"));
 }

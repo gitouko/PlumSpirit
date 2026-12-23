@@ -11,21 +11,13 @@ const REPORT_BYTES: usize = 64 * 1024;
 const LABEL_CHARS: usize = 80;
 type Check<'a> = &'a mut dyn FnMut() -> mlua::Result<()>;
 fn budget_error() -> mlua::Error {
-    stop(
-        Category::Budget,
-        "Import review exceeds its native memory budget.",
-    )
+    stop(Category::Budget, "Import review exceeds its native memory budget.")
 }
 fn memory_error() -> mlua::Error {
-    stop(
-        Category::Memory,
-        "Cannot allocate bounded import review data.",
-    )
+    stop(Category::Memory, "Cannot allocate bounded import review data.")
 }
 fn add(total: &mut u64, n: usize) -> mlua::Result<()> {
-    *total = total
-        .checked_add(n as u64)
-        .ok_or_else(|| stop(Category::Runtime, "Import review count overflow."))?;
+    *total = total.checked_add(n as u64).ok_or_else(|| stop(Category::Runtime, "Import review count overflow."))?;
     Ok(())
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -131,16 +123,10 @@ fn event_equal(a: &EventStore, b: &EventStore, check: Check<'_>) -> mlua::Result
     if !equal(a.events(), b.events(), check)? || a.arena_len() != b.arena_len() {
         return Ok(false);
     }
-    let size = u32::try_from(a.arena_len())
-        .map_err(|_| stop(Category::Runtime, "Import event arena is out of range."))?;
-    let a = a.payload(ArenaRange {
-        offset: 0,
-        len: size,
-    });
-    let b = b.payload(ArenaRange {
-        offset: 0,
-        len: size,
-    });
+    let size =
+        u32::try_from(a.arena_len()).map_err(|_| stop(Category::Runtime, "Import event arena is out of range."))?;
+    let a = a.payload(ArenaRange { offset: 0, len: size });
+    let b = b.payload(ArenaRange { offset: 0, len: size });
     if std::ptr::eq(a.as_ptr(), b.as_ptr()) {
         return Ok(true);
     }
@@ -161,8 +147,7 @@ fn text_equal(a: Option<&str>, b: Option<&str>, check: Check<'_>) -> mlua::Resul
 }
 fn label(name: Option<&str>) -> mlua::Result<String> {
     let mut out = String::new();
-    out.try_reserve(LABEL_CHARS * 4 + 4)
-        .map_err(|_| memory_error())?;
+    out.try_reserve(LABEL_CHARS * 4 + 4).map_err(|_| memory_error())?;
     let mut chars = name.unwrap_or("Track").chars();
     for c in chars.by_ref().take(LABEL_CHARS) {
         out.push(if c.is_control() { ' ' } else { c });
@@ -174,23 +159,16 @@ fn label(name: Option<&str>) -> mlua::Result<String> {
 }
 impl Report {
     pub fn prepare(
-        source: &PlumDocument,
-        result: &PlumDocument,
-        budget: &NativeBudget,
+        source: &PlumDocument, result: &PlumDocument, budget: &NativeBudget,
         mut check: impl FnMut() -> mlua::Result<()>,
     ) -> mlua::Result<Self> {
         check()?;
-        let workspace = source
-            .track_count()
-            .checked_mul(64)
-            .and_then(|n| n.checked_add(4096))
-            .ok_or_else(budget_error)?;
+        let workspace =
+            source.track_count().checked_mul(64).and_then(|n| n.checked_add(4096)).ok_or_else(budget_error)?;
         let _workspace = budget.reserve(workspace).map_err(|e| e.lua())?;
         let reservation = budget.reserve(REPORT_BYTES).map_err(|e| e.lua())?;
         let mut index = HashMap::new();
-        index
-            .try_reserve(source.track_count())
-            .map_err(|_| memory_error())?;
+        index.try_reserve(source.track_count()).map_err(|_| memory_error())?;
         for (i, t) in source.tracks().iter().enumerate() {
             if i % 256 == 0 {
                 check()?;
@@ -205,10 +183,7 @@ impl Report {
             sampled_tracks: 0,
             _reservation: reservation,
         };
-        report
-            .samples
-            .try_reserve_exact(MAX_SAMPLES)
-            .map_err(|_| memory_error())?;
+        report.samples.try_reserve_exact(MAX_SAMPLES).map_err(|_| memory_error())?;
         for (i, t) in result.tracks().iter().enumerate() {
             if i % 256 == 0 {
                 check()?;
@@ -224,11 +199,7 @@ impl Report {
                     || a.end_of_track_tick != t.end_of_track_tick
                     || a.mute != t.mute
                     || a.solo != t.solo
-                    || !equal(
-                        a.subchannels().entries(),
-                        t.subchannels().entries(),
-                        &mut check,
-                    )?;
+                    || !equal(a.subchannels().entries(), t.subchannels().entries(), &mut check)?;
                 report.changes.notes += usize::from(notes);
                 report.changes.events += usize::from(events);
                 report.changes.settings += usize::from(settings);
@@ -295,11 +266,8 @@ impl Report {
         report.changes.meter = !equal(a.time_signatures(), b.time_signatures(), &mut check)?;
         report.changes.markers = !equal(a.markers(), b.markers(), &mut check)?;
         report.changes.master = !equal(a.master_volume(), b.master_volume(), &mut check)?;
-        report.changes.groups = !equal(
-            source.project().groups.entries(),
-            result.project().groups.entries(),
-            &mut check,
-        )?;
+        report.changes.groups =
+            !equal(source.project().groups.entries(), result.project().groups.entries(), &mut check)?;
         check()?;
         report.changes.attributes = source.project().metadata != result.project().metadata;
         check()?;

@@ -52,15 +52,10 @@ impl Intent {
         !self.0.used.load(Ordering::Acquire)
             && self.0.epoch.load(Ordering::Acquire) == self.0.version
             && !self.0.lease.cancellation_requested()
-            && std::time::Instant::now() < self.0.lease.deadline()
+            && self.0.lease.deadline().is_none_or(|deadline| std::time::Instant::now() < deadline)
     }
     pub fn claim(&self) -> bool {
-        self.valid()
-            && self
-                .0
-                .used
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
+        self.valid() && self.0.used.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
     }
     pub fn guard(&self) -> Snapshot {
         self.0.guard
@@ -106,13 +101,8 @@ pub(crate) fn end_run(lua: &Lua, ok: bool) -> Option<Intent> {
     })))
 }
 pub(crate) fn check_transaction(lua: &Lua) -> mlua::Result<()> {
-    if lua
-        .app_data_ref::<Slot>()
-        .is_some_and(|s| s.staged.is_some())
-    {
-        return Err(bad(
-            "Musical transactions cannot follow a staged loop intent; use separate commands.",
-        ));
+    if lua.app_data_ref::<Slot>().is_some_and(|s| s.staged.is_some()) {
+        return Err(bad("Musical transactions cannot follow a staged loop intent; use separate commands."));
     }
     Ok(())
 }
@@ -142,10 +132,7 @@ fn parse(t: Table) -> mlua::Result<Setting> {
             if count != 1 {
                 return Err(bad("Clear loop accepts only {clear=true}."));
             }
-            return Ok(Setting {
-                range: None,
-                enabled: false,
-            });
+            return Ok(Setting { range: None, enabled: false });
         }
         Value::Nil => {}
         _ => return Err(bad("The optional clear flag must be true.")),
@@ -160,20 +147,15 @@ fn parse(t: Table) -> mlua::Result<Setting> {
         Value::Boolean(v) => v,
         _ => return Err(bad("Loop enabled must be a boolean.")),
     };
-    Ok(Setting {
-        range: Some((start, finish)),
-        enabled,
-    })
+    Ok(Setting { range: Some((start, finish)), enabled })
 }
 pub(crate) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
     playback.set(
         "stage_loop",
         lua.create_function(|lua, t: Table| {
             crate::lua::reactive::check_write(lua)?;
-            let grants = lua
-                .app_data_ref::<crate::lua::handles::Granted>()
-                .map(|g| Arc::clone(&g.0))
-                .unwrap_or_default();
+            let grants =
+                lua.app_data_ref::<crate::lua::handles::Granted>().map(|g| Arc::clone(&g.0)).unwrap_or_default();
             Host::require(&grants, Capability::ReadPlayback)?;
             Host::require(&grants, Capability::ControlPlayback)?;
             let lease = lua
@@ -185,16 +167,12 @@ pub(crate) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
                 return Err(Error::NotUserInvoked.lua());
             }
             if crate::lua::tx::has_pending_work(lua) {
-                return Err(bad(
-                    "Stage loop in a standalone command without musical transactions.",
-                ));
+                return Err(bad("Stage loop in a standalone command without musical transactions."));
             }
             super::midi::check_transaction(lua)?;
             let setting = parse(t)?;
             {
-                let mut c = lua
-                    .app_data_mut::<control::Slot>()
-                    .ok_or_else(|| Error::Unavailable.lua())?;
+                let mut c = lua.app_data_mut::<control::Slot>().ok_or_else(|| Error::Unavailable.lua())?;
                 if c.count >= control::MAX_REQUESTS {
                     return Err(Error::Budget.lua());
                 }
@@ -204,24 +182,14 @@ pub(crate) fn install(lua: &Lua, playback: &Table) -> mlua::Result<()> {
                     return Err(Error::Expired.lua());
                 }
             }
-            if lua
-                .app_data_ref::<Slot>()
-                .is_some_and(|s| s.staged.is_some())
-            {
+            if lua.app_data_ref::<Slot>().is_some_and(|s| s.staged.is_some()) {
                 return Err(bad("Only one loop intent may be staged per job."));
             }
-            let budget = lua
-                .app_data_ref::<crate::lua::bridge::NativeBudget>()
-                .ok_or_else(|| Error::Unavailable.lua())?
-                .clone();
+            let budget =
+                lua.app_data_ref::<crate::lua::bridge::NativeBudget>().ok_or_else(|| Error::Unavailable.lua())?.clone();
             let charge = budget.reserve(4096).map_err(|_| Error::Budget.lua())?;
-            lua.app_data_mut::<Slot>()
-                .ok_or_else(|| Error::Unavailable.lua())?
-                .staged = Some(Staged {
-                setting,
-                lease,
-                charge,
-            });
+            lua.app_data_mut::<Slot>().ok_or_else(|| Error::Unavailable.lua())?.staged =
+                Some(Staged { setting, lease, charge });
             let out = lua.create_table()?;
             out.set("staged", true)?;
             out.set("enabled", setting.enabled)?;

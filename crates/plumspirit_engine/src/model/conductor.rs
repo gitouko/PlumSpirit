@@ -7,10 +7,9 @@
 //!   until the next point) or the start of a *linear ramp* to the next point;
 //! * the **time-signature map** — [`TimeSignature`] changes;
 //! * **markers** — point markers and chapter spans ([`Marker`]);
-//! * **master volume** — the project's global output level over time
-//!   ([`MasterVolumePoint`]), written to MIDI files as Universal Real Time
-//!   SysEx *Master Volume* (`F0 7F <device> 04 01 <lsb> <msb> F7`). It is not
-//!   Control Change 7 (a channel's volume) and applies to every channel.
+//! * **master volume** — the project's global output level over time ([`MasterVolumePoint`]), written to MIDI files as
+//!   Universal Real Time SysEx *Master Volume* (`F0 7F <device> 04 01 <lsb> <msb> F7`). It is not Control Change 7 (a
+//!   channel's volume) and applies to every channel.
 //!
 //! Playback, the ruler, measure navigation, the playhead, the song length and MIDI
 //! export all read these lists; nothing else holds tempo or meter.
@@ -27,15 +26,13 @@
 //!
 //! # Scope
 //!
-//! Which parts are authoritative depends on the timing of the file
-//! ([`ConductorScope`]): metrical Format 0/1 projects (every new project) use all
-//! of it. SMPTE-timed files have no tempo or bars, so their tempo and meter events
-//! stay as they were and only markers move here. Format 2 files are independent
-//! sequences, each with its own timing, so nothing is centralised for them.
+//! Which parts are authoritative depends on the timing of the file ([`ConductorScope`]): metrical Format 0/1 projects
+//! (every new project) use all of it. SMPTE-timed files have no tempo or bars, so their tempo and meter events stay as
+//! they were and only markers move here. Format 2 files are independent sequences, each with its own timing, so nothing
+//! is centralised for them.
 //!
-//! Edits are prepared by the `prepare_*` functions, which validate the complete
-//! result and return a [`ConductorEdit`] (a small patch) without touching the
-//! conductor; the undo history applies and reverts those patches.
+//! Edits are prepared by the `prepare_*` functions, which validate the complete result and return a [`ConductorEdit`]
+//! (a small patch) without touching the conductor; the undo history applies and reverts those patches.
 
 use super::events::{RawEvent, RawKind, display_text, meta};
 use super::patch::ListPatch;
@@ -174,8 +171,7 @@ pub struct Marker {
     /// `Some(end)` for a chapter (end > start), `None` for a point marker.
     pub end: Option<u64>,
     pub title: String,
-    /// The original bytes of an imported title that is not valid UTF-8 (exported
-    /// unchanged until the title is edited).
+    /// The original bytes of an imported title that is not valid UTF-8 (exported unchanged until the title is edited).
     pub raw_title: Option<Box<[u8]>>,
     /// Imported from a Cue Point (FF 07) rather than a Marker (FF 06).
     pub cue: bool,
@@ -217,8 +213,7 @@ pub const SYSEX_ALL_DEVICES: u8 = 0x7F;
 pub struct MasterVolumePoint {
     pub id: u32,
     pub tick: u64,
-    /// 14-bit level, 0 (silent) … 16383 (full); applied as a linear gain of
-    /// `value / 16383`.
+    /// 14-bit level, 0 (silent) … 16383 (full); applied as a linear gain of `value / 16383`.
     pub value: u16,
     /// Device id of the SysEx message (0x7F = all devices; kept from imports).
     pub device: u8,
@@ -245,12 +240,7 @@ pub fn format_master_volume(value: u16) -> String {
     } else {
         let db = 20.0 * g.log10();
         let db = if db.abs() < 0.05 { 0.0 } else { db };
-        format!(
-            "{:.1}% ({}{:.1} dB)",
-            g * 100.0,
-            if db < 0.0 { "−" } else { "" },
-            db.abs()
-        )
+        format!("{:.1}% ({}{:.1} dB)", g * 100.0, if db < 0.0 { "−" } else { "" }, db.abs())
     }
 }
 
@@ -272,19 +262,10 @@ pub fn parse_master_volume(input: &str) -> Result<u16, ConductorError> {
     Ok((v / 100.0 * f64::from(MASTER_VOLUME_MAX)).round() as u16)
 }
 
-/// The SysEx payload (after `F0`, including the final `F7`) of a Master Volume
-/// message.
+/// The SysEx payload (after `F0`, including the final `F7`) of a Master Volume message.
 pub fn master_volume_sysex(device: u8, value: u16) -> [u8; 7] {
     let v = value.min(MASTER_VOLUME_MAX);
-    [
-        0x7F,
-        device & 0x7F,
-        0x04,
-        0x01,
-        (v & 0x7F) as u8,
-        ((v >> 7) & 0x7F) as u8,
-        0xF7,
-    ]
+    [0x7F, device & 0x7F, 0x04, 0x01, (v & 0x7F) as u8, ((v >> 7) & 0x7F) as u8, 0xF7]
 }
 
 /// Decodes a Universal Real Time Master Volume SysEx payload (after `F0`).
@@ -330,9 +311,9 @@ impl ConductorScope {
     pub fn timing_note(self) -> Option<&'static str> {
         match self {
             ConductorScope::Timeline => None,
-            ConductorScope::MarkersOnly => Some(
-                "This file uses SMPTE timing (real time, no beats), so it has no tempo or bars to edit.",
-            ),
+            ConductorScope::MarkersOnly => {
+                Some("This file uses SMPTE timing (real time, no beats), so it has no tempo or bars to edit.")
+            }
             ConductorScope::Sequences => Some(
                 "This is a Format 2 MIDI file: every track is an independent sequence with its own tempo and time signatures, which are kept as they are.",
             ),
@@ -372,26 +353,20 @@ impl fmt::Display for ConductorError {
                 "The song needs a {what} at its very beginning (tick 0). Change its value instead of deleting or moving it."
             ),
             ConductorError::NoSuchEntry => write!(f, "That entry no longer exists."),
-            ConductorError::InvalidMasterVolume => write!(
-                f,
-                "Enter the master volume as a percentage from 0 to 100 (or a raw value from #0 to #16383)."
-            ),
-            ConductorError::InvalidNumerator => {
-                write!(
-                    f,
-                    "The number of beats per bar must be a whole number from 1 to 255."
-                )
+            ConductorError::InvalidMasterVolume => {
+                write!(f, "Enter the master volume as a percentage from 0 to 100 (or a raw value from #0 to #16383).")
             }
-            ConductorError::InvalidDenominator => write!(
-                f,
-                "The beat unit must be 1, 2, 4, 8, 16, 32, 64 or 128 (a power of two, as in MIDI files)."
-            ),
+            ConductorError::InvalidNumerator => {
+                write!(f, "The number of beats per bar must be a whole number from 1 to 255.")
+            }
+            ConductorError::InvalidDenominator => {
+                write!(f, "The beat unit must be 1, 2, 4, 8, 16, 32, 64 or 128 (a power of two, as in MIDI files).")
+            }
             ConductorError::InvalidTempo => write!(f, "The tempo must be greater than 0 BPM."),
             ConductorError::EmptyTitle => write!(f, "Enter a title for the marker."),
-            ConductorError::TitleTooLong => write!(
-                f,
-                "A marker title can be at most {MAX_MARKER_TITLE_CHARS} characters."
-            ),
+            ConductorError::TitleTooLong => {
+                write!(f, "A marker title can be at most {MAX_MARKER_TITLE_CHARS} characters.")
+            }
             ConductorError::TitleControlChars => {
                 write!(f, "A marker title cannot contain control characters.")
             }
@@ -402,10 +377,9 @@ impl fmt::Display for ConductorError {
                 write!(f, "That position is beyond the largest possible tick.")
             }
             ConductorError::NotEditable(why) => f.write_str(why),
-            ConductorError::Stale => write!(
-                f,
-                "The tempo map, time signatures or markers changed meanwhile; nothing was changed."
-            ),
+            ConductorError::Stale => {
+                write!(f, "The tempo map, time signatures or markers changed meanwhile; nothing was changed.")
+            }
             ConductorError::TooManyEntries => {
                 write!(f, "The Conductor cannot hold more entries.")
             }
@@ -430,10 +404,7 @@ pub struct ConductorEdit {
 
 impl ConductorEdit {
     pub fn is_empty(&self) -> bool {
-        self.tempo.is_empty()
-            && self.meter.is_empty()
-            && self.markers.is_empty()
-            && self.master.is_empty()
+        self.tempo.is_empty() && self.meter.is_empty() && self.markers.is_empty() && self.master.is_empty()
     }
 
     pub fn heap_bytes(&self) -> usize {
@@ -531,26 +502,17 @@ impl Conductor {
         c
     }
 
-    /// Assembles a conductor from stored parts (native projects, adoption).
-    /// Validates every invariant.
+    /// Assembles a conductor from stored parts (native projects, adoption). Validates every invariant.
     pub fn from_parts(
-        scope: ConductorScope,
-        tempo: Vec<TempoPoint>,
-        meter: Vec<TimeSignature>,
-        markers: Vec<Marker>,
-        next_id: u32,
+        scope: ConductorScope, tempo: Vec<TempoPoint>, meter: Vec<TimeSignature>, markers: Vec<Marker>, next_id: u32,
     ) -> Result<Self, String> {
         Conductor::from_parts_with_master(scope, tempo, meter, markers, Vec::new(), next_id)
     }
 
     /// [`Conductor::from_parts`] with Master Volume points.
     pub fn from_parts_with_master(
-        scope: ConductorScope,
-        tempo: Vec<TempoPoint>,
-        meter: Vec<TimeSignature>,
-        markers: Vec<Marker>,
-        master: Vec<MasterVolumePoint>,
-        next_id: u32,
+        scope: ConductorScope, tempo: Vec<TempoPoint>, meter: Vec<TimeSignature>, markers: Vec<Marker>,
+        master: Vec<MasterVolumePoint>, next_id: u32,
     ) -> Result<Self, String> {
         let mut c = Conductor {
             scope,
@@ -606,8 +568,7 @@ impl Conductor {
         &self.master
     }
 
-    /// Master Volume can be edited (not for Format 2 sequences, which keep their
-    /// own messages).
+    /// Master Volume can be edited (not for Format 2 sequences, which keep their own messages).
     pub fn master_editable(&self) -> bool {
         self.scope != ConductorScope::Sequences
     }
@@ -615,8 +576,7 @@ impl Conductor {
     /// Master Volume value in effect at `tick` (full level before the first point).
     pub fn master_at(&self, tick: u64) -> u16 {
         let i = self.master.partition_point(|p| p.tick <= tick);
-        i.checked_sub(1)
-            .map_or(MASTER_VOLUME_MAX, |j| self.master[j].value)
+        i.checked_sub(1).map_or(MASTER_VOLUME_MAX, |j| self.master[j].value)
     }
 
     pub fn master_by_id(&self, id: u32) -> Option<(usize, &MasterVolumePoint)> {
@@ -659,10 +619,7 @@ impl Conductor {
 
     /// Time signatures as `(tick, numerator, denominator power)` for the grid.
     pub fn meter_events(&self) -> Vec<(u64, u8, u8)> {
-        self.meter
-            .iter()
-            .map(|s| (s.tick, s.numerator, s.denom_pow))
-            .collect()
+        self.meter.iter().map(|s| (s.tick, s.numerator, s.denom_pow)).collect()
     }
 
     /// Latest tick any conductor entry reaches (a chapter's end counts), for the
@@ -670,25 +627,17 @@ impl Conductor {
     pub fn last_tick(&self) -> u64 {
         let t = self.tempo.last().map_or(0, |p| p.tick);
         let m = self.meter.last().map_or(0, |s| s.tick);
-        let k = self
-            .markers
-            .iter()
-            .map(Marker::last_tick)
-            .max()
-            .unwrap_or(0);
+        let k = self.markers.iter().map(Marker::last_tick).max().unwrap_or(0);
         let v = self.master.last().map_or(0, |p| p.tick);
         t.max(m).max(k).max(v)
     }
 
     /// Index of the tempo point in effect at `tick`.
     pub fn tempo_index_at(&self, tick: u64) -> usize {
-        self.tempo
-            .partition_point(|p| p.tick <= tick)
-            .saturating_sub(1)
+        self.tempo.partition_point(|p| p.tick <= tick).saturating_sub(1)
     }
 
-    /// BPM at `tick` (display): the point's value for steps, interpolated inside
-    /// linear ramps.
+    /// BPM at `tick` (display): the point's value for steps, interpolated inside linear ramps.
     pub fn bpm_at(&self, tick: u64) -> f64 {
         let i = self.tempo_index_at(tick);
         let p = &self.tempo[i];
@@ -717,34 +666,21 @@ impl Conductor {
 
     /// Time signature in effect at `tick`.
     pub fn signature_at(&self, tick: u64) -> &TimeSignature {
-        let i = self
-            .meter
-            .partition_point(|s| s.tick <= tick)
-            .saturating_sub(1);
+        let i = self.meter.partition_point(|s| s.tick <= tick).saturating_sub(1);
         &self.meter[i]
     }
 
-    /// Markers that intersect `[t0, t1]`, in order. Work is bounded by the markers
-    /// near the view: markers ending before `t0` are skipped by binary search on
-    /// the prefix maximum of their ends.
+    /// Markers that intersect `[t0, t1]`, in order. Work is bounded by the markers near the view: markers ending before
+    /// `t0` are skipped by binary search on the prefix maximum of their ends.
     pub fn markers_in_range(&self, t0: u64, t1: u64) -> impl Iterator<Item = &Marker> + '_ {
         self.markers_in_range_indexed(t0, t1).map(|(_, m)| m)
     }
 
-    /// [`Conductor::markers_in_range`] with each marker's position in
-    /// [`Conductor::markers`].
-    pub fn markers_in_range_indexed(
-        &self,
-        t0: u64,
-        t1: u64,
-    ) -> impl Iterator<Item = (usize, &Marker)> + '_ {
+    /// [`Conductor::markers_in_range`] with each marker's position in [`Conductor::markers`].
+    pub fn markers_in_range_indexed(&self, t0: u64, t1: u64) -> impl Iterator<Item = (usize, &Marker)> + '_ {
         let lo = self.marker_reach.partition_point(|&r| r < t0);
         let hi = self.markers.partition_point(|m| m.start <= t1).max(lo);
-        self.markers[lo..hi]
-            .iter()
-            .enumerate()
-            .map(move |(k, m)| (lo + k, m))
-            .filter(move |(_, m)| m.last_tick() >= t0)
+        self.markers[lo..hi].iter().enumerate().map(move |(k, m)| (lo + k, m)).filter(move |(_, m)| m.last_tick() >= t0)
     }
 
     /// Heap bytes used (diagnostics).
@@ -794,11 +730,7 @@ impl Conductor {
         if self.master.windows(2).any(|w| w[0].tick >= w[1].tick) {
             return Err("master volume points are not in strictly increasing tick order".into());
         }
-        if self
-            .master
-            .iter()
-            .any(|p| p.value > MASTER_VOLUME_MAX || p.device > 0x7F)
-        {
+        if self.master.iter().any(|p| p.value > MASTER_VOLUME_MAX || p.device > 0x7F) {
             return Err("a master volume point is out of range".into());
         }
         Ok(())
@@ -845,11 +777,7 @@ impl Conductor {
     }
 
     fn check_markers(&self) -> Result<(), String> {
-        if self
-            .markers
-            .windows(2)
-            .any(|w| (w[0].start, w[0].id) >= (w[1].start, w[1].id))
-        {
+        if self.markers.windows(2).any(|w| (w[0].start, w[0].id) >= (w[1].start, w[1].id)) {
             return Err("markers are not sorted".into());
         }
         for m in &self.markers {
@@ -862,9 +790,8 @@ impl Conductor {
         Ok(())
     }
 
-    /// Validation after a patch, in O(entries) without copying or sorting the
-    /// lists: the state before was valid, so only the lists the edit changed
-    /// are checked, and ids only for the entries the patch put in (`put`).
+    /// Validation after a patch, in O(entries) without copying or sorting the lists: the state before was valid, so
+    /// only the lists the edit changed are checked, and ids only for the entries the patch put in (`put`).
     fn check_after(&self, edit: &ConductorEdit, backwards: bool) -> Result<(), String> {
         if edit.touches_tempo() {
             self.check_tempo()?;
@@ -878,11 +805,7 @@ impl Conductor {
         if edit.touches_master() {
             self.check_master()?;
         }
-        fn put_ids<T: Clone + PartialEq>(
-            p: &ListPatch<T>,
-            backwards: bool,
-            id: impl Fn(&T) -> u32,
-        ) -> Vec<u32> {
+        fn put_ids<T: Clone + PartialEq>(p: &ListPatch<T>, backwards: bool, id: impl Fn(&T) -> u32) -> Vec<u32> {
             let side = if backwards { p.removed() } else { p.inserted() };
             side.iter().map(|(_, t)| id(t)).collect()
         }
@@ -933,8 +856,7 @@ impl Conductor {
         }
     }
 
-    /// B1-0103: a conductor that replaces `prev` as a whole (Change PPQN)
-    /// continues every revision counter after it.
+    /// B1-0103: a conductor that replaces `prev` as a whole (Change PPQN) continues every revision counter after it.
     pub(crate) fn continue_revisions(&mut self, prev: &Conductor) {
         self.revision = prev.revision.wrapping_add(1);
         self.tempo_revision = prev.tempo_revision.wrapping_add(1);
@@ -975,16 +897,14 @@ impl Conductor {
         self.patch(edit, true)
     }
 
-    /// Re-applies an edit during redo (no revision check: the undo history owns
-    /// the order of states).
+    /// Re-applies an edit during redo (no revision check: the undo history owns the order of states).
     pub fn reapply(&mut self, edit: &ConductorEdit) -> Result<(), ConductorError> {
         self.patch(edit, false)
     }
 
-    /// Applies (or, `backwards`, reverts) `edit` in place. The lists are not
-    /// copied: each one is transformed (a patch that does not match leaves its
-    /// list unchanged), and every change is undone again when a later list or
-    /// the validation refuses, so a refused edit changes nothing.
+    /// Applies (or, `backwards`, reverts) `edit` in place. The lists are not copied: each one is transformed (a patch
+    /// that does not match leaves its list unchanged), and every change is undone again when a later list or the
+    /// validation refuses, so a refused edit changes nothing.
     fn patch(&mut self, edit: &ConductorEdit, backwards: bool) -> Result<(), ConductorError> {
         fn run<T: Clone + PartialEq>(p: &ListPatch<T>, list: &mut Vec<T>, backwards: bool) -> bool {
             if p.is_empty() {
@@ -1014,11 +934,7 @@ impl Conductor {
             return Err(ConductorError::Stale);
         }
         let old_next = self.next_id;
-        self.next_id = if backwards {
-            edit.next_id.0
-        } else {
-            edit.next_id.1
-        };
+        self.next_id = if backwards { edit.next_id.0 } else { edit.next_id.1 };
         if self.check_after(edit, backwards).is_err() {
             run(&edit.master, &mut self.master, !backwards);
             run(&edit.markers, &mut self.markers, !backwards);
@@ -1060,23 +976,16 @@ impl Conductor {
         if self.markers_editable() {
             Ok(())
         } else {
-            Err(ConductorError::NotEditable(
-                ConductorScope::Sequences.timing_note().unwrap_or_default(),
-            ))
+            Err(ConductorError::NotEditable(ConductorScope::Sequences.timing_note().unwrap_or_default()))
         }
     }
 
     // ---------------------------------------------------------------- tempo
 
-    /// Adds a tempo point at `tick` (editing the point already there, if any), or
-    /// — with `target` — changes the point with that id (moving it to `tick`
-    /// replaces a point already at that tick). The tick-0 point stays at 0.
+    /// Adds a tempo point at `tick` (editing the point already there, if any), or — with `target` — changes the point
+    /// with that id (moving it to `tick` replaces a point already at that tick). The tick-0 point stays at 0.
     pub fn prepare_set_tempo(
-        &self,
-        target: Option<u32>,
-        tick: u64,
-        value: TempoValue,
-        interp: Interp,
+        &self, target: Option<u32>, tick: u64, value: TempoValue, interp: Interp,
     ) -> Result<ConductorEdit, ConductorError> {
         self.require_timing()?;
         if matches!(value, TempoValue::Micros(0)) {
@@ -1088,12 +997,7 @@ impl Conductor {
             None => match at {
                 Some(i) => {
                     let old = self.tempo[i];
-                    let new = TempoPoint {
-                        value,
-                        interp,
-                        implicit: false,
-                        ..old
-                    };
+                    let new = TempoPoint { value, interp, implicit: false, ..old };
                     if new == old {
                         return Ok(edit);
                     }
@@ -1103,17 +1007,7 @@ impl Conductor {
                 None => {
                     let id = Self::alloc_id(&mut edit)?;
                     let i = self.tempo.partition_point(|p| p.tick < tick);
-                    edit.tempo.insert(
-                        i,
-                        TempoPoint {
-                            id,
-                            tick,
-                            value,
-                            interp,
-                            implicit: false,
-                            origin: None,
-                        },
-                    );
+                    edit.tempo.insert(i, TempoPoint { id, tick, value, interp, implicit: false, origin: None });
                 }
             },
             Some(id) => {
@@ -1121,18 +1015,11 @@ impl Conductor {
                 if i == 0 && tick != 0 {
                     return Err(ConductorError::StartRequired { what: "tempo" });
                 }
-                let new = TempoPoint {
-                    tick,
-                    value,
-                    interp,
-                    implicit: false,
-                    ..old
-                };
+                let new = TempoPoint { tick, value, interp, implicit: false, ..old };
                 if new == old {
                     return Ok(edit);
                 }
-                // Build the new list: remove the point and any other point at the
-                // destination tick, then insert.
+                // Build the new list: remove the point and any other point at the destination tick, then insert.
                 let mut removed: Vec<(usize, TempoPoint)> = vec![(i, old)];
                 if let Some(j) = at
                     && j != i
@@ -1162,20 +1049,13 @@ impl Conductor {
     }
 
     /// Changes only the value of the tempo at tick 0 (New Project / the tempo field).
-    pub fn prepare_set_start_tempo(
-        &self,
-        value: TempoValue,
-    ) -> Result<ConductorEdit, ConductorError> {
+    pub fn prepare_set_start_tempo(&self, value: TempoValue) -> Result<ConductorEdit, ConductorError> {
         let p = self.tempo[0];
         self.prepare_set_tempo(Some(p.id), 0, value, p.interp)
     }
 
     /// Changes the shape of the segment starting at the point `id`.
-    pub fn prepare_set_interp(
-        &self,
-        id: u32,
-        interp: Interp,
-    ) -> Result<ConductorEdit, ConductorError> {
+    pub fn prepare_set_interp(&self, id: u32, interp: Interp) -> Result<ConductorEdit, ConductorError> {
         let (_, p) = self.tempo_by_id(id).ok_or(ConductorError::NoSuchEntry)?;
         self.prepare_set_tempo(Some(id), p.tick, p.value, interp)
     }
@@ -1202,15 +1082,10 @@ impl Conductor {
 
     // -------------------------------------------------------------- meter
 
-    /// Adds a time signature at `tick` (editing the one already there), or — with
-    /// `target` — changes the signature with that id. The tick-0 signature stays
-    /// at 0. Imported metronome settings are kept while the signature is unchanged.
+    /// Adds a time signature at `tick` (editing the one already there), or — with `target` — changes the signature with
+    /// that id. The tick-0 signature stays at 0. Imported metronome settings are kept while the signature is unchanged.
     pub fn prepare_set_signature(
-        &self,
-        target: Option<u32>,
-        tick: u64,
-        numerator: u8,
-        denom_pow: u8,
+        &self, target: Option<u32>, tick: u64, numerator: u8, denom_pow: u8,
     ) -> Result<ConductorEdit, ConductorError> {
         self.require_timing()?;
         if numerator == 0 {
@@ -1227,11 +1102,7 @@ impl Conductor {
                 tick,
                 numerator,
                 denom_pow,
-                clocks: if same {
-                    base.clocks
-                } else {
-                    default_clocks(denom_pow)
-                },
+                clocks: if same { base.clocks } else { default_clocks(denom_pow) },
                 thirty_seconds: if same { base.thirty_seconds } else { 8 },
                 implicit: false,
                 ..base
@@ -1267,13 +1138,9 @@ impl Conductor {
                 }
             },
             Some(id) => {
-                let (i, &old) = self
-                    .signature_by_id(id)
-                    .ok_or(ConductorError::NoSuchEntry)?;
+                let (i, &old) = self.signature_by_id(id).ok_or(ConductorError::NoSuchEntry)?;
                 if i == 0 && tick != 0 {
-                    return Err(ConductorError::StartRequired {
-                        what: "time signature",
-                    });
+                    return Err(ConductorError::StartRequired { what: "time signature" });
                 }
                 let new = make(old, tick);
                 if new == old {
@@ -1296,9 +1163,7 @@ impl Conductor {
                 let pos = after.partition_point(|s| s.tick < tick);
                 after.insert(pos, new);
                 if after.first().map(|s| s.tick) != Some(0) {
-                    return Err(ConductorError::StartRequired {
-                        what: "time signature",
-                    });
+                    return Err(ConductorError::StartRequired { what: "time signature" });
                 }
                 for (k, s) in removed {
                     edit.meter.remove(k, s);
@@ -1315,13 +1180,9 @@ impl Conductor {
         let mut edit = self.fresh_edit();
         let mut idx: Vec<usize> = Vec::with_capacity(ids.len());
         for &id in ids {
-            let (i, _) = self
-                .signature_by_id(id)
-                .ok_or(ConductorError::NoSuchEntry)?;
+            let (i, _) = self.signature_by_id(id).ok_or(ConductorError::NoSuchEntry)?;
             if i == 0 {
-                return Err(ConductorError::StartRequired {
-                    what: "time signature",
-                });
+                return Err(ConductorError::StartRequired { what: "time signature" });
             }
             idx.push(i);
         }
@@ -1335,15 +1196,10 @@ impl Conductor {
 
     // ------------------------------------------------------------ markers
 
-    /// Adds a marker, or — with `target` — changes the marker with that id.
-    /// `end: Some(e)` makes a chapter; a chapter with `e == start` is stored as a
-    /// point marker (documented policy). The title is trimmed and must not be empty.
+    /// Adds a marker, or — with `target` — changes the marker with that id. `end: Some(e)` makes a chapter; a chapter
+    /// with `e == start` is stored as a point marker (documented policy). The title is trimmed and must not be empty.
     pub fn prepare_set_marker(
-        &self,
-        target: Option<u32>,
-        start: u64,
-        end: Option<u64>,
-        title: &str,
+        &self, target: Option<u32>, start: u64, end: Option<u64>, title: &str,
     ) -> Result<ConductorEdit, ConductorError> {
         self.require_markers()?;
         let title = validate_title(title)?;
@@ -1357,15 +1213,9 @@ impl Conductor {
         // one is placed); the list itself is not copied.
         let mut replaced: Option<usize> = None;
         let new = match target {
-            None => Marker {
-                id: Self::alloc_id(&mut edit)?,
-                start,
-                end,
-                title,
-                raw_title: None,
-                cue: false,
-                origin: None,
-            },
+            None => {
+                Marker { id: Self::alloc_id(&mut edit)?, start, end, title, raw_title: None, cue: false, origin: None }
+            }
             Some(id) => {
                 let (i, old) = self.marker_by_id(id).ok_or(ConductorError::NoSuchEntry)?;
                 let keep_raw = old.title == title;
@@ -1373,11 +1223,7 @@ impl Conductor {
                     id,
                     start,
                     end,
-                    raw_title: if keep_raw {
-                        old.raw_title.clone()
-                    } else {
-                        None
-                    },
+                    raw_title: if keep_raw { old.raw_title.clone() } else { None },
                     title,
                     // A cue point that becomes a chapter is written as a marker.
                     cue: old.cue && end.is_none(),
@@ -1431,14 +1277,10 @@ impl Conductor {
         }
     }
 
-    /// Adds a Master Volume point at `tick` (editing the one already there), or —
-    /// with `target` — changes the point with that id (moving it onto another
-    /// point replaces that one).
+    /// Adds a Master Volume point at `tick` (editing the one already there), or — with `target` — changes the point
+    /// with that id (moving it onto another point replaces that one).
     pub fn prepare_set_master(
-        &self,
-        target: Option<u32>,
-        tick: u64,
-        value: u16,
+        &self, target: Option<u32>, tick: u64, value: u16,
     ) -> Result<ConductorEdit, ConductorError> {
         self.require_master()?;
         if value > MASTER_VOLUME_MAX {
@@ -1459,16 +1301,8 @@ impl Conductor {
                 None => {
                     let id = Self::alloc_id(&mut edit)?;
                     let i = self.master.partition_point(|p| p.tick < tick);
-                    edit.master.insert(
-                        i,
-                        MasterVolumePoint {
-                            id,
-                            tick,
-                            value,
-                            device: SYSEX_ALL_DEVICES,
-                            origin: None,
-                        },
-                    );
+                    edit.master
+                        .insert(i, MasterVolumePoint { id, tick, value, device: SYSEX_ALL_DEVICES, origin: None });
                 }
             },
             Some(id) => {
@@ -1512,18 +1346,11 @@ impl Conductor {
         Ok(edit)
     }
 
-    /// Writes Master Volume `points` (`(tick, value)`, strictly increasing ticks)
-    /// in one edit. `replace`: every point from the first to the last new tick is
-    /// replaced; otherwise points at the same ticks take the new values.
-    pub fn prepare_master_points(
-        &self,
-        points: &[(u64, u16)],
-        replace: bool,
-    ) -> Result<ConductorEdit, ConductorError> {
+    /// Writes Master Volume `points` (`(tick, value)`, strictly increasing ticks) in one edit. `replace`: every point
+    /// from the first to the last new tick is replaced; otherwise points at the same ticks take the new values.
+    pub fn prepare_master_points(&self, points: &[(u64, u16)], replace: bool) -> Result<ConductorEdit, ConductorError> {
         self.require_master()?;
-        if points.windows(2).any(|w| w[0].0 >= w[1].0)
-            || points.iter().any(|p| p.1 > MASTER_VOLUME_MAX)
-        {
+        if points.windows(2).any(|w| w[0].0 >= w[1].0) || points.iter().any(|p| p.1 > MASTER_VOLUME_MAX) {
             return Err(ConductorError::InvalidMasterVolume);
         }
         let mut edit = self.fresh_edit();
@@ -1531,10 +1358,7 @@ impl Conductor {
             return Ok(edit);
         };
         let (lo, hi) = if replace {
-            (
-                self.master.partition_point(|p| p.tick < first.0),
-                self.master.partition_point(|p| p.tick <= last.0),
-            )
+            (self.master.partition_point(|p| p.tick < first.0), self.master.partition_point(|p| p.tick <= last.0))
         } else {
             (0, 0)
         };
@@ -1561,33 +1385,20 @@ impl Conductor {
             };
             let old_pos = self.master.partition_point(|p| p.tick < t);
             let removed_before = removed.partition_point(|&r| r < old_pos);
-            edit.master.insert(
-                old_pos - removed_before + k,
-                MasterVolumePoint {
-                    id,
-                    tick: t,
-                    value: v,
-                    device,
-                    origin,
-                },
-            );
+            edit.master
+                .insert(old_pos - removed_before + k, MasterVolumePoint { id, tick: t, value: v, device, origin });
         }
         Ok(edit)
     }
 
-    /// Writes tempo points (`(tick, value, shape)`, strictly increasing ticks) in
-    /// one edit (curve tools on the BPM graph). `replace`: every point from the
-    /// first to the last new tick is replaced (the song's first point is updated,
-    /// never removed); otherwise points at the same ticks take the new values.
+    /// Writes tempo points (`(tick, value, shape)`, strictly increasing ticks) in one edit (curve tools on the BPM
+    /// graph). `replace`: every point from the first to the last new tick is replaced (the song's first point is
+    /// updated, never removed); otherwise points at the same ticks take the new values.
     pub fn prepare_tempo_points(
-        &self,
-        points: &[(u64, TempoValue, Interp)],
-        replace: bool,
+        &self, points: &[(u64, TempoValue, Interp)], replace: bool,
     ) -> Result<ConductorEdit, ConductorError> {
         self.require_timing()?;
-        if points.windows(2).any(|w| w[0].0 >= w[1].0)
-            || points.iter().any(|p| matches!(p.1, TempoValue::Micros(0)))
-        {
+        if points.windows(2).any(|w| w[0].0 >= w[1].0) || points.iter().any(|p| matches!(p.1, TempoValue::Micros(0))) {
             return Err(ConductorError::InvalidTempo);
         }
         let mut edit = self.fresh_edit();
@@ -1595,10 +1406,7 @@ impl Conductor {
             return Ok(edit);
         };
         let (lo, hi) = if replace {
-            (
-                self.tempo.partition_point(|p| p.tick < first.0),
-                self.tempo.partition_point(|p| p.tick <= last.0),
-            )
+            (self.tempo.partition_point(|p| p.tick < first.0), self.tempo.partition_point(|p| p.tick <= last.0))
         } else {
             (0, 0)
         };
@@ -1623,20 +1431,10 @@ impl Conductor {
         }
         for (k, &(t, value, interp)) in points.iter().enumerate() {
             let p = match kept[k] {
-                Some(old) => TempoPoint {
-                    value,
-                    interp,
-                    implicit: false,
-                    ..old
-                },
-                None => TempoPoint {
-                    id: Self::alloc_id(&mut edit)?,
-                    tick: t,
-                    value,
-                    interp,
-                    implicit: false,
-                    origin: None,
-                },
+                Some(old) => TempoPoint { value, interp, implicit: false, ..old },
+                None => {
+                    TempoPoint { id: Self::alloc_id(&mut edit)?, tick: t, value, interp, implicit: false, origin: None }
+                }
             };
             let old_pos = self.tempo.partition_point(|q| q.tick < t);
             let removed_before = removed.partition_point(|&r| r < old_pos);
@@ -1666,8 +1464,7 @@ pub struct AdoptReport {
     pub master: usize,
     /// Master Volume messages at a tick where a later one takes effect.
     pub master_shadowed: usize,
-    /// Adopted events that were not in the first track (they are written to the
-    /// first track on export).
+    /// Adopted events that were not in the first track (they are written to the first track on export).
     pub from_other_tracks: usize,
 }
 
@@ -1690,11 +1487,7 @@ impl AdoptReport {
             out.push(format!(
                 "{} time signature(s) shared a tick with a later one{}; the Conductor keeps the last in track order.",
                 self.meter_shadowed,
-                if self.meter_conflicts > 0 {
-                    format!(" ({} different)", self.meter_conflicts)
-                } else {
-                    String::new()
-                }
+                if self.meter_conflicts > 0 { format!(" ({} different)", self.meter_conflicts) } else { String::new() }
             ));
         }
         if self.master_shadowed > 0 {
@@ -1717,19 +1510,9 @@ impl AdoptReport {
 enum Found {
     Tempo(u32),
     Signature([u8; 4]),
-    Marker {
-        cue: bool,
-        bytes: Vec<u8>,
-    },
-    Chapter {
-        id: u32,
-        length: u64,
-        title: Vec<u8>,
-    },
-    MasterVolume {
-        device: u8,
-        value: u16,
-    },
+    Marker { cue: bool, bytes: Vec<u8> },
+    Chapter { id: u32, length: u64, title: Vec<u8> },
+    MasterVolume { device: u8, value: u16 },
 }
 
 #[derive(Clone, Debug)]
@@ -1760,10 +1543,7 @@ fn classify(e: &RawEvent, events: &super::events::EventStore, timeline: bool) ->
         meta::TIME_SIGNATURE if timeline && p.len() == 4 && p[0] > 0 && p[1] <= MAX_DENOM_POW => {
             Some(Found::Signature([p[0], p[1], p[2], p[3]]))
         }
-        META_MARKER | META_CUE => Some(Found::Marker {
-            cue: meta_type == META_CUE,
-            bytes: p.to_vec(),
-        }),
+        META_MARKER | META_CUE => Some(Found::Marker { cue: meta_type == META_CUE, bytes: p.to_vec() }),
         seqspec::META_SEQUENCER_SPECIFIC => match seqspec::parse(p) {
             Some((seqspec::TYPE_CHAPTER, body)) => {
                 let (id, length, title) = seqspec::parse_chapter(body)?;
@@ -1780,16 +1560,14 @@ fn classify(e: &RawEvent, events: &super::events::EventStore, timeline: bool) ->
 }
 
 impl Conductor {
-    /// Builds the Conductor of an imported file by moving its global events out
-    /// of the tracks: tempo and time signatures (metrical timing only), Marker and
-    /// Cue Point events, and PlumSpirit chapter records (with the start and end
-    /// Markers written for them). Other events are untouched.
+    /// Builds the Conductor of an imported file by moving its global events out of the tracks: tempo and time
+    /// signatures (metrical timing only), Marker and Cue Point events, and PlumSpirit chapter records (with the start
+    /// and end Markers written for them). Other events are untouched.
     ///
-    /// Several tempo events (or signatures) at one tick: the last in (track,
-    /// file) order is the one a player applies, so it is kept; the others never
-    /// took effect and are dropped, and the report says how many (and how many
-    /// differed). Chapters are only reconstructed from PlumSpirit's own records —
-    /// a Marker that merely looks like an end marker stays a point marker.
+    /// Several tempo events (or signatures) at one tick: the last in (track, file) order is the one a player applies,
+    /// so it is kept; the others never took effect and are dropped, and the report says how many (and how many
+    /// differed). Chapters are only reconstructed from PlumSpirit's own records — a Marker that merely looks like an
+    /// end marker stays a point marker.
     pub fn adopt(scope: ConductorScope, tracks: &mut [Track]) -> (Conductor, AdoptReport) {
         let mut report = AdoptReport::default();
         if scope == ConductorScope::Sequences {
@@ -1881,12 +1659,10 @@ impl Conductor {
             }
         }
 
-        // Chapters: a record plus (when still present) its start and end markers.
-        // Plain Marker candidates are indexed by (track, tick, hash of the title)
-        // so that each chapter finds its markers in constant time (files with
-        // many chapters would otherwise take quadratic time); within one key the
-        // earliest candidate with exactly that title is taken, as a linear search
-        // in file order would.
+        // Chapters: a record plus (when still present) its start and end markers. Plain Marker candidates are indexed
+        // by (track, tick, hash of the title) so that each chapter finds its markers in constant time (files with many
+        // chapters would otherwise take quadratic time); within one key the earliest candidate with exactly that title
+        // is taken, as a linear search in file order would.
         fn title_hash(bytes: &[u8]) -> u64 {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1896,17 +1672,13 @@ impl Conductor {
         let mut marker_index: HashMap<(usize, u64, u64), VecDeque<usize>> = HashMap::new();
         for (i, c) in cands.iter().enumerate() {
             if let Found::Marker { cue: false, bytes } = &c.found {
-                marker_index
-                    .entry((c.track, c.tick, title_hash(bytes)))
-                    .or_default()
-                    .push_back(i);
+                marker_index.entry((c.track, c.tick, title_hash(bytes))).or_default().push_back(i);
             }
         }
         let mut take = |track: usize, tick: u64, text: &[u8]| -> Option<usize> {
             let q = marker_index.get_mut(&(track, tick, title_hash(text)))?;
-            let pos = q.iter().position(
-                |&j| matches!(&cands[j].found, Found::Marker { bytes, .. } if bytes == text),
-            )?;
+            let pos =
+                q.iter().position(|&j| matches!(&cands[j].found, Found::Marker { bytes, .. } if bytes == text))?;
             q.remove(pos)
         };
         let mut consumed: Vec<usize> = Vec::new();
@@ -1941,13 +1713,7 @@ impl Conductor {
                 ch.2 = 0;
             }
         }
-        let mut next_id = used
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1)
-            .max(1);
+        let mut next_id = used.iter().copied().max().unwrap_or(0).saturating_add(1).max(1);
         let mut alloc = || {
             let id = next_id;
             next_id = next_id.saturating_add(1);
@@ -2043,9 +1809,7 @@ impl Conductor {
         report.tempo = tempo_found.len();
         report.meter = meter_found.len();
         report.master = master.len();
-        let conductor = match Conductor::from_parts_with_master(
-            scope, tempo, meter, markers, master, next_id,
-        ) {
+        let conductor = match Conductor::from_parts_with_master(scope, tempo, meter, markers, master, next_id) {
             Ok(c) => c,
             // Cannot happen (built to satisfy every invariant); keep the tracks
             // unchanged rather than lose data if it ever did.
@@ -2066,8 +1830,7 @@ impl Conductor {
         (conductor, report)
     }
 
-    /// Sets the tempo at tick 0 (migration of the v0.2 project tempo; not an
-    /// undoable edit).
+    /// Sets the tempo at tick 0 (migration of the v0.2 project tempo; not an undoable edit).
     pub(crate) fn replace_start_tempo(&mut self, value: TempoValue) {
         self.tempo[0].value = value;
         self.tempo[0].implicit = false;
@@ -2095,20 +1858,12 @@ pub fn validate_title(input: &str) -> Result<String, ConductorError> {
 /// are not valid UTF-8 (so they are written back unchanged).
 pub fn imported_title(bytes: &[u8]) -> (String, Option<Box<[u8]>>) {
     let text = display_text(bytes);
-    if text.as_bytes() == bytes {
-        (text, None)
-    } else {
-        (text, Some(bytes.to_vec().into_boxed_slice()))
-    }
+    if text.as_bytes() == bytes { (text, None) } else { (text, Some(bytes.to_vec().into_boxed_slice())) }
 }
 
-/// Parses a time-signature denominator typed by the user (1, 2, 4 … 128) into its
-/// power of two.
+/// Parses a time-signature denominator typed by the user (1, 2, 4 … 128) into its power of two.
 pub fn parse_denominator(input: &str) -> Result<u8, ConductorError> {
-    let v: u32 = input
-        .trim()
-        .parse()
-        .map_err(|_| ConductorError::InvalidDenominator)?;
+    let v: u32 = input.trim().parse().map_err(|_| ConductorError::InvalidDenominator)?;
     if v == 0 || !v.is_power_of_two() || v > 128 {
         return Err(ConductorError::InvalidDenominator);
     }
@@ -2168,18 +1923,12 @@ mod tests {
         let mut c = Conductor::new_project(Bpm::DEFAULT);
         let t0 = c.tempo_points()[0].id;
         let s0 = c.time_signatures()[0].id;
-        assert!(matches!(
-            c.prepare_remove_tempo(&[t0]),
-            Err(ConductorError::StartRequired { .. })
-        ));
+        assert!(matches!(c.prepare_remove_tempo(&[t0]), Err(ConductorError::StartRequired { .. })));
         assert!(matches!(
             c.prepare_set_tempo(Some(t0), 5, bpm("90"), Interp::Step),
             Err(ConductorError::StartRequired { .. })
         ));
-        assert!(matches!(
-            c.prepare_remove_signatures(&[s0]),
-            Err(ConductorError::StartRequired { .. })
-        ));
+        assert!(matches!(c.prepare_remove_signatures(&[s0]), Err(ConductorError::StartRequired { .. })));
         // Changing its value is fine.
         apply!(c, prepare_set_start_tempo(bpm("90")));
         assert_eq!(c.start_tempo(), bpm("90"));
@@ -2204,12 +1953,8 @@ mod tests {
     #[test]
     fn stale_edits_are_refused() {
         let mut c = Conductor::new_project(Bpm::DEFAULT);
-        let e1 = c
-            .prepare_set_tempo(None, 10, bpm("99"), Interp::Step)
-            .unwrap();
-        let e2 = c
-            .prepare_set_tempo(None, 20, bpm("98"), Interp::Step)
-            .unwrap();
+        let e1 = c.prepare_set_tempo(None, 10, bpm("99"), Interp::Step).unwrap();
+        let e2 = c.prepare_set_tempo(None, 20, bpm("98"), Interp::Step).unwrap();
         c.apply(&e1).unwrap();
         assert_eq!(c.apply(&e2), Err(ConductorError::Stale));
         assert_eq!(c.tempo_points().len(), 2);
@@ -2217,15 +1962,12 @@ mod tests {
 
     #[test]
     fn an_edit_refused_by_validation_changes_nothing() {
-        // Edits are applied in place; one whose result would be invalid (here a
-        // marker reusing a tempo point's id, next to a valid tempo change) must
-        // leave every list exactly as it was.
+        // Edits are applied in place; one whose result would be invalid (here a marker reusing a tempo point's id, next
+        // to a valid tempo change) must leave every list exactly as it was.
         let mut c = Conductor::new_project(Bpm::DEFAULT);
         apply!(c, prepare_set_marker(None, 100, None, "A"));
         let before = c.clone();
-        let mut e = c
-            .prepare_set_tempo(None, 480, bpm("90"), Interp::Linear)
-            .unwrap();
+        let mut e = c.prepare_set_tempo(None, 480, bpm("90"), Interp::Linear).unwrap();
         let dup = Marker {
             id: c.tempo_points()[0].id,
             start: 50,
@@ -2251,14 +1993,8 @@ mod tests {
     #[test]
     fn signatures_validate_and_keep_imported_clicks() {
         let mut c = Conductor::new_project(Bpm::DEFAULT);
-        assert_eq!(
-            c.prepare_set_signature(None, 0, 0, 2),
-            Err(ConductorError::InvalidNumerator)
-        );
-        assert_eq!(
-            c.prepare_set_signature(None, 0, 3, 8),
-            Err(ConductorError::InvalidDenominator)
-        );
+        assert_eq!(c.prepare_set_signature(None, 0, 0, 2), Err(ConductorError::InvalidNumerator));
+        assert_eq!(c.prepare_set_signature(None, 0, 3, 8), Err(ConductorError::InvalidDenominator));
         apply!(c, prepare_set_signature(None, 3840, 7, 3));
         let s = c.time_signatures()[1];
         assert_eq!((s.label(), s.clocks), ("7/8".to_owned(), 12));
@@ -2283,26 +2019,13 @@ mod tests {
         assert_eq!(m.duration(), 8640);
         assert_eq!(c.markers()[0].title, "Intro");
         assert_eq!(c.last_tick(), 20_000);
-        assert_eq!(
-            c.prepare_set_marker(None, 10, Some(5), "x"),
-            Err(ConductorError::EndBeforeStart)
-        );
-        assert_eq!(
-            c.prepare_set_marker(None, 10, None, "   "),
-            Err(ConductorError::EmptyTitle)
-        );
+        assert_eq!(c.prepare_set_marker(None, 10, Some(5), "x"), Err(ConductorError::EndBeforeStart));
+        assert_eq!(c.prepare_set_marker(None, 10, None, "   "), Err(ConductorError::EmptyTitle));
         // Zero-length chapter becomes a point marker.
         let e = c.prepare_set_marker(None, 50, Some(50), "Hit").unwrap();
         c.apply(&e).unwrap();
-        assert!(
-            c.markers()
-                .iter()
-                .any(|m| m.title == "Hit" && m.end.is_none())
-        );
-        let visible: Vec<&str> = c
-            .markers_in_range(9000, 9100)
-            .map(|m| m.title.as_str())
-            .collect();
+        assert!(c.markers().iter().any(|m| m.title == "Hit" && m.end.is_none()));
+        let visible: Vec<&str> = c.markers_in_range(9000, 9100).map(|m| m.title.as_str()).collect();
         assert_eq!(visible, vec!["Verse ✨", "Overlap"]);
     }
 
@@ -2319,10 +2042,7 @@ mod tests {
     #[test]
     fn smpte_and_format_2_scopes_refuse_timing_edits() {
         let c = Conductor::with_defaults(ConductorScope::MarkersOnly);
-        assert!(matches!(
-            c.prepare_set_tempo(None, 5, bpm("99"), Interp::Step),
-            Err(ConductorError::NotEditable(_))
-        ));
+        assert!(matches!(c.prepare_set_tempo(None, 5, bpm("99"), Interp::Step), Err(ConductorError::NotEditable(_))));
         assert!(c.prepare_set_marker(None, 5, None, "ok").is_ok());
         let s = Conductor::with_defaults(ConductorScope::Sequences);
         assert!(s.prepare_set_marker(None, 5, None, "no").is_err());

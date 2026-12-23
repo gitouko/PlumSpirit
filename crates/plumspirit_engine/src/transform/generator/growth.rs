@@ -1,25 +1,18 @@
-//! Procedural Growth / Topology (§161, `gen.growth`; `docs/GENERATORS.md`
-//! "Procedural Growth / Topology"): the fifth Advanced generator — branches
-//! grown tip by tip in a unit square (the domain), step by step, steered by
-//! noise, fields and their neighbours, drawn by the shared path pen. The
-//! base: one seed at the domain's left edge, middle height, heading along
-//! time; 60 iterations of a 1.5 % step, ±12° of seeded jitter a step, a branch
-//! with 8 % probability a step (20° – 50° to either side); a tip leaving the
-//! domain stops. The drawing is stretched over the box (the fields and the
-//! mask of c21 – c23 lay the domain on the box instead).
+//! Procedural Growth / Topology (§161, `gen.growth`; `docs/GENERATORS.md` "Procedural Growth / Topology"): the fifth
+//! Advanced generator — branches grown tip by tip in a unit square (the domain), step by step, steered by noise, fields
+//! and their neighbours, drawn by the shared path pen. The base: one seed at the domain's left edge, middle height,
+//! heading along time; 60 iterations of a 1.5 % step, ±12° of seeded jitter a step, a branch with 8 % probability a
+//! step (20° – 50° to either side); a tip leaving the domain stops. The drawing is stretched over the box (the fields
+//! and the mask of c21 – c23 lay the domain on the box instead).
 //!
-//! Each iteration visits the live tips in birth order: it steers the tip
-//! (noise, attraction, repulsion, neighbours, the track and image fields),
-//! moves it a step (slowed by the fields), checks the domain / mask, the
-//! collisions, merges and loops, records the segment, may branch (density
-//! target, mutation, species), ages it. Afterwards decay and pruning remove
-//! old segments and short branches; copies (c24) and stages (c25) are laid
-//! out; everything is drawn as strokes, a piece per tip, its thickness,
-//! velocity and gate evolving with age.
+//! Each iteration visits the live tips in birth order: it steers the tip (noise, attraction, repulsion, neighbours, the
+//! track and image fields), moves it a step (slowed by the fields), checks the domain / mask, the collisions, merges
+//! and loops, records the segment, may branch (density target, mutation, species), ages it. Afterwards decay and
+//! pruning remove old segments and short branches; copies (c24) and stages (c25) are laid out; everything is drawn as
+//! strokes, a piece per tip, its thickness, velocity and gate evolving with age.
 //!
-//! **Bounded**: at most [`TIP_CAP`] live tips (branches beyond are not
-//! born), [`MAX_ITER`] iterations, [`QUERY_CAP`] points examined per
-//! neighbour query — the work is at most iterations × tips × queries.
+//! **Bounded**: at most [`TIP_CAP`] live tips (branches beyond are not born), [`MAX_ITER`] iterations, [`QUERY_CAP`]
+//! points examined per neighbour query — the work is at most iterations × tips × queries.
 
 use super::super::param::*;
 use super::super::registry::{BuildCtx, ToolDef, ToolSpec};
@@ -27,18 +20,14 @@ use super::super::rng::hash;
 use super::super::source::Source;
 use super::super::{Kernel, TransformError};
 use super::draw::{Aff, BoxG, Gb, Pt, positions};
-use super::path::{PIECE_CAP, PathStyle, Scratch, curve_along, measure, too_many_pieces};
+use super::path::{PIECE_CAP, PathStyle, Paths, curve_along, measure, most_notes, too_many_pieces};
 use super::pen::{Brush, Draw};
 use super::{Frame, Shapes};
-use std::collections::{HashMap, HashSet};
+use crate::transform::shared::fast_hash::{FastMap, FastSet};
 use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
-pub const GROWTH: ToolDef = ToolDef {
-    id: "gen.growth",
-    spec: growth_spec,
-    build: growth_build,
-};
+pub const GROWTH: ToolDef = ToolDef { id: "gen.growth", spec: growth_spec, build: growth_build };
 
 /// The contract's 25 functions (catalog id, name, order).
 pub const FUNCTIONS: &[(&str, &str, u16)] = &[
@@ -65,16 +54,8 @@ pub const FUNCTIONS: &[(&str, &str, u16)] = &[
     ("c21_external_track_field", "External Track Field", 210),
     ("c22_image_field", "Image Field", 220),
     ("c23_boundary_mask", "Boundary / Mask", 230),
-    (
-        "c24_symmetry_mirrored_growth",
-        "Symmetry / Mirrored Growth",
-        240,
-    ),
-    (
-        "c25_evolution_timeline_saved_growth_stages",
-        "Evolution Timeline / Saved Growth Stages",
-        250,
-    ),
+    ("c24_symmetry_mirrored_growth", "Symmetry / Mirrored Growth", 240),
+    ("c25_evolution_timeline_saved_growth_stages", "Evolution Timeline / Saved Growth Stages", 250),
 ];
 
 /// The base.
@@ -99,12 +80,7 @@ const FIELD: usize = 64;
 pub const IMAGE: &str = "0000000000000000/0000111111110000/0011100000011100/0110000000000110/0110000000000110/0011100000011100/0000111111110000/0000000000000000";
 
 const MASKS: &[&str] = &["Ellipse", "Rectangle", "Diamond"];
-const SYMS: &[&str] = &[
-    "Pitch mirror",
-    "Time mirror",
-    "Both mirrors",
-    "Radial copies",
-];
+const SYMS: &[&str] = &["Pitch mirror", "Time mirror", "Both mirrors", "Radial copies"];
 const STAGES: &[&str] = &["Every stage along time", "One saved stage"];
 
 // Random streams (tags).
@@ -118,223 +94,82 @@ const T_NOISE: u64 = 0x4E4F_4953;
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const GROWTH_HELP: &[(&str, &str)] = &[
-    (
-        "c01_seed_points",
-        "Starts growth from points you place instead of one seed at the box's left edge.",
-    ),
-    (
-        "c02_iterations",
-        "Sets how many growth steps every tip takes instead of 60.",
-    ),
-    (
-        "c02_iterations.n",
-        "How many growth steps are taken; more steps grow a bigger network.",
-    ),
+    ("c01_seed_points", "Starts growth from points you place instead of one seed at the box's left edge."),
+    ("c02_iterations", "Sets how many growth steps every tip takes instead of 60."),
+    ("c02_iterations.n", "How many growth steps are taken; more steps grow a bigger network."),
     ("c03_growth_step", "Sets how far a tip moves each step."),
-    (
-        "c03_growth_step.step",
-        "How far a tip moves each step, as a share of the box.",
-    ),
-    (
-        "c04_branch_probability",
-        "Sets how often a tip splits off a new branch.",
-    ),
-    (
-        "c04_branch_probability.p",
-        "The chance that a tip branches at each step.",
-    ),
-    (
-        "c05_branch_angle_range",
-        "Sets the range of angles new branches turn by.",
-    ),
-    (
-        "c05_branch_angle_range.min",
-        "The smallest angle a new branch turns by, in degrees.",
-    ),
-    (
-        "c06_attraction_field",
-        "Makes the tips grow toward points you place.",
-    ),
-    (
-        "c06_attraction_field.points",
-        "The attracting points as x, y pairs in thousandths of the box.",
-    ),
-    (
-        "c07_repulsion_field",
-        "Makes the tips grow away from points you place.",
-    ),
-    (
-        "c07_repulsion_field.points",
-        "The repelling points as x, y pairs in thousandths of the box.",
-    ),
-    (
-        "c07_repulsion_field.strength",
-        "How strongly the tips turn away from the repelling points.",
-    ),
-    (
-        "c07_repulsion_field.radius",
-        "How far the repelling points reach, as a share of the box.",
-    ),
-    (
-        "c08_neighbor_radius",
-        "Makes the tips keep away from other branches nearby.",
-    ),
-    (
-        "c08_neighbor_radius.strength",
-        "How strongly the tips turn away from nearby branches.",
-    ),
+    ("c03_growth_step.step", "How far a tip moves each step, as a share of the box."),
+    ("c04_branch_probability", "Sets how often a tip splits off a new branch."),
+    ("c04_branch_probability.p", "The chance that a tip branches at each step."),
+    ("c05_branch_angle_range", "Sets the range of angles new branches turn by."),
+    ("c05_branch_angle_range.min", "The smallest angle a new branch turns by, in degrees."),
+    ("c06_attraction_field", "Makes the tips grow toward points you place."),
+    ("c06_attraction_field.points", "The attracting points as x, y pairs in thousandths of the box."),
+    ("c07_repulsion_field", "Makes the tips grow away from points you place."),
+    ("c07_repulsion_field.points", "The repelling points as x, y pairs in thousandths of the box."),
+    ("c07_repulsion_field.strength", "How strongly the tips turn away from the repelling points."),
+    ("c07_repulsion_field.radius", "How far the repelling points reach, as a share of the box."),
+    ("c08_neighbor_radius", "Makes the tips keep away from other branches nearby."),
+    ("c08_neighbor_radius.strength", "How strongly the tips turn away from nearby branches."),
     (
         "c09_density_target",
         "Keeps the growth near a target density: tips branch less where it is crowded and more where it is sparse.",
     ),
-    (
-        "c10_collision_avoidance",
-        "Steers tips around other branches, stopping them when there is no way past.",
-    ),
-    (
-        "c11_branch_merge",
-        "Joins a tip into another branch it comes close to, and stops it there.",
-    ),
+    ("c10_collision_avoidance", "Steers tips around other branches, stopping them when there is no way past."),
+    ("c11_branch_merge", "Joins a tip into another branch it comes close to, and stops it there."),
     (
         "c12_loop_formation",
         "Bridges a tip once to another branch it comes close to, making loops, and lets it grow on.",
     ),
-    (
-        "c13_aging_decay",
-        "Makes tips stop growing after a while and old parts of the growth fade away.",
-    ),
-    (
-        "c13_aging_decay.lifespan",
-        "How many steps a tip grows before it stops.",
-    ),
-    (
-        "c13_aging_decay.decay",
-        "How many steps a segment lasts before it is removed.",
-    ),
-    (
-        "c14_branch_pruning",
-        "Removes branches that are too short or branch off too many times.",
-    ),
-    (
-        "c14_branch_pruning.min",
-        "The shortest branch kept, in steps.",
-    ),
+    ("c13_aging_decay", "Makes tips stop growing after a while and old parts of the growth fade away."),
+    ("c13_aging_decay.lifespan", "How many steps a tip grows before it stops."),
+    ("c13_aging_decay.decay", "How many steps a segment lasts before it is removed."),
+    ("c14_branch_pruning", "Removes branches that are too short or branch off too many times."),
+    ("c14_branch_pruning.min", "The shortest branch kept, in steps."),
     (
         "c14_branch_pruning.order",
         "How many times branches may split from branches and still be kept (0 = only the main stems).",
     ),
-    (
-        "c15_thickness_evolution",
-        "Draws older growth thicker than newer growth.",
-    ),
-    (
-        "c15_thickness_evolution.oldest",
-        "How many rows thick the oldest growth is.",
-    ),
-    (
-        "c15_thickness_evolution.newest",
-        "How many rows thick the newest growth is.",
-    ),
-    (
-        "c16_velocity_evolution",
-        "Changes the velocity from the oldest growth to the newest.",
-    ),
-    (
-        "c16_velocity_evolution.oldest",
-        "The velocity of the oldest growth.",
-    ),
-    (
-        "c16_velocity_evolution.newest",
-        "The velocity of the newest growth.",
-    ),
-    (
-        "c17_gate_evolution",
-        "Changes the note lengths from the oldest growth to the newest.",
-    ),
-    (
-        "c17_gate_evolution.oldest",
-        "The gate (share of each note's length) of the oldest growth.",
-    ),
-    (
-        "c17_gate_evolution.newest",
-        "The gate (share of each note's length) of the newest growth.",
-    ),
-    (
-        "c18_subchannel_species",
-        "Divides the branches into species, each drawn on its own subchannel (color).",
-    ),
-    (
-        "c18_subchannel_species.step",
-        "How many subchannel positions each species moves from the previous one.",
-    ),
-    (
-        "c19_mutation_rate",
-        "Lets new branches change their step, wobble and species at random (seeded).",
-    ),
-    (
-        "c20_directional_noise",
-        "Makes the tips meander smoothly instead of wobbling step by step.",
-    ),
-    (
-        "c20_directional_noise.amplitude",
-        "How far the meandering turns the tips, in degrees.",
-    ),
+    ("c15_thickness_evolution", "Draws older growth thicker than newer growth."),
+    ("c15_thickness_evolution.oldest", "How many rows thick the oldest growth is."),
+    ("c15_thickness_evolution.newest", "How many rows thick the newest growth is."),
+    ("c16_velocity_evolution", "Changes the velocity from the oldest growth to the newest."),
+    ("c16_velocity_evolution.oldest", "The velocity of the oldest growth."),
+    ("c16_velocity_evolution.newest", "The velocity of the newest growth."),
+    ("c17_gate_evolution", "Changes the note lengths from the oldest growth to the newest."),
+    ("c17_gate_evolution.oldest", "The gate (share of each note's length) of the oldest growth."),
+    ("c17_gate_evolution.newest", "The gate (share of each note's length) of the newest growth."),
+    ("c18_subchannel_species", "Divides the branches into species, each drawn on its own subchannel (color)."),
+    ("c18_subchannel_species.step", "How many subchannel positions each species moves from the previous one."),
+    ("c19_mutation_rate", "Lets new branches change their step, wobble and species at random (seeded)."),
+    ("c20_directional_noise", "Makes the tips meander smoothly instead of wobbling step by step."),
+    ("c20_directional_noise.amplitude", "How far the meandering turns the tips, in degrees."),
     (
         "c21_external_track_field",
         "Makes the tips grow toward the notes of tracks, and slows them away from those notes.",
     ),
-    (
-        "c21_external_track_field.strength",
-        "How strongly the tips turn toward the tracks' notes.",
-    ),
-    (
-        "c21_external_track_field.slow",
-        "How fast the tips grow far from any note, as a share of their normal speed.",
-    ),
-    (
-        "c22_image_field",
-        "Makes the tips grow toward the bright parts of a picture, and faster there.",
-    ),
-    (
-        "c22_image_field.strength",
-        "How strongly the tips turn toward brighter parts.",
-    ),
-    (
-        "c23_boundary_mask",
-        "Keeps the growth inside a shape laid over the box.",
-    ),
-    (
-        "c23_boundary_mask.shape",
-        "The shape the growth stays in: an ellipse, a rectangle or a diamond.",
-    ),
-    (
-        "c24_symmetry_mirrored_growth",
-        "Adds mirrored or turned copies of the growth.",
-    ),
+    ("c21_external_track_field.strength", "How strongly the tips turn toward the tracks' notes."),
+    ("c21_external_track_field.slow", "How fast the tips grow far from any note, as a share of their normal speed."),
+    ("c22_image_field", "Makes the tips grow toward the bright parts of a picture, and faster there."),
+    ("c22_image_field.strength", "How strongly the tips turn toward brighter parts."),
+    ("c23_boundary_mask", "Keeps the growth inside a shape laid over the box."),
+    ("c23_boundary_mask.shape", "The shape the growth stays in: an ellipse, a rectangle or a diamond."),
+    ("c24_symmetry_mirrored_growth", "Adds mirrored or turned copies of the growth."),
     (
         "c24_symmetry_mirrored_growth.mode",
         "Mirror the growth in pitch, in time, both ways, or copy it turned around the center.",
     ),
-    (
-        "c24_symmetry_mirrored_growth.copies",
-        "How many turned copies go around the center, used with Radial Copies.",
-    ),
+    ("c24_symmetry_mirrored_growth.copies", "How many turned copies go around the center, used with Radial Copies."),
     (
         "c25_evolution_timeline_saved_growth_stages",
         "Shows the growth at several stages, side by side or one saved stage.",
     ),
-    (
-        "c25_evolution_timeline_saved_growth_stages.stages",
-        "How many stages the growth is divided into.",
-    ),
+    ("c25_evolution_timeline_saved_growth_stages.stages", "How many stages the growth is divided into."),
     (
         "c25_evolution_timeline_saved_growth_stages.mode",
         "Every Stage Along Time draws the stages one after another; One Saved Stage draws only the one chosen below.",
     ),
-    (
-        "c25_evolution_timeline_saved_growth_stages.stage",
-        "Which stage is drawn with One Saved Stage.",
-    ),
+    ("c25_evolution_timeline_saved_growth_stages.stage", "Which stage is drawn with One Saved Stage."),
 ];
 
 fn growth_spec() -> ToolSpec {
@@ -450,15 +285,9 @@ pub fn parse_image(text: &str) -> Result<Vec<Vec<f64>>, String> {
             continue;
         }
         if let Some(c) = r.chars().find(|c| !c.is_ascii_digit()) {
-            return Err(format!(
-                "The image may hold digits 0 – 9 only (rows separated by /), not “{c}”."
-            ));
+            return Err(format!("The image may hold digits 0 – 9 only (rows separated by /), not “{c}”."));
         }
-        rows.push(
-            r.bytes()
-                .map(|b| f64::from(b - b'0') / 9.0)
-                .collect::<Vec<_>>(),
-        );
+        rows.push(r.bytes().map(|b| f64::from(b - b'0') / 9.0).collect::<Vec<_>>());
     }
     if rows.is_empty() {
         return Err("The image is empty — write rows of digits 0 – 9 separated by /.".into());
@@ -475,14 +304,7 @@ pub fn parse_image(text: &str) -> Result<Vec<Vec<f64>>, String> {
 
 /// Points from a list of ‰ pairs (an odd last value ignored).
 fn pairs(v: &[i64]) -> Vec<(f64, f64)> {
-    v.chunks_exact(2)
-        .map(|p| {
-            (
-                p[0].clamp(0, 1000) as f64 / 1000.0,
-                p[1].clamp(0, 1000) as f64 / 1000.0,
-            )
-        })
-        .collect()
+    v.chunks_exact(2).map(|p| (p[0].clamp(0, 1000) as f64 / 1000.0, p[1].clamp(0, 1000) as f64 / 1000.0)).collect()
 }
 
 /// A point of the unit domain.
@@ -565,9 +387,7 @@ impl Cfg {
         if on("c01_seed_points") {
             let s = pairs(&p.list("c01_seed_points.points"));
             if s.is_empty() {
-                return Err(TransformError::Invalid(
-                    "Seed Points needs at least one pair of x, y values.".into(),
-                ));
+                return Err(TransformError::Invalid("Seed Points needs at least one pair of x, y values.".into()));
             }
             c.seeds = s;
         }
@@ -623,8 +443,7 @@ impl Cfg {
         }
         if on("c13_aging_decay") {
             c.aging = Some((
-                p.int("c13_aging_decay.lifespan")
-                    .clamp(1, i64::from(MAX_ITER)) as u32,
+                p.int("c13_aging_decay.lifespan").clamp(1, i64::from(MAX_ITER)) as u32,
                 p.int("c13_aging_decay.decay").clamp(1, i64::from(MAX_ITER)) as u32,
             ));
         }
@@ -663,9 +482,7 @@ impl Cfg {
         }
         if on("c20_directional_noise") {
             c.wander = Some((
-                p.float("c20_directional_noise.amplitude")
-                    .clamp(0.0, 180.0)
-                    .to_radians(),
+                p.float("c20_directional_noise.amplitude").clamp(0.0, 180.0).to_radians(),
                 p.int("c20_directional_noise.period").clamp(1, 256) as f64,
             ));
         }
@@ -690,8 +507,7 @@ impl Cfg {
         }
         if on("c24_symmetry_mirrored_growth") {
             c.sym = Some((
-                p.choice("c24_symmetry_mirrored_growth.mode")
-                    .min(SYMS.len() - 1),
+                p.choice("c24_symmetry_mirrored_growth.mode").min(SYMS.len() - 1),
                 p.int("c24_symmetry_mirrored_growth.copies").clamp(2, 12) as u32,
             ));
         }
@@ -764,10 +580,8 @@ impl Field {
             let y = ((f64::from(n.pitch - f.lo) + 0.5) / rows * FIELD as f64) as usize;
             let a = n.start.max(f.t0) - f.t0;
             let b = (n.start + n.dur).min(f.t1) - f.t0;
-            let (x0, x1) = (
-                (a as f64 / w * FIELD as f64) as usize,
-                ((b as f64 / w * FIELD as f64).ceil() as usize).max(1),
-            );
+            let (x0, x1) =
+                ((a as f64 / w * FIELD as f64) as usize, ((b as f64 / w * FIELD as f64).ceil() as usize).max(1));
             for x in x0.min(FIELD - 1)..x1.min(FIELD) {
                 cells[y.min(FIELD - 1) * FIELD + x] = true;
                 any = true;
@@ -797,10 +611,7 @@ impl Field {
                     continue;
                 }
                 if self.cells[y as usize * FIELD + x as usize] {
-                    let q = (
-                        (x as f64 + 0.5) / FIELD as f64,
-                        (y as f64 + 0.5) / FIELD as f64,
-                    );
+                    let q = ((x as f64 + 0.5) / FIELD as f64, (y as f64 + 0.5) / FIELD as f64);
                     let d = (q.0 - p.0).hypot(q.1 - p.1);
                     if best.is_none_or(|b| d < b.1) {
                         best = Some((q, d));
@@ -829,9 +640,7 @@ fn bright(img: &[Vec<f64>], p: (f64, f64)) -> f64 {
 fn noise(seed: u64, u: f64) -> f64 {
     let k = u.floor();
     let f = u - k;
-    let r = |i: f64| {
-        (hash(&[seed, T_NOISE, i as i64 as u64]) >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
-    };
+    let r = |i: f64| (hash(&[seed, T_NOISE, i as i64 as u64]) >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0;
     let w = f * f * (3.0 - 2.0 * f);
     r(k) + (r(k + 1.0) - r(k)) * w
 }
@@ -875,15 +684,12 @@ struct Grown {
 /// Points of the grown branches by grid cell (neighbour queries).
 struct Grid {
     cell: f64,
-    map: HashMap<(i64, i64), Vec<(P2, u32)>>,
+    map: FastMap<(i64, i64), Vec<(P2, u32)>>,
 }
 
 impl Grid {
     fn key(&self, p: (f64, f64)) -> (i64, i64) {
-        (
-            (p.0 / self.cell).floor() as i64,
-            (p.1 / self.cell).floor() as i64,
-        )
+        ((p.0 / self.cell).floor() as i64, (p.1 / self.cell).floor() as i64)
     }
 
     fn add(&mut self, p: (f64, f64), tip: u32) {
@@ -922,9 +728,7 @@ impl Grid {
 impl Cfg {
     /// Grows the branches (the field when the track field is on).
     fn grow(&self, seed: u64, field: &Field) -> Grown {
-        let unit = |tag: u64, a: u64, b: u64| {
-            (hash(&[seed, tag, a, b]) >> 11) as f64 / (1u64 << 53) as f64
-        };
+        let unit = |tag: u64, a: u64, b: u64| (hash(&[seed, tag, a, b]) >> 11) as f64 / (1u64 << 53) as f64;
         let mut g = Grown::default();
         let mut tips: Vec<Tip> = Vec::new();
         for (k, &p) in self.seeds.iter().enumerate() {
@@ -944,11 +748,8 @@ impl Cfg {
             g.tips.push((0, species));
         }
         let qr = self.query_radius();
-        let mut grid = Grid {
-            cell: qr,
-            map: HashMap::new(),
-        };
-        let mut bridged: HashSet<(u32, u32)> = HashSet::new();
+        let mut grid = Grid { cell: qr, map: FastMap::default() };
+        let mut bridged: FastSet<(u32, u32)> = FastSet::default();
         for t in &tips {
             grid.add(t.pos, t.id);
         }
@@ -1002,9 +803,7 @@ impl Cfg {
                 if let Some((r, k)) = self.neighbor {
                     let nb = grid.near(t.pos, r, other);
                     if !nb.is_empty() {
-                        let c = nb
-                            .iter()
-                            .fold((0.0, 0.0), |s, (q, _)| (s.0 + q.0, s.1 + q.1));
+                        let c = nb.iter().fold((0.0, 0.0), |s, (q, _)| (s.0 + q.0, s.1 + q.1));
                         let c = (c.0 / nb.len() as f64, c.1 / nb.len() as f64);
                         if c != t.pos {
                             h += towards(h, (t.pos.1 - c.1).atan2(t.pos.0 - c.0), k);
@@ -1024,10 +823,8 @@ impl Cfg {
                 }
                 if let Some((img, k)) = &self.image {
                     let e = 0.02;
-                    let gx =
-                        bright(img, (t.pos.0 + e, t.pos.1)) - bright(img, (t.pos.0 - e, t.pos.1));
-                    let gy =
-                        bright(img, (t.pos.0, t.pos.1 + e)) - bright(img, (t.pos.0, t.pos.1 - e));
+                    let gx = bright(img, (t.pos.0 + e, t.pos.1)) - bright(img, (t.pos.0 - e, t.pos.1));
+                    let gy = bright(img, (t.pos.0, t.pos.1 + e)) - bright(img, (t.pos.0, t.pos.1 - e));
                     if gx != 0.0 || gy != 0.0 {
                         h += towards(h, gy.atan2(gx), *k);
                     }
@@ -1058,13 +855,7 @@ impl Cfg {
                     tips[i].alive = false;
                     continue;
                 }
-                g.segs.push(Seg {
-                    a: t.pos,
-                    b: next,
-                    it,
-                    tip: id,
-                    join: false,
-                });
+                g.segs.push(Seg { a: t.pos, b: next, it, tip: id, join: false });
                 grid.add(next, id);
                 t.pos = next;
                 t.h = h;
@@ -1072,30 +863,16 @@ impl Cfg {
                 if let Some(d) = self.merge
                     && let Some(&(q, _)) = grid.near(next, d, other).first()
                 {
-                    g.segs.push(Seg {
-                        a: next,
-                        b: q,
-                        it,
-                        tip: id,
-                        join: true,
-                    });
+                    g.segs.push(Seg { a: next, b: q, it, tip: id, join: true });
                     t.alive = false;
                 }
                 if t.alive
                     && let Some(d) = self.loops
-                    && let Some(&(q, o)) = grid
-                        .near(next, d, other)
-                        .iter()
-                        .find(|(_, o)| !bridged.contains(&(id.min(*o), id.max(*o))))
+                    && let Some(&(q, o)) =
+                        grid.near(next, d, other).iter().find(|(_, o)| !bridged.contains(&(id.min(*o), id.max(*o))))
                 {
                     bridged.insert((id.min(o), id.max(o)));
-                    g.segs.push(Seg {
-                        a: next,
-                        b: q,
-                        it,
-                        tip: id,
-                        join: true,
-                    });
+                    g.segs.push(Seg { a: next, b: q, it, tip: id, join: true });
                 }
                 // Branching.
                 let mut p_branch = self.branch;
@@ -1118,18 +895,10 @@ impl Cfg {
                     t.alive = false;
                 }
                 tips[i] = t;
-                if t.alive
-                    && live + born < TIP_CAP
-                    && unit(T_BR, u64::from(id), u64::from(it)) < p_branch
-                {
-                    let side = if unit(T_SIDE, u64::from(id), u64::from(it)) < 0.5 {
-                        1.0
-                    } else {
-                        -1.0
-                    };
-                    let ang = self.angles.0
-                        + (self.angles.1 - self.angles.0)
-                            * unit(T_ANG, u64::from(id), u64::from(it));
+                if t.alive && live + born < TIP_CAP && unit(T_BR, u64::from(id), u64::from(it)) < p_branch {
+                    let side = if unit(T_SIDE, u64::from(id), u64::from(it)) < 0.5 { 1.0 } else { -1.0 };
+                    let ang =
+                        self.angles.0 + (self.angles.1 - self.angles.0) * unit(T_ANG, u64::from(id), u64::from(it));
                     let cid = tips.len() as u32;
                     let mut step = t.step;
                     let mut jitter = t.jitter;
@@ -1137,8 +906,7 @@ impl Cfg {
                     let mut species = self.species.map_or(0, |s| (t.seed + order) % s.0);
                     if let Some(m) = self.mutation {
                         let u = 2.0 * unit(T_MUT, u64::from(cid), 0) - 1.0;
-                        step = (step * (1.0 + m * u))
-                            .clamp(self.step / STEP_SPAN, self.step * STEP_SPAN);
+                        step = (step * (1.0 + m * u)).clamp(self.step / STEP_SPAN, self.step * STEP_SPAN);
                         jitter = (jitter * (1.0 - m * u)).clamp(0.0, PI);
                         if let Some((n, _)) = self.species
                             && unit(T_SPEC, u64::from(cid), 0) < m
@@ -1182,11 +950,7 @@ struct Piece {
 /// alone), less decayed segments and pruned branches.
 fn pieces(c: &Cfg, g: &Grown, upto: u32) -> Vec<Piece> {
     let last = upto.saturating_sub(1);
-    let keep_seg = |s: &Seg| {
-        s.it < upto
-            && c.aging
-                .is_none_or(|(_, decay)| last.saturating_sub(s.it) < decay)
-    };
+    let keep_seg = |s: &Seg| s.it < upto && c.aging.is_none_or(|(_, decay)| last.saturating_sub(s.it) < decay);
     let mut by_tip: Vec<Vec<&Seg>> = vec![Vec::new(); g.tips.len()];
     let mut out = Vec::new();
     for s in &g.segs {
@@ -1194,11 +958,7 @@ fn pieces(c: &Cfg, g: &Grown, upto: u32) -> Vec<Piece> {
             continue;
         }
         if s.join {
-            out.push(Piece {
-                pts: vec![s.a, s.b],
-                its: vec![s.it, s.it],
-                tip: s.tip,
-            });
+            out.push(Piece { pts: vec![s.a, s.b], its: vec![s.it, s.it], tip: s.tip });
         } else if let Some(v) = by_tip.get_mut(s.tip as usize) {
             v.push(s);
         }
@@ -1220,11 +980,7 @@ fn pieces(c: &Cfg, g: &Grown, upto: u32) -> Vec<Piece> {
                     if let Some(p) = cur.take() {
                         out.push(p);
                     }
-                    cur = Some(Piece {
-                        pts: vec![s.a, s.b],
-                        its: vec![s.it, s.it],
-                        tip: tip as u32,
-                    });
+                    cur = Some(Piece { pts: vec![s.a, s.b], its: vec![s.it, s.it], tip: tip as u32 });
                 }
             }
         }
@@ -1236,10 +992,7 @@ fn pieces(c: &Cfg, g: &Grown, upto: u32) -> Vec<Piece> {
 }
 
 /// What is drawn: the pieces (grid units) with their styles and brushes.
-#[derive(Debug, Default)]
-struct Built {
-    paths: Vec<(Vec<Pt>, PathStyle, Brush)>,
-}
+type Built = Paths<Brush>;
 
 struct Growth {
     cfg: Cfg,
@@ -1251,11 +1004,7 @@ struct Growth {
 
 impl Growth {
     fn new(cfg: Cfg) -> Growth {
-        Growth {
-            cfg,
-            field: OnceLock::new(),
-            built: OnceLock::new(),
-        }
+        Growth { cfg, field: OnceLock::new(), built: OnceLock::new() }
     }
 
     /// The pieces and styles, or a cap's sentence.
@@ -1340,10 +1089,7 @@ impl Growth {
         // Placement: the domain on the box, or the drawing stretched over it.
         let g0 = BoxG::of(f);
         let gb = Gb::of(&g0, 0.0);
-        let m = Aff {
-            a: g0.step,
-            ..Aff::ID
-        };
+        let m = Aff { a: g0.step, ..Aff::ID };
         let map: PointMap = if c.on_box() {
             let w = match c.stages {
                 Some((n, None, g)) => f64::from(n) + f64::from(n - 1) * g,
@@ -1356,10 +1102,7 @@ impl Growth {
                 Some(e) => {
                     let (w, h) = (e[2] - e[0], e[3] - e[1]);
                     Box::new(move |p| {
-                        (
-                            if w > 0.0 { (p.0 - e[0]) / w } else { 0.5 },
-                            if h > 0.0 { (p.1 - e[1]) / h } else { 0.5 },
-                        )
+                        (if w > 0.0 { (p.0 - e[0]) / w } else { 0.5 }, if h > 0.0 { (p.1 - e[1]) / h } else { 0.5 })
                     })
                 }
             }
@@ -1395,11 +1138,8 @@ impl Growth {
                 if c.vel.is_some() {
                     st.grad.vel = Some((0.0, 127.0));
                 }
-                st.shape = Some(Box::new([
-                    curve_along(&pts, gate),
-                    curve_along(&pts, vel),
-                    curve_along(&pts, |_| 0.0),
-                ]));
+                st.shape =
+                    Some(Box::new([curve_along(&pts, gate), curve_along(&pts, vel), curve_along(&pts, |_| 0.0)]));
                 // The evolving brush cuts the strokes into pieces (V09-S60's
                 // cap: up to 1,024 a segment over a huge box).
                 let q: Vec<Pt> = pts.iter().map(|&x| m.ap(x)).collect();
@@ -1413,7 +1153,7 @@ impl Growth {
                 let sp = g.tips.get(p.tip as usize).map_or(0, |t| t.1);
                 br.sub = (u64::from(br.sub) + u64::from(step) * u64::from(sp)).min(4095) as u32;
             }
-            b.paths.push((pts, st, br));
+            b.0.push((pts, st, br));
         }
         Ok(b)
     }
@@ -1422,8 +1162,7 @@ impl Growth {
         self.built.get_or_init(|| self.build(f)).as_ref().ok()
     }
 
-    /// A bound for any field (c21, before the source is known): every
-    /// segment at most a few steps long.
+    /// A bound for any field (c21, before the source is known): every segment at most a few steps long.
     fn loose_bound(&self, f: &Frame) -> u64 {
         let c = &self.cfg;
         let g = BoxG::of(f);
@@ -1436,78 +1175,31 @@ impl Growth {
             Some((3, n)) => f64::from(n),
             Some(_) => 2.0,
         };
-        let stages = c
-            .stages
-            .map_or(1.0, |s| if s.1.is_some() { 1.0 } else { f64::from(s.0) });
-        let len = (c.step * STEP_SPAN)
-            .max(c.merge.unwrap_or(0.0))
-            .max(c.loops.unwrap_or(0.0));
+        let stages = c.stages.map_or(1.0, |s| if s.1.is_some() { 1.0 } else { f64::from(s.0) });
+        let len = (c.step * STEP_SPAN).max(c.merge.unwrap_or(0.0)).max(c.loops.unwrap_or(0.0));
         let band = c.thick.map_or(1.0, |t| t.0.max(t.1));
-        // A stroke: its rows plus two notes a piece, one piece a grid unit
-        // when the brush varies.
+        // A stroke: its rows plus two notes a piece, one piece a grid unit when the brush varies.
         let per = (len * (w + h) + 2.0) * (band + 2.0) * 2.0 + 4.0;
         let total = segs * copies * stages * per;
-        if total.is_finite() && total < u64::MAX as f64 {
-            total.ceil() as u64
-        } else {
-            u64::MAX
-        }
+        most_notes(total)
     }
 }
 
 impl Shapes for Growth {
     fn draw(&self, f: &Frame, pen: &mut dyn Draw) -> bool {
-        let Some(b) = self.built(f) else {
-            return true;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut sc = Scratch::default();
-        for (p, st, br) in &b.paths {
-            let mut fl = f.clone();
-            fl.brush = *br;
-            let mut pts: Vec<Pt> = p.iter().map(|&q| m.ap(q)).collect();
-            if !st.draw(&mut pts, false, &g, &fl, &rows, pen, &mut sc) {
-                return false;
-            }
-        }
-        true
+        self.built(f).is_none_or(|b| b.draw(f, pen, |b| *b))
     }
 
     fn bound(&self, f: &Frame) -> u64 {
         if self.cfg.track.is_some() && self.field.get().is_none() {
             return self.loose_bound(f);
         }
-        let Some(b) = self.built(f) else {
-            return 0;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut total = 0.0;
-        for (p, st, _) in &b.paths {
-            let q: Vec<Pt> = p.iter().map(|&x| m.ap(x)).collect();
-            total += st.bound(&measure(&q, &g), false, f, &rows) + 1.0;
-        }
-        if total.is_finite() && total < u64::MAX as f64 {
-            total.ceil() as u64
-        } else {
-            u64::MAX
-        }
+        self.built(f).map_or(0, |b| b.bound(f))
     }
 
     fn source(&self, src: &Source, f: &Frame) -> Result<(), TransformError> {
         if self.cfg.track.is_some() {
-            let _ = self
-                .field
-                .get_or_init(|| Field::of(src.aux.first().map_or(&[][..], |v| v), f));
+            let _ = self.field.get_or_init(|| Field::of(src.aux.first().map_or(&[][..], |v| v), f));
         }
         match self.built.get_or_init(|| self.build(f)) {
             Ok(_) => Ok(()),
@@ -1516,14 +1208,9 @@ impl Shapes for Growth {
     }
 }
 
-/// Reads the field tracks' notes for c21 (none listed: the track generated
-/// into) as auxiliary layer 0.
+/// Reads the field tracks' notes for c21 (none listed: the track generated into) as auxiliary layer 0.
 pub fn prepare(
-    doc: &crate::model::PlumDocument,
-    scopes: &[super::super::TrackScope],
-    p: &Params,
-    src: &mut Source,
-    limit: usize,
+    doc: &crate::model::PlumDocument, scopes: &[super::super::TrackScope], p: &Params, src: &mut Source, limit: usize,
     ctx: Option<&super::super::Ctx>,
 ) -> Result<(), TransformError> {
     if !p.flag("c21_external_track_field") {
@@ -1538,15 +1225,10 @@ pub fn prepare(
     let idx: Vec<usize> = if list.is_empty() {
         vec![active]
     } else {
-        list.iter()
-            .filter_map(|&n| usize::try_from(n - 1).ok())
-            .filter(|&i| doc.track(i).is_some())
-            .collect()
+        list.iter().filter_map(|&n| usize::try_from(n - 1).ok()).filter(|&i| doc.track(i).is_some()).collect()
     };
-    let notes: Vec<super::super::TNote> = idx
-        .into_iter()
-        .flat_map(|i| Source::placed_layer(doc, i, u16::MAX, limit, shift))
-        .collect();
+    let notes: Vec<super::super::TNote> =
+        idx.into_iter().flat_map(|i| Source::placed_layer(doc, i, u16::MAX, limit, shift)).collect();
     src.aux = std::sync::Arc::new(vec![notes]);
     Ok(())
 }
@@ -1614,15 +1296,14 @@ mod tests {
         let d = 0.02;
         let (_, g) = grown(&[("c10_collision_avoidance", ParamValue::Bool(true))], 9);
         assert!(g.segs.len() > 100);
-        // Each tip's points in order, its parent, its first three exempt
-        // from its parent.
+        // Each tip's points in order, its parent, its first three exempt from its parent.
         let mut pts: Vec<Vec<(f64, f64)>> = vec![Vec::new(); g.tips.len()];
         for s in &g.segs {
             pts[s.tip as usize].push(s.b);
         }
-        let parent: HashMap<u32, u32> = {
+        let parent: FastMap<u32, u32> = {
             // A child starts where its parent's segment ended.
-            let mut m = HashMap::new();
+            let mut m = FastMap::default();
             for s in g.segs.iter() {
                 if !m.contains_key(&s.tip)
                     && let Some(p) = g.segs.iter().find(|q| q.tip != s.tip && q.b == s.a)
@@ -1666,25 +1347,15 @@ mod tests {
             assert!(!g.segs.iter().any(|s| s.tip == j.tip && s.it > j.it));
         }
         let (c, g) = grown(&[("c12_loop_formation", ParamValue::Bool(true))], 4);
-        let mut seen = HashSet::new();
-        let ends: HashMap<(u64, u64), u32> = g
-            .segs
-            .iter()
-            .filter(|s| !s.join)
-            .map(|s| ((s.b.0.to_bits(), s.b.1.to_bits()), s.tip))
-            .collect();
+        let mut seen = FastSet::default();
+        let ends: FastMap<(u64, u64), u32> =
+            g.segs.iter().filter(|s| !s.join).map(|s| ((s.b.0.to_bits(), s.b.1.to_bits()), s.tip)).collect();
         let bridges: Vec<&Seg> = g.segs.iter().filter(|s| s.join).collect();
         assert!(!bridges.is_empty());
         for b in bridges {
             assert!((b.b.0 - b.a.0).hypot(b.b.1 - b.a.1) <= c.loops.unwrap() + 1e-12);
-            let other = ends
-                .get(&(b.b.0.to_bits(), b.b.1.to_bits()))
-                .copied()
-                .unwrap_or(u32::MAX);
-            assert!(
-                seen.insert((b.tip.min(other), b.tip.max(other))),
-                "bridged twice"
-            );
+            let other = ends.get(&(b.b.0.to_bits(), b.b.1.to_bits())).copied().unwrap_or(u32::MAX);
+            assert!(seen.insert((b.tip.min(other), b.tip.max(other))), "bridged twice");
         }
     }
 

@@ -1,10 +1,9 @@
 //! Import MIDI Into Current Track (v0.5, community merges).
 //!
 //! 1. The file is read on a worker (the project is untouched; Cancel stops it).
-//! 2. The dialog shows the options; every change prepares the import again on a
-//!    worker ([`prepare_merge`]): the structure summary and the notes that would
-//!    be added (drawn as highlighted ghosts) come from that prepared result, so
-//!    the preview is exactly what Apply commits.
+//! 2. The dialog shows the options; every change prepares the import again on a worker ([`prepare_merge`]): the
+//!    structure summary and the notes that would be added (drawn as highlighted ghosts) come from that prepared result,
+//!    so the preview is exactly what Apply commits.
 //! 3. Apply commits the prepared operation through the undo history as one step.
 //!    Cancel drops everything: project, history and dirty state are unchanged.
 
@@ -16,9 +15,7 @@ use super::tasks::TaskOutcome;
 use crate::ui::status_bar::StatusKind;
 use plumspirit_engine::editor::PreparedEdit;
 use plumspirit_engine::history::Operation;
-use plumspirit_engine::midi::merge::{
-    ConductorPolicy, MergeMode, MergeOptions, PreparedMerge, prepare_merge,
-};
+use plumspirit_engine::midi::merge::{ConductorPolicy, MergeMode, MergeOptions, PreparedMerge, prepare_merge};
 use plumspirit_engine::midi::{ImportSummary, MidiError};
 use plumspirit_engine::model::project::KeyRange;
 use plumspirit_engine::model::{NoteRecord, NoteStore, PlumDocument, TrackId};
@@ -37,8 +34,7 @@ pub struct MergeState {
     pub error: Option<String>,
     /// Options the running preparation is for.
     pending: Option<(MergeOptions, Receiver<PrepareResult>)>,
-    /// Longest added note (for drawing), computed with the prepared result.
-    longest: u64,
+    ghosts: Option<AddedData>,
     /// Work time so far: reading the file plus preparing the shown result. The
     /// time the dialog waits for the user is not part of the task's duration.
     read_time: Duration,
@@ -46,7 +42,7 @@ pub struct MergeState {
 }
 
 /// A preparation's result and how long it took.
-type PrepareResult = (Result<PreparedMerge, String>, Duration);
+type PrepareResult = (Result<(PreparedMerge, AddedData), String>, Duration);
 
 impl MergeState {
     /// Frees the import on the reaper (L-S48: the source document and the
@@ -60,56 +56,45 @@ impl MergeState {
     }
 }
 
-/// The notes an import would add, borrowed from the prepared operation.
-pub struct MergeGhosts<'a> {
-    stores: Vec<&'a NoteStore>,
-    records: &'a [NoteRecord],
+/// Shared snapshots of the prepared operation's notes. The renderer can keep
+/// reading them while Apply takes ownership of the operation.
+struct AddedData {
+    stores: Arc<Vec<NoteStore>>,
+    records: Option<Arc<Vec<NoteRecord>>>,
+    rev: u64,
     longest: u64,
 }
 
-impl<'a> MergeGhosts<'a> {
-    pub fn stores(&self) -> Vec<&'a NoteStore> {
-        self.stores.clone()
-    }
-
-    pub fn records(&self) -> &'a [NoteRecord] {
-        self.records
-    }
-
-    pub fn longest(&self) -> u64 {
-        self.longest
-    }
-}
-
-fn added_parts(op: &Operation) -> (Vec<&NoteStore>, &[NoteRecord]) {
-    let mut stores = Vec::new();
-    let mut records: &[NoteRecord] = &[];
-    if let Operation::Group { ops, .. } = op {
-        for o in ops {
-            match o {
-                Operation::InsertTracks { tracks, .. } => {
-                    stores.extend(tracks.iter().map(|t| &t.notes));
+impl AddedData {
+    fn of(op: &Operation) -> Self {
+        let mut stores = Vec::new();
+        let mut records = None;
+        if let Operation::Group { ops, .. } = op {
+            for o in ops {
+                match o {
+                    Operation::InsertTracks { tracks, .. } => {
+                        stores.extend(tracks.iter().map(|t| t.notes.clone()));
+                    }
+                    Operation::Prepared { edit: PreparedEdit::InsertSelected { records: r, .. }, .. } => {
+                        records = Some(r.clone())
+                    }
+                    _ => {}
                 }
-                Operation::Prepared {
-                    edit: PreparedEdit::InsertSelected { records: r, .. },
-                    ..
-                } => records = r,
-                _ => {}
             }
         }
+        let longest = records.iter().flat_map(|r| r.iter()).map(|n| n.duration_ticks).max().unwrap_or(0);
+        Self { stores: Arc::new(stores), records, rev: crate::piano_roll::next_preview_revision(), longest }
     }
-    (stores, records)
 }
 
 impl MergeState {
-    /// Ghosts to draw (only while the dialog's Preview is on).
-    pub fn ghosts(&self) -> Option<MergeGhosts<'_>> {
-        let p = self.prepared.as_ref()?;
-        let (stores, records) = added_parts(&p.operation);
-        Some(MergeGhosts {
-            stores,
-            records,
-            longest: self.longest,
+    pub fn ghosts(&self) -> Option<crate::piano_roll::AddedGhosts<'_>> {
+        let g = self.ghosts.as_ref()?;
+        Some(crate::piano_roll::AddedGhosts {
+            stores: &g.stores,
+            records: g.records.as_ref(),
+            longest: g.longest,
+            rev: g.rev,
         })
     }
 }
@@ -117,11 +102,7 @@ impl MergeState {
 impl PlumSpiritApp {
     /// File → Import MIDI Into Current Track…
     pub(super) fn request_import_into(&mut self, frame: &eframe::Frame, ctx: &egui::Context) {
-        let Some(dest) = self
-            .doc()
-            .and_then(|d| d.track(self.active_track()))
-            .map(|t| t.id())
-        else {
+        let Some(dest) = self.doc().and_then(|d| d.track(self.active_track())).map(|t| t.id()) else {
             return;
         };
         if files::NATIVE_DIALOGS {
@@ -152,16 +133,10 @@ impl PlumSpiritApp {
 
     /// The source file has been read (on a worker).
     pub(super) fn finish_import_into(
-        &mut self,
-        path: PathBuf,
-        dest: TrackId,
-        result: Result<(PlumDocument, ImportSummary), MidiError>,
+        &mut self, path: PathBuf, dest: TrackId, result: Result<(PlumDocument, ImportSummary), MidiError>,
         started: Instant,
     ) {
-        let file = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (source, summary) = match result {
             Ok(r) => r,
             Err(e) => {
@@ -169,11 +144,7 @@ impl PlumSpiritApp {
                 self.tasks.finish(
                     "Import Into Track",
                     started,
-                    if cancelled {
-                        TaskOutcome::Cancelled
-                    } else {
-                        TaskOutcome::Failed
-                    },
+                    if cancelled { TaskOutcome::Cancelled } else { TaskOutcome::Failed },
                 );
                 if e.is_wide_key_file() {
                     // v0.9 §062: only a 256-Key Mode project can take those notes.
@@ -197,23 +168,16 @@ impl PlumSpiritApp {
             .map(|(d, i)| d.track_label(i))
             .unwrap_or_default();
         let cursor = self.transport.position();
-        let cursor_text = self
-            .meter_map()
-            .map(|m| m.describe(cursor))
-            .unwrap_or_else(|| cursor.to_string());
+        let cursor_text = self.meter_map().map(|m| m.describe(cursor)).unwrap_or_else(|| cursor.to_string());
         self.merge = Some(MergeState {
             source: Arc::new(source),
             file: file.clone(),
             dest,
-            options: MergeOptions {
-                mode: MergeMode::AsSubtracks,
-                policy: ConductorPolicy::Keep,
-                at: 0,
-            },
+            options: MergeOptions { mode: MergeMode::AsSubtracks, policy: ConductorPolicy::Keep, at: 0 },
             prepared: None,
             error: None,
             pending: None,
-            longest: 0,
+            ghosts: None,
             read_time: started.elapsed(),
             prep_time: Duration::ZERO,
         });
@@ -242,16 +206,8 @@ impl PlumSpiritApp {
             }
             return;
         };
-        let at = if draft.at_cursor {
-            self.transport.position()
-        } else {
-            0
-        };
-        let wanted = MergeOptions {
-            mode: draft.mode,
-            policy: draft.policy,
-            at,
-        };
+        let at = if draft.at_cursor { self.transport.position() } else { 0 };
+        let wanted = MergeOptions { mode: draft.mode, policy: draft.policy, at };
         let preview_on = draft.preview;
         let Some(dest_doc) = self.open.as_ref().map(|o| o.doc.clone()) else {
             return;
@@ -274,20 +230,15 @@ impl PlumSpiritApp {
                     if *opts == wanted {
                         m.prep_time = took;
                         match r {
-                            Ok(p) => {
-                                let (stores, records) = added_parts(&p.operation);
-                                let mut longest =
-                                    records.iter().map(|r| r.duration_ticks).max().unwrap_or(0);
-                                for s in stores {
-                                    longest = longest.max(s.snapshot().max_duration());
-                                }
-                                m.longest = longest;
+                            Ok((p, ghosts)) => {
+                                m.ghosts = Some(ghosts);
                                 m.options = *opts;
                                 m.prepared = Some(p);
                                 m.error = None;
                             }
                             Err(e) => {
                                 m.prepared = None;
+                                m.ghosts = None;
                                 m.error = Some(e);
                                 m.options = *opts;
                             }
@@ -306,28 +257,26 @@ impl PlumSpiritApp {
         if !up_to_date && m.pending.as_ref().is_none_or(|(o, _)| *o != wanted) {
             // (Re)prepare on a worker; an older preparation's result is ignored.
             m.prepared = None;
+            m.ghosts = None;
             m.error = None;
             let (tx, rx) = channel();
             let source = m.source.clone();
             let dd = dest_doc.clone();
             let ctx2 = ctx.clone();
             let opts = wanted;
-            let _ = std::thread::Builder::new()
-                .name("import-into-prepare".into())
-                .spawn(move || {
-                    let t = Instant::now();
-                    let r = prepare_merge(&dd, dest_index, &source, opts);
-                    let _ = tx.send((r, t.elapsed()));
-                    ctx2.request_repaint();
+            let _ = std::thread::Builder::new().name("import-into-prepare".into()).spawn(move || {
+                let t = Instant::now();
+                let r = prepare_merge(&dd, dest_index, &source, opts).map(|p| {
+                    let ghosts = AddedData::of(&p.operation);
+                    (p, ghosts)
                 });
+                let _ = tx.send((r, t.elapsed()));
+                ctx2.request_repaint();
+            });
             m.pending = Some((opts, rx));
         }
         let busy = m.pending.is_some();
-        let lines = m
-            .prepared
-            .as_ref()
-            .map(|p| p.summary.lines())
-            .unwrap_or_default();
+        let lines = m.prepared.as_ref().map(|p| p.summary.lines()).unwrap_or_default();
         let error = m.error.clone();
         let _ = preview_on;
         if let Some(Dialog::ImportIntoTrack(d)) = self.dialog.as_mut() {
@@ -390,11 +339,7 @@ impl PlumSpiritApp {
                 );
             }
             None => {
-                self.tasks.record(
-                    "Import Into Track",
-                    work + started.elapsed(),
-                    TaskOutcome::Failed,
-                );
+                self.tasks.record("Import Into Track", work + started.elapsed(), TaskOutcome::Failed);
                 self.dialog = None;
             }
         }
@@ -403,11 +348,7 @@ impl PlumSpiritApp {
     /// Cancel: nothing in the project changes.
     pub(super) fn cancel_merge(&mut self) {
         if let Some(m) = self.merge.take() {
-            self.tasks.record(
-                "Import Into Track",
-                m.read_time + m.prep_time,
-                TaskOutcome::Cancelled,
-            );
+            self.tasks.record("Import Into Track", m.read_time + m.prep_time, TaskOutcome::Cancelled);
             m.release();
         }
         let _ = Then::Nothing;
@@ -416,10 +357,9 @@ impl PlumSpiritApp {
 
 #[cfg(test)]
 mod tests {
-    //! L-S46: Import Into Current Track driven through the window's own
-    //! Apply button (pointer events on a whole app frame) with Preview on —
-    //! the dialog docked at the top right, the ghosts drawn under it, the
-    //! Progressor and the F12 overlay shown, as on the owner's PC.
+    //! L-S46: Import Into Current Track driven through the window's own Apply button (pointer events on a whole app
+    //! frame) with Preview on — the dialog docked at the top right, the ghosts drawn under it, the Progressor and the
+    //! F12 overlay shown, as on the owner's PC.
     use super::super::test_support::Harness;
     use super::*;
     use crate::app::commands::Command;
@@ -438,9 +378,7 @@ mod tests {
         }
         t.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
         let mut b = b"MThd\0\0\0\x06\0\x01\0\x02\x01\xE0".to_vec();
-        let tempo = [
-            0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20, 0x00, 0xFF, 0x2F, 0x00,
-        ];
+        let tempo = [0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20, 0x00, 0xFF, 0x2F, 0x00];
         for track in [&tempo[..], &t[..]] {
             b.extend_from_slice(b"MTrk");
             b.extend_from_slice(&(track.len() as u32).to_be_bytes());
@@ -461,20 +399,14 @@ mod tests {
                 )
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         d
     }
 
     /// The centre of the button labelled `text` in a frame's shapes.
     fn button(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<egui::Pos2> {
         shapes.iter().find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => {
-                Some(t.galley.rect.translate(t.pos.to_vec2()).center())
-            }
+            egui::Shape::Text(t) if t.galley.text() == text => Some(t.galley.rect.translate(t.pos.to_vec2()).center()),
             _ => None,
         })
     }
@@ -501,8 +433,7 @@ mod tests {
         h.app.main_view = MainView::PianoRoll;
         let dest = h.doc().track(0).unwrap().id();
         let (src, summary) = plumspirit_engine::midi::import_bytes(&smf(50)).unwrap();
-        h.app
-            .finish_import_into("x.mid".into(), dest, Ok((src, summary)), Instant::now());
+        h.app.finish_import_into("x.mid".into(), dest, Ok((src, summary)), Instant::now());
         let deadline = Instant::now() + Duration::from_secs(60);
         let shapes = loop {
             let shapes = h.app_frame(SIZE, 1.0);
@@ -546,10 +477,7 @@ mod tests {
         let before = h.doc().note_count();
         click(&mut h, at);
         h.app_frame(SIZE, 1.0);
-        assert!(
-            h.app.dialog.is_none(),
-            "preview {preview}: Apply at {at:?} closed the dialog"
-        );
+        assert!(h.app.dialog.is_none(), "preview {preview}: Apply at {at:?} closed the dialog");
         assert_eq!(h.doc().note_count(), before + 50, "preview {preview}");
     }
 
@@ -565,11 +493,9 @@ mod tests {
         }
     }
 
-    /// L-S48 (Windows, 562M notes, Progressor on: the Undo of a 224M-note /
-    /// 700-track Import Into held the UI 12.2 s; Redo 41 ms): Undo and Redo
-    /// of an Import Into hand the analysis to the background — the frame after
-    /// them never patches the removed tracks out of the timeline itself — and
-    /// the settled analysis counts exactly what plays.
+    /// L-S48 (Windows, 562M notes, Progressor on: the Undo of a 224M-note / 700-track Import Into held the UI 12.2 s;
+    /// Redo 41 ms): Undo and Redo of an Import Into hand the analysis to the background — the frame after them never
+    /// patches the removed tracks out of the timeline itself — and the settled analysis counts exactly what plays.
     #[test]
     fn undo_and_redo_of_a_large_import_into_analyse_in_the_background() {
         let mut h = Harness::new(big_doc(4, 50_000, 480));
@@ -580,12 +506,7 @@ mod tests {
         assert_eq!(plain, 200_000);
         let dest = h.doc().track(0).unwrap().id();
         let summary = plumspirit_engine::midi::import_bytes(&smf(1)).unwrap().1;
-        h.app.finish_import_into(
-            "x.mid".into(),
-            dest,
-            Ok((big_doc(30, 20_000, 960), summary)),
-            Instant::now(),
-        );
+        h.app.finish_import_into("x.mid".into(), dest, Ok((big_doc(30, 20_000, 960), summary)), Instant::now());
         let deadline = Instant::now() + Duration::from_secs(120);
         while !h.app.merge.as_ref().is_some_and(|m| m.prepared.is_some()) {
             h.app_frame(SIZE, 1.0);
@@ -600,17 +521,9 @@ mod tests {
             let builds = h.app.analysis.builds_started;
             assert!(h.command(cmd));
             h.app_frame(SIZE, 1.0);
-            assert_eq!(
-                h.app.analysis.builds_started,
-                builds + 1,
-                "{cmd:?}: the update runs in the background"
-            );
+            assert_eq!(h.app.analysis.builds_started, builds + 1, "{cmd:?}: the update runs in the background");
             settle_analysis(&mut h);
-            assert_eq!(
-                h.app.analysis.index().unwrap().total_notes(),
-                total,
-                "{cmd:?}"
-            );
+            assert_eq!(h.app.analysis.index().unwrap().total_notes(), total, "{cmd:?}");
         }
     }
 
@@ -622,27 +535,17 @@ mod tests {
             let recs: Vec<NoteRecord> = (0..per)
                 .map(|n| {
                     let p = 30 + ((n + k as u64) % 40) as u8;
-                    NoteRecord::new(
-                        n * 30,
-                        60,
-                        NoteAttrs::new(p, 90, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                    )
+                    NoteRecord::new(n * 30, 60, NoteAttrs::new(p, 90, 0, 0, NoteOffKind::NoteOff).unwrap())
                 })
                 .collect();
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         d
     }
 
-    /// L-S48 (562M notes on the owner's PC: Apply of a 224M-note Import Into
-    /// held the window 5.4 s, its Undo 12.2 s): the window's frame cost of
-    /// Apply, Undo and Redo of an Import Into, with the persistent undo
-    /// history attached as for an opened MIDI file. Sizes from
-    /// `PLUMSPIRIT_MERGE_COST` = "dest notes,source notes" (default 4M,4M).
+    /// L-S48 (562M notes on the owner's PC: Apply of a 224M-note Import Into held the window 5.4 s, its Undo 12.2 s):
+    /// the window's frame cost of Apply, Undo and Redo of an Import Into, with the persistent undo history attached as
+    /// for an opened MIDI file. Sizes from `PLUMSPIRIT_MERGE_COST` = "dest notes,source notes" (default 4M,4M).
     #[test]
     #[ignore = "timing: cargo test --release -p plumspirit import_into_frame_cost -- --ignored --nocapture"]
     fn import_into_frame_cost() {
@@ -655,20 +558,13 @@ mod tests {
             .unwrap_or((4_000_000, 4_000_000));
         let dir = std::env::temp_dir().join(format!("ps-merge-cost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // Source tracks (`PLUMSPIRIT_MERGE_TRACKS`, default 100; Toilet Story 3
-        // has 700) and the Onion Skin on All Other Tracks with outlines
-        // (`PLUMSPIRIT_MERGE_ONION=1`, the owner's setting in E0089).
-        let st: u64 = std::env::var("PLUMSPIRIT_MERGE_TRACKS")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(100);
+        // Source tracks (`PLUMSPIRIT_MERGE_TRACKS`, default 100; Toilet Story 3 has 700) and the Onion Skin on All
+        // Other Tracks with outlines (`PLUMSPIRIT_MERGE_ONION=1`, the owner's setting in E0089).
+        let st: u64 = std::env::var("PLUMSPIRIT_MERGE_TRACKS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(100);
         let onion = std::env::var("PLUMSPIRIT_MERGE_ONION").is_ok_and(|v| v == "1");
-        // Destination tracks (`PLUMSPIRIT_MERGE_DEST_TRACKS`, default 10; the
-        // owner's 338M-note document had 732).
-        let dt: u64 = std::env::var("PLUMSPIRIT_MERGE_DEST_TRACKS")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(10);
+        // Destination tracks (`PLUMSPIRIT_MERGE_DEST_TRACKS`, default 10; the owner's 338M-note document had 732).
+        let dt: u64 =
+            std::env::var("PLUMSPIRIT_MERGE_DEST_TRACKS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(10);
         let mut h = Harness::new(big_doc(dt as usize, dn / dt, 3840));
         h.app.config_dir = Some(dir.clone());
         let _ = h.app.attach_history(None, None);
@@ -678,16 +574,13 @@ mod tests {
         h.app_frame(SIZE, 1.0);
         h.app.main_view = MainView::PianoRoll;
         if onion {
-            assert!(h.command(Command::Onion(
-                plumspirit_engine::model::OnionMode::AllOthers
-            )));
+            assert!(h.command(Command::Onion(plumspirit_engine::model::OnionMode::AllOthers)));
         }
         let dest = h.doc().track(0).unwrap().id();
         // Converted on import (960 -> 3840 PPQN), as Introverted.mid was.
         let src = big_doc(st as usize, sn / st, 960);
         let summary = plumspirit_engine::midi::import_bytes(&smf(1)).unwrap().1;
-        h.app
-            .finish_import_into("x.mid".into(), dest, Ok((src, summary)), Instant::now());
+        h.app.finish_import_into("x.mid".into(), dest, Ok((src, summary)), Instant::now());
         let deadline = Instant::now() + Duration::from_secs(600);
         loop {
             h.app_frame(SIZE, 1.0);
@@ -721,14 +614,7 @@ mod tests {
         let next: Vec<_> = (0..4).map(|_| frame(&mut h)).collect();
         eprintln!("frame before apply {before:?}; after apply {after_apply:?}; next {next:?}");
         assert_eq!(h.doc().note_count() as u64, dn / dt * dt + sn / st * st);
-        let journal = h
-            .app
-            .open
-            .as_ref()
-            .unwrap()
-            .history
-            .journal()
-            .map(|j| j.disk_bytes());
+        let journal = h.app.open.as_ref().unwrap().history.journal().map(|j| j.disk_bytes());
         settle(&mut h);
         let t = Instant::now();
         h.app.undo();
@@ -740,16 +626,12 @@ mod tests {
         let redo = t.elapsed();
         let after_redo = frame(&mut h);
         settle(&mut h);
-        // Undo, then a new edit: the redo branch (the removed tracks) is
-        // discarded.
+        // Undo, then a new edit: the redo branch (the removed tracks) is discarded.
         h.app.undo();
         settle(&mut h);
         let t = Instant::now();
         let a = NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        h.app.apply_op(Operation::InsertNote {
-            track: 0.into(),
-            record: NoteRecord::new(0, 240, a),
-        });
+        h.app.apply_op(Operation::InsertNote { track: 0.into(), record: NoteRecord::new(0, 240, a) });
         let discard = t.elapsed();
         let after_discard = frame(&mut h);
         eprintln!(

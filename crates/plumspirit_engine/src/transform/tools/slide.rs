@@ -1,19 +1,14 @@
-//! Slide / Portamento (EXPERIMENTAL, MIDI-compatible). Standard MIDI has no
-//! slide notes, so a glide is rendered as **pitch-bend events** on the note's
-//! MIDI channel: the bend starts at the interval from the previous pitch and
-//! returns to the centre over the glide time while the note sounds at its own
-//! pitch. The bend range is assumed (default ±2 semitones) or written with RPN 0.
-//! Pitch bend acts on the whole channel: other notes sounding on it during a
-//! glide bend too (function 9 finds those conflicts).
+//! Slide / Portamento (EXPERIMENTAL, MIDI-compatible). Standard MIDI has no slide notes, so a glide is rendered as
+//! **pitch-bend events** on the note's MIDI channel: the bend starts at the interval from the previous pitch and
+//! returns to the centre over the glide time while the note sounds at its own pitch. The bend range is assumed (default
+//! ±2 semitones) or written with RPN 0. Pitch bend acts on the whole channel: other notes sounding on it during a glide
+//! bend too (function 9 finds those conflicts).
 //!
-//! v0.9 (V09-S35 step 6): eleven functions declared by id (TOOL_CATALOG
-//! `slide` n01 … n11). With any of them on, the kernel plans every bend
-//! first — glide sources (n06, n09), the interval window (n02), real-time
-//! glide times (n01), bend chains (n07), release bends (n03), bend trills
-//! (n04) and controller envelopes (n05) as *bend units* in semitones — then
-//! moves units to free channels (n10), chooses bend ranges (n08), writes
-//! the events and thins them (n11). With every one off it is the v0.8
-//! kernel (docs/TRANSFORM_ENGINE.md "Slide / Portamento").
+//! v0.9 (V09-S35 step 6): eleven functions declared by id (TOOL_CATALOG `slide` n01 … n11). With any of them on, the
+//! kernel plans every bend first — glide sources (n06, n09), the interval window (n02), real-time glide times (n01),
+//! bend chains (n07), release bends (n03), bend trills (n04) and controller envelopes (n05) as *bend units* in
+//! semitones — then moves units to free channels (n10), chooses bend ranges (n08), writes the events and thins them
+//! (n11). With every one off it is the v0.8 kernel (docs/TRANSFORM_ENGINE.md "Slide / Portamento").
 
 use super::super::boundary::{self, PitchPolicy};
 use super::super::output::Lane;
@@ -25,21 +20,16 @@ use super::super::shared::tempo_time::TempoTime;
 use super::super::sweep::{PerLevel, Rebuild, swept_ticks_max};
 use super::super::{Ctx, Growth, Kernel, Output, Source, TNote, TransformError};
 use super::{Contextual, NOTE_VALUES, boxed, note_value, warp};
+use crate::transform::shared::fast_hash::{FastMap, FastSet};
 
-pub const SLIDE: ToolDef = ToolDef {
-    id: "slide",
-    spec: slide_spec,
-    build: slide_build,
-};
+pub const SLIDE: ToolDef = ToolDef { id: "slide", spec: slide_spec, build: slide_build };
 
 const SLIDE_DIRS: &[&str] = &["Up", "Down", "Both"];
 const SLIDE_RELEASES: &[&str] = &["Fall", "Doit", "Scoop"];
 const SLIDE_WAVES: &[&str] = &["Square", "Triangle", "Sine"];
 const SLIDE_CCS: &[&str] = &["CC 1 modulation", "CC 7 volume", "CC 11 expression"];
 const SLIDE_SOURCES: &[&str] = &[
-    "The nearest previous pitch",
-    "The previous note on the subchannel",
-    "The previous note on the track",
+    "The nearest previous pitch", "The previous note on the subchannel", "The previous note on the track",
     "The highest previous voice",
 ];
 const SLIDE_RECENTRE: &[&str] = &["When the range runs out", "At rests", "Both"];
@@ -54,19 +44,10 @@ const SLIDE_HELP: &[(&str, &str)] = &[
         "from",
         "Where each glide starts: the previous selected note on the same channel, or a fixed interval from the note.",
     ),
-    (
-        "interval",
-        "For Fixed Interval: how many semitones from the note the glide starts (− = from below).",
-    ),
-    (
-        "time",
-        "How long each glide takes, as a note value, ending at the note's start.",
-    ),
+    ("interval", "For Fixed Interval: how many semitones from the note the glide starts (− = from below)."),
+    ("time", "How long each glide takes, as a note value, ending at the note's start."),
     ("time.ticks", "For Custom: the glide time, in ticks."),
-    (
-        "steps",
-        "How many pitch-bend points each glide writes (more = smoother, more events).",
-    ),
+    ("steps", "How many pitch-bend points each glide writes (more = smoother, more events)."),
     (
         "range",
         "The synthesizer's pitch-bend range in semitones, used to compute the bend values (2 for most General MIDI players).",
@@ -75,123 +56,48 @@ const SLIDE_HELP: &[(&str, &str)] = &[
         "rpn",
         "Writes the bend range (RPN 0) on each channel before its first glide, so the synthesizer uses the same range.",
     ),
-    (
-        "a1",
-        "Glides at an even speed from the start pitch to the note.",
-    ),
-    (
-        "a2",
-        "Glides along a curve that moves fast first and slows into the note (or the reverse).",
-    ),
-    (
-        "a2.amount",
-        "+ moves quickly at first and eases into the note; − starts slowly and speeds up; 0 = even.",
-    ),
+    ("a1", "Glides at an even speed from the start pitch to the note."),
+    ("a2", "Glides along a curve that moves fast first and slows into the note (or the reverse)."),
+    ("a2.amount", "+ moves quickly at first and eases into the note; − starts slowly and speeds up; 0 = even."),
     ("a3", "Glides along your own drawn curve."),
-    (
-        "a3.curve",
-        "The glide's pitch over its time (0 = the start pitch, 1 = the note).",
-    ),
-    (
-        "a4",
-        "Glides through a series of pitches on the way to the note.",
-    ),
-    (
-        "a4.nodes",
-        "The pitches passed through, in semitones from the target note, in order.",
-    ),
-    (
-        "a5",
-        "Glides in steps of whole semitones (or larger) instead of smoothly.",
-    ),
+    ("a3.curve", "The glide's pitch over its time (0 = the start pitch, 1 = the note)."),
+    ("a4", "Glides through a series of pitches on the way to the note."),
+    ("a4.nodes", "The pitches passed through, in semitones from the target note, in order."),
+    ("a5", "Glides in steps of whole semitones (or larger) instead of smoothly."),
     ("a5.res", "The size of each step, in semitones."),
-    (
-        "a6",
-        "Overshoots the note slightly and settles back onto it.",
-    ),
-    (
-        "a6.cents",
-        "How far past the note the glide goes, in cents.",
-    ),
+    ("a6", "Overshoots the note slightly and settles back onto it."),
+    ("a6.cents", "How far past the note the glide goes, in cents."),
     ("a7", "Adds vibrato while gliding."),
     ("a7.cents", "The vibrato's depth, in cents."),
     ("a7.rate", "The vibrato's speed, in cycles per beat."),
     ("a8", "Uses a different bend range for each subchannel."),
-    (
-        "a8.ranges",
-        "The bend range for each subchannel in turn, in semitones; the list repeats.",
-    ),
-    (
-        "a9",
-        "Detects glides that would also bend other notes sounding on the same channel.",
-    ),
-    (
-        "a9.mode",
-        "Skip those glides, or shorten them so they end before the other note starts.",
-    ),
-    (
-        "a10",
-        "Writes the glide as short chromatic notes instead of pitch bends.",
-    ),
+    ("a8.ranges", "The bend range for each subchannel in turn, in semitones; the list repeats."),
+    ("a9", "Detects glides that would also bend other notes sounding on the same channel."),
+    ("a9.mode", "Skip those glides, or shorten them so they end before the other note starts."),
+    ("a10", "Writes the glide as short chromatic notes instead of pitch bends."),
     ("a10.len", "No step note is shorter than this, in ticks."),
-    (
-        "n01",
-        "Times each glide in milliseconds, longer for bigger intervals, whatever the tempo.",
-    ),
+    ("n01", "Times each glide in milliseconds, longer for bigger intervals, whatever the tempo."),
     ("n01.ms", "The base glide time, in milliseconds."),
-    (
-        "n01.per",
-        "Added to the glide time for every semitone of the interval, in milliseconds.",
-    ),
+    ("n01.per", "Added to the glide time for every semitone of the interval, in milliseconds."),
     ("n01.lo", "No glide is shorter than this, in milliseconds."),
     ("n01.hi", "No glide is longer than this, in milliseconds."),
-    (
-        "n02",
-        "Glides only between notes whose interval lies in a range.",
-    ),
+    ("n02", "Glides only between notes whose interval lies in a range."),
     ("n02.lo", "The smallest interval glided, in semitones."),
     ("n02.hi", "The largest interval glided, in semitones."),
     ("n02.dir", "Glide only upward, only downward, or both ways."),
-    (
-        "n03",
-        "Adds a bend at the end of each note: a fall, a doit or a scoop.",
-    ),
-    (
-        "n03.kind",
-        "Fall bends down at the end; Doit bends up at the end; Scoop bends up into the note's start.",
-    ),
+    ("n03", "Adds a bend at the end of each note: a fall, a doit or a scoop."),
+    ("n03.kind", "Fall bends down at the end; Doit bends up at the end; Scoop bends up into the note's start."),
     ("n03.depth", "How far the release bend goes, in semitones."),
     ("n03.time", "How much of the note the release bend takes."),
-    (
-        "n03.shape",
-        "The bend's shape over its time (0 = none, 1 = the full depth).",
-    ),
-    (
-        "n04",
-        "Trills by bending quickly between the note and another pitch.",
-    ),
-    (
-        "n04.interval",
-        "The other pitch of the trill, in semitones from the note.",
-    ),
+    ("n03.shape", "The bend's shape over its time (0 = none, 1 = the full depth)."),
+    ("n04", "Trills by bending quickly between the note and another pitch."),
+    ("n04.interval", "The other pitch of the trill, in semitones from the note."),
     ("n04.rate", "How many trill alternations per beat."),
-    (
-        "n04.wave",
-        "The trill's shape: a square (jumps), a triangle (straight slides) or a sine (smooth).",
-    ),
-    (
-        "n04.delay",
-        "How long, in ticks, the note is held before the trill starts.",
-    ),
-    (
-        "n05",
-        "Writes a controller envelope along each glide (modulation, volume or expression).",
-    ),
+    ("n04.wave", "The trill's shape: a square (jumps), a triangle (straight slides) or a sine (smooth)."),
+    ("n04.delay", "How long, in ticks, the note is held before the trill starts."),
+    ("n05", "Writes a controller envelope along each glide (modulation, volume or expression)."),
     ("n05.cc", "The controller written."),
-    (
-        "n05.curve",
-        "The controller's value over the glide (0 = Envelope Low, 1 = Envelope High).",
-    ),
+    ("n05.curve", "The controller's value over the glide (0 = Envelope Low, 1 = Envelope High)."),
     ("n05.lo", "The controller value at the curve's bottom."),
     ("n05.hi", "The controller value at the curve's top."),
     ("n06", "Chooses which earlier note each glide starts from."),
@@ -199,69 +105,24 @@ const SLIDE_HELP: &[(&str, &str)] = &[
         "n06.from",
         "The nearest previous pitch, the previous note on the same subchannel, the previous note on the track, or the highest previous voice.",
     ),
-    (
-        "n06.window",
-        "How far back, in ticks, the source note is searched for.",
-    ),
-    (
-        "n07",
-        "Chains glides on one bend so successive notes slide from one to the next, re-centering when needed.",
-    ),
-    (
-        "n07.recentre",
-        "When the bend resets to the center: when the bend range runs out, at rests, or both.",
-    ),
-    (
-        "n07.rest",
-        "A rest at least this long, in ticks, counts for re-centering.",
-    ),
-    (
-        "n08",
-        "Chooses the bend range each glide needs and writes it (RPN 0), up to a limit.",
-    ),
+    ("n06.window", "How far back, in ticks, the source note is searched for."),
+    ("n07", "Chains glides on one bend so successive notes slide from one to the next, re-centering when needed."),
+    ("n07.recentre", "When the bend resets to the center: when the bend range runs out, at rests, or both."),
+    ("n07.rest", "A rest at least this long, in ticks, counts for re-centering."),
+    ("n08", "Chooses the bend range each glide needs and writes it (RPN 0), up to a limit."),
     ("n08.max", "The largest bend range allowed, in semitones."),
-    (
-        "n08.write",
-        "Write the range once per channel, or before each change.",
-    ),
+    ("n08.write", "Write the range once per channel, or before each change."),
     ("n09", "Glides chords voice by voice into the next chord."),
-    (
-        "n09.by",
-        "Match each voice to the next chord's voice of the same rank, or to its nearest pitch.",
-    ),
-    (
-        "n09.max",
-        "Voices farther apart than this, in semitones, do not glide.",
-    ),
-    (
-        "n09.tol",
-        "Notes that start within this many ticks of each other count as one chord.",
-    ),
-    (
-        "n10",
-        "Moves gliding notes to channels of their own, so their bends never affect other notes.",
-    ),
+    ("n09.by", "Match each voice to the next chord's voice of the same rank, or to its nearest pitch."),
+    ("n09.max", "Voices farther apart than this, in semitones, do not glide."),
+    ("n09.tol", "Notes that start within this many ticks of each other count as one chord."),
+    ("n10", "Moves gliding notes to channels of their own, so their bends never affect other notes."),
     ("n10.pool", "The MIDI channels that may be used."),
-    (
-        "n10.policy",
-        "How channels are handed out: in turn, least recently used, or one per subchannel.",
-    ),
-    (
-        "n10.ch10",
-        "Skip channel 10 (drums in General MIDI) or use it like the others.",
-    ),
-    (
-        "n10.tail",
-        "How long, in ticks, a channel stays reserved after its note ends (for release tails).",
-    ),
-    (
-        "n11",
-        "Removes bend events that change the pitch too little to matter, to keep the file light.",
-    ),
-    (
-        "n11.cents",
-        "A bend point is kept only if dropping it would put the pitch off by more than this, in cents.",
-    ),
+    ("n10.policy", "How channels are handed out: in turn, least recently used, or one per subchannel."),
+    ("n10.ch10", "Skip channel 10 (drums in General MIDI) or use it like the others."),
+    ("n10.tail", "How long, in ticks, a channel stays reserved after its note ends (for release tails)."),
+    ("n11", "Removes bend events that change the pitch too little to matter, to keep the file light."),
+    ("n11.cents", "A bend point is kept only if dropping it would put the pitch off by more than this, in cents."),
     ("n11.rate", "The most bend events per second on a channel."),
 ];
 
@@ -270,10 +131,7 @@ fn slide_spec() -> ToolSpec {
         choice(
             "from",
             "Glide from",
-            &[
-                "The previous selected note on the channel",
-                "A fixed interval below / above",
-            ],
+            &["The previous selected note on the channel", "A fixed interval below / above"],
             0,
         ),
         int("interval", "Fixed interval (semitones)", -48, 48, -2),
@@ -281,31 +139,14 @@ fn slide_spec() -> ToolSpec {
         ticks("time.ticks", "Custom glide time (ticks)", 1, 1 << 40, 120),
         int("steps", "Bend points per glide", 2, 256, 16),
         int("range", "Bend range (± semitones)", 1, 48, 2),
-        flag(
-            "rpn",
-            "Write the bend range (RPN 0) on each channel before the first glide",
-            false,
-        ),
+        flag("rpn", "Write the bend range (RPN 0) on each channel before the first glide", false),
         adv_switch(1, "Linear glide"),
         adv_switch(2, "Exponential glide"),
         float("a2.amount", "Curvature", -100.0, 100.0, 70.0, "%").adv(2),
         adv_switch(3, "Custom curve"),
-        curve(
-            "a3.curve",
-            "Glide (0 = start pitch, 1 = target)",
-            Curve::line(0.0, 1.0),
-        )
-        .adv(3),
+        curve("a3.curve", "Glide (0 = start pitch, 1 = target)", Curve::line(0.0, 1.0)).adv(3),
         adv_switch(4, "Multi-node path"),
-        list(
-            "a4.nodes",
-            "Path nodes (semitones from the target)",
-            -48,
-            48,
-            16,
-            &[3, -1],
-        )
-        .adv(4),
+        list("a4.nodes", "Path nodes (semitones from the target)", -48, 48, 16, &[3, -1]).adv(4),
         adv_switch(5, "Quantized stepped glide"),
         int("a5.res", "Step (semitones)", 1, 12, 1).adv(5),
         adv_switch(6, "Overshoot and return"),
@@ -314,15 +155,7 @@ fn slide_spec() -> ToolSpec {
         int("a7.cents", "Depth (cents)", 1, 200, 30).adv(7),
         float("a7.rate", "Rate (cycles per beat)", 0.25, 32.0, 4.0, "").adv(7),
         adv_switch(8, "Per-subchannel bend range"),
-        list(
-            "a8.ranges",
-            "Bend range by subchannel position",
-            1,
-            48,
-            4096,
-            &[2, 12],
-        )
-        .adv(8),
+        list("a8.ranges", "Bend range by subchannel position", 1, 48, 4096, &[2, 12]).adv(8),
         adv_switch(9, "Polyphonic conflict detection"),
         choice(
             "a9.mode",
@@ -346,19 +179,8 @@ fn slide_spec() -> ToolSpec {
         flag("n03", "Release bends", false),
         choice("n03.kind", "Release bend", SLIDE_RELEASES, 0),
         int("n03.depth", "Release depth (semitones)", 1, 48, 2),
-        float(
-            "n03.time",
-            "Release time",
-            1.0,
-            100.0,
-            25.0,
-            "% of the note",
-        ),
-        curve(
-            "n03.shape",
-            "Release shape (0 = none, 1 = the depth)",
-            Curve::line(0.0, 1.0),
-        ),
+        float("n03.time", "Release time", 1.0, 100.0, 25.0, "% of the note"),
+        curve("n03.shape", "Release shape (0 = none, 1 = the depth)", Curve::line(0.0, 1.0)),
         flag("n04", "Bend trill", false),
         int("n04.interval", "Trill interval (semitones)", -12, 12, 2),
         float("n04.rate", "Trill rate (per beat)", 0.25, 64.0, 4.0, ""),
@@ -366,23 +188,12 @@ fn slide_spec() -> ToolSpec {
         ticks("n04.delay", "Trill delay (ticks)", 0, 1 << 40, 0),
         flag("n05", "Expression envelope", false),
         choice("n05.cc", "Envelope controller", SLIDE_CCS, 2),
-        curve(
-            "n05.curve",
-            "Envelope over the glide (0 = low, 1 = high)",
-            Curve::line(0.0, 1.0),
-        )
-        .overshoot(),
+        curve("n05.curve", "Envelope over the glide (0 = low, 1 = high)", Curve::line(0.0, 1.0)).overshoot(),
         int("n05.lo", "Envelope low", 0, 127, 64),
         int("n05.hi", "Envelope high", 0, 127, 127),
         flag("n06", "Glide source", false),
         choice("n06.from", "Glide starts from", SLIDE_SOURCES, 0),
-        ticks(
-            "n06.window",
-            "Source search window (ticks)",
-            0,
-            1 << 40,
-            960,
-        ),
+        ticks("n06.window", "Source search window (ticks)", 0, 1 << 40, 960),
         flag("n07", "Bend chain", false),
         choice("n07.recentre", "Re-center", SLIDE_RECENTRE, 0),
         ticks("n07.rest", "Rest (ticks)", 1, 1 << 40, 240),
@@ -394,14 +205,7 @@ fn slide_spec() -> ToolSpec {
         int("n09.max", "Largest voice glide (semitones)", 1, 48, 7),
         ticks("n09.tol", "Chord tolerance (ticks)", 0, 1 << 40, 10),
         flag("n10", "Channel allocation", false),
-        list(
-            "n10.pool",
-            "Channel pool (1 – 16)",
-            1,
-            16,
-            16,
-            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
-        ),
+        list("n10.pool", "Channel pool (1 – 16)", 1, 16, 16, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
         choice("n10.policy", "Allocation", SLIDE_POLICIES, 0),
         choice("n10.ch10", "Channel 10", SLIDE_CH10, 0),
         ticks("n10.tail", "Release tail (ticks)", 0, 1 << 40, 120),
@@ -418,15 +222,8 @@ fn slide_spec() -> ToolSpec {
         summary: "EXPERIMENTAL. Glides into each selected note from the previous one (or a fixed interval), written as pitch-bend events on the note's MIDI channel; the notes stay as they are.",
         params: p,
         advanced: vec![
-            "Linear glide",
-            "Exponential glide",
-            "Custom curve",
-            "Multi-node path",
-            "Quantized stepped glide",
-            "Overshoot and return",
-            "Vibrato on glide",
-            "Per-subchannel bend range",
-            "Polyphonic conflict detection",
+            "Linear glide", "Exponential glide", "Custom curve", "Multi-node path", "Quantized stepped glide",
+            "Overshoot and return", "Vibrato on glide", "Per-subchannel bend range", "Polyphonic conflict detection",
             "Render as note steps",
         ],
         functions: [
@@ -452,9 +249,7 @@ fn slide_spec() -> ToolSpec {
 
 /// Bend value for `semis` semitones at bend range `range`.
 fn bend(semis: f64, range: f64) -> i64 {
-    (8192.0 + semis / range * 8192.0)
-        .round()
-        .clamp(0.0, 16_383.0) as i64
+    (8192.0 + semis / range * 8192.0).round().clamp(0.0, 16_383.0) as i64
 }
 
 /// The glide's path and shape ([a1] – [a6]).
@@ -483,9 +278,8 @@ impl GlideShape {
         }
     }
 
-    /// Offset from the target (semitones) at glide position `u` ∈ [0, 1] of
-    /// a glide from `interval` semitones away: the path `interval`, the
-    /// nodes, 0, along the shape.
+    /// Offset from the target (semitones) at glide position `u` ∈ [0, 1] of a glide from `interval` semitones away: the
+    /// path `interval`, the nodes, 0, along the shape.
     fn offset(&self, interval: f64, u: f64) -> f64 {
         let len = self.nodes.len() + 2;
         let at = |k: usize| -> f64 {
@@ -514,10 +308,7 @@ impl GlideShape {
 
     /// The largest node distance ([a4]).
     fn nodes_max(&self) -> f64 {
-        self.nodes
-            .iter()
-            .map(|&x| (x as f64).abs())
-            .fold(0.0, f64::max)
+        self.nodes.iter().map(|&x| (x as f64).abs()).fold(0.0, f64::max)
     }
 
     /// The farthest the path goes beyond its interval (overshoot, nodes).
@@ -535,14 +326,12 @@ struct SlideNew {
     window: Option<(i64, i64, usize)>,
     /// n03: kind (0 fall, 1 doit, 2 scoop), depth, share 0 – 1, shape.
     release: Option<(usize, i64, f64, Curve)>,
-    /// n04: interval, rate per beat, wave (0 square, 1 triangle, 2 sine),
-    /// delay ticks.
+    /// n04: interval, rate per beat, wave (0 square, 1 triangle, 2 sine), delay ticks.
     trill: Option<(i64, f64, usize, u64)>,
     /// n05: controller number, curve, low, high.
     env: Option<(u8, Curve, i64, i64)>,
-    /// n06: source (0 nearest previous pitch, 1 previous on the
-    /// subchannel, 2 previous on the track, 3 highest previous voice),
-    /// window ticks.
+    /// n06: source (0 nearest previous pitch, 1 previous on the subchannel, 2 previous on the track, 3 highest previous
+    /// voice), window ticks.
     source: Option<(usize, u64)>,
     /// n07: re-centre (0 range, 1 rests, 2 both), rest ticks.
     chain: Option<(usize, u64)>,
@@ -577,21 +366,15 @@ impl SlideNew {
 
 fn slide_new(p: &Params) -> SlideNew {
     let ms = |k: &str| p.float(k).max(0.0);
-    let mut pool: Vec<u8> = p
-        .list("n10.pool")
-        .iter()
-        .filter(|&&c| (1..=16).contains(&c))
-        .map(|&c| (c - 1) as u8)
-        .collect();
+    let mut pool: Vec<u8> =
+        p.list("n10.pool").iter().filter(|&&c| (1..=16).contains(&c)).map(|&c| (c - 1) as u8).collect();
     if p.choice("n10.ch10") == 0 {
         pool.retain(|&c| c != 9);
     }
     pool.sort_unstable();
     pool.dedup();
     SlideNew {
-        rt: p
-            .flag("n01")
-            .then(|| (ms("n01.ms"), ms("n01.per"), ms("n01.lo"), ms("n01.hi"))),
+        rt: p.flag("n01").then(|| (ms("n01.ms"), ms("n01.per"), ms("n01.lo"), ms("n01.hi"))),
         window: p.flag("n02").then(|| {
             let (a, b) = (p.int("n02.lo"), p.int("n02.hi"));
             (a.min(b), a.max(b), p.choice("n02.dir"))
@@ -605,12 +388,7 @@ fn slide_new(p: &Params) -> SlideNew {
             )
         }),
         trill: p.flag("n04").then(|| {
-            (
-                p.int("n04.interval"),
-                p.float("n04.rate").clamp(0.25, 64.0),
-                p.choice("n04.wave"),
-                p.ticks("n04.delay"),
-            )
+            (p.int("n04.interval"), p.float("n04.rate").clamp(0.25, 64.0), p.choice("n04.wave"), p.ticks("n04.delay"))
         }),
         env: p.flag("n05").then(|| {
             (
@@ -620,41 +398,19 @@ fn slide_new(p: &Params) -> SlideNew {
                 p.int("n05.hi").clamp(0, 127),
             )
         }),
-        source: p
-            .flag("n06")
-            .then(|| (p.choice("n06.from"), p.ticks("n06.window"))),
-        chain: p
-            .flag("n07")
-            .then(|| (p.choice("n07.recentre"), p.ticks("n07.rest").max(1))),
-        auto_range: p
-            .flag("n08")
-            .then(|| (p.int("n08.max").max(1), p.choice("n08.write") == 1)),
-        voices: p.flag("n09").then(|| {
-            (
-                p.choice("n09.by") == 1,
-                p.int("n09.max").max(1),
-                p.ticks("n09.tol"),
-            )
-        }),
+        source: p.flag("n06").then(|| (p.choice("n06.from"), p.ticks("n06.window"))),
+        chain: p.flag("n07").then(|| (p.choice("n07.recentre"), p.ticks("n07.rest").max(1))),
+        auto_range: p.flag("n08").then(|| (p.int("n08.max").max(1), p.choice("n08.write") == 1)),
+        voices: p.flag("n09").then(|| (p.choice("n09.by") == 1, p.int("n09.max").max(1), p.ticks("n09.tol"))),
         alloc_on: p.flag("n10"),
         alloc: (pool, p.choice("n10.policy"), p.ticks("n10.tail")),
-        thin: p.flag("n11").then(|| {
-            (
-                p.int("n11.cents").max(1) as f64 / 100.0,
-                p.int("n11.rate").max(1) as u64,
-            )
-        }),
+        thin: p.flag("n11").then(|| (p.int("n11.cents").max(1) as f64 / 100.0, p.int("n11.rate").max(1) as u64)),
     }
 }
 
-/// The context the v0.9 functions read (V09-S35): with n06, n09 or n10 on,
-/// the unselected notes sounding from a search window / release tail before
-/// the selection (the v0.8 context starts at the selection).
-pub fn slide_prepare(
-    doc: &crate::model::PlumDocument,
-    p: &Params,
-    src: &mut Source,
-) -> Result<(), TransformError> {
+/// The context the v0.9 functions read (V09-S35): with n06, n09 or n10 on, the unselected notes sounding from a search
+/// window / release tail before the selection (the v0.8 context starts at the selection).
+pub fn slide_prepare(doc: &crate::model::PlumDocument, p: &Params, src: &mut Source) -> Result<(), TransformError> {
     if src.stats.is_empty() || !(p.flag("n06") || p.flag("n09") || p.flag("n10")) {
         return Ok(());
     }
@@ -689,10 +445,9 @@ struct SlideCfg {
     ppq: u64,
     ctx: Ctx,
     new: SlideNew,
-    /// With Control Sweeps and a v0.9 function on (E0422; every target is
-    /// a function's control): what each level's settings are built from —
-    /// each note's glide, release, trill, envelope and source window and
-    /// each bend point's thinning error are its level's, in one run.
+    /// With Control Sweeps and a v0.9 function on (E0422; every target is a function's control): what each level's
+    /// settings are built from — each note's glide, release, trill, envelope and source window and each bend point's
+    /// thinning error are its level's, in one run.
     swept: Option<std::sync::Arc<Rebuild>>,
 }
 
@@ -708,22 +463,12 @@ fn slide_cfg(p: &Params, b: &BuildCtx) -> SlideCfg {
             linear: p.adv(1),
             expo: p.adv(2).then(|| -3.93 * p.float("a2.amount") / 100.0),
             custom: p.adv(3).then(|| p.curve("a3.curve")),
-            nodes: if p.adv(4) {
-                p.list("a4.nodes")
-            } else {
-                Vec::new()
-            },
+            nodes: if p.adv(4) { p.list("a4.nodes") } else { Vec::new() },
             quant: p.adv(5).then(|| p.int("a5.res").max(1)),
             over: p.adv(6).then(|| p.int("a6.cents") as f64 / 100.0),
         },
-        vib: p
-            .adv(7)
-            .then(|| (p.int("a7.cents") as f64 / 100.0, p.float("a7.rate"))),
-        sub_ranges: if p.adv(8) {
-            p.list("a8.ranges")
-        } else {
-            Vec::new()
-        },
+        vib: p.adv(7).then(|| (p.int("a7.cents") as f64 / 100.0, p.float("a7.rate"))),
+        sub_ranges: if p.adv(8) { p.list("a8.ranges") } else { Vec::new() },
         conflict: p.adv(9).then(|| p.choice("a9.mode")),
         as_notes: p.adv(10).then(|| p.int("a10.len").max(1) as u64),
         ppq: b.ctx.ppq.max(1),
@@ -733,76 +478,23 @@ fn slide_cfg(p: &Params, b: &BuildCtx) -> SlideCfg {
     }
 }
 
-/// The v0.9 functions' own points (written even with [a10]).
-fn slide_new_events(cfg: &SlideCfg, b: &BuildCtx) -> u64 {
-    let count = b.stats.count as u64;
-    let new = &cfg.new;
-    let mut new_events = 0u64;
-    if new.any() {
-        // Release bends, envelopes, range writes and chain re-centres per
-        // note; trill points over the notes' lengths.
-        let mut per_note = 0u64;
-        if new.release.is_some() {
-            per_note += cfg.steps + 2;
-        }
-        if new.env.is_some() {
-            per_note += cfg.steps;
-        }
-        if new.auto_range.is_some() || new.chain.is_some() {
-            per_note += 5;
-        }
-        if let Some((_, rate, wave, _)) = new.trill {
-            let pts = if wave == 0 { 2.0 } else { TRILL_POINTS as f64 };
-            let cycles = b.stats.sum_dur as f64 * rate / cfg.ppq as f64;
-            new_events =
-                new_events.saturating_add(((cycles * pts) as u64).saturating_add(3 * count));
-        }
-        new_events = new_events.saturating_add(count.saturating_mul(per_note));
-    }
-    new_events
-}
-
 fn slide_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, TransformError> {
     let mut cfg = slide_cfg(p, b);
     let count = b.stats.count as u64;
-    let per_glide = cfg.steps + 8 + cfg.vib.map_or(0, |_| 256);
-    let total_events = count.saturating_mul(per_glide);
-    let mut new_events = slide_new_events(&cfg, b);
     if cfg.new.any() {
-        // With Control Sweeps (E0422) each note takes its level's settings;
-        // the bound is the largest over the swept ranges' corners (the
-        // trill rate). With every function off they drive nothing: v0.8.
+        // With Control Sweeps (E0422) each note takes its level's settings.
+        // With every function off they drive nothing: v0.8.
         cfg.swept = Rebuild::of(p, b);
-        if let Some(rb) = &cfg.swept {
-            for c in rb.corners(b.ctx, slide_cfg) {
-                new_events = new_events.max(slide_new_events(&c, b));
-            }
-        }
     }
     let new = &cfg.new;
     let notes_bound = match cfg.as_notes {
         Some(_) => count.saturating_mul(98),
         None => count,
     };
-    let total_events = if cfg.as_notes.is_none() {
-        total_events.saturating_add(new_events)
-    } else {
-        new_events
-    };
-    if total_events > super::super::output::MAX_EVENTS as u64 {
-        return Err(TransformError::TooLarge(format!(
-            "The glides would write about {} pitch-bend events; select fewer notes or use fewer bend points.",
-            crate::midi::group_digits(total_events)
-        )));
-    }
     let v09 = new.any();
     boxed(Contextual {
         f: move |src: &Source, out: &mut Output| {
-            if v09 {
-                cfg.run_v09(src, out)
-            } else {
-                cfg.run_v08(src, out)
-            }
+            if v09 { cfg.run_v09(src, out) } else { cfg.run_v08(src, out) }
         },
         growth: Growth::Generate(notes_bound),
         estimate: Some(notes_bound),
@@ -844,9 +536,8 @@ struct Unit {
     alloc: bool,
     /// The anchor pitch notes of a chain are played at (n07).
     anchor: Option<u8>,
-    /// The farthest its bends may go (semitones): v0.8's rule — the
-    /// interval + overshoot + the largest node + vibrato depth — and the
-    /// release depth and trill interval.
+    /// The farthest its bends may go (semitones): v0.8's rule — the interval + overshoot + the largest node + vibrato
+    /// depth — and the release depth and trill interval.
     bound: f64,
 }
 
@@ -859,16 +550,12 @@ struct GlidePlan {
 }
 
 impl SlideCfg {
-    /// The v0.8 range of note `n` (the bend range, or [a8] by its
-    /// subchannel position).
+    /// The v0.8 range of note `n` (the bend range, or [a8] by its subchannel position).
     fn range_of(&self, src: &Source, n: &TNote) -> f64 {
         let r = if self.sub_ranges.is_empty() {
             self.range
         } else {
-            let k = src
-                .track(n.track)
-                .and_then(|t| t.sub_index(n.sub))
-                .unwrap_or(0);
+            let k = src.track(n.track).and_then(|t| t.sub_index(n.sub)).unwrap_or(0);
             self.sub_ranges[k % self.sub_ranges.len()].max(1)
         };
         r as f64
@@ -876,8 +563,7 @@ impl SlideCfg {
 
     /// The v0.8 kernel (every v0.9 function off).
     fn run_v08(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
-        let (fixed, time, steps, range, rpn) =
-            (self.fixed, self.time, self.steps, self.range, self.rpn);
+        let (fixed, time, steps, range, rpn) = (self.fixed, self.time, self.steps, self.range, self.rpn);
         let (vib, conflict, as_notes, ppq) = (self.vib, self.conflict, self.as_notes, self.ppq);
         let ns = &src.notes;
         // Previous selected note per (track, channel).
@@ -892,17 +578,12 @@ impl SlideCfg {
                 prev[w[1]] = prev[w[0]];
             }
         }
-        // Every note sounding on a channel (selection + context), for
-        // conflicts.
-        let mut sounding: Vec<(u16, u8, u64, u64)> = ns
-            .iter()
-            .chain(src.context.iter())
-            .map(|n| (n.track, n.ch, n.start, n.end()))
-            .collect();
+        // Every note sounding on a channel (selection + context), for conflicts.
+        let mut sounding: Vec<(u16, u8, u64, u64)> =
+            ns.iter().chain(src.context.iter()).map(|n| (n.track, n.ch, n.start, n.end())).collect();
         sounding.sort_unstable();
         let others_during = |n: &TNote, a: u64, b2: u64| -> Option<u64> {
-            // Earliest start (≥ a) of a conflicting window, or a when a note
-            // other than `n` sounds at a.
+            // Earliest start (≥ a) of a conflicting window, or a when a note other than `n` sounds at a.
             let lo = sounding.partition_point(|x| (x.0, x.1) < (n.track, n.ch));
             let hi = sounding.partition_point(|x| (x.0, x.1) <= (n.track, n.ch));
             let mut first: Option<u64> = None;
@@ -925,13 +606,7 @@ impl SlideCfg {
         for (i, n) in ns.iter().enumerate() {
             out.set_dim(0);
             if as_notes.is_none() {
-                out.emit(
-                    i128::from(n.start),
-                    i128::from(n.dur),
-                    i64::from(n.pitch),
-                    i64::from(n.vel),
-                    n,
-                );
+                out.emit(i128::from(n.start), i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), n);
             }
             let from = match fixed {
                 Some(iv) => Some(i64::from(n.pitch) + iv),
@@ -939,13 +614,7 @@ impl SlideCfg {
             };
             let Some(from) = from else {
                 if as_notes.is_some() {
-                    out.emit(
-                        i128::from(n.start),
-                        i128::from(n.dur),
-                        i64::from(n.pitch),
-                        i64::from(n.vel),
-                        n,
-                    );
+                    out.emit(i128::from(n.start), i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), n);
                 }
                 continue;
             };
@@ -958,22 +627,14 @@ impl SlideCfg {
                 if mode == 0 || at <= n.start + 1 {
                     skipped_conflict += 1;
                     if as_notes.is_some() {
-                        out.emit(
-                            i128::from(n.start),
-                            i128::from(n.dur),
-                            i64::from(n.pitch),
-                            i64::from(n.vel),
-                            n,
-                        );
+                        out.emit(i128::from(n.start), i128::from(n.dur), i64::from(n.pitch), i64::from(n.vel), n);
                     }
                     continue;
                 }
                 len = (at - n.start).max(1);
             }
-            let peak = interval.abs()
-                + self.glide.over.unwrap_or(0.0)
-                + self.glide.nodes_max()
-                + vib.map_or(0.0, |v| v.0);
+            let peak =
+                interval.abs() + self.glide.over.unwrap_or(0.0) + self.glide.nodes_max() + vib.map_or(0.0, |v| v.0);
             if as_notes.is_none() && peak > r + 1e-9 {
                 skipped_range += 1;
                 continue;
@@ -991,11 +652,7 @@ impl SlideCfg {
             for j in 0..steps {
                 let u = j as f64 / (steps - 1) as f64;
                 let t = n.start + (len as f64 * u).round() as u64;
-                let v = if j + 1 == steps {
-                    0.0
-                } else {
-                    self.glide.offset(interval, u)
-                };
+                let v = if j + 1 == steps { 0.0 } else { self.glide.offset(interval, u) };
                 out.emit_event(n.track, Lane::PitchBend, n.ch, i128::from(t), bend(v, r));
             }
             if let Some((depth, rate)) = vib {
@@ -1016,14 +673,7 @@ impl SlideCfg {
             }
             out.check()?;
         }
-        out.message = Some(summary(
-            glides,
-            skipped_range,
-            skipped_conflict,
-            range,
-            as_notes.is_none(),
-            &[],
-        ));
+        out.message = Some(summary(glides, skipped_range, skipped_conflict, range, as_notes.is_none(), &[]));
         Ok(())
     }
 
@@ -1033,8 +683,7 @@ impl SlideCfg {
         let k = self.steps.min(len / min_len).max(1);
         let mut last: Option<i64> = None;
         let mut seg_start = n.start;
-        // V09-0143: the driver dimension is the step along the glide (0 =
-        // the first; the note itself comes last).
+        // V09-0143: the driver dimension is the step along the glide (0 = the first; the note itself comes last).
         let mut seg = 0u32;
         for j in 0..k {
             let t = n.start + len * j / k;
@@ -1061,13 +710,7 @@ impl SlideCfg {
             let t = n.start + len;
             out.set_dim(seg);
             seg += 1;
-            out.emit(
-                i128::from(seg_start),
-                i128::from(t - seg_start),
-                i64::from(n.pitch) + lv,
-                i64::from(n.vel),
-                n,
-            );
+            out.emit(i128::from(seg_start), i128::from(t - seg_start), i64::from(n.pitch) + lv, i64::from(n.vel), n);
             seg_start = t;
         }
         out.set_dim(seg);
@@ -1080,25 +723,16 @@ impl SlideCfg {
         );
     }
 
-    /// The glide's own points (and [a7]'s vibrato after it) for a glide of
-    /// `g` into note `n`, every point moved by `base` semitones (a chain's
-    /// offset); the vibrato stops at `stop`.
+    /// The glide's own points (and [a7]'s vibrato after it) for a glide of `g` into note `n`, every point moved by
+    /// `base` semitones (a chain's offset); the vibrato stops at `stop`.
     fn glide_points(&self, n: &TNote, g: GlidePlan, base: f64, stop: u64, pb: &mut Vec<Pt>) {
         let steps = self.steps;
         for j in 0..steps {
             let u = j as f64 / (steps - 1) as f64;
             let t = n.start.saturating_add((g.len as f64 * u).round() as u64);
             let last = j + 1 == steps;
-            let v = if last {
-                0.0
-            } else {
-                self.glide.offset(g.interval, u)
-            };
-            pb.push(Pt {
-                tick: t,
-                semis: base + v,
-                keep: j == 0 || last,
-            });
+            let v = if last { 0.0 } else { self.glide.offset(g.interval, u) };
+            pb.push(Pt { tick: t, semis: base + v, keep: j == 0 || last });
         }
         if let Some((depth, rate)) = self.vib {
             let cycle = (self.ppq as f64 / rate).max(2.0);
@@ -1114,17 +748,12 @@ impl SlideCfg {
                     keep: false,
                 });
             }
-            pb.push(Pt {
-                tick: stop,
-                semis: base,
-                keep: true,
-            });
+            pb.push(Pt { tick: stop, semis: base, keep: true });
         }
     }
 
-    /// The glide source of every selected note: the fixed interval, the
-    /// previous selected note on the channel (v0.8), n06's rule, and n09's
-    /// matching voice for chords (n09 wins, then n06).
+    /// The glide source of every selected note: the fixed interval, the previous selected note on the channel (v0.8),
+    /// n06's rule, and n09's matching voice for chords (n09 wins, then n06).
     fn sources<'a>(&self, src: &Source, at: &impl Fn(usize) -> &'a SlideCfg) -> Vec<Option<i64>> {
         let ns = &src.notes;
         let mut from: Vec<Option<i64>> = match self.fixed {
@@ -1188,16 +817,12 @@ impl SlideCfg {
         from
     }
 
-    /// The v0.9 kernel: plan bend units, allocate channels, choose ranges,
-    /// write, thin.
+    /// The v0.9 kernel: plan bend units, allocate channels, choose ranges, write, thin.
     fn run_v09(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
         let ns = &src.notes;
         let new = &self.new;
         // Each note's settings (its level's under Control Sweeps, E0422).
-        let lv: Option<PerLevel<SlideCfg>> = self
-            .swept
-            .as_ref()
-            .map(|r| r.levels(&self.ctx, src, slide_cfg));
+        let lv: Option<PerLevel<SlideCfg>> = self.swept.as_ref().map(|r| r.levels(&self.ctx, src, slide_cfg));
         let at_fn = |i: usize| lv.as_ref().map_or(self, |l| l.at(i));
         let at = &at_fn;
         let from = self.sources(src, at);
@@ -1205,11 +830,7 @@ impl SlideCfg {
         // Sounding notes per (track, channel) for [a9]'s conflicts.
         let mut sounding: Vec<(u16, u8, u64, u64)> = Vec::new();
         if self.conflict.is_some() {
-            sounding = ns
-                .iter()
-                .chain(src.context.iter())
-                .map(|n| (n.track, n.ch, n.start, n.end()))
-                .collect();
+            sounding = ns.iter().chain(src.context.iter()).map(|n| (n.track, n.ch, n.start, n.end())).collect();
             sounding.sort_unstable();
         }
         let conflict_at = |n: &TNote, a: u64, b: u64| -> Option<u64> {
@@ -1266,10 +887,7 @@ impl SlideCfg {
                 }
                 len = (at - n.start).max(1);
             }
-            plan[i] = Some(GlidePlan {
-                interval: semis as f64,
-                len,
-            });
+            plan[i] = Some(GlidePlan { interval: semis as f64, len });
             stepped[i] = self.as_notes.is_some();
         }
         // 2. Units: chains (n07) or one per bending note.
@@ -1306,13 +924,7 @@ impl SlideCfg {
                     m.pitch = a;
                 }
             }
-            out.emit(
-                i128::from(m.start),
-                i128::from(m.dur),
-                i64::from(m.pitch),
-                i64::from(m.vel),
-                &m,
-            );
+            out.emit(i128::from(m.start), i128::from(m.dur), i64::from(m.pitch), i64::from(m.vel), &m);
         }
         out.check()?;
         // 6. Events: range writes, then each unit's points (unit order =
@@ -1321,8 +933,7 @@ impl SlideCfg {
             emit_rpn(out, track, ch, at, r);
         }
         let mut pbs: Vec<(u16, u8, u64, i64, bool)> = Vec::new();
-        // Under Control Sweeps each point's thinning error is its unit's
-        // (the unit's first note's level).
+        // Under Control Sweeps each point's thinning error is its unit's (the unit's first note's level).
         let mut pb_unit: Vec<u32> = Vec::new();
         for (k, (u, r)) in units.iter().zip(&ranges).enumerate() {
             let Some(r) = *r else { continue };
@@ -1340,10 +951,7 @@ impl SlideCfg {
         if let Some((cents, rate)) = new.thin {
             let before = pbs.len();
             let cents_of = |k: usize| match pb_unit.get(k) {
-                Some(&u) => at(units[u as usize].notes[0])
-                    .new
-                    .thin
-                    .map_or(cents, |x| x.0),
+                Some(&u) => at(units[u as usize].notes[0]).new.thin.map_or(cents, |x| x.0),
                 None => cents,
             };
             pbs = self.thin(pbs, &units, &ranges, &cents_of, rate, &mut tt);
@@ -1356,50 +964,33 @@ impl SlideCfg {
         let mut extra: Vec<String> = Vec::new();
         let g = crate::midi::group_digits;
         if c.window > 0 {
-            extra.push(format!(
-                "{} glide(s) lie outside the interval window.",
-                g(c.window)
-            ));
+            extra.push(format!("{} glide(s) lie outside the interval window.", g(c.window)));
         }
         if c.no_channel > 0 {
-            extra.push(format!(
-                "{} glide(s) found no free channel in the pool and were skipped.",
-                g(c.no_channel)
-            ));
+            extra.push(format!("{} glide(s) found no free channel in the pool and were skipped.", g(c.no_channel)));
         }
         if c.thinned > 0 {
             extra.push(format!("{} bend point(s) thinned.", g(c.thinned)));
         }
-        out.message = Some(summary(
-            c.glides, c.range, c.conflict, self.range, true, &extra,
-        ));
+        out.message = Some(summary(c.glides, c.range, c.conflict, self.range, true, &extra));
         Ok(())
     }
 
-    /// The bend units: per (track, channel) in time order, each glided note
-    /// with its release bend (n03) and trill (n04) — or, with n07, chains:
-    /// from the note before a glide, consecutive glides played on that
-    /// note's pitch with the bend carrying the line. Notes without a glide
-    /// get a unit when they carry a release bend or a trill.
+    /// The bend units: per (track, channel) in time order, each glided note with its release bend (n03) and trill (n04)
+    /// — or, with n07, chains: from the note before a glide, consecutive glides played on that note's pitch with the
+    /// bend carrying the line. Notes without a glide get a unit when they carry a release bend or a trill.
     fn units<'a>(
-        &self,
-        src: &Source,
-        plan: &[Option<GlidePlan>],
-        stepped: &[bool],
-        c: &mut Counts,
+        &self, src: &Source, plan: &[Option<GlidePlan>], stepped: &[bool], c: &mut Counts,
         at: &impl Fn(usize) -> &'a SlideCfg,
     ) -> Vec<Unit> {
         let ns = &src.notes;
         let new = &self.new;
         let mut order: Vec<usize> = (0..ns.len()).collect();
         order.sort_by_key(|&i| (ns[i].track, ns[i].ch, ns[i].start, ns[i].pitch, i));
-        let bends = |i: usize| {
-            (plan[i].is_some() && !stepped[i]) || new.release.is_some() || new.trill.is_some()
-        };
+        let bends = |i: usize| (plan[i].is_some() && !stepped[i]) || new.release.is_some() || new.trill.is_some();
         let mut units: Vec<Unit> = Vec::new();
         // The last note per (track, channel) and its unit.
-        let mut last: std::collections::HashMap<(u16, u8), (usize, Option<usize>)> =
-            Default::default();
+        let mut last: FastMap<(u16, u8), (usize, Option<usize>)> = Default::default();
         for &i in &order {
             let n = &ns[i];
             let key = (n.track, n.ch);
@@ -1425,18 +1016,12 @@ impl SlideCfg {
                             units.len() - 1
                         }
                     };
-                    let gl = GlidePlan {
-                        interval: from_off - base,
-                        len: g.len,
-                    };
+                    let gl = GlidePlan { interval: from_off - base, len: g.len };
                     let stop = me.release_start(n, Some(g));
                     let u = &mut units[ui];
                     // A held offset is not re-centred inside the chain.
                     if u.anchor.is_none() {
-                        if u.pb
-                            .last()
-                            .is_some_and(|p| p.semis == 0.0 && p.tick == prev.end())
-                        {
+                        if u.pb.last().is_some_and(|p| p.semis == 0.0 && p.tick == prev.end()) {
                             u.pb.pop();
                         }
                         u.anchor = Some(anchor);
@@ -1512,18 +1097,14 @@ impl SlideCfg {
         // The allocation moves every unit with n10 on, chord voices with n09.
         let voiced = new.voices.map(|(_, _, tol)| chord_members(ns, tol));
         for u in &mut units {
-            u.alloc = new.alloc_on
-                || voiced
-                    .as_ref()
-                    .is_some_and(|v| u.notes.iter().any(|&i| v[i]) && u.glides > 0);
+            u.alloc = new.alloc_on || voiced.as_ref().is_some_and(|v| u.notes.iter().any(|&i| v[i]) && u.glides > 0);
         }
         // Units in the order v0.8 wrote them (their first note's order).
         units.sort_by_key(|u| u.notes[0]);
         units
     }
 
-    /// The range a chain may use (n08's largest, else the note's v0.8
-    /// range).
+    /// The range a chain may use (n08's largest, else the note's v0.8 range).
     fn chain_range(&self, src: &Source, n: &TNote) -> f64 {
         match self.new.auto_range {
             Some((max, _)) => max as f64,
@@ -1531,8 +1112,7 @@ impl SlideCfg {
         }
     }
 
-    /// How far beyond a glide's interval its points go ([a4], [a6], [a7],
-    /// n03, n04).
+    /// How far beyond a glide's interval its points go ([a4], [a6], [a7], n03, n04).
     fn extra_of(&self) -> f64 {
         let mut e = self.glide.extra() + self.vib.map_or(0.0, |v| v.0);
         if let Some((kind, depth, _, _)) = &self.new.release
@@ -1546,13 +1126,9 @@ impl SlideCfg {
         e
     }
 
-    /// v0.8's bound of a glide: interval + overshoot + largest node +
-    /// vibrato depth.
+    /// v0.8's bound of a glide: interval + overshoot + largest node + vibrato depth.
     fn glide_bound(&self, g: GlidePlan) -> f64 {
-        g.interval.abs()
-            + self.glide.over.unwrap_or(0.0)
-            + self.glide.nodes_max()
-            + self.vib.map_or(0.0, |v| v.0)
+        g.interval.abs() + self.glide.over.unwrap_or(0.0) + self.glide.nodes_max() + self.vib.map_or(0.0, |v| v.0)
     }
 
     /// One note's unit: its glide (if any), release bend, trill, envelope.
@@ -1568,11 +1144,7 @@ impl SlideCfg {
         self.extras(n, g, 0.0, &mut pb);
         if pb.last().is_some_and(|p| p.semis != 0.0) {
             // Back to the centre when the note ends.
-            pb.push(Pt {
-                tick: n.end(),
-                semis: 0.0,
-                keep: true,
-            });
+            pb.push(Pt { tick: n.end(), semis: 0.0, keep: true });
         }
         let mut bound = g.map_or(0.0, |g| self.glide_bound(g));
         if let Some((kind, depth, _, _)) = &self.new.release
@@ -1589,10 +1161,7 @@ impl SlideCfg {
             notes: vec![i],
             start: n.start,
             end: n.end(),
-            sub_pos: src
-                .track(n.track)
-                .and_then(|t| t.sub_index(n.sub))
-                .unwrap_or(0),
+            sub_pos: src.track(n.track).and_then(|t| t.sub_index(n.sub)).unwrap_or(0),
             pb,
             cc,
             range,
@@ -1650,11 +1219,7 @@ impl SlideCfg {
                         if t >= rs {
                             break;
                         }
-                        pb.push(Pt {
-                            tick: t,
-                            semis: base + if k % 2 == 1 { iv } else { 0.0 },
-                            keep: true,
-                        });
+                        pb.push(Pt { tick: t, semis: base + if k % 2 == 1 { iv } else { 0.0 }, keep: true });
                     }
                 } else {
                     let span = (rs - t0) as f64;
@@ -1667,18 +1232,10 @@ impl SlideCfg {
                         } else {
                             (1.0 - (std::f64::consts::TAU * ph).cos()) / 2.0
                         };
-                        pb.push(Pt {
-                            tick: t0.saturating_add(off.round() as u64),
-                            semis: base + iv * w,
-                            keep: j == 0,
-                        });
+                        pb.push(Pt { tick: t0.saturating_add(off.round() as u64), semis: base + iv * w, keep: j == 0 });
                     }
                 }
-                pb.push(Pt {
-                    tick: rs,
-                    semis: base,
-                    keep: true,
-                });
+                pb.push(Pt { tick: rs, semis: base, keep: true });
             }
         }
         if let Some((kind, depth, _, shape)) = &self.new.release
@@ -1706,27 +1263,16 @@ impl SlideCfg {
         };
         for j in 0..self.steps {
             let u = j as f64 / (self.steps - 1) as f64;
-            // B1-0113: an overshooting envelope goes past Low / High (the
-            // controller value is still 0 – 127).
+            // B1-0113: an overshooting envelope goes past Low / High (the controller value is still 0 – 127).
             let v = *lo as f64 + (*hi - *lo) as f64 * curve.eval(u);
-            cc.push((
-                n.start.saturating_add((g.len as f64 * u).round() as u64),
-                *num,
-                v.round() as i64,
-            ));
+            cc.push((n.start.saturating_add((g.len as f64 * u).round() as u64), *num, v.round() as i64));
         }
     }
 
-    /// Each unit's bend range — `None` when it is skipped (out of range) —
-    /// and the RPN writes: n08 per channel (the smallest covering all its
-    /// units up to the largest) or before each change; else the v0.8 range,
-    /// written once per channel when asked.
-    fn ranges(
-        &self,
-        units: &[Unit],
-        rpns: &mut Vec<(u16, u8, u64, i64)>,
-        c: &mut Counts,
-    ) -> Vec<Option<f64>> {
+    /// Each unit's bend range — `None` when it is skipped (out of range) — and the RPN writes: n08 per channel (the
+    /// smallest covering all its units up to the largest) or before each change; else the v0.8 range, written once per
+    /// channel when asked.
+    fn ranges(&self, units: &[Unit], rpns: &mut Vec<(u16, u8, u64, i64)>, c: &mut Counts) -> Vec<Option<f64>> {
         let need = |u: &Unit| (u.bound - 1e-9).ceil().max(1.0) as i64;
         match self.new.auto_range {
             None => {
@@ -1780,20 +1326,13 @@ impl SlideCfg {
         }
     }
 
-    /// n11: per (track, channel), points whose value stays within the error
-    /// of the last kept one are dropped (a bend holds its value until the
-    /// next point), then at most `rate` points in any second (through the
-    /// tempo map; `density_window::sweep_cap_keep`), the smallest changes
-    /// first; gesture ends and re-centres always stay.
+    /// n11: per (track, channel), points whose value stays within the error of the last kept one are dropped (a bend
+    /// holds its value until the next point), then at most `rate` points in any second (through the tempo map;
+    /// `density_window::sweep_cap_keep`), the smallest changes first; gesture ends and re-centres always stay.
     #[allow(clippy::type_complexity)]
     fn thin(
-        &self,
-        pbs: Vec<(u16, u8, u64, i64, bool)>,
-        units: &[Unit],
-        ranges: &[Option<f64>],
-        cents: &dyn Fn(usize) -> f64,
-        rate: u64,
-        tt: &mut TempoTime,
+        &self, pbs: Vec<(u16, u8, u64, i64, bool)>, units: &[Unit], ranges: &[Option<f64>],
+        cents: &dyn Fn(usize) -> f64, rate: u64, tt: &mut TempoTime,
     ) -> Vec<(u16, u8, u64, i64, bool)> {
         // The smallest range on each channel turns the error into bend steps.
         let mut range_of: std::collections::BTreeMap<(u16, u8), f64> = Default::default();
@@ -1825,15 +1364,8 @@ impl SlideCfg {
             // At most `rate` points per second, the smallest changes going
             // first where a second is over.
             let times: Vec<u64> = kept.iter().map(|e| tt.micros_at(e.2)).collect();
-            let prio: Vec<u64> = (0..kept.len())
-                .map(|k| {
-                    if k == 0 {
-                        0
-                    } else {
-                        (kept[k].3 - kept[k - 1].3).unsigned_abs()
-                    }
-                })
-                .collect();
+            let prio: Vec<u64> =
+                (0..kept.len()).map(|k| if k == 0 { 0 } else { (kept[k].3 - kept[k - 1].3).unsigned_abs() }).collect();
             let removable: Vec<bool> = kept.iter().map(|e| !e.4).collect();
             let keep = sweep_cap_keep(&times, 1_000_000, rate as usize, &prio, &removable);
             out.extend(kept.into_iter().zip(keep).filter(|x| x.1).map(|x| x.0));
@@ -1846,11 +1378,7 @@ impl SlideCfg {
 /// A chain's end: back to the centre after its last note.
 fn close_chain(u: &mut Unit, last: &TNote) {
     if u.anchor.is_some() && u.pb.last().is_some_and(|p| p.semis != 0.0) {
-        u.pb.push(Pt {
-            tick: last.end(),
-            semis: 0.0,
-            keep: true,
-        });
+        u.pb.push(Pt { tick: last.end(), semis: 0.0, keep: true });
     }
 }
 
@@ -1875,35 +1403,26 @@ fn chord_members(ns: &[TNote], tol: u64) -> Vec<bool> {
     out
 }
 
-/// n06: the glide source of every selected note from the notes sounding
-/// before it (selected and context, same track): those that started before
-/// it and still sound or ended at most `window` ticks before — the pitch
-/// nearest it (ties: the lower), or the highest; or the previous note (the
-/// latest start before it, its highest pitch) on its subchannel or track,
-/// within the window. One sweep in time order.
+/// n06: the glide source of every selected note from the notes sounding before it (selected and context, same track):
+/// those that started before it and still sound or ended at most `window` ticks before — the pitch nearest it (ties:
+/// the lower), or the highest; or the previous note (the latest start before it, its highest pitch) on its subchannel
+/// or track, within the window. One sweep in time order.
 fn source_by_rule(src: &Source, rule: usize, window: impl Fn(usize) -> u64) -> Vec<Option<i64>> {
-    use std::collections::HashMap;
     let ns = &src.notes;
     // Pool: (start, end, pitch, track, sub, selected index).
     let mut pool: Vec<(u64, u64, u8, u16, u32, usize)> = ns
         .iter()
         .enumerate()
         .map(|(i, n)| (n.start, n.end(), n.pitch, n.track, n.sub, i))
-        .chain(
-            src.context
-                .iter()
-                .map(|n| (n.start, n.end(), n.pitch, n.track, n.sub, usize::MAX)),
-        )
+        .chain(src.context.iter().map(|n| (n.start, n.end(), n.pitch, n.track, n.sub, usize::MAX)))
         .collect();
     pool.sort_unstable_by_key(|x| (x.0, x.3, x.2, x.5));
     let mut out = vec![None; ns.len()];
-    // Candidates per track: per pitch the latest end of the notes started
-    // before — a candidate of a note starting at `s` when it ended at most
-    // the note's window before (E0422: each note's own window; the set the
-    // S35 expiry kept).
-    let mut ends: HashMap<u16, [Option<u64>; 256]> = HashMap::new();
+    // Candidates per track: per pitch the latest end of the notes started before — a candidate of a note starting at
+    // `s` when it ended at most the note's window before (E0422: each note's own window; the set the S35 expiry kept).
+    let mut ends: FastMap<u16, [Option<u64>; 256]> = FastMap::default();
     // The previous note per key: (start, end, highest pitch at that start).
-    let mut last: HashMap<(u16, u32), (u64, u64, u8)> = HashMap::new();
+    let mut last: FastMap<(u16, u32), (u64, u64, u8)> = FastMap::default();
     let mut a = 0;
     while a < pool.len() {
         let s = pool[a].0;
@@ -1916,10 +1435,8 @@ fn source_by_rule(src: &Source, rule: usize, window: impl Fn(usize) -> u64) -> V
             let window = window(i);
             out[i] = match rule {
                 0 | 3 => ends.get(&tr).and_then(|c| {
-                    let have = |q: i64| {
-                        (0..256).contains(&q)
-                            && c[q as usize].is_some_and(|e| e.saturating_add(window) >= s)
-                    };
+                    let have =
+                        |q: i64| (0..256).contains(&q) && c[q as usize].is_some_and(|e| e.saturating_add(window) >= s);
                     if rule == 3 {
                         (0..256i64).rev().find(|&q| have(q))
                     } else {
@@ -1937,9 +1454,7 @@ fn source_by_rule(src: &Source, rule: usize, window: impl Fn(usize) -> u64) -> V
                 }),
                 _ => {
                     let key = if rule == 1 { (tr, sub) } else { (tr, u32::MAX) };
-                    last.get(&key)
-                        .filter(|l| l.1.saturating_add(window) >= s)
-                        .map(|l| i64::from(l.2))
+                    last.get(&key).filter(|l| l.1.saturating_add(window) >= s).map(|l| i64::from(l.2))
                 }
             };
         }
@@ -1962,10 +1477,9 @@ fn source_by_rule(src: &Source, rule: usize, window: impl Fn(usize) -> u64) -> V
     out
 }
 
-/// n10: each unit to a free channel of the pool — no other note on it
-/// overlapping the unit's notes, and none ending less than the release tail
-/// before them — round robin, least recently used, or by subchannel
-/// position; a unit that finds none keeps its channel and loses its bends.
+/// n10: each unit to a free channel of the pool — no other note on it overlapping the unit's notes, and none ending
+/// less than the release tail before them — round robin, least recently used, or by subchannel position; a unit that
+/// finds none keeps its channel and loses its bends.
 fn allocate(src: &Source, units: &mut [Unit], alloc: &(Vec<u8>, usize, u64), c: &mut Counts) {
     let (pool, policy, tail) = (&alloc.0, alloc.1, alloc.2);
     if pool.is_empty() {
@@ -1977,29 +1491,18 @@ fn allocate(src: &Source, units: &mut [Unit], alloc: &(Vec<u8>, usize, u64), c: 
         }
         return;
     }
-    let moved: std::collections::HashSet<usize> = units
-        .iter()
-        .filter(|u| u.alloc)
-        .flat_map(|u| u.notes.iter().copied())
-        .collect();
-    // Fixed notes per (track, channel): (start, end + tail), sorted by
-    // start, with the running largest end.
-    let mut fixed: std::collections::HashMap<(u16, u8), Vec<(u64, u64)>> = Default::default();
+    let moved: FastSet<usize> = units.iter().filter(|u| u.alloc).flat_map(|u| u.notes.iter().copied()).collect();
+    // Fixed notes per (track, channel): (start, end + tail), sorted by start, with the running largest end.
+    let mut fixed: FastMap<(u16, u8), Vec<(u64, u64)>> = Default::default();
     for (i, n) in src.notes.iter().enumerate() {
         if !moved.contains(&i) {
-            fixed
-                .entry((n.track, n.ch))
-                .or_default()
-                .push((n.start, n.end().saturating_add(tail)));
+            fixed.entry((n.track, n.ch)).or_default().push((n.start, n.end().saturating_add(tail)));
         }
     }
     for n in src.context.iter() {
-        fixed
-            .entry((n.track, n.ch))
-            .or_default()
-            .push((n.start, n.end().saturating_add(tail)));
+        fixed.entry((n.track, n.ch)).or_default().push((n.start, n.end().saturating_add(tail)));
     }
-    let mut prefix: std::collections::HashMap<(u16, u8), (Vec<u64>, Vec<u64>)> = Default::default();
+    let mut prefix: FastMap<(u16, u8), (Vec<u64>, Vec<u64>)> = Default::default();
     for (k, mut v) in fixed {
         v.sort_unstable();
         let mut run = 0;
@@ -2019,20 +1522,13 @@ fn allocate(src: &Source, units: &mut [Unit], alloc: &(Vec<u8>, usize, u64), c: 
         })
     };
     // Allocated units: per (track, channel) the latest end + tail.
-    let mut until: std::collections::HashMap<(u16, u8), u64> = Default::default();
-    let mut rr: std::collections::HashMap<u16, usize> = Default::default();
+    let mut until: FastMap<(u16, u8), u64> = Default::default();
+    let mut rr: FastMap<u16, usize> = Default::default();
     let mut order: Vec<usize> = (0..units.len()).filter(|&k| units[k].alloc).collect();
     order.sort_by_key(|&k| (units[k].start, k));
     for k in order {
-        let (track, s, e, sub_pos) = (
-            units[k].track,
-            units[k].start,
-            units[k].end,
-            units[k].sub_pos,
-        );
-        let free = |ch: u8| {
-            !busy_fixed(track, ch, s, e) && until.get(&(track, ch)).is_none_or(|&t| t <= s)
-        };
+        let (track, s, e, sub_pos) = (units[k].track, units[k].start, units[k].end, units[k].sub_pos);
+        let free = |ch: u8| !busy_fixed(track, ch, s, e) && until.get(&(track, ch)).is_none_or(|&t| t <= s);
         let pick = match policy {
             2 => Some(pool[sub_pos % pool.len()]).filter(|&ch| free(ch)),
             1 => pool
@@ -2042,13 +1538,10 @@ fn allocate(src: &Source, units: &mut [Unit], alloc: &(Vec<u8>, usize, u64), c: 
                 .min_by_key(|&ch| (until.get(&(track, ch)).copied().unwrap_or(0), ch)),
             _ => {
                 let at = rr.get(&track).copied().unwrap_or(0);
-                (0..pool.len())
-                    .map(|d| (at + d) % pool.len())
-                    .find(|&j| free(pool[j]))
-                    .map(|j| {
-                        rr.insert(track, j + 1);
-                        pool[j]
-                    })
+                (0..pool.len()).map(|d| (at + d) % pool.len()).find(|&j| free(pool[j])).map(|j| {
+                    rr.insert(track, j + 1);
+                    pool[j]
+                })
             }
         };
         match pick {
@@ -2090,12 +1583,7 @@ struct Counts {
 
 /// The summary sentence (the v0.8 wording, then the v0.9 counts).
 fn summary(
-    glides: u64,
-    skipped_range: u64,
-    skipped_conflict: u64,
-    range: i64,
-    bends: bool,
-    extra: &[String],
+    glides: u64, skipped_range: u64, skipped_conflict: u64, range: i64, bends: bool, extra: &[String],
 ) -> String {
     let g = crate::midi::group_digits;
     let mut m = format!("{} glide(s).", g(glides));

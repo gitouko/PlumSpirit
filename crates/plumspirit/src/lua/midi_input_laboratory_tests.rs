@@ -12,32 +12,21 @@ pub(crate) fn capture() -> serde_json::Value {
         "driver_overrun":[false,false,false,false,false,false,false,false,false,false]})
 }
 fn store(doc: &mut Arc<PlumDocument>, capture: serde_json::Value) {
-    Arc::make_mut(doc).project_mut().plugin_data = vec![(
-        ID.into(),
-        serde_json::json!({"version":1,"values":{"midi_input_capture":capture}}).to_string(),
-    )];
+    Arc::make_mut(doc).project_mut().plugin_data =
+        vec![(ID.into(), serde_json::json!({"version":1,"values":{"midi_input_capture":capture}}).to_string())];
 }
 fn cleanup(root: PathBuf) {
     let root = root.canonicalize().unwrap();
     let base = std::env::temp_dir().canonicalize().unwrap();
     assert!(
         root.parent() == Some(base.as_path())
-            && root
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("plumspirit-example-test-midi-lab")
+            && root.file_name().unwrap().to_string_lossy().starts_with("plumspirit-example-test-midi-lab")
     );
     std::fs::remove_dir_all(root).unwrap();
 }
 fn run(
-    m: &mut PluginManager,
-    prefs: &PluginPrefs,
-    values: &[ToolValue],
-    preview: bool,
-    generation: u64,
-    doc: &Arc<PlumDocument>,
-    history: &mut History,
+    m: &mut PluginManager, prefs: &PluginPrefs, values: &[ToolValue], preview: bool, generation: u64,
+    doc: &Arc<PlumDocument>, history: &mut History,
 ) -> Result<Option<Commits>, String> {
     let decl = &m.plugin(ID).unwrap().decls.tools[0];
     m.run_tool(
@@ -59,18 +48,13 @@ fn run(
     settle(m, prefs, &mut || world(doc, history))
         .into_iter()
         .find_map(|e| match e {
-            PluginEvent::ToolResult {
-                generation: g,
-                result,
-                ..
-            } if g == generation => Some(result),
+            PluginEvent::ToolResult { generation: g, result, .. } if g == generation => Some(result),
             _ => None,
         })
         .expect("MIDI Laboratory tool result")
 }
 #[test]
-fn installed_midi_laboratory_three_author_mappings_have_exact_preview_apply_undo_redo_both_key_modes()
- {
+fn installed_midi_laboratory_three_author_mappings_have_exact_preview_apply_undo_redo_both_key_modes() {
     for keys in [128, 256] {
         for mode in 0..3 {
             let (mut doc, mut history) = project(0, 60, 0);
@@ -79,12 +63,7 @@ fn installed_midi_laboratory_three_author_mappings_have_exact_preview_apply_undo
                     plumspirit_engine::model::project::KeyRange::Extended256;
             }
             store(&mut doc, capture());
-            let (mut m, prefs, root) = with_example(
-                &format!("midi-lab-mapping-{keys}-{mode}"),
-                ID,
-                &doc,
-                &mut history,
-            );
+            let (mut m, prefs, root) = with_example(&format!("midi-lab-mapping-{keys}-{mode}"), ID, &doc, &mut history);
             let p = m.plugin(ID).unwrap();
             assert_eq!((p.decls.commands.len(), p.decls.tools.len()), (5, 1));
             let mut values = p.decls.tools[0].defaults();
@@ -100,26 +79,19 @@ fn installed_midi_laboratory_three_author_mappings_have_exact_preview_apply_undo
                 }
             }
             let original = doc.export_fingerprint();
-            let first = run(&mut m, &prefs, &values, true, 1, &doc, &mut history)
-                .unwrap()
-                .unwrap();
+            let first = run(&mut m, &prefs, &values, true, 1, &doc, &mut history).unwrap().unwrap();
             let signature = first.result().export_fingerprint();
             let mut notes = Vec::new();
-            first
-                .result()
-                .track(0)
-                .unwrap()
-                .notes
-                .query(0, u64::MAX, |_, n| {
-                    notes.push((
-                        n.start_tick,
-                        n.duration_ticks,
-                        n.attrs.pitch(),
-                        n.attrs.velocity(),
-                        n.attrs.channel(),
-                        n.sub.0,
-                    ))
-                });
+            first.result().track(0).unwrap().notes.query(0, u64::MAX, |_, n| {
+                notes.push((
+                    n.start_tick,
+                    n.duration_ticks,
+                    n.attrs.pitch(),
+                    n.attrs.velocity(),
+                    n.attrs.channel(),
+                    n.sub.0,
+                ))
+            });
             let offset = if keys == 256 { 128 } else { 0 };
             let base = if keys == 256 { 200 } else { 60 };
             let expected = match mode {
@@ -128,10 +100,7 @@ fn installed_midi_laboratory_three_author_mappings_have_exact_preview_apply_undo
                     (start as u64 + 20, 120, 60 + offset, 70, 1, 0),
                     (start as u64 + 180, 120, 72 + offset, 100, 2, 0),
                 ],
-                1 => vec![
-                    (start as u64 + 40, 120, base, 96, 2, 0),
-                    (start as u64 + 100, 120, base + 36, 96, 2, 0),
-                ],
+                1 => vec![(start as u64 + 40, 120, base, 96, 2, 0), (start as u64 + 100, 120, base + 36, 96, 2, 0)],
                 _ => vec![
                     (start as u64 + 60, 120, base - 36, 96, 3, 0),
                     (start as u64 + 120, 120, base, 96, 3, 0),
@@ -140,31 +109,21 @@ fn installed_midi_laboratory_three_author_mappings_have_exact_preview_apply_undo
             };
             assert_eq!(notes, expected);
             assert_eq!(doc.export_fingerprint(), original);
-            let second = run(&mut m, &prefs, &values, true, 2, &doc, &mut history)
-                .unwrap()
-                .unwrap();
+            let second = run(&mut m, &prefs, &values, true, 2, &doc, &mut history).unwrap().unwrap();
             assert_eq!(second.result().export_fingerprint(), signature);
             drop(first);
             drop(second);
-            let mut apply = run(&mut m, &prefs, &values, false, 3, &doc, &mut history)
-                .unwrap()
-                .unwrap();
+            let mut apply = run(&mut m, &prefs, &values, false, 3, &doc, &mut history).unwrap().unwrap();
             assert_eq!(apply.result().export_fingerprint(), signature);
             assert_eq!(apply.steps.len(), 1);
             assert_eq!(apply.steps[0].operations, 1);
             apply.apply(&mut history, &mut doc).unwrap();
             drop(apply);
             assert_eq!(doc.export_fingerprint(), signature);
-            history
-                .undo(Arc::get_mut(&mut doc).unwrap())
-                .unwrap()
-                .unwrap();
+            history.undo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
             assert_eq!(doc.export_fingerprint(), original);
             assert!(!history.can_undo());
-            history
-                .redo(Arc::get_mut(&mut doc).unwrap())
-                .unwrap()
-                .unwrap();
+            history.redo(Arc::get_mut(&mut doc).unwrap()).unwrap().unwrap();
             assert_eq!(doc.export_fingerprint(), signature);
             drop(m);
             cleanup(root);
@@ -179,15 +138,11 @@ fn captured_project_and_preset_roundtrip_exact_source_data_and_default_midi_expo
     let bytes = plumspirit_engine::native::lup::project_to_bytes(&doc).unwrap();
     let (loaded, _) = plumspirit_engine::native::lup::project_from_bytes(&bytes).unwrap();
     assert_eq!(loaded.project().plugin_data, doc.project().plugin_data);
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(&loaded).unwrap(),
-        midi
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(&loaded).unwrap(), midi);
     let (mut m, prefs, root) = with_example("midi-lab-preset", ID, &doc, &mut history);
     let original = doc.project().plugin_data.clone();
     for command in ["save", "clear", "load"] {
-        m.run_command(ID, command, Some(world(&doc, &mut history)))
-            .unwrap();
+        m.run_command(ID, command, Some(world(&doc, &mut history))).unwrap();
         let events = settle(&mut m, &prefs, &mut || world(&doc, &mut history));
         for event in events {
             if let PluginEvent::ProjectData { plugin, text } = event {
@@ -203,8 +158,7 @@ fn captured_project_and_preset_roundtrip_exact_source_data_and_default_midi_expo
             assert!(doc.project().plugin_data.is_empty());
         }
     }
-    let restored: serde_json::Value =
-        serde_json::from_str(&doc.project().plugin_data[0].1).unwrap();
+    let restored: serde_json::Value = serde_json::from_str(&doc.project().plugin_data[0].1).unwrap();
     let before: serde_json::Value = serde_json::from_str(&original[0].1).unwrap();
     assert_eq!(restored, before);
     assert_eq!(doc.note_count(), 0);
@@ -241,28 +195,14 @@ fn malformed_order_overflow_outside_and_missing_capture_fail_atomically_and_work
     values[3] = ToolValue::Int(200);
     assert!(run(&mut m, &prefs, &values, true, 11, &doc, &mut history).is_err());
     values[9] = ToolValue::Choice(1);
-    let clamped = run(&mut m, &prefs, &values, true, 12, &doc, &mut history)
-        .unwrap()
-        .unwrap();
-    clamped
-        .result()
-        .track(0)
-        .unwrap()
-        .notes
-        .query(0, u64::MAX, |_, n| assert_eq!(n.attrs.pitch(), 127));
+    let clamped = run(&mut m, &prefs, &values, true, 12, &doc, &mut history).unwrap().unwrap();
+    clamped.result().track(0).unwrap().notes.query(0, u64::MAX, |_, n| assert_eq!(n.attrs.pitch(), 127));
     drop(clamped);
     values[3] = ToolValue::Int(0);
     values[9] = ToolValue::Choice(0);
     values[10] = ToolValue::Bool(false);
-    let recovered = run(&mut m, &prefs, &values, true, 13, &doc, &mut history)
-        .unwrap()
-        .unwrap();
-    recovered
-        .result()
-        .track(0)
-        .unwrap()
-        .notes
-        .query(0, u64::MAX, |_, n| assert_eq!(n.attrs.channel(), 0));
+    let recovered = run(&mut m, &prefs, &values, true, 13, &doc, &mut history).unwrap().unwrap();
+    recovered.result().track(0).unwrap().notes.query(0, u64::MAX, |_, n| assert_eq!(n.attrs.channel(), 0));
     drop(recovered);
     Arc::make_mut(&mut doc).project_mut().plugin_data.clear();
     assert!(run(&mut m, &prefs, &values, true, 14, &doc, &mut history).is_err());

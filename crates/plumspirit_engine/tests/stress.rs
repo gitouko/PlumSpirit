@@ -1,8 +1,7 @@
 //! Heavyweight architecture tests on Black-MIDI-scale fixtures (contract §128–131).
 //!
-//! These assert *architectural* properties (bounded work, no full scans, O(n)
-//! batch edits), not machine-dependent wall-clock thresholds. They are ignored by
-//! default because they allocate hundreds of MB; run them with:
+//! These assert *architectural* properties (bounded work, no full scans, O(n) batch edits), not machine-dependent
+//! wall-clock thresholds. They are ignored by default because they allocate hundreds of MB; run them with:
 //!
 //! ```text
 //! cargo test --release -p plumspirit_engine --test stress -- --ignored --test-threads=1
@@ -102,24 +101,15 @@ fn one_million_note_journey() {
     let fp = doc.fingerprint();
     assert!(editor::scale_x(&mut doc, TRACK, &ExactFactor::parse("-3").unwrap()).is_err());
     assert!(editor::scale_y(&mut doc, TRACK, &ExactFactor::parse("5").unwrap()).is_err());
-    assert_eq!(
-        doc.fingerprint(),
-        fp,
-        "failed transform changed the document"
-    );
+    assert_eq!(doc.fingerprint(), fp, "failed transform changed the document");
     doc.track(TRACK).unwrap().notes.validate().unwrap();
 
     // Export, validate, re-import.
     let t = Instant::now();
     let bytes = export_to_bytes(&doc).unwrap();
-    let report =
-        validate_exported_bytes(&doc, &plumspirit_engine::midi::plan_export(&doc), &bytes).unwrap();
+    let report = validate_exported_bytes(&doc, &plumspirit_engine::midi::plan_export(&doc), &bytes).unwrap();
     let (doc2, _) = import_bytes(&bytes).unwrap();
-    eprintln!(
-        "export+validate+reimport: {:?} ({} bytes)",
-        t.elapsed(),
-        bytes.len()
-    );
+    eprintln!("export+validate+reimport: {:?} ({} bytes)", t.elapsed(), bytes.len());
     assert_eq!(doc2.note_count(), doc.note_count());
     if !report.pairing_differs() {
         assert_eq!(doc2.fingerprint(), doc.fingerprint());
@@ -134,21 +124,14 @@ fn extreme_density_uses_lod_and_bounded_memory() {
     let end = store.max_end().unwrap();
     assert!(end < 960 * 5);
     let axis = TimeAxis::new(0, 1600.0 / end as f64);
-    assert!(
-        store.estimate_in_range(0, end) > EXACT_RENDER_LIMIT,
-        "LOD must activate"
-    );
+    assert!(store.estimate_in_range(0, end) > EXACT_RENDER_LIMIT, "LOD must activate");
     let mut raster = DensityRaster::new();
     raster.rebuild(store, &axis, 1600, 0, 127);
     assert_eq!(raster.notes_rasterized(), store.len());
-    assert!(
-        raster.heap_bytes() < 2 * 1024 * 1024,
-        "frame memory must not scale with notes"
-    );
-    // Zooming in reduces the work proportionally: a 1-tick window holds only the
-    // notes that truly overlap that tick (here ~2% of the song). In this fixture
-    // thousands of notes overlap every tick, so no zoom level can separate them and
-    // the raster stays the right representation.
+    assert!(raster.heap_bytes() < 2 * 1024 * 1024, "frame memory must not scale with notes");
+    // Zooming in reduces the work proportionally: a 1-tick window holds only the notes that truly overlap that tick
+    // (here ~2% of the song). In this fixture thousands of notes overlap every tick, so no zoom level can separate them
+    // and the raster stays the right representation.
     let near = store.count_in_range(100, 100);
     assert!(near < store.len() / 20, "{near}");
     // On ordinary dense material, zooming in to one bar switches back to exact
@@ -196,22 +179,9 @@ fn repeated_cycles_do_not_leak_state() {
             let (re, _) = import_bytes(&out1).unwrap();
             assert_eq!(re.note_count(), doc.note_count());
             // Flip X twice keeps the note multiset.
-            let mut a: Vec<_> = re
-                .track(TRACK)
-                .unwrap()
-                .notes
-                .iter()
-                .map(|n| n.record())
-                .collect();
-            let mut b: Vec<_> = import_bytes(bytes)
-                .unwrap()
-                .0
-                .track(TRACK)
-                .unwrap()
-                .notes
-                .iter()
-                .map(|n| n.record())
-                .collect();
+            let mut a: Vec<_> = re.track(TRACK).unwrap().notes.iter().map(|n| n.record()).collect();
+            let mut b: Vec<_> =
+                import_bytes(bytes).unwrap().0.track(TRACK).unwrap().notes.iter().map(|n| n.record()).collect();
             a.sort_by_key(|r| (r.start_tick, r.duration_ticks, r.attrs.raw()));
             b.sort_by_key(|r| (r.start_tick, r.duration_ticks, r.attrs.raw()));
             assert_eq!(a, b);

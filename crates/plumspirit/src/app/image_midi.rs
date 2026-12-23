@@ -1,10 +1,7 @@
-//! The Image to MIDI window (v0.8 built-in plugin; engine:
-//! `plumspirit_engine::transform::image_midi`). Opening a picture decodes it
-//! on a worker (bounded: size checked before decoding); every settings change
-//! recomputes the processed picture, the palette and the notes on a worker
-//! (generation ids: an older result never replaces a newer one). The result
-//! is previewed on the active track and pasted with the shared paste options
-//! as one undo step.
+//! The Image to MIDI window (v0.8 built-in plugin; engine: `plumspirit_engine::transform::image_midi`). Opening a
+//! picture decodes it on a worker (bounded: size checked before decoding); every settings change recomputes the
+//! processed picture, the palette and the notes on a worker (generation ids: an older result never replaces a newer
+//! one). The result is previewed on the active track and pasted with the shared paste options as one undo step.
 
 use super::paste_ui::{self, PasteOptions};
 use super::{PlumSpiritApp, StatusKind};
@@ -19,28 +16,18 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-/// Most notes one conversion may make.
-const NOTE_LIMIT: usize = 20_000_000;
 /// Largest picture file read.
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
-const PALETTE_MODES: &[&str] = &[
-    "Automatic (median cut)",
-    "Automatic, refined (Clusterise)",
-    "My own colors",
-];
+const PALETTE_MODES: &[&str] = &["Automatic (median cut)", "Automatic, refined (Clusterise)", "My own colors"];
 
-/// Decodes a picture with bounded memory (dimensions refused before the
-/// pixels are allocated).
+/// Decodes a picture with bounded memory (dimensions refused before the pixels are allocated).
 pub fn decode(path: &Path) -> Result<Rgba, String> {
-    let len = std::fs::metadata(path)
-        .map_err(|e| format!("The picture could not be read: {e}."))?
-        .len();
+    let len = std::fs::metadata(path).map_err(|e| format!("The picture could not be read: {e}."))?.len();
     if len > MAX_FILE_BYTES {
         return Err("The picture file is larger than 512 MB.".into());
     }
-    let file =
-        std::fs::File::open(path).map_err(|e| format!("The picture could not be opened: {e}."))?;
+    let file = std::fs::File::open(path).map_err(|e| format!("The picture could not be opened: {e}."))?;
     crate::image_decode::decode(
         std::io::BufReader::new(file),
         image::ImageFormat::from_path(path).ok(),
@@ -68,6 +55,8 @@ struct Inputs {
     palette_mode: usize,
     palette_size: usize,
     seed: u64,
+    /// The user's output limit, if it is on.
+    most_notes: Option<u64>,
 }
 
 fn run_conversion(src: &Rgba, inp: &Inputs) -> Result<Converted, String> {
@@ -85,17 +74,12 @@ fn run_conversion(src: &Rgba, inp: &Inputs) -> Result<Converted, String> {
     if s.palette.is_empty() {
         return Err("The picture has no opaque pixels (or the palette is empty).".into());
     }
-    let art = im::convert(&img, &s, NOTE_LIMIT)?;
+    let art = im::convert(&img, &s, usize::try_from(inp.most_notes.unwrap_or(u64::MAX)).unwrap_or(usize::MAX))?;
     let counts = art.counts();
     // Thumbnail: the palette-mapped picture, at most 512 pixels wide.
     let idx = im::index_pixels(&img, &s);
-    let scale = (f64::from(img.w) / 512.0)
-        .max(f64::from(img.h) / 512.0)
-        .max(1.0);
-    let (tw, th) = (
-        ((f64::from(img.w) / scale) as usize).max(1),
-        ((f64::from(img.h) / scale) as usize).max(1),
-    );
+    let scale = (f64::from(img.w) / 512.0).max(f64::from(img.h) / 512.0).max(1.0);
+    let (tw, th) = (((f64::from(img.w) / scale) as usize).max(1), ((f64::from(img.h) / scale) as usize).max(1));
     let mut thumb = egui::ColorImage::new([tw, th], vec![egui::Color32::TRANSPARENT; tw * th]);
     for y in 0..th {
         for x in 0..tw {
@@ -146,9 +130,13 @@ pub struct ImageMidi {
     texture: Option<egui::TextureHandle>,
     plan_key: String,
     pub plan: Option<PastePlan>,
-    pub preview: Vec<TNote>,
+    pub preview: std::sync::Arc<Vec<TNote>>,
+    preview_rev: u64,
+    preview_max_dur: u64,
     pub show_preview: bool,
     error: Option<String>,
+    /// The user's output limit, if it is on.
+    most_notes: Option<u64>,
 }
 
 impl Default for ImageMidi {
@@ -177,9 +165,12 @@ impl Default for ImageMidi {
             texture: None,
             plan_key: String::new(),
             plan: None,
-            preview: Vec::new(),
+            preview: std::sync::Arc::default(),
+            preview_rev: 0,
+            preview_max_dur: 0,
             show_preview: true,
             error: None,
+            most_notes: None,
         }
     }
 }
@@ -188,12 +179,8 @@ impl ImageMidi {
     /// v0.8 §069: the window's settings for `settings.json` (not the picture).
     pub fn memory(&self) -> serde_json::Value {
         let s = &self.settings;
-        let palette: Vec<String> = s
-            .palette
-            .iter()
-            .take(256)
-            .map(|c| format!("{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
-            .collect();
+        let palette: Vec<String> =
+            s.palette.iter().take(256).map(|c| format!("{:02x}{:02x}{:02x}", c[0], c[1], c[2])).collect();
         let ignored: Vec<bool> = s.ignored.iter().take(256).copied().collect();
         serde_json::json!({
             "first_key": s.first_key,
@@ -229,8 +216,7 @@ impl ImageMidi {
             return;
         };
         let s = &mut self.settings;
-        // 0–255: a 256-Key Mode project's keys (fitted to the open project's
-        // keyboard when the window shows).
+        // 0–255: a 256-Key Mode project's keys (fitted to the open project's keyboard when the window shows).
         if let (Some(a), Some(b)) = (int(o, "first_key", 0, 255), int(o, "last_key", 0, 255))
             && a <= b
         {
@@ -277,9 +263,7 @@ impl ImageMidi {
                     .and_then(|x| x.as_array())
                     .map(|a| a.iter().map(|b| b.as_bool().unwrap_or(false)).collect())
                     .unwrap_or_default();
-                s.ignored = (0..c.len())
-                    .map(|i| ignored.get(i).copied().unwrap_or(false))
-                    .collect();
+                s.ignored = (0..c.len()).map(|i| ignored.get(i).copied().unwrap_or(false)).collect();
                 s.palette = c;
             }
         }
@@ -307,10 +291,8 @@ impl ImageMidi {
         if let Some(i) = int(o, "orientation", 0, 1) {
             self.orientation = i as usize;
         }
-        if let (Some(x), Some(y)) = (
-            num(o, "scale_x", -1000.0, 1000.0),
-            num(o, "scale_y", -1000.0, 1000.0),
-        ) && x != 0.0
+        if let (Some(x), Some(y)) = (num(o, "scale_x", -1000.0, 1000.0), num(o, "scale_y", -1000.0, 1000.0))
+            && x != 0.0
             && y != 0.0
         {
             self.scale = (x, y);
@@ -318,8 +300,7 @@ impl ImageMidi {
         paste_restore(&mut self.paste, o.get("paste"));
     }
 
-    /// Sets the project's keyboard; first / last keys above its top key move
-    /// down to it.
+    /// Sets the project's keyboard; first / last keys above its top key move down to it.
     pub fn fit_keys(&mut self, keys: plumspirit_engine::model::project::KeyRange) {
         let s = &mut self.settings;
         s.keys = keys;
@@ -331,16 +312,8 @@ impl ImageMidi {
     fn inputs(&self) -> Inputs {
         let mut s = self.settings.clone();
         s.time_pixels = (!self.keep_aspect).then_some(self.time_pixels.max(1));
-        s.split = if self.split == 0 {
-            SplitFrom::ImageStart
-        } else {
-            SplitFrom::NoteStart
-        };
-        s.orientation = if self.orientation == 1 {
-            Orientation::Upstream
-        } else {
-            Orientation::PianoRoll
-        };
+        s.split = if self.split == 0 { SplitFrom::ImageStart } else { SplitFrom::NoteStart };
+        s.orientation = if self.orientation == 1 { Orientation::Upstream } else { Orientation::PianoRoll };
         s.random_colors = self.random_colors.then_some(self.seed);
         s.transform.scale_x = self.scale.0 / 100.0;
         s.transform.scale_y = self.scale.1 / 100.0;
@@ -352,6 +325,7 @@ impl ImageMidi {
             palette_mode: self.palette_mode,
             palette_size: self.palette_size,
             seed: self.seed,
+            most_notes: self.most_notes,
         }
     }
 
@@ -368,12 +342,10 @@ impl ImageMidi {
         let (tx, rx) = channel();
         let p = path.to_owned();
         let c = ctx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("plumspirit-image-decode".into())
-            .spawn(move || {
-                let _ = tx.send((g, decode(&p)));
-                c.request_repaint();
-            });
+        let spawned = std::thread::Builder::new().name("plumspirit-image-decode".into()).spawn(move || {
+            let _ = tx.send((g, decode(&p)));
+            c.request_repaint();
+        });
         match spawned {
             Ok(_) => self.decoding = Some((g, rx)),
             Err(e) => self.error = Some(format!("The picture could not be opened: {e}.")),
@@ -496,106 +468,88 @@ impl ImageMidi {
                     ui.add(crate::ui::stepper::Stepper::new(&mut s.alpha_min).range(0..=255));
                 });
             });
-        egui::CollapsingHeader::new("Rotate, flip, scale")
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Rotate");
-                    ui.add(
-                        crate::ui::stepper::Stepper::new(&mut s.transform.rotate)
-                            .range(-360.0..=360.0)
-                            .suffix("°")
-                            .speed(0.5),
-                    );
-                    ui.checkbox(&mut s.transform.flip_x, "Flip X");
-                    ui.checkbox(&mut s.transform.flip_y, "Flip Y");
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Scale X");
-                    ui.add(
-                        crate::ui::stepper::Stepper::new(&mut self.scale.0)
-                            .range(-1000.0..=1000.0)
-                            .suffix(" %"),
-                    );
-                    ui.label("Scale Y");
-                    ui.add(
-                        crate::ui::stepper::Stepper::new(&mut self.scale.1)
-                            .range(-1000.0..=1000.0)
-                            .suffix(" %"),
-                    );
-                })
-                .response
-                .on_hover_text("Negative values mirror the picture.");
-                if ui.button("Reset").clicked() {
-                    s.transform = ImageTransform::default();
-                    self.scale = (100.0, 100.0);
+        egui::CollapsingHeader::new("Rotate, flip, scale").default_open(false).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Rotate");
+                ui.add(
+                    crate::ui::stepper::Stepper::new(&mut s.transform.rotate)
+                        .range(-360.0..=360.0)
+                        .suffix("°")
+                        .speed(0.5),
+                );
+                ui.checkbox(&mut s.transform.flip_x, "Flip X");
+                ui.checkbox(&mut s.transform.flip_y, "Flip Y");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Scale X");
+                ui.add(crate::ui::stepper::Stepper::new(&mut self.scale.0).range(-1000.0..=1000.0).suffix(" %"));
+                ui.label("Scale Y");
+                ui.add(crate::ui::stepper::Stepper::new(&mut self.scale.1).range(-1000.0..=1000.0).suffix(" %"));
+            })
+            .response
+            .on_hover_text("Negative values mirror the picture.");
+            if ui.button("Reset").clicked() {
+                s.transform = ImageTransform::default();
+                self.scale = (100.0, 100.0);
+            }
+        });
+        egui::CollapsingHeader::new("Colors").default_open(true).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("im-pal").selected_text(PALETTE_MODES[self.palette_mode]).show_ui(
+                    ui,
+                    |ui| {
+                        for (i, o) in PALETTE_MODES.iter().enumerate() {
+                            ui.selectable_value(&mut self.palette_mode, i, *o);
+                        }
+                    },
+                );
+                if self.palette_mode < 2 {
+                    ui.label("Colors");
+                    ui.add(crate::ui::stepper::Stepper::new(&mut self.palette_size).range(1..=256));
                 }
             });
-        egui::CollapsingHeader::new("Colors")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("im-pal")
-                        .selected_text(PALETTE_MODES[self.palette_mode])
-                        .show_ui(ui, |ui| {
-                            for (i, o) in PALETTE_MODES.iter().enumerate() {
-                                ui.selectable_value(&mut self.palette_mode, i, *o);
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.random_colors, "Random display colors");
+                ui.label("Seed");
+                ui.add(crate::ui::stepper::Stepper::new(&mut self.seed));
+            });
+            let editable = self.palette_mode == 2;
+            let mut remove = None;
+            egui::ScrollArea::vertical().id_salt("im-palette").max_height(150.0).show(ui, |ui| {
+                let counts = self.result.as_ref().map(|r| r.counts.clone());
+                for (k, c) in s.palette.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        if editable {
+                            ui.color_edit_button_srgb(c);
+                        } else {
+                            paste_ui::swatch(ui, *c);
+                        }
+                        let mut ign = s.ignored.get(k).copied().unwrap_or(false);
+                        if ui.checkbox(&mut ign, "Background (no notes)").changed() {
+                            if s.ignored.len() <= k {
+                                s.ignored.resize(k + 1, false);
                             }
-                        });
-                    if self.palette_mode < 2 {
-                        ui.label("Colors");
-                        ui.add(
-                            crate::ui::stepper::Stepper::new(&mut self.palette_size).range(1..=256),
-                        );
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.random_colors, "Random display colors");
-                    ui.label("Seed");
-                    ui.add(crate::ui::stepper::Stepper::new(&mut self.seed));
-                });
-                let editable = self.palette_mode == 2;
-                let mut remove = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("im-palette")
-                    .max_height(150.0)
-                    .show(ui, |ui| {
-                        let counts = self.result.as_ref().map(|r| r.counts.clone());
-                        for (k, c) in s.palette.iter_mut().enumerate() {
-                            ui.horizontal(|ui| {
-                                if editable {
-                                    ui.color_edit_button_srgb(c);
-                                } else {
-                                    paste_ui::swatch(ui, *c);
-                                }
-                                let mut ign = s.ignored.get(k).copied().unwrap_or(false);
-                                if ui.checkbox(&mut ign, "Background (no notes)").changed() {
-                                    if s.ignored.len() <= k {
-                                        s.ignored.resize(k + 1, false);
-                                    }
-                                    s.ignored[k] = ign;
-                                }
-                                let n =
-                                    counts.as_ref().and_then(|v| v.get(k).copied()).unwrap_or(0);
-                                ui.label(RichText::new(format!("{n} notes")).weak());
-                                if editable && ui.small_button("Remove").clicked() {
-                                    remove = Some(k);
-                                }
-                            });
+                            s.ignored[k] = ign;
+                        }
+                        let n = counts.as_ref().and_then(|v| v.get(k).copied()).unwrap_or(0);
+                        ui.label(RichText::new(format!("{n} notes")).weak());
+                        if editable && ui.small_button("Remove").clicked() {
+                            remove = Some(k);
                         }
                     });
-                if let Some(k) = remove {
-                    s.palette.remove(k);
-                    if k < s.ignored.len() {
-                        s.ignored.remove(k);
-                    }
-                }
-                if editable && s.palette.len() < im::MAX_PALETTE && ui.button("Add color").clicked()
-                {
-                    s.palette.push([255, 255, 255]);
-                    s.ignored.push(false);
                 }
             });
+            if let Some(k) = remove {
+                s.palette.remove(k);
+                if k < s.ignored.len() {
+                    s.ignored.remove(k);
+                }
+            }
+            if editable && s.palette.len() < im::MAX_PALETTE && ui.button("Add color").clicked() {
+                s.palette.push([255, 255, 255]);
+                s.ignored.push(false);
+            }
+        });
         egui::CollapsingHeader::new("Notes")
             .default_open(false)
             .show(ui, |ui| {
@@ -632,6 +586,7 @@ impl PlumSpiritApp {
         if !self.image_midi.open {
             return;
         }
+        self.image_midi.most_notes = self.settings.operation_limits.output_notes.active();
         self.image_midi.update(ctx);
         let ti = self.active_track();
         // "At the cursor": the edit cursor on the roll's axis (V09-S11).
@@ -659,7 +614,10 @@ impl PlumSpiritApp {
             );
             if key != self.image_midi.plan_key {
                 let plan = paste::plan(&doc, &r.art, &spec);
-                self.image_midi.preview = paste_ui::preview_notes(&r.art, &plan, spec.at);
+                let preview = paste_ui::preview_notes(&r.art, &plan, spec.at);
+                self.image_midi.preview_max_dur = preview.iter().map(|note| note.dur).max().unwrap_or(0);
+                self.image_midi.preview_rev = crate::piano_roll::next_preview_revision();
+                self.image_midi.preview = std::sync::Arc::new(preview);
                 self.image_midi.plan = Some(plan);
                 self.image_midi.plan_key = key;
             }
@@ -667,8 +625,7 @@ impl PlumSpiritApp {
         let mut open = true;
         let mut apply = false;
         let mut choose = false;
-        let info =
-            plumspirit_engine::plugins::info(plumspirit_engine::plugins::PluginId::ImageToMidi);
+        let info = plumspirit_engine::plugins::info(plumspirit_engine::plugins::PluginId::ImageToMidi);
         egui::Window::new("Image to MIDI — Plugins")
             .id(egui::Id::new("plumspirit-image-midi"))
             .open(&mut open)
@@ -687,9 +644,7 @@ impl PlumSpiritApp {
                         (Some(p), Some(s)) => {
                             ui.label(format!(
                                 "{} · {} × {}",
-                                p.file_name()
-                                    .map(|n| n.to_string_lossy())
-                                    .unwrap_or_default(),
+                                p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
                                 s.w,
                                 s.h
                             ));
@@ -714,23 +669,13 @@ impl PlumSpiritApp {
                             ui.image((t.id(), size * scale));
                         }
                         w.settings_ui(ui);
-                        egui::CollapsingHeader::new("Paste into the Piano Roll")
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                let art = w.result.as_ref().map(|r| r.art.clone());
-                                paste_ui::options_ui(
-                                    ui,
-                                    "im-paste",
-                                    &mut w.paste,
-                                    &doc,
-                                    ti,
-                                    art.as_deref(),
-                                    cursor,
-                                );
-                                if let (Some(plan), Some(a)) = (&w.plan, &art) {
-                                    paste_ui::mapping_ui(ui, "im", plan, a);
-                                }
-                            });
+                        egui::CollapsingHeader::new("Paste into the Piano Roll").default_open(true).show(ui, |ui| {
+                            let art = w.result.as_ref().map(|r| r.art.clone());
+                            paste_ui::options_ui(ui, "im-paste", &mut w.paste, &doc, ti, art.as_deref(), cursor);
+                            if let (Some(plan), Some(a)) = (&w.plan, &art) {
+                                paste_ui::mapping_ui(ui, "im", plan, a);
+                            }
+                        });
                     });
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -755,11 +700,8 @@ impl PlumSpiritApp {
                     }
                 }
                 ui.horizontal(|ui| {
-                    let can = w
-                        .plan
-                        .as_ref()
-                        .is_some_and(|p| p.error.is_none() && p.notes > 0)
-                        && w.computing.is_none();
+                    let can =
+                        w.plan.as_ref().is_some_and(|p| p.error.is_none() && p.notes > 0) && w.computing.is_none();
                     if ui.add_enabled(can, egui::Button::new("Apply")).clicked() {
                         apply = true;
                     }
@@ -784,10 +726,7 @@ impl PlumSpiritApp {
     fn apply_image_midi(&mut self) {
         // Image to MIDI writes a track's own notes (and may add subtracks);
         // an opened clip's own notes are not a destination (V09-S11).
-        if matches!(
-            self.edit_target(),
-            plumspirit_engine::editor::NoteTarget::Content { .. }
-        ) {
+        if matches!(self.edit_target(), plumspirit_engine::editor::NoteTarget::Content { .. }) {
             self.set_status(
                 "Image to MIDI pastes into a track's own notes: select the track in the track panel (instead of the open clip) and apply again.",
                 StatusKind::Info,
@@ -812,15 +751,8 @@ impl PlumSpiritApp {
         match paste::build(doc, &art, &spec, &plan, "Image to MIDI") {
             Ok(op) => {
                 if self.apply_op(op).is_some() {
-                    self.tasks.record(
-                        "Image to MIDI",
-                        started.elapsed(),
-                        super::tasks::TaskOutcome::Done,
-                    );
-                    self.set_status(
-                        format!("Image to MIDI: {}", plan.summary()),
-                        StatusKind::Info,
-                    );
+                    self.tasks.record("Image to MIDI", started.elapsed(), super::tasks::TaskOutcome::Done);
+                    self.set_status(format!("Image to MIDI: {}", plan.summary()), StatusKind::Info);
                     self.image_midi.plan_key.clear();
                 }
             }
@@ -835,11 +767,7 @@ impl PlumSpiritApp {
         if !files::NATIVE_DIALOGS {
             self.dialog = Some(Dialog::PathPrompt {
                 purpose: PromptPurpose::OpenImage,
-                text: self
-                    .last_dir
-                    .as_ref()
-                    .map(|d| format!("{}/", d.display()))
-                    .unwrap_or_default(),
+                text: self.last_dir.as_ref().map(|d| format!("{}/", d.display())).unwrap_or_default(),
                 focused: false,
             });
             return;
@@ -863,11 +791,11 @@ pub fn image_preview(w: &ImageMidi) -> Option<crate::piano_roll::ToolPreview<'_>
         return None;
     }
     Some(crate::piano_roll::ToolPreview::Run {
-        notes: &w.preview,
-        extra: &[],
-        max_dur: w.preview.iter().map(|n| n.dur).max().unwrap_or(0),
+        notes: crate::piano_roll::RunNotes::Notes(w.preview.clone()),
+        extra: None,
+        max_dur: w.preview_max_dur,
         all: false,
-        rev: 0,
+        rev: w.preview_rev,
     })
 }
 
@@ -877,8 +805,7 @@ mod tests {
     use plumspirit_engine::codec::Crc32;
 
     #[test]
-    fn native_conversion_keeps_exact_notes_palette_counts_and_thumbnail_in_both_key_modes_and_orientations()
-     {
+    fn native_conversion_keeps_exact_notes_palette_counts_and_thumbnail_in_both_key_modes_and_orientations() {
         use super::*;
         use plumspirit_engine::{model::project::KeyRange, transform::paste::ColorNote};
         let red = [255, 0, 0, 255];
@@ -909,41 +836,15 @@ mod tests {
                 };
                 let result = run_conversion(
                     &image,
-                    &Inputs {
-                        settings,
-                        palette_mode: 2,
-                        palette_size: 3,
-                        seed: 0,
-                    },
+                    &Inputs { settings, palette_mode: 2, palette_size: 3, seed: 0, most_notes: None },
                 )
                 .unwrap();
-                let (a, b) = if orientation == Orientation::PianoRoll {
-                    (first + 1, first)
-                } else {
-                    (first, first + 1)
-                };
+                let (a, b) =
+                    if orientation == Orientation::PianoRoll { (first + 1, first) } else { (first, first + 1) };
                 let mut expected = vec![
-                    ColorNote {
-                        start: 0,
-                        dur: 14,
-                        pitch: a,
-                        vel: 99,
-                        color: 0,
-                    },
-                    ColorNote {
-                        start: 21,
-                        dur: 7,
-                        pitch: a,
-                        vel: 99,
-                        color: 1,
-                    },
-                    ColorNote {
-                        start: 0,
-                        dur: 21,
-                        pitch: b,
-                        vel: 99,
-                        color: 1,
-                    },
+                    ColorNote { start: 0, dur: 14, pitch: a, vel: 99, color: 0 },
+                    ColorNote { start: 21, dur: 7, pitch: a, vel: 99, color: 1 },
+                    ColorNote { start: 0, dur: 21, pitch: b, vel: 99, color: 1 },
                 ];
                 expected.sort_unstable();
                 assert_eq!(result.art.notes, expected);
@@ -968,9 +869,8 @@ mod tests {
         }
     }
 
-    /// v0.9 256-Key Mode (S21 step 4b): the window takes the project's
-    /// keyboard; keys a standard project lacks are pulled down to 127, and
-    /// remembered keys up to 255 are restored.
+    /// v0.9 256-Key Mode (S21 step 4b): the window takes the project's keyboard; keys a standard project lacks are
+    /// pulled down to 127, and remembered keys up to 255 are restored.
     #[test]
     fn the_picture_keys_follow_the_projects_keyboard() {
         use super::ImageMidi;
@@ -985,15 +885,9 @@ mod tests {
         assert_eq!((w.settings.first_key, w.settings.last_key), (120, 127));
         let mut back = ImageMidi::default();
         back.restore(&mem);
-        assert_eq!(
-            (back.settings.first_key, back.settings.last_key),
-            (120, 240)
-        );
+        assert_eq!((back.settings.first_key, back.settings.last_key), (120, 240));
         back.fit_keys(KeyRange::Standard);
-        assert_eq!(
-            (back.settings.first_key, back.settings.last_key),
-            (120, 127)
-        );
+        assert_eq!((back.settings.first_key, back.settings.last_key), (120, 127));
     }
 
     fn tmp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
@@ -1026,9 +920,8 @@ mod tests {
         out
     }
 
-    /// §216 / §219: bad pictures are refused with sentences, never a panic;
-    /// a header claiming a gigantic picture is refused before its pixels
-    /// are allocated; a missing file is a sentence too.
+    /// §216 / §219: bad pictures are refused with sentences, never a panic; a header claiming a gigantic picture is
+    /// refused before its pixels are allocated; a missing file is a sentence too.
     #[test]
     fn bad_huge_and_missing_pictures_are_refused_with_sentences() {
         let garbage = tmp("garbage.png", b"this is not a picture at all");

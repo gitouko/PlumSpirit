@@ -1,13 +1,10 @@
-//! v0.8 stress (contract §261–262 "v0.8 suites", adversarial review): the
-//! built-in plugin tools (HZ-Chop, SAFOR) and the revamped Paint through the
-//! Note Transformation Platform on a million notes — preflight bound, preview
-//! changes nothing, exact undo / redo; a million-note Image to MIDI paste into
-//! Subchannels and into new Subtracks (one undo step each, exact); and the
-//! persistent history: million-note steps journaled, the project "restarted",
-//! every step undone from disk and redone to exact identities.
+//! v0.8 stress (contract §261–262 "v0.8 suites", adversarial review): the built-in plugin tools (HZ-Chop, SAFOR) and
+//! the revamped Paint through the Note Transformation Platform on a million notes — preflight bound, preview changes
+//! nothing, exact undo / redo; a million-note Image to MIDI paste into Subchannels and into new Subtracks (one undo
+//! step each, exact); and the persistent history: million-note steps journaled, the project "restarted", every step
+//! undone from disk and redone to exact identities.
 //!
-//! The quick versions run with `cargo test`. The heavyweight ones are
-//! `#[ignore]`d:
+//! The quick versions run with `cargo test`. The heavyweight ones are `#[ignore]`d:
 //!
 //! ```text
 //! cargo test --release -p plumspirit_engine --test stress_v08 -- --ignored --nocapture --test-threads=1
@@ -49,66 +46,40 @@ fn fixture(notes: usize) -> PlumDocument {
         .collect();
     if !subs.is_empty() {
         let mut setup = History::default();
-        setup
-            .apply(&mut d, Operation::AddSubchannels { track: ART, subs })
-            .unwrap();
+        setup.apply(&mut d, Operation::AddSubchannels { track: ART, subs }).unwrap();
     }
     d.track_mut(ART).unwrap().notes.select_all();
     d
 }
 
-/// Runs tool `id` with `set` on the selection of the art track (preview =
-/// the run; it must leave the document unchanged and stay within the
-/// preflight estimate).
-fn run(
-    d: &PlumDocument,
-    id: &str,
-    set: &[(&str, ParamValue)],
-) -> Result<(TransformRun, Duration), TransformError> {
+/// Runs tool `id` with `set` on the selection of the art track (preview = the run; it must leave the document unchanged
+/// and stay within the preflight estimate).
+fn run(d: &PlumDocument, id: &str, set: &[(&str, ParamValue)]) -> Result<(TransformRun, Duration), TransformError> {
     let def = tool(id).unwrap();
     let mut ps = ParamSet::defaults(&(def.spec)().params);
     for (k, v) in set {
         ps.set(k, v.clone());
     }
-    let sc = [TrackScope {
-        index: ART,
-        all: false,
-        content: None,
-    }];
+    let sc = [TrackScope { index: ART, all: false, content: None }];
     let before = d.state_fingerprint();
     let t0 = Instant::now();
     let src = collect_with(def, d, &sc, &ps, 1 << 27)?;
     let mut ctx = Ctx::simple(960);
     ctx.groups = std::sync::Arc::new(d.project().groups.clone());
-    let b = BuildCtx {
-        ctx: &ctx,
-        stats: &src.stats,
-        tracks: &src.tracks,
-    };
+    let b = BuildCtx { ctx: &ctx, stats: &src.stats, tracks: &src.tracks };
     let k = def.kernel(&ps, &b)?;
     let est = k.estimate(&src.stats).notes;
-    let limits = Limits::for_system_memory(None);
+    let limits = Limits::default();
     let r = run_kernel(k.as_ref(), &src, def.boundary(&ps), &limits, None)?;
     let took = t0.elapsed();
-    assert!(
-        r.notes.len() as u64 <= est,
-        "{id}: {} notes out, estimated at most {est}",
-        r.notes.len()
-    );
-    assert_eq!(
-        d.state_fingerprint(),
-        before,
-        "{id}: the preview changed the document"
-    );
+    assert!(r.notes.len() as u64 <= est, "{id}: {} notes out, estimated at most {est}", r.notes.len());
+    assert_eq!(d.state_fingerprint(), before, "{id}: the preview changed the document");
     Ok((r, took))
 }
 
 /// Commit (one undo step), undo, redo, undo — each state exact.
 fn round_trip(
-    d: &mut PlumDocument,
-    h: &mut History,
-    id: &str,
-    set: &[(&str, ParamValue)],
+    d: &mut PlumDocument, h: &mut History, id: &str, set: &[(&str, ParamValue)],
 ) -> Result<String, TransformError> {
     let before = d.state_fingerprint();
     let undo_len = h.undo_len();
@@ -131,13 +102,7 @@ fn round_trip(
     assert_eq!(d.state_fingerprint(), after, "{id}: redo is not exact");
     h.undo(d).unwrap();
     d.track_mut(ART).unwrap().notes.select_all();
-    Ok(format!(
-        "{out} out; run {}, apply {}, undo {}, redo {}",
-        ms(t_run),
-        ms(t_apply),
-        ms(t_undo),
-        ms(t_redo)
-    ))
+    Ok(format!("{out} out; run {}, apply {}, undo {}, redo {}", ms(t_run), ms(t_apply), ms(t_undo), ms(t_redo)))
 }
 
 fn on() -> ParamValue {
@@ -153,17 +118,10 @@ type Case = (&'static str, &'static str, Vec<(&'static str, ParamValue)>);
 
 fn plugin_tools_round_trip(notes: usize) {
     let mut d = fixture(notes);
-    let mut h = History::new(HistoryLimits::for_system_memory(None));
+    let mut h = History::new(HistoryLimits::default());
     let cases: Vec<Case> = vec![
         // Fixed key 0 (8.18 Hz): about two chops per note; the step grows them.
-        (
-            "hz_chop",
-            "fixed key, step +5",
-            vec![
-                ("inote", ParamValue::Int(0)),
-                ("fstep", ParamValue::Float(5.0)),
-            ],
-        ),
+        ("hz_chop", "fixed key, step +5", vec![("inote", ParamValue::Int(0)), ("fstep", ParamValue::Float(5.0))]),
         (
             "hz_chop",
             "High Precision, replace",
@@ -176,28 +134,12 @@ fn plugin_tools_round_trip(notes: usize) {
         ),
         ("safor", "overlaps", vec![("mode", ch(0))]),
         ("safor", "sustains + overlaps", vec![("mode", ch(1))]),
-        (
-            "safor",
-            "velocity threshold",
-            vec![("mode", ch(2)), ("threshold", ParamValue::Int(40))],
-        ),
+        ("safor", "velocity threshold", vec![("mode", ch(2)), ("threshold", ParamValue::Int(40))]),
         ("subpaint", "feature 1", vec![("every", ch(4))]),
-        (
-            "subpaint",
-            "walk + momentum",
-            vec![("every", ch(4)), ("a1", on()), ("a13", on())],
-        ),
-        (
-            "subpaint",
-            "density + fan + regions",
-            vec![("a7", on()), ("a8", on()), ("a9", on())],
-        ),
+        ("subpaint", "walk + momentum", vec![("every", ch(4)), ("a1", on()), ("a13", on())]),
+        ("subpaint", "density + fan + regions", vec![("a7", on()), ("a8", on()), ("a9", on())]),
         ("subpaint", "contrast", vec![("a10", on())]),
-        (
-            "subpaint",
-            "symmetry + field",
-            vec![("a11", on()), ("a14", on())],
-        ),
+        ("subpaint", "symmetry + field", vec![("a11", on()), ("a14", on())]),
     ];
     let start = d.state_fingerprint();
     for (id, what, set) in &cases {
@@ -237,11 +179,7 @@ fn stripes(w: u32) -> Rgba {
 
 /// Colour `c` (0–7) of the picture: distinct in every channel.
 fn color(c: u32) -> [u8; 3] {
-    [
-        (c * 30 + 10) as u8,
-        (250 - c * 30) as u8,
-        ((c * 70) % 251) as u8,
-    ]
+    [(c * 30 + 10) as u8, (250 - c * 30) as u8, ((c * 70) % 251) as u8]
 }
 
 fn palette() -> Vec<[u8; 3]> {
@@ -274,7 +212,7 @@ fn image_paste(w: u32) {
     let notes_before = d.track(ART).unwrap().notes.len();
     let before = d.state_fingerprint();
     let base_fp = d.fingerprint();
-    let mut h = History::new(HistoryLimits::for_system_memory(None));
+    let mut h = History::new(HistoryLimits::default());
 
     // Colours → Subchannels 20 … 27 of the art track.
     let mut spec = PasteSpec::new(dest, 3840);
@@ -295,11 +233,7 @@ fn image_paste(w: u32) {
     let t = Instant::now();
     h.undo(&mut d).unwrap();
     let t_undo = t.elapsed();
-    assert_eq!(
-        d.state_fingerprint(),
-        before,
-        "undo of the subchannel paste"
-    );
+    assert_eq!(d.state_fingerprint(), before, "undo of the subchannel paste");
     h.redo(&mut d).unwrap();
     assert_eq!(d.state_fingerprint(), after_sub);
     h.undo(&mut d).unwrap();
@@ -326,17 +260,12 @@ fn image_paste(w: u32) {
     assert_eq!(d.track(ART).unwrap().notes.len(), notes_before);
     let after_trk = d.state_fingerprint();
     h.undo(&mut d).unwrap();
-    // Track ids are never reused: undo removes the subtracks and their notes
-    // exactly; the next free track id stays advanced (by design), so the
-    // musical fingerprint and the track list are compared.
+    // Track ids are never reused: undo removes the subtracks and their notes exactly; the next free track id stays
+    // advanced (by design), so the musical fingerprint and the track list are compared.
     assert_eq!(d.track_count(), tracks_before);
     assert_eq!(d.fingerprint(), base_fp, "undo of the subtrack paste");
     h.redo(&mut d).unwrap();
-    assert_eq!(
-        d.state_fingerprint(),
-        after_trk,
-        "redo of the subtrack paste"
-    );
+    assert_eq!(d.state_fingerprint(), after_trk, "redo of the subtrack paste");
     h.undo(&mut d).unwrap();
     assert_eq!(d.fingerprint(), base_fp);
     println!(
@@ -375,30 +304,23 @@ fn reopen(file: &Path, jpath: &Path) -> (PlumDocument, History) {
     (doc, h)
 }
 
-/// Million-note steps (SAFOR, a paste of `notes` notes, Paint, HZ-Chop)
-/// journaled; the project is saved half-way and "restarted" at the end; the
-/// unsaved steps are restored, every step undoes from disk to the exact
-/// earlier state and redoes to the exact later one.
+/// Million-note steps (SAFOR, a paste of `notes` notes, Paint, HZ-Chop) journaled; the project is saved half-way and
+/// "restarted" at the end; the unsaved steps are restored, every step undoes from disk to the exact earlier state and
+/// redoes to the exact later one.
 fn history_restart(notes: usize) {
     let d0 = dir(&format!("restart-{notes}"));
     let file = d0.join("song.lup");
     let jpath = d0.join("song.plh");
     let mut doc = fixture(notes);
     save_project(&doc, &file, LupControl::default()).unwrap();
-    // The app's smallest undo memory (64 MB) and a RAM window of two steps:
-    // older steps live on disk only.
-    let mut h = History::new(HistoryLimits {
-        max_bytes: 64 * 1024 * 1024,
-        max_entries: 2,
-    });
+    // The app's smallest undo memory (64 MB) and a RAM window of two steps: older steps live on disk only.
+    let mut h = History::new(HistoryLimits { max_bytes: 64 * 1024 * 1024, max_entries: 2 });
     h.reset(true);
     let j = Journal::create(&jpath, path_key(&file)).unwrap();
     h.attach_new_journal(j, Some(identity(&doc))).unwrap();
 
     let mut states = vec![(identity(&doc), doc.state_fingerprint())];
-    let push = |doc: &PlumDocument, v: &mut Vec<(u64, u64)>| {
-        v.push((identity(doc), doc.state_fingerprint()))
-    };
+    let push = |doc: &PlumDocument, v: &mut Vec<(u64, u64)>| v.push((identity(doc), doc.state_fingerprint()));
     let t = Instant::now();
     // 1. SAFOR (sustains and overlaps).
     let (r, _) = run(&doc, "safor", &[("mode", ch(1))]).unwrap();
@@ -409,11 +331,7 @@ fn history_restart(notes: usize) {
     let end = doc.track(ART).unwrap().notes.max_end().unwrap_or(0);
     let big: Vec<NoteRecord> = (0..notes as u64)
         .map(|k| {
-            NoteRecord::new(
-                k * 3,
-                90,
-                NoteAttrs::new(20 + (k % 90) as u8, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-            )
+            NoteRecord::new(k * 3, 90, NoteAttrs::new(20 + (k % 90) as u8, 100, 0, 0, NoteOffKind::NoteOff).unwrap())
         })
         .collect();
     let mut scratch = Track::new(TrackId(99_999));
@@ -423,14 +341,7 @@ fn history_restart(notes: usize) {
     let clip = Clipboard::copy_selected(&scratch).unwrap().unwrap();
     drop(scratch);
     let p = clip.prepare_paste(&doc, 0, end).unwrap();
-    h.apply(
-        &mut doc,
-        Operation::Prepared {
-            edit: p,
-            label: "Paste",
-        },
-    )
-    .unwrap();
+    h.apply(&mut doc, Operation::Prepared { edit: p, label: "Paste" }).unwrap();
     push(&doc, &mut states);
     // Saved here (the saved state survives the restart).
     save_project(&doc, &file, LupControl::default()).unwrap();
@@ -474,11 +385,7 @@ fn history_restart(notes: usize) {
     let t = Instant::now();
     for i in (0..last).rev() {
         h.undo(&mut doc).unwrap();
-        assert_eq!(
-            (identity(&doc), doc.state_fingerprint()),
-            states[i],
-            "undo from disk reaches state {i} exactly"
-        );
+        assert_eq!((identity(&doc), doc.state_fingerprint()), states[i], "undo from disk reaches state {i} exactly");
         assert_eq!(h.is_at_saved_state(), i == saved_at);
     }
     assert!(!h.can_undo());
@@ -486,11 +393,7 @@ fn history_restart(notes: usize) {
     let t = Instant::now();
     for (i, want) in states.iter().enumerate().skip(1) {
         h.redo(&mut doc).unwrap();
-        assert_eq!(
-            (identity(&doc), doc.state_fingerprint()),
-            *want,
-            "redo reaches state {i} exactly"
-        );
+        assert_eq!((identity(&doc), doc.state_fingerprint()), *want, "redo reaches state {i} exactly");
     }
     let t_redo_all = t.elapsed();
     println!(

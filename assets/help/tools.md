@@ -36,13 +36,49 @@ with a new seed, {cmd:ReopenLastTool} opens its window again.
   Progression, Chord Stamp, Claw Machine, Flam, Limit, Quantizer, Randomizer, Riff Machine,
   Strum and more.
 * **Note Editors** — note properties, velocities, gates, transposition, repeats, groups.
+  v1.4's **Gate Shaper** brings Spiderweb's gate edits to any notes, key row by key row:
+  **Fill gaps** (the end moves on, the start moves back, or both meet halfway), **Gate-aware
+  flip** (each run mirrored inside itself), **Run trim** (keep a share of each run of
+  touching notes), **Wrapped slices** (rows cut like stripes on a ball, each slice on its own
+  Subchannel), **Sustain** (hold groups on for lagging out players), **Gate extend**,
+  **Gate subtract**, **Channel per strip** (a pasted song's tracks that come back in
+  strips: each strip moves to Subchannels of its own) and **Fold Subchannels** (many
+  Subchannels folded to fewer, in a row or looping, optionally keeping each note's MIDI
+  channel) and **Gate range** (each key's touching notes cut into back-to-back notes whose gate
+  goes from a first to a second gate across them, in time or by keys, along a graph; Exact ends
+  and Each run by itself as in Spiderweb) and
+  **Gate-sensitive merge** (one group's key rows slide until they meet the other groups' notes,
+  or Up / Down: its time pieces slide until they sit under / over them)
+  and **Mould** (the first group's notes cut the others like a cookie cutter, key by key).
 * **Brush & Selection Tools** — brushes and selection tools you use with the pointer.
 * **Geometry** — shapes in time × pitch: scale, rotate, skew, perspective, ripple, tiny
   planet, displacement maps, outlines, trails, warp.
 * **Iterations** — Chopper V2 (formerly **Note Repeat** / **Notes Repeat**), Paint V2
   (subchannel painting) and Duplicate V2 (copies with changes per copy). Chopper V2
   divides each original note into repeats; the original Chopper stays in Piano Roll Tools.
+  **Paint V3** has two Spiderweb modes. **Liquify Colors** is a brush. Drag it over colored notes
+  and their Subchannel colors are pushed along, twirled, pinched or bulged under the brush,
+  like an image editor's Liquify (Restore and Smooth undo or even out the drags before them,
+  Freeze / Thaw paint a mask the brushes leave alone; every drag is kept until Apply); the notes
+  themselves never move. **Recolor** (Spiderweb's
+  Recolour) changes only the colors too: **Shuffle** the colors the notes already have round
+  them, **Scatter** notes off their color onto another, or cut the notes' box into **Clumps**
+  (bands, a swirl or wedges round a center point, with rough edges), or **Stir** them (turned
+round a center point, twisted like a whirlpool, through a bulging lens, a kaleidoscope,
+ripples, a wring or straight-to-round; edges escaping or wrapping; only inside a circle, square
+or diamond area if you like, fading out at its edge or cut clean). Colors adds new
+  Subchannels, Shares sets each color's chance (or each clump's size), and per chord / per run
+  keeps a chord or a run on one color. The same seed gives the same colors.
+  Each mode opens its existing presets. Switching modes keeps both sets of settings
+  and the current Liquify drags until you close the window.
 * **Experimental** — tools that may still change between versions (3D, Tumours …).
+  v1.4's **Time Manipulator** is here: a graph reshapes how time runs through the notes in
+  scope (as new positions, or as a local speed), with 21 time functions after it — warps,
+  density, swing, acceleration, elastic anchors, beat/bar warps, gate-, chord-, velocity-,
+  pitch- and lane-based timing, reference alignment, dilation, redistribution, mirrored and
+  permuted segments, phase modulation and two-stage composition. Notes keep their keys,
+  velocities, channels and Subchannels; only their times move (Song ▸ Visual BPM keeps the
+  sound instead).
 * **Generator** — tools that make new notes from nothing: see [Generators](#generators).
 * **Custom** — tools from your Lua plugins: see [Lua Plugins and Custom
   Tools](#lua-plugins).

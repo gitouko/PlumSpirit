@@ -1,16 +1,14 @@
 //! PlumSpirit's own Sequencer-Specific meta events (`FF 7F`).
 //!
-//! Standard MIDI has no chapter spans, and a delta time cannot exceed
-//! `0x0FFF_FFFF` ticks. PlumSpirit stores what it needs in Sequencer-Specific meta
-//! events, which every other MIDI program ignores. Every PlumSpirit record starts
-//! with a fixed namespace, so data from other programs is never mistaken for it:
+//! Standard MIDI has no chapter spans, and a delta time cannot exceed `0x0FFF_FFFF` ticks. PlumSpirit stores what it
+//! needs in Sequencer-Specific meta events, which every other MIDI program ignores. Every PlumSpirit record starts with
+//! a fixed namespace, so data from other programs is never mistaken for it:
 //!
 //! ```text
 //! FF 7F len  7D 'P' 'l' 'u' 'm' 'S' 'p' 'i' 'r' 'i' 't'  type  version  body…
 //! ```
 //!
-//! `7D` is the MIDI manufacturer id reserved for non-commercial use, followed by
-//! the ASCII name. Records:
+//! `7D` is the MIDI manufacturer id reserved for non-commercial use, followed by the ASCII name. Records:
 //!
 //! | type | name | body |
 //! |---|---|---|
@@ -33,21 +31,8 @@ pub const TYPE_TRACK_NODE: u8 = 0x03;
 pub const META_SEQUENCER_SPECIFIC: u8 = 0x7F;
 
 /// The complete payload of a gap filler.
-pub const GAP_FILLER: [u8; 13] = [
-    0x7D,
-    b'P',
-    b'l',
-    b'u',
-    b'm',
-    b'S',
-    b'p',
-    b'i',
-    b'r',
-    b'i',
-    b't',
-    TYPE_GAP_FILLER,
-    VERSION,
-];
+pub const GAP_FILLER: [u8; 13] =
+    [0x7D, b'P', b'l', b'u', b'm', b'S', b'p', b'i', b'r', b'i', b't', TYPE_GAP_FILLER, VERSION];
 
 /// `(type, body)` of a PlumSpirit record, or `None` for any other payload.
 pub fn parse(payload: &[u8]) -> Option<(u8, &[u8])> {
@@ -98,10 +83,7 @@ mod tests {
         let r = chapter_record(42, 123_456_789_012, "Verse ✨".as_bytes());
         let (ty, body) = parse(&r).unwrap();
         assert_eq!(ty, TYPE_CHAPTER);
-        assert_eq!(
-            parse_chapter(body),
-            Some((42, 123_456_789_012, "Verse ✨".as_bytes()))
-        );
+        assert_eq!(parse_chapter(body), Some((42, 123_456_789_012, "Verse ✨".as_bytes())));
         assert_eq!(parse(&GAP_FILLER), Some((TYPE_GAP_FILLER, &[][..])));
         assert!(is_gap_filler(0x7F, &GAP_FILLER));
         assert!(!is_gap_filler(0x01, &GAP_FILLER));
@@ -116,9 +98,8 @@ mod tests {
     }
 }
 
-/// PlumSpirit structure of one exported `MTrk` chunk (v0.5). Written at the end
-/// of the chunk (just before End of Track) so it never changes the order of the
-/// chunk's other events. Other programs ignore it; PlumSpirit uses it to rebuild
+/// PlumSpirit structure of one exported `MTrk` chunk (v0.5). Written at the end of the chunk (just before End of Track)
+/// so it never changes the order of the chunk's other events. Other programs ignore it; PlumSpirit uses it to rebuild
 /// the track tree and the subchannels when the file is opened again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackNodeRecord {
@@ -129,8 +110,7 @@ pub struct TrackNodeRecord {
     /// 0 = the track's own chunk; ≥ 1 = an extra chunk holding only notes of
     /// subchannels that share a MIDI channel with another subchannel.
     pub layer: u32,
-    /// Which subchannel the notes of each MIDI channel in this chunk belong to,
-    /// sorted by channel.
+    /// Which subchannel the notes of each MIDI channel in this chunk belong to, sorted by channel.
     pub map: Vec<(u8, u32)>,
     /// Layer 0 only: the track's subchannels as (id, MIDI channel, name).
     pub subs: Vec<(u32, u8, Option<Vec<u8>>)>,
@@ -216,13 +196,7 @@ impl TrackNodeRecord {
         if pos != body.len() || subs.windows(2).any(|w| w[0].0 >= w[1].0) {
             return None;
         }
-        Some(TrackNodeRecord {
-            node,
-            parent,
-            layer,
-            map,
-            subs,
-        })
+        Some(TrackNodeRecord { node, parent, layer, map, subs })
     }
 }
 
@@ -237,11 +211,7 @@ mod node_tests {
             parent: Some(3),
             layer: 0,
             map: vec![(0, 0), (4, 12), (15, 1_000_000)],
-            subs: vec![
-                (0, 0, None),
-                (12, 4, Some(b"Strings".to_vec())),
-                (1_000_000, 15, None),
-            ],
+            subs: vec![(0, 0, None), (12, 4, Some(b"Strings".to_vec())), (1_000_000, 15, None)],
         };
         let bytes = r.encode();
         let (ty, body) = parse(&bytes).unwrap();

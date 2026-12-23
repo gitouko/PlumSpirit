@@ -11,19 +11,14 @@ impl PlumSpiritApp {
             && self.settings.lua_plugins.installed.iter().any(|(id, s)| {
                 s.enabled
                     && s.granted.iter().any(|c| c == "ui.overlay")
-                    && self
-                        .lua_plugins
-                        .as_ref()
-                        .and_then(|m| m.plugin(id))
-                        .is_some_and(|p| {
-                            if p.status != Status::Ready {
-                                return false;
-                            }
-                            let caps = p.effective(Some(s));
-                            caps.contains(&Capability::UiOverlay)
-                                && (caps.contains(&Capability::ReadProject)
-                                    || caps.contains(&Capability::ReadPlayback))
-                        })
+                    && self.lua_plugins.as_ref().and_then(|m| m.plugin(id)).is_some_and(|p| {
+                        if p.status != Status::Ready {
+                            return false;
+                        }
+                        let caps = p.effective(Some(s));
+                        caps.contains(&Capability::UiOverlay)
+                            && (caps.contains(&Capability::ReadProject) || caps.contains(&Capability::ReadPlayback))
+                    })
             });
         self.lua_views.enable(enabled);
         self.roll.capture_view(enabled);
@@ -35,26 +30,15 @@ impl PlumSpiritApp {
             return;
         }
         let views = self.lua_view_snapshots();
-        let playback = if views.iter().any(Option::is_some)
-            && self
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .observing_overlay_playback()
-        {
-            self.lua_playback_snapshot()
-        } else {
-            None
-        };
-        self.lua_plugins
-            .as_mut()
-            .unwrap()
-            .set_observation_playback(playback);
+        let playback =
+            if views.iter().any(Option::is_some) && self.lua_plugins.as_ref().unwrap().observing_overlay_playback() {
+                self.lua_playback_snapshot()
+            } else {
+                None
+            };
+        self.lua_plugins.as_mut().unwrap().set_observation_playback(playback);
 
-        self.lua_plugins
-            .as_mut()
-            .unwrap()
-            .set_observation_views(views);
+        self.lua_plugins.as_mut().unwrap().set_observation_views(views);
         if !self.lua_plugins.as_ref().unwrap().observing_surfaces() {
             self.lua_views.notified_project = None;
             self.lua_views.notified_at = None;
@@ -80,10 +64,7 @@ impl PlumSpiritApp {
             if first || self.lua_views.notified[i] != view {
                 self.publish_lua_observation(
                     crate::lua::reactive::Kind::SurfaceChanged,
-                    crate::lua::reactive::Data::Surface {
-                        index: i as u8,
-                        view_revision: view.map(|v| v.revision),
-                    },
+                    crate::lua::reactive::Data::Surface { index: i as u8, view_revision: view.map(|v| v.revision) },
                 );
                 self.lua_views.notified[i] = view;
             }
@@ -102,18 +83,9 @@ impl PlumSpiritApp {
         } else {
             None
         };
-        let player = if player {
-            self.lua_views
-                .player
-                .filter(|frame| frame.stamp == stamp)
-                .map(Facts::Player)
-        } else {
-            None
-        };
-        [
-            self.lua_views.sample(0, stamp, roll),
-            self.lua_views.sample(1, stamp, player),
-        ]
+        let player =
+            if player { self.lua_views.player.filter(|frame| frame.stamp == stamp).map(Facts::Player) } else { None };
+        [self.lua_views.sample(0, stamp, roll), self.lua_views.sample(1, stamp, player)]
     }
 }
 #[cfg(test)]

@@ -1,6 +1,5 @@
-//! Recent Files lists (v0.8 §076): the File → Recent Files submenu and the
-//! start screen's list. Both only return what was asked for; the app applies
-//! it (the list never touches the files themselves).
+//! Recent Files lists (v0.8 §076): the File → Recent Files submenu and the start screen's list. Both only return what
+//! was asked for; the app applies it (the list never touches the files themselves).
 
 use crate::recent::{RecentAction, RecentEntry, age_text};
 use crate::ui::theme::{Palette, size};
@@ -13,9 +12,7 @@ pub fn entry_hover(e: &RecentEntry, missing: bool, now: u64) -> String {
         s.push_str(&format!(" · opened {}", age_text(now, e.last_opened)));
     }
     match e.last_success {
-        Some(t) if t != e.last_opened => {
-            s.push_str(&format!(" · last read or saved {}", age_text(now, t)))
-        }
+        Some(t) if t != e.last_opened => s.push_str(&format!(" · last read or saved {}", age_text(now, t))),
         None => s.push_str(" · never opened successfully"),
         _ => {}
     }
@@ -30,29 +27,15 @@ pub fn entry_hover(e: &RecentEntry, missing: bool, now: u64) -> String {
 
 fn entry_label(e: &RecentEntry, missing: bool) -> RichText {
     let t = format!("{}{}", e.name, if missing { "  (missing)" } else { "" });
-    if missing {
-        RichText::new(t).weak()
-    } else {
-        RichText::new(t)
-    }
+    if missing { RichText::new(t).weak() } else { RichText::new(t) }
 }
 
 fn open_or_locate(e: &RecentEntry, missing: bool) -> RecentAction {
-    if missing {
-        RecentAction::Locate(e.path.clone())
-    } else {
-        RecentAction::Open(e.path.clone())
-    }
+    if missing { RecentAction::Locate(e.path.clone()) } else { RecentAction::Open(e.path.clone()) }
 }
 
-/// The contents of File → Recent Files (submenus only, no popups inside the
-/// menu: egui keeps one popup open at a time).
-pub fn menu_items(
-    ui: &mut egui::Ui,
-    entries: &[RecentEntry],
-    missing: &[bool],
-    now: u64,
-) -> Option<RecentAction> {
+/// The contents of File → Recent Files (submenus only, no popups inside the menu: egui keeps one popup open at a time).
+pub fn menu_items(ui: &mut egui::Ui, entries: &[RecentEntry], missing: &[bool], now: u64) -> Option<RecentAction> {
     let mut act = None;
     if entries.is_empty() {
         ui.add_enabled(false, Button::new("No recent files"));
@@ -101,10 +84,7 @@ pub fn menu_items(
     });
     let n_missing = missing.iter().filter(|&&m| m).count();
     if ui
-        .add_enabled(
-            n_missing > 0,
-            Button::new(format!("Clear Missing ({n_missing})")),
-        )
+        .add_enabled(n_missing > 0, Button::new(format!("Clear Missing ({n_missing})")))
         .on_hover_text("Removes the entries whose file no longer exists (pinned ones too).")
         .clicked()
     {
@@ -112,10 +92,7 @@ pub fn menu_items(
         ui.close();
     }
     if ui
-        .add_enabled(
-            entries.iter().any(|e| !e.pinned),
-            Button::new("Clear History"),
-        )
+        .add_enabled(entries.iter().any(|e| !e.pinned), Button::new("Clear History"))
         .on_hover_text("Removes every unpinned entry from this list; no file is touched.")
         .clicked()
     {
@@ -128,24 +105,15 @@ pub fn menu_items(
 /// Entries shown on the start screen.
 pub const START_SCREEN_ENTRIES: usize = 8;
 
-/// The start screen's "Recent" list (click opens; right-click: Open, Pin /
-/// Unpin, Locate…, Remove from History).
+/// The start screen's "Recent" list (click opens; right-click: Open, Pin / Unpin, Locate…, Remove from History).
 pub fn start_list(
-    ui: &mut egui::Ui,
-    pal: &Palette,
-    entries: &[RecentEntry],
-    missing: &[bool],
-    now: u64,
+    ui: &mut egui::Ui, pal: &Palette, entries: &[RecentEntry], missing: &[bool], now: u64,
 ) -> Option<RecentAction> {
     let mut act = None;
     if entries.is_empty() {
         return None;
     }
-    ui.label(
-        RichText::new("Recent")
-            .size(size::SMALL)
-            .color(pal.text_weak),
-    );
+    ui.label(RichText::new("Recent").size(size::SMALL).color(pal.text_weak));
     ui.add_space(4.0);
     for (i, e) in entries.iter().take(START_SCREEN_ENTRIES).enumerate() {
         let m = missing.get(i).copied().unwrap_or(false);
@@ -153,9 +121,7 @@ pub fn start_list(
         if e.pinned {
             label = label.strong();
         }
-        let r = ui
-            .add(Button::new(label).frame(false))
-            .on_hover_text(entry_hover(e, m, now));
+        let r = ui.add(Button::new(label).frame(false)).on_hover_text(entry_hover(e, m, now));
         if r.clicked() {
             act = Some(open_or_locate(e, m));
         }
@@ -180,12 +146,9 @@ pub fn start_list(
     }
     if entries.len() > START_SCREEN_ENTRIES {
         ui.label(
-            RichText::new(format!(
-                "{} more in File → Recent Files",
-                entries.len() - START_SCREEN_ENTRIES
-            ))
-            .size(size::SMALL)
-            .color(pal.text_weak),
+            RichText::new(format!("{} more in File → Recent Files", entries.len() - START_SCREEN_ENTRIES))
+                .size(size::SMALL)
+                .color(pal.text_weak),
         );
     }
     act

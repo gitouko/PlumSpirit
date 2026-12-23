@@ -1,11 +1,9 @@
 //! SoundFont (SF2) validation and loading.
 //!
-//! Loading happens on a background thread, never in the audio callback. Before
-//! RustySynth parses a file, PlumSpirit walks its RIFF structure and checks every
-//! chunk length against the real file size, so a damaged or hostile header cannot
-//! make the loader allocate more memory than the file contains. The file size is
-//! also compared with the memory currently available. A panic inside the parser is
-//! caught and reported as a damaged file.
+//! Loading happens on a background thread, never in the audio callback. Before RustySynth parses a file, PlumSpirit
+//! walks its RIFF structure and checks every chunk length against the real file size, so a damaged or hostile header
+//! cannot make the loader allocate more memory than the file contains. The file size is also compared with the memory
+//! currently available. A panic inside the parser is caught and reported as a damaged file.
 
 use rustysynth::SoundFont;
 use std::fs::File;
@@ -50,15 +48,12 @@ impl SoundFontError {
         match self {
             SoundFontError::NotFound => "The SoundFont file was not found.".into(),
             SoundFontError::Unreadable(e) => {
-                format!(
-                    "The SoundFont could not be read: {}.",
-                    super::engine::sentence(e)
-                )
+                format!("The SoundFont could not be read: {}.", super::engine::sentence(e))
             }
             SoundFontError::NotSf2 => "This file is not an SF2 SoundFont.".into(),
-            SoundFontError::Unsupported(what) => format!(
-                "This SoundFont uses {what}, which PlumSpirit cannot play. Choose an SF2 file."
-            ),
+            SoundFontError::Unsupported(what) => {
+                format!("This SoundFont uses {what}, which PlumSpirit cannot play. Choose an SF2 file.")
+            }
             SoundFontError::Damaged(detail) => {
                 format!("The SoundFont file is damaged or incomplete ({detail}).")
             }
@@ -89,10 +84,7 @@ pub fn precheck(path: &Path) -> Result<(u64, u64), SoundFontError> {
         std::io::ErrorKind::NotFound => SoundFontError::NotFound,
         _ => SoundFontError::Unreadable(e.to_string()),
     })?;
-    let len = f
-        .metadata()
-        .map_err(|e| SoundFontError::Unreadable(e.to_string()))?
-        .len();
+    let len = f.metadata().map_err(|e| SoundFontError::Unreadable(e.to_string()))?.len();
     precheck_reader(&mut f, len)
 }
 
@@ -142,9 +134,7 @@ pub fn precheck_reader<R: Read + Seek>(f: &mut R, len: u64) -> Result<(u64, u64)
                         let mut magic = [0u8; 4];
                         f.read_exact(&mut magic).map_err(io)?;
                         if &magic == b"OggS" {
-                            return Err(SoundFontError::Unsupported(
-                                "compressed samples (SF3)".into(),
-                            ));
+                            return Err(SoundFontError::Unsupported("compressed samples (SF3)".into()));
                         }
                     }
                     smpl = Some(ssize);
@@ -170,21 +160,16 @@ pub fn precheck_reader<R: Read + Seek>(f: &mut R, len: u64) -> Result<(u64, u64)
 /// Loads and validates a SoundFont. Call from a background thread.
 pub fn load(path: &Path) -> Result<LoadedSoundFont, SoundFontError> {
     let (file_bytes, sample_bytes) = precheck(path)?;
-    // RustySynth keeps the samples (16-bit) in memory; leave room for the rest of
-    // the application.
+    // RustySynth keeps the samples (16-bit) in memory; leave room for the rest of the application.
     if let Some(avail) = crate::platform::available_memory_bytes() {
         let needed = sample_bytes + sample_bytes / 8 + 16 * 1024 * 1024;
         if needed > avail / 10 * 9 {
-            return Err(SoundFontError::NotEnoughMemory {
-                needed,
-                available: avail,
-            });
+            return Err(SoundFontError::NotEnoughMemory { needed, available: avail });
         }
     }
     let file = File::open(path).map_err(|e| SoundFontError::Unreadable(e.to_string()))?;
     let mut reader = BufReader::with_capacity(1 << 20, file);
-    let parsed =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| SoundFont::new(&mut reader)));
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| SoundFont::new(&mut reader)));
     let font = match parsed {
         Ok(Ok(f)) => f,
         Ok(Err(e)) => {
@@ -196,9 +181,7 @@ pub fn load(path: &Path) -> Result<LoadedSoundFont, SoundFontError> {
             });
         }
         Err(_) => {
-            return Err(SoundFontError::Damaged(
-                "the file could not be parsed".into(),
-            ));
+            return Err(SoundFontError::Damaged("the file could not be parsed".into()));
         }
     };
     let presets = font.get_presets().len();
@@ -207,23 +190,15 @@ pub fn load(path: &Path) -> Result<LoadedSoundFont, SoundFontError> {
     }
     let name = font.get_info().get_bank_name().trim().to_owned();
     let sample_bytes = font.get_wave_data().len() as u64 * 2;
-    Ok(LoadedSoundFont {
-        path: path.to_path_buf(),
-        font: Arc::new(font),
-        file_bytes,
-        sample_bytes,
-        presets,
-        name,
-    })
+    Ok(LoadedSoundFont { path: path.to_path_buf(), font: Arc::new(font), file_bytes, sample_bytes, presets, name })
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
 
-    /// Writes a minimal valid SF2: one preset (bank 0, program 0) with one
-    /// instrument playing a looped sine sample over the whole key range. Used by
-    /// the audio tests; not a musical SoundFont.
+    /// Writes a minimal valid SF2: one preset (bank 0, program 0) with one instrument playing a looped sine sample over
+    /// the whole key range. Used by the audio tests; not a musical SoundFont.
     pub fn tiny_sf2() -> Vec<u8> {
         fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
             let mut v = id.to_vec();
@@ -257,11 +232,7 @@ pub mod tests {
         pcm.extend(vec![0u8; 46 * 2]); // 46 zero samples after the sample (SF2 rule)
         let info = list(
             b"INFO",
-            &[
-                chunk(b"ifil", &[2, 0, 1, 0]),
-                chunk(b"isng", b"EMU8000\0"),
-                chunk(b"INAM", b"PlumSpirit Test\0"),
-            ],
+            &[chunk(b"ifil", &[2, 0, 1, 0]), chunk(b"isng", b"EMU8000\0"), chunk(b"INAM", b"PlumSpirit Test\0")],
         );
         let sdta = list(b"sdta", &[chunk(b"smpl", &pcm)]);
         // generators: (oper u16, amount u16)
@@ -353,10 +324,7 @@ pub mod tests {
 
     #[test]
     fn invalid_files_are_reported() {
-        assert_eq!(
-            load(Path::new("/definitely/missing.sf2")).err(),
-            Some(SoundFontError::NotFound)
-        );
+        assert_eq!(load(Path::new("/definitely/missing.sf2")).err(), Some(SoundFontError::NotFound));
         let p = write_temp("text.sf2", b"hello world, not a soundfont");
         assert_eq!(load(&p).err(), Some(SoundFontError::NotSf2));
         let good = tiny_sf2();

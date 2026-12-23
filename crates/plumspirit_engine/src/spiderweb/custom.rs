@@ -1,7 +1,6 @@
-//! Custom shapes (custom.py): drawings from Spiderweb's drawer placed on
-//! the roll, as outlines or filled with notes (Fill / Spam / Outline spam),
-//! with areas coloured by hand (`areas.rs`), the smallest outline gate
-//! (`shrink.rs`), outline colours, "Colours" and pasted notes.
+//! Custom shapes (custom.py): drawings from Spiderweb's drawer placed on the roll, as outlines or filled with notes
+//! (Fill / Spam / Outline spam), with areas coloured by hand (`areas.rs`), the smallest outline gate (`shrink.rs`),
+//! outline colours, "Colours" and pasted notes.
 //!
 //! A custom shape is strokes in its own box (u, v = 0..1); `sh["pts"]` are
 //! three corners of that box on the roll: `[u=0 v=0, u=1 v=0, u=0 v=1]`.
@@ -10,8 +9,7 @@ use super::areas::{self, AreaMap, COLOURS, np_i64, npmax, npmin};
 use super::hzbass::{self, Hz, KeyGrid};
 use super::np::dist;
 use super::paths::{
-    P, Raw, TOP_KEY, dedupe, keep_longest, line_notes, loop_from_left, parts_notes, pitch_of,
-    stretch_ends,
+    P, Raw, TOP_KEY, dedupe, keep_longest, line_notes, loop_from_left, parts_notes, pitch_of, stretch_ends,
 };
 use super::shrink::{self, SAMPLES, Seg, fcmp};
 use super::{after, curves, fnum, gets, inum, pattern, polygon, pts_of, pts_value, smooth};
@@ -37,9 +35,8 @@ const TOUCH_KEYS: f64 = 1.0;
 const FLAT_KEYS: f64 = 0.5;
 const FLAT_BEATS: f64 = 1.0 / 64.0;
 
-/// Python `isinstance(x, int)` for a JSON value (bools are ints). JSON
-/// numbers written with a fraction or exponent (`2.0`) also count here —
-/// PlumSpirit's JSON keeps no int / float distinction.
+/// Python `isinstance(x, int)` for a JSON value (bools are ints). JSON numbers written with a fraction or exponent
+/// (`2.0`) also count here — PlumSpirit's JSON keeps no int / float distinction.
 pub fn py_int(v: &Value) -> Option<i64> {
     match v {
         Value::Bool(b) => Some(i64::from(*b)),
@@ -77,6 +74,7 @@ pub fn clean_strokes(v: Option<&Value>) -> Vec<Value> {
         if !matches!(st, Value::Obj(_)) {
             continue;
         }
+        let before = out.len();
         if gets(st, "kind") == Some("ellipse") {
             let Some(b) = st.get("box").and_then(Value::as_arr) else {
                 continue;
@@ -152,8 +150,37 @@ pub fn clean_strokes(v: Option<&Value>) -> Vec<Value> {
         {
             last.set("colour", Value::Num(c as f64));
         }
+        if out.len() > before
+            && let Some(layer) = st.get("layer").and_then(clean_drawer_layer)
+        {
+            out[before].set("layer", layer);
+        }
     }
     out
+}
+
+/// The pinned Drawer stores names, group membership and visibility on each
+/// stroke. Generators use the geometry and ignore these layer fields.
+pub(crate) fn clean_drawer_layer(layer: &Value) -> Option<Value> {
+    let mut clean = Value::obj();
+    for key in ["name", "group"] {
+        if let Some(s) = layer.get(key).and_then(Value::as_str) {
+            let s: String = s.chars().filter(|&c| c >= ' ').collect();
+            let s: String = s.trim().chars().take(100).collect();
+            if !s.is_empty() {
+                clean.set(key, Value::Str(s.trim_end().to_owned()));
+            }
+        }
+    }
+    for key in ["hidden", "lock"] {
+        if layer.get(key).and_then(Value::as_bool) == Some(true) {
+            clean.set(key, Value::Bool(true));
+        }
+    }
+    if let Some(mirror) = layer.get("mirror").and_then(crate::shape_draw::MirrorLink::from_spiderweb) {
+        clean.set("mirror", mirror.spiderweb_value());
+    }
+    matches!(&clean, Value::Obj(fields) if !fields.is_empty()).then_some(clean)
 }
 
 fn clean_curve(st: &Value, pts: &[P]) -> Value {
@@ -163,19 +190,13 @@ fn clean_curve(st: &Value, pts: &[P]) -> Value {
     let last = (pts.len() as i64 - 1) / 3;
     let sharp: Vec<i64> = match st.get("sharp") {
         None => Vec::new(),
-        Some(v) => v
-            .as_arr()
-            .and_then(|a| a.iter().map(inum).collect::<Option<Vec<i64>>>())
-            .unwrap_or_default(),
+        Some(v) => v.as_arr().and_then(|a| a.iter().map(inum).collect::<Option<Vec<i64>>>()).unwrap_or_default(),
     };
     let mut v: Vec<i64> = sharp.into_iter().filter(|a| 0 < *a && *a < last).collect();
     v.sort_unstable();
     v.dedup();
     if !v.is_empty() {
-        out.set(
-            "sharp",
-            Value::Arr(v.into_iter().map(|a| Value::Num(a as f64)).collect()),
-        );
+        out.set("sharp", Value::Arr(v.into_iter().map(|a| Value::Num(a as f64)).collect()));
     }
     if let Some(sym) = gets(st, "sym")
         && matches!(sym, "mirror" | "turn")
@@ -196,53 +217,76 @@ fn clean_formulas(st: &Value, out: &mut Value) {
     }
 }
 
-/// The custom-shape part of `engine.clean_shape` (`out` already has the
-/// common fields). None: not a valid custom shape.
+/// The custom-shape part of `engine.clean_shape` (`out` already has the common fields). None: not a valid custom shape.
 pub fn clean_custom(sh: &Value, out: &mut Value) -> Option<()> {
     let strokes = clean_strokes(sh.get("strokes"));
-    let n_pts = out
-        .get("pts")
-        .and_then(Value::as_arr)
-        .map_or(0, <[Value]>::len);
+    let n_pts = out.get("pts").and_then(Value::as_arr).map_or(0, <[Value]>::len);
     if n_pts != 3 || strokes.is_empty() {
         return None;
     }
-    out.set(
-        "name",
-        Value::Str(sh.get("name").map_or_else(String::new, pattern::py_str)),
-    );
+    out.set("name", Value::Str(sh.get("name").map_or_else(String::new, pattern::py_str)));
     out.set("strokes", Value::Arr(strokes));
     let areas = areas::clean_areas(sh.get("areas"));
-    if !areas.is_empty() {
+    // Nested and Ripples replace any hand-colored areas.
+    let hidden = matches!(gets(sh, "fill"), Some("fill" | "spam"))
+        && !truthy(sh, "text")
+        && !sh.has("notes")
+        && !truthy(sh, "hz")
+        && (truthy(sh, "nested") || truthy(sh, "ripples"));
+    if !areas.is_empty() && !hidden {
         out.set("areas", areas::areas_value(&areas));
     }
-    let fill = gets(sh, "fill")
-        .filter(|f| FILLS.contains(f))
-        .unwrap_or("empty");
+    let fill = gets(sh, "fill").filter(|f| FILLS.contains(f)).unwrap_or("empty");
     out.set("fill", Value::Str(fill.to_owned()));
+    // Spiderweb gives Nested precedence over Tiles, then Ripples.
+    let patterned = matches!(fill, "fill" | "spam") && !truthy(sh, "text") && !sh.has("notes") && !truthy(sh, "hz");
+    let lost = if patterned && truthy(sh, "nested") {
+        if super::nested::supported(sh) {
+            out.set("nested", sh.get("nested")?.clone());
+            if let Some(ratio) = sh.get("round") {
+                out.set("round", ratio.clone());
+            }
+            None
+        } else {
+            Some("nested")
+        }
+    } else if patterned && truthy(sh, "tiles") {
+        if let Some(t) = super::tiles::clean_tiles(sh.get("tiles")) {
+            out.set("tiles", t.to_value());
+        }
+        None
+    } else if patterned && truthy(sh, "ripples") {
+        Some("ripples")
+    } else {
+        None
+    };
+    if let Some(l) = lost {
+        out.set("pattern_lost", Value::Str(l.into()));
+    }
     let gate = match sh.get("gate") {
         None => 0.0625,
         Some(v) => fnum(v)?,
     };
     out.set("gate", Value::Num(if gate > 1e-6 { gate } else { 1e-6 }));
-    let align = gets(sh, "align")
-        .filter(|f| ALIGNS.contains(f))
-        .unwrap_or("auto");
+    // v1.4 (parity S07, Spiderweb 1.8.3 `gaterange.py`): the spam gate Range
+    // (kept as written; every kind is made since v1.4 P43).
+    if let Some(r) = super::gaterange::clean_range(sh.get("range")) {
+        if super::gaterange::unported(&r).is_some() {
+            out.set("range_lost", Value::Bool(true));
+        } else if let Some(v) = sh.get("range") {
+            out.set("range", v.clone());
+        }
+    }
+    let align = gets(sh, "align").filter(|f| ALIGNS.contains(f)).unwrap_or("auto");
     out.set("align", Value::Str(align.to_owned()));
-    let ends = gets(sh, "ends")
-        .filter(|f| ENDS.contains(f))
-        .unwrap_or("drop");
+    let ends = gets(sh, "ends").filter(|f| ENDS.contains(f)).unwrap_or("drop");
     out.set("ends", Value::Str(ends.to_owned()));
     for k in CUSTOM_FLAGS {
         if sh.get(k) == Some(&Value::Bool(true)) {
             out.set(k, Value::Bool(true));
         }
     }
-    let edge = sh
-        .get("edge")
-        .filter(|e| e.truthy())
-        .and_then(fnum)
-        .unwrap_or(0.0);
+    let edge = sh.get("edge").filter(|e| e.truthy()).and_then(fnum).unwrap_or(0.0);
     if edge > 0.0 {
         out.set("edge", Value::Num(if 1e4 < edge { 1e4 } else { edge }));
     }
@@ -256,26 +300,15 @@ pub fn clean_custom(sh: &Value, out: &mut Value) -> Option<()> {
         && let Some(olds) = fr.get("shapes").and_then(Value::as_arr)
         && !olds.is_empty()
     {
-        let cleaned: Vec<Option<Value>> = olds
-            .iter()
-            .map(|o| {
-                if matches!(o, Value::Obj(_)) {
-                    super::clean_shape(o)
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let cleaned: Vec<Option<Value>> =
+            olds.iter().map(|o| if matches!(o, Value::Obj(_)) { super::clean_shape(o) } else { None }).collect();
         if cleaned.iter().all(Option::is_some)
             && let Some(fp) = fr.get("pts").and_then(pts_of)
             && fp.len() == 3
             && fr.has("strokes")
         {
             let mut f = Value::obj();
-            f.set(
-                "shapes",
-                Value::Arr(cleaned.into_iter().flatten().collect()),
-            );
+            f.set("shapes", Value::Arr(cleaned.into_iter().flatten().collect()));
             f.set("strokes", Value::Arr(clean_strokes(fr.get("strokes"))));
             f.set("pts", pts_value(&fp));
             out.set("from", f);
@@ -312,10 +345,7 @@ pub fn clean_custom(sh: &Value, out: &mut Value) -> Option<()> {
 pub fn box_stroke() -> Value {
     let mut st = Value::obj();
     st.set("kind", Value::Str("poly".into()));
-    st.set(
-        "pts",
-        pts_value(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]),
-    );
+    st.set("pts", pts_value(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]));
     st
 }
 
@@ -332,12 +362,7 @@ pub fn stroke_points(st: &Value) -> Vec<P> {
                 .map(|a| a.iter().map(|x| fnum(x).unwrap_or(0.0)).collect())
                 .unwrap_or_else(|| vec![0.0; 4]);
             let (u0, v0, u1, v1) = (b[0], b[1], b[2], b[3]);
-            let (cu, cv, ru, rv) = (
-                (u0 + u1) / 2.0,
-                (v0 + v1) / 2.0,
-                (u1 - u0) / 2.0,
-                (v1 - v0) / 2.0,
-            );
+            let (cu, cv, ru, rv) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0, (u1 - u0) / 2.0, (v1 - v0) / 2.0);
             let mut out: Vec<P> = (0..ELLIPSE_STEPS)
                 .map(|i| {
                     let a = 2.0 * std::f64::consts::PI * i as f64 / ELLIPSE_STEPS as f64;
@@ -348,10 +373,7 @@ pub fn stroke_points(st: &Value) -> Vec<P> {
             out
         }
         Some("curve") => pattern::formed_path(curves::sample(&pts, CURVE_STEPS), st),
-        Some("arc") => pattern::formed_path(
-            curves::arc_points(&pts, st.get("k").and_then(fnum).unwrap_or(1.0)),
-            st,
-        ),
+        Some("arc") => pattern::formed_path(curves::arc_points(&pts, st.get("k").and_then(fnum).unwrap_or(1.0)), st),
         _ => {
             let level = st.get("smooth").and_then(fnum).unwrap_or(0.0);
             if truthy(st, "smooth") {
@@ -383,8 +405,7 @@ pub fn path_closed(path: &[P]) -> bool {
 /// Point lists that meet end to end become one list.
 pub fn join_paths(paths: Vec<Vec<P>>) -> Vec<Vec<P>> {
     let meet = |a: P, b: P| dist(a, b) < 1e-6;
-    let (mut done, mut lines): (Vec<Vec<P>>, Vec<Vec<P>>) =
-        paths.into_iter().partition(|p| path_closed(p));
+    let (mut done, mut lines): (Vec<Vec<P>>, Vec<Vec<P>>) = paths.into_iter().partition(|p| path_closed(p));
     'again: loop {
         for i in 0..lines.len() {
             for j in 0..lines.len() {
@@ -423,16 +444,12 @@ fn near_ends(p: P, q: P) -> bool {
     (p[0] - q[0]).abs() <= TOUCH_BEATS + 1e-9 && (p[1] - q[1]).abs() <= TOUCH_KEYS + 1e-9
 }
 
-/// The open path never gets further than half a key (or 1/64 beat
-/// sideways) from the straight line between its ends.
+/// The open path never gets further than half a key (or 1/64 beat sideways) from the straight line between its ends.
 fn flat_path(a: &[P]) -> bool {
     let (b0, p0) = (a[0][0], a[0][1]);
     let l = a[a.len() - 1];
     let (db, dp) = (l[0] - b0, l[1] - p0);
-    for (along, across, lim, d_along, d_across, s) in [
-        (0, 1, FLAT_KEYS, db, dp, b0),
-        (1, 0, FLAT_BEATS, dp, db, p0),
-    ] {
+    for (along, across, lim, d_along, d_across, s) in [(0, 1, FLAT_KEYS, db, dp, b0), (1, 0, FLAT_BEATS, dp, db, p0)] {
         if d_along.abs() < 1e-12 {
             continue;
         }
@@ -537,8 +554,7 @@ fn unique_f(mut v: Vec<f64>) -> Vec<f64> {
     v
 }
 
-/// The slices of row q every edge runs through (`row_spans` /
-/// `row_pieces`): for each (edge, gap) pair in edge order.
+/// The slices of row q every edge runs through (`row_spans` / `row_pieces`): for each (edge, gap) pair in edge order.
 struct Slices {
     levels: Vec<f64>,
     /// (index into the edges, gap)
@@ -576,9 +592,7 @@ fn x_at(ed: &Edges, i: usize, y: f64) -> f64 {
 }
 
 fn rows_here(ed: &Edges, lo: f64, hi: f64) -> Vec<usize> {
-    (0..ed.len())
-        .filter(|&i| npmin(ed.ya[i], ed.yb[i]) < hi && npmax(ed.ya[i], ed.yb[i]) > lo)
-        .collect()
+    (0..ed.len()).filter(|&i| npmin(ed.ya[i], ed.yb[i]) < hi && npmax(ed.ya[i], ed.yb[i]) > lo).collect()
 }
 
 /// Time ranges (beats) where the closed polygons' inside (even-odd)
@@ -621,8 +635,7 @@ pub fn row_spans(ed: &Edges, q: i64) -> Vec<[f64; 2]> {
     merge_spans(&a, &b)
 }
 
-/// Ranges a[i]..b[i] → `[[start, end]]` in order, touching / overlapping
-/// ones made one.
+/// Ranges a[i]..b[i] → `[[start, end]]` in order, touching / overlapping ones made one.
 pub fn merge_spans(a: &[f64], b: &[f64]) -> Vec<[f64; 2]> {
     if a.is_empty() {
         return Vec::new();
@@ -650,6 +663,44 @@ pub fn merge_spans(a: &[f64], b: &[f64]) -> Vec<[f64; 2]> {
 /// What the areas fill per sample line, the area edges, the proportion.
 type FilledLines = (Vec<Vec<[f64; 2]>>, Vec<Seg>, f64);
 
+/// Rasterize the closed polygons on MIDI key rows, in key/start order.
+pub(super) fn fill_poly_rows(polys: &[Vec<P>], union: bool, threshold: Option<f64>, ppq: u32) -> Vec<N3> {
+    let ps: Vec<f64> = polys.iter().flatten().map(|p| p[1]).collect();
+    if ps.is_empty() {
+        return Vec::new();
+    }
+    let ppqf = f64::from(ppq);
+    let lo_p = ps.iter().copied().fold(f64::INFINITY, |a, b| if b < a { b } else { a });
+    let hi_p = ps.iter().copied().fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
+    let per: Vec<Edges> =
+        if union { polys.iter().map(|p| poly_edges(std::slice::from_ref(p))).collect() } else { Vec::new() };
+    let all = if union || threshold.is_some() { Edges::default() } else { poly_edges(polys) };
+    let mut out = Vec::new();
+    for q in pitch_of(lo_p).max(0)..=pitch_of(hi_p).min(TOP_KEY) {
+        let got = if let Some(t) = threshold {
+            super::text::threshold_spans(polys, q, t)
+        } else if union {
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            for e in &per {
+                for s in row_spans(e, q) {
+                    a.push(s[0]);
+                    b.push(s[1]);
+                }
+            }
+            merge_spans(&a, &b)
+        } else {
+            row_spans(&all, q)
+        };
+        for [a, b] in got {
+            let s = (a * ppqf + 0.5).floor() as i64;
+            let e = ((b * ppqf + 0.5).floor() as i64).max(s.saturating_add(1));
+            out.push([s, e, q]);
+        }
+    }
+    out
+}
+
 /// One custom shape with what's worked out from it (each part once).
 pub struct Custom<'a> {
     pub sh: &'a Value,
@@ -660,17 +711,15 @@ pub struct Custom<'a> {
     spans: OnceCell<Vec<N3>>,
     amap: OnceCell<Option<AreaMap>>,
     aspans: OnceCell<Vec<[i64; 4]>>,
+    /// The inside fill pattern's colored stretches.
+    pattern_spans: OnceCell<Vec<[i64; 4]>>,
     inner: OnceCell<Vec<N3>>,
     gate: OnceCell<Gate>,
 }
 
 impl<'a> Custom<'a> {
     pub fn new(sh: &'a Value, ppq: u32) -> Custom<'a> {
-        let strokes = sh
-            .get("strokes")
-            .and_then(Value::as_arr)
-            .map(|a| a.iter().collect())
-            .unwrap_or_default();
+        let strokes = sh.get("strokes").and_then(Value::as_arr).map(|a| a.iter().collect()).unwrap_or_default();
         Custom {
             sh,
             ppq,
@@ -680,6 +729,7 @@ impl<'a> Custom<'a> {
             spans: OnceCell::new(),
             amap: OnceCell::new(),
             aspans: OnceCell::new(),
+            pattern_spans: OnceCell::new(),
             inner: OnceCell::new(),
             gate: OnceCell::new(),
         }
@@ -704,11 +754,7 @@ impl<'a> Custom<'a> {
 
     fn frame(&self) -> [P; 3] {
         let p = super::shape_pts(self.sh);
-        if p.len() == 3 {
-            [p[0], p[1], p[2]]
-        } else {
-            [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
-        }
+        if p.len() == 3 { [p[0], p[1], p[2]] } else { [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] }
     }
 
     /// The strokes on the roll, (beat, pitch) (`custom_strokes`).
@@ -722,10 +768,7 @@ impl<'a> Custom<'a> {
             self.strokes
                 .iter()
                 .map(|st| {
-                    stroke_points(st)
-                        .iter()
-                        .map(|&[u, v]| [b0 + u * ub + v * vb, p0 + u * up + v * vp])
-                        .collect()
+                    stroke_points(st).iter().map(|&[u, v]| [b0 + u * ub + v * vb, p0 + u * up + v * vp]).collect()
                 })
                 .collect()
         })
@@ -734,26 +777,16 @@ impl<'a> Custom<'a> {
     /// The paths of strokes with this role.
     fn role_paths(&self, role: Option<&str>) -> Vec<Vec<P>> {
         if self.text().is_some() {
-            return if role.is_none() {
-                self.paths().clone()
-            } else {
-                Vec::new()
-            };
+            return if role.is_none() { self.paths().clone() } else { Vec::new() };
         }
-        self.strokes
-            .iter()
-            .zip(self.paths())
-            .filter(|(st, _)| role_of(st) == role)
-            .map(|(_, p)| p.clone())
-            .collect()
+        self.strokes.iter().zip(self.paths()).filter(|(st, _)| role_of(st) == role).map(|(_, p)| p.clone()).collect()
     }
 
     /// `fill_plan`.
     pub fn plan(&self) -> &Plan {
         self.plan.get_or_init(|| {
             let paths = join_paths(self.role_paths(None));
-            let (mut polys, mut opens): (Vec<Vec<P>>, Vec<Vec<P>>) =
-                paths.into_iter().partition(|p| path_closed(p));
+            let (mut polys, mut opens): (Vec<Vec<P>>, Vec<Vec<P>>) = paths.into_iter().partition(|p| path_closed(p));
             let mut closers: Vec<[P; 2]> = Vec::new();
             loop {
                 let mut best: Option<(f64, usize, usize, u8, P, P)> = None;
@@ -764,20 +797,14 @@ impl<'a> Custom<'a> {
                             continue;
                         }
                         let (a0, a1, b0, b1) = (a[0], a[a.len() - 1], b[0], b[b.len() - 1]);
-                        let pairs: &[(P, P, u8)] = if i == j {
-                            &[(a1, a0, 0)]
-                        } else {
-                            &[(a1, b0, 1), (a1, b1, 2), (a0, b0, 3), (a0, b1, 4)]
-                        };
+                        let pairs: &[(P, P, u8)] =
+                            if i == j { &[(a1, a0, 0)] } else { &[(a1, b0, 1), (a1, b1, 2), (a0, b0, 3), (a0, b1, 4)] };
                         for &(p, q, how) in pairs {
                             if i == j && a.len() < 3 {
                                 continue;
                             }
                             if near_ends(p, q) {
-                                let d = pymax(
-                                    (p[0] - q[0]).abs() / TOUCH_BEATS,
-                                    (p[1] - q[1]).abs() / TOUCH_KEYS,
-                                );
+                                let d = pymax((p[0] - q[0]).abs() / TOUCH_BEATS, (p[1] - q[1]).abs() / TOUCH_KEYS);
                                 if best.is_none_or(|b| d < b.0) {
                                     best = Some((d, i, j, how, p, q));
                                 }
@@ -818,24 +845,11 @@ impl<'a> Custom<'a> {
                     polys.push(p);
                 }
             }
-            Plan {
-                polys,
-                closers,
-                flat,
-            }
+            Plan { polys, closers, flat }
         })
     }
 
-    /// The straight lines closing gaps for Fill / Spam (drawn dashed).
-    pub fn gap_lines(&self) -> Vec<[P; 2]> {
-        if self.text().is_some() {
-            return Vec::new();
-        }
-        self.plan().closers.clone()
-    }
-
-    /// Outline notes along every stroke (only: these strokes); fill lines
-    /// make none.
+    /// Outline notes along every stroke (only: these strokes); fill lines make none.
     pub fn outline_notes(&self, only: Option<&[usize]>) -> Vec<N3> {
         let paths = self.paths();
         let all: Vec<usize> = (0..paths.len()).collect();
@@ -849,68 +863,26 @@ impl<'a> Custom<'a> {
         paths_outline(&join_paths(ps), self.ppq)
     }
 
-    /// Every stretch of every key inside the shape, `(start, end, key)`
-    /// (`inside_spans`, in its order).
+    /// Outline strokes tagged with their actual palette slot. The ordinary
+    /// outline renderer groups by source as well as color for MIDI export.
+    pub(crate) fn palette_outlines(&self) -> BTreeMap<i64, Vec<N3>> {
+        let mut slots: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+        for (i, stroke) in self.strokes.iter().enumerate() {
+            if role_of(stroke) != Some("cut") {
+                slots.entry(colour_of(stroke)).or_default().push(i);
+            }
+        }
+        slots.into_iter().map(|(slot, strokes)| (slot, self.outline_notes(Some(&strokes)))).collect()
+    }
+
+    /// Every stretch of every key inside the shape, `(start, end, key)` (`inside_spans`, in its order).
     pub fn inside_spans(&self) -> &Vec<N3> {
         self.spans.get_or_init(|| {
             let tx = self.text();
-            let polys = if tx.is_some() {
-                self.paths()
-            } else {
-                &self.plan().polys
-            };
-            let ps: Vec<f64> = polys.iter().flatten().map(|p| p[1]).collect();
-            if ps.is_empty() {
-                return Vec::new();
-            }
+            let polys = if tx.is_some() { self.paths() } else { &self.plan().polys };
             let union = self.flag("union") && tx.is_none();
-            let ppqf = f64::from(self.ppq);
             let threshold = tx.map(|t| t.get("threshold").and_then(fnum).unwrap_or(50.0));
-            let lo_p = ps
-                .iter()
-                .copied()
-                .fold(f64::INFINITY, |a, b| if b < a { b } else { a });
-            let hi_p = ps
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
-            let per: Vec<Edges> = if union {
-                polys
-                    .iter()
-                    .map(|p| poly_edges(std::slice::from_ref(p)))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let all = if union || tx.is_some() {
-                Edges::default()
-            } else {
-                poly_edges(polys)
-            };
-            let mut out = Vec::new();
-            for q in pitch_of(lo_p).max(0)..=pitch_of(hi_p).min(TOP_KEY) {
-                let got = if let Some(t) = threshold {
-                    super::text::threshold_spans(polys, q, t)
-                } else if union {
-                    let mut a = Vec::new();
-                    let mut b = Vec::new();
-                    for e in &per {
-                        for s in row_spans(e, q) {
-                            a.push(s[0]);
-                            b.push(s[1]);
-                        }
-                    }
-                    merge_spans(&a, &b)
-                } else {
-                    row_spans(&all, q)
-                };
-                for [a, b] in got {
-                    let s = (a * ppqf + 0.5).floor() as i64;
-                    let e = ((b * ppqf + 0.5).floor() as i64).max(s + 1);
-                    out.push([s, e, q]);
-                }
-            }
-            out
+            fill_poly_rows(polys, union, threshold, self.ppq)
         })
     }
 
@@ -922,6 +894,50 @@ impl<'a> Custom<'a> {
             && matches!(self.fill(), "fill" | "spam")
             && self.text().is_none()
             && !self.sh.has("notes")
+            && !self.has_pattern()
+    }
+
+    /// v1.4 (`has_tiles`): Fill / Spam filled with another drawing repeated like wallpaper (tiles.rs).
+    pub fn has_tiles(&self) -> bool {
+        truthy(self.sh, "tiles")
+            && matches!(self.fill(), "fill" | "spam")
+            && self.text().is_none()
+            && !self.sh.has("notes")
+            && !truthy(self.sh, "hz")
+            && !self.has_nested()
+    }
+
+    fn has_nested(&self) -> bool {
+        truthy(self.sh, "nested")
+            && matches!(self.fill(), "fill" | "spam")
+            && self.text().is_none()
+            && !self.sh.has("notes")
+            && !truthy(self.sh, "hz")
+    }
+
+    fn has_pattern(&self) -> bool {
+        self.has_nested() || self.has_tiles()
+    }
+
+    /// Areas colored by hand or a patterned fill.
+    pub fn has_coloured(&self) -> bool {
+        self.has_pattern() || self.has_areas()
+    }
+
+    /// `(start, end, key, colour)` of a colored fill (`coloured_spans`).
+    pub fn coloured_spans(&self) -> &Vec<[i64; 4]> {
+        if self.has_nested() {
+            return self.pattern_spans.get_or_init(|| super::nested::scaled_spans(self));
+        }
+        if self.has_tiles() {
+            return self.pattern_spans.get_or_init(|| {
+                let Some(cfg) = super::tiles::of_shape(self.sh) else {
+                    return Vec::new();
+                };
+                super::tiles::tiles_spans(self.sh, &cfg, self.ppq, &self.inside_rows())
+            });
+        }
+        self.area_spans()
     }
 
     fn areas(&self) -> Vec<(f64, f64, i64)> {
@@ -946,8 +962,7 @@ impl<'a> Custom<'a> {
         )
     }
 
-    /// Lines that split areas without closing a loop: fill lines and flat
-    /// outline parts.
+    /// Lines that split areas without closing a loop: fill lines and flat outline parts.
     fn area_cuts(&self) -> Vec<Vec<P>> {
         let mut v = self.role_paths(Some("cut"));
         v.extend(self.plan().flat.iter().cloned());
@@ -959,24 +974,22 @@ impl<'a> Custom<'a> {
         self.amap
             .get_or_init(|| {
                 self.uv_points(&[[0.0, 0.0]])?;
-                let loops: Vec<Vec<P>> = self
-                    .plan()
-                    .polys
-                    .iter()
-                    .map(|p| self.uv_points(p).unwrap_or_default())
-                    .collect();
-                let cuts: Vec<Vec<P>> = self
-                    .area_cuts()
-                    .iter()
-                    .map(|p| self.uv_points(p).unwrap_or_default())
-                    .collect();
+                let loops: Vec<Vec<P>> =
+                    self.plan().polys.iter().map(|p| self.uv_points(p).unwrap_or_default()).collect();
+                let cuts: Vec<Vec<P>> =
+                    self.area_cuts().iter().map(|p| self.uv_points(p).unwrap_or_default()).collect();
                 Some(AreaMap::new(&loops, &cuts))
             })
             .as_ref()
     }
 
-    /// Each area's colour as given by hand (−1 as normal, 0 empty, k colour
-    /// k); one more at the end for walls.
+    /// Leave a computed area map with the Drawer after releasing the recipe.
+    pub fn into_shape_areas(self) -> Option<AreaMap> {
+        self.shape_areas();
+        self.amap.into_inner().flatten()
+    }
+
+    /// Each area's colour as given by hand (−1 as normal, 0 empty, k colour k); one more at the end for walls.
     fn area_paint(&self, amap: &AreaMap) -> Vec<i64> {
         let mut paint = vec![-1i64; amap.count + 1];
         let areas = self.areas();
@@ -989,26 +1002,13 @@ impl<'a> Custom<'a> {
         paint
     }
 
-    /// Each area's (filled, colour) as Fill / Spam make it (one more at the
-    /// end for walls: not filled, −1).
+    /// Each area's (filled, colour) as Fill / Spam make it (one more at the end for walls: not filled, −1).
     fn area_state(&self, amap: &AreaMap) -> (Vec<bool>, Vec<i64>) {
         let paint = self.area_paint(amap);
-        let loops: Vec<Vec<P>> = self
-            .plan()
-            .polys
-            .iter()
-            .map(|p| self.uv_points(p).unwrap_or_default())
-            .collect();
+        let loops: Vec<Vec<P>> = self.plan().polys.iter().map(|p| self.uv_points(p).unwrap_or_default()).collect();
         let inside = areas::inside_loops(&amap.spots, &loops, self.flag("union"));
-        let mut filled: Vec<bool> = (0..amap.count)
-            .map(|i| {
-                if paint[i] >= 0 {
-                    paint[i] > 0
-                } else {
-                    inside[i]
-                }
-            })
-            .collect();
+        let mut filled: Vec<bool> =
+            (0..amap.count).map(|i| if paint[i] >= 0 { paint[i] > 0 } else { inside[i] }).collect();
         filled.push(false);
         let mut colour: Vec<i64> = (0..amap.count).map(|i| paint[i].max(0)).collect();
         colour.push(-1);
@@ -1022,8 +1022,7 @@ impl<'a> Custom<'a> {
         shrink::segments(&v)
     }
 
-    /// The lines with a filled area on one side only (or two colours
-    /// meeting), in beats / keys.
+    /// The lines with a filled area on one side only (or two colours meeting), in beats / keys.
     fn area_edges(&self, amap: &AreaMap, borders_only: bool) -> Vec<Seg> {
         let seg = self.area_lines();
         if seg.is_empty() {
@@ -1037,11 +1036,7 @@ impl<'a> Custom<'a> {
         let k = amap.k;
         let borders = self.flag("borders");
         let idx = |lab: i32| {
-            if lab < 0 {
-                filled.len() - 1
-            } else {
-                lab as usize
-            }
+            if lab < 0 { filled.len() - 1 } else { lab as usize }
         };
         // pieces: (line, piece seg, keep)
         let mut pieces: Vec<(usize, Seg, bool)> = Vec::new();
@@ -1058,14 +1053,8 @@ impl<'a> Custom<'a> {
                     s[0] + (s[2] - s[0]) * t1,
                     s[1] + (s[3] - s[1]) * t1,
                 ];
-                let pa = [
-                    a[i][0] + (b[i][0] - a[i][0]) * t0,
-                    a[i][1] + (b[i][1] - a[i][1]) * t0,
-                ];
-                let pb = [
-                    a[i][0] + (b[i][0] - a[i][0]) * t1,
-                    a[i][1] + (b[i][1] - a[i][1]) * t1,
-                ];
+                let pa = [a[i][0] + (b[i][0] - a[i][0]) * t0, a[i][1] + (b[i][1] - a[i][1]) * t0];
+                let pb = [a[i][0] + (b[i][0] - a[i][0]) * t1, a[i][1] + (b[i][1] - a[i][1]) * t1];
                 let d = [(pb[0] - pa[0]) * k[0], (pb[1] - pa[1]) * k[1]];
                 let ln = d[0].hypot(d[1]);
                 let ok = ln > 1e-9;
@@ -1075,11 +1064,7 @@ impl<'a> Custom<'a> {
                 let one = idx(amap.at(mid[0] + nv[0], mid[1] + nv[1]));
                 let two = idx(amap.at(mid[0] - nv[0], mid[1] - nv[1]));
                 let meet = filled[one] && filled[two] && colour[one] != colour[two];
-                let differ = if borders_only {
-                    meet
-                } else {
-                    (filled[one] != filled[two]) || (meet && borders)
-                };
+                let differ = if borders_only { meet } else { (filled[one] != filled[two]) || (meet && borders) };
                 pieces.push((i, piece, ok && differ));
             }
         }
@@ -1129,11 +1114,7 @@ impl<'a> Custom<'a> {
             let mut row = Vec::new();
             for (w, q) in x.windows(2).zip(&uv) {
                 let lab = amap.at(q[0], q[1]);
-                let i = if lab < 0 {
-                    filled.len() - 1
-                } else {
-                    lab as usize
-                };
+                let i = if lab < 0 { filled.len() - 1 } else { lab as usize };
                 if filled[i] {
                     row.push([w[0], w[1]]);
                 }
@@ -1153,15 +1134,8 @@ impl<'a> Custom<'a> {
             return vec![Vec::new(); ys.len()];
         };
         let ky: Vec<f64> = ys.iter().map(|y| y * k).collect();
-        let near = shrink::near_rows(
-            &shrink::scaled(&edges, k),
-            &ky,
-            g as f64 / f64::from(self.ppq),
-        );
-        on.iter()
-            .zip(&near)
-            .map(|(spans, cut)| shrink::merge(shrink::minus(spans, cut)))
-            .collect()
+        let near = shrink::near_rows(&shrink::scaled(&edges, k), &ky, g as f64 / f64::from(self.ppq));
+        on.iter().zip(&near).map(|(spans, cut)| shrink::merge(shrink::minus(spans, cut))).collect()
     }
 
     /// `inner_ticks` for coloured areas.
@@ -1170,11 +1144,7 @@ impl<'a> Custom<'a> {
         let ppqf = f64::from(self.ppq);
         let mut out = Vec::new();
         for (n, &q) in keys.iter().enumerate() {
-            let got: Vec<[f64; 2]> = per[n * SAMPLES..(n + 1) * SAMPLES]
-                .iter()
-                .flatten()
-                .copied()
-                .collect();
+            let got: Vec<[f64; 2]> = per[n * SAMPLES..(n + 1) * SAMPLES].iter().flatten().copied().collect();
             let mut row: Vec<N3> = Vec::new();
             for [a, b] in shrink::merge(got) {
                 let s = (a * ppqf + 0.5).floor() as i64;
@@ -1206,12 +1176,7 @@ impl<'a> Custom<'a> {
         };
         let polys = &self.plan().polys;
         let cuts = self.area_cuts();
-        let ps: Vec<f64> = polys
-            .iter()
-            .chain(cuts.iter())
-            .flatten()
-            .map(|p| p[1])
-            .collect();
+        let ps: Vec<f64> = polys.iter().chain(cuts.iter()).flatten().map(|p| p[1]).collect();
         if ps.is_empty() {
             return Vec::new();
         }
@@ -1238,14 +1203,8 @@ impl<'a> Custom<'a> {
         let union = self.flag("union");
         let colour = |pieces: &[Vec<P>]| -> Vec<i64> { self.piece_colours(amap, &paint, pieces) };
         let ppqf = f64::from(self.ppq);
-        let lo_p = ps
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, |a, b| if b < a { b } else { a });
-        let hi_p = ps
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
+        let lo_p = ps.iter().copied().fold(f64::INFINITY, |a, b| if b < a { b } else { a });
+        let hi_p = ps.iter().copied().fold(f64::NEG_INFINITY, |a, b| if b > a { b } else { a });
         let mut out = Vec::new();
         for q in pitch_of(lo_p).max(0)..=pitch_of(hi_p).min(TOP_KEY) {
             for (s, e, g) in row_pieces(&ed, q, union, &colour) {
@@ -1262,11 +1221,7 @@ impl<'a> Custom<'a> {
         let mut pick = vec![-1i64; pieces.len()];
         for (i, spots) in pieces.iter().enumerate() {
             let uv = self.uv_points(spots).unwrap_or_default();
-            let row: Vec<i64> = uv
-                .iter()
-                .map(|q| i64::from(amap.cell(q[0], q[1], -1)))
-                .filter(|v| *v >= 0)
-                .collect();
+            let row: Vec<i64> = uv.iter().map(|q| i64::from(amap.cell(q[0], q[1], -1))).filter(|v| *v >= 0).collect();
             if !row.is_empty() {
                 pick[i] = most_common(&row);
             } else {
@@ -1274,9 +1229,7 @@ impl<'a> Custom<'a> {
                 pick[i] = i64::from(amap.at(q[0][0], q[0][1]));
             }
         }
-        pick.iter()
-            .map(|&p| paint[if p < 0 { paint.len() - 1 } else { p as usize }])
-            .collect()
+        pick.iter().map(|&p| paint[if p < 0 { paint.len() - 1 } else { p as usize }]).collect()
     }
 
     /// "Outline between colours": the lines where two colours meet as notes.
@@ -1289,11 +1242,7 @@ impl<'a> Custom<'a> {
         let mut rows = Vec::new();
         for s in &seg {
             let up = s[1] <= s[3];
-            let (xa, ya, xb, yb) = if up {
-                (s[0], s[1], s[2], s[3])
-            } else {
-                (s[2], s[3], s[0], s[1])
-            };
+            let (xa, ya, xb, yb) = if up { (s[0], s[1], s[2], s[3]) } else { (s[2], s[3], s[0], s[1]) };
             let q0 = np_i64((ya + 0.5).floor());
             let q1 = np_i64((yb + 0.5).floor());
             let flat = ya == yb;
@@ -1304,16 +1253,8 @@ impl<'a> Custom<'a> {
                     continue;
                 }
                 let dy = if flat { 1.0 } else { yb - ya };
-                let x0 = if flat {
-                    xa
-                } else {
-                    xa + (xb - xa) * (lo - ya) / dy
-                };
-                let x1 = if flat {
-                    xb
-                } else {
-                    xa + (xb - xa) * (hi - ya) / dy
-                };
+                let x0 = if flat { xa } else { xa + (xb - xa) * (lo - ya) / dy };
+                let x1 = if flat { xb } else { xa + (xb - xa) * (hi - ya) / dy };
                 let st = np_i64((npmin(x0, x1) * ppqf + 0.5).floor());
                 let e = np_i64((npmax(x0, x1) * ppqf + 0.5).floor()).max(st + 1);
                 rows.push([st, e, q]);
@@ -1333,16 +1274,12 @@ impl<'a> Custom<'a> {
     }
 
     /// The inside's stretches, `(start, end, key)`.
-    fn inside_rows(&self) -> Vec<N3> {
+    pub fn inside_rows(&self) -> Vec<N3> {
         if self.strokes.is_empty() {
             return Vec::new();
         }
         if self.has_areas() {
-            let s: Vec<N3> = self
-                .area_spans()
-                .iter()
-                .map(|r| [r[0], r[1], r[2]])
-                .collect();
+            let s: Vec<N3> = self.area_spans().iter().map(|r| [r[0], r[1], r[2]]).collect();
             return merged_rows(&s);
         }
         self.inside_spans().clone()
@@ -1361,19 +1298,9 @@ impl<'a> Custom<'a> {
                 self.area_inner(g, &keys)
             } else {
                 let text = self.text().is_some();
-                let loops = if text {
-                    self.paths()
-                } else {
-                    &self.plan().polys
-                };
+                let loops = if text { self.paths() } else { &self.plan().polys };
                 let union = self.flag("union") && !text;
-                shrink::inner_rows(
-                    loops,
-                    union,
-                    &keys,
-                    g as f64 / f64::from(self.ppq),
-                    self.ppq,
-                )
+                shrink::inner_rows(loops, union, &keys, g as f64 / f64::from(self.ppq), self.ppq)
             }
         })
     }
@@ -1393,14 +1320,10 @@ impl<'a> Custom<'a> {
 
     /// The cleaned Hz bass settings.
     pub fn hz(&self) -> Option<Hz> {
-        self.sh
-            .get("hz")
-            .filter(|h| h.truthy())
-            .and_then(|h| Hz::clean(Some(h)))
+        self.sh.get("hz").filter(|h| h.truthy()).and_then(|h| Hz::clean(Some(h)))
     }
 
-    /// The spam gate: whole ticks; for Hz bass the exact one (or the placed
-    /// tones' repeats).
+    /// The spam gate: whole ticks; for Hz bass the exact one (or the placed tones' repeats).
     pub fn spam_gate(&self) -> &Gate {
         self.gate.get_or_init(|| {
             let g = super::getf(self.sh, "gate", 0.0625);
@@ -1418,6 +1341,21 @@ impl<'a> Custom<'a> {
                 let whole = hz.fixed || limit.is_some_and(|l| hzbass::off_cents(gate) <= l + 1e-9);
                 return Gate::Exact(if whole { (gate + 0.5).floor() } else { gate });
             }
+            // v1.4: a gate Range (gaterange.range_grid).
+            if let Some(r) = super::gaterange::clean_range(self.sh.get("range")) {
+                let pts = super::shape_pts(self.sh);
+                let fit = super::gaterange::stretched(&r);
+                match super::gaterange::range_grid(&r, g, &pts, self.ppq) {
+                    Some(super::gaterange::Grid::Time(sq)) => return Gate::Range(sq, fit),
+                    Some(super::gaterange::Grid::Keys(rk)) => {
+                        return Gate::RangeKeys(Box::new(rk), fit);
+                    }
+                    Some(super::gaterange::Grid::Rows(rr)) => {
+                        return Gate::RangeRows(Box::new(rr), fit);
+                    }
+                    None => {}
+                }
+            }
             Gate::Ticks(((g * ppq + 0.5).floor() as i64).max(1))
         })
     }
@@ -1426,8 +1364,7 @@ impl<'a> Custom<'a> {
         chop(self.sh, notes, self.spam_gate())
     }
 
-    /// `{group: strokes}` when the strokes came from different shapes or
-    /// have outline colours of their own.
+    /// `{group: strokes}` when the strokes came from different shapes or have outline colours of their own.
     fn stroke_groups(&self) -> Option<Vec<Vec<usize>>> {
         let mut groups: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
         for (k, st) in self.strokes.iter().enumerate() {
@@ -1438,30 +1375,17 @@ impl<'a> Custom<'a> {
     }
 
     fn coloured_strokes(&self) -> bool {
-        self.text().is_none()
-            && !self.sh.has("notes")
-            && self.strokes.iter().any(|st| colour_of(st) != 0)
+        self.text().is_none() && !self.sh.has("notes") && self.strokes.iter().any(|st| colour_of(st) != 0)
     }
 
     /// The outline's notes (spam: chopped) and their stroke groups.
     fn outline_groups(&self, spam: bool) -> (Vec<N3>, Option<Vec<i64>>) {
         let groups = self.stroke_groups();
         let g = self.edge_gate();
-        let spans = if g != 0 {
-            self.inside_rows()
-        } else {
-            Vec::new()
-        };
+        let spans = if g != 0 { self.inside_rows() } else { Vec::new() };
         let Some(groups) = groups else {
             let notes = self.thicker(self.outline_notes(None), &spans, g);
-            return (
-                if spam {
-                    self.chop_outline(&notes)
-                } else {
-                    notes
-                },
-                None,
-            );
+            return (if spam { self.chop_outline(&notes) } else { notes }, None);
         };
         let (mut parts, mut ids) = (Vec::new(), Vec::new());
         for (n, strokes) in groups.iter().enumerate() {
@@ -1484,11 +1408,7 @@ impl<'a> Custom<'a> {
             return Vec::new();
         }
         let flat = &self.plan().flat;
-        if flat.is_empty() {
-            Vec::new()
-        } else {
-            paths_outline(flat, self.ppq)
-        }
+        if flat.is_empty() { Vec::new() } else { paths_outline(flat, self.ppq) }
     }
 
     /// Outline-only strokes' notes and their outline colours.
@@ -1511,25 +1431,19 @@ impl<'a> Custom<'a> {
         (notes, cols)
     }
 
-    /// Notes, and which group each belongs to (None = all one), with
-    /// "Colours" applied (`custom_notes_groups`).
+    /// Notes, and which group each belongs to (None = all one), with "Colours" applied (`custom_notes_groups`).
     pub fn notes_groups(&self) -> (Vec<N3>, Option<Vec<i64>>) {
         let (notes, groups) = self.raw_groups();
         if !super::cycling(self.sh) || notes.is_empty() {
             return (notes, groups);
         }
-        let n = self
-            .sh
-            .get("cycle")
-            .and_then(|c| c.get("n"))
-            .and_then(inum)
-            .unwrap_or(2);
+        let n = self.sh.get("cycle").and_then(|c| c.get("n")).and_then(inum).unwrap_or(2);
         let turn = after::cycle_turns(self.sh, &notes, self.ppq);
         let Some(groups) = groups else {
             return (notes, Some(turn));
         };
         let apart = self.flag("apart") && matches!(self.fill(), "fill" | "spam");
-        let g = groups
+        let mut g: Vec<i64> = groups
             .iter()
             .zip(&turn)
             .map(|(&g, &t)| {
@@ -1542,6 +1456,28 @@ impl<'a> Custom<'a> {
                 }
             })
             .collect();
+        // Pattern colours x Colours turns too many to pair: the pairs go
+        // round the colours (the outline keeps colour 0 to itself).
+        if self.has_pattern() {
+            let most = self.sh.get("_most").and_then(inum).unwrap_or(COLOURS);
+            let mut u = g.clone();
+            u.sort_unstable();
+            u.dedup();
+            if u.len() as i64 > most {
+                let inner: Vec<bool> =
+                    if apart { groups.iter().map(|&x| x != 0).collect() } else { vec![true; g.len()] };
+                let room = if inner.iter().all(|b| *b) { most } else { most - 1 };
+                let mut iu: Vec<i64> = g.iter().zip(&inner).filter(|(_, i)| **i).map(|(v, _)| *v).collect();
+                iu.sort_unstable();
+                iu.dedup();
+                for (v, i) in g.iter_mut().zip(&inner) {
+                    if *i {
+                        let rank = iu.binary_search(v).unwrap_or(0) as i64;
+                        *v = rank % room.max(1) + (most - room);
+                    }
+                }
+            }
+        }
         (notes, Some(g))
     }
 
@@ -1557,8 +1493,8 @@ impl<'a> Custom<'a> {
         if fill == "empty" || self.strokes.is_empty() {
             return self.outline_groups(false);
         }
-        let (spans, area, rows): (Vec<N3>, Option<Vec<i64>>, Vec<N3>) = if self.has_areas() {
-            let got = self.area_spans();
+        let (spans, area, rows): (Vec<N3>, Option<Vec<i64>>, Vec<N3>) = if self.has_coloured() {
+            let got = self.coloured_spans();
             let spans: Vec<N3> = got.iter().map(|r| [r[0], r[1], r[2]]).collect();
             let rows = merged_rows(&spans);
             (spans, Some(got.iter().map(|r| r[3]).collect()), rows)
@@ -1571,10 +1507,9 @@ impl<'a> Custom<'a> {
         let coloured = area.is_some() || lc.iter().any(|c| *c != 0);
         let apart = self.flag("apart");
         let g = if apart { self.edge_gate() } else { 0 };
-        let borders = self.flag("borders");
-        let lc_ids = |lc: &[i64]| -> Vec<i64> {
-            lc.iter().map(|&c| if c > 0 { 1 + c } else { 0 }).collect()
-        };
+        // (borders: areas colored by hand only)
+        let borders = self.flag("borders") && self.has_areas();
+        let lc_ids = |lc: &[i64]| -> Vec<i64> { lc.iter().map(|&c| if c > 0 { 1 + c } else { 0 }).collect() };
         if fill == "fill" {
             let notes: Vec<N3> = spans.iter().chain(&flat).copied().collect();
             if apart {
@@ -1601,12 +1536,8 @@ impl<'a> Custom<'a> {
                         let mut inside = Vec::new();
                         let mut ids = Vec::new();
                         for k in ks {
-                            let sel: Vec<N3> = spans
-                                .iter()
-                                .zip(area)
-                                .filter(|(_, a)| **a == k)
-                                .map(|(s, _)| *s)
-                                .collect();
+                            let sel: Vec<N3> =
+                                spans.iter().zip(area).filter(|(_, a)| **a == k).map(|(s, _)| *s).collect();
                             let p = cut_out(&sel, &outline);
                             ids.extend(std::iter::repeat_n(1 + k, p.len()));
                             inside.extend(p);
@@ -1648,10 +1579,7 @@ impl<'a> Custom<'a> {
             lc
         } else {
             let c = chop_counts(self.sh, &lines, gate);
-            lc.iter()
-                .zip(&c)
-                .flat_map(|(&l, &n)| std::iter::repeat_n(l, n.max(0) as usize))
-                .collect()
+            lc.iter().zip(&c).flat_map(|(&l, &n)| std::iter::repeat_n(l, n.max(0) as usize)).collect()
         };
         let lines = self.chop_outline(&lines);
         if apart {
@@ -1678,13 +1606,7 @@ impl<'a> Custom<'a> {
             let mut gr: Vec<i64> = edge
                 .iter()
                 .enumerate()
-                .map(|(i, &e)| {
-                    if e {
-                        0
-                    } else {
-                        1 + ids.as_ref().map_or(0, |v| v[i])
-                    }
-                })
+                .map(|(i, &e)| if e { 0 } else { 1 + ids.as_ref().map_or(0, |v| v[i]) })
                 .collect();
             gr.extend(lc_ids(&lc));
             let mut all = notes;
@@ -1702,13 +1624,10 @@ impl<'a> Custom<'a> {
         (all, Some(gr))
     }
 
-    /// About how many notes the shape makes, worked out without making the
-    /// spam (preflight).
+    /// About how many notes the shape makes, worked out without making the spam (preflight).
     pub fn estimate(&self) -> u64 {
         if self.sh.has("notes") {
-            return gets(self.sh, "notes")
-                .and_then(unpack_notes)
-                .map_or(0, |r| r.len() as u64);
+            return gets(self.sh, "notes").and_then(unpack_notes).map_or(0, |r| r.len() as u64);
         }
         let sum = |v: Vec<i64>| v.iter().map(|x| (*x).max(0) as u64).sum::<u64>();
         let fill = self.fill();
@@ -1720,11 +1639,16 @@ impl<'a> Custom<'a> {
             return self.outline_groups(false).0.len() as u64;
         }
         // (spam chops whole filled stretches, whatever their colours)
-        let rows = if self.has_areas() && fill == "fill" {
-            self.area_spans()
+        let rows = if self.has_pattern() {
+            let s: Vec<N3> = self
+                .coloured_spans()
                 .iter()
-                .map(|r| [r[0], r[1], r[2]])
-                .collect()
+                .filter(|r| r[1] > 0 && r[2] >= 0 && r[2] <= TOP_KEY)
+                .map(|r| [r[0].max(0), r[1], r[2]])
+                .collect();
+            if fill == "spam" { merged_rows(&s) } else { s }
+        } else if self.has_areas() && fill == "fill" {
+            self.area_spans().iter().map(|r| [r[0], r[1], r[2]]).collect()
         } else {
             self.inside_rows()
         };
@@ -1732,16 +1656,10 @@ impl<'a> Custom<'a> {
         let (lines, _) = self.edge_lines();
         if fill == "fill" {
             let n = (rows.len() + flat.len() + lines.len()) as u64;
-            return if self.flag("apart") {
-                n.saturating_mul(3)
-            } else {
-                n
-            };
+            return if self.flag("apart") { n.saturating_mul(3) } else { n };
         }
         let g = self.spam_gate();
-        sum(chop_counts(self.sh, &rows, g))
-            + sum(chop_counts(self.sh, &flat, g))
-            + sum(chop_counts(self.sh, &lines, g))
+        sum(chop_counts(self.sh, &rows, g)) + sum(chop_counts(self.sh, &flat, g)) + sum(chop_counts(self.sh, &lines, g))
     }
 
     /// Whether the shape's tracks must get channels of their own.
@@ -1751,6 +1669,7 @@ impl<'a> Custom<'a> {
             || super::cycling(self.sh)
             || (self.has_areas() && self.areas().iter().any(|a| a.2 != 0))
             || self.coloured_strokes()
+            || self.has_pattern()
     }
 }
 
@@ -1770,9 +1689,8 @@ fn most_common(row: &[i64]) -> i64 {
     best
 }
 
-/// The iteration order of CPython's `set(items)` for non-negative ints
-/// (hash = value): open addressing with linear probes and perturbation,
-/// resized at 3/5 full (setobject.c, Python 3.13).
+/// The iteration order of CPython's `set(items)` for non-negative ints (hash = value): open addressing with linear
+/// probes and perturbation, resized at 3/5 full (setobject.c, Python 3.13).
 pub fn py_set_order(items: &[i64]) -> Vec<i64> {
     const LINEAR_PROBES: usize = 9;
     const PERTURB_SHIFT: u32 = 5;
@@ -1793,11 +1711,7 @@ pub fn py_set_order(items: &[i64]) -> Vec<i64> {
                 }
             }
             perturb >>= PERTURB_SHIFT;
-            i = (i
-                .wrapping_mul(5)
-                .wrapping_add(1)
-                .wrapping_add(perturb as usize))
-                & mask;
+            i = (i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize)) & mask;
         }
     }
     let mut mask = 7usize;
@@ -1808,11 +1722,7 @@ pub fn py_set_order(items: &[i64]) -> Vec<i64> {
         let mut i = (key as usize) & mask;
         let slot;
         'probe: loop {
-            let mut probes = if i + LINEAR_PROBES <= mask {
-                LINEAR_PROBES
-            } else {
-                0
-            };
+            let mut probes = if i + LINEAR_PROBES <= mask { LINEAR_PROBES } else { 0 };
             let mut e = i;
             loop {
                 match table[e] {
@@ -1833,11 +1743,7 @@ pub fn py_set_order(items: &[i64]) -> Vec<i64> {
                 e += 1;
             }
             perturb >>= PERTURB_SHIFT;
-            i = (i
-                .wrapping_mul(5)
-                .wrapping_add(1)
-                .wrapping_add(perturb as usize))
-                & mask;
+            i = (i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize)) & mask;
         }
         let Some(e) = slot else { continue };
         table[e] = Some(key);
@@ -1861,12 +1767,7 @@ pub fn py_set_order(items: &[i64]) -> Vec<i64> {
 
 /// `row_pieces`: every line cuts row q into pieces, each filled as normal
 /// or as `colour` says; `[(start, end, colour)]` in beats, merged per colour.
-fn row_pieces(
-    ed: &Edges,
-    q: i64,
-    union: bool,
-    colour: &dyn Fn(&[Vec<P>]) -> Vec<i64>,
-) -> Vec<(f64, f64, i64)> {
+fn row_pieces(ed: &Edges, q: i64, union: bool, colour: &dyn Fn(&[Vec<P>]) -> Vec<i64>) -> Vec<(f64, f64, i64)> {
     let (lo, hi) = (q as f64 - 0.5, q as f64 + 0.5);
     let here = rows_here(ed, lo, hi);
     if here.is_empty() {
@@ -1876,17 +1777,8 @@ fn row_pieces(
     let lv = &sl.levels;
     // sorted by (gap, x at middle), stable
     let mut ord: Vec<usize> = (0..sl.pairs.len()).collect();
-    let xm_all: Vec<f64> = sl
-        .pairs
-        .iter()
-        .map(|&(i, g)| x_at(ed, i, (lv[g] + lv[g + 1]) / 2.0))
-        .collect();
-    ord.sort_by(|&a, &b| {
-        sl.pairs[a]
-            .1
-            .cmp(&sl.pairs[b].1)
-            .then(fcmp(xm_all[a], xm_all[b]))
-    });
+    let xm_all: Vec<f64> = sl.pairs.iter().map(|&(i, g)| x_at(ed, i, (lv[g] + lv[g + 1]) / 2.0)).collect();
+    ord.sort_by(|&a, &b| sl.pairs[a].1.cmp(&sl.pairs[b].1).then(fcmp(xm_all[a], xm_all[b])));
     let m = ord.len();
     let gap: Vec<usize> = ord.iter().map(|&o| sl.pairs[o].1).collect();
     let eid: Vec<usize> = ord.iter().map(|&o| sl.pairs[o].0).collect();
@@ -1894,23 +1786,14 @@ fn row_pieces(
     let xm: Vec<f64> = ord.iter().map(|&o| xm_all[o]).collect();
     let y0: Vec<f64> = gap.iter().map(|&g| lv[g]).collect();
     let y1: Vec<f64> = gap.iter().map(|&g| lv[g + 1]).collect();
-    let xl: Vec<f64> = (0..m)
-        .map(|j| npmin(x_at(ed, eid[j], y0[j]), x_at(ed, eid[j], y1[j])))
-        .collect();
-    let xr: Vec<f64> = (0..m)
-        .map(|j| npmax(x_at(ed, eid[j], y0[j]), x_at(ed, eid[j], y1[j])))
-        .collect();
+    let xl: Vec<f64> = (0..m).map(|j| npmin(x_at(ed, eid[j], y0[j]), x_at(ed, eid[j], y1[j]))).collect();
+    let xr: Vec<f64> = (0..m).map(|j| npmax(x_at(ed, eid[j], y0[j]), x_at(ed, eid[j], y1[j]))).collect();
     let start: Vec<bool> = (0..m).map(|j| j == 0 || gap[j] != gap[j - 1]).collect();
     let fill: Vec<bool> = lid.iter().map(|l| *l >= 0).collect();
     let step: Vec<i64> = if union {
         // each loop on its own: its 1st crossing in the slice goes in, the 2nd out ...
         let mut o2: Vec<usize> = (0..m).collect();
-        o2.sort_by(|&a, &b| {
-            gap[a]
-                .cmp(&gap[b])
-                .then(lid[a].cmp(&lid[b]))
-                .then(a.cmp(&b))
-        });
+        o2.sort_by(|&a, &b| gap[a].cmp(&gap[b]).then(lid[a].cmp(&lid[b])).then(a.cmp(&b)));
         let mut step = vec![0i64; m];
         let mut rank = 0usize;
         for (p, &o) in o2.iter().enumerate() {
@@ -1936,11 +1819,7 @@ fn row_pieces(
             depth = 0;
         }
         depth += step[j];
-        inside[j] = if union {
-            depth > 0
-        } else {
-            depth.rem_euclid(2) == 1
-        };
+        inside[j] = if union { depth > 0 } else { depth.rem_euclid(2) == 1 };
     }
     // pieces: from crossing j to j + 1 in the same slice
     let pi: Vec<usize> = (0..m).filter(|&j| j + 1 < m && !start[j + 1]).collect();
@@ -1962,13 +1841,10 @@ fn row_pieces(
             spots
         })
         .collect();
-    // (the next crossing's y in its own slice row: y[order][pi] uses the piece's
-    // slice, the same for j and j + 1)
+    // (the next crossing's y in its own slice row: y[order][pi] uses the piece's slice, the same for j and j + 1)
     let c = colour(&pieces);
     let np_ = pi.len();
-    let filled: Vec<bool> = (0..np_)
-        .map(|p| if c[p] >= 0 { c[p] > 0 } else { inside[pi[p]] })
-        .collect();
+    let filled: Vec<bool> = (0..np_).map(|p| if c[p] >= 0 { c[p] > 0 } else { inside[pi[p]] }).collect();
     let group: Vec<i64> = c.iter().map(|&v| v.max(0)).collect();
     let joined: Vec<bool> = (0..np_).map(|p| p > 0 && pi[p] == pi[p - 1] + 1).collect();
     let mut lo_v = Vec::new();
@@ -1994,13 +1870,9 @@ fn row_pieces(
         if k_v.is_empty() {
             return Vec::new();
         }
-        return merge_spans(&lo_v, &hi_v)
-            .into_iter()
-            .map(|[s, e]| (s, e, k_v[0]))
-            .collect();
+        return merge_spans(&lo_v, &hi_v).into_iter().map(|[s, e]| (s, e, k_v[0])).collect();
     }
-    // colours overlapping in the row: each bit of time goes to the colour
-    // filling most of the row's height there
+    // colours overlapping in the row: each bit of time goes to the colour filling most of the row's height there
     let at = unique_f(lo_v.iter().chain(&hi_v).copied().collect());
     let nb = at.len().saturating_sub(1);
     let mut best = vec![0i64; nb];
@@ -2013,13 +1885,7 @@ fn row_pieces(
             // (cover * tall).sum(1): NumPy's pairwise sum over the pieces
             let vals: Vec<f64> = (0..lo_v.len())
                 .filter(|&p| k_v[p] == *nm)
-                .map(|p| {
-                    if lo_v[p] <= mm && hi_v[p] >= mm {
-                        tall[p]
-                    } else {
-                        0.0
-                    }
-                })
+                .map(|p| if lo_v[p] <= mm && hi_v[p] >= mm { tall[p] } else { 0.0 })
                 .collect();
             height[j] = super::np::pw_sum(&vals);
             if lo_v.iter().zip(&hi_v).any(|(l, h)| *l <= mm && *h >= mm) {
@@ -2037,8 +1903,7 @@ fn row_pieces(
     let (cx, cfill, cgroup) = centre_colours(ed, &here, q, union, colour);
     if cx.len() >= 2 {
         for i in 0..nb {
-            let j =
-                cx.partition_point(|x| fcmp(*x, mids[i]) == std::cmp::Ordering::Less) as i64 - 1;
+            let j = cx.partition_point(|x| fcmp(*x, mids[i]) == std::cmp::Ordering::Less) as i64 - 1;
             if j >= 0 && (j as usize) < cx.len() - 1 && cfill[j as usize] {
                 best[i] = cgroup[j as usize];
             }
@@ -2062,25 +1927,15 @@ fn row_pieces(
     out
 }
 
-/// Where the lines cross the middle of row q (x in order), and each piece
-/// between two of them: filled and its colour.
+/// Where the lines cross the middle of row q (x in order), and each piece between two of them: filled and its colour.
 fn centre_colours(
-    ed: &Edges,
-    here: &[usize],
-    q: i64,
-    union: bool,
-    colour: &dyn Fn(&[Vec<P>]) -> Vec<i64>,
+    ed: &Edges, here: &[usize], q: i64, union: bool, colour: &dyn Fn(&[Vec<P>]) -> Vec<i64>,
 ) -> (Vec<f64>, Vec<bool>, Vec<i64>) {
     let qf = q as f64;
     let mut xs: Vec<(f64, i64)> = here
         .iter()
         .filter(|&&i| npmin(ed.ya[i], ed.yb[i]) <= qf && npmax(ed.ya[i], ed.yb[i]) > qf)
-        .map(|&i| {
-            (
-                ed.xa[i] + (ed.xb[i] - ed.xa[i]) * (qf - ed.ya[i]) / (ed.yb[i] - ed.ya[i]),
-                ed.lid[i],
-            )
-        })
+        .map(|&i| (ed.xa[i] + (ed.xb[i] - ed.xa[i]) * (qf - ed.ya[i]) / (ed.yb[i] - ed.ya[i]), ed.lid[i]))
         .collect();
     xs.sort_by(|a, b| fcmp(a.0, b.0));
     let x: Vec<f64> = xs.iter().map(|v| v.0).collect();
@@ -2113,21 +1968,10 @@ fn centre_colours(
             })
             .collect()
     };
-    let pieces: Vec<Vec<P>> = x
-        .windows(2)
-        .map(|w| {
-            [0.5, 0.2, 0.8]
-                .iter()
-                .map(|f| [w[0] + (w[1] - w[0]) * f, qf])
-                .collect()
-        })
-        .collect();
+    let pieces: Vec<Vec<P>> =
+        x.windows(2).map(|w| [0.5, 0.2, 0.8].iter().map(|f| [w[0] + (w[1] - w[0]) * f, qf]).collect()).collect();
     let paint = colour(&pieces);
-    let filled = paint
-        .iter()
-        .zip(&inside)
-        .map(|(&p, &i)| if p >= 0 { p > 0 } else { i })
-        .collect();
+    let filled = paint.iter().zip(&inside).map(|(&p, &i)| if p >= 0 { p > 0 } else { i }).collect();
     let group = paint.iter().map(|&p| p.max(0)).collect();
     (x, filled, group)
 }
@@ -2159,10 +2003,7 @@ pub fn merged_by_key(notes: &[N3]) -> Vec<(i64, i64, i64)> {
 }
 
 fn by_key_rows(notes: &[N3]) -> Vec<N3> {
-    merged_by_key(notes)
-        .into_iter()
-        .map(|(k, s, e)| [s, e, k])
-        .collect()
+    merged_by_key(notes).into_iter().map(|(k, s, e)| [s, e, k]).collect()
 }
 
 /// Stretches merged per key where they touch (whatever their colour).
@@ -2177,10 +2018,7 @@ pub fn covered(notes: &[N3], others: &[N3]) -> Vec<bool> {
         return vec![false; notes.len()];
     }
     let big: i64 = 1 << 40;
-    let keys: Vec<i64> = m
-        .iter()
-        .map(|r| r.0.wrapping_mul(big).wrapping_add(r.1))
-        .collect();
+    let keys: Vec<i64> = m.iter().map(|r| r.0.wrapping_mul(big).wrapping_add(r.1)).collect();
     notes
         .iter()
         .map(|n| {
@@ -2205,9 +2043,7 @@ pub fn on_edge(notes: &[N3]) -> Vec<bool> {
     let b = covered(notes, &shifted(notes, 1));
     let c = covered(&before, notes);
     let d = covered(&after_, notes);
-    (0..notes.len())
-        .map(|i| !(a[i] && b[i] && c[i] && d[i]))
-        .collect()
+    (0..notes.len()).map(|i| !(a[i] && b[i] && c[i] && d[i])).collect()
 }
 
 /// Fill "Outline": the parts of the long notes on the edge of the area.
@@ -2256,25 +2092,12 @@ fn span_of(notes: &[N3], spans: &[N3]) -> Vec<(i64, i64, bool)> {
     if notes.is_empty() || spans.is_empty() {
         return vec![(0, 0, false); notes.len()];
     }
-    let lo = notes
-        .iter()
-        .map(|r| r[0])
-        .chain(spans.iter().map(|r| r[0]))
-        .min()
-        .expect("some");
-    let hi = notes
-        .iter()
-        .map(|r| r[1])
-        .chain(spans.iter().map(|r| r[1]))
-        .max()
-        .expect("some");
+    let lo = notes.iter().map(|r| r[0]).chain(spans.iter().map(|r| r[0])).min().expect("some");
+    let hi = notes.iter().map(|r| r[1]).chain(spans.iter().map(|r| r[1])).max().expect("some");
     let big = hi - lo + 2;
     let mut sp = spans.to_vec();
     sp.sort_by(|a, b| a[2].cmp(&b[2]).then(a[0].cmp(&b[0])));
-    let keys: Vec<i64> = sp
-        .iter()
-        .map(|r| r[2].wrapping_mul(big).wrapping_add(r[0] - lo))
-        .collect();
+    let keys: Vec<i64> = sp.iter().map(|r| r[2].wrapping_mul(big).wrapping_add(r[0] - lo)).collect();
     notes
         .iter()
         .map(|n| {
@@ -2314,11 +2137,7 @@ fn grow_inward(notes: &[N3], spans: &[N3], g: i64) -> Vec<N3> {
 }
 
 fn near_edge(notes: &[N3], spans: &[N3], g: i64) -> Vec<bool> {
-    span_of(notes, spans)
-        .iter()
-        .zip(notes)
-        .map(|(&(a, b, found), n)| found && (n[0] - a < g || b - n[1] < g))
-        .collect()
+    span_of(notes, spans).iter().zip(notes).map(|(&(a, b, found), n)| found && (n[0] - a < g || b - n[1] < g)).collect()
 }
 
 fn with_band(notes: &[N3], spans: &[N3], inner: &[N3]) -> Vec<N3> {
@@ -2332,10 +2151,7 @@ fn border_parts(spans: &[N3], lines: &[N3]) -> Vec<N3> {
 }
 
 fn colour_edges(notes: &[N3], lines: &[N3]) -> Vec<bool> {
-    covered(notes, &cut_out(notes, lines))
-        .into_iter()
-        .map(|c| !c)
-        .collect()
+    covered(notes, &cut_out(notes, lines)).into_iter().map(|c| !c).collect()
 }
 
 /// For each note, the colour of the stretch on its key holding its middle
@@ -2345,16 +2161,9 @@ fn colour_at(notes: &[N3], spans: &[N3], colours: &[i64]) -> Vec<i64> {
         return vec![0; notes.len()];
     }
     let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by(|&a, &b| {
-        spans[a][2]
-            .cmp(&spans[b][2])
-            .then(spans[a][0].cmp(&spans[b][0]))
-    });
+    order.sort_by(|&a, &b| spans[a][2].cmp(&spans[b][2]).then(spans[a][0].cmp(&spans[b][0])));
     let big: i64 = 1 << 40;
-    let keys: Vec<i64> = order
-        .iter()
-        .map(|&o| spans[o][2].wrapping_mul(big).wrapping_add(spans[o][0]))
-        .collect();
+    let keys: Vec<i64> = order.iter().map(|&o| spans[o][2].wrapping_mul(big).wrapping_add(spans[o][0])).collect();
     notes
         .iter()
         .map(|n| {
@@ -2363,19 +2172,14 @@ fn colour_at(notes: &[N3], spans: &[N3], colours: &[i64]) -> Vec<i64> {
             let i = keys.partition_point(|k| *k <= v) as i64 - 1;
             let ok = i >= 0;
             let o = order[i.max(0) as usize];
-            if ok && spans[o][2] == n[2] {
-                colours[o]
-            } else {
-                0
-            }
+            if ok && spans[o][2] == n[2] { colours[o] } else { 0 }
         })
         .collect()
 }
 
 // ================================================================ chop
 
-/// The spam gate: whole ticks, or for Hz bass the exact gate (`chop_even`)
-/// or its placed repeats (`chop_grid`).
+/// The spam gate: whole ticks, or for Hz bass the exact gate (`chop_even`) or its placed repeats (`chop_grid`).
 #[derive(Clone, Debug)]
 pub enum Gate {
     Ticks(i64),
@@ -2383,6 +2187,12 @@ pub enum Gate {
     Grid(Vec<[i64; 2]>),
     /// Hz bass with effects: every key its own repeats
     Keys(Box<KeyGrid>),
+    /// v1.4: a gate Range across the shape in time (squares; fit).
+    Range(Vec<[i64; 2]>, bool),
+    /// v1.4: a gate Range by keys (each key its own squares; fit).
+    RangeKeys(Box<super::gaterange::RangeKeys>, bool),
+    /// v1.4: a gate Range along each key row (the whole graph over each stretch, or each key's stretches joined; fit).
+    RangeRows(Box<super::gaterange::RangeRows>, bool),
 }
 
 /// How many notes `chop` makes of each stretch.
@@ -2414,11 +2224,7 @@ fn chop_core(sh: &Value, st: &[N3], g: &Gate, count: bool) -> (Vec<N3>, Vec<i64>
                     if short {
                         out.push([s0, e0, q]);
                     } else {
-                        out.push([
-                            np_i64((k as f64 * g + 0.5).floor()),
-                            np_i64(((k + 1) as f64 * g + 0.5).floor()),
-                            q,
-                        ]);
+                        out.push([np_i64((k as f64 * g + 0.5).floor()), np_i64(((k + 1) as f64 * g + 0.5).floor()), q]);
                     }
                 }
             }
@@ -2427,6 +2233,53 @@ fn chop_core(sh: &Value, st: &[N3], g: &Gate, count: bool) -> (Vec<N3>, Vec<i64>
             let mids: Vec<i64> = sq.iter().map(|s| s[0] + s[1]).collect();
             for &[s0, e0, q] in st {
                 chop_grid(sq, &mids, s0, e0, q, count, &mut out, &mut counts);
+            }
+        }
+        Gate::Range(sq, fit) => {
+            let mids: Vec<i64> = sq.iter().map(|s| s[0] + s[1]).collect();
+            for &[s0, e0, q] in st {
+                chop_range(sq, &mids, s0, e0, q, *fit, count, &mut out, &mut counts);
+            }
+        }
+        Gate::RangeRows(rr, fit) => {
+            // `custom_chop.chop_rows`: squares from each stretch's span start;
+            // one too short for any square = one note of the first gate from
+            // its start (fit: the stretch as it is).
+            let spans = super::gaterange::range_spans(st, rr.join);
+            let mut per: BTreeMap<i64, (Vec<[i64; 2]>, Vec<i64>)> = BTreeMap::new();
+            for (i, &[s0, e0, q]) in st.iter().enumerate() {
+                let (t0, t1) = spans[i];
+                let (sq, mids) = per.entry(t1 - t0).or_insert_with(|| {
+                    let sq = rr.squares(0, t1 - t0);
+                    let mids = sq.iter().map(|s| s[0] + s[1]).collect();
+                    (sq, mids)
+                });
+                let (rs, re) = (s0 - t0, e0 - t0);
+                let before = out.len();
+                chop_range(sq, mids, rs, re, q, *fit, count, &mut out, &mut counts);
+                if count {
+                    continue;
+                }
+                let lo = mids.partition_point(|m| *m < 2 * rs);
+                let hi = mids.partition_point(|m| *m < 2 * re);
+                if hi <= lo && !*fit {
+                    out[before][1] = out[before][0] + rr.a;
+                }
+                for o in &mut out[before..] {
+                    o[0] += t0;
+                    o[1] += t0;
+                }
+            }
+        }
+        Gate::RangeKeys(rk, fit) => {
+            let mut per: BTreeMap<i64, (Vec<[i64; 2]>, Vec<i64>)> = BTreeMap::new();
+            for &[s0, e0, q] in st {
+                let (sq, mids) = per.entry(q).or_insert_with(|| {
+                    let sq = rk.squares(q);
+                    let mids = sq.iter().map(|s| s[0] + s[1]).collect();
+                    (sq, mids)
+                });
+                chop_range(sq, mids, s0, e0, q, *fit, count, &mut out, &mut counts);
             }
         }
         Gate::Keys(grid) => {
@@ -2452,11 +2305,7 @@ fn chop_core(sh: &Value, st: &[N3], g: &Gate, count: bool) -> (Vec<N3>, Vec<i64>
                         counts.push(n);
                         if !count {
                             for k in 0..n {
-                                out.push([
-                                    s0 + (size * k).div_euclid(n),
-                                    s0 + (size * (k + 1)).div_euclid(n),
-                                    q,
-                                ]);
+                                out.push([s0 + (size * k).div_euclid(n), s0 + (size * (k + 1)).div_euclid(n), q]);
                             }
                         }
                         continue;
@@ -2464,11 +2313,7 @@ fn chop_core(sh: &Value, st: &[N3], g: &Gate, count: bool) -> (Vec<N3>, Vec<i64>
                     let (first, n) = if align == "aligned" {
                         let lo = -(g - 2 * s0).div_euclid(2 * g);
                         let n = (2 * e0 + g).div_euclid(2 * g) - lo;
-                        if n <= 0 {
-                            ((s0 + e0).div_euclid(2).div_euclid(g) * g, 1)
-                        } else {
-                            (lo * g, n)
-                        }
+                        if n <= 0 { ((s0 + e0).div_euclid(2).div_euclid(g) * g, 1) } else { (lo * g, n) }
                     } else if align == "centred" {
                         (s0 + (size - n * g).div_euclid(2), n)
                     } else {
@@ -2545,14 +2390,7 @@ fn chop_core(sh: &Value, st: &[N3], g: &Gate, count: bool) -> (Vec<N3>, Vec<i64>
 /// One stretch chopped by placed repeats: the squares whose middle is in it.
 #[allow(clippy::too_many_arguments)]
 fn chop_grid(
-    sq: &[[i64; 2]],
-    mids: &[i64],
-    s0: i64,
-    e0: i64,
-    q: i64,
-    count: bool,
-    out: &mut Vec<N3>,
-    counts: &mut Vec<i64>,
+    sq: &[[i64; 2]], mids: &[i64], s0: i64, e0: i64, q: i64, count: bool, out: &mut Vec<N3>, counts: &mut Vec<i64>,
 ) {
     let lo = mids.partition_point(|m| *m < 2 * s0);
     let hi = mids.partition_point(|m| *m < 2 * e0);
@@ -2562,6 +2400,35 @@ fn chop_grid(
         for s in &sq[lo..lo + n] {
             out.push([s[0], s[1], q]);
         }
+    }
+}
+
+/// `chop_grid` with a gate Range: a stretch too short for any square stays one note as it is (keep); fit: its first
+/// note starts and its last ends at its edges.
+#[allow(clippy::too_many_arguments)]
+fn chop_range(
+    sq: &[[i64; 2]], mids: &[i64], s0: i64, e0: i64, q: i64, fit: bool, count: bool, out: &mut Vec<N3>,
+    counts: &mut Vec<i64>,
+) {
+    let lo = mids.partition_point(|m| *m < 2 * s0);
+    let hi = mids.partition_point(|m| *m < 2 * e0);
+    let n = hi.saturating_sub(lo);
+    counts.push(n.max(1) as i64);
+    if count {
+        return;
+    }
+    if n == 0 {
+        out.push([s0, e0, q]);
+        return;
+    }
+    let first = out.len();
+    for s in &sq[lo..lo + n] {
+        out.push([s[0], s[1], q]);
+    }
+    if fit {
+        out[first][0] = s0;
+        let last = out.len() - 1;
+        out[last][1] = e0;
     }
 }
 
@@ -2580,18 +2447,12 @@ pub fn unpack_notes(text: &str) -> Option<Vec<[i64; 5]>> {
         return None;
     }
     let cols = if tracks { 5 } else { 4 };
-    let vals: Vec<i64> = data
-        .chunks_exact(4)
-        .map(|c| i64::from(i32::from_le_bytes([c[0], c[1], c[2], c[3]])))
-        .collect();
+    let vals: Vec<i64> =
+        data.chunks_exact(4).map(|c| i64::from(i32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect();
     if !vals.len().is_multiple_of(cols) {
         return None;
     }
-    Some(
-        vals.chunks_exact(cols)
-            .map(|r| [r[0], r[1], r[2], r[3], if tracks { r[4] } else { 0 }])
-            .collect(),
-    )
+    Some(vals.chunks_exact(cols).map(|r| [r[0], r[1], r[2], r[3], if tracks { r[4] } else { 0 }]).collect())
 }
 
 /// `(start, end, row, velocity, track)` rows → text for the save file.
@@ -2612,13 +2473,10 @@ pub fn check_notes(text: &str) -> bool {
         return false;
     };
     !rows.is_empty()
-        && rows.iter().all(|r| {
-            r[0] >= 0 && r[1] > r[0] && r[2] >= 0 && (1..=127).contains(&r[3]) && r[4] >= 0
-        })
+        && rows.iter().all(|r| r[0] >= 0 && r[1] > r[0] && r[2] >= 0 && (1..=127).contains(&r[3]) && r[4] >= 0)
 }
 
-/// A pasted-notes shape's `(start, end, pitch, velocity, track)` notes
-/// where its box is now.
+/// A pasted-notes shape's `(start, end, pitch, velocity, track)` notes where its box is now.
 pub fn block_notes(sh: &Value, ppq: u32) -> Vec<[i64; 5]> {
     let Some(rows) = gets(sh, "notes").and_then(unpack_notes) else {
         return Vec::new();
@@ -2665,11 +2523,7 @@ mod tests {
 
     #[test]
     fn packed_notes_read_back_and_python_packs_read() {
-        let rows = vec![
-            [0, 240, 0, 100, 0],
-            [240, 480, 2, 90, 1],
-            [480, 960, 5, 80, 3],
-        ];
+        let rows = vec![[0, 240, 0, 100, 0], [240, 480, 2, 90, 1], [480, 960, 5, 80, 3]];
         let t = pack_notes(&rows);
         assert!(t.starts_with("t:"));
         assert_eq!(unpack_notes(&t).unwrap(), rows);

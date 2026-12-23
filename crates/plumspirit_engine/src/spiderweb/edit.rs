@@ -1,23 +1,16 @@
-//! Editing operations of the Spiderweb window: PlumSpirit's geometric
-//! expansions (free rotation, Scale X / Y with negative values, Flip X / Y —
-//! contract §034), box-placed shapes (circle, square, polygon / star /
-//! crossing star, Hz bass, pasted notes) and live shapes (several shapes
-//! turned into one fillable outline, Spiderweb's "Turn into live shape", and
-//! split back). Everything works on cleaned shape objects and returns
-//! cleaned ones (`clean_shape`), so a shape made here is the same as one
-//! loaded from a file.
+//! Editing operations of the Spiderweb window: PlumSpirit's geometric expansions (free rotation, Scale X / Y with
+//! negative values, Flip X / Y — contract §034), box-placed shapes (circle, square, polygon / star / crossing star, Hz
+//! bass, pasted notes) and live shapes (several shapes turned into one fillable outline, Spiderweb's "Turn into live
+//! shape", and split back). Everything works on cleaned shape objects and returns cleaned ones (`clean_shape`), so a
+//! shape made here is the same as one loaded from a file.
 //!
-//! Geometry convention (shared with v0.7's geometry engine,
-//! `transform::geom::Geom::affine`): scale around a pivot first, then the
-//! position; a negative scale mirrors. Rotation happens in the board's
-//! on-screen proportions (`k` beats per key), so a circle stays a circle.
+//! Geometry convention (shared with v0.7's geometry engine, `transform::geom::Geom::affine`): scale around a pivot
+//! first, then the position; a negative scale mirrors. Rotation happens in the board's on-screen proportions (`k` beats
+//! per key), so a circle stays a circle.
 
 use super::custom::{box_stroke, pack_notes};
 use super::paths::P;
-use super::{
-    clean_shape, fnum, getf, gets, hzbass, joined, kind, pattern, polygon, pts_of, pts_value,
-    shape_strokes,
-};
+use super::{clean_shape, fnum, getf, gets, hzbass, joined, kind, pattern, polygon, pts_of, pts_value, shape_strokes};
 use crate::json::Value;
 
 /// PlumSpirit's own settings on a shape (Spiderweb ignores unknown keys).
@@ -44,13 +37,9 @@ pub fn clean_ps(v: Option<&Value>) -> Option<Value> {
     }
 }
 
-/// A shape's fixed colour (its notes all go to this colour, whatever the
-/// channel mode), if it has one.
+/// A shape's fixed colour (its notes all go to this colour, whatever the channel mode), if it has one.
 pub fn fixed_colour(sh: &Value) -> Option<i64> {
-    sh.get(PS)
-        .and_then(|p| p.get("colour"))
-        .and_then(fnum)
-        .map(|c| c as i64)
+    sh.get(PS).and_then(|p| p.get("colour")).and_then(fnum).map(|c| c as i64)
 }
 
 /// Sets (or clears) a shape's fixed colour.
@@ -87,32 +76,19 @@ pub struct Xform {
 
 impl Default for Xform {
     fn default() -> Self {
-        Xform {
-            rotate: 0.0,
-            sx: 1.0,
-            sy: 1.0,
-        }
+        Xform { rotate: 0.0, sx: 1.0, sy: 1.0 }
     }
 }
 
 impl Xform {
     pub fn flip_x() -> Xform {
-        Xform {
-            sx: -1.0,
-            ..Xform::default()
-        }
+        Xform { sx: -1.0, ..Xform::default() }
     }
     pub fn flip_y() -> Xform {
-        Xform {
-            sy: -1.0,
-            ..Xform::default()
-        }
+        Xform { sy: -1.0, ..Xform::default() }
     }
     pub fn rotation(deg: f64) -> Xform {
-        Xform {
-            rotate: deg,
-            ..Xform::default()
-        }
+        Xform { rotate: deg, ..Xform::default() }
     }
     /// Usable: finite, no zero scale (a zero would flatten the shape).
     pub fn valid(&self) -> bool {
@@ -173,10 +149,7 @@ pub fn transform_shape(sh: &Value, xf: &Xform, pivot: P, k: f64) -> Option<Value
         return None;
     }
     let mut out = sh.clone();
-    let pts: Vec<P> = super::shape_pts(sh)
-        .into_iter()
-        .map(|q| xf.apply(q, pivot, k))
-        .collect();
+    let pts: Vec<P> = super::shape_pts(sh).into_iter().map(|q| xf.apply(q, pivot, k)).collect();
     out.set("pts", pts_value(&pts));
     let f = xf.k_factor();
     if (f - 1.0).abs() > 1e-12 {
@@ -200,43 +173,27 @@ pub fn transform_shape(sh: &Value, xf: &Xform, pivot: P, k: f64) -> Option<Value
 /// Moves a shape by `d` (`[beats, keys]`).
 pub fn translate_shape(sh: &Value, d: P) -> Option<Value> {
     let mut out = sh.clone();
-    let pts: Vec<P> = super::shape_pts(sh)
-        .into_iter()
-        .map(|q| [q[0] + d[0], q[1] + d[1]])
-        .collect();
+    let pts: Vec<P> = super::shape_pts(sh).into_iter().map(|q| [q[0] + d[0], q[1] + d[1]]).collect();
     out.set("pts", pts_value(&pts));
     clean_shape(&out)
 }
 
-/// Transforms several shapes together around their common centre (or
-/// `pivot`); shapes that come out before beat 0 are moved right as a group so
-/// the earliest point is at beat 0. None: a shape would not survive.
-pub fn transform_shapes(
-    shapes: &[Value],
-    xf: &Xform,
-    pivot: Option<P>,
-    k: f64,
-) -> Option<Vec<Value>> {
+/// Transforms several shapes together around their common centre (or `pivot`); shapes that come out before beat 0 are
+/// moved right as a group so the earliest point is at beat 0. None: a shape would not survive.
+pub fn transform_shapes(shapes: &[Value], xf: &Xform, pivot: Option<P>, k: f64) -> Option<Vec<Value>> {
     let (lo, hi) = bounds(shapes)?;
     let pivot = pivot.unwrap_or([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
-    let moved: Vec<Value> = shapes
-        .iter()
-        .map(|s| transform_shape(s, xf, pivot, k))
-        .collect::<Option<_>>()?;
+    let moved: Vec<Value> = shapes.iter().map(|s| transform_shape(s, xf, pivot, k)).collect::<Option<_>>()?;
     let (lo2, _) = bounds(&moved)?;
     if lo2[0] < 0.0 {
-        return moved
-            .iter()
-            .map(|s| translate_shape(s, [-lo2[0], 0.0]))
-            .collect();
+        return moved.iter().map(|s| translate_shape(s, [-lo2[0], 0.0])).collect();
     }
     Some(moved)
 }
 
 // ================================================================ box shapes
 
-/// Spiderweb's `box_frame`: origin, end of the time axis, end of the key
-/// axis.
+/// Spiderweb's `box_frame`: origin, end of the time axis, end of the key axis.
 pub fn box_frame(a: P, b: P) -> [P; 3] {
     let (b0, b1) = (a[0].min(b[0]), a[0].max(b[0]));
     let (p0, p1) = (a[1].min(b[1]), a[1].max(b[1]));
@@ -261,31 +218,18 @@ pub fn custom_shape(frame: [P; 3], strokes: Vec<Value>, name: &str, base: &Value
 pub fn ellipse_stroke() -> Value {
     let mut st = Value::obj();
     st.set("kind", Value::Str("ellipse".into()));
-    st.set(
-        "box",
-        Value::Arr([0.0, 0.0, 1.0, 1.0].into_iter().map(Value::Num).collect()),
-    );
+    st.set("box", Value::Arr([0.0, 0.0, 1.0, 1.0].into_iter().map(Value::Num).collect()));
     st
 }
 
 /// A circle (ellipse) in the box from `a` to `b`.
 pub fn circle_shape(a: P, b: P, base: &Value) -> Option<Value> {
-    clean_shape(&custom_shape(
-        box_frame(a, b),
-        vec![ellipse_stroke()],
-        "Circle",
-        base,
-    ))
+    clean_shape(&custom_shape(box_frame(a, b), vec![ellipse_stroke()], "Circle", base))
 }
 
 /// A square (rectangle) in the box from `a` to `b`.
 pub fn square_shape(a: P, b: P, base: &Value) -> Option<Value> {
-    clean_shape(&custom_shape(
-        box_frame(a, b),
-        vec![box_stroke()],
-        "Square",
-        base,
-    ))
+    clean_shape(&custom_shape(box_frame(a, b), vec![box_stroke()], "Square", base))
 }
 
 /// A polygon / star / crossing star (`settings` = Spiderweb's polygon
@@ -302,8 +246,7 @@ pub fn polygon_shape(a: P, b: P, settings: &Value, base: &Value) -> Option<Value
     clean_shape(&sh)
 }
 
-/// An Hz bass box: spam whose gate is one wave of the tone `key` + `cents`
-/// at `bpm` (Spiderweb's H tool).
+/// An Hz bass box: spam whose gate is one wave of the tone `key` + `cents` at `bpm` (Spiderweb's H tool).
 pub fn hz_shape(a: P, b: P, key: i64, cents: f64, bpm: f64, base: &Value) -> Option<Value> {
     let mut sh = custom_shape(box_frame(a, b), vec![box_stroke()], "Hz bass", base);
     let mut hz = Value::obj();
@@ -322,8 +265,7 @@ pub fn notes_shape(notes: &[[i64; 5]], ppq: u32, name: &str) -> Option<Value> {
     let notes: Vec<[i64; 5]> = notes
         .iter()
         .copied()
-        // Any key a project can hold (0–255 in 256-Key Mode); the shape
-        // stores rows relative to its lowest key.
+        // Any key a project can hold (0–255 in 256-Key Mode); the shape stores rows relative to its lowest key.
         .filter(|n| {
             n[0] >= 0
                 && n[1] > 0
@@ -336,26 +278,13 @@ pub fn notes_shape(notes: &[[i64; 5]], ppq: u32, name: &str) -> Option<Value> {
     let ppq = f64::from(ppq.max(1));
     let t0 = notes.iter().map(|n| n[0]).min()?;
     let k0 = notes.iter().map(|n| n[2]).min()?;
-    let rows: Vec<[i64; 5]> = notes
-        .iter()
-        .map(|n| {
-            [
-                n[0] - t0,
-                n[0] - t0 + n[1],
-                n[2] - k0,
-                n[3].clamp(1, 127),
-                n[4].max(0),
-            ]
-        })
-        .collect();
+    let rows: Vec<[i64; 5]> =
+        notes.iter().map(|n| [n[0] - t0, n[0] - t0 + n[1], n[2] - k0, n[3].clamp(1, 127), n[4].max(0)]).collect();
     let end = rows.iter().map(|r| r[1]).max()?;
     let top = rows.iter().map(|r| r[2]).max()?;
     let mean = rows.iter().map(|r| r[3] as f64).sum::<f64>() / rows.len() as f64;
     let v = super::curves::rne(mean).clamp(1.0, 127.0);
-    let frame = box_frame(
-        [t0 as f64 / ppq, k0 as f64 - 0.5],
-        [(t0 + end) as f64 / ppq, k0 as f64 + 0.5 + top as f64],
-    );
+    let frame = box_frame([t0 as f64 / ppq, k0 as f64 - 0.5], [(t0 + end) as f64 / ppq, k0 as f64 + 0.5 + top as f64]);
     let mut sh = custom_shape(frame, vec![box_stroke()], name, &Value::obj());
     sh.set("vel0", Value::Num(v));
     sh.set("vel1", Value::Num(v));
@@ -381,10 +310,7 @@ fn to_uv(frame: &[P; 3], q: P) -> Option<P> {
 
 fn to_bp(frame: &[P; 3], q: P) -> P {
     let (o, u, v) = (frame[0], frame[1], frame[2]);
-    [
-        o[0] + q[0] * (u[0] - o[0]) + q[1] * (v[0] - o[0]),
-        o[1] + q[0] * (u[1] - o[1]) + q[1] * (v[1] - o[1]),
-    ]
+    [o[0] + q[0] * (u[0] - o[0]) + q[1] * (v[0] - o[0]), o[1] + q[0] * (u[1] - o[1]) + q[1] * (v[1] - o[1])]
 }
 
 fn frame_of(sh: &Value) -> Option<[P; 3]> {
@@ -412,9 +338,7 @@ struct BpStroke {
 
 fn line_strokes(sh: &Value, src: i64) -> Vec<BpStroke> {
     let k = kind(sh);
-    let baked = sh
-        .get("tumour")
-        .is_some_and(|t| t.get("on") != Some(&Value::Bool(false)))
+    let baked = sh.get("tumour").is_some_and(|t| t.get("on") != Some(&Value::Bool(false)))
         || pattern::has_formula(sh)
         || joined::is_joined(sh)
         || matches!(k, "funnel" | "custom");
@@ -422,14 +346,7 @@ fn line_strokes(sh: &Value, src: i64) -> Vec<BpStroke> {
         return shape_strokes(sh)
             .into_iter()
             .filter(|s| s.len() >= 2)
-            .map(|pts| BpStroke {
-                kind: "poly",
-                pts,
-                k: 1.0,
-                smooth: 0.0,
-                sharp: None,
-                src,
-            })
+            .map(|pts| BpStroke { kind: "poly", pts, k: 1.0, smooth: 0.0, sharp: None, src })
             .collect();
     }
     let pts = super::shape_pts(sh);
@@ -449,9 +366,8 @@ fn line_strokes(sh: &Value, src: i64) -> Vec<BpStroke> {
     }]
 }
 
-/// Several shapes → one live (custom) shape whose strokes are theirs, in a
-/// box around them; the shapes are kept so "Split" can give them back. The
-/// first custom shape among them (if any) gives the fill settings.
+/// Several shapes → one live (custom) shape whose strokes are theirs, in a box around them; the shapes are kept so
+/// "Split" can give them back. The first custom shape among them (if any) gives the fill settings.
 pub fn to_live(shapes: &[Value]) -> Option<Value> {
     if shapes.is_empty() {
         return None;
@@ -468,10 +384,7 @@ pub fn to_live(shapes: &[Value]) -> Option<Value> {
             hi = [hi[0].max(q[0]), hi[1].max(q[1])];
         }
     }
-    if lo[0]
-        .partial_cmp(&hi[0])
-        .is_none_or(|o| o == std::cmp::Ordering::Greater)
-    {
+    if lo[0].partial_cmp(&hi[0]).is_none_or(|o| o == std::cmp::Ordering::Greater) {
         return None;
     }
     // flat sides get width / height 1, centred (custom.refit)
@@ -488,11 +401,7 @@ pub fn to_live(shapes: &[Value]) -> Option<Value> {
     let out_strokes: Vec<Value> = strokes
         .iter()
         .map(|s| {
-            let uv: Vec<P> = s
-                .pts
-                .iter()
-                .map(|q| to_uv(&frame, *q).unwrap_or([0.0, 0.0]))
-                .collect();
+            let uv: Vec<P> = s.pts.iter().map(|q| to_uv(&frame, *q).unwrap_or([0.0, 0.0])).collect();
             let mut st = poly_stroke(uv);
             match s.kind {
                 "curve" => {
@@ -541,13 +450,9 @@ pub fn to_live(shapes: &[Value]) -> Option<Value> {
 fn close(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Num(x), Value::Num(y)) => (x - y).abs() <= 1e-7 + 1e-9 * x.abs().max(y.abs()),
-        (Value::Arr(x), Value::Arr(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| close(p, q))
-        }
+        (Value::Arr(x), Value::Arr(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| close(p, q)),
         (Value::Obj(x), Value::Obj(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.iter().any(|(k2, v2)| k == k2 && close(v, v2)))
+            x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(k2, v2)| k == k2 && close(v, v2)))
         }
         _ => a == b,
     }
@@ -565,8 +470,7 @@ pub fn originals(sh: &Value) -> Option<Vec<Value>> {
     }
     let d = [now[0][0] - fp[0][0], now[0][1] - fp[0][1]];
     for i in 0..3 {
-        if (now[i][0] - fp[i][0] - d[0]).abs() > 1e-9 || (now[i][1] - fp[i][1] - d[1]).abs() > 1e-9
-        {
+        if (now[i][0] - fp[i][0] - d[0]).abs() > 1e-9 || (now[i][1] - fp[i][1] - d[1]).abs() > 1e-9 {
             return None;
         }
     }

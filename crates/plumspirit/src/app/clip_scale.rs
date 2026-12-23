@@ -1,6 +1,5 @@
-//! L-S46: clip edits on a Black-MIDI-sized project (hundreds of tracks,
-//! millions of notes) — Select All clips, Duplicate (Linked), Undo, Redo —
-//! measured as the UI thread sees them: the command plus the frames after it.
+//! L-S46: clip edits on a Black-MIDI-sized project (hundreds of tracks, millions of notes) — Select All clips,
+//! Duplicate (Linked), Undo, Redo — measured as the UI thread sees them: the command plus the frames after it.
 
 use super::test_support::Harness;
 use crate::app::commands::Command;
@@ -11,8 +10,7 @@ use std::time::{Duration, Instant};
 
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 900.0);
 
-/// `tracks` tracks of `per` notes each, Black-MIDI shaped (dense, every
-/// track its own colour row).
+/// `tracks` tracks of `per` notes each, Black-MIDI shaped (dense, every track its own colour row).
 fn project(tracks: usize, per: u64) -> PlumDocument {
     let mut d = PlumDocument::new_project("scale".into(), Bpm::DEFAULT, 960);
     for _ in 1..tracks {
@@ -35,11 +33,7 @@ fn project(tracks: usize, per: u64) -> PlumDocument {
                 )
             })
             .collect();
-        d.track_mut(ti)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(ti).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     }
     d
 }
@@ -84,8 +78,7 @@ fn settle(h: &mut Harness) {
     }
 }
 
-/// [`settle`], returning the slowest frame meanwhile (the frame that
-/// collects the finished build included).
+/// [`settle`], returning the slowest frame meanwhile (the frame that collects the finished build included).
 fn settle_timed(h: &mut Harness) -> Duration {
     let deadline = Instant::now() + Duration::from_secs(600);
     let mut worst = Duration::ZERO;
@@ -101,11 +94,9 @@ fn settle_timed(h: &mut Harness) -> Duration {
     worst
 }
 
-/// L-S46 (Windows, 224M notes / 700 tracks, Progressor on: Undo of
-/// Duplicate Clips (Linked) held the UI 7.3 s): with the analysis in use,
-/// Undo and Redo of a linked duplicate of every clip hand the rebuild to the
-/// background — the frame after them never builds the index itself — and
-/// the settled analysis counts exactly what plays.
+/// L-S46 (Windows, 224M notes / 700 tracks, Progressor on: Undo of Duplicate Clips (Linked) held the UI 7.3 s): with
+/// the analysis in use, Undo and Redo of a linked duplicate of every clip hand the rebuild to the background — the
+/// frame after them never builds the index itself — and the settled analysis counts exactly what plays.
 #[test]
 fn undo_and_redo_of_a_linked_duplicate_of_every_clip_analyse_in_the_background() {
     let mut h = Harness::new(project(40, 3_000));
@@ -124,17 +115,9 @@ fn undo_and_redo_of_a_linked_duplicate_of_every_clip_analyse_in_the_background()
         let builds = h.app.analysis.builds_started;
         assert!(h.command(cmd));
         h.app_frame(SIZE, 1.0);
-        assert_eq!(
-            h.app.analysis.builds_started,
-            builds + 1,
-            "{cmd:?}: the rebuild runs in the background"
-        );
+        assert_eq!(h.app.analysis.builds_started, builds + 1, "{cmd:?}: the rebuild runs in the background");
         settle(&mut h);
-        assert_eq!(
-            h.app.analysis.index().unwrap().total_notes(),
-            total,
-            "{cmd:?}"
-        );
+        assert_eq!(h.app.analysis.index().unwrap().total_notes(), total, "{cmd:?}");
     }
 }
 
@@ -143,12 +126,7 @@ fn undo_and_redo_of_a_linked_duplicate_of_every_clip_analyse_in_the_background()
 #[test]
 #[ignore = "measurement: cargo test --release -p plumspirit clip_edit_cost_on_a_large_project -- --ignored --nocapture --test-threads=1"]
 fn clip_edit_cost_on_a_large_project() {
-    let env = |k: &str, d: usize| {
-        std::env::var(k)
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(d)
-    };
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let tracks = env("PLUMSPIRIT_BENCH_CLIP_TRACKS", 700);
     let per = env("PLUMSPIRIT_BENCH_CLIP_NOTES", 30_000) as u64;
     let mut h = Harness::new(project(tracks, per));
@@ -163,11 +141,7 @@ fn clip_edit_cost_on_a_large_project() {
     let t = Instant::now();
     settle(&mut h);
     let dup_a = t.elapsed();
-    let mut rows = vec![format!(
-        "analysis: first {:.0} ms, after duplicate {:.0} ms",
-        ms(first),
-        ms(dup_a)
-    )];
+    let mut rows = vec![format!("analysis: first {:.0} ms, after duplicate {:.0} ms", ms(first), ms(dup_a))];
     for round in 1..=2 {
         let (u, uf) = timed(&mut h, |h| assert!(h.command(Command::Undo)));
         let t = Instant::now();
@@ -189,9 +163,8 @@ fn clip_edit_cost_on_a_large_project() {
             ms(rs)
         ));
     }
-    // L-S46: no step marks or walks the notes on the UI thread (21M notes:
-    // select all 68 ms, the first Undo 81.5 ms before; 224M on Windows:
-    // 0.56 s).
+    // L-S46: no step marks or walks the notes on the UI thread (21M notes: select all 68 ms, the first Undo 81.5 ms
+    // before; 224M on Windows: 0.56 s).
     if tracks as u64 * per >= 10_000_000 {
         for (what, d) in [("select all", sel + sel_f), ("duplicate", dup + dup_f)] {
             assert!(d < Duration::from_millis(40), "{what}: {:.1} ms", ms(d));

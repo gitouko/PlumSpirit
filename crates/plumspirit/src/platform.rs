@@ -1,7 +1,6 @@
-//! Thin, isolated wrappers over Windows APIs that the Rust standard library does not
-//! expose. This is the only module in PlumSpirit that uses `unsafe`; every call is a
-//! plain FFI call with locally owned buffers, and each block states its invariants.
-//! No pointers escape these functions.
+//! Thin, isolated wrappers over Windows APIs that the Rust standard library does not expose. This is the only module in
+//! PlumSpirit that uses `unsafe`; every call is a plain FFI call with locally owned buffers, and each block states its
+//! invariants. No pointers escape these functions.
 
 /// Font files registered under the Windows "Fonts" registry keys whose registered
 /// name contains `needle` (case-insensitive), as absolute paths.
@@ -10,22 +9,18 @@ pub fn registered_font_files(needle: &str) -> Vec<std::path::PathBuf> {
     use std::path::PathBuf;
     use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey,
-        RegEnumValueW, RegOpenKeyExW,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegEnumValueW,
+        RegOpenKeyExW,
     };
 
     let needle = needle.to_ascii_lowercase();
-    let windir =
-        std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let windir = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
     let fonts_dir = windir.join("Fonts");
-    let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts\0"
-        .encode_utf16()
-        .collect();
+    let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts\0".encode_utf16().collect();
     let mut out = Vec::new();
     for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
         let mut key: HKEY = std::ptr::null_mut();
-        // SAFETY: `subkey` is NUL-terminated UTF-16 that outlives the call and `key`
-        // is a valid out-pointer to a local.
+        // SAFETY: `subkey` is NUL-terminated UTF-16 that outlives the call and `key` is a valid out-pointer to a local.
         let status = unsafe { RegOpenKeyExW(root, subkey.as_ptr(), 0, KEY_READ, &mut key) };
         if status != ERROR_SUCCESS {
             continue;
@@ -72,11 +67,7 @@ pub fn registered_font_files(needle: &str) -> Vec<std::path::PathBuf> {
                 continue;
             }
             let p = PathBuf::from(file);
-            out.push(if p.is_absolute() {
-                p
-            } else {
-                fonts_dir.join(p)
-            });
+            out.push(if p.is_absolute() { p } else { fonts_dir.join(p) });
         }
         // SAFETY: `key` was opened successfully above and is closed exactly once.
         unsafe {
@@ -94,9 +85,7 @@ pub fn registered_font_files(_needle: &str) -> Vec<std::path::PathBuf> {
 /// Working set of the current process in bytes.
 #[cfg(windows)]
 pub fn working_set_bytes() -> Option<u64> {
-    use windows_sys::Win32::System::ProcessStatus::{
-        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-    };
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // SAFETY: PROCESS_MEMORY_COUNTERS is a plain C struct; all-zero is a valid value.
     let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
@@ -110,9 +99,7 @@ pub fn working_set_bytes() -> Option<u64> {
 /// OS process-lifetime high-water working set for isolated manual test processes.
 #[cfg(all(test, windows))]
 pub fn peak_working_set_bytes() -> Option<u64> {
-    use windows_sys::Win32::System::ProcessStatus::{
-        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-    };
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // SAFETY: plain correctly sized output buffer and non-owning process pseudo-handle.
     let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
@@ -124,9 +111,7 @@ pub fn peak_working_set_bytes() -> Option<u64> {
 /// Private committed memory of this process (separate from its working set).
 #[cfg(windows)]
 pub fn private_commit_bytes() -> Option<u64> {
-    use windows_sys::Win32::System::ProcessStatus::{
-        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
-    };
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // SAFETY: plain C output buffer, correctly sized; the pseudo-handle
     // returned by GetCurrentProcess does not need closing.
@@ -171,20 +156,17 @@ fn memory_status_ex() -> Option<windows_sys::Win32::System::SystemInformation::M
     (ok != 0).then_some(m)
 }
 
-/// L-H04: memory the system can still hand out before an allocation fails
-/// (Windows: the commit charge left — physical memory plus the page file —
-/// `ullAvailPageFile`), and the limit it is part of (`ullTotalPageFile`).
-/// Past this point Rust aborts the process on the next allocation.
+/// L-H04: memory the system can still hand out before an allocation fails (Windows: the commit charge left — physical
+/// memory plus the page file — `ullAvailPageFile`), and the limit it is part of (`ullTotalPageFile`). Past this point
+/// Rust aborts the process on the next allocation.
 #[cfg(windows)]
 pub fn commit_headroom_bytes() -> Option<(u64, u64)> {
     memory_status_ex().map(|m| (m.ullAvailPageFile, m.ullTotalPageFile))
 }
 
-/// L-H04: Linux overcommits; what can still be backed is the available
-/// memory plus free swap (the out-of-memory killer acts past it), or less
-/// when the process's memory cgroup has a lower limit (containers: measured
-/// in the cloud sandbox — 6.3 GB under 8 GB of RAM, the 500M probe was
-/// killed at 6.0 GB while /proc/meminfo still showed memory available).
+/// L-H04: Linux overcommits; what can still be backed is the available memory plus free swap (the out-of-memory killer
+/// acts past it), or less when the process's memory cgroup has a lower limit (containers: measured in the cloud sandbox
+/// — 6.3 GB under 8 GB of RAM, the 500M probe was killed at 6.0 GB while /proc/meminfo still showed memory available).
 #[cfg(not(windows))]
 pub fn commit_headroom_bytes() -> Option<(u64, u64)> {
     let avail = meminfo_kib("MemAvailable:")?;
@@ -198,9 +180,8 @@ pub fn commit_headroom_bytes() -> Option<(u64, u64)> {
     })
 }
 
-/// (limit − usage without the file cache, limit) of this process's
-/// memory cgroup (v2 `memory.max`, v1 `memory.limit_in_bytes`); `None`
-/// without a limit.
+/// (limit − usage without the file cache, limit) of this process's memory cgroup (v2 `memory.max`, v1
+/// `memory.limit_in_bytes`); `None` without a limit.
 #[cfg(not(windows))]
 fn cgroup_headroom() -> Option<(u64, u64)> {
     let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
@@ -217,21 +198,13 @@ fn cgroup_headroom() -> Option<(u64, u64)> {
                 ["total_inactive_file ", "total_active_file "],
             )
         } else if ctrl.is_empty() {
-            (
-                format!("/sys/fs/cgroup{path}"),
-                "memory.max",
-                "memory.current",
-                ["inactive_file ", "active_file "],
-            )
+            (format!("/sys/fs/cgroup{path}"), "memory.max", "memory.current", ["inactive_file ", "active_file "])
         } else {
             continue;
         };
         let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).ok();
         // "max" (v2) or a page-rounded i64::MAX (v1): no limit.
-        let Some(limit) = read(limit_file)
-            .and_then(|t| t.trim().parse::<u64>().ok())
-            .filter(|&l| l < 1 << 60)
-        else {
+        let Some(limit) = read(limit_file).and_then(|t| t.trim().parse::<u64>().ok()).filter(|&l| l < 1 << 60) else {
             continue;
         };
         let Some(usage) = read(usage_file).and_then(|t| t.trim().parse::<u64>().ok()) else {
@@ -243,10 +216,7 @@ fn cgroup_headroom() -> Option<(u64, u64)> {
         let stat = read("memory.stat").unwrap_or_default();
         let cache: u64 = file_cache
             .iter()
-            .filter_map(|k| {
-                stat.lines()
-                    .find_map(|l| l.strip_prefix(k)?.trim().parse::<u64>().ok())
-            })
+            .filter_map(|k| stat.lines().find_map(|l| l.strip_prefix(k)?.trim().parse::<u64>().ok()))
             .sum();
         return Some((limit.saturating_sub(usage.saturating_sub(cache)), limit));
     }
@@ -281,14 +251,7 @@ pub fn free_disk_bytes(dir: &std::path::Path) -> Option<u64> {
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut free = 0u64;
     // SAFETY: `wide` is a NUL-terminated path; the out pointer is valid.
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(
-            wide.as_ptr(),
-            &mut free,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
     (ok != 0).then_some(free)
 }
 
@@ -301,22 +264,10 @@ pub fn free_disk_bytes(_dir: &std::path::Path) -> Option<u64> {
 pub fn process_cpu_nanos() -> Option<u64> {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-    let zero = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
     let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
-    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing; the
-    // four out-pointers are valid locals.
-    let ok = unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut created,
-            &mut exited,
-            &mut kernel,
-            &mut user,
-        )
-    };
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing; the four out-pointers are valid locals.
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
     if ok == 0 {
         return None;
     }
@@ -325,9 +276,8 @@ pub fn process_cpu_nanos() -> Option<u64> {
     Some((ft(kernel) + ft(user)).saturating_mul(100))
 }
 
-/// CPU time (user + system) used by this process so far, in nanoseconds, from
-/// `/proc/self/stat` (fields 14 and 15, in clock ticks of USER_HZ = 100, which
-/// Linux uses on every mainstream architecture).
+/// CPU time (user + system) used by this process so far, in nanoseconds, from `/proc/self/stat` (fields 14 and 15, in
+/// clock ticks of USER_HZ = 100, which Linux uses on every mainstream architecture).
 #[cfg(not(windows))]
 pub fn process_cpu_nanos() -> Option<u64> {
     let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
@@ -350,13 +300,7 @@ pub fn midi_output_names() -> Vec<String> {
     for id in 0..n.min(256) {
         let mut caps = MIDIOUTCAPSW::default();
         // SAFETY: `caps` is a valid, correctly sized local out-buffer.
-        let r = unsafe {
-            midiOutGetDevCapsW(
-                id as usize,
-                &mut caps,
-                std::mem::size_of::<MIDIOUTCAPSW>() as u32,
-            )
-        };
+        let r = unsafe { midiOutGetDevCapsW(id as usize, &mut caps, std::mem::size_of::<MIDIOUTCAPSW>() as u32) };
         if r != 0 {
             out.push(format!("MIDI output {}", id + 1));
             continue;
@@ -390,8 +334,7 @@ pub fn kdmapi_module() -> Result<usize, String> {
         return Ok(*lib);
     }
     let name: Vec<u16> = "OmniMIDI.dll\0".encode_utf16().collect();
-    // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; no file
-    // handle is passed (it must be null).
+    // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; no file handle is passed (it must be null).
     let h = unsafe {
         LoadLibraryExW(
             name.as_ptr(),
@@ -404,11 +347,9 @@ pub fn kdmapi_module() -> Result<usize, String> {
         let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
         const ERROR_BAD_EXE_FORMAT: u32 = 193;
         return Err(if code == ERROR_BAD_EXE_FORMAT {
-            "OmniMIDI.dll was found but is not a 64-bit library (install the 64-bit OmniMIDI)."
-                .to_owned()
+            "OmniMIDI.dll was found but is not a 64-bit library (install the 64-bit OmniMIDI).".to_owned()
         } else {
-            "OmniMIDI is not installed (OmniMIDI.dll is neither in System32 nor next to PlumSpirit.exe)."
-                .to_owned()
+            "OmniMIDI is not installed (OmniMIDI.dll is neither in System32 nor next to PlumSpirit.exe).".to_owned()
         });
     }
     *lib = h as usize;
@@ -417,26 +358,21 @@ pub fn kdmapi_module() -> Result<usize, String> {
 
 /// The address of `symbol` (NUL-terminated) in OmniMIDI's library, if exported.
 #[cfg(windows)]
-pub fn kdmapi_symbol(
-    module: usize,
-    symbol: &std::ffi::CStr,
-) -> Option<unsafe extern "system" fn() -> isize> {
+pub fn kdmapi_symbol(module: usize, symbol: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isize> {
     use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
     // SAFETY: `module` came from `kdmapi_module` and is never unloaded; `symbol`
     // is NUL-terminated and outlives the call.
     unsafe { GetProcAddress(module as _, symbol.as_ptr().cast()) }
 }
 
-/// Whether OmniMIDI's KDMAPI can be used: `Ok` with its version text, or the
-/// reason as a sentence. Starts no stream (`IsKDMAPIAvailable` and
-/// `ReturnKDMAPIVer` only).
+/// Whether OmniMIDI's KDMAPI can be used: `Ok` with its version text, or the reason as a sentence. Starts no stream
+/// (`IsKDMAPIAvailable` and `ReturnKDMAPIVer` only).
 #[cfg(windows)]
 pub fn kdmapi_probe() -> Result<String, String> {
     let module = kdmapi_module()?;
     let Some(avail) = kdmapi_symbol(module, c"IsKDMAPIAvailable") else {
         return Err(
-            "This OmniMIDI has no KDMAPI (IsKDMAPIAvailable is missing); version 1.2 or newer is needed."
-                .to_owned(),
+            "This OmniMIDI has no KDMAPI (IsKDMAPIAvailable is missing); version 1.2 or newer is needed.".to_owned()
         );
     };
     // SAFETY: OmniMIDI documents `BOOL IsKDMAPIAvailable(void)` (stdcall = the
@@ -444,10 +380,7 @@ pub fn kdmapi_probe() -> Result<String, String> {
     let avail: unsafe extern "system" fn() -> i32 = unsafe { std::mem::transmute(avail) };
     // SAFETY: no arguments; the library stays loaded.
     if unsafe { avail() } == 0 {
-        return Err(
-            "OmniMIDI reports that KDMAPI is not available (turned off in its settings or too old)."
-                .to_owned(),
-        );
+        return Err("OmniMIDI reports that KDMAPI is not available (turned off in its settings or too old).".to_owned());
     }
     let Some(ver) = kdmapi_symbol(module, c"ReturnKDMAPIVer") else {
         return Ok("KDMAPI".to_owned());
@@ -461,9 +394,7 @@ pub fn kdmapi_probe() -> Result<String, String> {
         return Ok("KDMAPI".to_owned());
     }
     if (a, b) < (1, 2) {
-        return Err(format!(
-            "OmniMIDI's KDMAPI {a}.{b} is too old; version 1.2 or newer is needed."
-        ));
+        return Err(format!("OmniMIDI's KDMAPI {a}.{b} is too old; version 1.2 or newer is needed."));
     }
     Ok(format!("KDMAPI {a}.{b}.{c} (revision {d})"))
 }
@@ -473,13 +404,13 @@ pub fn kdmapi_probe() -> Result<String, String> {
     Err("OmniMIDI KDMAPI is available in the Windows version.".to_owned())
 }
 
-/// OmniMIDI's KDMAPI functions (B1-0136) after the probe: the four the stream
-/// needs, or the missing one named; Reset and the SysEx trio when exported.
-/// Every closure is a plain FFI call that cannot panic.
+/// OmniMIDI's KDMAPI functions (B1-0136) after the probe: the four the stream needs, or the missing one named; Reset
+/// and the SysEx trio when exported. Every closure is a plain FFI call that cannot panic.
 #[cfg(windows)]
 pub fn kdmapi_fns() -> Result<crate::audio::midi_out::KdmapiFns, String> {
+    use crate::audio::midi_out::BatchDelivery;
     use windows_sys::Win32::Media::Audio::MIDIHDR;
-    kdmapi_probe()?;
+    let version = kdmapi_probe()?;
     let module = kdmapi_module()?;
     let need = |name: &std::ffi::CStr| {
         kdmapi_symbol(module, name).ok_or_else(|| {
@@ -494,14 +425,14 @@ pub fn kdmapi_fns() -> Result<crate::audio::midi_out::KdmapiFns, String> {
     type VoidFn = unsafe extern "system" fn();
     type SendFn = unsafe extern "system" fn(u32);
     type LongFn = unsafe extern "system" fn(*mut MIDIHDR, u32) -> u32;
+    type MaestroVersionFn = unsafe extern "system" fn() -> u32;
     // SAFETY (all transmutes below): OmniMIDI documents these signatures
     // (stdcall = the x64 C convention); function pointers have equal size.
     let init = unsafe { std::mem::transmute::<RawFn, BoolFn>(need(c"InitializeKDMAPIStream")?) };
-    let terminate =
-        unsafe { std::mem::transmute::<RawFn, BoolFn>(need(c"TerminateKDMAPIStream")?) };
+    let terminate = unsafe { std::mem::transmute::<RawFn, BoolFn>(need(c"TerminateKDMAPIStream")?) };
     let send = unsafe { std::mem::transmute::<RawFn, SendFn>(need(c"SendDirectData")?) };
-    let reset: Option<VoidFn> = kdmapi_symbol(module, c"ResetKDMAPIStream")
-        .map(|f| unsafe { std::mem::transmute::<RawFn, VoidFn>(f) });
+    let reset: Option<VoidFn> =
+        kdmapi_symbol(module, c"ResetKDMAPIStream").map(|f| unsafe { std::mem::transmute::<RawFn, VoidFn>(f) });
     let long = match (
         kdmapi_symbol(module, c"PrepareLongData"),
         kdmapi_symbol(module, c"SendDirectLongData"),
@@ -516,15 +447,31 @@ pub fn kdmapi_fns() -> Result<crate::audio::midi_out::KdmapiFns, String> {
         }),
         _ => None,
     };
-    let sysex = long.map(|(prepare, send_long, unprepare)| {
-        Box::new(move |bytes: &[u8]| -> bool {
+    // This Maestro marker identifies the installed implementation rather than interpreting the presence of SysEx
+    // exports as channel support. 0.2.4 was verified with the actual Windows synth and running status.
+    let maestro_version = kdmapi_symbol(module, c"Maestro_KDMAPI_Version").map(|f| {
+        // SAFETY: Maestro documents this no-argument u32 version export.
+        let version = unsafe { std::mem::transmute::<RawFn, MaestroVersionFn>(f) };
+        unsafe { version() }
+    });
+    let channel_supported = maestro_version == Some(0x0002_04) && version == "KDMAPI 4.1.0 (revision 5)";
+    let transfer = long.map(|(prepare, send_long, unprepare)| {
+        let storage = std::sync::Mutex::new(Some(Vec::new()));
+        std::sync::Arc::new(move |bytes: &[u8]| -> BatchDelivery {
             const MIDIERR_STILLPLAYING: u32 = 65;
-            let mut data = bytes.to_vec();
-            // Boxed: if OmniMIDI keeps the header, both stay allocated.
+            let Ok(len) = u32::try_from(bytes.len()) else {
+                return BatchDelivery::Unsent;
+            };
+            let mut storage = storage.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(mut data) = storage.take() else {
+                return BatchDelivery::Unsent;
+            };
+            data.clear();
+            data.extend_from_slice(bytes);
             let mut hdr = Box::new(MIDIHDR {
                 lpData: data.as_mut_ptr(),
-                dwBufferLength: data.len() as u32,
-                dwBytesRecorded: data.len() as u32,
+                dwBufferLength: len,
+                dwBytesRecorded: len,
                 ..MIDIHDR::default()
             });
             let size = std::mem::size_of::<MIDIHDR>() as u32;
@@ -532,23 +479,34 @@ pub fn kdmapi_fns() -> Result<crate::audio::midi_out::KdmapiFns, String> {
             // unprepared before they drop (waiting at most 200 ms), or leaked.
             unsafe {
                 if prepare(&mut *hdr, size) != 0 {
-                    return false;
+                    *storage = Some(data);
+                    return BatchDelivery::Unsent;
                 }
                 let sent = send_long(&mut *hdr, size) == 0;
                 for _ in 0..200 {
-                    if unprepare(&mut *hdr, size) != MIDIERR_STILLPLAYING {
-                        return sent;
+                    match unprepare(&mut *hdr, size) {
+                        0 => {
+                            *storage = Some(data);
+                            return if sent { BatchDelivery::Sent } else { BatchDelivery::Uncertain };
+                        }
+                        MIDIERR_STILLPLAYING => std::thread::sleep(std::time::Duration::from_millis(1)),
+                        _ => break,
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
-                // Still held by the driver: keep the buffer alive rather than
-                // free memory OmniMIDI may read.
+                // Ownership was not returned. Retain both allocations and
+                // leave this stream's storage disabled for later long sends.
                 std::mem::forget(data);
                 std::mem::forget(hdr);
-                false
+                BatchDelivery::Uncertain
             }
-        }) as Box<crate::audio::midi_out::SysexFn>
+        })
     });
+    let sysex = transfer.clone().map(|send| {
+        Box::new(move |bytes: &[u8]| send(bytes) == BatchDelivery::Sent) as Box<crate::audio::midi_out::SysexFn>
+    });
+    let channel_batch = transfer
+        .filter(|_| channel_supported)
+        .map(|send| Box::new(move |bytes: &[u8]| send(bytes)) as Box<crate::audio::midi_out::ChannelBatchFn>);
     Ok(crate::audio::midi_out::KdmapiFns {
         // SAFETY: documented `BOOL InitializeKDMAPIStream(void)`; no arguments.
         init: Box::new(move || unsafe { init() } != 0),
@@ -559,6 +517,7 @@ pub fn kdmapi_fns() -> Result<crate::audio::midi_out::KdmapiFns, String> {
         // SAFETY: documented `void SendDirectData(DWORD)`; any DWORD is valid.
         send: Box::new(move |m| unsafe { send(m) }),
         sysex,
+        channel_batch,
     })
 }
 
@@ -567,8 +526,7 @@ pub fn kdmapi_fns() -> Result<crate::audio::midi_out::KdmapiFns, String> {
     Err("OmniMIDI KDMAPI is available in the Windows version.".to_owned())
 }
 
-/// An open Windows MIDI output device (winmm). Closed on drop, after a reset
-/// (which turns every note off).
+/// An open Windows MIDI output device (winmm). Closed on drop, after a reset (which turns every note off).
 #[cfg(windows)]
 pub struct MidiOut {
     /// The HMIDIOUT handle, stored as an integer so the type is `Send + Sync`
@@ -578,8 +536,7 @@ pub struct MidiOut {
 
 #[cfg(windows)]
 impl MidiOut {
-    /// Opens device `id` (index in [`midi_output_names`]). Returns the winmm error
-    /// code on failure.
+    /// Opens device `id` (index in [`midi_output_names`]). Returns the winmm error code on failure.
     pub fn open(id: u32) -> Result<MidiOut, u32> {
         use windows_sys::Win32::Media::Audio::{CALLBACK_NULL, HMIDIOUT, midiOutOpen};
         let mut h: HMIDIOUT = std::ptr::null_mut();
@@ -591,8 +548,7 @@ impl MidiOut {
         Ok(MidiOut { handle: h as usize })
     }
 
-    /// Sends a short message (status | d0 << 8 | d1 << 16). False on failure (for
-    /// example the device was unplugged).
+    /// Sends a short message (status | d0 << 8 | d1 << 16). False on failure (for example the device was unplugged).
     pub fn short(&self, msg: u32) -> bool {
         use windows_sys::Win32::Media::Audio::midiOutShortMsg;
         // SAFETY: the handle was opened by `open` and is closed only in `drop`.
@@ -654,20 +610,14 @@ impl Drop for MidiOut {
     }
 }
 
-/// Work area of the primary monitor (the screen minus the taskbar) in logical
-/// points: `[x, y, width, height]`. Used to keep the initial window on screen on
-/// small displays (e.g. 1366×768 laptops).
+/// Work area of the primary monitor (the screen minus the taskbar) in logical points: `[x, y, width, height]`. Used to
+/// keep the initial window on screen on small displays (e.g. 1366×768 laptops).
 #[cfg(windows)]
 pub fn primary_work_area_points() -> Option<[f32; 4]> {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW};
-    let mut r = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: SPI_GETWORKAREA writes one RECT into the valid, local out-pointer.
     let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut r).cast(), 0) };
     if ok == 0 {
@@ -693,19 +643,29 @@ pub fn show_fatal_error(title: &str, message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     let t: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     let m: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: both strings are NUL-terminated UTF-16 buffers alive for the call; a
-    // null owner window is allowed.
+    // SAFETY: both strings are NUL-terminated UTF-16 buffers alive for the call; a null owner window is allowed.
     unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            m.as_ptr(),
-            t.as_ptr(),
-            MB_OK | MB_ICONERROR,
-        );
+        MessageBoxW(std::ptr::null_mut(), m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR);
     }
 }
 
 #[cfg(not(windows))]
 pub fn show_fatal_error(title: &str, message: &str) {
     eprintln!("{title}: {message}");
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    /// Large edits start threads all the time; the allocator must notice when they end (`tools/build_windows_gnu.sh`).
+    #[test]
+    fn ended_threads_give_their_memory_back() {
+        let before = super::private_commit_bytes().unwrap();
+        for _ in 0..1_500 {
+            let work = || std::hint::black_box((0..200usize).map(|i| vec![1u8; 100 + i * 50]).collect::<Vec<_>>());
+            std::thread::spawn(move || drop(work())).join().unwrap();
+        }
+        // Lost, it would be about 600 MB. Other tests run meanwhile.
+        let grown = super::private_commit_bytes().unwrap().saturating_sub(before) >> 20;
+        assert!(grown < 350, "{grown} MB more after 1,500 threads");
+    }
 }

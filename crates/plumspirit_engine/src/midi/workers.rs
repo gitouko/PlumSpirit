@@ -1,12 +1,10 @@
 //! Ordered worker pipelines for MIDI files (v1.0-beta1 B1-0161 / B1-0162).
 //!
-//! Standard MIDI Files are sequences of independent track chunks. Import,
-//! export and validation hand chunks (or the work of producing one) to worker
-//! threads and take the results back **in chunk order**, so the outcome —
-//! bytes, warnings, the first error — is the one a single thread gives. At
-//! most `window` bytes of chunk data are in flight (submitted and not yet taken
-//! back); a chunk larger than the window is processed in place by the caller.
-//! The engine stays std-only: scoped threads and channels.
+//! Standard MIDI Files are sequences of independent track chunks. Import, export and validation hand chunks (or the
+//! work of producing one) to worker threads and take the results back **in chunk order**, so the outcome — bytes,
+//! warnings, the first error — is the one a single thread gives. At most `window` bytes of chunk data are in flight
+//! (submitted and not yet taken back); a chunk larger than the window is processed in place by the caller. The engine
+//! stays std-only: scoped threads and channels.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,44 +17,45 @@ pub(crate) const WINDOW: u64 = 128 << 20;
 /// The window never grows past this (raw chunk bytes held at once).
 pub(crate) const MAX_WINDOW: u64 = 1 << 30;
 
-/// L-S29 (L-H05): chunk data in flight for `threads` workers — [`WINDOW`]
-/// each, at most [`MAX_WINDOW`]. One fixed 128 MB window let only one or
-/// two big track chunks (the 302M-note file: 63 MB a track) be decoded at
-/// once whatever the number of workers: the "weirdly low" CPU during load
-/// (64M notes in 96 MB tracks, 2 workers: slower than one thread).
+/// L-S29 (L-H05): chunk data in flight for `threads` workers — [`WINDOW`] each, at most [`MAX_WINDOW`]. One fixed 128
+/// MB window let only one or two big track chunks (the 302M-note file: 63 MB a track) be decoded at once whatever the
+/// number of workers: the "weirdly low" CPU during load (64M notes in 96 MB tracks, 2 workers: slower than one thread).
 /// `PLUMSPIRIT_MIDI_WINDOW_MB` overrides it (A/B measurements, diagnosis).
 pub(crate) fn window_for(threads: usize) -> u64 {
-    if let Some(mb) = std::env::var("PLUMSPIRIT_MIDI_WINDOW_MB")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-    {
+    if let Some(mb) = std::env::var("PLUMSPIRIT_MIDI_WINDOW_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
         return mb.max(1) << 20;
     }
-    (threads.max(1) as u64)
-        .saturating_mul(WINDOW)
-        .min(MAX_WINDOW)
+    (threads.max(1) as u64).saturating_mul(WINDOW).min(MAX_WINDOW)
 }
 
 /// Inputs smaller than this run on the calling thread.
 pub(crate) const PARALLEL_MIN_BYTES: u64 = 4 << 20;
 
-/// Worker threads for an input of about `bytes` bytes: the hardware threads
-/// (at most 8), or 0 (in place) for a small input or a single-threaded
-/// machine. `PLUMSPIRIT_MIDI_THREADS` overrides it (0 = in place; for A/B
-/// measurements and diagnosis).
+/// Most worker threads a MIDI pipeline starts (v1.3: was 8).
+pub(crate) const MAX_THREADS: usize = 32;
+
+/// Worker threads for an input of about `bytes` bytes, or 0 (in place) for a small input or a single-threaded machine.
+/// `PLUMSPIRIT_MIDI_THREADS` overrides it (0 = in place; for A/B measurements and diagnosis).
 pub(crate) fn threads_for(bytes: Option<u64>) -> usize {
-    if let Some(n) = std::env::var("PLUMSPIRIT_MIDI_THREADS")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-    {
+    if let Some(n) = std::env::var("PLUMSPIRIT_MIDI_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
         return n.min(64);
     }
     match bytes {
         Some(n) if n >= PARALLEL_MIN_BYTES => {
-            let hw = std::thread::available_parallelism().map_or(1, |n| n.get());
-            if hw >= 2 { hw.min(8) } else { 0 }
+            threads_for_hardware(std::thread::available_parallelism().map_or(1, |n| n.get()))
         }
         _ => 0,
+    }
+}
+
+/// V13-PERF-PARALLEL (D13-015): the hardware threads, keeping one for the window and audio on machines with more than
+/// four, at most [`MAX_THREADS`]; 0 on a single-threaded machine. v1.2 stopped at 8 whatever the machine (a 16-thread
+/// CPU decoded with half of it); the memory in flight is still bounded by [`MAX_WINDOW`].
+pub(crate) fn threads_for_hardware(hw: usize) -> usize {
+    match hw {
+        0 | 1 => 0,
+        2..=4 => hw,
+        _ => (hw - 1).min(MAX_THREADS),
     }
 }
 
@@ -101,9 +100,8 @@ impl<J, R> Pipeline<J, R> {
         }
     }
 
-    /// Waits for the result of job `index` and takes it back (its bytes leave
-    /// the window). `None`: the job was never submitted, the workers are gone,
-    /// or `cancel` was set while waiting.
+    /// Waits for the result of job `index` and takes it back (its bytes leave the window). `None`: the job was never
+    /// submitted, the workers are gone, or `cancel` was set while waiting.
     pub(crate) fn take(&mut self, index: usize, cancel: Option<&AtomicBool>) -> Option<R> {
         let cost = *self.costs.get(&index)?;
         loop {
@@ -127,14 +125,10 @@ impl<J, R> Pipeline<J, R> {
     }
 }
 
-/// Runs `body` with a pipeline whose `threads` workers apply `work` to every
-/// submitted job. When `body` returns, the queue is closed and the workers
-/// finish what is queued (results nobody takes are dropped).
+/// Runs `body` with a pipeline whose `threads` workers apply `work` to every submitted job. When `body` returns, the
+/// queue is closed and the workers finish what is queued (results nobody takes are dropped).
 pub(crate) fn run<J, R, T>(
-    threads: usize,
-    window: u64,
-    work: impl Fn(J) -> R + Sync,
-    body: impl FnOnce(&mut Pipeline<J, R>) -> T,
+    threads: usize, window: u64, work: impl Fn(J) -> R + Sync, body: impl FnOnce(&mut Pipeline<J, R>) -> T,
 ) -> T
 where
     J: Send,
@@ -194,6 +188,14 @@ mod tests {
         assert_eq!(window_for(8), MAX_WINDOW);
         assert_eq!(window_for(64), MAX_WINDOW);
         assert!(window_for(8) >= 8 * (63 << 20));
+        // V13-PERF-PARALLEL: every hardware thread but one on big machines.
+        assert_eq!(threads_for_hardware(1), 0);
+        assert_eq!(threads_for_hardware(2), 2);
+        assert_eq!(threads_for_hardware(4), 4);
+        assert_eq!(threads_for_hardware(8), 7);
+        assert_eq!(threads_for_hardware(16), 15);
+        assert_eq!(threads_for_hardware(128), MAX_THREADS);
+        assert_eq!(window_for(MAX_THREADS), MAX_WINDOW);
     }
 
     #[test]

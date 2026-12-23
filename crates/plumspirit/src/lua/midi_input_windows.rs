@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 #[cfg(windows)]
 use windows_sys::Win32::Media::Audio::{
-    CALLBACK_FUNCTION, HMIDIIN, MIDI_IO_STATUS, MIDIINCAPSW, midiInClose, midiInGetDevCapsW,
-    midiInGetID, midiInGetNumDevs, midiInOpen, midiInReset, midiInStart, midiInStop,
+    CALLBACK_FUNCTION, HMIDIIN, MIDI_IO_STATUS, MIDIINCAPSW, midiInClose, midiInGetDevCapsW, midiInGetID,
+    midiInGetNumDevs, midiInOpen, midiInReset, midiInStart, midiInStop,
 };
 #[cfg(windows)]
 use windows_sys::Win32::Media::{
@@ -41,35 +41,17 @@ impl Device {
         for (a, b) in raw.iter_mut().zip(name.encode_utf16()) {
             *a = b;
         }
-        Self {
-            slot,
-            identity: Identity {
-                manufacturer: 1,
-                product: 2,
-                version: 3,
-                name: raw,
-                support: 0,
-            },
-        }
+        Self { slot, identity: Identity { manufacturer: 1, product: 2, version: 3, name: raw, support: 0 } }
     }
     /// Labels are display only, never persistent device identifiers.
     pub fn name(&self) -> String {
-        let n = self
-            .identity
-            .name
-            .iter()
-            .position(|c| *c == 0)
-            .unwrap_or(32);
+        let n = self.identity.name.iter().position(|c| *c == 0).unwrap_or(32);
         let s: String = String::from_utf16_lossy(&self.identity.name[..n])
             .chars()
             .filter(|c| !c.is_control() && !matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
             .collect();
         let s = s.trim();
-        if s.is_empty() {
-            "Unnamed MIDI input".into()
-        } else {
-            s.into()
-        }
+        if s.is_empty() { "Unnamed MIDI input".into() } else { s.into() }
     }
 }
 pub struct Inventory {
@@ -112,20 +94,15 @@ pub struct OpenFailure {
 }
 impl From<Error> for OpenFailure {
     fn from(reason: Error) -> Self {
-        Self {
-            reason,
-            cleanup: None,
-        }
+        Self { reason, cleanup: None }
     }
 }
 
 struct Slot(Arc<AtomicUsize>);
 impl Slot {
     fn take(pool: &Arc<AtomicUsize>) -> Result<Self, Error> {
-        pool.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            n.checked_add(1).filter(|n| *n <= MAX_OPEN)
-        })
-        .map_err(|_| Error::Slots)?;
+        pool.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1).filter(|n| *n <= MAX_OPEN))
+            .map_err(|_| Error::Slots)?;
         Ok(Self(Arc::clone(pool)))
     }
 }
@@ -151,11 +128,7 @@ impl Context {
     pub(crate) fn fixture(capacity: usize, budget: &NativeBudget) -> Result<Arc<Self>, Error> {
         Self::new(capacity, budget, &Arc::new(AtomicUsize::new(0)))
     }
-    fn new(
-        capacity: usize,
-        budget: &NativeBudget,
-        pool: &Arc<AtomicUsize>,
-    ) -> Result<Arc<Self>, Error> {
+    fn new(capacity: usize, budget: &NativeBudget, pool: &Arc<AtomicUsize>) -> Result<Arc<Self>, Error> {
         let bytes = Capture::reservation_bytes(capacity)
             .ok_or(Error::Queue(super::native::Error::Capacity))?
             .checked_add(16 * 1024)
@@ -163,12 +136,7 @@ impl Context {
         let slot = Slot::take(pool)?;
         let reservation = budget.reserve(bytes).map_err(|_| Error::Budget)?;
         let capture = Capture::new(capacity).map_err(Error::Queue)?;
-        Ok(Arc::new(Self {
-            capture,
-            epoch: Instant::now(),
-            _reservation: reservation,
-            _slot: slot,
-        }))
+        Ok(Arc::new(Self { capture, epoch: Instant::now(), _reservation: reservation, _slot: slot }))
     }
     #[cfg(windows)]
     fn notification(&self, message: u32, packet: u32, driver_ms: u32) {
@@ -179,8 +147,7 @@ impl Context {
                     self.capture.close(Status::Exhausted);
                     return;
                 };
-                self.capture
-                    .ingest(packet, driver_ms, ns, message == MM_MIM_MOREDATA);
+                self.capture.ingest(packet, driver_ms, ns, message == MM_MIM_MOREDATA);
             }
             MM_MIM_ERROR | MM_MIM_LONGERROR | MM_MIM_LONGDATA => self.capture.driver_error(),
             MM_MIM_CLOSE => self.capture.close(Status::Disconnected),
@@ -192,13 +159,7 @@ impl Context {
 // SAFETY: instance points to Context retained by Owner until midiInClose succeeds.
 // The function only uses bounded native admission; it never calls multimedia/Lua/UI.
 #[cfg(windows)]
-unsafe extern "system" fn callback(
-    _: HMIDIIN,
-    message: u32,
-    instance: usize,
-    p1: usize,
-    p2: usize,
-) {
+unsafe extern "system" fn callback(_: HMIDIIN, message: u32, instance: usize, p1: usize, p2: usize) {
     if instance == 0 {
         return;
     }
@@ -235,13 +196,7 @@ unsafe impl Driver for WinMm {
     fn caps(&self, id_or_handle: usize) -> Result<Identity, u32> {
         let mut c = MIDIINCAPSW::default();
         // SAFETY: correctly sized local packed output; copied fields avoid unaligned references.
-        let result = unsafe {
-            midiInGetDevCapsW(
-                id_or_handle,
-                &mut c,
-                std::mem::size_of::<MIDIINCAPSW>() as u32,
-            )
-        };
+        let result = unsafe { midiInGetDevCapsW(id_or_handle, &mut c, std::mem::size_of::<MIDIINCAPSW>() as u32) };
         if result != 0 {
             return Err(result);
         }
@@ -257,13 +212,7 @@ unsafe impl Driver for WinMm {
         let mut h = std::ptr::null_mut();
         // SAFETY: stable Context instance retained before call; fixed native callback ABI.
         let r = unsafe {
-            midiInOpen(
-                &mut h,
-                slot,
-                callback as *const () as usize,
-                instance,
-                CALLBACK_FUNCTION | MIDI_IO_STATUS,
-            )
+            midiInOpen(&mut h, slot, callback as *const () as usize, instance, CALLBACK_FUNCTION | MIDI_IO_STATUS)
         };
         if r == 0 { Ok(h as usize) } else { Err(r) }
     }
@@ -320,9 +269,7 @@ fn inventory_with(driver: &impl Driver) -> Result<Inventory, Error> {
     let reported = driver.count();
     let n = (reported as usize).min(MAX_DEVICES);
     let mut devices = Vec::new();
-    devices
-        .try_reserve_exact(n)
-        .map_err(|_| Error::Allocation)?;
+    devices.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
     let mut unavailable = 0;
     for slot in 0..n as u32 {
         match driver.caps(slot as usize) {
@@ -330,12 +277,7 @@ fn inventory_with(driver: &impl Driver) -> Result<Inventory, Error> {
             Err(_) => unavailable += 1,
         }
     }
-    Ok(Inventory {
-        devices,
-        reported,
-        unavailable,
-        truncated: reported as usize > MAX_DEVICES,
-    })
+    Ok(Inventory { devices, reported, unavailable, truncated: reported as usize > MAX_DEVICES })
 }
 pub fn inventory() -> Result<Inventory, Error> {
     inventory_with(&WinMm)
@@ -351,36 +293,22 @@ pub struct Owner<D: Driver = WinMm> {
     _worker_only: PhantomData<Rc<()>>,
 }
 impl Owner {
-    pub fn open(
-        approved: Approved,
-        capacity: usize,
-        budget: &NativeBudget,
-    ) -> Result<Self, OpenFailure> {
+    pub fn open(approved: Approved, capacity: usize, budget: &NativeBudget) -> Result<Self, OpenFailure> {
         Self::open_with(WinMm, approved, capacity, budget, global_pool())
     }
 }
 impl<D: Driver> Owner<D> {
     fn open_with(
-        driver: D,
-        approved: Approved,
-        capacity: usize,
-        budget: &NativeBudget,
-        pool: &Arc<AtomicUsize>,
+        driver: D, approved: Approved, capacity: usize, budget: &NativeBudget, pool: &Arc<AtomicUsize>,
     ) -> Result<Self, OpenFailure> {
         let device = approved.0;
-        if device.slot as usize >= MAX_DEVICES
-            || driver.caps(device.slot as usize) != Ok(device.identity.clone())
-        {
+        if device.slot as usize >= MAX_DEVICES || driver.caps(device.slot as usize) != Ok(device.identity.clone()) {
             return Err(Error::DeviceChanged.into());
         }
         let context = Context::new(capacity, budget, pool)?;
         // SAFETY: the native owner retains this stable Arc until successful close.
-        let handle = unsafe { driver.open(device.slot, Arc::as_ptr(&context) as usize) }.map_err(
-            |code| Error::Driver {
-                operation: "open",
-                code,
-            },
-        )?;
+        let handle = unsafe { driver.open(device.slot, Arc::as_ptr(&context) as usize) }
+            .map_err(|code| Error::Driver { operation: "open", code })?;
         let mut owner = Self {
             driver,
             device: device.clone(),
@@ -388,29 +316,20 @@ impl<D: Driver> Owner<D> {
             context: Some(context),
             _worker_only: PhantomData,
         };
-        let reason = if owner.driver.caps(handle) != Ok(device.identity)
-            || owner.driver.id(handle) != Ok(device.slot)
-        {
+        let reason = if owner.driver.caps(handle) != Ok(device.identity) || owner.driver.id(handle) != Ok(device.slot) {
             Some(Error::DeviceChanged)
         } else if owner.context.as_ref().unwrap().capture.status() != Status::Open {
             Some(Error::Disconnected)
         } else {
             let code = owner.driver.start(handle);
             if code != 0 {
-                Some(Error::Driver {
-                    operation: "start",
-                    code,
-                })
+                Some(Error::Driver { operation: "start", code })
             } else {
-                (owner.context.as_ref().unwrap().capture.status() != Status::Open)
-                    .then_some(Error::Disconnected)
+                (owner.context.as_ref().unwrap().capture.status() != Status::Open).then_some(Error::Disconnected)
             }
         };
         if let Some(reason) = reason {
-            return Err(OpenFailure {
-                reason,
-                cleanup: owner.shutdown(),
-            });
+            return Err(OpenFailure { reason, cleanup: owner.shutdown() });
         }
         Ok(owner)
     }

@@ -1,12 +1,10 @@
 //! Note-length (gate) presets for newly drawn notes.
 //!
-//! Given the PPQN `P` (ticks per quarter note): whole = 4P, half = 2P, quarter =
-//! P, eighth = P/2, sixteenth = P/4, thirty-second = P/8; dotted × 3/2, triplet
-//! × 2/3. Each length is the exact fraction of `P`, rounded half up to a whole
-//! tick and never below one tick (so a 1/32 triplet at 96 PPQN is exactly 8
-//! ticks, an eighth triplet at 1000 PPQN is 333, and a 1/32 at 5 PPQN is 1). **Measure** is the length of the measure at the
-//! insertion point, from the Conductor's time signatures (an exact integer; a
-//! measure shortened by a signature change is that short).
+//! Given the PPQN `P` (ticks per quarter note): whole = 4P, half = 2P, quarter = P, eighth = P/2, sixteenth = P/4,
+//! thirty-second = P/8; dotted × 3/2, triplet × 2/3. Each length is the exact fraction of `P`, rounded half up to a
+//! whole tick and never below one tick (so a 1/32 triplet at 96 PPQN is exactly 8 ticks, an eighth triplet at 1000 PPQN
+//! is 333, and a 1/32 at 5 PPQN is 1). **Measure** is the length of the measure at the insertion point, from the
+//! Conductor's time signatures (an exact integer; a measure shortened by a signature change is that short).
 
 use crate::model::timing::{Division, Snap, TimingKind, default_note_length};
 use crate::view::grid::MeterMap;
@@ -141,8 +139,7 @@ impl GatePreset {
 
     /// The tick length is not an exact fraction of the PPQN (it was rounded).
     pub fn is_rounded(self, ppqn: u64) -> bool {
-        self.quarters()
-            .is_some_and(|(n, d)| !(u128::from(ppqn) * u128::from(n)).is_multiple_of(u128::from(d)))
+        self.quarters().is_some_and(|(n, d)| !(u128::from(ppqn) * u128::from(n)).is_multiple_of(u128::from(d)))
     }
 }
 
@@ -161,11 +158,12 @@ impl DefaultGate {
     /// Length for a note drawn at `at`.
     pub fn ticks(self, division: Division, snap: Snap, meter: &MeterMap, at: u64) -> u64 {
         match self {
+            DefaultGate::Grid if snap == Snap::Bar => {
+                snap.unit_ticks_at(division, Some(meter), at).unwrap_or_else(|| default_note_length(division, snap))
+            }
             DefaultGate::Grid => default_note_length(division, snap),
             DefaultGate::Ticks(t) => t.max(1),
-            DefaultGate::Preset(p) => p
-                .ticks(meter, at)
-                .unwrap_or_else(|| default_note_length(division, snap)),
+            DefaultGate::Preset(p) => p.ticks(meter, at).unwrap_or_else(|| default_note_length(division, snap)),
         }
     }
 
@@ -193,10 +191,7 @@ impl DefaultGate {
         if let Some(k) = s.strip_prefix("preset:") {
             return GatePreset::from_key(k).map(DefaultGate::Preset);
         }
-        s.strip_prefix("ticks:")
-            .and_then(|t| t.parse::<u64>().ok())
-            .filter(|&t| t >= 1)
-            .map(DefaultGate::Ticks)
+        s.strip_prefix("ticks:").and_then(|t| t.parse::<u64>().ok()).filter(|&t| t >= 1).map(DefaultGate::Ticks)
     }
 }
 
@@ -256,10 +251,7 @@ mod tests {
 
     #[test]
     fn measure_follows_the_signature_at_the_insertion_point() {
-        let m = MeterMap::new(
-            Division::ppqn(480),
-            &[(0, 4, 2), (1920, 7, 3), (1920 + 1680 + 100, 3, 4)],
-        );
+        let m = MeterMap::new(Division::ppqn(480), &[(0, 4, 2), (1920, 7, 3), (1920 + 1680 + 100, 3, 4)]);
         assert_eq!(GatePreset::Measure.ticks(&m, 100), Some(1920));
         assert_eq!(GatePreset::Measure.ticks(&m, 2000), Some(1680));
         // The measure cut short by a signature change.
@@ -269,10 +261,7 @@ mod tests {
         let smpte = MeterMap::new(Division::from_raw(0xE728), &[]);
         assert_eq!(GatePreset::Quarter.ticks(&smpte, 0), None);
         let d = DefaultGate::Preset(GatePreset::Quarter);
-        assert_eq!(
-            d.ticks(Division::from_raw(0xE728), Snap::Off, &smpte, 0),
-            40
-        );
+        assert_eq!(d.ticks(Division::from_raw(0xE728), Snap::Off, &smpte, 0), 40);
     }
 
     #[test]

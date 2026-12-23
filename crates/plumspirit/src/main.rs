@@ -1,9 +1,8 @@
-//! PlumSpirit — an original Black MIDI editor (PlumSpirit v1.0.2).
+//! PlumSpirit — a community-based Black MIDI editor (from PlumSpirit v1.4; an original Black MIDI editor since v0.1).
 //!
-//! Startup is deliberately light: read settings, find the UI font, create the window.
-//! No filesystem scanning beyond the font folders, no network, no external
-//! plugins (the v0.8 built-in plugins are part of the program). The audio
-//! device and the SoundFont are opened only when playback is first requested.
+//! Startup is deliberately light: read settings, find the UI font, create the window. No filesystem scanning beyond the
+//! font folders, no network, no external plugins (the v0.8 built-in plugins are part of the program). The audio device
+//! and the SoundFont are opened only when playback is first requested.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -26,11 +25,9 @@ mod ui;
 
 use std::path::PathBuf;
 
-/// L-S45 (E0075): on Windows the process heap serialises every allocation
-/// behind one lock and decommits freed segments while holding it, so
-/// releasing a 4.5 GB project on the reaper thread stalled the window's own
-/// allocations (130 ms frame gap). mimalloc keeps per-thread heaps and returns
-/// memory to the system without a lock the UI thread waits for.
+/// L-S45 (E0075): on Windows the process heap serialises every allocation behind one lock and decommits freed segments
+/// while holding it, so releasing a 4.5 GB project on the reaper thread stalled the window's own allocations (130 ms
+/// frame gap). mimalloc keeps per-thread heaps and returns memory to the system without a lock the UI thread waits for.
 #[cfg(windows)]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -39,12 +36,11 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// `release_metadata_agrees_with_the_workspace_version` checks the label and PE resources.
 macro_rules! release_label {
     () => {
-        "v1.0.2"
+        "v1.5.0"
     };
 }
 pub const RELEASE_LABEL: &str = release_label!();
-/// The release name shown in the window title, the log, About and the logo
-/// tooltip.
+/// The release name shown in the window title, the log, About and the logo tooltip.
 pub const RELEASE_NAME: &str = concat!("PlumSpirit ", release_label!());
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -54,14 +50,13 @@ struct Args {
     dev_overlay: bool,
     /// `--bench-render N` (v0.8 §105): pan for N frames, log, exit.
     bench_frames: Option<usize>,
+    /// v1.1 V11-UPD-02: the trial start of an update / a rolled-back one.
+    confirm_update: Option<PathBuf>,
+    rolled_back: Option<String>,
 }
 
 fn parse_args() -> Args {
-    let mut args = Args {
-        file: None,
-        dev_overlay: false,
-        bench_frames: None,
-    };
+    let mut args = Args { file: None, dev_overlay: false, bench_frames: None, confirm_update: None, rolled_back: None };
     let mut it = std::env::args_os().skip(1).peekable();
     while let Some(a) = it.next() {
         if a == "--dev-overlay" {
@@ -72,6 +67,10 @@ fn parse_args() -> Args {
                 it.next();
             }
             args.bench_frames = Some(n.unwrap_or(600));
+        } else if a == "--confirm-update" {
+            args.confirm_update = it.next().map(PathBuf::from);
+        } else if a == "--update-rolled-back" {
+            args.rolled_back = it.next().map(|v| v.to_string_lossy().into_owned());
         } else if args.file.is_none() && !a.to_string_lossy().starts_with("--") {
             args.file = Some(PathBuf::from(a));
         }
@@ -84,10 +83,8 @@ fn install_panic_hook(log_path: Option<PathBuf>) {
     std::panic::set_hook(Box::new(move |info| {
         log::error!("internal error (panic): {info}");
         log::logger().flush();
-        let where_ = log_path
-            .as_ref()
-            .map(|p| format!("\n\nDetails were written to:\n{}", p.display()))
-            .unwrap_or_default();
+        let where_ =
+            log_path.as_ref().map(|p| format!("\n\nDetails were written to:\n{}", p.display())).unwrap_or_default();
         platform::show_fatal_error(
             "PlumSpirit internal error",
             &format!("PlumSpirit hit an internal error and must close.{where_}"),
@@ -107,18 +104,11 @@ fn fit_window(saved: [f32; 2], work_area: Option<[f32; 4]>) -> ([f32; 2], Option
         return (saved, None);
     };
     let size = [
-        saved[0]
-            .min(w - FRAME_ALLOWANCE[0])
-            .max(settings::MIN_WINDOW[0]),
-        saved[1]
-            .min(h - FRAME_ALLOWANCE[1])
-            .max(settings::MIN_WINDOW[1]),
+        saved[0].min(w - FRAME_ALLOWANCE[0]).max(settings::MIN_WINDOW[0]),
+        saved[1].min(h - FRAME_ALLOWANCE[1]).max(settings::MIN_WINDOW[1]),
     ];
     let outer = [size[0] + FRAME_ALLOWANCE[0], size[1] + FRAME_ALLOWANCE[1]];
-    let pos = [
-        (x + (w - outer[0]) / 2.0).max(x),
-        (y + (h - outer[1]) / 2.0).max(y),
-    ];
+    let pos = [(x + (w - outer[0]) / 2.0).max(x), (y + (h - outer[1]) / 2.0).max(y)];
     (size, Some(pos))
 }
 
@@ -171,6 +161,14 @@ fn main() -> ExitCode {
     if let Some(dir) = config_dir.as_deref() {
         renderer::clear_marker(dir);
     }
+    // V11-UPD-02: an update interrupted by a power loss or crash is rolled
+    // back before anything else (not during the new version's trial start).
+    let mut update_notice =
+        app::updater::Dirs::of_running_program().and_then(|d| app::updater::recover(&d, args.confirm_update.is_some()));
+    if let Some(v) = &args.rolled_back {
+        update_notice =
+            Some(format!("The update to {v} did not start, so this version was restored. Nothing else changed."));
+    }
     let boot = std::rc::Rc::new(std::cell::RefCell::new(Some(app::Boot {
         config_dir: config_dir.clone(),
         settings: settings.clone(),
@@ -179,6 +177,8 @@ fn main() -> ExitCode {
         dev_overlay: args.dev_overlay,
         renderer: renderer::RunInfo::default(),
         bench_frames: args.bench_frames,
+        update_confirm: args.confirm_update.clone(),
+        update_notice: update_notice.clone(),
     })));
     let mut backend = plan.backend;
     let result = loop {
@@ -201,11 +201,7 @@ fn main() -> ExitCode {
                 renderer::write_marker(dir);
             }
         }
-        log::info!(
-            "renderer: {} (GPU preference {})",
-            backend.label(),
-            settings.gpu_preference.label()
-        );
+        log::info!("renderer: {} (GPU preference {})", backend.label(), settings.gpu_preference.label());
         let run_notices = notices.clone();
         let run_boot = boot.clone();
         let running = backend;
@@ -214,15 +210,8 @@ fn main() -> ExitCode {
             "PlumSpirit",
             options,
             Box::new(move |cc| {
-                let mut b = run_boot
-                    .borrow_mut()
-                    .take()
-                    .ok_or("PlumSpirit was already started")?;
-                b.renderer = renderer::RunInfo {
-                    running,
-                    notices: run_notices,
-                    started: Some(started),
-                };
+                let mut b = run_boot.borrow_mut().take().ok_or("PlumSpirit was already started")?;
+                b.renderer = renderer::RunInfo { running, notices: run_notices, started: Some(started) };
                 Ok(Box::new(app::PlumSpiritApp::new(cc, b)))
             }),
         );
@@ -250,16 +239,16 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => {
             log::info!("exited normally");
+            // V11-UPD-02: Restart to Update — install now the window is closed.
+            app::updater::run_pending();
             log::logger().flush();
             ExitCode::SUCCESS
         }
         Err(e) => {
             log::error!("could not start the user interface: {e}");
             log::logger().flush();
-            let where_ = log_path
-                .as_ref()
-                .map(|p| format!("\n\nDetails were written to:\n{}", p.display()))
-                .unwrap_or_default();
+            let where_ =
+                log_path.as_ref().map(|p| format!("\n\nDetails were written to:\n{}", p.display())).unwrap_or_default();
             platform::show_fatal_error(
                 "PlumSpirit could not start",
                 &format!(
@@ -304,73 +293,39 @@ mod tests {
 
     #[test]
     fn release_metadata_agrees_with_the_workspace_version() {
-        // v0.9 §007 / §311, beta1 §002: package text, title, Windows resources
-        // and the manifest name one version; the description carries none (it
-        // went stale at "v0.5" before). A pre-release "1.0.0-beta.N" is shown as
-        // "v1.0-betaN" and its Windows numeric version is 1,0,0,N. 1.0.0 is the
-        // owner's "v1.0-Launch" (launch contract §000: an engineering milestone,
-        // not the public release), numeric 1,0,0,0.
+        // v0.9 §007 / §311, beta1 §002: package text, title, Windows resources and the manifest name one version; the
+        // description carries none (it went stale at "v0.5" before). A pre-release "1.0.0-beta.N" is shown as
+        // "v1.0-betaN" and its Windows numeric version is 1,0,0,N. 1.0.0 is the owner's "v1.0-Launch" (launch contract
+        // §000: an engineering milestone, not the public release), numeric 1,0,0,0. From 1.5.0 the label is the whole
+        // version.
         let v = env!("CARGO_PKG_VERSION");
         let (core, pre) = v.split_once('-').unwrap_or((v, ""));
         let mut it = core.split('.');
         let (maj, min, pat) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
         let (tag, build) = match pre.split_once('.') {
             Some((kind, n)) => (format!("-{kind}{n}"), n.to_owned()),
-            None if pre.is_empty() && (maj, min, pat) == ("1", "0", "0") => {
-                ("-Launch".to_owned(), "0".to_owned())
-            }
+            None if pre.is_empty() && (maj, min, pat) == ("1", "0", "0") => ("-Launch".to_owned(), "0".to_owned()),
             None if pre.is_empty() => (String::new(), "0".to_owned()),
             None => panic!("pre-release {pre:?} needs a number"),
         };
-        let short = if pre.is_empty() && pat != "0" {
-            format!("v{core}")
-        } else {
-            format!("v{maj}.{min}{tag}")
-        };
+        let whole = pat != "0" || min.parse::<u32>().unwrap() >= 5;
+        let short = if pre.is_empty() && whole { format!("v{core}") } else { format!("v{maj}.{min}{tag}") };
         assert_eq!(RELEASE_LABEL, short);
         let label = format!("PlumSpirit {short}");
         assert_eq!(RELEASE_NAME, label);
         let desc = env!("CARGO_PKG_DESCRIPTION");
-        assert!(
-            !desc.contains(" v0.") && !desc.contains("Prototype"),
-            "{desc}"
-        );
+        assert!(!desc.contains(" v0.") && !desc.contains("Prototype"), "{desc}");
         let rc = include_str!("../windows/plumspirit.rc");
         let commas = format!("{maj},{min},{pat},{build}");
-        assert!(
-            rc.contains(&format!("FILEVERSION     {commas}")),
-            "rc FILEVERSION"
-        );
-        assert!(
-            rc.contains(&format!("PRODUCTVERSION  {commas}")),
-            "rc PRODUCTVERSION"
-        );
-        assert!(
-            rc.contains(&format!("\"FileVersion\",      \"{v}\"")),
-            "rc FileVersion"
-        );
-        assert!(
-            rc.contains(&format!("\"ProductVersion\",   \"{v} ({label})\"")),
-            "rc ProductVersion"
-        );
+        assert!(rc.contains(&format!("FILEVERSION     {commas}")), "rc FILEVERSION");
+        assert!(rc.contains(&format!("PRODUCTVERSION  {commas}")), "rc PRODUCTVERSION");
+        assert!(rc.contains(&format!("\"FileVersion\",      \"{v}\"")), "rc FileVersion");
+        assert!(rc.contains(&format!("\"ProductVersion\",   \"{v} ({label})\"")), "rc ProductVersion");
         assert!(rc.contains(&format!("({label})\"")), "rc FileDescription");
         let man = include_str!("../windows/plumspirit.manifest");
-        assert!(
-            man.contains(&format!("version=\"{maj}.{min}.{pat}.{build}\"")),
-            "manifest version"
-        );
-        assert!(
-            man.contains(&format!("({label})</description>")),
-            "manifest description"
-        );
-        for stale in [
-            "v0.5 ~",
-            "v0.6 ~",
-            "v0.7 ~",
-            "v0.8 ~",
-            "v0.9 ~",
-            "Prototype",
-        ] {
+        assert!(man.contains(&format!("version=\"{maj}.{min}.{pat}.{build}\"")), "manifest version");
+        assert!(man.contains(&format!("({label})</description>")), "manifest description");
+        for stale in ["v0.5 ~", "v0.6 ~", "v0.7 ~", "v0.8 ~", "v0.9 ~", "Prototype"] {
             assert!(!rc.contains(stale) && !man.contains(stale), "{stale}");
         }
     }

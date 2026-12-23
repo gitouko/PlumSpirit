@@ -1,18 +1,13 @@
-//! Paste Repeat on the selected notes (v0.9 V09-S13 / S14, contract §088 –
-//! §093; `docs/PASTE_REPEAT.md`): the notes adapter of the shared timing
-//! core (`transform/repeat.rs`). Every selected note stays and gets one copy
-//! per repeat *k* at `anchor + offset(k)`, the anchor being the selection's
-//! first start, with every attribute kept (length, pitch, velocity,
-//! channel, subchannel, group, mute). The platform supplies the window,
-//! Preview (the same kernel previews and commits), presets, preflight and
-//! one undo step.
+//! Paste Repeat on the selected notes (v0.9 V09-S13 / S14, contract §088 – §093; `docs/PASTE_REPEAT.md`): the notes
+//! adapter of the shared timing core (`transform/repeat.rs`). Every selected note stays and gets one copy per repeat
+//! *k* at `anchor + offset(k)`, the anchor being the selection's first start, with every attribute kept (length, pitch,
+//! velocity, channel, subchannel, group, mute). The platform supplies the window, Preview (the same kernel previews and
+//! commits), presets, preflight and one undo step.
 //!
-//! S14 adds the per-copy functions (§092 – §093). The plan's offsets become a
-//! **copy list** once per run (never per note): every entry carries its
-//! generation *k*, its offset and its gap to the previous copy, and what the
-//! functions do to a note of that copy (pitch shift, subchannel offset, gate
-//! factor, velocity) is computed per entry. Every function is off by
-//! default: with all of them off the output is exactly S13's.
+//! S14 adds the per-copy functions (§092 – §093). The plan's offsets become a **copy list** once per run (never per
+//! note): every entry carries its generation *k*, its offset and its gap to the previous copy, and what the functions
+//! do to a note of that copy (pitch shift, subchannel offset, gate factor, velocity) is computed per entry. Every
+//! function is off by default: with all of them off the output is exactly S13's.
 
 use super::super::TransformError;
 use super::super::drivers::{SUB_WRAPS, SubWrap, move_sub};
@@ -20,31 +15,16 @@ use super::super::geom::{Geom, GeomBox};
 use super::super::param::*;
 use super::super::registry::{BuildCtx, Family, ToolDef, ToolSpec};
 use super::super::repeat::series::{CopySlot, Morph, copies, cumulative, fracture, place, tree};
-use super::super::repeat::{
-    Decimal, RepeatClock, RepeatSource, RepeatSpec, RepeatUnit, Spacing, plan,
-};
+use super::super::repeat::{Decimal, RepeatClock, RepeatSource, RepeatSpec, RepeatUnit, Spacing, plan};
 use super::super::{Growth, Kernel, Output, Source, SourceTrack, TNote, boundary};
 use super::{Contextual, Pointwise, boxed};
 
-pub const PASTE_REPEAT_NOTES: ToolDef = ToolDef {
-    id: "paste_repeat_notes",
-    spec,
-    build,
-};
+pub const PASTE_REPEAT_NOTES: ToolDef = ToolDef { id: "paste_repeat_notes", spec, build };
 
 /// The unit choices, in `RepeatUnit::ALL` order.
 pub const UNIT_LABELS: [&str; 11] = [
-    "Bars",
-    "Beats",
-    "1/4 notes",
-    "1/8 notes",
-    "1/16 notes",
-    "1/32 notes",
-    "Frames",
-    "Ticks",
-    "Seconds",
-    "Milliseconds",
-    "Microseconds",
+    "Bars", "Beats", "1/4 notes", "1/8 notes", "1/16 notes", "1/32 notes", "Frames", "Ticks", "Seconds",
+    "Milliseconds", "Microseconds",
 ];
 
 /// The default unit (the owner's reference dialog: 1.000 Seconds).
@@ -58,16 +38,9 @@ pub const MORPH_MODES: [&str; 2] = ["Start → end", "Graph"];
 
 /// The names of the per-copy functions (§092 – §093), function 1 first.
 pub const FUNCTIONS: [&str; 10] = [
-    "Subchannel Offset",
-    "Cumulative Pitch Vector",
-    "Temporal Acceleration Curve",
-    "Gate Morph",
-    "Velocity / Expression Morph",
-    "Alternating Mirror / Reverse",
-    "Seeded Fracture / Omission",
-    "Voice Phase Stagger",
-    "Geometric Drift per Repeat",
-    "Recursive Repeat Tree",
+    "Subchannel Offset", "Cumulative Pitch Vector", "Temporal Acceleration Curve", "Gate Morph",
+    "Velocity / Expression Morph", "Alternating Mirror / Reverse", "Seeded Fracture / Omission", "Voice Phase Stagger",
+    "Geometric Drift per Repeat", "Recursive Repeat Tree",
 ];
 
 /// What function 6 changes on its copies.
@@ -93,127 +66,43 @@ const PASTE_REPEAT_NOTES_HELP: &[(&str, &str)] = &[
         "unit",
         "The unit of the spacing: bars, beats, note values, frames, ticks or real time (seconds stay seconds under tempo changes).",
     ),
-    (
-        "a1",
-        "Moves each copy to another subchannel (color); the MIDI channel never changes.",
-    ),
+    ("a1", "Moves each copy to another subchannel (color); the MIDI channel never changes."),
     (
         "a1.wrap",
         "What happens past the last subchannel: cycle the track's list, wrap or reflect within a range, stop at the range's edge, or make new subchannels.",
     ),
-    (
-        "a1.lo",
-        "The first subchannel of the range, by its number (1 = the first).",
-    ),
+    ("a1.lo", "The first subchannel of the range, by its number (1 = the first)."),
     ("a1.n", "How many subchannels the range holds."),
     ("a2", "Transposes each copy further than the previous one."),
-    (
-        "a2.step",
-        "How many semitones each copy moves from the previous one (12 = an octave).",
-    ),
-    (
-        "a3",
-        "Speeds the copies up or slows them down over the series with a curve.",
-    ),
-    (
-        "a3.max",
-        "The gap between copies at the top of the graph, as a share of the planned gap.",
-    ),
-    (
-        "a4",
-        "Changes the note lengths gradually from the first copy to the last.",
-    ),
-    (
-        "a4.mode",
-        "Start → End changes the length evenly; Graph follows the curve below.",
-    ),
-    (
-        "a4.start",
-        "The note length of the first copy, as a share of the original.",
-    ),
-    (
-        "a4.end",
-        "The note length of the last copy, as a share of the original.",
-    ),
-    (
-        "a4.curve",
-        "How the length moves from the first copy's (bottom) to the last copy's (top) over the series.",
-    ),
-    (
-        "a5",
-        "Changes the velocity gradually from the first copy to the last.",
-    ),
-    (
-        "a5.mode",
-        "Start → End changes the velocity evenly; Graph follows the curve below.",
-    ),
+    ("a2.step", "How many semitones each copy moves from the previous one (12 = an octave)."),
+    ("a3", "Speeds the copies up or slows them down over the series with a curve."),
+    ("a3.max", "The gap between copies at the top of the graph, as a share of the planned gap."),
+    ("a4", "Changes the note lengths gradually from the first copy to the last."),
+    ("a4.mode", "Start → End changes the length evenly; Graph follows the curve below."),
+    ("a4.start", "The note length of the first copy, as a share of the original."),
+    ("a4.end", "The note length of the last copy, as a share of the original."),
+    ("a4.curve", "How the length moves from the first copy's (bottom) to the last copy's (top) over the series."),
+    ("a5", "Changes the velocity gradually from the first copy to the last."),
+    ("a5.mode", "Start → End changes the velocity evenly; Graph follows the curve below."),
     ("a5.start", "The velocity of the first copy."),
     ("a5.end", "The velocity of the last copy."),
-    (
-        "a5.curve",
-        "How the velocity moves from the first copy's (bottom) to the last copy's (top) over the series.",
-    ),
+    ("a5.curve", "How the velocity moves from the first copy's (bottom) to the last copy's (top) over the series."),
     ("a6", "Mirrors or reverses every n-th copy."),
-    (
-        "a6.mode",
-        "What changes on those copies: the pitch order is mirrored, the time order is reversed, or both.",
-    ),
-    (
-        "a6.every",
-        "Which copies change: every n-th one, counting from copy 1.",
-    ),
-    (
-        "a7",
-        "Picks some copies at random (seeded) and leaves them out or swaps them around.",
-    ),
-    (
-        "a7.mode",
-        "What happens to the picked copies: they are left out, they swap their places, or both.",
-    ),
-    (
-        "a8",
-        "Shifts each voice of a copy by its own amount, so the voices are out of phase.",
-    ),
-    (
-        "a8.by",
-        "How voices are told apart: by their place in each chord (from the lowest note), or by subchannel.",
-    ),
-    (
-        "a9",
-        "Scales, slants and turns each copy a little more than the previous one.",
-    ),
-    (
-        "a9.scale_x",
-        "Each copy's length in time as a share of the previous copy's.",
-    ),
-    (
-        "a9.scale_y",
-        "Each copy's pitch range as a share of the previous copy's.",
-    ),
-    (
-        "a9.skew_x",
-        "How much more each copy slants in time than the previous one.",
-    ),
-    (
-        "a9.skew_y",
-        "How much more each copy slants in pitch than the previous one.",
-    ),
-    (
-        "a10",
-        "Repeats each copy again in smaller groups inside its gap, like a tree.",
-    ),
-    (
-        "a10.depth",
-        "How many levels of copies inside copies are made.",
-    ),
-    (
-        "a10.children",
-        "How many copies each block spawns on the next level.",
-    ),
-    (
-        "a10.ratio",
-        "How far apart a block's copies are, as a share of the gap of the level above.",
-    ),
+    ("a6.mode", "What changes on those copies: the pitch order is mirrored, the time order is reversed, or both."),
+    ("a6.every", "Which copies change: every n-th one, counting from copy 1."),
+    ("a7", "Picks some copies at random (seeded) and leaves them out or swaps them around."),
+    ("a7.mode", "What happens to the picked copies: they are left out, they swap their places, or both."),
+    ("a8", "Shifts each voice of a copy by its own amount, so the voices are out of phase."),
+    ("a8.by", "How voices are told apart: by their place in each chord (from the lowest note), or by subchannel."),
+    ("a9", "Scales, slants and turns each copy a little more than the previous one."),
+    ("a9.scale_x", "Each copy's length in time as a share of the previous copy's."),
+    ("a9.scale_y", "Each copy's pitch range as a share of the previous copy's."),
+    ("a9.skew_x", "How much more each copy slants in time than the previous one."),
+    ("a9.skew_y", "How much more each copy slants in pitch than the previous one."),
+    ("a10", "Repeats each copy again in smaller groups inside its gap, like a tree."),
+    ("a10.depth", "How many levels of copies inside copies are made."),
+    ("a10.children", "How many copies each block spawns on the next level."),
+    ("a10.ratio", "How far apart a block's copies are, as a share of the gap of the level above."),
 ];
 
 fn spec() -> ToolSpec {
@@ -333,11 +222,9 @@ fn spec() -> ToolSpec {
     ];
     params.extend(boundary::specs(boundary::PitchPolicy::Discard));
     with_help(&mut params, PASTE_REPEAT_NOTES_HELP);
-    // B1-0099 (§013-E): "Paste Repeat (Notes)" is Duplicate V2 in the
-    // Iterations section. The id `paste_repeat_notes` stays — presets,
-    // keybinds, projects and the Edit → Paste Repeat… command find it by id —
-    // and its catalog category stays Paste Repeat (`definition.rs`), so its
-    // parameters and functions are exactly what they were.
+    // B1-0099 (§013-E): "Paste Repeat (Notes)" is Duplicate V2 in the Iterations section. The id `paste_repeat_notes`
+    // stays — presets, keybinds, projects and the Edit → Paste Repeat… command find it by id — and its catalog category
+    // stays Paste Repeat (`definition.rs`), so its parameters and functions are exactly what they were.
     ToolSpec {
         id: "paste_repeat_notes",
         name: "Duplicate V2",
@@ -353,11 +240,7 @@ fn spec() -> ToolSpec {
 
 /// The repeat the parameters ask for.
 pub fn repeat_spec(p: &Params<'_>) -> Result<RepeatSpec, String> {
-    let spacing = if p.choice("spacing") == 1 {
-        Spacing::Even
-    } else {
-        Spacing::EndToEnd
-    };
+    let spacing = if p.choice("spacing") == 1 { Spacing::Even } else { Spacing::EndToEnd };
     // End to end does not use Paste every (greyed in the reference dialog).
     let every = match spacing {
         Spacing::Even => Decimal::parse(&p.text("every"))?,
@@ -367,15 +250,11 @@ pub fn repeat_spec(p: &Params<'_>) -> Result<RepeatSpec, String> {
         count: u32::try_from(p.int("count")).unwrap_or(0),
         spacing,
         every,
-        unit: RepeatUnit::ALL
-            .get(p.choice("unit"))
-            .copied()
-            .unwrap_or(RepeatUnit::Seconds),
+        unit: RepeatUnit::ALL.get(p.choice("unit")).copied().unwrap_or(RepeatUnit::Seconds),
     })
 }
 
-/// Function 9's map of copy *k* in the source box's unit space, around its
-/// centre: `(u, v) ↦ c + M·((u, v) − c)`.
+/// Function 9's map of copy *k* in the source box's unit space, around its centre: `(u, v) ↦ c + M·((u, v) − c)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Drift {
     m: [f64; 4],
@@ -405,10 +284,7 @@ impl Drift {
     #[inline]
     fn apply(&self, u: f64, v: f64) -> (f64, f64) {
         let (x, y) = (u - 0.5, v - 0.5);
-        (
-            0.5 + self.m[0] * x + self.m[1] * y,
-            0.5 + self.m[2] * x + self.m[3] * y,
-        )
+        (0.5 + self.m[0] * x + self.m[1] * y, 0.5 + self.m[2] * x + self.m[3] * y)
     }
 }
 
@@ -459,10 +335,7 @@ impl Functions {
         };
         Functions {
             sub: p.adv(1).then(|| {
-                (
-                    p.int("a1.offset"),
-                    SubWrap::from_choice(p.choice("a1.wrap"), p.int("a1.lo") - 1, p.int("a1.n")),
-                )
+                (p.int("a1.offset"), SubWrap::from_choice(p.choice("a1.wrap"), p.int("a1.lo") - 1, p.int("a1.n")))
             }),
             pitch: p.adv(2).then(|| (p.int("a2.step"), p.list("a2.seq"))),
             gate: p.adv(4).then(|| morph(4, 100.0)),
@@ -485,9 +358,7 @@ impl Functions {
     fn max_gate(&self, n: usize) -> f64 {
         match &self.gate {
             None => 1.0,
-            Some(m) => (1..=n as u32)
-                .map(|k| m.at(place(k, n)))
-                .fold(1.0, f64::max),
+            Some(m) => (1..=n as u32).map(|k| m.at(place(k, n))).fold(1.0, f64::max),
         }
     }
 
@@ -505,10 +376,7 @@ impl Functions {
         let u = place(k, n);
         let kk = i64::from(k);
         Look {
-            pitch: self
-                .pitch
-                .as_ref()
-                .map_or(0, |(step, seq)| cumulative(*step, seq, k)),
+            pitch: self.pitch.as_ref().map_or(0, |(step, seq)| cumulative(*step, seq, k)),
             sub: self.sub.map_or(0, |(o, _)| o.saturating_mul(kk)),
             gate: self.gate.as_ref().map_or(1.0, |m| m.at(u)),
             vel: self.vel.as_ref().map(|(m, keep)| {
@@ -524,8 +392,7 @@ impl Functions {
     }
 }
 
-/// Everything a run needs per note: the copy slots, the looks per
-/// generation and the source box.
+/// Everything a run needs per note: the copy slots, the looks per generation and the source box.
 struct Repeater {
     slots: Vec<CopySlot>,
     /// By generation − 1.
@@ -544,10 +411,7 @@ struct Repeater {
 impl Repeater {
     /// A note's voice for function 8 when voices are subchannels.
     fn sub_voice(&self, n: &TNote) -> usize {
-        self.tracks
-            .get(usize::from(n.track))
-            .and_then(|t| t.sub_index(n.sub))
-            .unwrap_or(0)
+        self.tracks.get(usize::from(n.track)).and_then(|t| t.sub_index(n.sub)).unwrap_or(0)
     }
 
     fn emit(&self, n: &TNote, voice: usize, out: &mut Output) {
@@ -566,58 +430,28 @@ impl Repeater {
             }
             return;
         }
-        let phase = self
-            .phases
-            .as_ref()
-            .and_then(|(_, ph)| (!ph.is_empty()).then(|| ph[voice % ph.len()]));
+        let phase = self.phases.as_ref().and_then(|(_, ph)| (!ph.is_empty()).then(|| ph[voice % ph.len()]));
         let (s0, e1, p0, p1) = self.span;
         for c in &self.slots {
             let l = &self.looks[(c.k - 1) as usize];
             let mut tpl = *n;
             if let Some(w) = self.wrap {
                 // The logical subchannel only: the MIDI channel stays (§092).
-                tpl.sub = move_sub(
-                    w,
-                    false,
-                    self.tracks.get(usize::from(n.track)),
-                    n,
-                    l.sub,
-                    None,
-                )
-                .0;
+                tpl.sub = move_sub(w, false, self.tracks.get(usize::from(n.track)), n, l.sub, None).0;
             }
             // Function 6 inside the source box (time order, pitch order).
-            let start = if l.mirror.1 {
-                (s0 + e1).saturating_sub(n.end())
-            } else {
-                n.start
-            };
-            let pitch = if l.mirror.0 {
-                p0 + p1 - i64::from(n.pitch)
-            } else {
-                i64::from(n.pitch)
-            };
-            let dur = if l.gate == 1.0 {
-                n.dur
-            } else {
-                ((n.dur as f64 * l.gate).round() as u64).max(1)
-            };
+            let start = if l.mirror.1 { (s0 + e1).saturating_sub(n.end()) } else { n.start };
+            let pitch = if l.mirror.0 { p0 + p1 - i64::from(n.pitch) } else { i64::from(n.pitch) };
+            let dur = if l.gate == 1.0 { n.dur } else { ((n.dur as f64 * l.gate).round() as u64).max(1) };
             let vel = match l.vel {
                 None => i64::from(n.vel),
                 Some(v) if self.keep_vel => (f64::from(n.vel) + v).round() as i64,
                 Some(v) => v.round() as i64,
             }
             .clamp(1, 127);
-            let off = i128::from(c.off)
-                + phase.map_or(0, |ph| (c.gap as f64 * ph as f64 / 100.0).round() as i128);
+            let off = i128::from(c.off) + phase.map_or(0, |ph| (c.gap as f64 * ph as f64 / 100.0).round() as i128);
             let ok = match &l.drift {
-                None => out.emit(
-                    i128::from(start) + off,
-                    i128::from(dur),
-                    pitch + l.pitch,
-                    vel,
-                    &tpl,
-                ),
+                None => out.emit(i128::from(start) + off, i128::from(dur), pitch + l.pitch, vel, &tpl),
                 Some(d) => {
                     // The changed note in the box, mapped by the drift and
                     // rasterized by the canonical engine, then moved to its
@@ -626,10 +460,7 @@ impl Repeater {
                     tpl.dur = dur;
                     tpl.pitch = pitch.clamp(0, 255) as u8;
                     tpl.vel = vel as u8;
-                    let g = Geom {
-                        pos: (off as f64, l.pitch as f64),
-                        ..self.geom
-                    };
+                    let g = Geom { pos: (off as f64, l.pitch as f64), ..self.geom };
                     g.rasterize(&tpl, &|u, v| d.apply(u, v), &self.tracks, out)
                 }
             };
@@ -651,11 +482,7 @@ fn chord_voices(notes: &[TNote]) -> Vec<usize> {
         let i = order[w];
         if w > 0 {
             let j = order[w - 1];
-            rank = if (notes[j].track, notes[j].start) == (notes[i].track, notes[i].start) {
-                rank + 1
-            } else {
-                0
-            };
+            rank = if (notes[j].track, notes[j].start) == (notes[i].track, notes[i].start) { rank + 1 } else { 0 };
         }
         voice[i] = rank;
     }
@@ -664,27 +491,14 @@ fn chord_voices(notes: &[TNote]) -> Vec<usize> {
 
 fn build(p: &Params<'_>, b: &BuildCtx<'_>) -> Result<Box<dyn Kernel>, TransformError> {
     let spec = repeat_spec(p).map_err(TransformError::Invalid)?;
-    let src = RepeatSource {
-        start: b.stats.min_start,
-        end: b.stats.max_end,
-        snap: Some(b.ctx.snap),
-    };
+    let src = RepeatSource { start: b.stats.min_start, end: b.stats.max_end, snap: Some(b.ctx.snap) };
     let rp = plan(&spec, src, &RepeatClock::of(b.ctx)).map_err(TransformError::Invalid)?;
-    let accel = p
-        .adv(3)
-        .then(|| (p.curve("a3.curve"), p.float("a3.max") / 100.0));
-    let mut list = copies(&rp.offsets, accel.as_ref().map(|(c, m)| (c, *m)))
-        .map_err(TransformError::Invalid)?;
+    let accel = p.adv(3).then(|| (p.curve("a3.curve"), p.float("a3.max") / 100.0));
+    let mut list = copies(&rp.offsets, accel.as_ref().map(|(c, m)| (c, *m))).map_err(TransformError::Invalid)?;
     let generations = list.len();
     if p.adv(7) {
         let m = p.choice("a7.mode");
-        fracture(
-            &mut list,
-            &p.curve("a7.curve"),
-            p.seed("a7.seed"),
-            m != 1,
-            m != 0,
-        );
+        fracture(&mut list, &p.curve("a7.curve"), p.seed("a7.seed"), m != 1, m != 0);
     }
     if p.adv(10) {
         list = tree(
@@ -698,41 +512,23 @@ fn build(p: &Params<'_>, b: &BuildCtx<'_>) -> Result<Box<dyn Kernel>, TransformE
     }
     let f = Functions::read(p);
     let mean_vel = b.stats.mean_velocity();
-    let looks: Vec<Look> = (1..=generations as u32)
-        .map(|k| f.look(k, generations, mean_vel))
-        .collect();
-    let phases = p
-        .adv(8)
-        .then(|| (p.choice("a8.by") == 1, p.list("a8.phases")));
+    let looks: Vec<Look> = (1..=generations as u32).map(|k| f.look(k, generations, mean_vel)).collect();
+    let phases = p.adv(8).then(|| (p.choice("a8.by") == 1, p.list("a8.phases")));
     let chords = phases.as_ref().is_some_and(|(subs, _)| !subs);
     let wrap = f.sub.map(|s| s.1);
     let span = if b.stats.count == 0 {
         (0, 0, 60, 60)
     } else {
-        (
-            b.stats.min_start,
-            b.stats.max_end,
-            i64::from(b.stats.min_pitch),
-            i64::from(b.stats.max_pitch),
-        )
+        (b.stats.min_start, b.stats.max_end, i64::from(b.stats.min_pitch), i64::from(b.stats.max_pitch))
     };
     let mut geom = Geom::identity(GeomBox::of(b.stats));
     geom.top = i64::from(p.keys.max_pitch());
     let growth = Growth::Expand(list.len() as u64 + 1);
-    // How far a copy can land from its source note (the lazy preview's
-    // window): the last slot plus its phase, the longest extra length, the
-    // span for reversed time; anywhere once the drift moves notes.
-    let reach = list
-        .iter()
-        .map(|c| c.off.saturating_add(c.gap))
-        .max()
-        .unwrap_or(0);
+    // How far a copy can land from its source note (the lazy preview's window): the last slot plus its phase, the
+    // longest extra length, the span for reversed time; anywhere once the drift moves notes.
+    let reach = list.iter().map(|c| c.off.saturating_add(c.gap)).max().unwrap_or(0);
     let extra = (b.stats.max_dur as f64 * (f.max_gate(generations) - 1.0).max(0.0)).ceil() as u64;
-    let swing = if f.mirror.is_some_and(|m| m.2) {
-        span.1.saturating_sub(span.0)
-    } else {
-        0
-    };
+    let swing = if f.mirror.is_some_and(|m| m.2) { span.1.saturating_sub(span.0) } else { 0 };
     let (ahead, behind) = if f.drift.is_some() {
         (u64::MAX, u64::MAX)
     } else {
@@ -741,11 +537,7 @@ fn build(p: &Params<'_>, b: &BuildCtx<'_>) -> Result<Box<dyn Kernel>, TransformE
     let rep = Repeater {
         plain: f.plain(),
         keep_vel: f.vel.as_ref().is_some_and(|v| v.1),
-        tracks: if wrap.is_some() || phases.is_some() || f.drift.is_some() {
-            b.tracks.to_vec()
-        } else {
-            Vec::new()
-        },
+        tracks: if wrap.is_some() || phases.is_some() || f.drift.is_some() { b.tracks.to_vec() } else { Vec::new() },
         wrap,
         slots: list,
         looks,
@@ -770,11 +562,7 @@ fn build(p: &Params<'_>, b: &BuildCtx<'_>) -> Result<Box<dyn Kernel>, TransformE
     }
     boxed(Pointwise {
         f: move |n: &TNote, out: &mut Output| {
-            let v = if rep.phases.is_some() {
-                rep.sub_voice(n)
-            } else {
-                0
-            };
+            let v = if rep.phases.is_some() { rep.sub_voice(n) } else { 0 };
             rep.emit(n, v, out);
         },
         ahead,
@@ -806,10 +594,7 @@ mod tests {
             want.push(s);
         }
         assert_eq!(pitches, want);
-        let f = Functions {
-            pitch: Some((-5, Vec::new())),
-            ..f
-        };
+        let f = Functions { pitch: Some((-5, Vec::new())), ..f };
         assert_eq!(f.look(4, 7, 0.0).pitch, -20);
     }
 
@@ -826,10 +611,7 @@ mod tests {
             p = s1.apply(p.0, p.1);
         }
         let q = s3.apply(u, v);
-        assert!(
-            (p.0 - q.0).abs() < 1e-12 && (p.1 - q.1).abs() < 1e-12,
-            "{p:?} {q:?}"
-        );
+        assert!((p.0 - q.0).abs() < 1e-12 && (p.1 - q.1).abs() < 1e-12, "{p:?} {q:?}");
         let r1 = Drift::of(1, (1.0, 1.0), (0.0, 0.0), 0.3);
         let r2 = Drift::of(2, (1.0, 1.0), (0.0, 0.0), 0.3);
         let a = r1.apply(r1.apply(u, v).0, r1.apply(u, v).1);
@@ -857,14 +639,7 @@ mod tests {
             ch: 0,
             flags: 0,
         };
-        let notes = [
-            n(0, 0, 67),
-            n(0, 0, 60),
-            n(0, 0, 64),
-            n(0, 10, 50),
-            n(1, 0, 40),
-            n(0, 10, 55),
-        ];
+        let notes = [n(0, 0, 67), n(0, 0, 60), n(0, 0, 64), n(0, 10, 50), n(1, 0, 40), n(0, 10, 55)];
         assert_eq!(chord_voices(&notes), vec![2, 0, 1, 0, 0, 1]);
     }
 }

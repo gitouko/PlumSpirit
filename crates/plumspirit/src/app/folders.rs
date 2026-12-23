@@ -18,10 +18,7 @@ impl PlumSpiritApp {
                 return false;
             }
         };
-        let active_id = self
-            .doc()
-            .and_then(|d| d.track(self.active_track()))
-            .map(|t| t.id());
+        let active_id = self.doc().and_then(|d| d.track(self.active_track())).map(|t| t.id());
         match self.apply_op(op) {
             Some(out) if out != Outcome::Unchanged => {
                 self.meter = None;
@@ -40,9 +37,7 @@ impl PlumSpiritApp {
     }
 
     fn folder_name(&self, id: u32) -> String {
-        self.doc()
-            .and_then(|d| d.project().folders.get(id).map(|f| f.name.clone()))
-            .unwrap_or_default()
+        self.doc().and_then(|d| d.project().folders.get(id).map(|f| f.name.clone())).unwrap_or_default()
     }
 
     /// The track list's folder actions.
@@ -126,10 +121,7 @@ impl PlumSpiritApp {
                     if let Some(i) = self.doc().and_then(|d| d.index_of(new_id)) {
                         self.select_track(i);
                     }
-                    self.set_status(
-                        format!("Added a track to folder “{name}”. Undo removes it."),
-                        StatusKind::Info,
-                    );
+                    self.set_status(format!("Added a track to folder “{name}”. Undo removes it."), StatusKind::Info);
                 }
             }
             TrackAction::FolderDeleteWithTracks(id) => {
@@ -138,19 +130,13 @@ impl PlumSpiritApp {
                     return;
                 }
                 let empty = roots.iter().all(|&r| {
-                    (r..doc.subtree_end(r)).all(|k| {
-                        doc.tracks()[k].notes.is_empty() && doc.tracks()[k].events.is_empty()
-                    })
+                    (r..doc.subtree_end(r))
+                        .all(|k| doc.tracks()[k].notes.is_empty() && doc.tracks()[k].events.is_empty())
                 });
                 if empty {
                     self.delete_folder_with_tracks(id);
-                } else if let Some(super::Dialog::DeleteTrack {
-                    roots,
-                    notes,
-                    events,
-                    subtracks,
-                    ..
-                }) = self.delete_tracks_dialog(&roots)
+                } else if let Some(super::Dialog::DeleteTrack { roots, notes, events, subtracks, .. }) =
+                    self.delete_tracks_dialog(&roots)
                 {
                     self.dialog = Some(super::Dialog::DeleteTrack {
                         roots,
@@ -174,11 +160,7 @@ impl PlumSpiritApp {
                 let planned = fold::plan_out(doc, &tracks);
                 self.apply_layout(planned, "Removed from the folder.");
             }
-            TrackAction::DropOnFolder {
-                dragged,
-                folder,
-                before,
-            } => {
+            TrackAction::DropOnFolder { dragged, folder, before } => {
                 let tracks = self.action_tracks(dragged);
                 if before {
                     let planned = fold::plan_next_to_folder(doc, &tracks, folder, true);
@@ -190,11 +172,7 @@ impl PlumSpiritApp {
                     self.apply_layout(planned, &format!("Moved into folder “{name}”."));
                 }
             }
-            TrackAction::MoveFolder {
-                folder,
-                target,
-                place,
-            } => {
+            TrackAction::MoveFolder { folder, target, place } => {
                 let (target, place) = if target >= doc.track_count() {
                     (doc.track_count().saturating_sub(1), TrackPlace::After)
                 } else {
@@ -244,9 +222,8 @@ impl PlumSpiritApp {
         }
     }
 
-    /// B2-F03: Add Tracks… at `at` (None: below the active track, at the
-    /// end from the Conductor) — opens the count dialog with the place said
-    /// in words; nothing changes until it is confirmed.
+    /// B2-F03: Add Tracks… at `at` (None: below the active track, at the end from the Conductor) — opens the count
+    /// dialog with the place said in words; nothing changes until it is confirmed.
     pub(super) fn request_add_tracks(&mut self, at: Option<fold::AddTracksAt>) {
         let Some(o) = &self.open else {
             return;
@@ -269,10 +246,7 @@ impl PlumSpiritApp {
                     Some(_) => 0,
                     None => doc.project().folders.folder_of(t.id()),
                 };
-                let mut p = format!(
-                    "below “{}” and its subtracks, at its level",
-                    self.track_display_name(i)
-                );
+                let mut p = format!("below “{}” and its subtracks, at its level", self.track_display_name(i));
                 if folder != 0 {
                     p.push_str(&format!(" (in folder “{}”)", self.folder_name(folder)));
                 }
@@ -283,23 +257,20 @@ impl PlumSpiritApp {
             }
         };
         let existing = doc.track_count();
-        self.dialog = Some(super::Dialog::AddTracks(Box::new(
-            super::dialogs::AddTracksDraft {
-                at,
-                place,
-                count: "16".into(),
-                existing,
-                available: crate::platform::available_memory_bytes(),
-                error: None,
-                focused: false,
-                confirm: None,
-            },
-        )));
+        self.dialog = Some(super::Dialog::AddTracks(Box::new(super::dialogs::AddTracksDraft {
+            at,
+            place,
+            count: "16".into(),
+            existing,
+            available: crate::platform::available_memory_bytes(),
+            error: None,
+            focused: false,
+            confirm: None,
+        })));
     }
 
-    /// B2-F03: adds `count` empty tracks at `at` as one undo step. The new
-    /// tracks are selected with the first one active, their parent / folder
-    /// is expanded and the list scrolls to them when they are out of view.
+    /// B2-F03: adds `count` empty tracks at `at` as one undo step. The new tracks are selected with the first one
+    /// active, their parent / folder is expanded and the list scrolls to them when they are out of view.
     pub(super) fn add_tracks(&mut self, at: fold::AddTracksAt, count: usize) {
         let Some(doc) = self.doc() else {
             return;
@@ -338,8 +309,7 @@ impl PlumSpiritApp {
         };
         self.selected_tracks.clear();
         if count > 1 {
-            self.selected_tracks
-                .extend((0..count as u32).map(|k| TrackId(first + k)));
+            self.selected_tracks.extend((0..count as u32).map(|k| TrackId(first + k)));
         }
         self.select_track(i);
         self.meter = None;
@@ -347,13 +317,9 @@ impl PlumSpiritApp {
         let label = if count == 1 {
             "Added a track".to_owned()
         } else {
-            format!(
-                "Added {} tracks",
-                plumspirit_engine::midi::group_digits(count as u64)
-            )
+            format!("Added {} tracks", plumspirit_engine::midi::group_digits(count as u64))
         };
-        self.tasks
-            .finish(label.clone(), started, super::tasks::TaskOutcome::Done);
+        self.tasks.finish(label.clone(), started, super::tasks::TaskOutcome::Done);
         self.set_status(format!("{label}. Undo removes them."), StatusKind::Success);
     }
 

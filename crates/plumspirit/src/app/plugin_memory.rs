@@ -1,9 +1,7 @@
-//! v0.8 §069 (V08-0025): the built-in plugins' settings survive a restart.
-//! They are application settings (`settings.json`, object `"plugins"`), never
-//! project data: HZ-Chop / SAFOR keep their last values and scope (as preset
-//! text), Image to MIDI and Spiderweb their window settings and paste
-//! options. Every value is validated when read back; anything unreadable
-//! falls back to the default without a message (settings are a convenience).
+//! v0.8 §069 (V08-0025): the built-in plugins' settings survive a restart. They are application settings
+//! (`settings.json`, object `"plugins"`), never project data: HZ-Chop / SAFOR keep their last values and scope (as
+//! preset text), Image to MIDI and Spiderweb their window settings and paste options. Every value is validated when
+//! read back; anything unreadable falls back to the default without a message (settings are a convenience).
 
 use super::PlumSpiritApp;
 use super::paste_ui::PasteOptions;
@@ -14,9 +12,7 @@ use serde_json::{Map, Value, json};
 pub const MAX_BYTES: usize = 256 * 1024;
 
 pub(super) fn num(o: &Map<String, Value>, k: &str, lo: f64, hi: f64) -> Option<f64> {
-    o.get(k)?
-        .as_f64()
-        .filter(|f| f.is_finite() && (lo..=hi).contains(f))
+    o.get(k)?.as_f64().filter(|f| f.is_finite() && (lo..=hi).contains(f))
 }
 
 pub(super) fn int(o: &Map<String, Value>, k: &str, lo: i64, hi: i64) -> Option<i64> {
@@ -61,11 +57,8 @@ pub(super) fn paste_restore(p: &mut PasteOptions, v: Option<&Value>) {
 
 /// A plugin tool's values and scope as JSON.
 pub(super) fn tool_json(id: &str, values: &ParamSet, scope: usize) -> Value {
-    let text = preset::to_text(&preset::Preset {
-        tool: id.to_owned(),
-        name: "last used".into(),
-        values: values.clone(),
-    });
+    let text =
+        preset::to_text(&preset::Preset { tool: id.to_owned(), name: "last used".into(), values: values.clone() });
     json!({ "values": text, "scope": scope })
 }
 
@@ -85,8 +78,7 @@ impl PlumSpiritApp {
     pub(super) fn plugin_memory(&self) -> Map<String, Value> {
         let mut m = self.settings.plugins.clone();
         for (id, (values, scope)) in &self.tool_memory {
-            let plugin = plumspirit_engine::transform::tool(id)
-                .is_some_and(|d| (d.spec)().family == Family::Plugin);
+            let plugin = plumspirit_engine::transform::tool(id).is_some_and(|d| (d.spec)().family == Family::Plugin);
             if plugin {
                 m.insert(format!("tool:{id}"), tool_json(id, values, *scope));
             }
@@ -122,10 +114,7 @@ impl PlumSpiritApp {
     /// Saves the settings when a plugin window closes (its settings are then
     /// final), so they survive even an unexpected end of the program.
     pub(super) fn watch_plugin_windows(&mut self) {
-        let plugin_tool = self
-            .tool
-            .as_ref()
-            .is_some_and(|s| s.spec.family == Family::Plugin);
+        let plugin_tool = self.tool.as_ref().is_some_and(|s| s.spec.family == Family::Plugin);
         let now = (self.image_midi.open, self.spiderweb.open, plugin_tool);
         let was = std::mem::replace(&mut self.plugin_windows_open, now);
         if (was.0 && !now.0) || (was.1 && !now.1) || (was.2 && !now.2) {
@@ -146,12 +135,7 @@ mod tests {
         let changed = spec
             .params
             .iter()
-            .find(|p| {
-                matches!(
-                    p.default,
-                    plumspirit_engine::transform::ParamValue::Float(_)
-                )
-            })
+            .find(|p| matches!(p.default, plumspirit_engine::transform::ParamValue::Float(_)))
             .map(|p| p.key);
         if let Some(k) = changed {
             values.set(k, plumspirit_engine::transform::ParamValue::Float(2.5));
@@ -164,8 +148,7 @@ mod tests {
         assert!(tool_restore(def.id, &json!({"values": 5})).is_none());
         assert!(tool_restore(def.id, &json!("x")).is_none());
         assert!(tool_restore("no_such_tool", &v).is_none());
-        let (_, scope) =
-            tool_restore(def.id, &json!({"values": v["values"], "scope": 99})).unwrap();
+        let (_, scope) = tool_restore(def.id, &json!({"values": v["values"], "scope": 99})).unwrap();
         assert_eq!(scope, 0, "an impossible scope falls back to the default");
     }
 
@@ -182,14 +165,8 @@ mod tests {
         let v = paste_json(&p);
         let mut q = PasteOptions::default();
         paste_restore(&mut q, Some(&v));
-        assert_eq!(
-            (q.mode, q.offset, q.below, q.channel_rule, q.fixed_channel),
-            (0, -7, 1, 1, 9)
-        );
-        paste_restore(
-            &mut p,
-            Some(&json!({"mode": 99, "offset": 1e12, "fixed_channel": 0})),
-        );
+        assert_eq!((q.mode, q.offset, q.below, q.channel_rule, q.fixed_channel), (0, -7, 1, 1, 9));
+        paste_restore(&mut p, Some(&json!({"mode": 99, "offset": 1e12, "fixed_channel": 0})));
         assert_eq!((p.mode, p.offset, p.fixed_channel), (0, -7, 9));
     }
 
@@ -231,10 +208,7 @@ mod tests {
         // Out-of-range values keep the defaults; garbage is ignored.
         let mut im3 = crate::app::image_midi::ImageMidi::default();
         im3.restore(&json!({"first_key": 100, "last_key": 10, "velocity": 0, "palette": ["zz"]}));
-        assert_eq!(
-            im3.memory(),
-            crate::app::image_midi::ImageMidi::default().memory()
-        );
+        assert_eq!(im3.memory(), crate::app::image_midi::ImageMidi::default().memory());
         let bad = crate::settings::parse(r#"{"version": 1, "plugins": 5}"#);
         assert!(bad.settings.plugins.is_empty());
     }

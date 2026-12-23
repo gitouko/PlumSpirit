@@ -1,13 +1,11 @@
 //! Track Properties, Mute / Solo / Play All and the track end.
 //!
-//! The Track Properties dialog edits a draft; OK applies the whole draft as
-//! **one** undo step (name, route, channel, type, corrections, key range,
-//! Onion Skin colour, track end — and, only when asked, moving notes to the
-//! channel). Cancel discards it. Invalid values change nothing.
+//! The Track Properties dialog edits a draft; OK applies the whole draft as **one** undo step (name, route, channel,
+//! type, corrections, key range, Onion Skin colour, track end — and, only when asked, moving notes to the channel).
+//! Cancel discards it. Invalid values change nothing.
 //!
-//! Mute and Solo are playback settings of the project: saved in the `.lup`,
-//! outside the undo history (like Onion Skin), and applied to running playback
-//! immediately.
+//! Mute and Solo are playback settings of the project: saved in the `.lup`, outside the undo history (like Onion Skin),
+//! and applied to running playback immediately.
 
 use super::PlumSpiritApp;
 use super::dialogs::Dialog;
@@ -33,8 +31,7 @@ pub struct TrackPropsDraft {
     pub name: String,
     /// 0 = internal synthesizer, `i` = `outputs[i - 1]`.
     pub route: usize,
-    /// External outputs offered (the connected ones, plus the track's own when
-    /// it is not connected).
+    /// External outputs offered (the connected ones, plus the track's own when it is not connected).
     pub outputs: Vec<(String, bool)>,
     /// 1–16 as typed: the MIDI channel of the active subchannel (new notes).
     pub channel: u8,
@@ -47,8 +44,7 @@ pub struct TrackPropsDraft {
     pub gate: String,
     pub key_lo: String,
     pub key_hi: String,
-    /// The project's key range when the dialog opened (v0.9: typed keys and
-    /// names reach 255 in 256-Key Mode).
+    /// The project's key range when the dialog opened (v0.9: typed keys and names reach 255 in 256-Key Mode).
     pub keys: KeyRange,
     pub auto_color: bool,
     pub color: [u8; 3],
@@ -92,19 +88,14 @@ impl DraftCorrections {
 }
 
 /// Parses and checks the correction fields (shared by OK and the Preview).
-pub fn parse_corrections(
-    d: &TrackPropsDraft,
-    meter: &MeterMap,
-) -> Result<DraftCorrections, String> {
+pub fn parse_corrections(d: &TrackPropsDraft, meter: &MeterMap) -> Result<DraftCorrections, String> {
     let ticks: i64 = d
         .tick_correction
         .trim()
         .replace([',', '_', '+'], "")
         .replace('\u{2212}', "-")
         .parse()
-        .map_err(|_| {
-            "The tick correction must be a whole number of ticks, e.g. 120 or -60.".to_owned()
-        })?;
+        .map_err(|_| "The tick correction must be a whole number of ticks, e.g. 120 or -60.".to_owned())?;
     if ticks.unsigned_abs() > MAX_TICK_CORRECTION.unsigned_abs() {
         return Err("The tick correction is too large.".into());
     }
@@ -116,9 +107,7 @@ pub fn parse_corrections(
         .filter(|&m| m >= 1)
         .ok_or("“After measure” must be a measure number from 1.")?;
     if from_measure > 1 && !meter.is_musical() {
-        return Err(
-            "This project has no measures (SMPTE timing); leave “After measure” at 1.".into(),
-        );
+        return Err("This project has no measures (SMPTE timing); leave “After measure” at 1.".into());
     }
     let key: i64 = d
         .key_correction
@@ -126,9 +115,7 @@ pub fn parse_corrections(
         .replace('+', "")
         .replace('\u{2212}', "-")
         .parse()
-        .map_err(|_| {
-            "The key correction must be a whole number of semitones, e.g. 12 or -12.".to_owned()
-        })?;
+        .map_err(|_| "The key correction must be a whole number of semitones, e.g. 12 or -12.".to_owned())?;
     // The project's key range decides the exact limit (TrackProps::validate).
     if !(-255..=255).contains(&key) {
         return Err("The key correction must be between −255 and +255 semitones.".into());
@@ -143,13 +130,7 @@ pub fn parse_corrections(
             pitch_name(hi)
         ));
     }
-    Ok(DraftCorrections {
-        ticks,
-        from_measure,
-        keys: key as i16,
-        gate,
-        range: (lo, hi),
-    })
+    Ok(DraftCorrections { ticks, from_measure, keys: key as i16, gate, range: (lo, hi) })
 }
 
 /// Parses a track end typed as ticks ("7,680") or a musical position.
@@ -157,15 +138,9 @@ fn parse_end(text: &str, meter: &MeterMap) -> Result<u64, String> {
     let t = text.trim();
     let digits = t.replace([',', '_'], "");
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        return digits
-            .parse::<u64>()
-            .map_err(|_| "The track end is beyond the largest possible tick.".to_owned());
+        return digits.parse::<u64>().map_err(|_| "The track end is beyond the largest possible tick.".to_owned());
     }
-    if meter.is_musical() {
-        meter.parse_position(t)
-    } else {
-        Err(format!("“{t}” is not a tick position."))
-    }
+    if meter.is_musical() { meter.parse_position(t) } else { Err(format!("“{t}” is not a tick position.")) }
 }
 
 impl PlumSpiritApp {
@@ -175,10 +150,7 @@ impl PlumSpiritApp {
             return;
         };
         let p = t.props().clone();
-        let mut outputs: Vec<(String, bool)> = midi_out::available_outputs()
-            .into_iter()
-            .map(|n| (n, true))
-            .collect();
+        let mut outputs: Vec<(String, bool)> = midi_out::available_outputs().into_iter().map(|n| (n, true)).collect();
         let route = match &p.route {
             OutputRoute::Internal => 0,
             OutputRoute::External(name) => match outputs.iter().position(|(n, _)| n == name) {
@@ -212,10 +184,7 @@ impl PlumSpiritApp {
             color: p.onion_color.unwrap_or_else(|| {
                 let palette = theme::TrackPalette::new(
                     self.settings.track_color_mode,
-                    self.doc()
-                        .into_iter()
-                        .flat_map(|d| d.tracks())
-                        .map(|t| t.id().0),
+                    self.doc().into_iter().flat_map(|d| d.tracks()).map(|t| t.id().0),
                 )
                 .with_manual(&self.settings.track_color_manual);
                 let c = palette.color(t.id().0, None, true, 255);
@@ -235,15 +204,10 @@ impl PlumSpiritApp {
         self.dialog = Some(Dialog::TrackProperties(Box::new(draft), meter));
     }
 
-    /// OK in Track Properties: validates everything, then applies it as one undo
-    /// step.
+    /// OK in Track Properties: validates everything, then applies it as one undo step.
     pub(super) fn apply_track_properties(&mut self, d: &TrackPropsDraft) -> Result<(), String> {
         let meter = self.meter_map().cloned().ok_or("No project is open.")?;
-        let doc = self
-            .open
-            .as_ref()
-            .map(|o| o.doc.clone())
-            .ok_or("No project is open.")?;
+        let doc = self.open.as_ref().map(|o| o.doc.clone()).ok_or("No project is open.")?;
         let index = doc.index_of(d.track).ok_or("The track no longer exists.")?;
         let t = doc.track(index).ok_or("The track no longer exists.")?;
         let name = controllers::parse_track_name(&d.name).map_err(|e| e.user_message())?;
@@ -253,20 +217,11 @@ impl PlumSpiritApp {
         }
         let route = match d.route {
             0 => OutputRoute::Internal,
-            i => OutputRoute::External(
-                d.outputs
-                    .get(i - 1)
-                    .map(|o| o.0.clone())
-                    .ok_or("Choose an output.")?,
-            ),
+            i => OutputRoute::External(d.outputs.get(i - 1).map(|o| o.0.clone()).ok_or("Choose an output.")?),
         };
         let props = TrackProps {
             default_channel: d.channel - 1,
-            kind: if d.rhythm {
-                TrackKind::Rhythm
-            } else {
-                TrackKind::Melody
-            },
+            kind: if d.rhythm { TrackKind::Rhythm } else { TrackKind::Melody },
             route,
             tick_correction: corr.ticks,
             correction_from_measure: corr.from_measure,
@@ -292,19 +247,11 @@ impl PlumSpiritApp {
         };
         let mut ops: Vec<Operation> = Vec::new();
         if props != *t.props() || end != t.end_of_track_tick {
-            ops.push(Operation::TrackProps {
-                track: d.track,
-                props: props.clone(),
-                end,
-                label: "Track Properties",
-            });
+            ops.push(Operation::TrackProps { track: d.track, props: props.clone(), end, label: "Track Properties" });
         }
         if t.name().unwrap_or_default() != name {
             let edit = controllers::prepare_rename(t, &name).map_err(|e| e.user_message())?;
-            ops.push(Operation::Events {
-                edit,
-                label: "Rename Track",
-            });
+            ops.push(Operation::Events { edit, label: "Rename Track" });
         }
         // The channel for new notes is the active subchannel's MIDI channel.
         if let Some(sc) = &d.sub
@@ -313,11 +260,7 @@ impl PlumSpiritApp {
         {
             let mut new_sc = sc.clone();
             new_sc.midi_channel = d.channel - 1;
-            ops.push(Operation::EditSubchannel {
-                track: index,
-                sub: new_sc,
-                move_notes: false,
-            });
+            ops.push(Operation::EditSubchannel { track: index, sub: new_sc, move_notes: false });
         }
         let move_notes = d.move_notes && !t.notes.is_empty();
         drop(doc);
@@ -326,18 +269,12 @@ impl PlumSpiritApp {
             if let Some(tr) = self.doc_mut().and_then(|doc| doc.track_mut(index)) {
                 tr.notes.select_all();
             }
-            ops.push(Operation::SetChannel {
-                track: index.into(),
-                channel: d.channel - 1,
-            });
+            ops.push(Operation::SetChannel { track: index.into(), channel: d.channel - 1 });
         }
         if ops.is_empty() {
             return Ok(());
         }
-        let out = self.apply_op(Operation::Group {
-            ops,
-            label: "Track Properties",
-        });
+        let out = self.apply_op(Operation::Group { ops, label: "Track Properties" });
         if out.is_some_and(|o| o != Outcome::Unchanged) {
             self.meter = None;
             // Preflight the corrections so problems are reported right away.
@@ -346,10 +283,7 @@ impl PlumSpiritApp {
                 let c = Correction::resolve(t.props(), &meter, doc.project().keys)?;
                 Some(correction::check(t, index, &c))
             });
-            let label = self
-                .doc()
-                .map(|doc| doc.track_label(index))
-                .unwrap_or_default();
+            let label = self.doc().map(|doc| doc.track_label(index)).unwrap_or_default();
             match report.map(|r| r.notes(&label)).filter(|l| !l.is_empty()) {
                 Some(lines) => self.set_status_details(
                     "Track Properties applied — some notes are affected by the corrections.",
@@ -362,8 +296,7 @@ impl PlumSpiritApp {
         Ok(())
     }
 
-    /// Fit End to Content: the track's End of Track goes right after its last
-    /// note end or event (nothing is deleted).
+    /// Fit End to Content: the track's End of Track goes right after its last note end or event (nothing is deleted).
     pub(super) fn fit_track_end(&mut self, index: usize) {
         let Some(t) = self.doc().and_then(|d| d.track(index)) else {
             return;
@@ -375,21 +308,9 @@ impl PlumSpiritApp {
         let (id, props) = (t.id(), t.props().clone());
         let before = t.content_end_tick();
         let after = t.content_only_end_tick();
-        if self
-            .apply_op(Operation::TrackProps {
-                track: id,
-                props,
-                end: None,
-                label: "Fit End to Content",
-            })
-            .is_some()
-        {
+        if self.apply_op(Operation::TrackProps { track: id, props, end: None, label: "Fit End to Content" }).is_some() {
             self.set_status(
-                format!(
-                    "Track end fitted to its content: tick {} → {}.",
-                    group_digits(before),
-                    group_digits(after)
-                ),
+                format!("Track end fitted to its content: tick {} → {}.", group_digits(before), group_digits(after)),
                 StatusKind::Info,
             );
         }
@@ -401,9 +322,8 @@ impl PlumSpiritApp {
         }
     }
 
-    /// v0.8 §204: Mute (`on`) or unmute every track of the selection that
-    /// `clicked` belongs to (or `clicked` alone). Project setting, no undo,
-    /// like the M buttons.
+    /// v0.8 §204: Mute (`on`) or unmute every track of the selection that `clicked` belongs to (or `clicked` alone).
+    /// Project setting, no undo, like the M buttons.
     pub(super) fn mute_selection(&mut self, clicked: usize, on: bool) {
         let tracks = self.action_tracks(clicked);
         let Some(d) = self.doc_mut() else {
@@ -463,19 +383,13 @@ impl PlumSpiritApp {
         self.set_status("Play All: every track plays.", StatusKind::Info);
     }
 
-    /// L-F08 (contract §016): Play Only Selected Tracks — exactly the
-    /// selected tracks (or the current one) play, as a transient monitor set:
-    /// no Mute / Solo flag changes, nothing is saved or dirtied, outside
-    /// undo; Restore All Tracks ends it. Applies during playback at once
-    /// (the transport follows `playback::eligibility`).
+    /// L-F08 (contract §016): Play Only Selected Tracks — exactly the selected tracks (or the current one) play, as a
+    /// transient monitor set: no Mute / Solo flag changes, nothing is saved or dirtied, outside undo; Restore All
+    /// Tracks ends it. Applies during playback at once (the transport follows `playback::eligibility`).
     pub(super) fn play_only_selected(&mut self) {
-        // L-S33 (§023 "selection across Clips"): clips selected on several
-        // tracks in the Track List play their tracks.
+        // L-S33 (§023 "selection across Clips"): clips selected on several tracks in the Track List play their tracks.
         let clip_tracks: Vec<usize> = match self.doc() {
-            Some(d)
-                if self.main_view == super::track_list::MainView::TrackList
-                    && self.selected_tracks.len() <= 1 =>
-            {
+            Some(d) if self.main_view == super::track_list::MainView::TrackList && self.selected_tracks.len() <= 1 => {
                 let mut v: Vec<usize> = self
                     .track_list
                     .selected
@@ -499,15 +413,10 @@ impl PlumSpiritApp {
         let Some(d) = self.doc_mut() else {
             return;
         };
-        let mut ids: Vec<plumspirit_engine::model::TrackId> = tracks
-            .iter()
-            .filter_map(|&i| d.track(i).map(|t| t.id()))
-            .collect();
+        let mut ids: Vec<plumspirit_engine::model::TrackId> =
+            tracks.iter().filter_map(|&i| d.track(i).map(|t| t.id())).collect();
         if ids.is_empty() {
-            self.set_status(
-                "Select the tracks to play first (click a track, Ctrl+click for more).",
-                StatusKind::Info,
-            );
+            self.set_status("Select the tracks to play first (click a track, Ctrl+click for more).", StatusKind::Info);
             return;
         }
         ids.sort_unstable();
@@ -532,29 +441,17 @@ impl PlumSpiritApp {
             return;
         };
         if d.project_mut().monitor.take().is_some() {
-            self.set_status(
-                "All tracks: the song's own Mute / Solo apply again.",
-                StatusKind::Info,
-            );
+            self.set_status("All tracks: the song's own Mute / Solo apply again.", StatusKind::Info);
         }
     }
 }
 
-/// The Track Properties dialog body. Returns true when Enter was pressed in a
-/// field.
-pub fn track_properties_ui(
-    ui: &mut egui::Ui,
-    d: &mut TrackPropsDraft,
-    meter: Option<&MeterMap>,
-) -> bool {
+/// The Track Properties dialog body. Returns true when Enter was pressed in a field.
+pub fn track_properties_ui(ui: &mut egui::Ui, d: &mut TrackPropsDraft, meter: Option<&MeterMap>) -> bool {
     let mut enter = false;
     let small = |s: &str| RichText::new(s).size(theme::size::SMALL);
     let field = |ui: &mut egui::Ui, text: &mut String, hint: &str, w: f32, focus: bool| -> bool {
-        let r = ui.add(
-            egui::TextEdit::singleline(text)
-                .desired_width(w)
-                .hint_text(hint),
-        );
+        let r = ui.add(egui::TextEdit::singleline(text).desired_width(w).hint_text(hint));
         if focus {
             r.request_focus();
         }
@@ -787,18 +684,13 @@ mod monitor_tests {
                     )
                 })
                 .collect();
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&v, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&v, false).unwrap();
         }
         d
     }
 
-    /// Flopp: "if i want to select only two to be unmuted i have to manually
-    /// mute everything else". Two selected tracks are heard alone with one
-    /// command and the whole song again with another, without a single Mute
+    /// Flopp: "if i want to select only two to be unmuted i have to manually mute everything else". Two selected tracks
+    /// are heard alone with one command and the whole song again with another, without a single Mute
     /// / Solo flag changing; readouts follow; nothing is saved or dirtied.
     #[test]
     fn play_only_selected_hears_exactly_the_selection_and_restore_all_brings_the_song_back() {
@@ -806,16 +698,11 @@ mod monitor_tests {
         h.app_frame(SIZE, 1.0);
         h.app.doc_mut().unwrap().track_mut(2).unwrap().mute = true;
         h.app.doc_mut().unwrap().track_mut(4).unwrap().solo = true;
-        let flags = |h: &Harness| -> Vec<(bool, bool)> {
-            h.doc().tracks().iter().map(|t| (t.mute, t.solo)).collect()
-        };
+        let flags = |h: &Harness| -> Vec<(bool, bool)> { h.doc().tracks().iter().map(|t| (t.mute, t.solo)).collect() };
         let song = flags(&h);
         let dirty = h.app.open.as_ref().unwrap().dirty();
         assert_eq!(eligibility(h.doc()), vec![false, false, false, false, true]);
-        assert!(
-            !h.app.enabled(Command::RestoreAllTracks),
-            "nothing to restore"
-        );
+        assert!(!h.app.enabled(Command::RestoreAllTracks), "nothing to restore");
         // Select tracks 1 and 3: Play Only Selected Tracks.
         h.set_tracks(&[1, 3]);
         assert!(h.command(Command::PlayOnlySelected));
@@ -837,13 +724,7 @@ mod monitor_tests {
         let bytes = plumspirit_engine::native::lup::project_to_bytes(h.doc()).unwrap();
         let (back, _) = plumspirit_engine::native::lup::project_from_bytes(&bytes).unwrap();
         assert_eq!(back.project().monitor, None);
-        assert_eq!(
-            back.tracks()
-                .iter()
-                .map(|t| (t.mute, t.solo))
-                .collect::<Vec<_>>(),
-            song
-        );
+        assert_eq!(back.tracks().iter().map(|t| (t.mute, t.solo)).collect::<Vec<_>>(), song);
         // Restore All Tracks: the song's own Mute / Solo again.
         assert!(h.command(Command::RestoreAllTracks));
         assert_eq!(eligibility(h.doc()), vec![false, false, false, false, true]);

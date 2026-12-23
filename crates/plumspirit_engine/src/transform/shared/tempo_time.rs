@@ -1,13 +1,10 @@
-//! `tempo_time`: real time ↔ ticks through the song's tempo map, ramps
-//! included — milliseconds, Hz rates and frame grids for the tool functions
-//! that must sound the same at any tempo (real-time gaps, rates, strums,
-//! frame grids, NPS windows).
+//! `tempo_time`: real time ↔ ticks through the song's tempo map, ramps included — milliseconds, Hz rates and frame
+//! grids for the tool functions that must sound the same at any tempo (real-time gaps, rates, strums, frame grids, NPS
+//! windows).
 //!
-//! The map is [`Ctx::tempo`] at [`TEMPO_RATE`] (1 MHz: one frame = one
-//! microsecond); without one, 120 BPM. Ticks are the tool's ticks: an opened
-//! clip's content ticks are shifted by [`Ctx::shift`] to song time first.
-//! Lookups go through a [`TempoCursor`], O(1) amortised while the ticks
-//! asked do not decrease (any order is answered exactly).
+//! The map is [`Ctx::tempo`] at [`TEMPO_RATE`] (1 MHz: one frame = one microsecond); without one, 120 BPM. Ticks are
+//! the tool's ticks: an opened clip's content ticks are shifted by [`Ctx::shift`] to song time first. Lookups go
+//! through a [`TempoCursor`], O(1) amortised while the ticks asked do not decrease (any order is answered exactly).
 
 use super::super::{Ctx, TEMPO_RATE};
 use crate::model::tempo::{TempoCursor, TempoMap};
@@ -32,18 +29,9 @@ pub struct TempoTime<'a> {
 
 impl<'a> TempoTime<'a> {
     pub fn new(ctx: &'a Ctx) -> TempoTime<'a> {
-        debug_assert!(
-            ctx.tempo
-                .as_ref()
-                .is_none_or(|t| t.sample_rate() == TEMPO_RATE)
-        );
+        debug_assert!(ctx.tempo.as_ref().is_none_or(|t| t.sample_rate() == TEMPO_RATE));
         let map = ctx.tempo.as_deref();
-        TempoTime {
-            ppq: ctx.ppq.max(1),
-            shift: ctx.shift,
-            map,
-            cursor: map.map(TempoCursor::new),
-        }
+        TempoTime { ppq: ctx.ppq.max(1), shift: ctx.shift, map, cursor: map.map(TempoCursor::new) }
     }
 
     fn song(&self, tick: u64) -> u64 {
@@ -59,8 +47,7 @@ impl<'a> TempoTime<'a> {
         let song = self.song(tick);
         match &mut self.cursor {
             Some(c) => u64::try_from(c.fx_at_tick(song) >> 32).unwrap_or(u64::MAX),
-            None => u64::try_from(u128::from(song) * DEFAULT_QUARTER_US / u128::from(self.ppq))
-                .unwrap_or(u64::MAX),
+            None => u64::try_from(u128::from(song) * DEFAULT_QUARTER_US / u128::from(self.ppq)).unwrap_or(u64::MAX),
         }
     }
 
@@ -70,22 +57,19 @@ impl<'a> TempoTime<'a> {
         let song = match &mut self.cursor {
             Some(c) => c.first_tick_at_or_after_frame(us),
             None => {
-                u64::try_from((u128::from(us) * u128::from(self.ppq)).div_ceil(DEFAULT_QUARTER_US))
-                    .unwrap_or(u64::MAX)
+                u64::try_from((u128::from(us) * u128::from(self.ppq)).div_ceil(DEFAULT_QUARTER_US)).unwrap_or(u64::MAX)
             }
         };
         self.local(song)
     }
 
-    /// Ticks from `tick` until `us` microseconds have passed (a real-time
-    /// length starting at `tick`).
+    /// Ticks from `tick` until `us` microseconds have passed (a real-time length starting at `tick`).
     pub fn ticks_after(&mut self, tick: u64, us: u64) -> u64 {
         let at = self.micros_at(tick).saturating_add(us);
         self.tick_at_micros(at).saturating_sub(tick)
     }
 
-    /// The tick `us` microseconds before `tick` (the first tick sounding at
-    /// or after that time; 0 at the start).
+    /// The tick `us` microseconds before `tick` (the first tick sounding at or after that time; 0 at the start).
     pub fn tick_before(&mut self, tick: u64, us: u64) -> u64 {
         let at = self.micros_at(tick).saturating_sub(us);
         self.tick_at_micros(at).min(tick)
@@ -113,24 +97,15 @@ impl<'a> TempoTime<'a> {
     /// least 1): the reach of a real-time grid of that period.
     pub fn max_ticks_in(&self, us: f64) -> u64 {
         let t = (us / 1e6 * self.max_bpm() * self.ppq as f64 / 60.0).ceil() + 1.0;
-        if t.is_finite() && t >= 1.0 {
-            (t as u64).max(1)
-        } else {
-            u64::MAX
-        }
+        if t.is_finite() && t >= 1.0 { (t as u64).max(1) } else { u64::MAX }
     }
 
-    /// The fewest ticks between two steps of a rate up to `max_hz` anywhere
-    /// in the song (at least 1): every [`TempoTime::rate_steps`] step is at
-    /// least this far from the previous one.
+    /// The fewest ticks between two steps of a rate up to `max_hz` anywhere in the song (at least 1): every
+    /// [`TempoTime::rate_steps`] step is at least this far from the previous one.
     pub fn min_ticks_per_step(&self, max_hz: f64) -> u64 {
         let ticks_per_second = self.min_bpm() * self.ppq as f64 / 60.0;
         let t = (ticks_per_second / max_hz.clamp(MIN_HZ, MAX_HZ)).floor() - 1.0;
-        if t.is_finite() && t >= 1.0 {
-            t as u64
-        } else {
-            1
-        }
+        if t.is_finite() && t >= 1.0 { t as u64 } else { 1 }
     }
 
     /// The tempo at `tick` in BPM (a ramp's BPM at that tick).
@@ -141,29 +116,13 @@ impl<'a> TempoTime<'a> {
         }
     }
 
-    /// Steps from `lo` (the first) up to but not including `hi`, spaced in
-    /// real time at `rate(pos)` Hz, `pos` = the step's place in `[lo, hi)`
-    /// measured in real time (0 … 1), clamped to [`MIN_HZ`] … [`MAX_HZ`]. A
-    /// step that would land on the previous one's tick is skipped (at most
-    /// one step per tick). At most [`TempoTime::rate_bound`] steps.
-    pub fn rate_steps<'t, F: FnMut(f64) -> f64>(
-        &'t mut self,
-        lo: u64,
-        hi: u64,
-        rate: F,
-    ) -> RateSteps<'t, 'a, F> {
+    /// Steps from `lo` (the first) up to but not including `hi`, spaced in real time at `rate(pos)` Hz, `pos` = the
+    /// step's place in `[lo, hi)` measured in real time (0 … 1), clamped to [`MIN_HZ`] … [`MAX_HZ`]. A step that would
+    /// land on the previous one's tick is skipped (at most one step per tick). At most [`TempoTime::rate_bound`] steps.
+    pub fn rate_steps<'t, F: FnMut(f64) -> f64>(&'t mut self, lo: u64, hi: u64, rate: F) -> RateSteps<'t, 'a, F> {
         let lo_us = self.micros_at(lo) as f64;
         let hi_us = self.micros_at(hi) as f64;
-        RateSteps {
-            tt: self,
-            at_us: lo_us,
-            lo_us,
-            span_us: (hi_us - lo_us).max(1.0),
-            lo,
-            hi,
-            rate,
-            last: None,
-        }
+        RateSteps { tt: self, at_us: lo_us, lo_us, span_us: (hi_us - lo_us).max(1.0), lo, hi, rate, last: None }
     }
 
     /// Most steps [`TempoTime::rate_steps`] yields over `[lo, hi)` when the
@@ -176,9 +135,8 @@ impl<'a> TempoTime<'a> {
         (secs * max_hz.clamp(MIN_HZ, MAX_HZ)).ceil() as u64 + 1
     }
 
-    /// The song time of `tick` in microseconds with the map's sub-µs
-    /// precision (2⁻³² µs): strictly increasing in `tick` (Humanize n01's
-    /// monotone real-time warp, V09-S36).
+    /// The song time of `tick` in microseconds with the map's sub-µs precision (2⁻³² µs): strictly increasing in `tick`
+    /// (Humanize n01's monotone real-time warp, V09-S36).
     pub fn micros_f(&mut self, tick: u64) -> f64 {
         let song = self.song(tick);
         match &mut self.cursor {
@@ -187,37 +145,26 @@ impl<'a> TempoTime<'a> {
         }
     }
 
-    /// The first tick that sounds at or after `us` microseconds (a real
-    /// number), allowing [`SNAP_SLACK_US`] for the rounding of `us` itself —
-    /// a time that falls exactly on a tick gives that tick.
+    /// The first tick that sounds at or after `us` microseconds (a real number), allowing [`SNAP_SLACK_US`] for the
+    /// rounding of `us` itself — a time that falls exactly on a tick gives that tick.
     pub fn tick_at_micros_f(&mut self, us: f64) -> u64 {
         let us = (us - SNAP_SLACK_US).max(0.0);
         let song = match &mut self.cursor {
             Some(c) => {
                 let fx = (us * FX_ONE).ceil();
-                c.first_tick_at_or_after_fx(if fx >= u128::MAX as f64 {
-                    u128::MAX
-                } else {
-                    fx as u128
-                })
+                c.first_tick_at_or_after_fx(if fx >= u128::MAX as f64 { u128::MAX } else { fx as u128 })
             }
             None => {
                 let t = (us * self.ppq as f64 / DEFAULT_QUARTER_US as f64).ceil();
-                if t >= u64::MAX as f64 {
-                    u64::MAX
-                } else {
-                    t as u64
-                }
+                if t >= u64::MAX as f64 { u64::MAX } else { t as u64 }
             }
         };
         self.local(song)
     }
 
-    /// The tick of the real-time grid point nearest to `tick` — grid points
-    /// every `period_us` microseconds from `phase_us` (frames of a video at
-    /// 24 / 25 / 30 … fps, or any milliseconds) — as the first tick that
-    /// sounds at or after that point (a point falling exactly on a tick,
-    /// like 60 fps at 120 BPM / 960 PPQN, gives that tick).
+    /// The tick of the real-time grid point nearest to `tick` — grid points every `period_us` microseconds from
+    /// `phase_us` (frames of a video at 24 / 25 / 30 … fps, or any milliseconds) — as the first tick that sounds at or
+    /// after that point (a point falling exactly on a tick, like 60 fps at 120 BPM / 960 PPQN, gives that tick).
     pub fn snap_to_grid(&mut self, tick: u64, period_us: f64, phase_us: f64) -> u64 {
         if !(period_us.is_finite() && period_us > 0.0 && phase_us.is_finite()) {
             return tick;
@@ -251,21 +198,14 @@ impl<F: FnMut(f64) -> f64> Iterator for RateSteps<'_, '_, F> {
                 // Past the representable song time no step lands on a new
                 // tick: the steps end (far-end ticks would spin forever).
                 Some(_) if self.at_us.is_nan() || self.at_us >= u64::MAX as f64 => return None,
-                Some(_) => self
-                    .tt
-                    .tick_at_micros(self.at_us.round() as u64)
-                    .max(self.lo),
+                Some(_) => self.tt.tick_at_micros(self.at_us.round() as u64).max(self.lo),
             };
             if tick >= self.hi {
                 return None;
             }
             let pos = ((self.at_us - self.lo_us) / self.span_us).clamp(0.0, 1.0);
             let r = (self.rate)(pos);
-            let r = if r.is_finite() {
-                r.clamp(MIN_HZ, MAX_HZ)
-            } else {
-                MIN_HZ
-            };
+            let r = if r.is_finite() { r.clamp(MIN_HZ, MAX_HZ) } else { MIN_HZ };
             let before = self.at_us;
             self.at_us += 1e6 / r;
             if self.at_us <= before {
@@ -299,10 +239,7 @@ mod tests {
         TempoMap::from_tempos(
             TEMPO_RATE,
             960,
-            &[
-                (0, TempoValue::Micros(500_000)),
-                (1920, TempoValue::Micros(1_000_000)),
-            ],
+            &[(0, TempoValue::Micros(500_000)), (1920, TempoValue::Micros(1_000_000))],
         )
     }
 
@@ -316,11 +253,7 @@ mod tests {
             implicit: false,
             origin: None,
         };
-        TempoMap::from_points(
-            TEMPO_RATE,
-            960,
-            &[p(0, 60, Interp::Linear), p(15_360, 240, Interp::Step)],
-        )
+        TempoMap::from_points(TEMPO_RATE, 960, &[p(0, 60, Interp::Linear), p(15_360, 240, Interp::Step)])
     }
 
     #[test]
@@ -350,9 +283,8 @@ mod tests {
         assert!((t.bpm_at(2000) - 60.0).abs() < 1e-9);
     }
 
-    /// Against the map itself at every 97th tick of a ramp, in decreasing
-    /// and increasing order (the cursor answers both), and the inverse is
-    /// the smallest tick reaching the time.
+    /// Against the map itself at every 97th tick of a ramp, in decreasing and increasing order (the cursor answers
+    /// both), and the inverse is the smallest tick reaching the time.
     #[test]
     fn ramps_match_the_tempo_map_and_invert_exactly() {
         let map = ramped();
@@ -404,12 +336,8 @@ mod tests {
         let dense: Vec<u64> = t.rate_steps(0, 10, |_| MAX_HZ).collect();
         assert_eq!(dense, (0..10).collect::<Vec<_>>());
         assert_eq!(t.rate_steps(5, 5, |_| 1.0).count(), 0);
-        // At the far end of the tick range the song time saturates: the
-        // steps end instead of spinning on one tick.
-        let far: Vec<u64> = t
-            .rate_steps(u64::MAX - 1_000_000, u64::MAX, |_| MAX_HZ)
-            .take(10_000)
-            .collect();
+        // At the far end of the tick range the song time saturates: the steps end instead of spinning on one tick.
+        let far: Vec<u64> = t.rate_steps(u64::MAX - 1_000_000, u64::MAX, |_| MAX_HZ).take(10_000).collect();
         assert!(far.len() < 10_000 && far.windows(2).all(|w| w[0] < w[1]));
     }
 
@@ -430,11 +358,7 @@ mod tests {
         for k in 0..200u64 {
             assert_eq!(t.snap_to_grid(k * 32 + 9, 1e6 / 60.0, 0.0), k * 32);
         }
-        let map = ctx_with(Some(TempoMap::from_tempos(
-            TEMPO_RATE,
-            960,
-            &[(0, TempoValue::Micros(500_000))],
-        )));
+        let map = ctx_with(Some(TempoMap::from_tempos(TEMPO_RATE, 960, &[(0, TempoValue::Micros(500_000))])));
         let mut m = TempoTime::new(&map);
         for k in 0..200u64 {
             assert_eq!(m.snap_to_grid(k * 32 + 9, 1e6 / 60.0, 0.0), k * 32);

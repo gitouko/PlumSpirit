@@ -8,6 +8,9 @@ low-memory computer.
 * The Piano Roll and the Track List never draw note by note when zoomed out: dense areas are
   drawn from pictures built in the background (a gray stand-in shows while they build;
   nothing is ever blank).
+* **Settings → Performance / Memory** lets you enable or edit optional note
+  preview limits. Limits default to Off. The Piano Roll marks a preview if
+  it is limited or still rendering. Apply uses the full operation.
 * **Settings → Rendering / Onion**: **Rendering Quality** (Fast draws fewer exact
   notes before the dense pictures take over), the **Tile Cache Budget** (0 = automatic: 24 MB
   on PCs with up to 3 GB of RAM) and **Preload Distance**.
@@ -16,6 +19,11 @@ low-memory computer.
   the next start; if Vulkan cannot start, PlumSpirit falls back to OpenGL and says why.
 * Undo never copies the project: edits are stored as small reversible steps within a memory
   budget, and older steps are kept on disk.
+* Copying, pasting and every tool work on any number of notes that fits in memory. When
+  the memory runs out, the operation stops and the project stays as it was. On a PC with
+  little memory, **Settings → Performance / Memory** can limit the notes one operation
+  reads or makes, and the notes, size or duration of one copy. These limits are Off by
+  default.
 * Long jobs (opening, saving, exporting, big tools) run in the background with a progress
   bar and **Cancel**; the status bar says how long the last one took.
 * Closing a huge project is immediate; its memory is freed in the background.

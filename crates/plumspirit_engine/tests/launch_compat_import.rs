@@ -1,24 +1,20 @@
-//! v1.0-Launch L-D05 (L-S12, contract §015): the compatibility reading of
-//! deliberately out-of-spec MIDI files. Synthetic fixtures only — no
-//! community file was supplied (the reported case is "A length or
-//! delta-time value is longer than MIDI allows at byte 42,572 (track 2)").
+//! v1.0-Launch L-D05 (L-S12, contract §015): the compatibility reading of deliberately out-of-spec MIDI files.
+//! Synthetic fixtures only — no community file was supplied (the reported case is "A length or delta-time value is
+//! longer than MIDI allows at byte 42,572 (track 2)").
 
 mod common;
 
 use common::*;
 use plumspirit_engine::midi::{
-    ImportControl, ImportSummary, ImportWarning, MidiError, MidiErrorKind, export_to_bytes,
-    import_bytes, import_reader_with,
+    ImportControl, ImportSummary, ImportWarning, MidiError, MidiErrorKind, export_to_bytes, import_bytes,
+    import_reader_with,
 };
 use plumspirit_engine::model::PlumDocument;
 use plumspirit_engine::model::project::KeyRange;
 
-/// `v` as exactly `n` VLQ groups (leading zero groups: a non-canonical,
-/// over-long encoding).
+/// `v` as exactly `n` VLQ groups (leading zero groups: a non-canonical, over-long encoding).
 fn long_vlq(v: u64, n: usize) -> Vec<u8> {
-    let mut g: Vec<u8> = (0..n)
-        .map(|i| ((v >> (7 * (n - 1 - i))) & 0x7F) as u8)
-        .collect();
+    let mut g: Vec<u8> = (0..n).map(|i| ((v >> (7 * (n - 1 - i))) & 0x7F) as u8).collect();
     for b in g.iter_mut().take(n - 1) {
         *b |= 0x80;
     }
@@ -33,10 +29,7 @@ fn compat_len(bytes: &[u8], len: Option<u64>) -> Result<(PlumDocument, ImportSum
     import_reader_with(
         bytes,
         len,
-        ImportControl {
-            compatibility: true,
-            ..ImportControl::default()
-        },
+        ImportControl { compatibility: true, ..ImportControl::default() },
         KeyRange::Standard,
     )
 }
@@ -70,8 +63,7 @@ fn long_vlq_track() -> (Vec<u8>, usize) {
 fn long_quantities_are_refused_strictly_and_read_exactly_in_compatibility_mode() {
     let (t, first) = long_vlq_track();
     let file = format0(&t);
-    // Strict: unchanged — refused at the first long quantity, the message the
-    // community saw.
+    // Strict: unchanged — refused at the first long quantity, the message the community saw.
     let e = import_bytes(&file).unwrap_err();
     assert_eq!(e.kind, MidiErrorKind::VlqTooLong);
     assert_eq!(e.offset, Some(22 + first as u64));
@@ -79,28 +71,16 @@ fn long_quantities_are_refused_strictly_and_read_exactly_in_compatibility_mode()
     assert!(e.is_repairable());
     assert_eq!(
         e.user_message(),
-        format!(
-            "A length or delta-time value is longer than MIDI allows at byte {} (track 1).",
-            22 + first
-        )
+        format!("A length or delta-time value is longer than MIDI allows at byte {} (track 1).", 22 + first)
     );
     // Compatibility: the exact values.
     let (doc, summary) = compat(&file).unwrap();
     assert!(summary.compatibility);
     let notes = notes_of(&doc, 0);
-    assert_eq!(
-        notes,
-        [(0, 480, 60, 100, 0), (480 + (1 << 35), 96, 62, 90, 0)]
-    );
+    assert_eq!(notes, [(0, 480, 60, 100, 0), (480 + (1 << 35), 96, 62, 90, 0)]);
     assert_eq!(
         summary.warnings,
-        [ImportWarning::LongVlq {
-            track: 0,
-            count: 4,
-            first_offset: 22 + first as u64,
-            longest: 6,
-            largest: 1 << 35,
-        }]
+        [ImportWarning::LongVlq { track: 0, count: 4, first_offset: 22 + first as u64, longest: 6, largest: 1 << 35 }]
     );
     assert_eq!(
         summary.warnings[0].user_message(),
@@ -111,8 +91,7 @@ fn long_quantities_are_refused_strictly_and_read_exactly_in_compatibility_mode()
     );
     // No strict-export provenance for a non-conforming source.
     assert!(doc.project().source.is_none());
-    // The export is standard MIDI (gap fillers for the long delta) and reads
-    // back strictly to the same notes.
+    // The export is standard MIDI (gap fillers for the long delta) and reads back strictly to the same notes.
     let out = export_to_bytes(&doc).unwrap();
     let (back, _) = import_bytes(&out).unwrap();
     assert_eq!(notes_of(&back, 0), notes);
@@ -147,39 +126,24 @@ fn an_event_past_its_chunk_end_is_dropped_and_the_next_chunk_still_reads() {
     assert_eq!(notes_of(&doc, 0), [(0, 96, 60, 100, 0)]);
     assert_eq!(notes_of(&doc, 1), [(0, 240, 70, 80, 1)]);
     assert!(
-        s.warnings.contains(&ImportWarning::EventCutAtChunkEnd {
-            track: 0,
-            offset: 22 + cut_at as u64,
-            dropped: 3,
-        }),
+        s.warnings.contains(&ImportWarning::EventCutAtChunkEnd { track: 0, offset: 22 + cut_at as u64, dropped: 3 }),
         "{:?}",
         s.warnings
     );
-    // A meta whose length runs past the chunk: dropped the same way, never
-    // read from the next chunk.
+    // A meta whose length runs past the chunk: dropped the same way, never read from the next chunk.
     let mut t1 = a.data.clone();
     t1.extend([0x00, 0xFF, 0x01, 0x40]);
     t1.extend(b"short");
     let file = smf(1, 480, &[t1.clone(), b.data.clone()]);
     let (doc, s) = compat(&file).unwrap();
     assert_eq!(notes_of(&doc, 1), [(0, 240, 70, 80, 1)]);
-    assert!(s.warnings.iter().any(|w| matches!(
-        w,
-        ImportWarning::EventCutAtChunkEnd {
-            track: 0,
-            dropped: 9,
-            ..
-        }
-    )));
+    assert!(s.warnings.iter().any(|w| matches!(w, ImportWarning::EventCutAtChunkEnd { track: 0, dropped: 9, .. })));
 }
 
 #[test]
 fn a_file_cut_inside_a_track_keeps_every_complete_event() {
     let mut a = TrackBytes::new();
-    a.on(0, 0, 60, 100)
-        .off(96, 0, 60, 0)
-        .on(96, 0, 62, 100)
-        .off(192, 0, 62, 0);
+    a.on(0, 0, 60, 100).off(96, 0, 60, 0).on(96, 0, 62, 100).off(192, 0, 62, 0);
     let full = format0(&a.eot(192));
     // Cut inside the second Note Off (after its status byte).
     let cut = full.len() - 6;
@@ -196,15 +160,7 @@ fn a_file_cut_inside_a_track_keeps_every_complete_event() {
             .iter()
             .find(|w| matches!(w, ImportWarning::TrackCutOff { .. }))
             .unwrap_or_else(|| panic!("{:?}", s.warnings));
-        assert_eq!(
-            *w,
-            ImportWarning::TrackCutOff {
-                track: 0,
-                offset: cut as u64,
-                dropped: 2,
-                missing: 6,
-            }
-        );
+        assert_eq!(*w, ImportWarning::TrackCutOff { track: 0, offset: cut as u64, dropped: 2, missing: 6 });
         assert!(w.user_message().starts_with(&format!(
             "Compatibility Mode, track 1: the file ends at byte {cut}, inside this track (6 byte(s) short"
         )));
@@ -219,11 +175,7 @@ fn damage_without_a_deterministic_repair_is_still_refused() {
         format0(&t)
     };
     let cases: Vec<(&str, Vec<u8>, MidiErrorKind)> = vec![
-        (
-            "an 11-byte quantity",
-            track(&[&[0x80u8; 10][..], &[0x00, 0x90, 60, 1]].concat()),
-            MidiErrorKind::VlqTooLong,
-        ),
+        ("an 11-byte quantity", track(&[&[0x80u8; 10][..], &[0x00, 0x90, 60, 1]].concat()), MidiErrorKind::VlqTooLong),
         (
             "a quantity above 64 bits",
             track(&[&[0xFFu8; 9][..], &[0x7F, 0x90, 60, 1]].concat()),
@@ -231,32 +183,12 @@ fn damage_without_a_deterministic_repair_is_still_refused() {
         ),
         (
             "ticks past 64 bits",
-            track(
-                &[
-                    long_vlq(1 << 63, 10),
-                    vec![0x90, 60, 1],
-                    long_vlq(1 << 63, 10),
-                    vec![0x80, 60, 0],
-                ]
-                .concat(),
-            ),
+            track(&[long_vlq(1 << 63, 10), vec![0x90, 60, 1], long_vlq(1 << 63, 10), vec![0x80, 60, 0]].concat()),
             MidiErrorKind::TickOverflow,
         ),
-        (
-            "data without a status",
-            track(&[0x00, 0x40, 0x40]),
-            MidiErrorKind::DataWithoutStatus(0x40),
-        ),
-        (
-            "an undefined status",
-            track(&[0x00, 0xF4]),
-            MidiErrorKind::UndefinedStatus(0xF4),
-        ),
-        (
-            "a status in data",
-            track(&[0x00, 0x90, 60, 0x90]),
-            MidiErrorKind::StatusInData(0x90),
-        ),
+        ("data without a status", track(&[0x00, 0x40, 0x40]), MidiErrorKind::DataWithoutStatus(0x40)),
+        ("an undefined status", track(&[0x00, 0xF4]), MidiErrorKind::UndefinedStatus(0xF4)),
+        ("a status in data", track(&[0x00, 0x90, 60, 0x90]), MidiErrorKind::StatusInData(0x90)),
     ];
     for (what, file, kind) in cases {
         let e = compat(&file).map(|_| ()).unwrap_err();
@@ -266,8 +198,7 @@ fn damage_without_a_deterministic_repair_is_still_refused() {
 
 #[test]
 fn workers_and_the_sequential_reader_repair_identically() {
-    // Over 4 MB (the import decodes tracks on workers): many tracks with long
-    // quantities, one cut at its chunk end.
+    // Over 4 MB (the import decodes tracks on workers): many tracks with long quantities, one cut at its chunk end.
     let mut tracks = Vec::new();
     for k in 0..12u8 {
         let mut t = TEMPO.to_vec();
@@ -291,21 +222,8 @@ fn workers_and_the_sequential_reader_repair_identically() {
     assert_eq!(a.fingerprint(), b.fingerprint());
     assert_eq!(sa.warnings, sb.warnings);
     assert_eq!(sa.note_count, 12 * 40_000);
-    assert_eq!(
-        sa.warnings
-            .iter()
-            .filter(|w| matches!(w, ImportWarning::LongVlq { count: 80_000, .. }))
-            .count(),
-        12
-    );
-    assert!(sa.warnings.iter().any(|w| matches!(
-        w,
-        ImportWarning::EventCutAtChunkEnd {
-            track: 5,
-            dropped: 5,
-            ..
-        }
-    )));
+    assert_eq!(sa.warnings.iter().filter(|w| matches!(w, ImportWarning::LongVlq { count: 80_000, .. })).count(), 12);
+    assert!(sa.warnings.iter().any(|w| matches!(w, ImportWarning::EventCutAtChunkEnd { track: 5, dropped: 5, .. })));
 }
 
 #[test]
@@ -313,8 +231,7 @@ fn mutated_files_never_panic_or_hang_in_compatibility_mode() {
     let (t, _) = long_vlq_track();
     let mut a = TrackBytes::new();
     for i in 0..200u64 {
-        a.on(i * 10, (i % 16) as u8, 40 + (i % 50) as u8, 90)
-            .meta(i * 10, 0x01, b"t");
+        a.on(i * 10, (i % 16) as u8, 40 + (i % 50) as u8, 90).meta(i * 10, 0x01, b"t");
         a.off(i * 10 + 5, (i % 16) as u8, 40 + (i % 50) as u8, 0);
     }
     let sources = [format0(&t), smf(1, 96, &[a.eot(2000), t.clone()])];
@@ -344,8 +261,5 @@ fn mutated_files_never_panic_or_hang_in_compatibility_mode() {
         }
     }
     assert_eq!(ok + refused, 4000);
-    assert!(
-        ok > 1000,
-        "most single-byte damage is repaired or harmless ({ok})"
-    );
+    assert!(ok > 1000, "most single-byte damage is repaired or harmless ({ok})");
 }

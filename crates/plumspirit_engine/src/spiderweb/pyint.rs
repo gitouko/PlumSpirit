@@ -1,10 +1,8 @@
-//! Python `int` (arbitrary precision) as Spiderweb's formula language uses it:
-//! exact `+ - * // % **`, correctly rounded conversion to float and true
-//! division, exact comparison with floats. Std only.
+//! Python `int` (arbitrary precision) as Spiderweb's formula language uses it: exact `+ - * // % **`, correctly rounded
+//! conversion to float and true division, exact comparison with floats. Std only.
 //!
-//! Integers are limited to [`MAX_BITS`] bits (Python has no limit, but a
-//! formula reaching it would take Python seconds to minutes per sample);
-//! beyond it the formula "can't be worked out" — a documented deviation.
+//! Integers are limited to [`MAX_BITS`] bits (Python has no limit, but a formula reaching it would take Python seconds
+//! to minutes per sample); beyond it the formula "can't be worked out" — a documented deviation.
 
 use std::cmp::Ordering;
 
@@ -151,11 +149,7 @@ fn mag_shr(a: &[u32], n: u64) -> (Vec<u32>, bool) {
     } else {
         sticky |= a[limbs] & ((1u32 << bits) - 1) != 0;
         for i in limbs..a.len() {
-            let hi = if i + 1 < a.len() {
-                a[i + 1] << (32 - bits)
-            } else {
-                0
-            };
+            let hi = if i + 1 < a.len() { a[i + 1] << (32 - bits) } else { 0 };
             out.push((a[i] >> bits) | hi);
         }
     }
@@ -163,8 +157,7 @@ fn mag_shr(a: &[u32], n: u64) -> (Vec<u32>, bool) {
     (out, sticky)
 }
 
-/// Quotient and remainder of magnitudes (b non-empty). Knuth's algorithm D
-/// (as in Hacker's Delight `divmnu`).
+/// Quotient and remainder of magnitudes (b non-empty). Knuth's algorithm D (as in Hacker's Delight `divmnu`).
 fn mag_divmod(u: &[u32], v: &[u32]) -> (Vec<u32>, Vec<u32>) {
     if mag_cmp(u, v) == Ordering::Less {
         return (Vec::new(), u.to_vec());
@@ -189,9 +182,7 @@ fn mag_divmod(u: &[u32], v: &[u32]) -> (Vec<u32>, Vec<u32>) {
     let vn: Vec<u32> = if s == 0 {
         v.to_vec()
     } else {
-        (0..n)
-            .map(|i| (v[i] << s) | if i > 0 { v[i - 1] >> (32 - s) } else { 0 })
-            .collect()
+        (0..n).map(|i| (v[i] << s) | if i > 0 { v[i - 1] >> (32 - s) } else { 0 }).collect()
     };
     let mut un = vec![0u32; u.len() + 1];
     if s == 0 {
@@ -238,24 +229,15 @@ fn mag_divmod(u: &[u32], v: &[u32]) -> (Vec<u32>, Vec<u32>) {
         }
     }
     trim(&mut q);
-    let mut r: Vec<u32> = if s == 0 {
-        un[..n].to_vec()
-    } else {
-        (0..n)
-            .map(|i| (un[i] >> s) | (un[i + 1] << (32 - s)))
-            .collect()
-    };
+    let mut r: Vec<u32> =
+        if s == 0 { un[..n].to_vec() } else { (0..n).map(|i| (un[i] >> s) | (un[i + 1] << (32 - s))).collect() };
     trim(&mut r);
     (q, r)
 }
 
 /// 2^k as a float, -1074 <= k <= 1023.
 fn pow2(k: i64) -> f64 {
-    if k >= -1022 {
-        f64::from_bits(((k + 1023) as u64) << 52)
-    } else {
-        f64::from_bits(1u64 << (k + 1074))
-    }
+    if k >= -1022 { f64::from_bits(((k + 1023) as u64) << 52) } else { f64::from_bits(1u64 << (k + 1074)) }
 }
 
 /// x * 2^k, exact when the result is representable.
@@ -274,10 +256,8 @@ fn ldexp(mut x: f64, mut k: i64) -> f64 {
     x * pow2(k)
 }
 
-/// (magnitude + ε) · 2^scale correctly rounded (ties to even) to a float,
-/// where ε is a tiny positive amount when `sticky` (bits below the
-/// magnitude). None when it overflows. Callers give at least 55 bits when
-/// `sticky` is set.
+/// (magnitude + ε) · 2^scale correctly rounded (ties to even) to a float, where ε is a tiny positive amount when
+/// `sticky` (bits below the magnitude). None when it overflows. Callers give at least 55 bits when `sticky` is set.
 fn mag_to_f64(mag: &[u32], sticky: bool, scale: i64) -> Option<f64> {
     let bl = mag_bits(mag) as i64;
     if bl == 0 {
@@ -326,10 +306,7 @@ fn mag_to_f64(mag: &[u32], sticky: bool, scale: i64) -> Option<f64> {
 
 impl Int {
     pub fn zero() -> Int {
-        Int {
-            neg: false,
-            mag: Vec::new(),
-        }
+        Int { neg: false, mag: Vec::new() }
     }
 
     pub fn from_i64(v: i64) -> Int {
@@ -406,11 +383,7 @@ impl Int {
     }
 
     fn check(self) -> Result<Int, IntError> {
-        if self.bits() > MAX_BITS {
-            Err(IntError::TooBig)
-        } else {
-            Ok(self)
-        }
+        if self.bits() > MAX_BITS { Err(IntError::TooBig) } else { Ok(self) }
     }
 
     pub fn add(&self, o: &Int) -> Result<Int, IntError> {
@@ -461,11 +434,7 @@ impl Int {
         if self.bits() <= 1 {
             // 0, 1, -1
             if self.is_zero() || !self.neg || !e.is_odd() {
-                return Ok(if self.is_zero() {
-                    Int::zero()
-                } else {
-                    Int::from_i64(1)
-                });
+                return Ok(if self.is_zero() { Int::zero() } else { Int::from_i64(1) });
             }
             return Ok(Int::from_i64(-1));
         }
@@ -523,11 +492,7 @@ impl Int {
         let m = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
         let e = exp - 1075;
         let mag = Int::from_u64(m, false).mag;
-        let mag = if e >= 0 {
-            mag_shl(&mag, e as u64)
-        } else {
-            mag_shr(&mag, (-e) as u64).0
-        };
+        let mag = if e >= 0 { mag_shl(&mag, e as u64) } else { mag_shr(&mag, (-e) as u64).0 };
         Ok(Int::of(f < 0.0, mag))
     }
 
@@ -562,11 +527,7 @@ impl Int {
             return None;
         }
         if f.is_infinite() {
-            return Some(if f > 0.0 {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            });
+            return Some(if f > 0.0 { Ordering::Less } else { Ordering::Greater });
         }
         let fl = f.floor();
         let c = self.cmp(&Int::from_f64(fl).ok()?);
@@ -635,10 +596,7 @@ mod tests {
         let (q, r) = a.divmod(&b).unwrap();
         assert_eq!(q, int("-124999998748520314"));
         assert_eq!(r, int("-341931776028"));
-        assert_eq!(
-            a.mul(&b).unwrap(),
-            int("-121932631246680382867668038286644871197430")
-        );
+        assert_eq!(a.mul(&b).unwrap(), int("-121932631246680382867668038286644871197430"));
         let big = int("2").pow(&int("80")).unwrap();
         let (q, r) = big.neg().divmod(&int("7")).unwrap();
         assert_eq!((q, r), (int("-172703688516375596386597"), int("3")));
@@ -649,29 +607,17 @@ mod tests {
         let p1075 = int("2").pow(&int("1075")).unwrap();
         assert_eq!(int("1").true_div(&p1075), Ok(0.0));
         assert_eq!(int("3").true_div(&p1075), Ok(1e-323));
-        assert_eq!(
-            int("2").pow(&int("64")).unwrap().to_decimal(),
-            "18446744073709551616"
-        );
+        assert_eq!(int("2").pow(&int("64")).unwrap().to_decimal(), "18446744073709551616");
         // float(10**40) == 1e40; 2**1024 overflows; (2**53 + 1) rounds to even
         assert_eq!(int("10").pow(&int("40")).unwrap().to_f64(), Ok(1e40));
-        assert_eq!(
-            int("2").pow(&int("1024")).unwrap().to_f64(),
-            Err(IntError::Overflow)
-        );
+        assert_eq!(int("2").pow(&int("1024")).unwrap().to_f64(), Err(IntError::Overflow));
         assert_eq!(int("9007199254740993").to_f64(), Ok(9007199254740992.0));
         assert_eq!(int("9007199254740995").to_f64(), Ok(9007199254740996.0));
         // 10**30 / 3 == 3.333333333333333e+29; 1 / 2**1080 == 0.0 (underflow)
-        assert_eq!(
-            int("10").pow(&int("30")).unwrap().true_div(&int("3")),
-            Ok(3.333333333333333e29)
-        );
+        assert_eq!(int("10").pow(&int("30")).unwrap().true_div(&int("3")), Ok(3.333333333333333e29));
         let tiny = int("1").true_div(&int("2").pow(&int("1074")).unwrap());
         assert_eq!(tiny, Ok(5e-324));
-        assert_eq!(
-            Int::from_f64(1e20).unwrap().to_decimal(),
-            "100000000000000000000"
-        );
+        assert_eq!(Int::from_f64(1e20).unwrap().to_decimal(), "100000000000000000000");
         assert_eq!(int("3").cmp_f64(2.5), Some(Ordering::Greater));
         assert_eq!(int("-3").cmp_f64(-2.5), Some(Ordering::Less));
         assert_eq!(int("2").cmp_f64(2.0), Some(Ordering::Equal));

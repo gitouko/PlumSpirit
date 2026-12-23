@@ -1,20 +1,19 @@
 //! Velocity Lane: edits note-on velocities (1–127) under the piano roll.
 //!
 //! * Shares the roll's horizontal axis: a bar stands at its note's start tick.
-//! * Custom painted from the same visible-note query as the roll; no widget per
-//!   note and no second note database. Above [`EXACT_BARS`] visible notes the lane
-//!   draws one aggregated bar per pixel column (solid to the average velocity of
-//!   the notes starting there, faint to the loudest), cached until the view or the
-//!   notes change — the data itself stays exact.
-//! * Press on a bar and drag vertically: the value follows the pointer and is
-//!   applied on release as **one** undoable edit. Dragging a bar of a selected note
-//!   sets every selected note to that absolute velocity; pressing an unselected
+//! * Custom painted from the same visible-note query as the roll; no widget per note and no second note database. Above
+//!   [`EXACT_BARS`] visible notes the lane draws one aggregated bar per pixel column (solid to the average velocity of
+//!   the notes starting there, faint to the loudest), cached until the view or the notes change — the data itself stays
+//!   exact.
+//! * Press on a bar and drag vertically: the value follows the pointer and is applied on release as **one** undoable
+//!   edit. Dragging a bar of a selected note sets every selected note to that absolute velocity; pressing an unselected
 //!   note's bar selects it first (Shift/Ctrl add it to the selection).
 
 use super::{KEYS_WIDTH, RollAction, SCROLLBAR};
 use crate::ui::theme::{Palette, size};
 use egui::epaint::{Mesh, Shape};
 use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use plumspirit_engine::model::note_store::VelocityColumn;
 use plumspirit_engine::model::{NoteLoc, NoteStore};
 use plumspirit_engine::view::TimeAxis;
 use plumspirit_engine::view::grid::{GridLine, LineKind, MeterMap};
@@ -40,26 +39,11 @@ struct ColumnKey {
     columns: usize,
 }
 
-/// Velocities of the notes starting in one physical pixel column.
-#[derive(Clone, Copy, Default)]
-struct Column {
-    max: u8,
-    count: u32,
-    sum: u32,
-    selected: bool,
-}
-
-impl Column {
-    fn mean(&self) -> u8 {
-        (self.sum.div_ceil(self.count.max(1))).min(127) as u8
-    }
-}
-
 #[derive(Default)]
 pub struct VelocityLane {
     gesture: Option<Gesture>,
     /// Aggregated columns (one per physical pixel) when too many notes are visible.
-    columns: Vec<Column>,
+    columns: Vec<VelocityColumn>,
     key: Option<ColumnKey>,
     grid: Vec<GridLine>,
     /// Hover readout (velocity, x).
@@ -121,9 +105,7 @@ impl VelocityLane {
             let d = (y_of(v, plot) - pos.y).abs();
             let better = match best {
                 None => true,
-                Some((bd, bsel, ..)) => {
-                    d < bd - 0.5 || ((d - bd).abs() <= 0.5 && n.selected && !bsel)
-                }
+                Some((bd, bsel, ..)) => d < bd - 0.5 || ((d - bd).abs() <= 0.5 && n.selected && !bsel),
             };
             if better {
                 best = Some((d, n.selected, loc, v));
@@ -171,9 +153,7 @@ impl VelocityLane {
             } else if !selected {
                 out.actions.push(RollAction::SelectOnly(loc));
             }
-            self.gesture = Some(Gesture::Drag {
-                value: value_at(pos.y, plot),
-            });
+            self.gesture = Some(Gesture::Drag { value: value_at(pos.y, plot) });
         }
         if let (Some(Gesture::Drag { value }), Some(pos)) = (self.gesture.as_mut(), pointer) {
             *value = value_at(pos.y, plot);
@@ -201,22 +181,11 @@ impl VelocityLane {
         let small = FontId::proportional(size::SMALL);
         let plot_painter = painter.with_clip_rect(plot_outer);
         for v in [32u8, 64, 96, 127] {
-            plot_painter.hline(
-                plot.x_range(),
-                y_of(v, plot).round() + 0.5,
-                Stroke::new(1.0, pal.grid_sub),
-            );
+            plot_painter.hline(plot.x_range(), y_of(v, plot).round() + 0.5, Stroke::new(1.0, pal.grid_sub));
         }
         let (t0, t1) = input.time.visible_range(f64::from(plot.width()));
         // Bar lines for orientation (same grid as the roll).
-        input.meter.lines(
-            t0,
-            t1,
-            input.time.pixels_per_tick,
-            7.0,
-            None,
-            &mut self.grid,
-        );
+        input.meter.lines(t0, t1, input.time.pixels_per_tick, 7.0, None, &mut self.grid);
         for l in self.grid.iter().filter(|l| l.kind == LineKind::Major) {
             let x = (plot.left() + input.time.tick_to_x(l.tick) as f32).round() + 0.5;
             plot_painter.vline(x, plot_outer.y_range(), Stroke::new(1.0, pal.grid_minor));
@@ -241,32 +210,21 @@ impl VelocityLane {
                 if n.start_tick < t0 {
                     return;
                 }
-                let x =
-                    ((plot.left() + input.time.tick_to_x(n.start_tick) as f32) * ppp).floor() / ppp;
+                let x = ((plot.left() + input.time.tick_to_x(n.start_tick) as f32) * ppp).floor() / ppp;
                 let v = match (preview, n.selected) {
                     (Some(p), true) => p,
                     _ => n.attrs.velocity(),
                 };
                 let y = y_of(v, plot);
-                let sp = if n.sub.0 == 0 {
-                    vp
-                } else {
-                    subs.get(&palette, n.sub.0, dark)
-                };
+                let sp = if n.sub.0 == 0 { vp } else { subs.get(&palette, n.sub.0, dark) };
                 let (mesh, color) = if n.selected {
                     (&mut selected, sp.selected_fill[usize::from(v)])
                 } else {
                     (&mut normal, sp.fill[usize::from(v)])
                 };
                 // The stem sits in the note's first pixel column.
-                mesh.add_colored_rect(
-                    Rect::from_min_max(Pos2::new(x, y), Pos2::new(x + stem_w, bottom)),
-                    color,
-                );
-                mesh.add_colored_rect(
-                    Rect::from_center_size(Pos2::new(x + stem_w * 0.5, y), Vec2::splat(5.0)),
-                    color,
-                );
+                mesh.add_colored_rect(Rect::from_min_max(Pos2::new(x, y), Pos2::new(x + stem_w, bottom)), color);
+                mesh.add_colored_rect(Rect::from_center_size(Pos2::new(x + stem_w * 0.5, y), Vec2::splat(5.0)), color);
             });
             plot_painter.add(Shape::mesh(normal));
             plot_painter.add(Shape::mesh(selected));
@@ -284,73 +242,53 @@ impl VelocityLane {
             };
             if self.key != Some(key) {
                 self.columns.clear();
-                self.columns.resize(columns, Column::default());
-                let cols = &mut self.columns;
+                self.columns.resize(columns, VelocityColumn::default());
                 let ppt = input.time.pixels_per_tick * f64::from(ppp);
                 let origin = input.time.origin_tick;
-                input.store.query(t0, t1, |_, n| {
-                    if n.start_tick < t0 {
-                        return;
-                    }
-                    let c = (((n.start_tick - origin) as f64 * ppt) as usize).min(columns - 1);
-                    let e = &mut cols[c];
-                    let v = n.attrs.velocity();
-                    e.max = e.max.max(v);
-                    e.count = e.count.saturating_add(1);
-                    e.sum = e.sum.saturating_add(u32::from(v));
-                    e.selected |= n.selected;
-                });
+                input.store.velocity_columns(
+                    t0,
+                    t1,
+                    |start| (((start - origin) as f64 * ppt) as usize).min(columns - 1),
+                    &mut self.columns,
+                );
                 self.key = Some(key);
             }
             let mut normal = Mesh::default();
             let mut selected = Mesh::default();
             let faint = |c: Color32| c.gamma_multiply(0.35);
             // v0.9 §119: selected columns at the Selection Opacity.
-            let selected_color = crate::ui::theme::note_palette(ui.ctx())
-                .selection_mix(pal.note_fill, pal.note_selected_fill);
+            let selected_color =
+                crate::ui::theme::note_palette(ui.ctx()).selection_mix(pal.note_fill, pal.note_selected_fill);
             for (c, col) in self.columns.iter().enumerate() {
                 if col.count == 0 {
                     continue;
                 }
                 let (mean, max) = match (preview, col.selected) {
                     (Some(p), true) => (p, p),
-                    _ => (col.mean(), col.max),
+                    _ => (col.sum.div_ceil(col.count).min(127) as u8, col.max),
                 };
                 let x = plot.left() + c as f32 / ppp;
-                let (mesh, color) = if col.selected {
-                    (&mut selected, selected_color)
-                } else {
-                    (&mut normal, pal.note_fill)
-                };
+                let (mesh, color) =
+                    if col.selected { (&mut selected, selected_color) } else { (&mut normal, pal.note_fill) };
                 if max > mean {
                     mesh.add_colored_rect(
-                        Rect::from_min_max(
-                            Pos2::new(x, y_of(max, plot)),
-                            Pos2::new(x + 1.0 / ppp, y_of(mean, plot)),
-                        ),
+                        Rect::from_min_max(Pos2::new(x, y_of(max, plot)), Pos2::new(x + 1.0 / ppp, y_of(mean, plot))),
                         faint(color),
                     );
                 }
                 mesh.add_colored_rect(
-                    Rect::from_min_max(
-                        Pos2::new(x, y_of(mean, plot)),
-                        Pos2::new(x + 1.0 / ppp, bottom),
-                    ),
+                    Rect::from_min_max(Pos2::new(x, y_of(mean, plot)), Pos2::new(x + 1.0 / ppp, bottom)),
                     color,
                 );
             }
             plot_painter.add(Shape::mesh(normal));
             plot_painter.add(Shape::mesh(selected));
         }
-        // Scale labels go over the stems (on a faint backing) so notes at the
-        // very start of the view do not hide them.
+        // Scale labels go over the stems (on a faint backing) so notes at the very start of the view do not hide them.
         for v in [127u8, 64, 1] {
             if plot.height() >= 40.0 || v != 64 {
-                let galley = plot_painter.layout_no_wrap(
-                    v.to_string(),
-                    small.clone(),
-                    pal.text_weak.gamma_multiply(0.8),
-                );
+                let galley =
+                    plot_painter.layout_no_wrap(v.to_string(), small.clone(), pal.text_weak.gamma_multiply(0.8));
                 let pos = Pos2::new(plot.left() + 3.0, y_of(v, plot) - galley.size().y / 2.0);
                 plot_painter.rect_filled(
                     Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(2.0, 0.0)),
@@ -361,14 +299,7 @@ impl VelocityLane {
             }
         }
         if let Some(t) = input.playhead {
-            super::render::draw_playhead(
-                &plot_painter,
-                plot_outer,
-                plot.left(),
-                &input.time,
-                pal,
-                t,
-            );
+            super::render::draw_playhead(&plot_painter, plot_outer, plot.left(), &input.time, pal, t);
         }
         // Numeric readout.
         let readout = match (preview, self.hover) {
@@ -389,31 +320,15 @@ impl VelocityLane {
 
 /// The collapsed lane: a thin header that expands the lane when clicked.
 pub fn show_collapsed(ui: &mut egui::Ui, full: Rect, pal: &Palette, label: &str) -> bool {
-    let resp = ui.interact(
-        full,
-        ui.id().with("velocity_lane_collapsed"),
-        Sense::click(),
-    );
+    let resp = ui.interact(full, ui.id().with("velocity_lane_collapsed"), Sense::click());
     let p = ui.painter_at(full);
     p.rect_filled(full, 0.0, pal.ruler_bg);
-    p.hline(
-        full.x_range(),
-        full.top() + 0.5,
-        Stroke::new(1.0, pal.panel_border),
-    );
-    let color = if resp.hovered() {
-        pal.text
-    } else {
-        pal.ruler_text
-    };
+    p.hline(full.x_range(), full.top() + 0.5, Stroke::new(1.0, pal.panel_border));
+    let color = if resp.hovered() { pal.text } else { pal.ruler_text };
     // Right-pointing triangle: "expand".
     let c = Pos2::new(full.left() + 10.0, full.center().y);
     p.add(Shape::convex_polygon(
-        vec![
-            c + Vec2::new(-2.5, -4.0),
-            c + Vec2::new(2.5, 0.0),
-            c + Vec2::new(-2.5, 4.0),
-        ],
+        vec![c + Vec2::new(-2.5, -4.0), c + Vec2::new(2.5, 0.0), c + Vec2::new(-2.5, 4.0)],
         color,
         Stroke::NONE,
     ));
@@ -456,10 +371,9 @@ mod tests {
         let ctx = egui::Context::default();
         let mut lane = VelocityLane::default();
         let full = Rect::from_min_size(Pos2::new(0.0, 600.0), Vec2::new(1280.0, 110.0));
-        for (name, ppt) in [
-            ("4 bars (exact stems)", 1200.0 / (960.0 * 16.0)),
-            ("whole song (aggregated)", 1200.0 / end as f64),
-        ] {
+        for (name, ppt) in
+            [("4 bars (exact stems)", 1200.0 / (960.0 * 16.0)), ("whole song (aggregated)", 1200.0 / end as f64)]
+        {
             let time = TimeAxis::new(0, ppt);
             let mut times = Vec::new();
             for _ in 0..3 {

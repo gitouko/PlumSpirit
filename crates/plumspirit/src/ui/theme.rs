@@ -1,14 +1,12 @@
 //! Dark / Light / System themes.
 //!
-//! Both palettes are flat desktop palettes: neutral grays, restrained separators and
-//! a muted plum accent (in the logo's purple family) used only for selection,
-//! the active track, the active tool, focus and the edit cursor. Selected notes differ
-//! from normal notes in hue *and* lightness and carry a contrasting border, so they
-//! stay distinguishable without relying on color alone.
+//! Both palettes are flat desktop palettes: neutral grays, restrained separators and a muted plum accent (in the logo's
+//! purple family) used only for selection, the active track, the active tool, focus and the edit cursor. Selected notes
+//! differ from normal notes in hue *and* lightness and carry a contrasting border, so they stay distinguishable without
+//! relying on color alone.
 //!
-//! "System" is implemented with egui's `ThemePreference::System`, which follows the
-//! operating system theme reported by the window system (winit), including live
-//! changes on Windows 10/11.
+//! "System" is implemented with egui's `ThemePreference::System`, which follows the operating system theme reported by
+//! the window system (winit), including live changes on Windows 10/11.
 
 use crate::settings::ThemeSetting;
 use egui::{Color32, CornerRadius, Margin, Stroke, Theme, ThemePreference, Vec2, epaint::Shadow};
@@ -134,6 +132,56 @@ pub const LIGHT: Palette = Palette {
     playhead: rgb(0xC0, 0x6A, 0x00),
 };
 
+/// v1.2 (Savrien: "dark theme … a big requirement for FL users"): FL Studio's slate look — blue-gray panels and roll,
+/// green notes, red-pink selected notes, orange highlights and a green playhead. It takes the dark slot (egui draws it
+/// as a dark theme); PlumSpirit's own Dark keeps its grays.
+pub const FL_DARK: Palette = Palette {
+    roll_bg: rgb(0x34, 0x42, 0x4A),
+    roll_black_row: rgb(0x2E, 0x3B, 0x42),
+    grid_sub: rgb(0x3A, 0x49, 0x52),
+    grid_minor: rgb(0x42, 0x52, 0x5B),
+    grid_major: rgb(0x5C, 0x6E, 0x77),
+    octave_line: rgb(0x4B, 0x5B, 0x64),
+    note_fill: rgb(0x86, 0xC9, 0x7E),
+    note_border: rgb(0x34, 0x5E, 0x30),
+    note_selected_fill: rgb(0xF2, 0x8C, 0x82),
+    note_selected_border: rgb(0xFF, 0xE6, 0xE2),
+    note_hover_border: rgb(0xEC, 0xF1, 0xF3),
+    note_ghost: Color32::from_rgba_premultiplied(0x48, 0x58, 0x60, 0xA0),
+    accent: rgb(0xF0, 0xA4, 0x3A),
+    accent_weak: rgb(0x5C, 0x4C, 0x36),
+    cursor_line: rgb(0xF5, 0xB6, 0x5A),
+    ruler_bg: rgb(0x2B, 0x35, 0x3B),
+    ruler_text: rgb(0xBA, 0xC5, 0xCA),
+    key_white: rgb(0xDD, 0xE3, 0xE6),
+    key_black: rgb(0x2A, 0x33, 0x38),
+    key_text: rgb(0x56, 0x63, 0x6A),
+    key_c_text: rgb(0x2B, 0x35, 0x3B),
+    key_separator: rgb(0x8F, 0x9B, 0xA1),
+    panel_bg: rgb(0x3A, 0x45, 0x4B),
+    panel_border: rgb(0x4E, 0x5A, 0x61),
+    text: rgb(0xDA, 0xE2, 0xE5),
+    text_weak: rgb(0x9A, 0xA8, 0xAE),
+    box_select_fill: Color32::from_rgba_premultiplied(0x30, 0x24, 0x0C, 0x40),
+    box_select_stroke: rgb(0xF0, 0xA4, 0x3A),
+    scrollbar_track: rgb(0x2F, 0x39, 0x3E),
+    scrollbar_thumb: rgb(0x58, 0x67, 0x6F),
+    scrollbar_thumb_hover: rgb(0x6D, 0x7D, 0x85),
+    overlay_bg: Color32::from_rgba_premultiplied(0x22, 0x2A, 0x2E, 0xE6),
+    error: rgb(0xFF, 0x7B, 0x72),
+    warning: rgb(0xF2, 0xC1, 0x4E),
+    playhead: rgb(0x7E, 0xD9, 0x57),
+};
+
+/// v1.2: which palette the dark slot uses (0 PlumSpirit Dark, 1 FL Studio Dark), set by [`apply`]. Readers that only
+/// know "dark or light" (note tiles, custom widgets) get the chosen one through [`palette`].
+static DARK_VARIANT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// v1.2: whether FL Studio Dark is the dark palette now.
+pub fn fl_dark_active() -> bool {
+    DARK_VARIANT.load(std::sync::atomic::Ordering::Relaxed) == 1
+}
+
 // ----------------------------------------------------------- track colours
 
 /// The PlumSpirit Track palette (v1.0-beta1 B1-0056, contract §009 — replaces
@@ -178,14 +226,12 @@ pub const TRACK_PALETTE: [(&str, [u8; 3], [u8; 3]); 24] = [
     ("Mars Violet", [0x9A, 0x60, 0x77], [0x7B, 0x44, 0x5A]),
 ];
 
-/// The smallest WCAG non-text contrast (1.4.11) an automatic track colour
-/// keeps against its theme's roll background — the palette and every variant
-/// beyond it (B1-0056).
+/// The smallest WCAG non-text contrast (1.4.11) an automatic track colour keeps against its theme's roll background —
+/// the palette and every variant beyond it (B1-0056).
 pub const TRACK_MIN_CONTRAST: f64 = 3.0;
 
-/// Variants used once the palette is exhausted (track ids 24, 25, …): per
-/// round, a fixed change of OKLCH lightness, chroma (scale) and hue (degrees)
-/// — lighter / deeper and slightly turned, never random.
+/// Variants used once the palette is exhausted (track ids 24, 25, …): per round, a fixed change of OKLCH lightness,
+/// chroma (scale) and hue (degrees) — lighter / deeper and slightly turned, never random.
 const TRACK_VARIANTS: [(f64, f64, f64); 6] = [
     (0.09, 0.80, 10.0),
     (-0.09, 1.00, -10.0),
@@ -197,20 +243,12 @@ const TRACK_VARIANTS: [(f64, f64, f64); 6] = [
 
 fn srgb_decode(v: u8) -> f64 {
     let x = f64::from(v) / 255.0;
-    if x <= 0.040_45 {
-        x / 12.92
-    } else {
-        ((x + 0.055) / 1.055).powf(2.4)
-    }
+    if x <= 0.040_45 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
 }
 
 fn srgb_encode(x: f64) -> u8 {
     let x = x.clamp(0.0, 1.0);
-    let v = if x <= 0.003_130_8 {
-        12.92 * x
-    } else {
-        1.055 * x.powf(1.0 / 2.4) - 0.055
-    };
+    let v = if x <= 0.003_130_8 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
     (v * 255.0).round() as u8
 }
 
@@ -266,11 +304,7 @@ fn with_contrast(rgb: [u8; 3], bg: [u8; 3], min: f64) -> [u8; 3] {
         return rgb;
     }
     let (l, a, b) = oklab(rgb);
-    let step = if wcag_luminance(bg) < 0.18 {
-        0.01
-    } else {
-        -0.01
-    };
+    let step = if wcag_luminance(bg) < 0.18 { 0.01 } else { -0.01 };
     let mut lt = l;
     for _ in 0..100 {
         lt = (lt + step).clamp(0.0, 1.0);
@@ -282,18 +316,15 @@ fn with_contrast(rgb: [u8; 3], bg: [u8; 3], min: f64) -> [u8; 3] {
     rgb
 }
 
-/// The automatic colour of track `id` (its stable id, so a track keeps its
-/// colour when tracks are moved): [`TRACK_PALETTE`] entry `id % 24`, and from
-/// id 24 on a deterministic variant of it ([`TRACK_VARIANTS`]), kept at
+/// The automatic colour of track `id` (its stable id, so a track keeps its colour when tracks are moved):
+/// [`TRACK_PALETTE`] entry `id % 24`, and from id 24 on a deterministic variant of it ([`TRACK_VARIANTS`]), kept at
 /// [`TRACK_MIN_CONTRAST`] against the theme's roll background.
 pub fn auto_track_rgb(id: u32, dark: bool) -> [u8; 3] {
-    // L-G05: the colour is a pure function of (id, dark) but costs OKLab
-    // round trips and a contrast search; with 15,000 Onion tracks it was
-    // recomputed for every ghost every frame (65 % of the frame). Track ids
-    // are small and dense, so a lazily grown table per theme holds them.
+    // L-G05: the colour is a pure function of (id, dark) but costs OKLab round trips and a contrast search; with 15,000
+    // Onion tracks it was recomputed for every ghost every frame (65 % of the frame). Track ids are small and dense, so
+    // a lazily grown table per theme holds them.
     const MAX_CACHED: usize = 1 << 18;
-    static CACHE: std::sync::RwLock<[Vec<[u8; 4]>; 2]> =
-        std::sync::RwLock::new([Vec::new(), Vec::new()]);
+    static CACHE: std::sync::RwLock<[Vec<[u8; 4]>; 2]> = std::sync::RwLock::new([Vec::new(), Vec::new()]);
     let (i, d) = (id as usize, usize::from(dark));
     if let Ok(c) = CACHE.read()
         && let Some(&[r, g, b, 1]) = c[d].get(i)
@@ -333,11 +364,9 @@ fn compute_auto_track_rgb(id: u32, dark: bool) -> [u8; 3] {
     with_contrast(from_oklab(l.clamp(0.0, 1.0), a, b), bg, TRACK_MIN_CONTRAST)
 }
 
-/// Variant `round` of `base` (round 0: `base` itself): per round a fixed
-/// change of OKLCH lightness, chroma and hue ([`TRACK_VARIANTS`], then 3° more
-/// per full cycle), lightness kept within `range` — deterministic, never
-/// random. Shared by the track colours and the Manual note palette's
-/// expansion beyond its chosen colours (v0.9 §066).
+/// Variant `round` of `base` (round 0: `base` itself): per round a fixed change of OKLCH lightness, chroma and hue
+/// ([`TRACK_VARIANTS`], then 3° more per full cycle), lightness kept within `range` — deterministic, never random.
+/// Shared by the track colours and the Manual note palette's expansion beyond its chosen colours (v0.9 §066).
 fn color_variant(base: [u8; 3], round: u32, (lo, hi): (f64, f64)) -> [u8; 3] {
     if round == 0 {
         return base;
@@ -357,9 +386,8 @@ pub fn auto_track_color(id: u32, dark: bool, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
-/// The canonical colour of a track (§096): its Track Properties colour when
-/// set, else [`auto_track_color`]. Used by the track list, the Onion chooser,
-/// Track Properties, ghost notes, graph ghosts and the keyboard.
+/// The canonical colour of a track (§096): its Track Properties colour when set, else [`auto_track_color`]. Used by the
+/// track list, the Onion chooser, Track Properties, ghost notes, graph ghosts and the keyboard.
 pub fn track_color(id: u32, custom: Option<[u8; 3]>, dark: bool, alpha: u8) -> Color32 {
     match custom {
         Some([r, g, b]) => Color32::from_rgba_unmultiplied(r, g, b, alpha),
@@ -367,20 +395,17 @@ pub fn track_color(id: u32, custom: Option<[u8; 3]>, dark: bool, alpha: u8) -> C
     }
 }
 
-/// How a source's notes are coloured — the one note-colour resolver (§096,
-/// §125; v0.9 §068 with the [`NotePalette`]) shared by the Piano Roll (exact
-/// and dense), Onion Skin and the live keyboard.
+/// How a source's notes are coloured — the one note-colour resolver (§096, §125; v0.9 §068 with the [`NotePalette`])
+/// shared by the Piano Roll (exact and dense), Onion Skin and the live keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoteTint {
     /// The active track as the Piano Roll draws it: subchannel colours.
     Subchannels,
-    /// Any other track: its Track colour turned to each subchannel's hue
-    /// ([`ghost_tints`]).
+    /// Any other track: its Track colour turned to each subchannel's hue ([`ghost_tints`]).
     Track([u8; 3]),
-    /// v0.9 (V09-S17): the MIDI Player's identity colour of the track whose
-    /// subchannel 0 is palette id `base` and which has `count` subchannel
-    /// ids — palette id `base + sub mod count` at full saturation, never
-    /// shaded by velocity (`docs/PLAYER.md` P7, `dense::PlayedColors`).
+    /// v0.9 (V09-S17): the MIDI Player's identity colour of the track whose subchannel 0 is palette id `base` and which
+    /// has `count` subchannel ids — palette id `base + sub mod count` at full saturation, never shaded by velocity
+    /// (`docs/PLAYER.md` P7, `dense::PlayedColors`).
     Played { base: u32, count: u32 },
 }
 
@@ -406,46 +431,30 @@ pub struct NoteColors {
 
 impl NoteColors {
     /// Colour of a note of `tint`, subchannel `sub`, `velocity`.
-    pub fn get(
-        &mut self,
-        palette: &NotePalette,
-        tint: NoteTint,
-        sub: u32,
-        velocity: u8,
-        dark: bool,
-    ) -> Color32 {
+    pub fn get(&mut self, palette: &NotePalette, tint: NoteTint, sub: u32, velocity: u8, dark: bool) -> Color32 {
         match tint {
-            NoteTint::Subchannels => {
-                self.subs.get(palette, sub, dark).fill[usize::from(velocity.min(127))]
-            }
-            NoteTint::Track([r, g, b]) => {
-                self.ghosts
-                    .get_with_alpha(palette, Color32::from_rgb(r, g, b), sub, 255)
-                    [usize::from(velocity.min(127) >> 3)]
-            }
+            NoteTint::Subchannels => self.subs.get(palette, sub, dark).fill[usize::from(velocity.min(127))],
+            NoteTint::Track([r, g, b]) => self.ghosts.get_with_alpha(palette, Color32::from_rgb(r, g, b), sub, 255)
+                [usize::from(velocity.min(127) >> 3)],
             NoteTint::Played { base, count } => {
-                let f = palette
-                    .entry(base.saturating_add(sub % count.max(1)), 127, dark)
-                    .fill;
+                let f = palette.entry(base.saturating_add(sub % count.max(1)), 127, dark).fill;
                 Color32::from_rgb(f.r(), f.g(), f.b())
             }
         }
     }
 }
 
-/// Outline colour at `darkness` percent (§121): 0 % total white, 50 % the
-/// source colour itself, 100 % total black (the engine's one implementation,
-/// shared with the dense tiles). Not an opacity.
+/// Outline colour at `darkness` percent (§121): 0 % total white, 50 % the source colour itself, 100 % total black (the
+/// engine's one implementation, shared with the dense tiles). Not an opacity.
 pub fn outline_shade(rgb: [u8; 3], darkness: u8) -> [u8; 3] {
     plumspirit_engine::view::tiles::outline_shade(rgb, darkness)
 }
 
 // ----------------------------------------------------------- velocity colours
 
-/// Saturation of velocity 1 and 127 (HSV). v0.9 §181 (Kiva-level clarity:
-/// high saturation): Black MIDI is often all velocity 1, so velocity only
-/// shades the colour gently and velocity 1 stays strongly coloured (v0.4 –
-/// v0.8 used 0.30, a pastel).
+/// Saturation of velocity 1 and 127 (HSV). v0.9 §181 (Kiva-level clarity: high saturation): Black MIDI is often all
+/// velocity 1, so velocity only shades the colour gently and velocity 1 stays strongly coloured (v0.4 – v0.8 used 0.30,
+/// a pastel).
 pub const MIN_NOTE_SATURATION: f32 = 0.62;
 pub const MAX_NOTE_SATURATION: f32 = 0.90;
 /// Selected notes keep more colour at low velocity so their hue stays obvious.
@@ -460,8 +469,7 @@ pub struct VelocityPalette {
     pub fill: [Color32; 128],
     pub border: [Color32; 128],
     pub selected_fill: [Color32; 128],
-    /// v0.9 §119: selected notes' borders and muted fills at the Selection
-    /// Opacity (looked up, never blended per note).
+    /// v0.9 §119: selected notes' borders and muted fills at the Selection Opacity (looked up, never blended per note).
     pub selected_border: [Color32; 128],
     pub selected_muted_fill: [Color32; 128],
 }
@@ -514,11 +522,9 @@ pub fn velocity_saturation(velocity: u8, lo: f32) -> f32 {
 pub struct NoteEntry {
     pub fill: Color32,
     pub border: Color32,
-    /// Fill of a selected note: the selection overlay at the palette's
-    /// Selection Opacity (v0.9 §119) over `fill`.
+    /// Fill of a selected note: the selection overlay at the palette's Selection Opacity (v0.9 §119) over `fill`.
     pub selected_fill: Color32,
-    /// Border of a selected note (the selection border at that opacity over
-    /// `border`).
+    /// Border of a selected note (the selection border at that opacity over `border`).
     pub selected_border: Color32,
     /// Fill of a selected muted note (premultiplied, translucent): the
     /// overlay over the hollow ghost fill of muted notes.
@@ -551,9 +557,8 @@ impl TrackColorMode {
     }
 }
 
-/// Rebuilt on document structure / preference changes, never per note. The
-/// order is every musical Track in document order, including nested Subtracks;
-/// Conductor and Folder headers are not musical Tracks and consume no slot.
+/// Rebuilt on document structure / preference changes, never per note. The order is every musical Track in document
+/// order, including nested Subtracks; Conductor and Folder headers are not musical Tracks and consume no slot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrackPalette {
     mode: TrackColorMode,
@@ -566,18 +571,8 @@ impl TrackPalette {
         if mode == TrackColorMode::Curated {
             return Self::default();
         }
-        let indices = ids
-            .into_iter()
-            .enumerate()
-            .map(|(i, id)| (id, i as u32))
-            .collect();
-        Self {
-            mode,
-            indices,
-            manual: Vec::new(),
-            key: 0,
-        }
-        .with_manual(&[])
+        let indices = ids.into_iter().enumerate().map(|(i, id)| (id, i as u32)).collect();
+        Self { mode, indices, manual: Vec::new(), key: 0 }.with_manual(&[])
     }
     pub fn with_manual(mut self, colors: &[[u8; 3]]) -> Self {
         if self.mode == TrackColorMode::Curated {
@@ -657,11 +652,7 @@ pub enum NoteColorMode {
 }
 
 impl NoteColorMode {
-    pub const ALL: [NoteColorMode; 3] = [
-        NoteColorMode::RandomBySeed,
-        NoteColorMode::Manual,
-        NoteColorMode::Rainbow16,
-    ];
+    pub const ALL: [NoteColorMode; 3] = [NoteColorMode::RandomBySeed, NoteColorMode::Manual, NoteColorMode::Rainbow16];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -698,9 +689,8 @@ pub struct NoteColorPrefs {
 }
 
 impl NoteColorPrefs {
-    /// The Manual colours a reset gives: subchannels 1–16 of PlumSpirit's own
-    /// palette as dark-theme velocity-127 notes, so switching to Manual
-    /// changes nothing until a colour is picked.
+    /// The Manual colours a reset gives: subchannels 1–16 of PlumSpirit's own palette as dark-theme velocity-127 notes,
+    /// so switching to Manual changes nothing until a colour is picked.
     pub fn default_manual() -> Vec<[u8; 3]> {
         let p = NotePalette::default();
         (0..MANUAL_NOTE_COLORS as u32)
@@ -711,28 +701,20 @@ impl NoteColorPrefs {
             .collect()
     }
 
-    /// The colours Manual mode uses: the chosen ones (at most 16), or the
-    /// defaults when none are stored.
+    /// The colours Manual mode uses: the chosen ones (at most 16), or the defaults when none are stored.
     pub fn manual_colors(&self) -> Vec<[u8; 3]> {
         if self.manual.is_empty() {
             Self::default_manual()
         } else {
-            self.manual
-                .iter()
-                .take(MANUAL_NOTE_COLORS)
-                .copied()
-                .collect()
+            self.manual.iter().take(MANUAL_NOTE_COLORS).copied().collect()
         }
     }
 }
 
-/// The resolved note palette — the one canonical note-colour resolver (v0.9
-/// §068): every note colour (Piano Roll exact and dense, Onion, keyboard,
-/// swatches; the Track List, Player and clip previews use it too) is
-/// [`NotePalette::entry`] or a ghost tint turned by
-/// [`NotePalette::hue_offset`]. The app keeps the current one in the egui
-/// context ([`set_note_palette`] / [`note_palette`]); caches key on
-/// [`NotePalette::key`].
+/// The resolved note palette — the one canonical note-colour resolver (v0.9 §068): every note colour (Piano Roll exact
+/// and dense, Onion, keyboard, swatches; the Track List, Player and clip previews use it too) is [`NotePalette::entry`]
+/// or a ghost tint turned by [`NotePalette::hue_offset`]. The app keeps the current one in the egui context
+/// ([`set_note_palette`] / [`note_palette`]); caches key on [`NotePalette::key`].
 #[derive(Clone, Debug)]
 pub struct NotePalette {
     prefs: NoteColorPrefs,
@@ -835,13 +817,7 @@ impl NotePalette {
     pub fn track_color(&self, id: u32, custom: Option<[u8; 3]>, dark: bool, alpha: u8) -> Color32 {
         self.tracks.color(id, custom, dark, alpha)
     }
-    pub fn track_tint(
-        &self,
-        id: u32,
-        custom: Option<[u8; 3]>,
-        active: bool,
-        dark: bool,
-    ) -> NoteTint {
+    pub fn track_tint(&self, id: u32, custom: Option<[u8; 3]>, active: bool, dark: bool) -> NoteTint {
         if self.tracks.mode == TrackColorMode::Curated {
             return NoteTint::of(id, custom, active, dark);
         }
@@ -853,9 +829,8 @@ impl NotePalette {
         }
     }
 
-    /// The same colours with Selection Opacity `percent` (0–100; v0.9 §119):
-    /// how strongly selected notes take the selected-note treatment.
-    /// Independent of the Onion ghost opacity (§187).
+    /// The same colours with Selection Opacity `percent` (0–100; v0.9 §119): how strongly selected notes take the
+    /// selected-note treatment. Independent of the Onion ghost opacity (§187).
     #[must_use]
     pub fn with_selection(mut self, percent: u8) -> NotePalette {
         self.selection = percent.min(100);
@@ -870,34 +845,27 @@ impl NotePalette {
         self
     }
 
-    /// `full` (a selected-note colour at 100 %) over `base` (the same thing
-    /// unselected) at this palette's Selection Opacity — for selected
-    /// colours that are not per subchannel (velocity lane columns).
+    /// `full` (a selected-note colour at 100 %) over `base` (the same thing unselected) at this palette's Selection
+    /// Opacity — for selected colours that are not per subchannel (velocity lane columns).
     pub fn selection_mix(&self, base: Color32, full: Color32) -> Color32 {
         mix(base, full, f32::from(self.selection) / 100.0)
     }
 
-    /// v1.0-beta1 B1-0092 — the one final-stage selected / previewed look
-    /// of a note of subchannel palette `sp` at `velocity`: its selected fill
-    /// and border at this palette's Selection Opacity. Every selection, tool
-    /// Preview, drag and gesture draws through it (or through
-    /// [`Self::selection_paint`] where no subchannel colour applies), so the
-    /// user's opacity never reverts to a default for some tools.
+    /// v1.0-beta1 B1-0092 — the one final-stage selected / previewed look of a note of subchannel palette `sp` at
+    /// `velocity`: its selected fill and border at this palette's Selection Opacity. Every selection, tool Preview,
+    /// drag and gesture draws through it (or through [`Self::selection_paint`] where no subchannel colour applies), so
+    /// the user's opacity never reverts to a default for some tools.
     pub fn selected_paint(sp: &VelocityPalette, velocity: u8) -> (Color32, Color32) {
         let v = usize::from(velocity.min(127));
         (sp.selected_fill[v], sp.selected_border[v])
     }
 
-    /// The same treatment without a subchannel colour (a note being drawn,
-    /// notes about to be pasted / inserted, aggregated preview coverage):
-    /// the plain note look of `p` with the selected look over it at the
-    /// Selection Opacity.
+    /// The same treatment without a subchannel colour (a note being drawn, notes about to be pasted / inserted,
+    /// aggregated preview coverage): the plain note look of `p` with the selected look over it at the Selection
+    /// Opacity.
     pub fn selection_paint(&self, p: &Palette) -> (Color32, Color32) {
         let o = f32::from(self.selection) / 100.0;
-        (
-            mix(p.note_fill, p.note_selected_fill, o),
-            mix(p.note_border, p.note_selected_border, o),
-        )
+        (mix(p.note_fill, p.note_selected_fill, o), mix(p.note_border, p.note_selected_border, o))
     }
 
     /// Changes whenever the colours change (cache key).
@@ -918,23 +886,15 @@ impl NotePalette {
             return subchannel_hue_offset(id);
         }
         let phase = unit(mix64(seed));
-        let jitter = (unit(mix64(
-            seed ^ u64::from(id)
-                .wrapping_add(1)
-                .wrapping_mul(0xA24B_AED4_963E_E407),
-        )) - 0.5)
-            * 0.07;
+        let jitter =
+            (unit(mix64(seed ^ u64::from(id).wrapping_add(1).wrapping_mul(0xA24B_AED4_963E_E407))) - 0.5) * 0.07;
         (phase + id as f32 * GOLDEN_TURN + jitter).rem_euclid(1.0)
     }
 
     /// Which of the three brightness steps subchannel `id` takes (seed 0:
     /// the v0.5 pattern, steps change every five subchannels).
     fn seeded_step(&self, id: u32) -> usize {
-        let rot = if self.prefs.seed == 0 {
-            0
-        } else {
-            (mix64(self.prefs.seed.rotate_left(17)) % 3) as u32
-        };
+        let rot = if self.prefs.seed == 0 { 0 } else { (mix64(self.prefs.seed.rotate_left(17)) % 3) as u32 };
         ((id / 5 + rot) % 3) as usize
     }
 
@@ -948,17 +908,9 @@ impl NotePalette {
             return SubBase::Rgb(manual_variant(c, id / n));
         }
         if self.is_default() && id == 0 {
-            return SubBase::Theme {
-                hue: 0.0,
-                step: 0.0,
-                main: true,
-            };
+            return SubBase::Theme { hue: 0.0, step: 0.0, main: true };
         }
-        SubBase::Theme {
-            hue: self.seeded_hue(id),
-            step: [0.0f32, -0.08, 0.06][self.seeded_step(id)],
-            main: false,
-        }
+        SubBase::Theme { hue: self.seeded_hue(id), step: [0.0f32, -0.08, 0.06][self.seeded_step(id)], main: false }
     }
 
     /// The colour of subchannel `id` as an opaque RGB swatch (a velocity-127
@@ -969,10 +921,8 @@ impl NotePalette {
         [c.r(), c.g(), c.b()]
     }
 
-    /// Fill, border and selected fill of a note of subchannel `id` at
-    /// `velocity` (the exact renderer's colours; the dense tiles use the
-    /// same entries). Velocity shades the saturation; velocity 1 stays
-    /// clearly coloured.
+    /// Fill, border and selected fill of a note of subchannel `id` at `velocity` (the exact renderer's colours; the
+    /// dense tiles use the same entries). Velocity shades the saturation; velocity 1 stays clearly coloured.
     pub fn entry(&self, id: u32, velocity: u8, dark: bool) -> NoteEntry {
         let p = if dark { &DARK } else { &LIGHT };
         let (fill, border, full) = self.full_entry(id, velocity, p);
@@ -998,11 +948,7 @@ impl NotePalette {
         let sel = velocity_saturation(velocity, MIN_SELECTED_SATURATION);
         match self.base(id) {
             // The main subchannel keeps the v0.4 note colours exactly.
-            SubBase::Theme { main: true, .. } => (
-                from_hsv(h, sat, v),
-                from_hsv(hb, sat, vb),
-                from_hsv(hs, sel, vs),
-            ),
+            SubBase::Theme { main: true, .. } => (from_hsv(h, sat, v), from_hsv(hb, sat, vb), from_hsv(hs, sel, vs)),
             SubBase::Theme { hue, step, .. } => {
                 let hue = h + hue;
                 // Selection must stay obvious whatever the hue (Section 032):
@@ -1022,11 +968,7 @@ impl NotePalette {
                 let k = sat / MAX_NOTE_SATURATION;
                 let ks = sel / MAX_NOTE_SATURATION;
                 // At full velocity the note is exactly the chosen colour.
-                let fill = if velocity >= 127 {
-                    c
-                } else {
-                    from_hsv(hc, sc * k, vc)
-                };
+                let fill = if velocity >= 127 { c } else { from_hsv(hc, sc * k, vc) };
                 // The theme's border / fill brightness ratio keeps the frame.
                 let border = from_hsv(hc, sc * k, (vc * vb / v.max(0.01)).clamp(0.1, 1.0));
                 let base = from_hsv(hc, sc * ks, vc);
@@ -1035,9 +977,8 @@ impl NotePalette {
         }
     }
 
-    /// Hue offset (fraction of a turn) of subchannel `id` from subchannel 1:
-    /// how a ghost track's colour turns per subchannel (Onion, other
-    /// tracks), so ghosts follow the same palette.
+    /// Hue offset (fraction of a turn) of subchannel `id` from subchannel 1: how a ghost track's colour turns per
+    /// subchannel (Onion, other tracks), so ghosts follow the same palette.
     pub fn hue_offset(&self, id: u32) -> f32 {
         match (self.base(id), self.base(0)) {
             (SubBase::Rgb(a), SubBase::Rgb(b)) => {
@@ -1064,10 +1005,9 @@ impl NotePalette {
     }
 }
 
-/// The colour of Manual subchannel `id` = chosen colour `c` in round
-/// `round` (0: `c` itself). Later rounds are [`color_variant`]s, kept apart
-/// from `c` even for greys at the lightness limits — subchannel 17 never
-/// repeats colour 1 (§066).
+/// The colour of Manual subchannel `id` = chosen colour `c` in round `round` (0: `c` itself). Later rounds are
+/// [`color_variant`]s, kept apart from `c` even for greys at the lightness limits — subchannel 17 never repeats colour
+/// 1 (§066).
 fn manual_variant(c: [u8; 3], round: u32) -> [u8; 3] {
     const RANGE: (f64, f64) = (0.30, 0.92);
     let v = color_variant(c, round, RANGE);
@@ -1088,38 +1028,29 @@ pub fn default_note_palette() -> &'static NotePalette {
     P.get_or_init(NotePalette::default)
 }
 
-/// Stores the note palette in the context (the app does this when the
-/// preferences change and at startup).
+/// Stores the note palette in the context (the app does this when the preferences change and at startup).
 pub fn set_note_palette(ctx: &egui::Context, palette: std::sync::Arc<NotePalette>) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("plumspirit-note-palette"), palette));
 }
 
 /// The current note palette (PlumSpirit's own when none was set).
 pub fn note_palette(ctx: &egui::Context) -> std::sync::Arc<NotePalette> {
-    ctx.data(|d| {
-        d.get_temp::<std::sync::Arc<NotePalette>>(egui::Id::new("plumspirit-note-palette"))
-    })
-    .unwrap_or_default()
+    ctx.data(|d| d.get_temp::<std::sync::Arc<NotePalette>>(egui::Id::new("plumspirit-note-palette")))
+        .unwrap_or_default()
 }
 
 /// Golden angle as a fraction of a turn: consecutive subchannel numbers get hues
 /// that never fall into a short repeating cycle.
 const GOLDEN_TURN: f32 = 0.381_966_02;
 
-/// Hue offset (fraction of a turn) of PlumSpirit subchannel `id` from the theme's
-/// note hue in PlumSpirit's own palette. The main subchannel (0) keeps the v0.4
-/// note colour exactly.
+/// Hue offset (fraction of a turn) of PlumSpirit subchannel `id` from the theme's note hue in PlumSpirit's own palette.
+/// The main subchannel (0) keeps the v0.4 note colour exactly.
 pub fn subchannel_hue_offset(id: u32) -> f32 {
-    if id == 0 {
-        0.0
-    } else {
-        (id as f32 * GOLDEN_TURN).fract()
-    }
+    if id == 0 { 0.0 } else { (id as f32 * GOLDEN_TURN).fract() }
 }
 
-/// Velocity palette of subchannel `id`: the palette's colour of the
-/// subchannel shaded by velocity (saturation; velocity 1 stays clearly
-/// coloured).
+/// Velocity palette of subchannel `id`: the palette's colour of the subchannel shaded by velocity (saturation; velocity
+/// 1 stays clearly coloured).
 pub fn build_sub_palette(palette: &NotePalette, id: u32, dark: bool) -> VelocityPalette {
     let mut out = VelocityPalette {
         fill: [Color32::BLACK; 128],
@@ -1140,8 +1071,7 @@ pub fn build_sub_palette(palette: &NotePalette, id: u32, dark: bool) -> Velocity
     out
 }
 
-/// Linear blend of two opaque colours (`t` = share of `b`; exactly `a` at 0
-/// and `b` at 1).
+/// Linear blend of two opaque colours (`t` = share of `b`; exactly `a` at 0 and `b` at 1).
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
@@ -1151,12 +1081,7 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 /// compositing of an overlay of opacity `t` (exactly `a` at 0, `b` at 1).
 fn lerp_premultiplied(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
-    Color32::from_rgba_premultiplied(
-        l(a.r(), b.r()),
-        l(a.g(), b.g()),
-        l(a.b(), b.b()),
-        l(a.a(), b.a()),
-    )
+    Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
 }
 
 /// Per-frame cache of subchannel palettes (built only for subchannels that are
@@ -1175,9 +1100,7 @@ impl SubPalettes {
             self.dark = dark;
             self.key = palette.key();
         }
-        self.map
-            .entry(id)
-            .or_insert_with(|| Box::new(build_sub_palette(palette, id, dark)))
+        self.map.entry(id).or_insert_with(|| Box::new(build_sub_palette(palette, id, dark)))
     }
 }
 
@@ -1186,11 +1109,10 @@ pub fn subchannel_color(palette: &NotePalette, id: u32, dark: bool) -> Color32 {
     palette.entry(id, 100, dark).fill
 }
 
-/// Ghost (Onion Skin) colours of one source track and subchannel, by velocity
-/// bucket (`velocity >> 3`): the track's ghost tint turned by the palette's
-/// hue offset of the subchannel (the main subchannel keeps the tint exactly),
-/// with velocity controlling saturation more gently than on active notes so
-/// faint ghosts stay readable. Opaque; the caller applies the Onion opacity.
+/// Ghost (Onion Skin) colours of one source track and subchannel, by velocity bucket (`velocity >> 3`): the track's
+/// ghost tint turned by the palette's hue offset of the subchannel (the main subchannel keeps the tint exactly), with
+/// velocity controlling saturation more gently than on active notes so faint ghosts stay readable. Opaque; the caller
+/// applies the Onion opacity.
 pub fn ghost_tints(palette: &NotePalette, track_tint: Color32, sub: u32) -> [Color32; 16] {
     let hsv = to_hsv(track_tint);
     let mut out = [Color32::BLACK; 16];
@@ -1200,35 +1122,24 @@ pub fn ghost_tints(palette: &NotePalette, track_tint: Color32, sub: u32) -> [Col
     out
 }
 
-/// Entry `band` (velocity band 0–15) of [`ghost_tints`] alone — the same
-/// colour, without computing the other fifteen (v0.8 §256: building the
-/// colour tables of 2,000 Onion sources computed 16× too many colours).
+/// Entry `band` (velocity band 0–15) of [`ghost_tints`] alone — the same colour, without computing the other fifteen
+/// (v0.8 §256: building the colour tables of 2,000 Onion sources computed 16× too many colours).
 pub fn ghost_tint(palette: &NotePalette, track_tint: Color32, sub: u32, band: usize) -> Color32 {
     ghost_tint_hsv(palette, to_hsv(track_tint), sub, band)
 }
 
-fn ghost_tint_hsv(
-    palette: &NotePalette,
-    (h, s, v): (f32, f32, f32),
-    sub: u32,
-    band: usize,
-) -> Color32 {
+fn ghost_tint_hsv(palette: &NotePalette, (h, s, v): (f32, f32, f32), sub: u32, band: usize) -> Color32 {
     let hue = h + palette.hue_offset(sub);
     let step = palette.ghost_step(sub);
     let vel = (band.min(15) * 8 + 7).min(127) as u8;
     let f = velocity_saturation(vel, MIN_GHOST_SATURATION) / MAX_NOTE_SATURATION;
-    let full = note_tone(from_hsv(
-        hue,
-        s.clamp(0.0, 1.0),
-        (v + step).clamp(0.15, 1.0),
-    ));
+    let full = note_tone(from_hsv(hue, s.clamp(0.0, 1.0), (v + step).clamp(0.15, 1.0)));
     ghost_velocity(full, f)
 }
 
-/// A toned full-velocity ghost fill shaded for a lower velocity: its OKLab
-/// chroma scaled by `f` (same lightness and hue, always inside the gamut).
-/// Shading before [`note_tone`] was lost for saturated track colours
-/// (B1-0056), whose toned fill clips at the gamut edge at every velocity.
+/// A toned full-velocity ghost fill shaded for a lower velocity: its OKLab chroma scaled by `f` (same lightness and
+/// hue, always inside the gamut). Shading before [`note_tone`] was lost for saturated track colours (B1-0056), whose
+/// toned fill clips at the gamut edge at every velocity.
 fn ghost_velocity(full: Color32, f: f32) -> Color32 {
     if f >= 1.0 {
         return full;
@@ -1245,34 +1156,23 @@ pub const NOTE_TONE_MAX_L: f64 = 0.66;
 const NOTE_TONE_GAIN: f64 = 1.25;
 const NOTE_TONE_MAX_C: f64 = 0.16;
 
-/// A track colour as a Piano Roll note fill (v1.0-beta1 B1-0153, contract
-/// §022-A, image13 against Domino): the same hue, lightness at most
-/// [`NOTE_TONE_MAX_L`], chroma a little stronger but never neon — the dark
-/// theme's pastel swatches (OKLCH L 0.5–0.9) stacked into opaque ghosts
-/// were the washed-out, overbright dense picture. Greys stay grey.
+/// A track colour as a Piano Roll note fill (v1.0-beta1 B1-0153, contract §022-A, image13 against Domino): the same
+/// hue, lightness at most [`NOTE_TONE_MAX_L`], chroma a little stronger but never neon — the dark theme's pastel
+/// swatches (OKLCH L 0.5–0.9) stacked into opaque ghosts were the washed-out, overbright dense picture. Greys stay
+/// grey.
 pub fn note_tone(c: Color32) -> Color32 {
     let (l, a, b) = oklab([c.r(), c.g(), c.b()]);
     let ch = a.hypot(b);
-    let k = if ch > 1e-9 {
-        (ch * NOTE_TONE_GAIN).min(NOTE_TONE_MAX_C.max(ch)) / ch
-    } else {
-        1.0
-    };
+    let k = if ch > 1e-9 { (ch * NOTE_TONE_GAIN).min(NOTE_TONE_MAX_C.max(ch)) / ch } else { 1.0 };
     let lt = l.min(NOTE_TONE_MAX_L);
-    // Out of the sRGB gamut the channels clip and the colour turns lighter:
-    // then keep the chroma as it was.
+    // Out of the sRGB gamut the channels clip and the colour turns lighter: then keep the chroma as it was.
     let boosted = from_oklab(lt, a * k, b * k);
-    let [r, g, bb] = if oklab(boosted).0 <= lt + 0.005 {
-        boosted
-    } else {
-        from_oklab(lt, a, b)
-    };
+    let [r, g, bb] = if oklab(boosted).0 <= lt + 0.005 { boosted } else { from_oklab(lt, a, b) };
     Color32::from_rgb(r, g, bb)
 }
 
-/// Per-view cache of [`ghost_tints`] with the Onion opacity already applied,
-/// keyed by (track tint, opacity, subchannel) for one note palette; bounded.
-/// Drawing a ghost note is then one table lookup (no colour maths per note).
+/// Per-view cache of [`ghost_tints`] with the Onion opacity already applied, keyed by (track tint, opacity, subchannel)
+/// for one note palette; bounded. Drawing a ghost note is then one table lookup (no colour maths per note).
 #[derive(Default)]
 pub struct GhostTints {
     key: u64,
@@ -1282,21 +1182,14 @@ pub struct GhostTints {
 impl GhostTints {
     /// The same tints with opacity `alpha` (0–255) applied.
     pub fn get_with_alpha(
-        &mut self,
-        palette: &NotePalette,
-        track_tint: Color32,
-        sub: u32,
-        alpha: u8,
+        &mut self, palette: &NotePalette, track_tint: Color32, sub: u32, alpha: u8,
     ) -> &[Color32; 16] {
         if self.map.len() > 4096 || palette.key() != self.key {
             self.map.clear();
             self.key = palette.key();
         }
         let [r, g, b, _] = track_tint.to_array();
-        let key = (
-            u32::from(r) << 24 | u32::from(g) << 16 | u32::from(b) << 8 | u32::from(alpha),
-            sub,
-        );
+        let key = (u32::from(r) << 24 | u32::from(g) << 16 | u32::from(b) << 8 | u32::from(alpha), sub);
         self.map.entry(key).or_insert_with(|| {
             let mut row = ghost_tints(palette, Color32::from_rgb(r, g, b), sub);
             if alpha != 255 {
@@ -1309,26 +1202,21 @@ impl GhostTints {
     }
 }
 
-/// The velocity palette of the main subchannel (built on first use per note
-/// palette and theme, then shared).
+/// The velocity palette of the main subchannel (built on first use per note palette and theme, then shared).
 pub fn velocity_palette(palette: &NotePalette, dark: bool) -> std::sync::Arc<VelocityPalette> {
     use std::sync::{Arc, Mutex, OnceLock};
     type Cache = std::collections::HashMap<(u64, bool), Arc<VelocityPalette>>;
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    let mut map = CACHE
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut map = CACHE.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if map.len() > 64 {
         map.clear();
     }
-    map.entry((palette.key(), dark))
-        .or_insert_with(|| Arc::new(build_sub_palette(palette, 0, dark)))
-        .clone()
+    map.entry((palette.key(), dark)).or_insert_with(|| Arc::new(build_sub_palette(palette, 0, dark))).clone()
 }
 
 pub fn palette(theme: Theme) -> &'static Palette {
     match theme {
+        Theme::Dark if fl_dark_active() => &FL_DARK,
         Theme::Dark => &DARK,
         Theme::Light => &LIGHT,
     }
@@ -1345,11 +1233,7 @@ struct UiPalettes([Palette; 2]);
 fn accent_palette(theme: Theme, accent: Option<[u8; 3]>) -> Palette {
     let mut p = *palette(theme);
     if let Some(c) = accent.filter(|c| *c != DEFAULT_UI_ACCENT) {
-        let bg = if theme == Theme::Dark {
-            p.panel_bg
-        } else {
-            p.ruler_bg
-        };
+        let bg = if theme == Theme::Dark { p.panel_bg } else { p.ruler_bg };
         let c = with_contrast(c, [bg.r(), bg.g(), bg.b()], 4.5);
         p.accent = Color32::from_rgb(c[0], c[1], c[2]);
         p.accent_weak = mix(p.panel_bg, p.accent, 0.16);
@@ -1365,10 +1249,7 @@ fn accent_palette(theme: Theme, accent: Option<[u8; 3]>) -> Palette {
 pub fn ui_palette(ctx: &egui::Context) -> Palette {
     let theme = ctx.theme();
     ctx.data(|d| d.get_temp::<UiPalettes>(egui::Id::new("plumspirit-ui-palettes")))
-        .map_or_else(
-            || *palette(theme),
-            |p| p.0[usize::from(theme == Theme::Light)],
-        )
+        .map_or_else(|| *palette(theme), |p| p.0[usize::from(theme == Theme::Light)])
 }
 
 pub fn preference(setting: ThemeSetting) -> ThemePreference {
@@ -1376,6 +1257,7 @@ pub fn preference(setting: ThemeSetting) -> ThemePreference {
         ThemeSetting::Dark => ThemePreference::Dark,
         ThemeSetting::Light => ThemePreference::Light,
         ThemeSetting::System => ThemePreference::System,
+        ThemeSetting::FlDark => ThemePreference::Dark,
     }
 }
 
@@ -1385,9 +1267,8 @@ pub mod size {
     pub const SMALL: f32 = 11.5;
     pub const EMPHASIS: f32 = 14.5;
     pub const TITLE: f32 = 22.0;
-    /// B1-0069: the smallest hit target of a control, in points (scaled with
-    /// the UI scale). Smaller painted marks get a hit rectangle at least this
-    /// big, or an equivalent full-size control elsewhere (WCAG 2.5.8).
+    /// B1-0069: the smallest hit target of a control, in points (scaled with the UI scale). Smaller painted marks get a
+    /// hit rectangle at least this big, or an equivalent full-size control elsewhere (WCAG 2.5.8).
     pub const MIN_TARGET: f32 = 18.0;
     /// B1-0069: width of the keyboard-focus ring (accent colour).
     pub const FOCUS_STROKE: f32 = 2.0;
@@ -1400,9 +1281,8 @@ pub mod space {
     pub const SECTION: f32 = 12.0;
 }
 
-/// B2-F04: the corner radius of every container, control, popup and canvas
-/// frame PlumSpirit draws — square. (Semantically round shapes — a slider's
-/// knob, a radio button, circular generator art — are circles, not rounded
+/// B2-F04: the corner radius of every container, control, popup and canvas frame PlumSpirit draws — square.
+/// (Semantically round shapes — a slider's knob, a radio button, circular generator art — are circles, not rounded
 /// rectangles, and keep their shape.)
 pub const CORNER: CornerRadius = CornerRadius::ZERO;
 
@@ -1419,8 +1299,7 @@ fn visuals_for(theme: Theme, high_contrast: bool) -> egui::Visuals {
     // popups, tooltips (egui's popup frames read these), every widget state.
     v.window_corner_radius = CORNER;
     v.menu_corner_radius = CORNER;
-    // B1-0055: flat surfaces — a short, faint drop only to lift floating
-    // windows off the canvas, no soft glow.
+    // B1-0055: flat surfaces — a short, faint drop only to lift floating windows off the canvas, no soft glow.
     v.window_shadow = Shadow {
         offset: [0, 1],
         blur: 3,
@@ -1443,10 +1322,7 @@ fn visuals_for(theme: Theme, high_contrast: bool) -> egui::Visuals {
     v.error_fg_color = p.error;
     v.warn_fg_color = p.warning;
     for w in [
-        &mut v.widgets.noninteractive,
-        &mut v.widgets.inactive,
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
+        &mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
         w.corner_radius = CORNER;
@@ -1454,21 +1330,36 @@ fn visuals_for(theme: Theme, high_contrast: bool) -> egui::Visuals {
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.panel_border);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
-    // Hover: a 1 px accent outline. Keyboard focus (egui draws focused
-    // widgets with the `active` look) and presses: the 2 px focus ring
-    // (B1-0069).
+    // Hover: a 1 px accent outline. Keyboard focus (egui draws focused widgets with the `active` look) and presses: the
+    // 2 px focus ring (B1-0069).
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.accent);
     v.widgets.active.bg_stroke = Stroke::new(size::FOCUS_STROKE, p.accent);
+    if theme == Theme::Dark && fl_dark_active() {
+        // v1.2: FL Studio Dark's controls in its own slate, not egui's grays.
+        let fill = mix(p.panel_bg, p.text, 0.10);
+        let hover = mix(p.panel_bg, p.text, 0.18);
+        v.widgets.noninteractive.bg_fill = p.panel_bg;
+        v.widgets.noninteractive.weak_bg_fill = p.panel_bg;
+        v.widgets.inactive.bg_fill = fill;
+        v.widgets.inactive.weak_bg_fill = fill;
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, p.panel_border);
+        v.widgets.hovered.bg_fill = hover;
+        v.widgets.hovered.weak_bg_fill = hover;
+        v.widgets.active.bg_fill = p.accent_weak;
+        v.widgets.active.weak_bg_fill = p.accent_weak;
+        v.widgets.open.bg_fill = hover;
+        v.widgets.open.weak_bg_fill = hover;
+        v.code_bg_color = p.roll_black_row;
+    }
     if high_contrast {
         high_contrast_visuals(&mut v, theme);
     }
     v
 }
 
-/// B1-0059 (Appearance → High Contrast): text at full black / white, weak
-/// text and borders strong enough for WCAG AA (≥ 4.5 : 1) against the
-/// panels, thicker control outlines and focus strokes. The Piano Roll's note
-/// colours are not changed.
+/// B1-0059 (Appearance → High Contrast): text at full black / white, weak text and borders strong enough for WCAG AA (≥
+/// 4.5 : 1) against the panels, thicker control outlines and focus strokes. The Piano Roll's note colours are not
+/// changed.
 pub fn high_contrast_colors(theme: Theme) -> (Color32, Color32, Color32) {
     match theme {
         // (text, weak text, borders)
@@ -1486,11 +1377,7 @@ fn high_contrast_visuals(v: &mut egui::Visuals, theme: Theme) {
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, text);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, border);
     v.widgets.inactive.fg_stroke = Stroke::new(1.5, text);
-    for w in [
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
-        &mut v.widgets.open,
-    ] {
+    for w in [&mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.bg_stroke = Stroke::new(2.0, w.bg_stroke.color);
         w.fg_stroke = Stroke::new(1.5, text);
     }
@@ -1498,32 +1385,14 @@ fn high_contrast_visuals(v: &mut egui::Visuals, theme: Theme) {
 }
 
 fn style_for(theme: Theme, high_contrast: bool) -> egui::Style {
-    let mut s = egui::Style {
-        visuals: visuals_for(theme, high_contrast),
-        ..egui::Style::default()
-    };
+    let mut s = egui::Style { visuals: visuals_for(theme, high_contrast), ..egui::Style::default() };
     use egui::{FontFamily, FontId, TextStyle};
     s.text_styles = [
-        (
-            TextStyle::Small,
-            FontId::new(size::SMALL, FontFamily::Proportional),
-        ),
-        (
-            TextStyle::Body,
-            FontId::new(size::BODY, FontFamily::Proportional),
-        ),
-        (
-            TextStyle::Button,
-            FontId::new(size::BODY, FontFamily::Proportional),
-        ),
-        (
-            TextStyle::Heading,
-            FontId::new(size::EMPHASIS, FontFamily::Proportional),
-        ),
-        (
-            TextStyle::Monospace,
-            FontId::new(size::BODY, FontFamily::Monospace),
-        ),
+        (TextStyle::Small, FontId::new(size::SMALL, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(size::BODY, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(size::BODY, FontFamily::Proportional)),
+        (TextStyle::Heading, FontId::new(size::EMPHASIS, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(size::BODY, FontFamily::Monospace)),
     ]
     .into();
     s.spacing.item_spacing = Vec2::new(space::NORMAL, space::MICRO);
@@ -1536,19 +1405,11 @@ fn style_for(theme: Theme, high_contrast: bool) -> egui::Style {
     s
 }
 
-/// Installs both theme styles and the preference. egui picks the dark or light
-/// style according to the preference (and the OS theme for `System`).
-/// B1-0059: `high_contrast` strengthens text, borders and outlines.
-pub fn apply(
-    ctx: &egui::Context,
-    setting: ThemeSetting,
-    high_contrast: bool,
-    accent: Option<[u8; 3]>,
-) {
-    let palettes = UiPalettes([
-        accent_palette(Theme::Dark, accent),
-        accent_palette(Theme::Light, accent),
-    ]);
+/// Installs both theme styles and the preference. egui picks the dark or light style according to the preference (and
+/// the OS theme for `System`). B1-0059: `high_contrast` strengthens text, borders and outlines.
+pub fn apply(ctx: &egui::Context, setting: ThemeSetting, high_contrast: bool, accent: Option<[u8; 3]>) {
+    DARK_VARIANT.store(u8::from(setting == ThemeSetting::FlDark), std::sync::atomic::Ordering::Relaxed);
+    let palettes = UiPalettes([accent_palette(Theme::Dark, accent), accent_palette(Theme::Light, accent)]);
     for (theme, p) in [Theme::Dark, Theme::Light].into_iter().zip(palettes.0) {
         let mut style = style_for(theme, high_contrast);
         if accent.is_some_and(|c| c != DEFAULT_UI_ACCENT) {
@@ -1556,11 +1417,7 @@ pub fn apply(
             v.hyperlink_color = p.accent;
             v.selection.bg_fill = p.accent_weak;
             v.selection.stroke.color = p.accent;
-            for w in [
-                &mut v.widgets.hovered,
-                &mut v.widgets.active,
-                &mut v.widgets.open,
-            ] {
+            for w in [&mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
                 w.bg_stroke.color = p.accent;
                 w.bg_fill = p.accent_weak;
                 w.weak_bg_fill = p.accent_weak;
@@ -1576,6 +1433,33 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.2 (Savrien): FL Studio Dark reads as well as PlumSpirit's Dark —
+    /// text, weak text, the accent, notes and the playhead keep their contrast.
+    #[test]
+    fn fl_studio_dark_keeps_readable_contrast() {
+        let c = |a: Color32| [a.r(), a.g(), a.b()];
+        let p = FL_DARK;
+        for bg in [p.panel_bg, p.roll_bg, p.ruler_bg] {
+            assert!(contrast_ratio(c(p.text), c(bg)) >= 4.5, "text on {bg:?}");
+            assert!(contrast_ratio(c(p.text_weak), c(bg)) >= 3.0, "weak text on {bg:?}");
+        }
+        assert!(contrast_ratio(c(p.ruler_text), c(p.ruler_bg)) >= 4.5);
+        assert!(contrast_ratio(c(p.accent), c(p.panel_bg)) >= 3.0);
+        assert!(contrast_ratio(c(p.playhead), c(p.roll_bg)) >= 3.0);
+        assert!(contrast_ratio(c(p.note_fill), c(p.roll_bg)) >= 3.0);
+        assert!(contrast_ratio(c(p.note_selected_fill), c(p.roll_bg)) >= 3.0);
+        assert!(contrast_ratio(c(p.key_text), c(p.key_white)) >= 4.5);
+        // Premultiplied colours stay valid.
+        for a in [p.note_ghost, p.box_select_fill, p.overlay_bg] {
+            assert!(a.r() <= a.a() && a.g() <= a.a() && a.b() <= a.a(), "{a:?}");
+        }
+        // Its own slate, not the gray Dark.
+        assert_ne!(p.panel_bg, DARK.panel_bg);
+        assert_eq!(preference(ThemeSetting::FlDark), ThemePreference::Dark);
+        assert_eq!(ThemeSetting::parse("fl-dark"), Some(ThemeSetting::FlDark));
+        assert_eq!(ThemeSetting::FlDark.as_str(), "fl-dark");
+    }
 
     /// L-G05: the remembered automatic track colours are exactly the
     /// computed ones, in both themes, for every id (also past the table).
@@ -1595,16 +1479,10 @@ mod tests {
         let ctx = egui::Context::default();
         let notes = note_palette(&ctx);
         for theme in [Theme::Dark, Theme::Light] {
-            let setting = if theme == Theme::Dark {
-                ThemeSetting::Dark
-            } else {
-                ThemeSetting::Light
-            };
+            let setting = if theme == Theme::Dark { ThemeSetting::Dark } else { ThemeSetting::Light };
             let base = *palette(theme);
             let before = build_sub_palette(&notes, 3, theme == Theme::Dark);
-            let tracks: Vec<_> = (0..32)
-                .map(|id| auto_track_rgb(id, theme == Theme::Dark))
-                .collect();
+            let tracks: Vec<_> = (0..32).map(|id| auto_track_rgb(id, theme == Theme::Dark)).collect();
             for hc in [false, true] {
                 for r in [0, 64, 128, 192, 255] {
                     for g in [0, 64, 128, 192, 255] {
@@ -1623,54 +1501,24 @@ mod tests {
                             assert!(contrast(p.text, p.accent_weak) >= 4.5);
                             assert_eq!(
                                 [
-                                    p.note_fill,
-                                    p.note_border,
-                                    p.note_selected_fill,
-                                    p.note_selected_border,
-                                    p.note_hover_border,
-                                    p.note_ghost,
-                                    p.error,
-                                    p.warning,
-                                    p.playhead
+                                    p.note_fill, p.note_border, p.note_selected_fill, p.note_selected_border,
+                                    p.note_hover_border, p.note_ghost, p.error, p.warning, p.playhead
                                 ],
                                 [
-                                    base.note_fill,
-                                    base.note_border,
-                                    base.note_selected_fill,
-                                    base.note_selected_border,
-                                    base.note_hover_border,
-                                    base.note_ghost,
-                                    base.error,
-                                    base.warning,
-                                    base.playhead
+                                    base.note_fill, base.note_border, base.note_selected_fill,
+                                    base.note_selected_border, base.note_hover_border, base.note_ghost, base.error,
+                                    base.warning, base.playhead
                                 ]
                             );
-                            assert_eq!(
-                                ctx.style_of(theme).visuals.selection.stroke.color,
-                                p.accent
-                            );
-                            assert_eq!(
-                                ctx.style_of(theme).visuals.widgets.active.bg_stroke.color,
-                                p.accent
-                            );
-                            assert_eq!(
-                                ctx.style_of(theme).visuals.widgets.active.corner_radius,
-                                CORNER
-                            );
+                            assert_eq!(ctx.style_of(theme).visuals.selection.stroke.color, p.accent);
+                            assert_eq!(ctx.style_of(theme).visuals.widgets.active.bg_stroke.color, p.accent);
+                            assert_eq!(ctx.style_of(theme).visuals.widgets.active.corner_radius, CORNER);
                         }
                     }
                 }
             }
-            assert_eq!(
-                build_sub_palette(&note_palette(&ctx), 3, theme == Theme::Dark),
-                before
-            );
-            assert_eq!(
-                (0..32)
-                    .map(|id| auto_track_rgb(id, theme == Theme::Dark))
-                    .collect::<Vec<_>>(),
-                tracks
-            );
+            assert_eq!(build_sub_palette(&note_palette(&ctx), 3, theme == Theme::Dark), before);
+            assert_eq!((0..32).map(|id| auto_track_rgb(id, theme == Theme::Dark)).collect::<Vec<_>>(), tracks);
             apply(&ctx, setting, false, None);
             assert_eq!(ui_palette(&ctx), base);
             assert_eq!(ctx.style_of(theme).visuals, visuals_for(theme, false));
@@ -1684,30 +1532,17 @@ mod tests {
         let ctx = egui::Context::default();
         apply(&ctx, ThemeSetting::System, false, Some([0, 200, 150]));
         ctx.set_theme(ThemePreference::Dark);
-        assert_eq!(
-            ui_palette(&ctx),
-            accent_palette(Theme::Dark, Some([0, 200, 150]))
-        );
+        assert_eq!(ui_palette(&ctx), accent_palette(Theme::Dark, Some([0, 200, 150])));
         ctx.set_theme(ThemePreference::Light);
-        assert_eq!(
-            ui_palette(&ctx),
-            accent_palette(Theme::Light, Some([0, 200, 150]))
-        );
-        assert_eq!(
-            ui_palette(&egui::Context::default()),
-            DARK,
-            "contexts are independent"
-        );
+        assert_eq!(ui_palette(&ctx), accent_palette(Theme::Light, Some([0, 200, 150])));
+        assert_eq!(ui_palette(&egui::Context::default()), DARK, "contexts are independent");
         apply(&ctx, ThemeSetting::Light, false, Some(DEFAULT_UI_ACCENT));
         assert_eq!(ui_palette(&ctx), LIGHT);
     }
 
     #[test]
     fn rainbow_notes_cycle_after_sixteen_and_keep_velocity_and_ghost_shading() {
-        let p = NotePalette::new(NoteColorPrefs {
-            mode: NoteColorMode::Rainbow16,
-            ..Default::default()
-        });
+        let p = NotePalette::new(NoteColorPrefs { mode: NoteColorMode::Rainbow16, ..Default::default() });
         assert_ne!(p.key(), NotePalette::default().key());
         for dark in [true, false] {
             for id in [0, 1, 15, 16, 17, 31, 32, 33, u32::MAX] {
@@ -1736,10 +1571,7 @@ mod tests {
             for (i, &id) in ids.iter().enumerate() {
                 let c = p.color(id, None, dark, 255);
                 assert_eq!([c.r(), c.g(), c.b()], RAINBOW_16[i % 16]);
-                assert_eq!(
-                    p.color(id, Some([3, 7, 11]), dark, 77),
-                    Color32::from_rgba_unmultiplied(3, 7, 11, 77)
-                );
+                assert_eq!(p.color(id, Some([3, 7, 11]), dark, 77), Color32::from_rgba_unmultiplied(3, 7, 11, 77));
             }
         }
         let mut reordered = ids.clone();
@@ -1749,10 +1581,7 @@ mod tests {
         reordered.insert(0, 999);
         reordered.remove(4);
         let edited = TrackPalette::new(TrackColorMode::Rainbow16, reordered.iter().copied());
-        assert_eq!(
-            edited.color(999, None, true, 255),
-            p.color(100, None, true, 255)
-        );
+        assert_eq!(edited.color(999, None, true, 255), p.color(100, None, true, 255));
         for (i, id) in reordered.into_iter().enumerate() {
             let c = edited.color(id, None, true, 255);
             assert_eq!([c.r(), c.g(), c.b()], RAINBOW_16[i % 16]);
@@ -1760,15 +1589,8 @@ mod tests {
         let base = NotePalette::default();
         let with = base.clone().with_tracks(std::sync::Arc::new(p));
         assert_ne!(base.key(), with.key());
-        assert_eq!(
-            base.entry(3, 90, true),
-            with.entry(3, 90, true),
-            "independent note settings"
-        );
-        assert_ne!(
-            base.track_tint(100, None, false, true),
-            with.track_tint(100, None, false, true)
-        );
+        assert_eq!(base.entry(3, 90, true), with.entry(3, 90, true), "independent note settings");
+        assert_ne!(base.track_tint(100, None, false, true), with.track_tint(100, None, false, true));
     }
 
     fn dp() -> NotePalette {
@@ -1779,11 +1601,7 @@ mod tests {
     fn luminance(c: Color32) -> f32 {
         let lin = |v: u8| {
             let x = f32::from(v) / 255.0;
-            if x <= 0.039_28 {
-                x / 12.92
-            } else {
-                ((x + 0.055) / 1.055).powf(2.4)
-            }
+            if x <= 0.039_28 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
         };
         0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
     }
@@ -1793,9 +1611,8 @@ mod tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
-    /// B1-0059: High Contrast meets WCAG AAA for text (≥ 7 : 1) and AA for
-    /// weak text and borders (≥ 4.5 : 1 / ≥ 3 : 1) on the panels of both
-    /// themes, and the normal look is unchanged when it is off.
+    /// B1-0059: High Contrast meets WCAG AAA for text (≥ 7 : 1) and AA for weak text and borders (≥ 4.5 : 1 / ≥ 3 : 1)
+    /// on the panels of both themes, and the normal look is unchanged when it is off.
     #[test]
     fn high_contrast_meets_wcag_on_both_themes() {
         for theme in [Theme::Dark, Theme::Light] {
@@ -1811,10 +1628,7 @@ mod tests {
             assert!(hc.widgets.inactive.fg_stroke.width > 1.0);
             let normal = visuals_for(theme, false);
             assert_eq!(normal.override_text_color, Some(p.text));
-            assert_eq!(
-                normal.weak_text_color,
-                egui::Visuals::dark().weak_text_color
-            );
+            assert_eq!(normal.weak_text_color, egui::Visuals::dark().weak_text_color);
             assert_eq!(normal.window_stroke, Stroke::new(1.0, p.panel_border));
         }
     }
@@ -1831,30 +1645,20 @@ mod tests {
                 prev = s;
                 // Same hue as the theme's note colour (identity kept).
                 let (h0, ..) = to_hsv(pal.note_fill);
-                assert!(
-                    (h - h0).abs() < 0.02 || (h - h0).abs() > 0.98,
-                    "hue at {vel}"
-                );
+                assert!((h - h0).abs() < 0.02 || (h - h0).abs() > 0.98, "hue at {vel}");
             }
             let (_, s1, _) = to_hsv(v.fill[1]);
             let (_, s127, _) = to_hsv(v.fill[127]);
             // v0.9 §181: velocity 1 is strongly coloured too; velocity
             // still shades the colour visibly.
             assert!(s1 >= 0.6, "velocity 1 stays saturated ({s1})");
-            assert!(
-                s127 >= 0.85 && s127 > s1 + 0.2,
-                "velocity 127 is saturated ({s127})"
-            );
+            assert!(s127 >= 0.85 && s127 > s1 + 0.2, "velocity 127 is saturated ({s127})");
             assert_eq!(v.fill[0], v.fill[1]);
             // Readable on the roll background at every velocity.
             for vel in [1usize, 64, 127] {
-                assert!(
-                    contrast(v.fill[vel], pal.roll_bg) >= 2.5,
-                    "contrast at {vel} ({dark})"
-                );
+                assert!(contrast(v.fill[vel], pal.roll_bg) >= 2.5, "contrast at {vel} ({dark})");
             }
-            // Selected notes differ from unselected ones at every velocity: in hue,
-            // and by their border.
+            // Selected notes differ from unselected ones at every velocity: in hue, and by their border.
             for vel in 1..=127usize {
                 let (hn, ..) = to_hsv(v.fill[vel]);
                 let (hs, ..) = to_hsv(v.selected_fill[vel]);
@@ -1865,30 +1669,24 @@ mod tests {
         }
     }
 
-    /// Machado et al. (2009) full-severity simulation (linear RGB):
-    /// protanopia, deuteranopia.
+    /// Machado et al. (2009) full-severity simulation (linear RGB): protanopia, deuteranopia.
     fn simulate_cvd(c: [u8; 3], deutan: bool) -> [u8; 3] {
         const P: [[f64; 3]; 3] = [
             [0.152_286, 1.052_583, -0.204_868],
             [0.114_503, 0.786_281, 0.099_216],
             [-0.003_882, -0.048_116, 1.051_998],
         ];
-        const D: [[f64; 3]; 3] = [
-            [0.367_322, 0.860_646, -0.227_968],
-            [0.280_085, 0.672_501, 0.047_413],
-            [-0.011_820, 0.042_940, 0.968_881],
-        ];
+        const D: [[f64; 3]; 3] =
+            [[0.367_322, 0.860_646, -0.227_968], [0.280_085, 0.672_501, 0.047_413], [-0.011_820, 0.042_940, 0.968_881]];
         let m = if deutan { D } else { P };
         let lin = c.map(srgb_decode);
         let row = |r: [f64; 3]| srgb_encode(r[0] * lin[0] + r[1] * lin[1] + r[2] * lin[2]);
         [row(m[0]), row(m[1]), row(m[2])]
     }
 
-    /// B2-F04: no rounded corner comes back into the owned UI — every
-    /// painter rectangle (`rect_filled` / `rect_stroke`), frame
-    /// (`.corner_radius(…)`) and `CornerRadius::same(…)` in the app's source
-    /// is square: a literal radius other than 0 fails, naming the file and
-    /// line. (Circles are drawn with `circle_*`, never as rounded
+    /// B2-F04: no rounded corner comes back into the owned UI — every painter rectangle (`rect_filled` /
+    /// `rect_stroke`), frame (`.corner_radius(…)`) and `CornerRadius::same(…)` in the app's source is square: a literal
+    /// radius other than 0 fails, naming the file and line. (Circles are drawn with `circle_*`, never as rounded
     /// rectangles.)
     #[test]
     fn no_rounded_rectangles_in_the_owned_ui() {
@@ -1935,10 +1733,7 @@ mod tests {
             a.parse::<f64>().is_ok_and(|v| v != 0.0)
         };
         let mut all = Vec::new();
-        files(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut all,
-        );
+        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         let mut bad = Vec::new();
         for f in &all {
             let s = std::fs::read_to_string(f).unwrap();
@@ -1970,10 +1765,9 @@ mod tests {
         assert!(bad.is_empty(), "rounded corners at {bad:?}");
     }
 
-    /// B1-0055 / B1-0069: one control geometry (B2-F04: every radius
-    /// square — widgets, windows, menus), flat surfaces (no soft shadows),
-    /// usable targets and a visible 2 px keyboard-focus ring, with and
-    /// without High Contrast, in both themes.
+    /// B1-0055 / B1-0069: one control geometry (B2-F04: every radius square — widgets, windows, menus), flat surfaces
+    /// (no soft shadows), usable targets and a visible 2 px keyboard-focus ring, with and without High Contrast, in
+    /// both themes.
     #[test]
     fn design_tokens_keep_one_geometry_flat_surfaces_and_a_visible_focus_ring() {
         for theme in [Theme::Dark, Theme::Light] {
@@ -1982,10 +1776,7 @@ mod tests {
                 let v = &s.visuals;
                 let r = v.widgets.inactive.corner_radius;
                 for w in [
-                    &v.widgets.noninteractive,
-                    &v.widgets.inactive,
-                    &v.widgets.hovered,
-                    &v.widgets.active,
+                    &v.widgets.noninteractive, &v.widgets.inactive, &v.widgets.hovered, &v.widgets.active,
                     &v.widgets.open,
                 ] {
                     assert_eq!(w.corner_radius, r);
@@ -1998,17 +1789,11 @@ mod tests {
                 assert!(v.window_shadow.spread == 0 && v.popup_shadow.spread == 0);
                 assert!(v.widgets.active.bg_stroke.width >= size::FOCUS_STROKE);
                 assert!(v.selection.stroke.width >= size::FOCUS_STROKE);
-                assert_ne!(
-                    v.widgets.active.bg_stroke.color,
-                    v.widgets.inactive.bg_stroke.color
-                );
+                assert_ne!(v.widgets.active.bg_stroke.color, v.widgets.inactive.bg_stroke.color);
                 assert!(s.spacing.interact_size.y >= size::MIN_TARGET);
                 assert!(s.spacing.interact_size.x >= size::MIN_TARGET);
                 assert_eq!(s.animation_time, 0.0);
-                assert_eq!(
-                    s.spacing.item_spacing,
-                    Vec2::new(space::NORMAL, space::MICRO)
-                );
+                assert_eq!(s.spacing.item_spacing, Vec2::new(space::NORMAL, space::MICRO));
             }
         }
     }
@@ -2020,10 +1805,7 @@ mod tests {
         for dark in [true, false] {
             let bg = if dark { DARK.roll_bg } else { LIGHT.roll_bg };
             let bg3 = [bg.r(), bg.g(), bg.b()];
-            let base: Vec<[u8; 3]> = TRACK_PALETTE
-                .iter()
-                .map(|&(_, d, l)| if dark { d } else { l })
-                .collect();
+            let base: Vec<[u8; 3]> = TRACK_PALETTE.iter().map(|&(_, d, l)| if dark { d } else { l }).collect();
             // The first tracks get the curated colours as they are.
             for (i, c) in base.iter().enumerate() {
                 assert_eq!(auto_track_rgb(i as u32, dark), *c);
@@ -2050,12 +1832,7 @@ mod tests {
             for i in 0..n {
                 for j in i + 1..n {
                     let d = color_distance(base[i], base[j]);
-                    assert!(
-                        d >= 0.055,
-                        "{} / {}: {d}",
-                        TRACK_PALETTE[i].0,
-                        TRACK_PALETTE[j].0
-                    );
+                    assert!(d >= 0.055, "{} / {}: {d}", TRACK_PALETTE[i].0, TRACK_PALETTE[j].0);
                     let gap = (j - i).min(n - (j - i));
                     // Measured minima: 0.134 / 0.112 / 0.099 at gaps 1 / 2 / 3.
                     let min = [0.0, 0.13, 0.11, 0.095];
@@ -2064,10 +1841,7 @@ mod tests {
                     }
                     if gap == 1 {
                         for deutan in [false, true] {
-                            let dc = color_distance(
-                                simulate_cvd(base[i], deutan),
-                                simulate_cvd(base[j], deutan),
-                            );
+                            let dc = color_distance(simulate_cvd(base[i], deutan), simulate_cvd(base[j], deutan));
                             assert!(dc >= 0.09, "cvd neighbors {i} / {j}: {dc}");
                         }
                     }
@@ -2078,36 +1852,18 @@ mod tests {
             // still readable on the roll.
             let ids: Vec<u32> = (0..400).collect();
             let colours: Vec<[u8; 3]> = ids.iter().map(|&i| auto_track_rgb(i, dark)).collect();
-            assert_eq!(
-                colours,
-                ids.iter()
-                    .map(|&i| auto_track_rgb(i, dark))
-                    .collect::<Vec<_>>()
-            );
+            assert_eq!(colours, ids.iter().map(|&i| auto_track_rgb(i, dark)).collect::<Vec<_>>());
             for (i, c) in colours.iter().enumerate() {
-                assert!(
-                    contrast_ratio(*c, bg3) >= TRACK_MIN_CONTRAST,
-                    "track {i} contrast ({dark})"
-                );
+                assert!(contrast_ratio(*c, bg3) >= TRACK_MIN_CONTRAST, "track {i} contrast ({dark})");
             }
             for i in n..400usize {
-                assert!(
-                    color_distance(colours[i], colours[i % n]) >= 0.03,
-                    "variant {i} differs from its base"
-                );
-                assert!(
-                    color_distance(colours[i], colours[i - 1]) >= 0.05,
-                    "{i} vs {}",
-                    i - 1
-                );
+                assert!(color_distance(colours[i], colours[i % n]) >= 0.03, "variant {i} differs from its base");
+                assert!(color_distance(colours[i], colours[i - 1]) >= 0.05, "{i} vs {}", i - 1);
             }
             assert_eq!(auto_track_color(3, dark, 77).a(), 77);
         }
         // Track Properties colours win.
-        assert_eq!(
-            track_color(4, Some([1, 2, 3]), true, 255),
-            Color32::from_rgb(1, 2, 3)
-        );
+        assert_eq!(track_color(4, Some([1, 2, 3]), true, 255), Color32::from_rgb(1, 2, 3));
     }
 
     #[test]
@@ -2117,26 +1873,17 @@ mod tests {
             // Active track: subchannel palettes (the roll's active notes).
             let t = NoteTint::of(7, None, true, dark);
             assert_eq!(t, NoteTint::Subchannels);
-            assert_eq!(
-                nc.get(&dp(), t, 3, 90, dark),
-                build_sub_palette(&dp(), 3, dark).fill[90]
-            );
+            assert_eq!(nc.get(&dp(), t, 3, 90, dark), build_sub_palette(&dp(), 3, dark).fill[90]);
             // Other tracks: their Track colour per subchannel (the ghosts).
             let a = NoteTint::of(0, None, false, dark);
             let b = NoteTint::of(1, None, false, dark);
-            assert_ne!(
-                nc.get(&dp(), a, 0, 100, dark),
-                nc.get(&dp(), b, 0, 100, dark)
-            );
+            assert_ne!(nc.get(&dp(), a, 0, 100, dark), nc.get(&dp(), b, 0, 100, dark));
             let NoteTint::Track(base) = a else { panic!() };
             assert_eq!(
                 nc.get(&dp(), a, 2, 100, dark),
                 ghost_tints(&dp(), Color32::from_rgb(base[0], base[1], base[2]), 2)[100 >> 3]
             );
-            assert_eq!(
-                dp().entry(5, 100, dark).fill,
-                subchannel_color(&dp(), 5, dark)
-            );
+            assert_eq!(dp().entry(5, 100, dark).fill, subchannel_color(&dp(), 5, dark));
         }
     }
 
@@ -2150,10 +1897,7 @@ mod tests {
         // Monotonic darkening.
         let mut prev = u32::MAX;
         for d in 0..=100u8 {
-            let s = outline_shade(c, d)
-                .iter()
-                .map(|&v| u32::from(v))
-                .sum::<u32>();
+            let s = outline_shade(c, d).iter().map(|&v| u32::from(v)).sum::<u32>();
             assert!(s <= prev, "{d}");
             prev = s;
         }
@@ -2175,10 +1919,7 @@ mod tests {
             assert_eq!(subchannel_color(&dp(), 0, dark), v04.fill[100]);
             // Deterministic: the same id always gives the same palette.
             for id in [1, 2, 17, 255, 1023, 100_000] {
-                assert_eq!(
-                    build_sub_palette(&dp(), id, dark).fill,
-                    build_sub_palette(&dp(), id, dark).fill
-                );
+                assert_eq!(build_sub_palette(&dp(), id, dark).fill, build_sub_palette(&dp(), id, dark).fill);
             }
             // Neighbouring subchannels (the ones users see side by side) differ
             // clearly; over 256 subchannels no two consecutive ones look alike.
@@ -2214,13 +1955,8 @@ mod tests {
         // note fill (v1.0-beta1 B1-0153: `note_tone`; v0.4 – v0.9 used the
         // swatch itself).
         let toned = note_tone(tint);
-        assert!(
-            distance(main[15], toned) <= 6,
-            "{:?} vs {toned:?}",
-            main[15]
-        );
-        // Subchannels are not one colour: consecutive ones differ clearly and
-        // none is gray.
+        assert!(distance(main[15], toned) <= 6, "{:?} vs {toned:?}", main[15]);
+        // Subchannels are not one colour: consecutive ones differ clearly and none is gray.
         for sub in 0..64 {
             let t = ghost_tints(&dp(), tint, sub);
             let next = ghost_tints(&dp(), tint, sub + 1);
@@ -2233,16 +1969,12 @@ mod tests {
         let (_, s_hi, _) = to_hsv(main[15]);
         assert!(s_lo < s_hi);
         let mut cache = GhostTints::default();
-        assert_eq!(
-            *cache.get_with_alpha(&dp(), tint, 7, 255),
-            ghost_tints(&dp(), tint, 7)
-        );
+        assert_eq!(*cache.get_with_alpha(&dp(), tint, 7, 255), ghost_tints(&dp(), tint, 7));
     }
 
-    /// v1.0-beta1 B1-0153 (contract §022-A, image13): a ghost's fill keeps
-    /// its track colour's hue but is never lighter than OKLCH
-    /// `NOTE_TONE_MAX_L`, a little more chromatic but never neon, and greys
-    /// stay grey — every palette track colour, dark and light theme.
+    /// v1.0-beta1 B1-0153 (contract §022-A, image13): a ghost's fill keeps its track colour's hue but is never lighter
+    /// than OKLCH `NOTE_TONE_MAX_L`, a little more chromatic but never neon, and greys stay grey — every palette track
+    /// colour, dark and light theme.
     #[test]
     fn ghost_fills_are_mid_tone_with_the_track_hue_and_greys_stay_grey() {
         for id in 0..60u32 {
@@ -2270,11 +2002,7 @@ mod tests {
 
     #[test]
     fn one_ghost_tint_equals_its_entry_of_the_table() {
-        for c in [
-            Color32::from_rgb(200, 40, 90),
-            Color32::from_rgb(10, 220, 180),
-            Color32::from_rgb(128, 128, 128),
-        ] {
+        for c in [Color32::from_rgb(200, 40, 90), Color32::from_rgb(10, 220, 180), Color32::from_rgb(128, 128, 128)] {
             for sub in [0, 1, 4, 5, 13, 63, 1000] {
                 let t = ghost_tints(&dp(), c, sub);
                 for (b, e) in t.iter().enumerate() {
@@ -2304,11 +2032,7 @@ mod tests {
             selected_muted_fill: selected_fill.gamma_multiply(0.35),
         };
         if id == 0 {
-            return entry(
-                from_hsv(h, sat, v),
-                from_hsv(hb, sat, vb),
-                from_hsv(hs, sel, vs),
-            );
+            return entry(from_hsv(h, sat, v), from_hsv(hb, sat, vb), from_hsv(hs, sel, vs));
         }
         let step = [0.0f32, -0.08, 0.06][(id / 5 % 3) as usize];
         let hue = h + subchannel_hue_offset(id);
@@ -2323,11 +2047,7 @@ mod tests {
     fn legacy_ghost(track_tint: Color32, sub: u32, band: usize) -> Color32 {
         let (h, s, v) = to_hsv(track_tint);
         let hue = h + subchannel_hue_offset(sub);
-        let step = if sub == 0 {
-            0.0
-        } else {
-            [0.0f32, -0.07, 0.05][(sub / 5 % 3) as usize]
-        };
+        let step = if sub == 0 { 0.0 } else { [0.0f32, -0.07, 0.05][(sub / 5 % 3) as usize] };
         let vel = (band.min(15) * 8 + 7).min(127) as u8;
         let f = velocity_saturation(vel, MIN_GHOST_SATURATION) / MAX_NOTE_SATURATION;
         from_hsv(hue, (s * f).clamp(0.0, 1.0), (v + step).clamp(0.15, 1.0))
@@ -2337,19 +2057,14 @@ mod tests {
         [c.r(), c.g(), c.b()]
     }
 
-    /// v0.9 §119: Selection Opacity composites the selected-note treatment
-    /// over the note's own look — 100 % is the v0.8 treatment exactly
-    /// (default), 0 % looks like an unselected note (muted: the hollow ghost
-    /// fill), in between the strength grows with the slider; unselected
-    /// colours and ghost tints never change (§187: not the ghost opacity).
+    /// v0.9 §119: Selection Opacity composites the selected-note treatment over the note's own look — 100 % is the v0.8
+    /// treatment exactly (default), 0 % looks like an unselected note (muted: the hollow ghost fill), in between the
+    /// strength grows with the slider; unselected colours and ghost tints never change (§187: not the ghost opacity).
     #[test]
     fn selection_opacity_composites_the_selected_treatment() {
         let bases = [
             NotePalette::default(),
-            NotePalette::new(NoteColorPrefs {
-                seed: 99,
-                ..NoteColorPrefs::default()
-            }),
+            NotePalette::new(NoteColorPrefs { seed: 99, ..NoteColorPrefs::default() }),
             NotePalette::new(NoteColorPrefs {
                 mode: NoteColorMode::Manual,
                 seed: 0,
@@ -2369,9 +2084,8 @@ mod tests {
             assert_eq!(base.clone().with_selection(100), *base);
             assert_eq!(base.clone().with_selection(100).key(), base.key());
             assert_eq!(base.clone().with_selection(250).selection, 100);
-            let keys: std::collections::HashSet<u64> = (0..=100u8)
-                .map(|o| base.clone().with_selection(o).key())
-                .collect();
+            let keys: std::collections::HashSet<u64> =
+                (0..=100u8).map(|o| base.clone().with_selection(o).key()).collect();
             assert_eq!(keys.len(), 101, "every opacity has its own cache key");
             for dark in [true, false] {
                 let p = if dark { &DARK } else { &LIGHT };
@@ -2385,10 +2099,7 @@ mod tests {
                         assert_eq!(none.selected_muted_fill, p.note_ghost);
                         // 100 %: the full treatment (v0.8 border, muted 35 %).
                         assert_eq!(full.selected_border, p.note_selected_border);
-                        assert_eq!(
-                            full.selected_muted_fill,
-                            full.selected_fill.gamma_multiply(0.35)
-                        );
+                        assert_eq!(full.selected_muted_fill, full.selected_fill.gamma_multiply(0.35));
                         let mut last = (0, 0, 0);
                         for o in [0u8, 25, 50, 75, 100] {
                             let e = base.clone().with_selection(o).entry(id, vel, dark);
@@ -2427,11 +2138,7 @@ mod tests {
             let e = half.entry(3, vel, true);
             let i = usize::from(vel);
             assert_eq!(
-                (
-                    vp.selected_fill[i],
-                    vp.selected_border[i],
-                    vp.selected_muted_fill[i]
-                ),
+                (vp.selected_fill[i], vp.selected_border[i], vp.selected_muted_fill[i]),
                 (e.selected_fill, e.selected_border, e.selected_muted_fill)
             );
         }
@@ -2449,11 +2156,7 @@ mod tests {
         for dark in [true, false] {
             for id in 0..300u32 {
                 for vel in 0..=127u8 {
-                    assert_eq!(
-                        p.entry(id, vel, dark),
-                        legacy_entry(id, vel, dark),
-                        "{id} {vel} {dark}"
-                    );
+                    assert_eq!(p.entry(id, vel, dark), legacy_entry(id, vel, dark), "{id} {vel} {dark}");
                 }
             }
         }
@@ -2473,10 +2176,7 @@ mod tests {
     }
 
     fn seeded(seed: u64) -> NotePalette {
-        NotePalette::new(NoteColorPrefs {
-            seed,
-            ..NoteColorPrefs::default()
-        })
+        NotePalette::new(NoteColorPrefs { seed, ..NoteColorPrefs::default() })
     }
 
     #[test]
@@ -2501,14 +2201,9 @@ mod tests {
         // Different seeds, different palettes (subchannel 1 included).
         let (a, b) = (seeded(1), seeded(2));
         assert_ne!(a.key(), b.key());
-        let differ = (0..16)
-            .filter(|&id| a.base_rgb(id, true) != b.base_rgb(id, true))
-            .count();
+        let differ = (0..16).filter(|&id| a.base_rgb(id, true) != b.base_rgb(id, true)).count();
         assert!(differ >= 14, "{differ}");
-        assert_ne!(
-            seeded(7).base_rgb(0, true),
-            NotePalette::default().base_rgb(0, true)
-        );
+        assert_ne!(seeded(7).base_rgb(0, true), NotePalette::default().base_rgb(0, true));
         // Velocity still shades a seeded colour; velocity 1 stays coloured.
         let p = seeded(9);
         for id in 0..8 {
@@ -2519,11 +2214,7 @@ mod tests {
     }
 
     fn manual(colors: &[[u8; 3]]) -> NotePalette {
-        NotePalette::new(NoteColorPrefs {
-            mode: NoteColorMode::Manual,
-            seed: 0,
-            manual: colors.to_vec(),
-        })
+        NotePalette::new(NoteColorPrefs { mode: NoteColorMode::Manual, seed: 0, manual: colors.to_vec() })
     }
 
     #[test]
@@ -2536,8 +2227,7 @@ mod tests {
                 assert_eq!(p.base_rgb(k as u32, dark), *c);
             }
         }
-        // Subchannel 17 (id 16) is not colour 1; the expansion is
-        // deterministic and keeps 48 more subchannels apart.
+        // Subchannel 17 (id 16) is not colour 1; the expansion is deterministic and keeps 48 more subchannels apart.
         let c17 = p.base_rgb(16, true);
         assert!(color_distance(c17, chosen[0]) >= 0.03, "{c17:?}");
         assert_eq!(c17, manual(&chosen).base_rgb(16, false));
@@ -2552,18 +2242,10 @@ mod tests {
         assert_eq!(three.base_rgb(2, true), chosen[2]);
         assert!(color_distance(three.base_rgb(3, true), chosen[0]) >= 0.03);
         // Greys at the lightness limits still expand to another colour.
-        for c in [
-            [255u8, 255, 255],
-            [0, 0, 0],
-            [128, 128, 128],
-            [235, 235, 235],
-        ] {
+        for c in [[255u8, 255, 255], [0, 0, 0], [128, 128, 128], [235, 235, 235]] {
             let g = manual(&[c]);
             for id in 1..8 {
-                assert!(
-                    color_distance(g.base_rgb(id, true), c) >= 0.03,
-                    "{c:?} {id}"
-                );
+                assert!(color_distance(g.base_rgb(id, true), c) >= 0.03, "{c:?} {id}");
             }
         }
         // More than 16 stored: only 16 are used.
@@ -2599,20 +2281,10 @@ mod tests {
             assert_eq!(m.base_rgb(id, true), d.base_rgb(id, true), "{id}");
         }
         // The seed does not matter in Manual mode.
-        let other = NotePalette::new(NoteColorPrefs {
-            mode: NoteColorMode::Manual,
-            seed: 99,
-            manual: Vec::new(),
-        });
+        let other = NotePalette::new(NoteColorPrefs { mode: NoteColorMode::Manual, seed: 99, manual: Vec::new() });
         assert_eq!(other.key(), m.key());
-        assert_eq!(
-            NoteColorMode::from_key("manual"),
-            Some(NoteColorMode::Manual)
-        );
-        assert_eq!(
-            NoteColorMode::from_key("random"),
-            Some(NoteColorMode::RandomBySeed)
-        );
+        assert_eq!(NoteColorMode::from_key("manual"), Some(NoteColorMode::Manual));
+        assert_eq!(NoteColorMode::from_key("random"), Some(NoteColorMode::RandomBySeed));
         assert_eq!(NoteColorMode::from_key("rainbow"), None);
     }
 
@@ -2622,8 +2294,7 @@ mod tests {
         let (h0, ..) = to_hsv(tint);
         let chosen = [[220u8, 40, 40], [40, 200, 60], [40, 80, 220]];
         let p = manual(&chosen);
-        // The main subchannel keeps the track's hue; the others turn as far
-        // as their chosen colour is from colour 1.
+        // The main subchannel keeps the track's hue; the others turn as far as their chosen colour is from colour 1.
         let (g0, ..) = to_hsv(ghost_tint(&p, tint, 0, 12));
         assert!((g0 - h0).abs() < 0.01 || (g0 - h0).abs() > 0.99);
         for k in 1..3u32 {

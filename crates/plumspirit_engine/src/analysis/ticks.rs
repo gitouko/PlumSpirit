@@ -1,19 +1,15 @@
 //! [`SortedTicks`]: a compact, immutable sorted multiset of ticks that answers
 //! "how many values are `<= k`, and what is their sum?" in `O(log n + B)`.
 //!
-//! Black MIDI is made of stacked chords: many notes start (and end) on the
-//! same tick. Values are therefore stored as *entries* — a distinct tick and
-//! how many times it occurs — split into blocks of [`BLOCK`] entries. Per block
-//! we keep its first tick, the count and tick sum of every value before it,
-//! and the bit offset and bit widths of its stream; the stream holds, per
-//! entry, the delta from the previous tick and the repeat count − 1, each in
-//! the block's fixed width (the bits of its largest delta / count). A block of
-//! single, evenly spaced notes costs about one byte per value; a timeline of
-//! 12-note chords costs well under a quarter byte per value.
+//! Black MIDI is made of stacked chords: many notes start (and end) on the same tick. Values are therefore stored as
+//! *entries* — a distinct tick and how many times it occurs — split into blocks of [`BLOCK`] entries. Per block we keep
+//! its first tick, the count and tick sum of every value before it, and the bit offset and bit widths of its stream;
+//! the stream holds, per entry, the delta from the previous tick and the repeat count − 1, each in the block's fixed
+//! width (the bits of its largest delta / count). A block of single, evenly spaced notes costs about one byte per
+//! value; a timeline of 12-note chords costs well under a quarter byte per value.
 //!
-//! A query binary-searches the block firsts and decodes at most `BLOCK - 1`
-//! entries of one block (unaligned loads, no branches per bit). Values are
-//! never modified after construction: an edit rebuilds the owning summary.
+//! A query binary-searches the block firsts and decodes at most `BLOCK - 1` entries of one block (unaligned loads, no
+//! branches per bit). Values are never modified after construction: an edit rebuilds the owning summary.
 
 /// Entries (distinct ticks) per block: the most entries one query decodes.
 pub const BLOCK: usize = 128;
@@ -71,11 +67,7 @@ fn read(bits: &[u8], pos: u64, width: u32) -> u64 {
     }
     let byte = (pos >> 3) as usize;
     let shift = (pos & 7) as u32;
-    let mask = if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    };
+    let mask = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
     if width <= 56 {
         let w = u64::from_le_bytes(bits[byte..byte + 8].try_into().expect("8 bytes"));
         (w >> shift) & mask
@@ -151,19 +143,10 @@ impl SortedTicks {
             total: 0,
             max: values.last().copied().unwrap_or(0),
         };
-        let mut w = Writer {
-            out: Vec::new(),
-            acc: 0,
-            n: 0,
-            pos: 0,
-        };
+        let mut w = Writer { out: Vec::new(), acc: 0, n: 0, pos: 0 };
         let (mut count, mut sum) = (0u64, 0u128);
         for block in runs.chunks(BLOCK) {
-            let wd = block
-                .windows(2)
-                .map(|p| bits_of(p[1].0 - p[0].0))
-                .max()
-                .unwrap_or(0);
+            let wd = block.windows(2).map(|p| bits_of(p[1].0 - p[0].0)).max().unwrap_or(0);
             let wc = block.iter().map(|e| bits_of(e.1 - 1)).max().unwrap_or(0);
             out.firsts.push(block[0].0);
             out.counts.push(count);
@@ -191,8 +174,7 @@ impl SortedTicks {
         out
     }
 
-    /// The entries of block `b`; the first tick is returned by the first
-    /// [`Entries::tick`] call.
+    /// The entries of block `b`; the first tick is returned by the first [`Entries::tick`] call.
     #[inline]
     fn block(&self, b: usize) -> Entries<'_> {
         let (wd, wc) = self.widths[b];
@@ -339,11 +321,7 @@ mod tests {
 
     fn brute(values: &[u64], k: u64) -> (usize, u128) {
         let c = values.iter().filter(|&&v| v <= k).count();
-        let s = values
-            .iter()
-            .filter(|&&v| v <= k)
-            .map(|&v| u128::from(v))
-            .sum();
+        let s = values.iter().filter(|&&v| v <= k).map(|&v| u128::from(v)).sum();
         (c, s)
     }
 
@@ -402,10 +380,7 @@ mod tests {
         let t = SortedTicks::from_sorted(&v);
         assert_eq!(t.to_vec(), v);
         assert!(t.heap_bytes() < 12_000 / 4, "{} bytes", t.heap_bytes());
-        assert_eq!(
-            t.prefix_le(240 * 500),
-            (12 * 501, (0..=500u128).map(|i| i * 240 * 12).sum())
-        );
+        assert_eq!(t.prefix_le(240 * 500), (12 * 501, (0..=500u128).map(|i| i * 240 * 12).sum()));
         let v = vec![0, u64::MAX / 2, u64::MAX];
         let t = SortedTicks::from_sorted(&v);
         assert_eq!(t.to_vec(), v);
@@ -422,10 +397,7 @@ mod tests {
                 .collect();
             let t = SortedTicks::from_sorted(&v);
             assert_eq!(t.to_vec(), v, "width {w}");
-            assert_eq!(
-                t.prefix_le(v[150]).0,
-                v.iter().filter(|&&x| x <= v[150]).count()
-            );
+            assert_eq!(t.prefix_le(v[150]).0, v.iter().filter(|&&x| x <= v[150]).count());
         }
         assert_eq!(t.total(), u128::from(u64::MAX / 2) + u128::from(u64::MAX));
     }

@@ -2,23 +2,20 @@
 //!
 //! # Note pairing rule (documented and tested)
 //!
-//! Notes are paired per track, per `(channel, pitch)`, **first-in-first-out**: a note
-//! termination (Note Off, or Note On with velocity 0) ends the *oldest* still-active
-//! note with the same channel and pitch. Example:
+//! Notes are paired per track, per `(channel, pitch)`, **first-in-first-out**: a note termination (Note Off, or Note On
+//! with velocity 0) ends the *oldest* still-active note with the same channel and pitch. Example:
 //!
 //! ```text
 //! ON C4 @0, ON C4 @10, OFF C4 @20, OFF C4 @30   =>   C4 0→20, C4 10→30
 //! ```
 //!
-//! Notes are appended to the track's note store at their Note On, so the store is in
-//! (start tick, Note On order) order without any sort. The duration is patched in when
-//! the matching termination arrives.
+//! Notes are appended to the track's note store at their Note On, so the store is in (start tick, Note On order) order
+//! without any sort. The duration is patched in when the matching termination arrives.
 //!
 //! # Unmatched events
 //!
-//! A termination with no active note, and a Note On still active at End of Track, are
-//! *not* turned into invented notes. They are kept as raw channel events at their
-//! original position, so export writes them back unchanged.
+//! A termination with no active note, and a Note On still active at End of Track, are *not* turned into invented notes.
+//! They are kept as raw channel events at their original position, so export writes them back unchanged.
 //!
 //! # Same-tick ordering
 //!
@@ -27,9 +24,8 @@
 //!
 //! # Conductor
 //!
-//! After all tracks are read, tempo, time-signature, Marker/Cue Point events and
-//! PlumSpirit chapter records move from the tracks into the document's single
-//! Conductor (see `Conductor::adopt`); PlumSpirit gap fillers are dropped as they
+//! After all tracks are read, tempo, time-signature, Marker/Cue Point events and PlumSpirit chapter records move from
+//! the tracks into the document's single Conductor (see `Conductor::adopt`); PlumSpirit gap fillers are dropped as they
 //! are read.
 
 use super::error::{ImportWarning, MidiError, MidiErrorKind};
@@ -55,13 +51,11 @@ pub struct ImportControl<'a> {
     pub cancel: Option<&'a AtomicBool>,
     /// Receives the number of input bytes consumed so far.
     pub progress_bytes: Option<&'a AtomicU64>,
-    /// v1.0-Launch L-D05: the compatibility reading (deterministic repairs
-    /// of out-of-spec files, each reported; `reader` module documentation).
-    /// Off: the strict reading.
+    /// v1.0-Launch L-D05: the compatibility reading (deterministic repairs of out-of-spec files, each reported;
+    /// `reader` module documentation). Off: the strict reading.
     pub compatibility: bool,
-    /// L-H02: receives the [`ImportStage`] the import is in (`as u8`), so a
-    /// progress display never claims "done" while chunks are still decoded,
-    /// the document assembled or checked.
+    /// L-H02: receives the [`ImportStage`] the import is in (`as u8`), so a progress display never claims "done" while
+    /// chunks are still decoded, the document assembled or checked.
     pub stage: Option<&'a AtomicU8>,
 }
 
@@ -119,21 +113,19 @@ pub struct ImportSummary {
     pub keys: KeyRange,
     /// Notes above key 127 (only a 256-key import has them).
     pub wide_notes: usize,
-    /// v1.0-Launch L-D05: read in Compatibility Mode (the repairs are in
-    /// `warnings`).
+    /// v1.0-Launch L-D05: read in Compatibility Mode (the repairs are in `warnings`).
     pub compatibility: bool,
-    /// The resulting structure: subchannels over all tracks, and tracks that have
-    /// a parent (subtracks).
+    /// The resulting structure: subchannels over all tracks, and tracks that have a parent (subtracks).
     pub subchannel_count: usize,
     pub subtrack_count: usize,
-    /// v1.0-beta1 (B1-0161): wall time of each import stage, for the log and
-    /// `examples/import_profile.rs`.
+    /// v1.0-beta1 (B1-0161): wall time of each import stage, for the log and `examples/import_profile.rs`.
     pub stages: ImportStages,
+    /// v1.1 (V11-FMT-04): the audit of a Domino / FL Studio import; `None` for a MIDI file.
+    pub foreign: Option<Box<crate::interop::import::ForeignReport>>,
 }
 
-/// Wall time of the stages of one import (B1-0161). `parse` covers reading,
-/// hashing and decoding the track chunks into note / event stores (with
-/// note pairing); the rest runs once over the finished tracks.
+/// Wall time of the stages of one import (B1-0161). `parse` covers reading, hashing and decoding the track chunks into
+/// note / event stores (with note pairing); the rest runs once over the finished tracks.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ImportStages {
     pub parse: Duration,
@@ -164,6 +156,16 @@ impl ImportStages {
 
 impl ImportSummary {
     pub fn describe(&self) -> String {
+        if let Some(r) = &self.foreign {
+            return format!(
+                "{}{}, {}, {} track(s), {} note(s)",
+                r.format_name(),
+                r.source_version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(),
+                self.division.describe(),
+                self.track_count,
+                super::error::group_digits(self.note_count as u64),
+            );
+        }
         let mut s = format!(
             "Format {}, {}, {} track(s), {} note(s), {} other event(s)",
             self.source_format.word(),
@@ -205,17 +207,12 @@ impl ImportSummary {
     /// Short form for the status line: "5 subchannel(s), 0 subtrack(s)".
     pub fn structure_short(&self) -> String {
         let g = |n: usize| super::error::group_digits(n as u64);
-        format!(
-            "{} subchannel(s), {} subtrack(s)",
-            g(self.subchannel_count),
-            g(self.subtrack_count)
-        )
+        format!("{} subchannel(s), {} subtrack(s)", g(self.subchannel_count), g(self.subtrack_count))
     }
 }
 
-/// Channels used, subchannels and subtracks of a freshly imported document.
-/// The channel scan reads only the one-byte attribute column of each note and
-/// stops as soon as all 16 channels have been seen.
+/// Channels used, subchannels and subtracks of a freshly imported document. The channel scan reads only the one-byte
+/// attribute column of each note and stops as soon as all 16 channels have been seen.
 fn structure_counts(doc: &PlumDocument) -> (u16, usize, usize) {
     let mut channels = 0u16;
     let (mut subs, mut subtracks) = (0usize, 0usize);
@@ -226,27 +223,30 @@ fn structure_counts(doc: &PlumDocument) -> (u16, usize, usize) {
             channels |= t.notes.channels_used();
         }
     }
+    // v1.1.2 V112-FLP-ARR-01: notes in clips' contents (linked FL patterns).
+    for c in doc.clips().contents() {
+        channels |= c.notes.channels_used();
+    }
     (channels, subs, subtracks)
 }
 
 /// Imports a MIDI file from disk. The source file is only read, never modified.
-pub fn import_file(
-    path: &Path,
-    control: ImportControl<'_>,
-) -> Result<(PlumDocument, ImportSummary), MidiError> {
+pub fn import_file(path: &Path, control: ImportControl<'_>) -> Result<(PlumDocument, ImportSummary), MidiError> {
     import_file_with(path, control, KeyRange::Standard)
 }
 
-/// [`import_file`] with a key reading: [`KeyRange::Extended256`] reads a
-/// non-standard 256-key file (v0.9 §062, Kiva's rule: the key byte of a Note
-/// On / Off with an explicit status byte is unmasked, 0x80–0xFF = keys
-/// 128–255) into a 256-Key Mode project. [`KeyRange::Standard`] refuses such a
-/// file with [`MidiErrorKind::WideKeyNote`] instead of misreading it.
+/// [`import_file`] with a key reading: [`KeyRange::Extended256`] reads a non-standard 256-key file (v0.9 §062, Kiva's
+/// rule: the key byte of a Note On / Off with an explicit status byte is unmasked, 0x80–0xFF = keys 128–255) into a
+/// 256-Key Mode project. [`KeyRange::Standard`] refuses such a file with [`MidiErrorKind::WideKeyNote`] instead of
+/// misreading it.
 pub fn import_file_with(
-    path: &Path,
-    control: ImportControl<'_>,
-    keys: KeyRange,
+    path: &Path, control: ImportControl<'_>, keys: KeyRange,
 ) -> Result<(PlumDocument, ImportSummary), MidiError> {
+    // v1.1 (V11-FMT-03): Domino and FL Studio projects are recognised by their
+    // content, never by the file name, and take their own importer.
+    if crate::interop::import::detect_path(path).is_some() {
+        return import_foreign_file(path, control);
+    }
     let file = File::open(path)?;
     let len = file.metadata().ok().map(|m| m.len());
     let (mut doc, summary) = import_reader_with(file, len, control, keys)?;
@@ -259,59 +259,92 @@ pub fn import_file_with(
     Ok((doc, summary))
 }
 
+/// v1.1 (V11-FMT-03 / 04): imports a Domino `.dms` or FL Studio `.flp` project through [`crate::interop::import`]. The
+/// summary carries the import report; every line that is not an exact carry-over is also a warning, so the status bar
+/// and its Details show it like any other import note. The source file is only read and is not recorded as a
+/// strict-export source.
+pub fn import_foreign_file(
+    path: &Path, control: ImportControl<'_>,
+) -> Result<(PlumDocument, ImportSummary), MidiError> {
+    use crate::interop::import::{Fidelity, ForeignControl, import_path};
+    use crate::interop::{Cancel, DecodeErrorKind, DecodeLimits};
+    let started = Instant::now();
+    ImportStage::Reading.set(&control);
+    let source_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let foreign = ForeignControl { cancel: Cancel(control.cancel), progress: control.progress_bytes };
+    let (doc, report) = match import_path(path, &DecodeLimits::default(), foreign) {
+        Ok(Some(r)) => r,
+        Ok(None) => return Err(MidiError::new(MidiErrorKind::NotMidi)),
+        Err(e) => {
+            return Err(MidiError::new(match e.kind {
+                DecodeErrorKind::Cancelled => MidiErrorKind::Cancelled,
+                DecodeErrorKind::OutOfMemory => MidiErrorKind::OutOfMemory,
+                DecodeErrorKind::Io => {
+                    MidiErrorKind::Io { kind: std::io::ErrorKind::Other, message: e.message.clone() }
+                }
+                _ => MidiErrorKind::Foreign { message: e.to_string() },
+            }));
+        }
+    };
+    ImportStage::Checking.set(&control);
+    let (channels_used, subchannel_count, subtrack_count) = structure_counts(&doc);
+    let warnings = report
+        .lines
+        .iter()
+        .filter(|l| l.fidelity != Fidelity::Exact)
+        .map(|l| ImportWarning::Foreign(format!("{} — {}: {}", l.fidelity.label(), l.subject, l.detail)))
+        .collect();
+    let summary = ImportSummary {
+        source_chunks: report.source_tracks as usize,
+        channels_used,
+        keys: doc.project().keys,
+        wide_notes: 0,
+        compatibility: false,
+        subchannel_count,
+        subtrack_count,
+        source_format: SmfFormat::Parallel,
+        division: doc.division(),
+        track_count: doc.track_count(),
+        // The notes the song plays (linked FL patterns keep theirs in clips).
+        note_count: report.imported_notes as usize,
+        preserved_event_count: doc.preserved_event_count(),
+        source_bytes,
+        duration: started.elapsed(),
+        warnings,
+        stages: ImportStages::default(),
+        foreign: Some(Box::new(report)),
+    };
+    ImportStage::Done.set(&control);
+    Ok((doc, summary))
+}
+
 /// Imports from an in-memory byte slice (tests, fixtures).
 pub fn import_bytes(bytes: &[u8]) -> Result<(PlumDocument, ImportSummary), MidiError> {
     import_bytes_with(bytes, KeyRange::Standard)
 }
 
 /// [`import_bytes`] with a key reading (see [`import_file_with`]).
-pub fn import_bytes_with(
-    bytes: &[u8],
-    keys: KeyRange,
-) -> Result<(PlumDocument, ImportSummary), MidiError> {
-    import_reader_with(
-        bytes,
-        Some(bytes.len() as u64),
-        ImportControl::default(),
-        keys,
-    )
+pub fn import_bytes_with(bytes: &[u8], keys: KeyRange) -> Result<(PlumDocument, ImportSummary), MidiError> {
+    import_reader_with(bytes, Some(bytes.len() as u64), ImportControl::default(), keys)
 }
 
 pub fn import_reader<R: std::io::Read>(
-    reader: R,
-    total_len: Option<u64>,
-    control: ImportControl<'_>,
+    reader: R, total_len: Option<u64>, control: ImportControl<'_>,
 ) -> Result<(PlumDocument, ImportSummary), MidiError> {
     import_reader_with(reader, total_len, control, KeyRange::Standard)
 }
 
 /// [`import_reader`] with a key reading (see [`import_file_with`]).
 pub fn import_reader_with<R: std::io::Read>(
-    reader: R,
-    total_len: Option<u64>,
-    control: ImportControl<'_>,
-    keys: KeyRange,
+    reader: R, total_len: Option<u64>, control: ImportControl<'_>, keys: KeyRange,
 ) -> Result<(PlumDocument, ImportSummary), MidiError> {
     let threads = decode_threads(total_len);
-    import_reader_threads(
-        reader,
-        total_len,
-        control,
-        keys,
-        threads,
-        super::workers::window_for(threads),
-    )
+    import_reader_threads(reader, total_len, control, keys, threads, super::workers::window_for(threads))
 }
 
-/// [`import_reader_with`] with `threads` decoding workers (0 = in place) and
-/// a chunk-data budget (see [`decode_smf`]).
+/// [`import_reader_with`] with `threads` decoding workers (0 = in place) and a chunk-data budget (see [`decode_smf`]).
 pub(crate) fn import_reader_threads<R: std::io::Read>(
-    reader: R,
-    total_len: Option<u64>,
-    control: ImportControl<'_>,
-    keys: KeyRange,
-    threads: usize,
-    budget: u64,
+    reader: R, total_len: Option<u64>, control: ImportControl<'_>, keys: KeyRange, threads: usize, budget: u64,
 ) -> Result<(PlumDocument, ImportSummary), MidiError> {
     let started = Instant::now();
     ImportStage::Reading.set(&control);
@@ -323,34 +356,25 @@ pub(crate) fn import_reader_threads<R: std::io::Read>(
     decode_smf(&mut src, &mut h, threads, budget)?;
     let source_bytes = src.position();
     drop(src);
-    let mut stages = ImportStages {
-        parse: started.elapsed(),
-        ..ImportStages::default()
-    };
+    let mut stages = ImportStages { parse: started.elapsed(), ..ImportStages::default() };
     let mark = Instant::now();
     let digest = hashing.finish().ok();
     stages.provenance = mark.elapsed();
     if let Some(p) = control.progress_bytes {
         p.store(source_bytes, Ordering::Relaxed);
     }
-    let format = SmfFormat::from_word(h.format)
-        .ok_or_else(|| MidiError::new(MidiErrorKind::UnsupportedFormat(h.format)))?;
+    let format =
+        SmfFormat::from_word(h.format).ok_or_else(|| MidiError::new(MidiErrorKind::UnsupportedFormat(h.format)))?;
     let division = Division::from_raw(h.division);
     match division.kind() {
         TimingKind::Ppqn(0) => h.warnings.push(ImportWarning::ZeroPpqn),
-        TimingKind::Smpte {
-            frames_per_second, ..
-        } if !matches!(frames_per_second, 24 | 25 | 29 | 30) => {
-            h.warnings.push(ImportWarning::UnusualSmpteRate {
-                fps: frames_per_second,
-            });
+        TimingKind::Smpte { frames_per_second, .. } if !matches!(frames_per_second, 24 | 25 | 29 | 30) => {
+            h.warnings.push(ImportWarning::UnusualSmpteRate { fps: frames_per_second });
         }
         _ => {}
     }
     if format == SmfFormat::SingleTrack && h.tracks.len() > 1 {
-        h.warnings.push(ImportWarning::Format0WithSeveralTracks {
-            tracks: h.tracks.len(),
-        });
+        h.warnings.push(ImportWarning::Format0WithSeveralTracks { tracks: h.tracks.len() });
     }
     let source_chunks = h.tracks.len();
     ImportStage::Assembling.set(&control);
@@ -359,8 +383,7 @@ pub(crate) fn import_reader_threads<R: std::io::Read>(
     // A 256-key reading opens a 256-Key Mode project (its notes may be above
     // 127, which a standard project never holds).
     doc.project_mut().keys = keys;
-    h.warnings
-        .extend(adopted.notes().into_iter().map(ImportWarning::Conductor));
+    h.warnings.extend(adopted.notes().into_iter().map(ImportWarning::Conductor));
     stages.assemble = mark.elapsed();
     let mark = Instant::now();
     if let Some(m) = super::structure::restore_structure(&mut doc).message() {
@@ -371,8 +394,7 @@ pub(crate) fn import_reader_threads<R: std::io::Read>(
     // (the path is filled in by `import_file_with`).
     ImportStage::Checking.set(&control);
     let mark = Instant::now();
-    // A file read in Compatibility Mode is not a source the strict export
-    // may re-read as standard MIDI (L-D05).
+    // A file read in Compatibility Mode is not a source the strict export may re-read as standard MIDI (L-D05).
     if let Some((size, hash)) = digest.filter(|_| !control.compatibility) {
         doc.project_mut().source = Some(super::provenance::record(&doc, "", size, hash));
     }
@@ -397,6 +419,7 @@ pub(crate) fn import_reader_threads<R: std::io::Read>(
         duration: started.elapsed(),
         warnings: h.warnings,
         stages,
+        foreign: None,
     };
     ImportStage::Done.set(&control);
     Ok((doc, summary))
@@ -472,13 +495,7 @@ impl TrackBuilder {
     }
 
     fn push_raw(&mut self, tick: u64, kind: RawKind) -> Result<(), MidiError> {
-        self.events
-            .push(RawEvent {
-                tick,
-                anchor: self.note_events_at_tick,
-                kind,
-            })
-            .map_err(event_err)
+        self.events.push(RawEvent { tick, anchor: self.note_events_at_tick, kind }).map_err(event_err)
     }
 
     pub(crate) fn token(&mut self, token: Token<'_>) -> Result<(), MidiError> {
@@ -514,11 +531,8 @@ impl TrackBuilder {
                 } else if is_off {
                     if let Some(p) = self.active[key].pop_front() {
                         self.active_count -= 1;
-                        let (off_vel, off_kind) = if kind == 0x80 {
-                            (data[1], NoteOffKind::NoteOff)
-                        } else {
-                            (0, NoteOffKind::NoteOnZero)
-                        };
+                        let (off_vel, off_kind) =
+                            if kind == 0x80 { (data[1], NoteOffKind::NoteOff) } else { (0, NoteOffKind::NoteOnZero) };
                         // Ticks only grow within a track: the end is never
                         // before the start.
                         self.notes
@@ -535,24 +549,14 @@ impl TrackBuilder {
                     self.push_raw(tick, RawKind::Channel { status, data })?;
                 }
             }
-            Token::Meta {
-                tick,
-                meta_type,
-                payload,
-            } => {
+            Token::Meta { tick, meta_type, payload } => {
                 // PlumSpirit gap fillers only bridge long delta times; the ticks of
                 // the surrounding events already carry that time.
                 if super::seqspec::is_gap_filler(meta_type, payload) {
                     return Ok(());
                 }
                 let r = self.events.store_payload(payload).map_err(event_err)?;
-                self.push_raw(
-                    tick,
-                    RawKind::Meta {
-                        meta_type,
-                        payload: r,
-                    },
-                )?;
+                self.push_raw(tick, RawKind::Meta { meta_type, payload: r })?;
             }
             Token::SysEx { tick, payload } => {
                 let r = self.events.store_payload(payload).map_err(event_err)?;
@@ -590,10 +594,7 @@ impl TrackBuilder {
                     RawEvent {
                         tick: p.tick,
                         anchor: p.anchor,
-                        kind: RawKind::Channel {
-                            status: p.status,
-                            data: [p.pitch, p.velocity],
-                        },
+                        kind: RawKind::Channel { status: p.status, data: [p.pitch, p.velocity] },
                     },
                 )
             })
@@ -601,13 +602,7 @@ impl TrackBuilder {
         self.events.insert_at_positions(&inserts);
         self.events.shrink_to_fit();
         let notes = self.notes.finish(&removed);
-        (
-            notes,
-            self.events,
-            self.unmatched_off,
-            unmatched_on,
-            wide_notes,
-        )
+        (notes, self.events, self.unmatched_off, unmatched_on, wide_notes)
     }
 
     pub(crate) fn track_index(&self) -> usize {
@@ -623,16 +618,12 @@ fn decode_threads(total_len: Option<u64>) -> usize {
     super::workers::threads_for(total_len)
 }
 
-/// Runs [`read_smf`] with `threads` decoding workers (0 = everything in place,
-/// the sequential reader). Chunks whose data fits `budget` are read by this
-/// thread (which also hashes the stream) and decoded on the workers; the
-/// outcome — tracks, their order, every warning in file order, and on failure
-/// the error of the first failing track — is the same as decoding in place.
+/// Runs [`read_smf`] with `threads` decoding workers (0 = everything in place, the sequential reader). Chunks whose
+/// data fits `budget` are read by this thread (which also hashes the stream) and decoded on the workers; the outcome —
+/// tracks, their order, every warning in file order, and on failure the error of the first failing track — is the same
+/// as decoding in place.
 pub(crate) fn decode_smf<R: std::io::Read>(
-    src: &mut ByteSource<R>,
-    h: &mut ImportHandler<'_>,
-    threads: usize,
-    budget: u64,
+    src: &mut ByteSource<R>, h: &mut ImportHandler<'_>, threads: usize, budget: u64,
 ) -> Result<(), MidiError> {
     if threads == 0 {
         return read_smf(src, h);
@@ -692,9 +683,8 @@ struct Job {
     bytes: Vec<u8>,
 }
 
-/// A decoded track: the track, the warnings its decoding gave (in order;
-/// empty for a track decoded in place, whose warnings were recorded as they
-/// came), and its unmatched-event / wide-note counts.
+/// A decoded track: the track, the warnings its decoding gave (in order; empty for a track decoded in place, whose
+/// warnings were recorded as they came), and its unmatched-event / wide-note counts.
 struct TrackDone {
     track: Track,
     warnings: Vec<ImportWarning>,
@@ -717,11 +707,7 @@ fn finish_track(b: TrackBuilder, index: usize, eot: Option<u64>) -> Result<Track
 
 /// Decodes one deferred chunk on a worker thread.
 fn decode_job(
-    job: Job,
-    file_len: Option<u64>,
-    keys: KeyRange,
-    compat: bool,
-    cancel: Option<&AtomicBool>,
+    job: Job, file_len: Option<u64>, keys: KeyRange, compat: bool, cancel: Option<&AtomicBool>,
 ) -> (usize, Result<TrackDone, MidiError>) {
     let index = job.index;
     let mut w = TrackWorker {
@@ -836,23 +822,16 @@ impl<'a> ImportHandler<'a> {
         self.warnings.extend(done.warnings);
         self.wide_notes += done.wide_notes;
         if done.unmatched_off > 0 {
-            self.warnings.push(ImportWarning::UnmatchedNoteOff {
-                track: index,
-                count: done.unmatched_off,
-            });
+            self.warnings.push(ImportWarning::UnmatchedNoteOff { track: index, count: done.unmatched_off });
         }
         if done.unmatched_on > 0 {
-            self.warnings.push(ImportWarning::UnmatchedNoteOn {
-                track: index,
-                count: done.unmatched_on,
-            });
+            self.warnings.push(ImportWarning::UnmatchedNoteOn { track: index, count: done.unmatched_on });
         }
         self.tracks.push(done.track);
     }
 
-    /// Puts the outcome of a decode with workers together in file order. The
-    /// first deferred track that failed decides the error (decoding in place
-    /// would have stopped there), before an error `read_smf` met later.
+    /// Puts the outcome of a decode with workers together in file order. The first deferred track that failed decides
+    /// the error (decoding in place would have stopped there), before an error `read_smf` met later.
     fn replay(&mut self, mut par: Parallel, read: Result<(), MidiError>) -> Result<(), MidiError> {
         if let Some(e) = par.finished.values().find_map(|r| r.as_ref().err()) {
             return Err(e.clone());
@@ -866,10 +845,7 @@ impl<'a> ImportHandler<'a> {
                     self.accept(index, *done);
                 }
                 Slot::Deferred(index) => {
-                    let done = par
-                        .finished
-                        .remove(&index)
-                        .expect("every deferred track reports back")?;
+                    let done = par.finished.remove(&index).expect("every deferred track reports back")?;
                     self.accept(index, done);
                 }
             }
@@ -910,17 +886,8 @@ impl SmfHandler for ImportHandler<'_> {
         Ok(())
     }
 
-    fn extra_chunk(
-        &mut self,
-        chunk_type: [u8; 4],
-        data: Vec<u8>,
-        after: usize,
-    ) -> Result<(), MidiError> {
-        self.extra.push(ExtraChunk {
-            chunk_type,
-            data,
-            after_track_chunks: after,
-        });
+    fn extra_chunk(&mut self, chunk_type: [u8; 4], data: Vec<u8>, after: usize) -> Result<(), MidiError> {
+        self.extra.push(ExtraChunk { chunk_type, data, after_track_chunks: after });
         Ok(())
     }
 
@@ -955,17 +922,11 @@ impl SmfHandler for ImportHandler<'_> {
         self.par.as_ref().is_some_and(|p| len <= p.budget)
     }
 
-    fn track_bytes(
-        &mut self,
-        index: usize,
-        data_start: u64,
-        bytes: Vec<u8>,
-    ) -> Result<(), MidiError> {
+    fn track_bytes(&mut self, index: usize, data_start: u64, bytes: Vec<u8>) -> Result<(), MidiError> {
         let len = bytes.len() as u64;
         let cancel = self.control.cancel;
         let par = self.par.as_mut().expect("only offered with workers");
-        // Hold at most `budget` bytes of chunk data: wait for a worker to
-        // finish before reading further.
+        // Hold at most `budget` bytes of chunk data: wait for a worker to finish before reading further.
         while par.in_flight > 0 && par.in_flight + len > par.budget {
             match par.done.recv_timeout(Duration::from_millis(50)) {
                 Ok((i, n, r)) => {
@@ -990,20 +951,15 @@ impl SmfHandler for ImportHandler<'_> {
         if let Some(jobs) = par.jobs.as_ref() {
             // A send fails only if every worker is gone; the replay then
             // reports the missing track.
-            let _ = jobs.send(Job {
-                index,
-                data_start,
-                bytes,
-            });
+            let _ = jobs.send(Job { index, data_start, bytes });
         }
         self.progress(data_start + len)
     }
 }
 
-/// B1-0161: decoding track chunks on worker threads gives exactly what
-/// decoding them in place gives — the document, every warning in order, and
-/// on failure the same error — whatever the number of workers and however
-/// small the chunk-data budget.
+/// B1-0161: decoding track chunks on worker threads gives exactly what decoding them in place gives — the document,
+/// every warning in order, and on failure the same error — whatever the number of workers and however small the
+/// chunk-data budget.
 #[cfg(test)]
 mod parallel_tests {
     use super::*;
@@ -1012,23 +968,11 @@ mod parallel_tests {
     type Outcome = Result<(u64, usize, usize, Vec<ImportWarning>, usize), MidiError>;
 
     fn outcome(bytes: &[u8], keys: KeyRange, threads: usize, budget: u64) -> Outcome {
-        import_reader_threads(
-            bytes,
-            Some(bytes.len() as u64),
-            ImportControl::default(),
-            keys,
-            threads,
-            budget,
+        import_reader_threads(bytes, Some(bytes.len() as u64), ImportControl::default(), keys, threads, budget).map(
+            |(doc, s)| {
+                (doc.export_fingerprint(), doc.note_count(), doc.preserved_event_count(), s.warnings, s.wide_notes)
+            },
         )
-        .map(|(doc, s)| {
-            (
-                doc.export_fingerprint(),
-                doc.note_count(),
-                doc.preserved_event_count(),
-                s.warnings,
-                s.wide_notes,
-            )
-        })
     }
 
     fn assert_same(bytes: &[u8]) {
@@ -1048,19 +992,13 @@ mod parallel_tests {
     fn workers_give_the_same_document_and_warnings_as_decoding_in_place() {
         let f = rich();
         let r = outcome(&f, KeyRange::Standard, 0, 0).expect("the rich file imports");
-        assert!(
-            r.1 > 0 && r.3.len() >= 6,
-            "the case exercises notes and warnings"
-        );
+        assert!(r.1 > 0 && r.3.len() >= 6, "the case exercises notes and warnings");
         assert_same(&f);
     }
 
     #[test]
     fn the_first_failing_track_decides_the_error() {
-        let ok = chunk(
-            b"MTrk",
-            &[(0, &[0x90, 60, 100]), (1, &[0x80, 60, 0]), (0, EOT)],
-        );
+        let ok = chunk(b"MTrk", &[(0, &[0x90, 60, 100]), (1, &[0x80, 60, 0]), (0, EOT)]);
         let bad = chunk(b"MTrk", &[(0, &[0x90, 60, 0x90]), (0, EOT)]);
         let worse = chunk(b"MTrk", &[(0, &[0xF4]), (0, EOT)]);
         let mut truncated = chunk(b"MTrk", &[(0, &[0x90, 60, 100]), (100, &[0x80, 60, 0])]);
@@ -1091,12 +1029,7 @@ mod parallel_tests {
         let r = import_reader_threads(
             &f[..],
             Some(f.len() as u64),
-            ImportControl {
-                cancel: Some(&cancel),
-                progress_bytes: None,
-                compatibility: false,
-                stage: None,
-            },
+            ImportControl { cancel: Some(&cancel), progress_bytes: None, compatibility: false, stage: None },
             KeyRange::Standard,
             2,
             DEFER_BUDGET,
@@ -1104,8 +1037,7 @@ mod parallel_tests {
         assert!(r.err().is_some_and(|e| e.is_cancelled()));
     }
 
-    /// L-H02: the stage reaches Done only with the document; a cancelled
-    /// import stops before it.
+    /// L-H02: the stage reaches Done only with the document; a cancelled import stops before it.
     #[test]
     fn the_import_stage_reaches_done_only_with_the_document() {
         let f = rich();
@@ -1114,20 +1046,13 @@ mod parallel_tests {
             let r = import_reader_threads(
                 &f[..],
                 Some(f.len() as u64),
-                ImportControl {
-                    stage: Some(&stage),
-                    ..ImportControl::default()
-                },
+                ImportControl { stage: Some(&stage), ..ImportControl::default() },
                 KeyRange::Standard,
                 threads,
                 DEFER_BUDGET,
             );
             assert!(r.is_ok());
-            assert_eq!(
-                stage.load(Ordering::Relaxed),
-                ImportStage::Done as u8,
-                "{threads}"
-            );
+            assert_eq!(stage.load(Ordering::Relaxed), ImportStage::Done as u8, "{threads}");
             if threads == 0 {
                 continue; // (in place, cancelling is checked every 256 KiB)
             }
@@ -1136,20 +1061,13 @@ mod parallel_tests {
             let r = import_reader_threads(
                 &f[..],
                 Some(f.len() as u64),
-                ImportControl {
-                    cancel: Some(&cancel),
-                    stage: Some(&stage),
-                    ..ImportControl::default()
-                },
+                ImportControl { cancel: Some(&cancel), stage: Some(&stage), ..ImportControl::default() },
                 KeyRange::Standard,
                 threads,
                 DEFER_BUDGET,
             );
             assert!(r.is_err());
-            assert!(
-                stage.load(Ordering::Relaxed) < ImportStage::Done as u8,
-                "{threads}"
-            );
+            assert!(stage.load(Ordering::Relaxed) < ImportStage::Done as u8, "{threads}");
         }
         assert_eq!(ImportStage::from_u8(2), ImportStage::Assembling);
         assert_eq!(ImportStage::from_u8(200), ImportStage::Done);

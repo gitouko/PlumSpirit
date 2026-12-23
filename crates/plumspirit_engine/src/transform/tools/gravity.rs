@@ -1,18 +1,11 @@
-//! Gravity Well's v0.9 kernel (V09-S40 step 1, `docs/TRANSFORM_ENGINE.md`
-//! "Gravity Well"): the functions declared by id beside the v0.8 kernel
-//! (`xgeom.rs` `gravity_build`, untouched — a module of its own so the v0.8
-//! closure compiles as before), with Control Sweeps per note.
+//! Gravity Well (`docs/TRANSFORM_ENGINE.md` "Gravity Well"), with Control Sweeps per note.
 //!
-//! The wells are v0.8's (Well X / Y, a1's, a2's signs, a10's path) unless a
-//! later stage places them: n07 at the densest windows, n08 at bars,
-//! markers or chord roots, n09 as a pair orbiting each other (the latest
-//! stage wins). Every point of a note then passes, in catalog order: n01's
-//! N-body move (the notes attract each other on a coarse grid), n02's lens
-//! (pushed out to the Einstein ring), n03's tidal stretch and n04's
-//! accretion spiral around the nearest well, the v0.8 pull (n10's force
-//! profile replaces its falloff), n05's escape (loud notes fly straight off
-//! instead of being pulled), n11's time dilation; n06 sets the velocity
-//! from the potential at the note's new place.
+//! The wells are v0.8's (Well X / Y, a1's, a2's signs, a10's path) unless a later stage places them: n07 at the densest
+//! windows, n08 at bars, markers or chord roots, n09 as a pair orbiting each other (the latest stage wins). Every point
+//! of a note then passes, in catalog order: n01's N-body move (the notes attract each other on a coarse grid), n02's
+//! lens (pushed out to the Einstein ring), n03's tidal stretch and n04's accretion spiral around the nearest well, the
+//! v0.8 pull (n10's force profile replaces its falloff), n05's escape (loud notes fly straight off instead of being
+//! pulled), n11's time dilation; n06 sets the velocity from the potential at the note's new place.
 
 use super::super::geom::{Fill, Geom};
 use super::super::param::*;
@@ -26,30 +19,20 @@ use super::xgeom::{area_scale, mid_unit, rot};
 use super::{Contextual, boxed, per_track};
 use std::f64::consts::PI;
 
-/// The switches of the v0.9 functions.
-pub(super) const NEW: [&str; 11] = [
-    "n01", "n02", "n03", "n04", "n05", "n06", "n07", "n08", "n09", "n10", "n11",
-];
-
 /// n08: where the musical wells sit.
 pub(super) const MUSICAL_AT: &[&str] = &["Every bar", "Every marker", "Every chord root"];
 
-/// n10's default profile: pull at the core, a ring of push, a ring of pull,
-/// nothing at the reach.
+/// n10's default profile: pull at the core, a ring of push, a ring of pull, nothing at the reach.
 pub(super) fn default_profile() -> Curve {
     Curve::new(vec![(0.0, 1.0), (0.35, 0.2), (0.7, 0.8), (1.0, 0.5)])
 }
 
-/// n01: cells per side of the N-body grid (the forces are summed between
-/// cell masses, not note pairs).
+/// n01: cells per side of the N-body grid (the forces are summed between cell masses, not note pairs).
 const NBODY_GRID: usize = 32;
 
 /// n08: the musical wells a note feels on each side of it in time (the
 /// nearest; a song has thousands of bars or chords).
 const NEAREST: usize = 2;
-
-/// n08: at most this many musical wells.
-const MAX_MUSICAL: usize = 1 << 20;
 
 /// A well: x, y (box units), sign (1 attracts, −1 repels).
 type Well = (f64, f64, f64);
@@ -99,7 +82,7 @@ struct Grav9 {
     ctx: Ctx,
     tracks: Vec<SourceTrack>,
     seed: u64,
-    // ----- the v0.8 rule (`xgeom.rs` `Gravity`, re-read unchanged)
+    // ----- the v0.8 rule
     wells: Vec<Well>,
     /// a2's signs (cycled over the new wells too).
     signs: Vec<f64>,
@@ -143,20 +126,13 @@ pub(super) fn grav9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, T
     // Sweep drives that setting (its value then varies per note).
     let swept = |k: &str| b.ctx.sweeps.as_ref().is_some_and(|s| s.drives(k));
     let live = |id: &str, key: &str, neutral: bool| p.flag(id) && (!neutral || swept(key));
-    // The v0.8 wells, signs and path (`gravity_build`, unchanged).
+    // The v0.8 wells, signs and path.
     let mut pts = vec![(p.float("x") / 100.0, p.float("y") / 100.0)];
     if p.adv(1) {
-        pts.extend(
-            permille(&p.list("a1.wells"))
-                .chunks_exact(2)
-                .map(|c| (c[0], c[1])),
-        );
+        pts.extend(permille(&p.list("a1.wells")).chunks_exact(2).map(|c| (c[0], c[1])));
     }
     let signs: Vec<f64> = if p.adv(2) {
-        p.list("a2.signs")
-            .iter()
-            .map(|&s| if s < 0 { -1.0 } else { 1.0 })
-            .collect()
+        p.list("a2.signs").iter().map(|&s| if s < 0 { -1.0 } else { 1.0 }).collect()
     } else {
         Vec::new()
     };
@@ -164,20 +140,11 @@ pub(super) fn grav9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, T
         .iter()
         .enumerate()
         .map(|(i, &(x, y))| {
-            let s = if signs.is_empty() {
-                1.0
-            } else {
-                signs[i % signs.len()]
-            };
+            let s = if signs.is_empty() { 1.0 } else { signs[i % signs.len()] };
             (x, y, s)
         })
         .collect();
-    let path = p.adv(10).then(|| {
-        (
-            p.float("a10.x") / 100.0 - pts[0].0,
-            p.float("a10.y") / 100.0 - pts[0].1,
-        )
-    });
+    let path = p.adv(10).then(|| (p.float("a10.x") / 100.0 - pts[0].0, p.float("a10.y") / 100.0 - pts[0].1));
     let base = GVals {
         strength: p.float("strength") / 100.0,
         radius: (p.float("radius") / 100.0).max(1e-3),
@@ -196,23 +163,11 @@ pub(super) fn grav9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, T
         wells,
         signs,
         exp: if p.adv(3) { p.float("a3.exp") } else { 2.0 },
-        capture: p.adv(4).then(|| {
-            (
-                (p.float("a4.radius") / 100.0).max(1e-3),
-                p.float("a4.angle") * PI / 180.0,
-            )
-        }),
+        capture: p.adv(4).then(|| ((p.float("a4.radius") / 100.0).max(1e-3), p.float("a4.angle") * PI / 180.0)),
         horizon: p.adv(5).then(|| p.float("a5.radius") / 100.0),
         pitch_only: p.adv(6),
         time_only: p.adv(7),
-        mass: if p.adv(8) {
-            p.list("a8.mass")
-                .iter()
-                .map(|&m| m as f64 / 100.0)
-                .collect()
-        } else {
-            Vec::new()
-        },
+        mass: if p.adv(8) { p.list("a8.mass").iter().map(|&m| m as f64 / 100.0).collect() } else { Vec::new() },
         path,
         density: p.adv(9),
         seed: p.seed("seed"),
@@ -223,56 +178,28 @@ pub(super) fn grav9_build(p: &Params, b: &BuildCtx) -> Result<Box<dyn Kernel>, T
                 p.float("n01.soft").clamp(1.0, 100.0) / 100.0,
             )
         }),
-        lens: p
-            .flag("n02")
-            .then(|| p.float("n02.ring").clamp(0.0, 200.0) / 100.0),
-        tidal: live(
-            "n03",
-            "n03.tidal",
-            base.tidal == 0.0 && p.float("n03.length") == 0.0,
-        )
-        .then(|| p.float("n03.length").clamp(0.0, 400.0) / 100.0),
-        accretion: live(
-            "n04",
-            "n04.turns",
-            base.turns == 0.0 && p.float("n04.infall") == 0.0,
-        )
-        .then(|| p.float("n04.infall").clamp(0.0, 100.0) / 100.0),
-        escape: live("n05", "n05.vel", base.escape >= 127)
-            .then(|| p.float("n05.flight").clamp(0.0, 200.0) / 100.0),
-        potential: live("n06", "n06.gain", base.gain == 0.0)
-            .then(|| (p.float("n06.reach") / 100.0).max(1e-3)),
-        dense: p.flag("n07").then(|| {
-            (
-                p.int("n07.wells").clamp(1, 8) as usize,
-                p.ticks("n07.window").max(1),
-            )
-        }),
-        musical: p
-            .flag("n08")
-            .then(|| (p.choice("n08.at").min(2), p.int("n08.pitch"))),
+        lens: p.flag("n02").then(|| p.float("n02.ring").clamp(0.0, 200.0) / 100.0),
+        tidal: live("n03", "n03.tidal", base.tidal == 0.0 && p.float("n03.length") == 0.0)
+            .then(|| p.float("n03.length").clamp(0.0, 400.0) / 100.0),
+        accretion: live("n04", "n04.turns", base.turns == 0.0 && p.float("n04.infall") == 0.0)
+            .then(|| p.float("n04.infall").clamp(0.0, 100.0) / 100.0),
+        escape: live("n05", "n05.vel", base.escape >= 127).then(|| p.float("n05.flight").clamp(0.0, 200.0) / 100.0),
+        potential: live("n06", "n06.gain", base.gain == 0.0).then(|| (p.float("n06.reach") / 100.0).max(1e-3)),
+        dense: p.flag("n07").then(|| (p.int("n07.wells").clamp(1, 8) as usize, p.ticks("n07.window").max(1))),
+        musical: p.flag("n08").then(|| (p.choice("n08.at").min(2), p.int("n08.pitch"))),
         binary: p.flag("n09").then(|| p.float("n09.turns").clamp(0.0, 16.0)),
         profile: p.flag("n10").then(|| p.curve("n10.curve")),
-        dilation: live("n11", "n11.dilation", base.dilation == 0.0)
-            .then(|| (p.float("n11.reach") / 100.0).max(1e-3)),
+        dilation: live("n11", "n11.dilation", base.dilation == 0.0).then(|| (p.float("n11.reach") / 100.0).max(1e-3)),
         base,
         ctx: b.ctx.clone(),
         g,
         gf,
         tracks: b.tracks.to_vec(),
     };
-    let per = if k.density {
-        gf.per_note()
-    } else {
-        g.per_note()
-    };
+    let per = if k.density { gf.per_note() } else { g.per_note() };
     boxed(Contextual {
         f: move |src: &Source, out: &mut Output| k.run(src, out),
-        growth: if per > 1 {
-            Growth::Expand(per)
-        } else {
-            Growth::Map
-        },
+        growth: if per > 1 { Growth::Expand(per) } else { Growth::Map },
         estimate: None,
     })
 }
@@ -292,11 +219,7 @@ fn soft(d: f64, r: f64) -> f64 {
 impl Grav9 {
     /// a2's sign of well `i` (1 without a2).
     fn sign(&self, i: usize) -> f64 {
-        if self.signs.is_empty() {
-            1.0
-        } else {
-            self.signs[i % self.signs.len()]
-        }
+        if self.signs.is_empty() { 1.0 } else { self.signs[i % self.signs.len()] }
     }
 
     /// a10's offset of the v0.8 wells at the note's time `nu`.
@@ -334,11 +257,7 @@ impl Grav9 {
     /// the note's strength and radius; n10's profile replaces the falloff.
     #[inline(always)]
     fn pull(&self, n: &TNote, u: f64, v: f64, wells: &[Well], tv: &GVals) -> (f64, f64) {
-        let m = if self.mass.is_empty() {
-            1.0
-        } else {
-            self.mass[sub_pos(&self.tracks, n) % self.mass.len()]
-        };
+        let m = if self.mass.is_empty() { 1.0 } else { self.mass[sub_pos(&self.tracks, n) % self.mass.len()] };
         let (mut du, mut dv) = (0.0, 0.0);
         for &(wx, wy, sign) in wells {
             let pull = |dist: f64| -> f64 {
@@ -374,9 +293,8 @@ impl Grav9 {
         (u + du, v + dv)
     }
 
-    /// n02: (u, v) seen through each well's lens — at distance d it appears
-    /// at (d + √(d² + 4 θE²)) / 2 (the outer image of a point lens), so the
-    /// art near a well opens into a ring of radius θE.
+    /// n02: (u, v) seen through each well's lens — at distance d it appears at (d + √(d² + 4 θE²)) / 2 (the outer image
+    /// of a point lens), so the art near a well opens into a ring of radius θE.
     #[inline(always)]
     fn lensed(&self, wells: &[Well], tv: &GVals, mut u: f64, mut v: f64) -> (f64, f64) {
         let e2 = 4.0 * tv.einstein * tv.einstein;
@@ -400,8 +318,7 @@ impl Grav9 {
         wells.iter().map(|w| w.2 * soft(dist(w, u, v), reach)).sum()
     }
 
-    /// Every note's swept values (the settings', with the Control Sweeps
-    /// applied at each note's place).
+    /// Every note's swept values (the settings', with the Control Sweeps applied at each note's place).
     fn vals(&self, src: &Source) -> Vec<GVals> {
         let Some(sw) = self.ctx.sweeps.as_deref().filter(|s| !s.is_empty()) else {
             return Vec::new();
@@ -413,11 +330,7 @@ impl Grav9 {
             .zip(&places)
             .map(|(n, &pl)| {
                 let pct = |k: &str, v: f64| {
-                    if sw.drives(k) {
-                        sw.float(k, v * 100.0, n, pl) / 100.0
-                    } else {
-                        v
-                    }
+                    if sw.drives(k) { sw.float(k, v * 100.0, n, pl) / 100.0 } else { v }
                 };
                 let mut d = b;
                 if sw.drives("strength") {
@@ -445,11 +358,9 @@ impl Grav9 {
             .collect()
     }
 
-    /// n01: each note's move after `steps` steps of mutual attraction — the
-    /// notes' masses binned on a 32 × 32 grid of the box, the softened
-    /// inverse-square force summed between cells, read at each note by
-    /// bilinear interpolation; a step moves a note by coupling · s² · F
-    /// (at most the softening s).
+    /// n01: each note's move after `steps` steps of mutual attraction — the notes' masses binned on a 32 × 32 grid of
+    /// the box, the softened inverse-square force summed between cells, read at each note by bilinear interpolation; a
+    /// step moves a note by coupling · s² · F (at most the softening s).
     fn nbody_shifts(&self, src: &Source) -> Vec<(f64, f64)> {
         let Some((steps, coupling, s)) = self.nbody else {
             return Vec::new();
@@ -474,13 +385,7 @@ impl Grav9 {
             }
             let occ: Vec<(f64, f64, f64)> = (0..G * G)
                 .filter(|&k| mass[k] > 0.0)
-                .map(|k| {
-                    (
-                        ((k % G) as f64 + 0.5) / gf,
-                        ((k / G) as f64 + 0.5) / gf,
-                        mass[k],
-                    )
-                })
+                .map(|k| (((k % G) as f64 + 0.5) / gf, ((k / G) as f64 + 0.5) / gf, mass[k]))
                 .collect();
             for (k, f) in field.iter_mut().enumerate() {
                 let (cx, cy) = (((k % G) as f64 + 0.5) / gf, ((k / G) as f64 + 0.5) / gf);
@@ -501,9 +406,7 @@ impl Grav9 {
                 let (i1, j1) = ((i0 + 1).min(G - 1), (j0 + 1).min(G - 1));
                 let (tx, ty) = (gx - i0 as f64, gy - j0 as f64);
                 let at = |i: usize, j: usize| field[j * G + i];
-                let lerp = |a: (f64, f64), b: (f64, f64), t: f64| {
-                    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
-                };
+                let lerp = |a: (f64, f64), b: (f64, f64), t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
                 let f0 = lerp(at(i0, j0), at(i1, j0), tx);
                 let f1 = lerp(at(i0, j1), at(i1, j1), tx);
                 let (fx, fy) = lerp(f0, f1, ty);
@@ -517,15 +420,11 @@ impl Grav9 {
                 p.1 += dy;
             }
         }
-        pos.iter()
-            .zip(&start)
-            .map(|(p, q)| (p.0 - q.0, p.1 - q.1))
-            .collect()
+        pos.iter().zip(&start).map(|(p, q)| (p.0 - q.0, p.1 - q.1)).collect()
     }
 
-    /// n07: up to `count` wells at the densest windows of `window` ticks
-    /// (most starts; ties to the earliest; windows never overlap), each at
-    /// the window's middle and its notes' mean pitch.
+    /// n07: up to `count` wells at the densest windows of `window` ticks (most starts; ties to the earliest; windows
+    /// never overlap), each at the window's middle and its notes' mean pitch.
     fn density_wells(&self, src: &Source, count: usize, window: u64) -> Vec<Well> {
         let notes = &src.notes;
         let mut idx: Vec<usize> = (0..notes.len()).collect();
@@ -571,19 +470,26 @@ impl Grav9 {
         out
     }
 
-    /// n08: wells in time order at every bar line, marker or chord root of
-    /// the selection's span (bars and markers at the Pitch control, a chord
-    /// root at its own pitch).
-    fn musical_wells(&self, src: &Source, at: usize, pitch: i64) -> Vec<Well> {
+    /// n08: wells in time order at every bar line, marker or chord root of the selection's span (bars and markers at
+    /// the Pitch control, a chord root at its own pitch).
+    fn musical_wells(&self, src: &Source, at: usize, pitch: i64) -> Result<Vec<Well>, TransformError> {
         let b = &self.g.bbox;
         let (t0, t1) = (b.t0, b.t1);
         let pv = b.to_unit(t0 as f64, pitch as f64 + 0.5).1;
         let mut pts: Vec<(f64, f64)> = Vec::new();
         match at {
             0 => {
+                // Known at once when even the longest bars (255 whole notes)
+                // would be more than memory holds.
+                let longest = self.ctx.ppq.max(1).saturating_mul(4 * 255);
+                if !crate::memory::room_for::<(f64, f64)>((t1 - t0) as u64 / longest) {
+                    return Err(TransformError::no_room_for("bar lines"));
+                }
                 let mut t = bar_bounds(&self.ctx.meter, t0).0;
-                while t <= t1 && pts.len() < MAX_MUSICAL {
-                    pts.push((b.to_unit(t as f64, 0.0).0, pv));
+                while t <= t1 {
+                    if !crate::memory::try_push(&mut pts, (b.to_unit(t as f64, 0.0).0, pv)) {
+                        return Err(TransformError::no_room_for("bar lines"));
+                    }
                     let (_, len) = bar_bounds(&self.ctx.meter, t);
                     t = t.saturating_add(len.max(1));
                     if t == u64::MAX {
@@ -593,7 +499,7 @@ impl Grav9 {
             }
             1 => {
                 for &m in self.ctx.markers.iter() {
-                    if (t0..=t1).contains(&m) && pts.len() < MAX_MUSICAL {
+                    if (t0..=t1).contains(&m) {
                         pts.push((b.to_unit(m as f64, 0.0).0, pv));
                     }
                 }
@@ -605,19 +511,14 @@ impl Grav9 {
                     for c in ChordGroups::of(notes, &idx, tol).iter() {
                         let onset = notes[c[0]].start;
                         let root = c.iter().map(|&i| notes[i].pitch).min().unwrap_or(60);
-                        if pts.len() < MAX_MUSICAL {
-                            pts.push(b.to_unit(onset as f64, f64::from(root) + 0.5));
-                        }
+                        pts.push(b.to_unit(onset as f64, f64::from(root) + 0.5));
                     }
                 }
             }
         }
         pts.sort_by(|a, z| a.partial_cmp(z).unwrap_or(std::cmp::Ordering::Equal));
         pts.dedup();
-        pts.iter()
-            .enumerate()
-            .map(|(i, &(u, v))| (u, v, self.sign(i)))
-            .collect()
+        Ok(pts.iter().enumerate().map(|(i, &(u, v))| (u, v, self.sign(i))).collect())
     }
 
     fn run(&self, src: &Source, out: &mut Output) -> Result<(), TransformError> {
@@ -629,37 +530,34 @@ impl Grav9 {
         let src9 = if let Some(turns) = self.binary {
             Source9::Binary(turns)
         } else if let Some((at, pitch)) = self.musical {
-            Source9::Musical(self.musical_wells(src, at, pitch))
+            Source9::Musical(self.musical_wells(src, at, pitch)?)
         } else if let Some((count, window)) = self.dense {
             Source9::Density(self.density_wells(src, count, window))
         } else {
             Source9::V08
         };
-        let mut wells: Vec<Well> = Vec::new();
-        for (i, n) in src.notes.iter().enumerate() {
+        out.each_note(&src.notes, |i, n, out| {
+            let mut wells: Vec<Well> = Vec::new();
             let tv = per.get(i).copied().unwrap_or(self.base);
             let (nu, nv) = mid_unit(&self.g, n);
             self.wells_for(&src9, nu, &tv, &mut wells);
-            if self.horizon.is_some_and(|h| {
-                wells
-                    .iter()
-                    .any(|&(x, y, _)| ((nu - x).powi(2) + (nv - y).powi(2)).sqrt() < h)
-            }) {
-                continue;
+            if self
+                .horizon
+                .is_some_and(|h| wells.iter().any(|&(x, y, _)| ((nu - x).powi(2) + (nv - y).powi(2)).sqrt() < h))
+            {
+                return Ok(true);
             }
             let wl: &[Well] = &wells;
             let sh = shifts.get(i).copied().unwrap_or((0.0, 0.0));
-            // The note's middle after n01 / n02: its nearest well and the
-            // velocity of n02's ring.
+            // The note's middle after n01 / n02: its nearest well and the velocity of n02's ring.
             let (mut mu, mut mv) = (nu + sh.0, nv + sh.1);
             if self.lens.is_some() {
                 (mu, mv) = self.lensed(wl, &tv, mu, mv);
             }
-            let near: Option<Well> = wl.iter().copied().min_by(|a, z| {
-                dist(a, mu, mv)
-                    .partial_cmp(&dist(z, mu, mv))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            let near: Option<Well> = wl
+                .iter()
+                .copied()
+                .min_by(|a, z| dist(a, mu, mv).partial_cmp(&dist(z, mu, mv)).unwrap_or(std::cmp::Ordering::Equal));
             let mut vel = f64::from(n.vel);
             if let (Some(ring), Some(nw)) = (self.lens, near)
                 && tv.einstein > 0.0
@@ -678,11 +576,7 @@ impl Grav9 {
                     let d = (dx * dx + dy * dy).sqrt();
                     let f = soft(d, tv.radius);
                     let s = 1.0 + tv.tidal * f;
-                    let e = if d > 1e-12 {
-                        (dx / d, dy / d)
-                    } else {
-                        (1.0, 0.0)
-                    };
+                    let e = if d > 1e-12 { (dx / d, dy / d) } else { (1.0, 0.0) };
                     Some((nw, e, s, ls * tv.tidal * f * (ue - us)))
                 }
                 _ => None,
@@ -701,11 +595,7 @@ impl Grav9 {
                 (Some(len), Some(nw)) if escaping => {
                     let (dx, dy) = (mu - nw.0, mv - nw.1);
                     let d = (dx * dx + dy * dy).sqrt();
-                    let e = if d > 1e-12 {
-                        (dx / d, dy / d)
-                    } else {
-                        (1.0, 0.0)
-                    };
+                    let e = if d > 1e-12 { (dx / d, dy / d) } else { (1.0, 0.0) };
                     Some((e.0 * len, e.1 * len))
                 }
                 (Some(_), None) if escaping => Some((0.0, 0.0)),
@@ -762,7 +652,7 @@ impl Grav9 {
                 let j = area_scale(&map, nu, nv);
                 if j < 1.0 {
                     if !Rng::for_note(self.seed, salt::KEEP, n).chance(j) {
-                        continue;
+                        return Ok(true);
                     }
                 } else if j > 1.05 {
                     geo = &self.gf;
@@ -776,10 +666,11 @@ impl Grav9 {
                 geo.rasterize(n, &map, &self.tracks, out)
             };
             if !ok {
-                return out.check();
+                return out.check().map(|()| false);
             }
             out.check()?;
-        }
+            Ok(true)
+        })?;
         Ok(())
     }
 }

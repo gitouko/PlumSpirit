@@ -32,11 +32,7 @@ impl Read for DecodeSource<'_> {
             self.exhausted.set(true);
             return Err(std::io::Error::other("Image metadata read budget exceeded"));
         }
-        let n = if header {
-            buffer.len().min(self.remaining as usize)
-        } else {
-            buffer.len()
-        };
+        let n = if header { buffer.len().min(self.remaining as usize) } else { buffer.len() };
         let read = self.source.read(&mut buffer[..n])?;
         if header {
             self.remaining -= read as u64;
@@ -147,10 +143,7 @@ fn context(lua: &Lua) -> mlua::Result<(Arc<JobLease>, NativeBudget)> {
         .and_then(|s| s.lease.clone())
         .ok_or_else(|| stop(Category::Expired, "No image job is active."))?;
     job.check().map_err(|e| e.lua())?;
-    if lua
-        .app_data_ref::<ImageSlot>()
-        .is_none_or(|s| s.images.len() + s.masks.len() >= MAX_HANDLES)
-    {
+    if lua.app_data_ref::<ImageSlot>().is_none_or(|s| s.images.len() + s.masks.len() >= MAX_HANDLES) {
         return Err(stop(
             Category::Budget,
             "At most 64 image resources (images and masks together) may be created in one job; reuse native batches.",
@@ -167,10 +160,7 @@ fn size(width: u32, height: u32) -> mlua::Result<usize> {
     im::check_size(width, height).map_err(bad)?;
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_PIXELS {
-        return Err(stop(
-            Category::Budget,
-            "The image exceeds the plugin limit of 16,777,216 pixels.",
-        ));
+        return Err(stop(Category::Budget, "The image exceeds the plugin limit of 16,777,216 pixels."));
     }
     Ok(pixels as usize)
 }
@@ -183,11 +173,7 @@ fn integer(value: Value, max: u32, label: &str) -> mlua::Result<u32> {
 }
 
 fn store(
-    lua: &Lua,
-    job: Arc<JobLease>,
-    rgba: Rgba,
-    format: &'static str,
-    allocation: Reservation,
+    lua: &Lua, job: Arc<JobLease>, rgba: Rgba, format: &'static str, allocation: Reservation,
 ) -> mlua::Result<LuaImage> {
     store_charged(lua, job, rgba, format, allocation, reserve_handle(lua)?)
 }
@@ -200,87 +186,40 @@ fn reserve_handle(lua: &Lua) -> mlua::Result<Reservation> {
 }
 
 fn store_charged(
-    lua: &Lua,
-    job: Arc<JobLease>,
-    rgba: Rgba,
-    format: &'static str,
-    mut allocation: Reservation,
-    handle: Reservation,
+    lua: &Lua, job: Arc<JobLease>, rgba: Rgba, format: &'static str, mut allocation: Reservation, handle: Reservation,
 ) -> mlua::Result<LuaImage> {
     job.check().map_err(|e| e.lua())?;
     allocation.shrink_to(rgba.px.len() * 4);
-    shared_charged(
-        lua,
-        job,
-        Rc::new(Stored {
-            rgba,
-            format,
-            _allocation: allocation,
-        }),
-        handle,
-    )
+    shared_charged(lua, job, Rc::new(Stored { rgba, format, _allocation: allocation }), handle)
 }
 
 fn shared(lua: &Lua, job: Arc<JobLease>, image: Rc<Stored>) -> mlua::Result<LuaImage> {
     shared_charged(lua, job, image, reserve_handle(lua)?)
 }
 
-fn shared_charged(
-    lua: &Lua,
-    job: Arc<JobLease>,
-    image: Rc<Stored>,
-    handle: Reservation,
-) -> mlua::Result<LuaImage> {
+fn shared_charged(lua: &Lua, job: Arc<JobLease>, image: Rc<Stored>, handle: Reservation) -> mlua::Result<LuaImage> {
     job.check().map_err(|e| e.lua())?;
     let data = Rc::new(RefCell::new(Some(image)));
-    lua.app_data_mut::<ImageSlot>()
-        .ok_or_else(|| bad("No image scope is active."))?
-        .images
-        .push(Rc::downgrade(&data));
-    Ok(LuaImage {
-        job: Arc::downgrade(&job),
-        data,
-        _handle: Arc::new(handle),
-    })
+    lua.app_data_mut::<ImageSlot>().ok_or_else(|| bad("No image scope is active."))?.images.push(Rc::downgrade(&data));
+    Ok(LuaImage { job: Arc::downgrade(&job), data, _handle: Arc::new(handle) })
 }
 
 impl LuaImage {
     fn lease(&self, lua: &Lua) -> mlua::Result<Arc<JobLease>> {
-        let job = self
-            .job
-            .upgrade()
-            .ok_or_else(|| stop(Category::Expired, "This image belongs to a finished job."))?;
+        let job = self.job.upgrade().ok_or_else(|| stop(Category::Expired, "This image belongs to a finished job."))?;
         check_scope(lua, &job, "image")?;
         Ok(job)
     }
-    pub(super) fn with_pixels<T>(
-        &self,
-        lua: &Lua,
-        f: impl FnOnce(&Rgba) -> mlua::Result<T>,
-    ) -> mlua::Result<T> {
+    pub(super) fn with_pixels<T>(&self, lua: &Lua, f: impl FnOnce(&Rgba) -> mlua::Result<T>) -> mlua::Result<T> {
         self.with(lua, |image| f(&image.rgba))
     }
-    fn with<T>(
-        &self,
-        lua: &Lua,
-        operation: impl FnOnce(&Stored) -> mlua::Result<T>,
-    ) -> mlua::Result<T> {
+    fn with<T>(&self, lua: &Lua, operation: impl FnOnce(&Stored) -> mlua::Result<T>) -> mlua::Result<T> {
         let _job = self.lease(lua)?;
         let data = self.data.borrow();
-        operation(
-            data.as_deref()
-                .ok_or_else(|| stop(Category::Expired, "This image is closed."))?,
-        )
+        operation(data.as_deref().ok_or_else(|| stop(Category::Expired, "This image is closed."))?)
     }
 
-    fn region(
-        &self,
-        lua: &Lua,
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-    ) -> mlua::Result<mlua::LuaString> {
+    fn region(&self, lua: &Lua, x: u32, y: u32, width: u32, height: u32) -> mlua::Result<mlua::LuaString> {
         self.with(lua, |image| {
             let rgba = &image.rgba;
             if width == 0
@@ -288,16 +227,11 @@ impl LuaImage {
                 || u64::from(x) + u64::from(width) > u64::from(rgba.w)
                 || u64::from(y) + u64::from(height) > u64::from(rgba.h)
             {
-                return Err(bad(
-                    "The image rectangle must be nonempty and inside the image.",
-                ));
+                return Err(bad("The image rectangle must be nonempty and inside the image."));
             }
             let bytes = u64::from(width) * u64::from(height) * 4;
             if bytes > MAX_REGION_BYTES as u64 {
-                return Err(stop(
-                    Category::Budget,
-                    "Image reads are limited to 1 MiB; request smaller rows or tiles.",
-                ));
+                return Err(stop(Category::Budget, "Image reads are limited to 1 MiB; request smaller rows or tiles."));
             }
             let budget = lua.app_data_ref::<NativeBudget>().unwrap().clone();
             let _allocation = budget.reserve(bytes as usize).map_err(|e| e.lua())?;
@@ -343,35 +277,34 @@ impl UserData for LuaImage {
                 Ok((r, g, b, a))
             })
         });
-        methods.add_method("read", |lua,this,options:Table| {
-            for pair in options.clone().pairs::<Value,Value>() {
-                let (key,_)=pair?;
+        methods.add_method("read", |lua, this, options: Table| {
+            for pair in options.clone().pairs::<Value, Value>() {
+                let (key, _) = pair?;
                 if !matches!(key,Value::String(s) if matches!(s.as_bytes().as_ref(),b"x"|b"y"|b"width"|b"height")) {
                     return Err(bad("Image read accepts only x, y, width and height."));
                 }
             }
-            let x=integer(options.get::<Option<Value>>("x")?.unwrap_or(Value::Integer(0)),im::MAX_SIDE,"Rectangle X")?;
-            let y=integer(options.get::<Option<Value>>("y")?.unwrap_or(Value::Integer(0)),im::MAX_SIDE,"Rectangle Y")?;
-            let width=integer(options.get("width")?,im::MAX_SIDE,"Rectangle width")?;
-            let height=integer(options.get("height")?,im::MAX_SIDE,"Rectangle height")?;
-            this.region(lua,x,y,width,height)
+            let x =
+                integer(options.get::<Option<Value>>("x")?.unwrap_or(Value::Integer(0)), im::MAX_SIDE, "Rectangle X")?;
+            let y =
+                integer(options.get::<Option<Value>>("y")?.unwrap_or(Value::Integer(0)), im::MAX_SIDE, "Rectangle Y")?;
+            let width = integer(options.get("width")?, im::MAX_SIDE, "Rectangle width")?;
+            let height = integer(options.get("height")?, im::MAX_SIDE, "Rectangle height")?;
+            this.region(lua, x, y, width, height)
         });
-        methods.add_method(
-            "row",
-            |lua, this, (y, x, count): (Value, Option<Value>, Option<Value>)| {
-                let (x, y, count) = this.with(lua, |image| {
-                    let x = integer(x.unwrap_or(Value::Integer(0)), image.rgba.w - 1, "Row X")?;
-                    let y = integer(y, image.rgba.h - 1, "Row Y")?;
-                    let count = integer(
-                        count.unwrap_or(Value::Integer(i64::from(image.rgba.w - x))),
-                        image.rgba.w - x,
-                        "Row pixel count",
-                    )?;
-                    Ok((x, y, count))
-                })?;
-                this.region(lua, x, y, count, 1)
-            },
-        );
+        methods.add_method("row", |lua, this, (y, x, count): (Value, Option<Value>, Option<Value>)| {
+            let (x, y, count) = this.with(lua, |image| {
+                let x = integer(x.unwrap_or(Value::Integer(0)), image.rgba.w - 1, "Row X")?;
+                let y = integer(y, image.rgba.h - 1, "Row Y")?;
+                let count = integer(
+                    count.unwrap_or(Value::Integer(i64::from(image.rgba.w - x))),
+                    image.rgba.w - x,
+                    "Row pixel count",
+                )?;
+                Ok((x, y, count))
+            })?;
+            this.region(lua, x, y, count, 1)
+        });
         methods.add_method("close", |_, this, ()| {
             this.data.borrow_mut().take();
             Ok(())
@@ -451,35 +384,27 @@ pub fn install(lua: &Lua, plum: &Table) -> mlua::Result<()> {
     })?)?;
     images.set(
         "from_rgba",
-        lua.create_function(
-            |lua, (width, height, bytes): (Value, Value, mlua::LuaString)| {
-                let (job, budget) = context(lua)?;
-                let width = integer(width, im::MAX_SIDE, "Image width")?;
-                let height = integer(height, im::MAX_SIDE, "Image height")?;
-                let count = size(width, height)?;
-                if bytes.as_bytes().len() != count * 4 {
-                    return Err(bad("RGBA byte length must equal width × height × 4."));
+        lua.create_function(|lua, (width, height, bytes): (Value, Value, mlua::LuaString)| {
+            let (job, budget) = context(lua)?;
+            let width = integer(width, im::MAX_SIDE, "Image width")?;
+            let height = integer(height, im::MAX_SIDE, "Image height")?;
+            let count = size(width, height)?;
+            if bytes.as_bytes().len() != count * 4 {
+                return Err(bad("RGBA byte length must equal width × height × 4."));
+            }
+            let allocation = budget.reserve(count * 4).map_err(|e| e.lua())?;
+            let mut pixels = Vec::new();
+            pixels
+                .try_reserve_exact(count)
+                .map_err(|_| stop(Category::Memory, "Not enough memory for this RGBA image."))?;
+            for (i, pixel) in bytes.as_bytes().chunks_exact(4).enumerate() {
+                if i % 65_536 == 0 {
+                    notes::check_budget(lua)?;
                 }
-                let allocation = budget.reserve(count * 4).map_err(|e| e.lua())?;
-                let mut pixels = Vec::new();
-                pixels.try_reserve_exact(count).map_err(|_| {
-                    stop(Category::Memory, "Not enough memory for this RGBA image.")
-                })?;
-                for (i, pixel) in bytes.as_bytes().chunks_exact(4).enumerate() {
-                    if i % 65_536 == 0 {
-                        notes::check_budget(lua)?;
-                    }
-                    pixels.push([pixel[0], pixel[1], pixel[2], pixel[3]]);
-                }
-                store(
-                    lua,
-                    job,
-                    Rgba::new(width, height, pixels).map_err(bad)?,
-                    "rgba",
-                    allocation,
-                )
-            },
-        )?,
+                pixels.push([pixel[0], pixel[1], pixel[2], pixel[3]]);
+            }
+            store(lua, job, Rgba::new(width, height, pixels).map_err(bad)?, "rgba", allocation)
+        })?,
     )?;
     color::install(lua, &images)?;
     composite::install(lua, &images)?;

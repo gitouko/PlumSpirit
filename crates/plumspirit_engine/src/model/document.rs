@@ -1,12 +1,10 @@
 //! The authoritative in-memory MIDI document.
 //!
-//! `PlumDocument` is the single source of truth: the UI renders it, the editor mutates
-//! it, and the exporter serializes it. Nothing else (render caches, dialog values,
-//! the original file) is authoritative.
+//! `PlumDocument` is the single source of truth: the UI renders it, the editor mutates it, and the exporter serializes
+//! it. Nothing else (render caches, dialog values, the original file) is authoritative.
 //!
-//! A document always holds exactly one [`Conductor`] (tempo, time signatures,
-//! markers) beside its tracks. The conductor is not an element of the track list,
-//! so no track operation (delete, reorder, undo) can remove or duplicate it, and
+//! A document always holds exactly one [`Conductor`] (tempo, time signatures, markers) beside its tracks. The conductor
+//! is not an element of the track list, so no track operation (delete, reorder, undo) can remove or duplicate it, and
 //! track indices and ids are unaffected by it.
 
 use super::clip::ClipTable;
@@ -72,15 +70,13 @@ pub enum DocumentError {
 impl fmt::Display for DocumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DocumentError::LastTrack => write!(
-                f,
-                "A MIDI file needs at least one track, so the last track cannot be deleted."
-            ),
+            DocumentError::LastTrack => {
+                write!(f, "A MIDI file needs at least one track, so the last track cannot be deleted.")
+            }
             DocumentError::NoSuchTrack => write!(f, "That track no longer exists."),
-            DocumentError::TooManyTracks => write!(
-                f,
-                "A project can hold at most 65,535 tracks and subtracks (the limit of a MIDI file)."
-            ),
+            DocumentError::TooManyTracks => {
+                write!(f, "A project can hold at most 65,535 tracks and subtracks (the limit of a MIDI file).")
+            }
             DocumentError::BadHierarchy(d) => write!(f, "The track hierarchy is invalid: {d}."),
         }
     }
@@ -110,12 +106,10 @@ pub struct PlumDocument {
     end_memo: EndMemo,
 }
 
-/// The song end through the placements (`content_end_tick` without the
-/// Conductor), keyed by everything it reads: the placements and every
-/// content's revision (`analysis_revision`) and the tracks' explicit ends.
-/// The Track List and the Piano Roll read the song length every frame, and
-/// with thousands of windowed clips one pass costs milliseconds (V09-S08).
-/// A clone starts empty (it computes its own).
+/// The song end through the placements (`content_end_tick` without the Conductor), keyed by everything it reads: the
+/// placements and every content's revision (`analysis_revision`) and the tracks' explicit ends. The Track List and the
+/// Piano Roll read the song length every frame, and with thousands of windowed clips one pass costs milliseconds
+/// (V09-S08). A clone starts empty (it computes its own).
 #[derive(Default)]
 struct EndMemo(std::sync::Mutex<Option<(u64, u64)>>);
 
@@ -131,11 +125,14 @@ impl fmt::Debug for EndMemo {
     }
 }
 
-/// A placement with the note and event stores it shows
-/// ([`PlumDocument::placed_contents`]).
+/// A placement with the note and event stores it shows ([`PlumDocument::placed_contents`]).
 #[derive(Clone, Debug)]
 pub struct PlacedContent<'a> {
+    /// The placement, or for a looping clip one repeat of it as a plain placement (V11-CLIP-02: every reader plays,
+    /// draws and counts each repeat; edit the clip through the clip table, never through this).
     pub placement: super::clip::ClipPlacement,
+    /// Which repeat of a looping clip this is (0: the first, or the clip).
+    pub repeat: u32,
     pub notes: &'a super::note_store::NoteStore,
     pub events: &'a super::events::EventStore,
 }
@@ -151,9 +148,8 @@ impl PlacedContent<'_> {
         i128::from(self.placement.start) - i128::from(self.placement.offset)
     }
 
-    /// Exact number of content notes the clip plays (their start lies in the
-    /// window — the start decides, as everywhere). O(1) for an open window
-    /// from tick 0, else two binary searches and whole chunk lengths.
+    /// Exact number of content notes the clip plays (their start lies in the window — the start decides, as
+    /// everywhere). O(1) for an open window from tick 0, else two binary searches and whole chunk lengths.
     pub fn note_count(&self) -> usize {
         let (lo, hi) = self.window();
         if hi <= lo {
@@ -164,6 +160,30 @@ impl PlacedContent<'_> {
         }
         self.notes.count_starting_in(lo, hi - 1)
     }
+}
+
+/// Appends placement `p` (V11-CLIP-02: each repeat of a looping clip).
+fn push_repeats<'a>(
+    out: &mut Vec<PlacedContent<'a>>, p: super::clip::ClipPlacement, notes: &'a super::note_store::NoteStore,
+    events: &'a super::events::EventStore,
+) {
+    if !p.loops() {
+        out.push(PlacedContent { placement: p, repeat: 0, notes, events });
+        return;
+    }
+    for (k, r) in p.iterations().enumerate() {
+        out.push(PlacedContent { placement: r, repeat: k as u32, notes, events });
+    }
+}
+
+/// The order of `ClipTable::placements_on`: the primary first, then by start,
+/// then by id (repeats of one looping clip by their start).
+fn sort_placed(v: &mut [PlacedContent<'_>], track: super::track::TrackId) {
+    let primary = super::clip::ClipId::Primary(track);
+    v.sort_by(|a, b| {
+        let (a, b) = (&a.placement, &b.placement);
+        (a.id != primary, a.start, a.id).cmp(&(b.id != primary, b.start, b.id))
+    });
 }
 
 /// The conductor scope that fits a file's format and timing.
@@ -179,8 +199,7 @@ pub fn scope_for(format: SmfFormat, division: Division) -> ConductorScope {
 pub(crate) type ChunkShifts = Vec<(u32, u32)>;
 
 impl PlumDocument {
-    /// An empty metrical/SMPTE document with a single empty track and the MIDI
-    /// default tempo and meter (both implicit).
+    /// An empty metrical/SMPTE document with a single empty track and the MIDI default tempo and meter (both implicit).
     pub fn new_empty(division: Division) -> Self {
         let mut d = PlumDocument {
             format: SmfFormat::Parallel,
@@ -200,10 +219,9 @@ impl PlumDocument {
         d
     }
 
-    /// A document holding only `tracks` (whole subtrees, parents outside the
-    /// block cleared by the caller), with this document's format, timing,
-    /// Conductor and note groups: the history journal stores removed tracks as
-    /// the `.lup` image of such a document.
+    /// A document holding only `tracks` (whole subtrees, parents outside the block cleared by the caller), with this
+    /// document's format, timing, Conductor and note groups: the history journal stores removed tracks as the `.lup`
+    /// image of such a document.
     pub(crate) fn image_of_tracks(&self, tracks: Vec<Track>) -> PlumDocument {
         let next = tracks.iter().map(|t| t.id().0 + 1).max().unwrap_or(0);
         PlumDocument {
@@ -239,24 +257,17 @@ impl PlumDocument {
         d
     }
 
-    /// Assembles a document from imported parts. Track ids are assigned in order.
-    /// Tempo, time-signature and marker events of every track are moved into the
-    /// Conductor (see [`Conductor::adopt`]).
+    /// Assembles a document from imported parts. Track ids are assigned in order. Tempo, time-signature and marker
+    /// events of every track are moved into the Conductor (see [`Conductor::adopt`]).
     pub fn from_parts(
-        format: SmfFormat,
-        division: Division,
-        tracks: Vec<Track>,
-        extra_chunks: Vec<ExtraChunk>,
+        format: SmfFormat, division: Division, tracks: Vec<Track>, extra_chunks: Vec<ExtraChunk>,
     ) -> Self {
         PlumDocument::from_parts_adopting(format, division, tracks, extra_chunks).0
     }
 
     /// [`PlumDocument::from_parts`] that also reports what the Conductor adopted.
     pub fn from_parts_adopting(
-        format: SmfFormat,
-        division: Division,
-        mut tracks: Vec<Track>,
-        extra_chunks: Vec<ExtraChunk>,
+        format: SmfFormat, division: Division, mut tracks: Vec<Track>, extra_chunks: Vec<ExtraChunk>,
     ) -> (Self, AdoptReport) {
         let next = tracks.iter().map(|t| t.id().0 + 1).max().unwrap_or(0);
         let (conductor, report) = Conductor::adopt(scope_for(format, division), &mut tracks);
@@ -278,21 +289,13 @@ impl PlumDocument {
         )
     }
 
-    /// Assembles a document loaded from a native project. `next_track_id` is kept
-    /// so ids of deleted tracks are never reused. `conductor: None` (a project
-    /// saved before the Conductor existed) adopts the tracks' tempo, meter and
-    /// markers, and `legacy_tempo` (the old project-tempo field) becomes the tempo
-    /// at tick 0.
+    /// Assembles a document loaded from a native project. `next_track_id` is kept so ids of deleted tracks are never
+    /// reused. `conductor: None` (a project saved before the Conductor existed) adopts the tracks' tempo, meter and
+    /// markers, and `legacy_tempo` (the old project-tempo field) becomes the tempo at tick 0.
     #[allow(clippy::too_many_arguments)] // one call site (the .lup reader); plain parts
     pub(crate) fn from_native_parts(
-        format: SmfFormat,
-        division: Division,
-        tracks: Vec<Track>,
-        extra_chunks: Vec<ExtraChunk>,
-        next_track_id: u32,
-        project: ProjectInfo,
-        conductor: Option<Conductor>,
-        legacy_tempo: Option<Bpm>,
+        format: SmfFormat, division: Division, tracks: Vec<Track>, extra_chunks: Vec<ExtraChunk>, next_track_id: u32,
+        project: ProjectInfo, conductor: Option<Conductor>, legacy_tempo: Option<Bpm>,
     ) -> Result<(Self, Option<AdoptReport>), String> {
         let (mut d, report) = match conductor {
             Some(c) => {
@@ -318,8 +321,7 @@ impl PlumDocument {
                 )
             }
             None => {
-                let (mut d, r) =
-                    PlumDocument::from_parts_adopting(format, division, tracks, extra_chunks);
+                let (mut d, r) = PlumDocument::from_parts_adopting(format, division, tracks, extra_chunks);
                 if let Some(b) = legacy_tempo
                     && d.conductor.timing_editable()
                 {
@@ -336,10 +338,9 @@ impl PlumDocument {
 
     // ------------------------------------------------------------- hierarchy
 
-    /// Checks the track tree in O(tracks) without recursion: ids are unique, every
-    /// parent is an earlier track that is still "open" (tracks are stored depth
-    /// first, so a subtree is contiguous and directly follows its root), which also
-    /// rules out cycles and self-parents.
+    /// Checks the track tree in O(tracks) without recursion: ids are unique, every parent is an earlier track that is
+    /// still "open" (tracks are stored depth first, so a subtree is contiguous and directly follows its root), which
+    /// also rules out cycles and self-parents.
     pub fn validate_hierarchy(&self) -> Result<(), String> {
         let mut seen = std::collections::HashSet::with_capacity(self.tracks.len());
         let mut stack: Vec<TrackId> = Vec::new();
@@ -366,8 +367,7 @@ impl PlumDocument {
         Ok(())
     }
 
-    /// Depth of every track (0 = top level) and whether it has subtracks, in
-    /// track order. O(tracks), iterative.
+    /// Depth of every track (0 = top level) and whether it has subtracks, in track order. O(tracks), iterative.
     pub fn tree_rows(&self) -> Vec<(u32, bool)> {
         let n = self.tracks.len();
         let mut out = vec![(0u32, false); n];
@@ -390,14 +390,12 @@ impl PlumDocument {
         out
     }
 
-    /// 1-based position of every track among its siblings: top-level tracks are
-    /// numbered among the top-level tracks, subtracks among their parent's
-    /// children. Used for the labels of unnamed tracks, so adding subtracks never
+    /// 1-based position of every track among its siblings: top-level tracks are numbered among the top-level tracks,
+    /// subtracks among their parent's children. Used for the labels of unnamed tracks, so adding subtracks never
     /// renumbers "Track 3". O(tracks).
     pub fn track_ordinals(&self) -> Vec<u32> {
         let mut top = 0u32;
-        let mut children: std::collections::HashMap<TrackId, u32> =
-            std::collections::HashMap::new();
+        let mut children: std::collections::HashMap<TrackId, u32> = std::collections::HashMap::new();
         self.tracks
             .iter()
             .map(|t| match t.parent() {
@@ -418,23 +416,15 @@ impl PlumDocument {
     /// level) or "Subtrack N" (numbered among its siblings). O(tracks).
     pub fn track_label(&self, index: usize) -> String {
         let ordinal = self.track_ordinals().get(index).copied().unwrap_or(0);
-        self.tracks
-            .get(index)
-            .map(|t| t.label_with(ordinal))
-            .unwrap_or_default()
+        self.tracks.get(index).map(|t| t.label_with(ordinal)).unwrap_or_default()
     }
 
     /// [`PlumDocument::track_label`] of every track. O(tracks).
     pub fn track_labels(&self) -> Vec<String> {
-        self.tracks
-            .iter()
-            .zip(self.track_ordinals())
-            .map(|(t, o)| t.label_with(o))
-            .collect()
+        self.tracks.iter().zip(self.track_ordinals()).map(|(t, o)| t.label_with(o)).collect()
     }
 
-    /// Exclusive end of the subtree rooted at `index` (`index + 1` for a track
-    /// without subtracks). O(subtree size).
+    /// Exclusive end of the subtree rooted at `index` (`index + 1` for a track without subtracks). O(subtree size).
     pub fn subtree_end(&self, index: usize) -> usize {
         let Some(root) = self.tracks.get(index) else {
             return index;
@@ -460,13 +450,10 @@ impl PlumDocument {
         let Some(id) = self.tracks.get(index).map(Track::id) else {
             return Vec::new();
         };
-        (index + 1..self.subtree_end(index))
-            .filter(|&j| self.tracks[j].parent() == Some(id))
-            .collect()
+        (index + 1..self.subtree_end(index)).filter(|&j| self.tracks[j].parent() == Some(id)).collect()
     }
 
-    /// Names from the top-level ancestor down to `index`, e.g.
-    /// `["Strings", "Violins", "Divisi"]`. O(index).
+    /// Names from the top-level ancestor down to `index`, e.g. `["Strings", "Violins", "Divisi"]`. O(index).
     pub fn path_names(&self, index: usize) -> Vec<String> {
         let mut out = Vec::new();
         let ordinals = self.track_ordinals();
@@ -474,23 +461,17 @@ impl PlumDocument {
         while let Some(i) = cur {
             let Some(t) = self.tracks.get(i) else { break };
             out.push(t.label_with(ordinals[i]));
-            cur = t
-                .parent()
-                .and_then(|p| self.tracks[..i].iter().rposition(|x| x.id() == p));
+            cur = t.parent().and_then(|p| self.tracks[..i].iter().rposition(|x| x.id() == p));
         }
         out.reverse();
         out
     }
 
-    /// Inserts a block of tracks at `index` (as whole subtrees, already in
-    /// depth-first order, with parents set). Ids must be new. The hierarchy is
-    /// validated afterwards and the insertion undone if it is invalid. Returns the
+    /// Inserts a block of tracks at `index` (as whole subtrees, already in depth-first order, with parents set). Ids
+    /// must be new. The hierarchy is validated afterwards and the insertion undone if it is invalid. Returns the
     /// extra-chunk shifts for [`PlumDocument::take_tracks`]'s inverse.
     pub(crate) fn insert_tracks(
-        &mut self,
-        index: usize,
-        block: Vec<Track>,
-        shifted: &[(u32, u32)],
+        &mut self, index: usize, block: Vec<Track>, shifted: &[(u32, u32)],
     ) -> Result<(), DocumentError> {
         if index > self.tracks.len() {
             return Err(DocumentError::NoSuchTrack);
@@ -499,12 +480,9 @@ impl PlumDocument {
             return Err(DocumentError::TooManyTracks);
         }
         {
-            let existing: std::collections::HashSet<TrackId> =
-                self.tracks.iter().map(Track::id).collect();
+            let existing: std::collections::HashSet<TrackId> = self.tracks.iter().map(Track::id).collect();
             if block.iter().any(|t| existing.contains(&t.id())) {
-                return Err(DocumentError::BadHierarchy(
-                    "an inserted track reuses an id".into(),
-                ));
+                return Err(DocumentError::BadHierarchy("an inserted track reuses an id".into()));
             }
         }
         let count = block.len();
@@ -526,14 +504,11 @@ impl PlumDocument {
         Ok(())
     }
 
-    /// Removes `count` tracks starting at `index` (whole subtrees; the caller
-    /// passes a range from [`PlumDocument::subtree_end`]) and hands them to the
-    /// caller. Refuses to remove every track or to leave subtracks without their
-    /// parent. Returns the tracks and the extra-chunk shifts.
+    /// Removes `count` tracks starting at `index` (whole subtrees; the caller passes a range from
+    /// [`PlumDocument::subtree_end`]) and hands them to the caller. Refuses to remove every track or to leave subtracks
+    /// without their parent. Returns the tracks and the extra-chunk shifts.
     pub(crate) fn take_tracks(
-        &mut self,
-        index: usize,
-        count: usize,
+        &mut self, index: usize, count: usize,
     ) -> Result<(Vec<Track>, ChunkShifts), DocumentError> {
         let end = index
             .checked_add(count)
@@ -547,14 +522,11 @@ impl PlumDocument {
             && let Some(p) = next.parent()
             && self.tracks[index..end].iter().any(|t| t.id() == p)
         {
-            return Err(DocumentError::BadHierarchy(
-                "deleting part of a subtree would orphan subtracks".into(),
-            ));
+            return Err(DocumentError::BadHierarchy("deleting part of a subtree would orphan subtracks".into()));
         }
         let taken: Vec<Track> = self.tracks.drain(index..end).collect();
-        // v0.9: records of clips on or of the removed tracks go with them. The
-        // history records them first (`Operation::DeleteTrack` keeps them in
-        // the same undo step), so here only an unrecorded deletion purges any.
+        // v0.9: records of clips on or of the removed tracks go with them. The history records them first
+        // (`Operation::DeleteTrack` keeps them in the same undo step), so here only an unrecorded deletion purges any.
         let ids: Vec<TrackId> = taken.iter().map(Track::id).collect();
         self.clips.purge_tracks(&ids);
         let mut shifted = Vec::new();
@@ -569,16 +541,12 @@ impl PlumDocument {
         Ok((taken, shifted))
     }
 
-    /// Moves the subtree rooted at `from` so that it starts at index `to` of the
-    /// track list *without* the subtree, and makes `parent` the root's parent
-    /// (`None` = top level). Extra (non-track) chunks keep their positions. The
-    /// hierarchy is validated (no cycles, no orphans, parents directly precede
-    /// their subtrees); on any error nothing changes. Returns the old parent.
+    /// Moves the subtree rooted at `from` so that it starts at index `to` of the track list *without* the subtree, and
+    /// makes `parent` the root's parent (`None` = top level). Extra (non-track) chunks keep their positions. The
+    /// hierarchy is validated (no cycles, no orphans, parents directly precede their subtrees); on any error nothing
+    /// changes. Returns the old parent.
     pub(crate) fn move_tracks(
-        &mut self,
-        from: usize,
-        to: usize,
-        parent: Option<TrackId>,
+        &mut self, from: usize, to: usize, parent: Option<TrackId>,
     ) -> Result<Option<TrackId>, DocumentError> {
         if from >= self.tracks.len() {
             return Err(DocumentError::NoSuchTrack);
@@ -588,9 +556,7 @@ impl PlumDocument {
         if let Some(p) = parent
             && self.tracks[from..end].iter().any(|t| t.id() == p)
         {
-            return Err(DocumentError::BadHierarchy(
-                "a track cannot be moved into its own subtree".into(),
-            ));
+            return Err(DocumentError::BadHierarchy("a track cannot be moved into its own subtree".into()));
         }
         if to > self.tracks.len() - count {
             return Err(DocumentError::NoSuchTrack);
@@ -609,28 +575,17 @@ impl PlumDocument {
         Ok(old_parent)
     }
 
-    /// Appends `count` new empty subtracks as the last children of `parent` and
-    /// returns the index of the first. Names continue the parent's numbering
-    /// ("Subtrack 1", "Subtrack 2", …). All-or-nothing.
-    pub(crate) fn add_subtracks(
-        &mut self,
-        parent: usize,
-        count: usize,
-    ) -> Result<(usize, Vec<Track>), DocumentError> {
-        let pid = self
-            .tracks
-            .get(parent)
-            .map(Track::id)
-            .ok_or(DocumentError::NoSuchTrack)?;
+    /// Appends `count` new empty subtracks as the last children of `parent` and returns the index of the first. Names
+    /// continue the parent's numbering ("Subtrack 1", "Subtrack 2", …). All-or-nothing.
+    pub(crate) fn add_subtracks(&mut self, parent: usize, count: usize) -> Result<(usize, Vec<Track>), DocumentError> {
+        let pid = self.tracks.get(parent).map(Track::id).ok_or(DocumentError::NoSuchTrack)?;
         if count == 0 || self.tracks.len().saturating_add(count) > usize::from(u16::MAX) {
             return Err(DocumentError::TooManyTracks);
         }
         let first_number = self.children_of(parent).len() + 1;
         let channel = self.tracks[parent].subchannels().first().midi_channel;
         let mut block = Vec::new();
-        block
-            .try_reserve_exact(count)
-            .map_err(|_| DocumentError::TooManyTracks)?;
+        block.try_reserve_exact(count).map_err(|_| DocumentError::TooManyTracks)?;
         for k in 0..count {
             let id = TrackId(self.next_track_id.wrapping_add(k as u32));
             let mut t = Track::named(id, &format!("Subtrack {}", first_number + k));
@@ -648,17 +603,15 @@ impl PlumDocument {
         &self.project
     }
 
-    /// Mutable access for settings that are not part of the undo history (Onion
-    /// Skin, SoundFont association). Name changes and every Conductor change go
-    /// through [`crate::history::History`] instead.
+    /// Mutable access for settings that are not part of the undo history (Onion Skin, SoundFont association). Name
+    /// changes and every Conductor change go through [`crate::history::History`] instead.
     pub fn project_mut(&mut self) -> &mut ProjectInfo {
         &mut self.project
     }
 
-    /// Why the project cannot switch to key range `keys` (v0.9 §058): a note
-    /// above its top key, or a track whose key range / key correction needs
-    /// more keys. `None` when everything fits. Growing the range always fits
-    /// (O(1)); shrinking it reads every note once (O(notes)).
+    /// Why the project cannot switch to key range `keys` (v0.9 §058): a note above its top key, or a track whose key
+    /// range / key correction needs more keys. `None` when everything fits. Growing the range always fits (O(1));
+    /// shrinking it reads every note once (O(notes)).
     pub fn key_range_conflict(&self, keys: super::project::KeyRange) -> Option<String> {
         let top = keys.max_pitch();
         if top >= self.project.keys.max_pitch() {
@@ -690,11 +643,7 @@ impl PlumDocument {
             }
         }
         let first = first?;
-        let notes = if count == 1 {
-            "1 note is".to_owned()
-        } else {
-            format!("{count} notes are")
-        };
+        let notes = if count == 1 { "1 note is".to_owned() } else { format!("{count} notes are") };
         Some(format!(
             "256-Key Mode stays on: {notes} above key {top} (the highest is {highest}, first in {}). \
              Move or delete them first. Nothing was changed.",
@@ -718,87 +667,69 @@ impl PlumDocument {
         &self.clips
     }
 
-    /// Clip operations (V09-S07) change the table through the history; the
-    /// `.lup` reader installs the table it read.
+    /// Clip operations (V09-S07) change the table through the history; the `.lup` reader installs the table it read.
     pub(crate) fn clips_mut(&mut self) -> &mut ClipTable {
         &mut self.clips
     }
 
-    /// True while every track shows its own content at the identity and
-    /// nothing else is placed (every v0.8 project): a track's notes are then
-    /// exactly what it plays, exports and counts.
+    /// True while every track shows its own content at the identity and nothing else is placed (every v0.8 project): a
+    /// track's notes are then exactly what it plays, exports and counts.
     pub fn clips_are_identity(&self) -> bool {
         self.clips.is_identity()
     }
 
-    /// Every placement on track `index` with the stores it shows (its
-    /// primary first, then by start; muted ones included — readers skip
-    /// them). Nothing is copied. The read path of playback, analysis, export
-    /// and the roll when `!clips_are_identity()` (V09-S07).
+    /// Every placement on track `index` with the stores it shows (its primary first, then by start; muted ones included
+    /// — readers skip them). Nothing is copied. The read path of playback, analysis, export and the roll when
+    /// `!clips_are_identity()` (V09-S07).
     pub fn placed_contents(&self, index: usize) -> Vec<PlacedContent<'_>> {
-        self.placements_on(index)
-            .into_iter()
-            .filter_map(|p| {
-                let (notes, events) = match p.content {
-                    super::clip::ContentRef::Track(id) => {
-                        let t = self.track_by_id(id)?;
-                        (&t.notes, &t.events)
-                    }
-                    super::clip::ContentRef::Owned(id) => {
-                        let c = self.clips.content(id)?;
-                        (&c.notes, &c.events)
-                    }
-                };
-                Some(PlacedContent {
-                    placement: p,
-                    notes,
-                    events,
-                })
-            })
-            .collect()
+        let mut looped = false;
+        let mut out = Vec::new();
+        for p in self.placements_on(index) {
+            let (notes, events) = match p.content {
+                super::clip::ContentRef::Track(id) => match self.track_by_id(id) {
+                    Some(t) => (&t.notes, &t.events),
+                    None => continue,
+                },
+                super::clip::ContentRef::Owned(id) => match self.clips.content(id) {
+                    Some(c) => (&c.notes, &c.events),
+                    None => continue,
+                },
+            };
+            looped |= p.loops();
+            push_repeats(&mut out, p, notes, events);
+        }
+        if looped && let Some(t) = self.tracks.get(index) {
+            sort_placed(&mut out, t.id());
+        }
+        out
     }
 
-    /// Exact number of notes track `index` plays: every placement on it (its
-    /// own primary and clips of other contents; muted clips included, like a
-    /// muted track's notes) counts the content notes starting in its window.
-    /// The track's own notes while the clips are the identity. v1.0-beta1
-    /// B1-0095: a track that hosts a clip moved from another track counts it,
-    /// a track whose clip moved away no longer counts it.
+    /// Exact number of notes track `index` plays: every placement on it (its own primary and clips of other contents;
+    /// muted clips included, like a muted track's notes) counts the content notes starting in its window. The track's
+    /// own notes while the clips are the identity. v1.0-beta1 B1-0095: a track that hosts a clip moved from another
+    /// track counts it, a track whose clip moved away no longer counts it.
     pub fn placed_note_count(&self, index: usize) -> usize {
         if self.clips_are_identity() {
             return self.tracks.get(index).map_or(0, |t| t.notes.len());
         }
-        self.placed_contents(index)
-            .iter()
-            .map(PlacedContent::note_count)
-            .sum()
+        self.placed_contents(index).iter().map(PlacedContent::note_count).sum()
     }
 
-    /// [`placed_note_count`](Self::placed_note_count) of every track, in one
-    /// pass (entry `i` is track `i`).
+    /// [`placed_note_count`](Self::placed_note_count) of every track, in one pass (entry `i` is track `i`).
     pub fn placed_note_counts(&self) -> Vec<usize> {
         if self.clips_are_identity() {
             return self.tracks.iter().map(|t| t.notes.len()).collect();
         }
-        self.placed_contents_by_track()
-            .iter()
-            .map(|pcs| pcs.iter().map(PlacedContent::note_count).sum())
-            .collect()
+        self.placed_contents_by_track().iter().map(|pcs| pcs.iter().map(PlacedContent::note_count).sum()).collect()
     }
 
-    /// [`placed_contents`](Self::placed_contents) of every track at once, in
-    /// one pass: O(tracks + placements log placements + contents) instead of
-    /// O(tracks × placements) for a loop over the tracks (V09-S08: the song
-    /// length is read every frame). Entry `i` equals `placed_contents(i)`.
+    /// [`placed_contents`](Self::placed_contents) of every track at once, in one pass: O(tracks + placements log
+    /// placements + contents) instead of O(tracks × placements) for a loop over the tracks (V09-S08: the song length is
+    /// read every frame). Entry `i` equals `placed_contents(i)`.
     pub fn placed_contents_by_track(&self) -> Vec<Vec<PlacedContent<'_>>> {
         use super::clip::{ClipId, ClipPlacement, ContentRef};
         use std::collections::{HashMap, HashSet};
-        let index: HashMap<TrackId, usize> = self
-            .tracks
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t.id(), i))
-            .collect();
+        let index: HashMap<TrackId, usize> = self.tracks.iter().enumerate().map(|(i, t)| (t.id(), i)).collect();
         let owned: HashMap<super::clip::ContentId, &super::clip::OwnedContent> =
             self.clips.contents().iter().map(|c| (c.id, c)).collect();
         let explicit_primaries: HashSet<TrackId> = self
@@ -811,8 +742,7 @@ impl PlumDocument {
             })
             .collect();
         let removed: HashSet<TrackId> = self.clips.removed_primaries().iter().copied().collect();
-        let mut out: Vec<Vec<PlacedContent<'_>>> =
-            (0..self.tracks.len()).map(|_| Vec::new()).collect();
+        let mut out: Vec<Vec<PlacedContent<'_>>> = (0..self.tracks.len()).map(|_| Vec::new()).collect();
         let stores = |c: ContentRef| match c {
             ContentRef::Track(id) => index.get(&id).map(|&i| {
                 let t = &self.tracks[i];
@@ -825,6 +755,7 @@ impl PlumDocument {
             if !explicit_primaries.contains(&id) && !removed.contains(&id) {
                 out[i].push(PlacedContent {
                     placement: ClipPlacement::primary(id),
+                    repeat: 0,
                     notes: &t.notes,
                     events: &t.events,
                 });
@@ -834,33 +765,21 @@ impl PlumDocument {
             let (Some(&i), Some((notes, events))) = (index.get(&p.track), stores(p.content)) else {
                 continue;
             };
-            out[i].push(PlacedContent {
-                placement: p.clone(),
-                notes,
-                events,
-            });
+            push_repeats(&mut out[i], p.clone(), notes, events);
         }
-        // The order of `ClipTable::placements_on`: the primary first, then by
-        // start, then by id.
+        // The order of `ClipTable::placements_on`: the primary first, then by start, then by id.
         for (i, v) in out.iter_mut().enumerate() {
-            let primary = ClipId::Primary(self.tracks[i].id());
-            v.sort_by(|a, b| {
-                let (a, b) = (&a.placement, &b.placement);
-                (a.id != primary, a.start, a.id).cmp(&(b.id != primary, b.start, b.id))
-            });
+            sort_placed(v, self.tracks[i].id());
         }
         out
     }
 
-    /// A copy of the document without clips whose tracks hold what their
-    /// unmuted placements play — the notes starting in each window and its
-    /// channel events, at their song ticks — plus each track's own other
-    /// events (name, text, SysEx …) where they are; itself while the clips
-    /// are the identity, and a track whose only placement is its own
-    /// identity clip shares its stores. The notes of moved, windowed or
-    /// linked clips are **copied**: MIDI export does not use this (it reads
-    /// the placements in place, `docs/EXPORT_PLAN.md` D2); it is the
-    /// independent reference the export tests compare with.
+    /// A copy of the document without clips whose tracks hold what their unmuted placements play — the notes starting
+    /// in each window and its channel events, at their song ticks — plus each track's own other events (name, text,
+    /// SysEx …) where they are; itself while the clips are the identity, and a track whose only placement is its own
+    /// identity clip shares its stores. The notes of moved, windowed or linked clips are **copied**: MIDI export does
+    /// not use this (it reads the placements in place, `docs/EXPORT_PLAN.md` D2); it is the independent reference the
+    /// export tests compare with.
     pub fn materialize_placements(&self) -> std::borrow::Cow<'_, PlumDocument> {
         use super::events::{EventStore, RawEvent, RawKind};
         if self.clips_are_identity() {
@@ -892,21 +811,14 @@ impl PlumDocument {
                 }
                 for e in pc.events.events() {
                     if matches!(e.kind, RawKind::Channel { .. }) && e.tick >= lo && e.tick < hi {
-                        chan.push(RawEvent {
-                            tick: song(e.tick),
-                            ..*e
-                        });
+                        chan.push(RawEvent { tick: song(e.tick), ..*e });
                     }
                 }
             }
             recs.sort_by_key(|r| r.start_tick);
             let src = &self.tracks[ti].events;
             let mut events = EventStore::new();
-            let mut others = src
-                .events()
-                .iter()
-                .filter(|e| !matches!(e.kind, RawKind::Channel { .. }))
-                .peekable();
+            let mut others = src.events().iter().filter(|e| !matches!(e.kind, RawKind::Channel { .. })).peekable();
             chan.sort_by_key(|e| e.tick);
             let mut chan = chan.into_iter().peekable();
             // Merge by tick; at one tick the track's own events come first.
@@ -922,19 +834,13 @@ impl PlumDocument {
                     let kind = match o.kind {
                         RawKind::Meta { meta_type, payload } => RawKind::Meta {
                             meta_type,
-                            payload: events
-                                .store_payload(src.payload(payload))
-                                .expect("fits as it did"),
+                            payload: events.store_payload(src.payload(payload)).expect("fits as it did"),
                         },
                         RawKind::SysEx { payload } => RawKind::SysEx {
-                            payload: events
-                                .store_payload(src.payload(payload))
-                                .expect("fits as it did"),
+                            payload: events.store_payload(src.payload(payload)).expect("fits as it did"),
                         },
                         RawKind::SysExEscape { payload } => RawKind::SysExEscape {
-                            payload: events
-                                .store_payload(src.payload(payload))
-                                .expect("fits as it did"),
+                            payload: events.store_payload(src.payload(payload)).expect("fits as it did"),
                         },
                         k => k,
                     };
@@ -945,16 +851,15 @@ impl PlumDocument {
                 events.push(e).expect("sorted by tick");
             }
             let t = &mut img.tracks[ti];
-            t.notes = super::note_store::NoteStore::from_sorted_records(&recs, false)
-                .expect("records from valid stores");
+            t.notes =
+                super::note_store::NoteStore::from_sorted_records(&recs, false).expect("records from valid stores");
             t.events = events;
         }
         std::borrow::Cow::Owned(img)
     }
 
-    /// Changes when what placed events depend on changes: the placements and
-    /// the owned contents' events (0 for an identity table). Track events
-    /// have their own revisions.
+    /// Changes when what placed events depend on changes: the placements and the owned contents' events (0 for an
+    /// identity table). Track events have their own revisions.
     pub fn clip_events_key(&self) -> u64 {
         if self.clips.is_empty() {
             return 0;
@@ -970,14 +875,11 @@ impl PlumDocument {
 
     /// Every placement on track `index` (its primary first, then by start).
     pub fn placements_on(&self, index: usize) -> Vec<super::clip::ClipPlacement> {
-        self.tracks
-            .get(index)
-            .map_or_else(Vec::new, |t| self.clips.placements_on(t.id()))
+        self.tracks.get(index).map_or_else(Vec::new, |t| self.clips.placements_on(t.id()))
     }
 
-    /// The notes of content `c` — a track's own or an owned content. With
-    /// [`Self::notes_of_mut`], the one place a note host becomes a store
-    /// (V09-S11, `docs/CLIP_PIANO_ROLL.md`).
+    /// The notes of content `c` — a track's own or an owned content. With [`Self::notes_of_mut`], the one place a note
+    /// host becomes a store (V09-S11, `docs/CLIP_PIANO_ROLL.md`).
     pub fn notes_of(&self, c: super::clip::ContentRef) -> Option<&super::note_store::NoteStore> {
         match c {
             super::clip::ContentRef::Track(id) => self.track_by_id(id).map(|t| &t.notes),
@@ -985,10 +887,7 @@ impl PlumDocument {
         }
     }
 
-    pub fn notes_of_mut(
-        &mut self,
-        c: super::clip::ContentRef,
-    ) -> Option<&mut super::note_store::NoteStore> {
+    pub fn notes_of_mut(&mut self, c: super::clip::ContentRef) -> Option<&mut super::note_store::NoteStore> {
         match c {
             super::clip::ContentRef::Track(id) => self.track_by_id_mut(id).map(|t| &mut t.notes),
             super::clip::ContentRef::Owned(id) => self.clips.content_mut(id).map(|o| &mut o.notes),
@@ -999,13 +898,8 @@ impl PlumDocument {
     /// changing nothing, when the content is missing or changed since.
     pub(crate) fn apply_events_edit(&mut self, edit: &crate::editor::EventsEdit) -> bool {
         match edit.host {
-            super::clip::ContentRef::Track(id) => self
-                .track_by_id_mut(id)
-                .is_some_and(|t| t.apply_events_edit(edit)),
-            super::clip::ContentRef::Owned(id) => self
-                .clips
-                .content_mut(id)
-                .is_some_and(|o| o.apply_events_edit(edit)),
+            super::clip::ContentRef::Track(id) => self.track_by_id_mut(id).is_some_and(|t| t.apply_events_edit(edit)),
+            super::clip::ContentRef::Owned(id) => self.clips.content_mut(id).is_some_and(|o| o.apply_events_edit(edit)),
         }
     }
 
@@ -1017,19 +911,16 @@ impl PlumDocument {
         }
     }
 
-    /// Reverts (`backwards`) or re-applies an events patch on content `c`
-    /// (undo / redo); its events revision moves. False when the patch does
-    /// not match or the content is missing.
+    /// Reverts (`backwards`) or re-applies an events patch on content `c` (undo / redo); its events revision moves.
+    /// False when the patch does not match or the content is missing.
     pub(crate) fn patch_events_of(
-        &mut self,
-        c: super::clip::ContentRef,
-        patch: &super::patch::ListPatch<super::events::RawEvent>,
+        &mut self, c: super::clip::ContentRef, patch: &super::patch::ListPatch<super::events::RawEvent>,
         backwards: bool,
     ) -> bool {
         match c {
-            super::clip::ContentRef::Track(id) => self
-                .track_by_id_mut(id)
-                .is_some_and(|t| t.patch_events(patch, backwards)),
+            super::clip::ContentRef::Track(id) => {
+                self.track_by_id_mut(id).is_some_and(|t| t.patch_events(patch, backwards))
+            }
             super::clip::ContentRef::Owned(id) => {
                 let Some(o) = self.clips.content_mut(id) else {
                     return false;
@@ -1047,23 +938,20 @@ impl PlumDocument {
     /// only — moving a clip leaves it. `None` for a missing content.
     pub fn content_revision(&self, c: super::clip::ContentRef) -> Option<(u64, u64)> {
         match c {
-            super::clip::ContentRef::Track(id) => self
-                .track_by_id(id)
-                .map(|t| (t.notes.content_revision(), t.events_revision())),
-            super::clip::ContentRef::Owned(id) => self
-                .clips
-                .content(id)
-                .map(|o| (o.notes.content_revision(), o.events_revision())),
+            super::clip::ContentRef::Track(id) => {
+                self.track_by_id(id).map(|t| (t.notes.content_revision(), t.events_revision()))
+            }
+            super::clip::ContentRef::Owned(id) => {
+                self.clips.content(id).map(|o| (o.notes.content_revision(), o.events_revision()))
+            }
         }
     }
 
-    /// A key of everything MIDI export depends on (v0.9, `docs/EXPORT_PLAN.md`
-    /// D5): [`analysis_revision`](Self::analysis_revision) (notes, events,
-    /// placements, track structure), the Conductor (tempo, signatures,
-    /// markers, chapters, Master Volume), every track's properties
-    /// (corrections), explicit end and subchannel table, the key range, the
-    /// timing division and the file format. View state (selection, Mute /
-    /// Solo, collapse, zoom) does not change it. O(tracks + contents).
+    /// A key of everything MIDI export depends on (v0.9, `docs/EXPORT_PLAN.md` D5):
+    /// [`analysis_revision`](Self::analysis_revision) (notes, events, placements, track structure), the Conductor
+    /// (tempo, signatures, markers, chapters, Master Volume), every track's properties (corrections), explicit end and
+    /// subchannel table, the key range, the timing division and the file format. View state (selection, Mute / Solo,
+    /// collapse, zoom) does not change it. O(tracks + contents).
     pub fn export_key(&self) -> u64 {
         let mut h = Fnv64::new();
         h.write_u64(self.analysis_revision());
@@ -1083,9 +971,8 @@ impl PlumDocument {
         h.finish()
     }
 
-    /// A key of everything analysis depends on (§274): every placement and the
-    /// content revision of every track and owned content. Moving a clip changes
-    /// it even though no content changed.
+    /// A key of everything analysis depends on (§274): every placement and the content revision of every track and
+    /// owned content. Moving a clip changes it even though no content changed.
     pub fn analysis_revision(&self) -> u64 {
         let mut h = Fnv64::new();
         h.write_u64(self.structure_revision);
@@ -1127,11 +1014,7 @@ impl PlumDocument {
     /// Format that export will write. A Format 0 source that now has more than one
     /// track is promoted to Format 1, because Format 0 cannot hold independent tracks.
     pub fn export_format(&self) -> SmfFormat {
-        if self.format == SmfFormat::SingleTrack && self.tracks.len() > 1 {
-            SmfFormat::Parallel
-        } else {
-            self.format
-        }
+        if self.format == SmfFormat::SingleTrack && self.tracks.len() > 1 { SmfFormat::Parallel } else { self.format }
     }
 
     #[inline]
@@ -1188,8 +1071,7 @@ impl PlumDocument {
         self.layout_revision += 1;
     }
 
-    /// B1-0103 (Change PPQN): the history swaps the timebase in; the song
-    /// end memo starts over.
+    /// B1-0103 (Change PPQN): the history swaps the timebase in; the song end memo starts over.
     pub(crate) fn set_division(&mut self, d: Division) {
         self.division = d;
         self.end_memo = EndMemo::default();
@@ -1201,36 +1083,27 @@ impl PlumDocument {
         self.tracks.iter().map(|t| t.notes.len()).sum()
     }
 
-    /// Notes stored in the project (v0.9): every track's plus every owned
-    /// clip content's (independent copies) — what a save writes. A linked
-    /// clip adds none (it shows stored notes again). O(tracks + contents).
+    /// Notes stored in the project (v0.9): every track's plus every owned clip content's (independent copies) — what a
+    /// save writes. A linked clip adds none (it shows stored notes again). O(tracks + contents).
     pub fn stored_note_count(&self) -> usize {
-        self.note_count()
-            + self
-                .clips
-                .contents()
-                .iter()
-                .map(|c| c.notes.len())
-                .sum::<usize>()
+        self.note_count() + self.clips.contents().iter().map(|c| c.notes.len()).sum::<usize>()
     }
 
     pub fn preserved_event_count(&self) -> usize {
         self.tracks.iter().map(|t| t.events.len()).sum()
     }
 
-    /// Authoritative project duration in ticks: the latest note end, preserved
-    /// event (controller, text, …), End-of-Track position of any track, or
-    /// Conductor entry (tempo change, time signature, marker, chapter end).
-    /// Trailing silence recorded by an End-of-Track event (imported or saved in a
-    /// `.lup`) counts. Note *starts* alone never define the end. O(tracks).
+    /// Authoritative project duration in ticks: the latest note end, preserved event (controller, text, …),
+    /// End-of-Track position of any track, or Conductor entry (tempo change, time signature, marker, chapter end).
+    /// Trailing silence recorded by an End-of-Track event (imported or saved in a `.lup`) counts. Note *starts* alone
+    /// never define the end. O(tracks).
     pub fn duration_ticks(&self) -> u64 {
         self.content_end_tick()
     }
 
-    /// Latest content tick in any track or the Conductor (for scroll extents).
-    /// v0.9: with clips, what the placements play — each unmuted clip to its
-    /// window's end and to the end of its notes, its events moved — plus each
-    /// track's own other events and explicit end (as export writes them).
+    /// Latest content tick in any track or the Conductor (for scroll extents). v0.9: with clips, what the placements
+    /// play — each unmuted clip to its window's end and to the end of its notes, its events moved — plus each track's
+    /// own other events and explicit end (as export writes them).
     pub fn content_end_tick(&self) -> u64 {
         let tracks = if self.clips_are_identity() {
             self.tracks.iter().map(Track::content_end_tick).max()
@@ -1241,22 +1114,12 @@ impl PlumDocument {
                 h.write_u64(t.end_of_track_tick.map_or(u64::MAX, |e| e.wrapping_add(1)));
             }
             let key = h.finish();
-            let memo = self
-                .end_memo
-                .0
-                .lock()
-                .ok()
-                .and_then(|m| *m)
-                .filter(|&(k, _)| k == key);
+            let memo = self.end_memo.0.lock().ok().and_then(|m| *m).filter(|&(k, _)| k == key);
             match memo {
                 Some((_, end)) => Some(end),
                 None => {
                     let placed = self.placed_contents_by_track();
-                    let end = placed
-                        .iter()
-                        .enumerate()
-                        .map(|(i, pcs)| self.placed_end_tick(i, pcs))
-                        .max();
+                    let end = placed.iter().enumerate().map(|(i, pcs)| self.placed_end_tick(i, pcs)).max();
                     if let (Some(e), Ok(mut m)) = (end, self.end_memo.0.lock()) {
                         *m = Some((key, e));
                     }
@@ -1267,19 +1130,12 @@ impl PlumDocument {
         tracks.unwrap_or(0).max(self.conductor.last_tick())
     }
 
-    /// The song end of what track `index` plays through its placements
-    /// `placed` (its `placed_contents`).
+    /// The song end of what track `index` plays through its placements `placed` (its `placed_contents`).
     fn placed_end_tick(&self, index: usize, placed: &[PlacedContent<'_>]) -> u64 {
         use super::events::RawKind;
         let t = &self.tracks[index];
         let mut end = t.end_of_track_tick.unwrap_or(0);
-        if let Some(e) = t
-            .events
-            .events()
-            .iter()
-            .rev()
-            .find(|e| !matches!(e.kind, RawKind::Channel { .. }))
-        {
+        if let Some(e) = t.events.events().iter().rev().find(|e| !matches!(e.kind, RawKind::Channel { .. })) {
             end = end.max(e.tick);
         }
         for pc in placed {
@@ -1297,11 +1153,7 @@ impl PlumDocument {
             }
             let ev = pc.events.events();
             let k = ev.partition_point(|e| e.tick < hi);
-            if let Some(e) = ev[..k]
-                .iter()
-                .rev()
-                .find(|e| e.tick >= lo && matches!(e.kind, RawKind::Channel { .. }))
-            {
+            if let Some(e) = ev[..k].iter().rev().find(|e| e.tick >= lo && matches!(e.kind, RawKind::Channel { .. })) {
                 end = end.max(song(e.tick));
             }
         }
@@ -1310,16 +1162,11 @@ impl PlumDocument {
 
     pub fn heap_bytes(&self) -> usize {
         self.tracks.iter().map(Track::heap_bytes).sum::<usize>()
-            + self
-                .extra_chunks
-                .iter()
-                .map(|c| c.data.capacity())
-                .sum::<usize>()
+            + self.extra_chunks.iter().map(|c| c.data.capacity()).sum::<usize>()
             + self.conductor.heap_bytes()
     }
 
-    /// Appends a new empty track (no events besides the End-of-Track that export adds)
-    /// and returns its index.
+    /// Appends a new empty track (no events besides the End-of-Track that export adds) and returns its index.
     pub fn add_track(&mut self) -> Result<usize, DocumentError> {
         if self.tracks.len() >= usize::from(u16::MAX) {
             return Err(DocumentError::TooManyTracks);
@@ -1345,9 +1192,8 @@ impl PlumDocument {
         }
     }
 
-    /// Deletes a track together with its subtracks. Refuses to delete every
-    /// track. Returns the index that should become active (the track that now
-    /// follows the deleted subtree, or the one before it at the end of the list).
+    /// Deletes a track together with its subtracks. Refuses to delete every track. Returns the index that should become
+    /// active (the track that now follows the deleted subtree, or the one before it at the end of the list).
     pub fn delete_track(&mut self, index: usize) -> Result<usize, DocumentError> {
         if index >= self.tracks.len() {
             return Err(DocumentError::NoSuchTrack);
@@ -1357,19 +1203,15 @@ impl PlumDocument {
         Ok(index.min(self.tracks.len() - 1))
     }
 
-    /// Time signatures that govern the musical grid, as `(tick, numerator,
-    /// denominator_power)` sorted by tick: the Conductor's for metrical Format 0/1
-    /// projects; for Format 2 those of the given track, since each track is an
+    /// Time signatures that govern the musical grid, as `(tick, numerator, denominator_power)` sorted by tick: the
+    /// Conductor's for metrical Format 0/1 projects; for Format 2 those of the given track, since each track is an
     /// independent sequence with its own meter.
     pub fn meter_events(&self, active_track: usize) -> Vec<(u64, u8, u8)> {
         match self.conductor.scope() {
             ConductorScope::Timeline => self.conductor.meter_events(),
             ConductorScope::Sequences => {
-                let mut v: Vec<(u64, u8, u8)> = self
-                    .tracks
-                    .get(active_track)
-                    .map(|t| t.events.time_signatures().collect())
-                    .unwrap_or_default();
+                let mut v: Vec<(u64, u8, u8)> =
+                    self.tracks.get(active_track).map(|t| t.events.time_signatures().collect()).unwrap_or_default();
                 v.sort_by_key(|e| e.0);
                 v
             }
@@ -1377,11 +1219,10 @@ impl PlumDocument {
         }
     }
 
-    /// Deterministic 64-bit fingerprint of all musical content (format, division,
-    /// tracks, notes, preserved events and payloads, End-of-Track ticks, extra
-    /// chunks). Selection state is excluded. Used by tests to prove that operations
-    /// which must be identities (Flip twice, Scale ×1, rejected transforms, unchanged
-    /// round trips) leave the document untouched.
+    /// Deterministic 64-bit fingerprint of all musical content (format, division, tracks, notes, preserved events and
+    /// payloads, End-of-Track ticks, extra chunks). Selection state is excluded. Used by tests to prove that operations
+    /// which must be identities (Flip twice, Scale ×1, rejected transforms, unchanged round trips) leave the document
+    /// untouched.
     pub fn fingerprint(&self) -> u64 {
         let mut h = Fnv64::new();
         h.write_u64(u64::from(self.format.word()));
@@ -1459,14 +1300,12 @@ impl PlumDocument {
         h.finish()
     }
 
-    /// Every track's `notes.content_hash()`, in track order — on up to the
-    /// MIDI worker count of threads for a large document (L-S29: after a
-    /// 302M-note import this pass took 1.5 s on one core of eight).
+    /// Every track's `notes.content_hash()`, in track order — on up to the MIDI worker count of threads for a large
+    /// document (L-S29: after a 302M-note import this pass took 1.5 s on one core of eight).
     fn track_content_hashes(&self) -> Vec<u64> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let notes = self.note_count() as u64;
-        let threads =
-            crate::midi::workers::threads_for(Some(notes.saturating_mul(6))).min(self.tracks.len());
+        let threads = crate::midi::workers::threads_for(Some(notes.saturating_mul(6))).min(self.tracks.len());
         if threads < 2 {
             return self.tracks.iter().map(|t| t.notes.content_hash()).collect();
         }
@@ -1487,10 +1326,7 @@ impl PlumDocument {
                     })
                 })
                 .collect();
-            workers
-                .into_iter()
-                .map(|w| w.join().unwrap_or_default())
-                .collect()
+            workers.into_iter().map(|w| w.join().unwrap_or_default()).collect()
         });
         let mut seen = 0;
         for (i, v) in parts.into_iter().flatten() {
@@ -1504,17 +1340,13 @@ impl PlumDocument {
         out
     }
 
-    /// v1.0-beta1 (B1-0121): a fast 64-bit fingerprint of everything that can
-    /// change the exported MIDI file — format, division, every track's notes
-    /// (channel, velocity, Note Off kind and subchannel included), events and
-    /// payloads (names included), End of Track, place in the tree,
-    /// subchannel table, the properties export applies, extra chunks, the
-    /// Conductor's music, the clips and the key range — and nothing that
-    /// cannot: selection, Mute / Solo, output routes, Onion Skin colours,
-    /// note groups, ids, view and other project settings. Strict export
-    /// (`midi::provenance`) compares it with the value recorded at import, so
-    /// undoing every edit makes the project "the file" again. When unsure an
-    /// input is included: a spurious change only costs strict export.
+    /// v1.0-beta1 (B1-0121): a fast 64-bit fingerprint of everything that can change the exported MIDI file — format,
+    /// division, every track's notes (channel, velocity, Note Off kind and subchannel included), events and payloads
+    /// (names included), End of Track, place in the tree, subchannel table, the properties export applies, extra
+    /// chunks, the Conductor's music, the clips and the key range — and nothing that cannot: selection, Mute / Solo,
+    /// output routes, Onion Skin colours, note groups, ids, view and other project settings. Strict export
+    /// (`midi::provenance`) compares it with the value recorded at import, so undoing every edit makes the project "the
+    /// file" again. When unsure an input is included: a spurious change only costs strict export.
     pub fn export_fingerprint(&self) -> u64 {
         use crate::codec::WordHash;
         // L-S29: the notes' content hashes (a pass over every note) on the
@@ -1534,9 +1366,7 @@ impl PlumDocument {
                 h.word(u64::from(e.anchor));
                 match e.kind {
                     RawKind::Channel { status, data } | RawKind::System { status, data } => {
-                        h.word(u64::from_le_bytes([
-                            status, data[0], data[1], 0, 0, 0, 0, 1,
-                        ]));
+                        h.word(u64::from_le_bytes([status, data[0], data[1], 0, 0, 0, 0, 1]));
                     }
                     RawKind::Meta { meta_type, payload } => {
                         h.word(0x2FF00 | u64::from(meta_type));
@@ -1593,16 +1423,7 @@ impl PlumDocument {
         h.word(c.time_signatures().len() as u64);
         for s in c.time_signatures() {
             h.word(s.tick);
-            h.word(u64::from_le_bytes([
-                s.numerator,
-                s.denom_pow,
-                s.clocks,
-                s.thirty_seconds,
-                0,
-                0,
-                0,
-                0,
-            ]));
+            h.word(u64::from_le_bytes([s.numerator, s.denom_pow, s.clocks, s.thirty_seconds, 0, 0, 0, 0]));
         }
         h.word(c.markers().len() as u64);
         for m in c.markers() {
@@ -1616,15 +1437,12 @@ impl PlumDocument {
         let mut clips = WordHash::new();
         self.clips.hash_into(&mut |b| clips.field(b));
         h.word(clips.finish());
-        h.word(u64::from(
-            self.project.keys == super::project::KeyRange::Extended256,
-        ));
+        h.word(u64::from(self.project.keys == super::project::KeyRange::Extended256));
         h.finish()
     }
 
-    /// [`PlumDocument::fingerprint`] plus everything a native project stores beyond
-    /// MIDI content: track ids, the next track id, Conductor ids/flags/origins and
-    /// the project settings (name, SoundFont, Onion Skin, preserved unknown
+    /// [`PlumDocument::fingerprint`] plus everything a native project stores beyond MIDI content: track ids, the next
+    /// track id, Conductor ids/flags/origins and the project settings (name, SoundFont, Onion Skin, preserved unknown
     /// sections). Used to verify `.lup` round trips and undo/redo.
     pub fn state_fingerprint(&self) -> u64 {
         let mut h = Fnv64::new();
@@ -1829,12 +1647,8 @@ mod tests {
 
     #[test]
     fn format0_promotion_rule() {
-        let mut d = PlumDocument::from_parts(
-            SmfFormat::SingleTrack,
-            Division::ppqn(96),
-            vec![Track::new(TrackId(0))],
-            vec![],
-        );
+        let mut d =
+            PlumDocument::from_parts(SmfFormat::SingleTrack, Division::ppqn(96), vec![Track::new(TrackId(0))], vec![]);
         assert_eq!(d.export_format(), SmfFormat::SingleTrack);
         d.add_track().unwrap();
         assert_eq!(d.export_format(), SmfFormat::Parallel);
@@ -1842,9 +1656,8 @@ mod tests {
         assert_eq!(d.export_format(), SmfFormat::SingleTrack);
     }
 
-    /// L-S29: the export fingerprint's per-track content hashes, taken on
-    /// worker threads for a large document, are exactly the ones taken in
-    /// place, in track order.
+    /// L-S29: the export fingerprint's per-track content hashes, taken on worker threads for a large document, are
+    /// exactly the ones taken in place, in track order.
     #[test]
     fn parallel_content_hashes_equal_the_sequential_ones() {
         use crate::model::{NoteAttrs, NoteOffKind, NoteRecord};
@@ -1858,38 +1671,19 @@ mod tests {
                     NoteRecord::new(
                         k * 3 + t as u64,
                         5 + k % 50,
-                        NoteAttrs::new(
-                            (k % 120) as u8,
-                            (k % 127 + 1) as u8,
-                            0,
-                            0,
-                            NoteOffKind::NoteOff,
-                        )
-                        .unwrap(),
+                        NoteAttrs::new((k % 120) as u8, (k % 127 + 1) as u8, 0, 0, NoteOffKind::NoteOff).unwrap(),
                     )
                 })
                 .collect();
-            d.track_mut(t)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(t).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         assert!(d.note_count() > 900_000);
         let seq: Vec<u64> = d.tracks().iter().map(|t| t.notes.content_hash()).collect();
         assert_eq!(d.track_content_hashes(), seq);
         // A different note in one track changes that track's hash only.
         let fp = d.export_fingerprint();
-        let r = NoteRecord::new(
-            1,
-            1,
-            NoteAttrs::new(1, 1, 0, 0, NoteOffKind::NoteOff).unwrap(),
-        );
-        d.track_mut(7)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[r], false)
-            .unwrap();
+        let r = NoteRecord::new(1, 1, NoteAttrs::new(1, 1, 0, 0, NoteOffKind::NoteOff).unwrap());
+        d.track_mut(7).unwrap().notes.insert_sorted_batch(&[r], false).unwrap();
         let after = d.track_content_hashes();
         assert_eq!(&after[..7], &seq[..7]);
         assert_ne!(after[7], seq[7]);
@@ -1916,56 +1710,30 @@ mod host_tests {
         }
     }
 
-    /// V09-S11: `notes_of` / `notes_of_mut` / `events_of` / `patch_events_of`
-    /// reach a track's own content and an owned content alike; an edit of
-    /// one moves only that content's revision; a missing host is `None`.
+    /// V09-S11: `notes_of` / `notes_of_mut` / `events_of` / `patch_events_of` reach a track's own content and an owned
+    /// content alike; an edit of one moves only that content's revision; a missing host is `None`.
     #[test]
     fn note_hosts_reach_track_and_owned_contents() {
         let mut d = PlumDocument::new_project("h".into(), Bpm::DEFAULT, 480);
         let op = crate::editor::clips::add_clip(&d, 0, 960, 1920).unwrap();
-        History::new(HistoryLimits::default())
-            .apply(&mut d, op)
-            .unwrap();
+        History::new(HistoryLimits::default()).apply(&mut d, op).unwrap();
         let owned = ContentRef::Owned(d.clips().contents()[0].id);
         let own = ContentRef::Track(d.track(0).unwrap().id());
-        let (before_own, before_owned) = (
-            d.content_revision(own).unwrap(),
-            d.content_revision(owned).unwrap(),
-        );
-        d.notes_of_mut(owned)
-            .unwrap()
-            .insert_sorted_batch(&[note(0), note(240)], false)
-            .unwrap();
+        let (before_own, before_owned) = (d.content_revision(own).unwrap(), d.content_revision(owned).unwrap());
+        d.notes_of_mut(owned).unwrap().insert_sorted_batch(&[note(0), note(240)], false).unwrap();
         assert_eq!(d.notes_of(owned).unwrap().len(), 2);
-        assert_eq!(
-            d.notes_of(own).unwrap().len(),
-            0,
-            "the track's own notes untouched"
-        );
+        assert_eq!(d.notes_of(own).unwrap().len(), 0, "the track's own notes untouched");
         assert_eq!(d.content_revision(own).unwrap(), before_own);
         assert_ne!(d.content_revision(owned).unwrap().0, before_owned.0);
         // Events: a patch applied and reverted on the owned content.
         let mut patch = ListPatch::new();
-        patch.insert(
-            0,
-            RawEvent {
-                tick: 10,
-                anchor: 0,
-                kind: RawKind::Channel {
-                    status: 0xB0,
-                    data: [7, 90],
-                },
-            },
-        );
+        patch.insert(0, RawEvent { tick: 10, anchor: 0, kind: RawKind::Channel { status: 0xB0, data: [7, 90] } });
         assert!(d.patch_events_of(owned, &patch, false));
         assert_eq!(d.events_of(owned).unwrap().len(), 1);
         assert_ne!(d.content_revision(owned).unwrap().1, before_owned.1);
         assert!(d.patch_events_of(owned, &patch, true));
         assert_eq!(d.events_of(owned).unwrap().len(), 0);
-        assert_eq!(
-            d.events_of(own).unwrap().len(),
-            d.track(0).unwrap().events.len()
-        );
+        assert_eq!(d.events_of(own).unwrap().len(), d.track(0).unwrap().events.len());
         // Missing hosts.
         let gone = ContentRef::Owned(crate::model::ContentId(99));
         assert!(d.notes_of(gone).is_none() && d.notes_of_mut(gone).is_none());

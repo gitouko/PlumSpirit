@@ -1,8 +1,6 @@
-//! `euclid`: Bjorklund (Euclidean) rhythms — `pulses` onsets spread as
-//! evenly as possible over `steps`, rotated — for step gates, slice rhythms
-//! and onset lattices (Toussaint, "The Euclidean algorithm generates
-//! traditional musical rhythms", 2005: E(3,8) = x..x..x., E(5,8) =
-//! x.xx.xx.). The pattern is built once per setting; asking whether a step
+//! `euclid`: Bjorklund (Euclidean) rhythms — `pulses` onsets spread as evenly as possible over `steps`, rotated — for
+//! step gates, slice rhythms and onset lattices (Toussaint, "The Euclidean algorithm generates traditional musical
+//! rhythms", 2005: E(3,8) = x..x..x., E(5,8) = x.xx.xx.). The pattern is built once per setting; asking whether a step
 //! is an onset is O(1).
 
 /// Most steps a pattern may have (tool controls stay within it).
@@ -17,17 +15,13 @@ pub struct Euclid {
 }
 
 impl Euclid {
-    /// `pulses` onsets over `steps` (`steps` clamped to 1 ..= [`MAX_STEPS`],
-    /// `pulses` to `0 ..= steps`), rotated left by `rotation` steps (step
-    /// `i` of the result is step `i + rotation` of the unrotated pattern;
-    /// negative values rotate right).
+    /// `pulses` onsets over `steps` (`steps` clamped to 1 ..= [`MAX_STEPS`], `pulses` to `0 ..= steps`), rotated left
+    /// by `rotation` steps (step `i` of the result is step `i + rotation` of the unrotated pattern; negative values
+    /// rotate right).
     pub fn new(steps: u32, pulses: u32, rotation: i64) -> Euclid {
         let steps = steps.clamp(1, MAX_STEPS) as usize;
         let pulses = (pulses as usize).min(steps);
-        Euclid {
-            hits: bjorklund(steps, pulses),
-            rotation: rotation.rem_euclid(steps as i64) as usize,
-        }
+        Euclid { hits: bjorklund(steps, pulses), rotation: rotation.rem_euclid(steps as i64) as usize }
     }
 
     pub fn steps(&self) -> usize {
@@ -50,8 +44,7 @@ impl Euclid {
         (0..self.hits.len() as u64).map(|i| self.hit(i)).collect()
     }
 
-    /// The number of onsets among steps `0 .. n` (for counting bounds before
-    /// generating: O(steps)).
+    /// The number of onsets among steps `0 .. n` (for counting bounds before generating: O(steps)).
     pub fn onsets_before(&self, n: u64) -> u64 {
         let len = self.hits.len() as u64;
         let per_cycle = self.pulses() as u64;
@@ -71,8 +64,7 @@ pub fn bjorklund(steps: usize, pulses: usize) -> Vec<bool> {
     }
     let mut a: Vec<Vec<bool>> = vec![vec![true]; pulses];
     let mut b: Vec<Vec<bool>> = vec![vec![false]; steps - pulses];
-    // At least one pairing (E(2,3) = x.x, not xx.), then until at most one
-    // remainder group is left.
+    // At least one pairing (E(2,3) = x.x, not xx.), then until at most one remainder group is left.
     loop {
         let n = a.len().min(b.len());
         let mut paired = Vec::with_capacity(n);
@@ -81,11 +73,7 @@ pub fn bjorklund(steps: usize, pulses: usize) -> Vec<bool> {
             x.extend_from_slice(y);
             paired.push(x);
         }
-        b = if a.len() > n {
-            a.split_off(n)
-        } else {
-            b.split_off(n)
-        };
+        b = if a.len() > n { a.split_off(n) } else { b.split_off(n) };
         a = paired;
         if b.len() <= 1 {
             break;
@@ -137,9 +125,8 @@ mod tests {
         }
     }
 
-    /// Maximal evenness for every n ≤ 40 and k ≤ n: any window of L
-    /// consecutive steps (cyclically) holds ⌊Lk/n⌋ or ⌈Lk/n⌉ onsets, and
-    /// the rotation only shifts the pattern.
+    /// Maximal evenness for every n ≤ 40 and k ≤ n: any window of L consecutive steps (cyclically) holds ⌊Lk/n⌋ or
+    /// ⌈Lk/n⌉ onsets, and the rotation only shifts the pattern.
     #[test]
     fn every_pattern_is_maximally_even_and_rotations_shift_it() {
         for n in 1..=40usize {

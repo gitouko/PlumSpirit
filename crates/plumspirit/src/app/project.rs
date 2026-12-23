@@ -1,6 +1,5 @@
-//! Project lifecycle: New Project, Open (.lup / .mid), Save / Save As, Export MIDI,
-//! Project Properties, unsaved-change protection, background job results and
-//! dialog outcomes.
+//! Project lifecycle: New Project, Open (.lup / .mid), Save / Save As, Export MIDI, Project Properties, unsaved-change
+//! protection, background job results and dialog outcomes.
 
 use super::dialogs::{self, Dialog, DialogOutcome, OverwriteFor, PromptPurpose};
 use super::jobs::{self, JobKind, JobOutput, Then};
@@ -14,8 +13,8 @@ use plumspirit_engine::history::Operation;
 use plumspirit_engine::midi::provenance::{SourceStatus, strict_candidate};
 use plumspirit_engine::midi::strict::{StatusBytes, StrictReport};
 use plumspirit_engine::midi::{
-    ExportError, ExportOptions, ExportReport, ExportSnapshot, ImportSummary, ImportWarning,
-    MidiError, group_digits, same_key_disclosure,
+    ExportError, ExportOptions, ExportReport, ExportSnapshot, ImportSummary, ImportWarning, MidiError, group_digits,
+    same_key_disclosure,
 };
 use plumspirit_engine::model::project::{DEFAULT_PROJECT_NAME, KeyRange, parse_project_name};
 use plumspirit_engine::model::timing::parse_ppqn;
@@ -57,20 +56,16 @@ impl PlumSpiritApp {
         self.sel_charts.clear();
         self.keys.clear();
         self.pending_operation = None;
+        self.pending_removal = None;
         self.pending_export = None;
         self.onion_choice = None;
         // L-H04: little memory left with this document → low-memory mode.
-        let (limits, low) = low_memory_limits(
-            self.history_limits,
-            crate::platform::commit_headroom_bytes(),
-        );
+        let (limits, low) = low_memory_limits(self.history_limits, crate::platform::commit_headroom_bytes());
         if let Some(n) = &low {
             log::warn!("{n}");
         }
         self.low_memory = low;
-        let old = self
-            .open
-            .replace(OpenDoc::new(doc, source, limits, saved, generation));
+        let old = self.open.replace(OpenDoc::new(doc, source, limits, saved, generation));
         // B1-0170: a huge previous project is freed off the GUI thread.
         reap(old);
         self.meter = None;
@@ -100,17 +95,15 @@ impl PlumSpiritApp {
         }
     }
 
-    /// File → Close Project (Ctrl+W): back to the start screen; unsaved
-    /// changes are offered Save / Don't Save / Cancel first. The application
-    /// stays open.
+    /// File → Close Project (Ctrl+W): back to the start screen; unsaved changes are offered Save / Don't Save / Cancel
+    /// first. The application stays open.
     pub(super) fn request_close_project(&mut self) {
         if self.open.is_some() && self.check_unsaved(Then::Close) {
             self.close_document();
         }
     }
 
-    /// Drops the open document and every view state tied to it (playback
-    /// stops first: nothing keeps sounding).
+    /// Drops the open document and every view state tied to it (playback stops first: nothing keeps sounding).
     fn close_document(&mut self) {
         let Some(name) = self.open.as_ref().map(|o| o.name().to_owned()) else {
             return;
@@ -144,16 +137,12 @@ impl PlumSpiritApp {
             m.project_closed();
         }
         self.lua_plugins_generation = None;
-        let estimate = self
-            .open
-            .as_ref()
-            .map_or(0, |o| o.doc.heap_bytes() + o.history.bytes())
-            + self.analysis.heap_bytes();
+        let estimate =
+            self.open.as_ref().map_or(0, |o| o.doc.heap_bytes() + o.history.bytes()) + self.analysis.heap_bytes();
         let document = std::sync::Arc::downgrade(&self.open.as_ref().expect("open project").doc);
         let analysis = std::mem::take(&mut self.analysis);
-        // L-H03: the project's background work stops now, not when the
-        // reaper reaches it (measured: a 60M-note close waited ~300 ms for
-        // the Player's snapshot, every worker competing with the GUI).
+        // L-H03: the project's background work stops now, not when the reaper reaches it (measured: a 60M-note close
+        // waited ~300 ms for the Player's snapshot, every worker competing with the GUI).
         analysis.cancel_jobs();
         let selection = std::mem::take(&mut self.sel_stats);
         let sel_charts = std::mem::take(&mut self.sel_charts);
@@ -165,6 +154,7 @@ impl PlumSpiritApp {
         let merge = self.merge.take();
         let mut preview = self.preview.take();
         let mut tool = self.tool.take();
+        self.save_inactive_paint_mode();
         let roll = std::mem::take(&mut self.roll);
         self.roll.tool = roll.tool;
         self.roll.snap = roll.snap;
@@ -243,10 +233,7 @@ impl PlumSpiritApp {
             last_poll: now,
             worst_gap: std::time::Duration::ZERO,
         });
-        self.set_status(
-            format!("Closed {name}. Releasing project memory…"),
-            StatusKind::Info,
-        );
+        self.set_status(format!("Closed {name}. Releasing project memory…"), StatusKind::Info);
     }
 
     /// Completion is polled, never joined by the GUI. Opening another file
@@ -283,7 +270,10 @@ impl PlumSpiritApp {
             false
         });
         if failed {
-            self.set_status("The project cleanup worker stopped without confirming completion. See the log for details.", StatusKind::Warning);
+            self.set_status(
+                "The project cleanup worker stopped without confirming completion. See the log for details.",
+                StatusKind::Warning,
+            );
         } else if !self.project_releases.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         } else if let Some((estimate, took, gap)) = finished
@@ -304,10 +294,7 @@ impl PlumSpiritApp {
             ];
             #[cfg(windows)]
             if let Some(bytes) = crate::platform::private_commit_bytes() {
-                details.push(format!(
-                    "Process private committed memory after cleanup: {}.",
-                    format_bytes(bytes)
-                ));
+                details.push(format!("Process private committed memory after cleanup: {}.", format_bytes(bytes)));
             }
             self.set_status_details("Project data released.", StatusKind::Info, details);
         }
@@ -350,13 +337,7 @@ impl PlumSpiritApp {
     }
 
     /// Validates the New Project fields; returns an error to show in the dialog.
-    pub(super) fn create_project(
-        &mut self,
-        name: &str,
-        bpm: &str,
-        ppqn: &str,
-        keys256: bool,
-    ) -> Result<(), String> {
+    pub(super) fn create_project(&mut self, name: &str, bpm: &str, ppqn: &str, keys256: bool) -> Result<(), String> {
         let name = parse_project_name(name)?;
         // B1-0101: a tempo a MIDI file can store (60,000,000 BPM at most).
         let bpm = Bpm::parse_midi(bpm)?;
@@ -389,10 +370,7 @@ impl PlumSpiritApp {
         let Some(d) = self.doc() else {
             return;
         };
-        let ppqn = d
-            .division()
-            .musical_ppqn()
-            .map_or_else(|| d.division().describe(), group_digits);
+        let ppqn = d.division().musical_ppqn().map_or_else(|| d.division().describe(), group_digits);
         self.dialog = Some(Dialog::ProjectProperties {
             name: d.project().name.clone(),
             bpm: self.tempo_display(),
@@ -410,21 +388,13 @@ impl PlumSpiritApp {
         };
         // v0.9 §058: checked before anything changes, so a refusal keeps the
         // dialog open with the reason and the project untouched.
-        let keys = if keys256 {
-            KeyRange::Extended256
-        } else {
-            KeyRange::Standard
-        };
+        let keys = if keys256 { KeyRange::Extended256 } else { KeyRange::Standard };
         let new_keys = (d.project().keys != keys).then_some(keys);
         if let Some(why) = new_keys.and_then(|k| d.key_range_conflict(k)) {
             return Err(why);
         }
         let smpte = d.division().musical_ppqn().is_none();
-        let new_tempo = if smpte || bpm.trim() == self.tempo_display() {
-            None
-        } else {
-            Some(Bpm::parse_midi(bpm)?)
-        };
+        let new_tempo = if smpte || bpm.trim() == self.tempo_display() { None } else { Some(Bpm::parse_midi(bpm)?) };
         if d.project().name != name {
             self.apply_op(Operation::SetName(name));
         }
@@ -458,19 +428,14 @@ impl PlumSpiritApp {
         if !files::NATIVE_DIALOGS {
             self.dialog = Some(Dialog::PathPrompt {
                 purpose: PromptPurpose::Open,
-                text: self
-                    .last_dir
-                    .as_ref()
-                    .map(|d| format!("{}/", d.display()))
-                    .unwrap_or_default(),
+                text: self.last_dir.as_ref().map(|d| format!("{}/", d.display())).unwrap_or_default(),
                 focused: false,
             });
             return;
         }
         // The native dialog blocks this frame; keep it out of the frame statistics.
         self.perf.skip_current_frame();
-        if let Some(path) = files::pick_open(frame, files::FileKind::Open, self.last_dir.as_deref())
-        {
+        if let Some(path) = files::pick_open(frame, files::FileKind::Open, self.last_dir.as_deref()) {
             self.start_open(path, ctx);
         }
     }
@@ -480,92 +445,77 @@ impl PlumSpiritApp {
         self.start_open_with(path, KeyRange::Standard, ctx);
     }
 
-    /// [`Self::start_open`] with the key reading of a MIDI file (v0.9 §062:
-    /// [`KeyRange::Extended256`] opens a non-standard 256-key file as a
-    /// 256-Key Mode project; ignored for projects).
+    /// [`Self::start_open`] with the key reading of a MIDI file (v0.9 §062: [`KeyRange::Extended256`] opens a
+    /// non-standard 256-key file as a 256-Key Mode project; ignored for projects).
     pub(super) fn start_open_with(&mut self, path: PathBuf, keys: KeyRange, ctx: &egui::Context) {
         self.start_open_as(path, keys, false, ctx);
     }
 
     /// [`Self::start_open_with`], in Compatibility Mode when `compat`
     /// (L-D05: deterministic repairs of an out-of-spec MIDI file, each listed).
-    pub(super) fn start_open_as(
-        &mut self,
-        path: PathBuf,
-        keys: KeyRange,
-        compat: bool,
-        ctx: &egui::Context,
-    ) {
+    pub(super) fn start_open_as(&mut self, path: PathBuf, keys: KeyRange, compat: bool, ctx: &egui::Context) {
         // A newer load replaces an older one that is still running; the older job is
         // cancelled and its result can never reach the new document.
         if let Some(old) = self.job.take() {
-            if matches!(
-                old.kind,
-                JobKind::Import { .. } | JobKind::LoadProject { .. } | JobKind::OpenArchive { .. }
-            ) {
+            if matches!(old.kind, JobKind::Import { .. } | JobKind::LoadProject { .. } | JobKind::OpenArchive { .. }) {
                 if let Some(h) = old.retire() {
                     self.retired.push(h);
                 }
             } else {
                 self.job = Some(old);
-                self.set_status(
-                    "Please wait for the current operation to finish.",
-                    StatusKind::Warning,
-                );
+                self.set_status("Please wait for the current operation to finish.", StatusKind::Warning);
                 return;
             }
+        }
+        // v1.4: a Spiderweb drawer shape file opens in the Custom Shape Drawer.
+        if self.open_spiderweb_shape_file(&path) {
+            return;
         }
         // L-D02: a spooled file of the open archive keeps its origin (also
         // when it is opened again with 256 keys); any other file closes it.
         let origin = self.archive_origin_for(&path);
         if origin.is_none() {
             self.archive_session = None;
-            if !has_lup_signature(&path) && super::archive_open::is_archive_file(&path) {
+            // (a .spwb is packed with gzip too: a Spiderweb project, not an archive)
+            if !has_lup_signature(&path)
+                && plumspirit_engine::interop::import::detect_path(&path)
+                    != Some(plumspirit_engine::interop::SourceFormat::Spiderweb)
+                && super::archive_open::is_archive_file(&path)
+            {
                 self.start_open_archive(path, ctx);
                 return;
             }
         }
-        let shown = origin
-            .as_ref()
-            .map_or_else(|| path.clone(), |o| o.archive.clone());
+        let shown = origin.as_ref().map_or_else(|| path.clone(), |o| o.archive.clone());
         if let Some(dir) = shown.parent() {
             self.last_dir = Some(dir.to_path_buf());
         }
         let project = has_lup_signature(&path)
             || (!files::is_midi_path(&path)
-                && path.extension().is_some_and(|e| {
-                    e.eq_ignore_ascii_case(plumspirit_engine::native::LUP_EXTENSION)
-                }));
+                && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(plumspirit_engine::native::LUP_EXTENSION)));
+        let foreign = if project { None } else { plumspirit_engine::interop::import::detect_path(&path) };
         log::info!(
             "opening {} as {}",
             path.display(),
-            if project { "project" } else { "MIDI" }
+            match (project, foreign) {
+                (true, _) => "project",
+                (_, Some(plumspirit_engine::interop::SourceFormat::FlStudio)) => "FL Studio project",
+                (_, Some(plumspirit_engine::interop::SourceFormat::Domino)) => "Domino project",
+                (_, Some(plumspirit_engine::interop::SourceFormat::Spiderweb)) => "Spiderweb project",
+                _ => "MIDI",
+            }
         );
-        self.note_recent(
-            &shown,
-            if project {
-                RecentKind::Project
-            } else {
-                RecentKind::Midi
-            },
-            false,
-        );
-        // B1-0166: say before reading when the file will likely not fit in
-        // the free memory (measured: a document takes about 3.5 times its MIDI
-        // or .lup file), instead of letting a 2 GB PC run out silently.
-        // L-H04: the memory guard stops the reading safely if it runs out.
-        if let (Some(avail), Ok(meta)) = (
-            crate::platform::available_memory_bytes(),
-            std::fs::metadata(&path),
-        ) {
+        self.note_recent(&shown, if project { RecentKind::Project } else { RecentKind::Midi }, false);
+        // B1-0166: say before reading when the file will likely not fit in the free memory (measured: a document takes
+        // about 3.5 times its MIDI or .lup file), instead of letting a 2 GB PC run out silently. L-H04: the memory
+        // guard stops the reading safely if it runs out.
+        if let (Some(avail), Ok(meta)) = (crate::platform::available_memory_bytes(), std::fs::metadata(&path)) {
             let need = meta.len().saturating_mul(MEMORY_PER_FILE_BYTE_X2) / 2;
             if need > avail {
                 let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
                 let text = format!(
                     "Opening {} needs about {} of memory and only {} is free: it may fail or slow the computer down (PlumSpirit stops safely if memory runs out). Close other programs, or cancel and open a smaller file.",
-                    origin
-                        .as_ref()
-                        .map_or_else(|| files::display_name(&path), |o| o.file_name.clone()),
+                    origin.as_ref().map_or_else(|| files::display_name(&path), |o| o.file_name.clone()),
                     gb(need),
                     gb(avail)
                 );
@@ -580,10 +530,7 @@ impl PlumSpiritApp {
         };
         match spawned {
             Ok(job) => self.job = Some(job),
-            Err(e) => self.show_error(
-                "Could not open the file.",
-                format!("A worker thread could not be started: {e}"),
-            ),
+            Err(e) => self.show_error("Could not open the file.", format!("A worker thread could not be started: {e}")),
         }
     }
 
@@ -598,9 +545,8 @@ impl PlumSpiritApp {
         status
     }
 
-    /// L-H04: the honest report of an import / load the memory guard
-    /// stopped (`jobs::RunningJob::guard_memory`): what was left, why it
-    /// stopped there, that nothing changed, what a note costs.
+    /// L-H04: the honest report of an import / load the memory guard stopped (`jobs::RunningJob::guard_memory`): what
+    /// was left, why it stopped there, that nothing changed, what a note costs.
     fn show_memory_stop(&mut self, name: &str, free: u64, floor: u64, file_bytes: u64) {
         let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
         let mut body = format!(
@@ -609,9 +555,7 @@ impl PlumSpiritApp {
             gb(floor)
         );
         if self.open.is_some() {
-            body.push_str(
-                " The project that was open is still open; closing it first frees its memory.",
-            );
+            body.push_str(" The project that was open is still open; closing it first frees its memory.");
         }
         if file_bytes > 0 {
             body.push_str(&format!(
@@ -620,32 +564,18 @@ impl PlumSpiritApp {
                 MEMORY_PER_FILE_BYTE_X2 as f64 / 2.0
             ));
         }
-        body.push_str(
-            " Close other programs, make the Windows page file larger, or open a smaller file.",
-        );
-        log::warn!(
-            "opening {name} stopped by the memory guard: {} MB left, floor {} MB",
-            free >> 20,
-            floor >> 20
-        );
+        body.push_str(" Close other programs, make the Windows page file larger, or open a smaller file.");
+        log::warn!("opening {name} stopped by the memory guard: {} MB left, floor {} MB", free >> 20, floor >> 20);
         self.show_error("Not enough memory to open the file.", body);
     }
 
     pub(super) fn finish_import(
-        &mut self,
-        path: PathBuf,
-        origin: Option<jobs::ImportOrigin>,
-        (keys, compat): (KeyRange, bool),
+        &mut self, path: PathBuf, origin: Option<jobs::ImportOrigin>, (keys, compat): (KeyRange, bool),
         result: Result<(PlumDocument, ImportSummary), MidiError>,
     ) {
-        // L-D02: a file from an archive is shown and remembered by its origin;
-        // `path` (the spooled copy) is only read.
-        let shown = origin
-            .as_ref()
-            .map_or_else(|| path.clone(), |o| o.shown_path());
-        let recent = origin
-            .as_ref()
-            .map_or_else(|| path.clone(), |o| o.archive.clone());
+        // L-D02: a file from an archive is shown and remembered by its origin; `path` (the spooled copy) is only read.
+        let shown = origin.as_ref().map_or_else(|| path.clone(), |o| o.shown_path());
+        let recent = origin.as_ref().map_or_else(|| path.clone(), |o| o.archive.clone());
         match result {
             Ok((mut doc, summary)) => {
                 let name = files::display_name(&shown);
@@ -662,6 +592,11 @@ impl PlumSpiritApp {
                 for w in &summary.warnings {
                     log::warn!("import warning: {}", w.user_message());
                 }
+                // v1.1 (V11-FMT-04): the whole audit of a Domino / FL Studio
+                // import goes to the log; its non-exact lines are warnings.
+                if let Some(report) = &summary.foreign {
+                    log::info!("{}", report.to_text());
+                }
                 // B1-0059 / L-F06: a MIDI file carries no Onion settings; the
                 // defaults from Settings apply (before the saved state is
                 // taken).
@@ -671,31 +606,28 @@ impl PlumSpiritApp {
                     .map(|s| s.to_string_lossy().into_owned())
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or_else(|| DEFAULT_PROJECT_NAME.into());
-                let warnings: Vec<String> = summary
-                    .warnings
-                    .iter()
-                    .map(ImportWarning::user_message)
-                    .collect();
+                let warnings: Vec<String> = summary.warnings.iter().map(ImportWarning::user_message).collect();
                 let mut text = format!(
                     "Opened {name}{} — {} → {}",
-                    if summary.compatibility {
-                        " in Compatibility Mode"
-                    } else {
-                        ""
-                    },
+                    if summary.compatibility { " in Compatibility Mode" } else { "" },
                     summary.describe(),
                     summary.structure_short()
                 );
                 if !warnings.is_empty() {
                     text.push_str(&format!(" · {} warning(s)", warnings.len()));
                 }
-                let kind = if warnings.is_empty() {
-                    StatusKind::Info
-                } else {
-                    StatusKind::Warning
-                };
+                let kind = if warnings.is_empty() { StatusKind::Info } else { StatusKind::Warning };
                 // The structural mapping (§72) comes first in Details, then warnings.
                 let mut details: Vec<String> = summary.structure_lines().into();
+                if let Some(report) = &summary.foreign {
+                    details.insert(
+                        0,
+                        format!(
+                            "{} The original file is never changed; save the result as a PlumSpirit project.",
+                            report.headline()
+                        ),
+                    );
+                }
                 details.extend(warnings);
                 if let Some(o) = &origin {
                     details.insert(0, format!("Opened from the archive: {}", o.logical));
@@ -704,11 +636,12 @@ impl PlumSpiritApp {
                 self.note_recent(&recent, RecentKind::Midi, true);
                 self.install_document(doc, DocSource::Midi(shown), true);
                 let _ = self.attach_history(None, None);
-                let status = Status {
-                    text,
-                    kind,
-                    details,
-                };
+                // v1.1.2 V112-MID-PAT-01 (opt-in): offer the conversion as
+                // a preview; nothing changes until Convert is clicked.
+                if self.settings.patronize_after_import {
+                    self.open_patronize();
+                }
+                let status = Status { text, kind, details };
                 self.status = Some(self.with_low_memory(status));
             }
             Err(e) if e.is_cancelled() => self.set_status("Loading canceled.", StatusKind::Info),
@@ -723,10 +656,7 @@ impl PlumSpiritApp {
             }
             Err(e) if e.is_repairable() && !compat => {
                 // L-D05: offered, never applied silently.
-                log::warn!(
-                    "{} is outside the MIDI specification: {e:?}",
-                    shown.display()
-                );
+                log::warn!("{} is outside the MIDI specification: {e:?}", shown.display());
                 self.dialog = Some(Dialog::OpenCompatible {
                     message: format!("{}\n\n{}", files::display_name(&shown), e.user_message()),
                     path,
@@ -739,16 +669,17 @@ impl PlumSpiritApp {
                 if compat {
                     body.push_str("\n\nCompatibility Mode cannot repair this damage.");
                 }
-                self.show_error("Could not open MIDI file.", body);
+                let title = if matches!(e.kind, plumspirit_engine::midi::MidiErrorKind::Foreign { .. }) {
+                    "Could not open the project."
+                } else {
+                    "Could not open MIDI file."
+                };
+                self.show_error(title, body);
             }
         }
     }
 
-    fn finish_load_project(
-        &mut self,
-        path: PathBuf,
-        result: Result<(PlumDocument, LupLoadReport, u64), LupError>,
-    ) {
+    fn finish_load_project(&mut self, path: PathBuf, result: Result<(PlumDocument, LupLoadReport, u64), LupError>) {
         match result {
             Ok((doc, report, identity)) => {
                 let name = files::display_name(&path);
@@ -779,11 +710,7 @@ impl PlumSpiritApp {
                 if !details.is_empty() {
                     text.push_str(&format!(" · {} note(s)", details.len()));
                 }
-                let kind = if details.is_empty() {
-                    StatusKind::Info
-                } else {
-                    StatusKind::Warning
-                };
+                let kind = if details.is_empty() { StatusKind::Info } else { StatusKind::Warning };
                 self.note_recent(&path, RecentKind::Project, true);
                 self.install_document(doc, DocSource::Project(path.clone()), true);
                 let (note, warn) = self.attach_history(Some(&path), Some(identity));
@@ -793,16 +720,8 @@ impl PlumSpiritApp {
                 if let Some(w) = warn {
                     details.push(w);
                 }
-                let kind = if details.is_empty() {
-                    kind
-                } else {
-                    StatusKind::Warning
-                };
-                let status = Status {
-                    text,
-                    kind,
-                    details,
-                };
+                let kind = if details.is_empty() { kind } else { StatusKind::Warning };
+                let status = Status { text, kind, details };
                 self.status = Some(self.with_low_memory(status));
             }
             Err(LupError::Cancelled) => self.set_status("Loading canceled.", StatusKind::Info),
@@ -842,9 +761,7 @@ impl PlumSpiritApp {
             _ => format!("{}.lup", files::safe_file_stem(o.name())),
         };
         if !files::NATIVE_DIALOGS {
-            let default = dir
-                .map(|d| d.join(&name))
-                .unwrap_or_else(|| PathBuf::from(&name));
+            let default = dir.map(|d| d.join(&name)).unwrap_or_else(|| PathBuf::from(&name));
             self.dialog = Some(Dialog::PathPrompt {
                 purpose: PromptPurpose::SaveProject(then),
                 text: default.display().to_string(),
@@ -860,20 +777,11 @@ impl PlumSpiritApp {
         }
     }
 
-    fn save_chosen(
-        &mut self,
-        chosen: PathBuf,
-        native_confirmed: bool,
-        then: Then,
-        ctx: &egui::Context,
-    ) {
+    fn save_chosen(&mut self, chosen: PathBuf, native_confirmed: bool, then: Then, ctx: &egui::Context) {
         let (path, changed) = files::normalize_project_path(chosen);
         let is_current = matches!(&self.open.as_ref().map(|o| &o.source), Some(DocSource::Project(p)) if *p == path);
         if path.exists() && !is_current && (changed || !native_confirmed) {
-            self.dialog = Some(Dialog::ConfirmOverwrite {
-                path,
-                purpose: OverwriteFor::Save(then),
-            });
+            self.dialog = Some(Dialog::ConfirmOverwrite { path, purpose: OverwriteFor::Save(then) });
             return;
         }
         self.start_save(path, then, ctx);
@@ -881,10 +789,7 @@ impl PlumSpiritApp {
 
     fn start_save(&mut self, path: PathBuf, then: Then, ctx: &egui::Context) {
         if self.job.is_some() {
-            self.set_status(
-                "Please wait for the current operation to finish.",
-                StatusKind::Warning,
-            );
+            self.set_status("Please wait for the current operation to finish.", StatusKind::Warning);
             return;
         }
         // V09-0118: the Track List's view goes with the project (a display
@@ -907,21 +812,13 @@ impl PlumSpiritApp {
         let id = self.next_id();
         match jobs::spawn_save(id, doc, path, then, state, ctx) {
             Ok(job) => self.job = Some(job),
-            Err(e) => self.show_error(
-                "Could not save project.",
-                format!("A worker thread could not be started: {e}"),
-            ),
+            Err(e) => self.show_error("Could not save project.", format!("A worker thread could not be started: {e}")),
         }
     }
 
     fn finish_save(
-        &mut self,
-        path: PathBuf,
-        then: Then,
-        state: plumspirit_engine::history::StateId,
-        result: Result<(SaveReport, u64), LupError>,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
+        &mut self, path: PathBuf, then: Then, state: plumspirit_engine::history::StateId,
+        result: Result<(SaveReport, u64), LupError>, ctx: &egui::Context, frame: &eframe::Frame,
     ) {
         match result {
             Ok((r, identity)) => {
@@ -992,22 +889,15 @@ impl PlumSpiritApp {
             && self.strict_refused.is_some()
             && self.strict_refused.as_ref() == doc.project().source.as_ref();
         if status == SourceStatus::Unchanged && !refused {
-            self.export_strict = Some(if self.settings.export_explicit_status {
-                StatusBytes::Explicit
-            } else {
-                StatusBytes::Running
-            });
+            self.export_strict =
+                Some(if self.settings.export_explicit_status { StatusBytes::Explicit } else { StatusBytes::Running });
             self.export_note = None;
             self.pending_export = None;
             self.choose_export_path(frame, ctx);
             return;
         }
         self.export_strict = None;
-        self.export_note = Some(if refused {
-            SourceStatus::SourceChanged.sentence()
-        } else {
-            status.sentence()
-        });
+        self.export_note = Some(if refused { SourceStatus::SourceChanged.sentence() } else { status.sentence() });
         let Some(doc) = self.doc() else {
             return;
         };
@@ -1018,11 +908,7 @@ impl PlumSpiritApp {
         let structure = export_structure(plan, self.export_options);
         let wide = export_wide_keys(plan);
         let blocked = !plan.blockers.is_empty();
-        let needs = plan.needs_approval()
-            || corrections
-            || structure.is_some()
-            || wide.is_some()
-            || blocked;
+        let needs = plan.needs_approval() || corrections || structure.is_some() || wide.is_some() || blocked;
         let lines = plan.disclosures();
         self.pending_export = Some(snapshot);
         if needs {
@@ -1051,18 +937,12 @@ impl PlumSpiritApp {
         let w = export_wide_keys(plan);
         self.pending_export = Some(snapshot);
         self.export_options = options;
-        if let Some(Dialog::ExportApproval {
-            lines: l,
-            corrections,
-            blocked: b,
-            structure,
-            wide,
-        }) = self.dialog.as_mut()
+        if let Some(Dialog::ExportApproval { lines: l, corrections, blocked: b, structure, wide }) =
+            self.dialog.as_mut()
         {
             *l = lines;
-            // Shown while the export meets keys above 127 (switching the
-            // corrections off can bring every key back into 0–127); it sits
-            // below the checkboxes, so they never move.
+            // Shown while the export meets keys above 127 (switching the corrections off can bring every key back into
+            // 0–127); it sits below the checkboxes, so they never move.
             *wide = w;
             if corrections.is_some() {
                 *corrections = Some(options.apply_corrections);
@@ -1080,10 +960,7 @@ impl PlumSpiritApp {
 
     /// Export dialog: corrections on / off.
     pub(super) fn set_export_corrections(&mut self, apply: bool) {
-        let o = ExportOptions {
-            apply_corrections: apply,
-            ..self.export_options
-        };
+        let o = ExportOptions { apply_corrections: apply, ..self.export_options };
         self.set_export_options(o);
     }
 
@@ -1107,9 +984,7 @@ impl PlumSpiritApp {
             .map(files::display_name)
             .unwrap_or_else(|| files::suggested_export_name(source, o.name()));
         if !files::NATIVE_DIALOGS {
-            let default = dir
-                .map(|d| d.join(&name))
-                .unwrap_or_else(|| PathBuf::from(&name));
+            let default = dir.map(|d| d.join(&name)).unwrap_or_else(|| PathBuf::from(&name));
             self.dialog = Some(Dialog::PathPrompt {
                 purpose: PromptPurpose::Export,
                 text: default.display().to_string(),
@@ -1118,21 +993,16 @@ impl PlumSpiritApp {
             return;
         }
         self.perf.skip_current_frame();
-        if let Some(chosen) = files::pick_save(frame, files::FileKind::Midi, dir.as_deref(), &name)
-        {
+        if let Some(chosen) = files::pick_save(frame, files::FileKind::Midi, dir.as_deref(), &name) {
             self.export_chosen(chosen, true, ctx);
         }
     }
 
-    /// `native_confirmed`: the native save dialog already asked about overwriting
-    /// the exact path it returned.
+    /// `native_confirmed`: the native save dialog already asked about overwriting the exact path it returned.
     fn export_chosen(&mut self, chosen: PathBuf, native_confirmed: bool, ctx: &egui::Context) {
         let (path, changed) = files::normalize_export_path(chosen);
         if path.exists() && (changed || !native_confirmed) {
-            self.dialog = Some(Dialog::ConfirmOverwrite {
-                path,
-                purpose: OverwriteFor::Export,
-            });
+            self.dialog = Some(Dialog::ConfirmOverwrite { path, purpose: OverwriteFor::Export });
             return;
         }
         self.start_export(path, ctx);
@@ -1140,10 +1010,7 @@ impl PlumSpiritApp {
 
     fn start_export(&mut self, path: PathBuf, ctx: &egui::Context) {
         if self.job.is_some() {
-            self.set_status(
-                "Please wait for the current operation to finish.",
-                StatusKind::Warning,
-            );
+            self.set_status("Please wait for the current operation to finish.", StatusKind::Warning);
             return;
         }
         let Some(doc) = self.open.as_ref().map(|o| o.doc.clone()) else {
@@ -1156,15 +1023,11 @@ impl PlumSpiritApp {
             let id = self.next_id();
             match jobs::spawn_export_strict(id, doc, path, status, ctx) {
                 Ok(job) => self.job = Some(job),
-                Err(e) => self.show_error(
-                    "Export failed.",
-                    format!("A worker thread could not be started: {e}"),
-                ),
+                Err(e) => self.show_error("Export failed.", format!("A worker thread could not be started: {e}")),
             }
             return;
         }
-        // The snapshot the user saw (and possibly approved); taken now if
-        // there is none or the project changed since.
+        // The snapshot the user saw (and possibly approved); taken now if there is none or the project changed since.
         let snapshot = match self.pending_export.take() {
             Some(s) if s.is_current(&doc, self.export_options) => s,
             _ => ExportSnapshot::take(&doc, self.export_options),
@@ -1176,19 +1039,11 @@ impl PlumSpiritApp {
         let id = self.next_id();
         match jobs::spawn_export(id, snapshot, path, ctx) {
             Ok(job) => self.job = Some(job),
-            Err(e) => self.show_error(
-                "Export failed.",
-                format!("A worker thread could not be started: {e}"),
-            ),
+            Err(e) => self.show_error("Export failed.", format!("A worker thread could not be started: {e}")),
         }
     }
 
-    fn finish_export(
-        &mut self,
-        path: PathBuf,
-        result: Result<ExportReport, ExportError>,
-        ctx: &egui::Context,
-    ) {
+    fn finish_export(&mut self, path: PathBuf, result: Result<ExportReport, ExportError>, ctx: &egui::Context) {
         let report = match result {
             Ok(r) => r,
             Err(e) => {
@@ -1217,8 +1072,7 @@ impl PlumSpiritApp {
             report.validation.events_checked
         );
         let (mut text, kind, mut details) = export_status(&name, &report);
-        // B1-0122: a normal export says that it was written from the
-        // project's contents, and why it was not strict.
+        // B1-0122: a normal export says that it was written from the project's contents, and why it was not strict.
         if let Some(why) = self.export_note.take() {
             text.push_str(" · written from the project's contents");
             details.insert(0, why);
@@ -1229,8 +1083,7 @@ impl PlumSpiritApp {
                 group_digits(report.write.status_bytes_saved)
             ));
         }
-        // The source file was replaced by a file written from the contents:
-        // the project no longer is that file.
+        // The source file was replaced by a file written from the contents: the project no longer is that file.
         if self.is_source_path(&path)
             && let Some(o) = self.open.as_mut()
             && let Some(d) = std::sync::Arc::get_mut(&mut o.doc)
@@ -1258,12 +1111,7 @@ impl PlumSpiritApp {
         !src.path.is_empty() && Path::new(&src.path) == abs
     }
 
-    fn finish_export_strict(
-        &mut self,
-        path: PathBuf,
-        result: Result<StrictReport, ExportError>,
-        ctx: &egui::Context,
-    ) {
+    fn finish_export_strict(&mut self, path: PathBuf, result: Result<StrictReport, ExportError>, ctx: &egui::Context) {
         let report = match result {
             Ok(r) => r,
             Err(e) => {
@@ -1336,7 +1184,18 @@ impl PlumSpiritApp {
         let Some(job) = self.job.as_mut() else {
             return;
         };
-        let output = match job.poll() {
+        let output = match job.held.take().map(|o| Ok(Some(o))).unwrap_or_else(|| job.poll()) {
+            // V13-PERF-STAGE-PROGRESS: an import / project load's result waits
+            // one frame while the bar says the editor is opening it, so the
+            // last label shown during the commit is the true one.
+            Ok(Some(o))
+                if !job.committing && matches!(job.kind, JobKind::Import { .. } | JobKind::LoadProject { .. }) =>
+            {
+                job.committing = true;
+                job.held = Some(o);
+                ctx.request_repaint();
+                return;
+            }
             Ok(Some(o)) => o,
             Ok(None) => {
                 // Throttled progress refresh (the worker also wakes the UI when done).
@@ -1346,6 +1205,7 @@ impl PlumSpiritApp {
             Err(()) => {
                 let label = job.label();
                 self.job = None;
+                self.after_commit = None;
                 self.close_after_job = false;
                 self.show_error(
                     "An internal error occurred.",
@@ -1368,6 +1228,13 @@ impl PlumSpiritApp {
             self.show_memory_stop(&name, free, floor, job.total);
             return;
         }
+        // v1.5: an edit, a tool or a clipboard job stopped the same way.
+        if let Some(stop) = job.stopped_for_memory()
+            && let JobKind::Edit { label } | JobKind::Tool { label, .. } | JobKind::Clipboard { label, .. } = &job.kind
+        {
+            self.show_error(&format!("{label}: not enough memory."), jobs::out_of_memory_sentence(stop));
+            return;
+        }
         let cancelled = job.cancelled();
         match (job.kind, output) {
             (JobKind::Clipboard { generation, .. }, JobOutput::Clipboard(result)) => {
@@ -1377,61 +1244,44 @@ impl PlumSpiritApp {
                     self.finish_clipboard(result, job.started);
                 }
             }
+            (JobKind::Commit { label }, JobOutput::Commit(r, base)) => self.finish_commit(label, r, &base, cancelled),
             (JobKind::ImportInto { path, dest, .. }, JobOutput::Import(r)) => {
                 self.finish_import_into(path, dest, r, job.started)
             }
-            (
-                JobKind::Import {
-                    path,
-                    origin,
-                    keys,
-                    compat,
-                    ..
-                },
-                JobOutput::Import(r),
-            ) => self.finish_import(path, origin, (keys, compat), r),
-            (JobKind::OpenArchive { path, .. }, JobOutput::Archive(r)) => {
-                self.finish_open_archive(path, r, ctx)
+            (JobKind::Import { path, origin, keys, compat, .. }, JobOutput::Import(r)) => {
+                let t = std::time::Instant::now();
+                let ok = r.is_ok();
+                self.finish_import(path, origin, (keys, compat), r);
+                if ok {
+                    // V13-PERF-STAGE-PROGRESS / H-01b: the editor's share.
+                    log::info!(
+                        "import (job {}) opened in the editor in {} (whole job {})",
+                        job.id,
+                        format_duration(t.elapsed()),
+                        format_duration(job.started.elapsed())
+                    );
+                }
             }
-            (JobKind::LoadProject { path, .. }, JobOutput::LoadProject(r)) => {
-                self.finish_load_project(path, r)
-            }
+            (JobKind::OpenArchive { path, .. }, JobOutput::Archive(r)) => self.finish_open_archive(path, r, ctx),
+            (JobKind::LoadProject { path, .. }, JobOutput::LoadProject(r)) => self.finish_load_project(path, r),
             (JobKind::Save { path, then, state }, JobOutput::Save(r)) => {
                 self.finish_save(path, then, state, r, ctx, frame)
             }
             (JobKind::Export { path }, JobOutput::Export(r)) => self.finish_export(path, r, ctx),
-            (JobKind::Export { path }, JobOutput::ExportStrict(r)) => {
-                self.finish_export_strict(path, r, ctx)
-            }
+            (JobKind::Export { path }, JobOutput::ExportStrict(r)) => self.finish_export_strict(path, r, ctx),
             (JobKind::Edit { label }, JobOutput::Edit(r)) => match r {
                 Ok(p) => {
                     self.commit_prepared(label, p, job.started);
-                    log::info!(
-                        "{label} (job {}) finished in {}",
-                        job.id,
-                        format_duration(job.started.elapsed())
-                    );
+                    log::info!("{label} (job {}) finished in {}", job.id, format_duration(job.started.elapsed()));
                 }
                 Err(EditError::Cancelled) => {}
                 Err(e) => self.show_error(&format!("{label} was not applied."), e.user_message()),
             },
             (JobKind::Tool { label, finish }, JobOutput::Tool(r)) => {
-                log::info!(
-                    "{label} (job {}) computed in {}",
-                    job.id,
-                    format_duration(job.started.elapsed())
-                );
+                log::info!("{label} (job {}) computed in {}", job.id, format_duration(job.started.elapsed()));
                 self.finish_tool(label, finish, r, job.started);
             }
-            (
-                JobKind::Ppqn {
-                    to,
-                    mode,
-                    apply,
-                    key,
-                },
-                JobOutput::Ppqn(r),
-            ) => {
+            (JobKind::Ppqn { to, mode, apply, key }, JobOutput::Ppqn(r)) => {
                 log::info!(
                     "Change PPQN to {to} (job {}) computed in {}",
                     job.id,
@@ -1460,14 +1310,9 @@ impl PlumSpiritApp {
         let kind = std::mem::discriminant(&*dialog);
         let accept_enter = self.dialog_seen == Some(kind);
         self.dialog_seen = Some(kind);
-        // A new dialog sizes itself over its first frames (scroll areas learn
-        // their content height a frame late). Repaint them at once, so it never
-        // waits for the pointer to move and then jumps under the click.
-        self.dialog_frames = if accept_enter {
-            self.dialog_frames.saturating_add(1)
-        } else {
-            0
-        };
+        // A new dialog sizes itself over its first frames (scroll areas learn their content height a frame late).
+        // Repaint them at once, so it never waits for the pointer to move and then jumps under the click.
+        self.dialog_frames = if accept_enter { self.dialog_frames.saturating_add(1) } else { 0 };
         if self.dialog_frames < 3 {
             ctx.request_repaint();
         }
@@ -1475,20 +1320,17 @@ impl PlumSpiritApp {
         self.apply_dialog_outcome(outcome, ctx, frame);
     }
 
-    /// What a dialog's outcome does (the window's buttons; tests feed
-    /// outcomes directly).
-    pub(super) fn apply_dialog_outcome(
-        &mut self,
-        outcome: DialogOutcome,
-        ctx: &egui::Context,
-        frame: &eframe::Frame,
-    ) {
+    /// What a dialog's outcome does (the window's buttons; tests feed outcomes directly).
+    pub(super) fn apply_dialog_outcome(&mut self, outcome: DialogOutcome, ctx: &egui::Context, frame: &eframe::Frame) {
         match outcome {
             DialogOutcome::Open => {
                 // The merge Preview's destination choice re-plans (§048).
-                if matches!(self.dialog, Some(Dialog::MergeClips(ref d)) if d.want_dest != d.plan.dest)
-                {
+                if matches!(self.dialog, Some(Dialog::MergeClips(ref d)) if d.want_dest != d.plan.dest) {
                     self.replan_clip_merge();
+                }
+                // V11-INST-01: the channel / position changed: what plays there.
+                if matches!(self.dialog, Some(Dialog::Instrument(_))) {
+                    self.refresh_instrument_dialog();
                 }
                 // Paste Repeat: a changed field plans again (§089).
                 if matches!(self.dialog, Some(Dialog::RepeatClips(ref d)) if d.stale()) {
@@ -1498,6 +1340,34 @@ impl PlumSpiritApp {
             DialogOutcome::ClipRepeatApply => {
                 if let Err(msg) = self.apply_clip_repeat() {
                     if let Some(Dialog::RepeatClips(d)) = self.dialog.as_mut() {
+                        d.error = Some(msg);
+                    }
+                } else {
+                    self.dialog = None;
+                }
+            }
+            DialogOutcome::InstrumentApply => {
+                if let Err(msg) = self.apply_instrument() {
+                    if let Some(Dialog::Instrument(d)) = self.dialog.as_mut() {
+                        d.error = Some(msg);
+                    }
+                } else {
+                    self.dialog = None;
+                }
+            }
+            DialogOutcome::ConductorPropsApply => {
+                if let Err(msg) = self.apply_conductor_properties() {
+                    if let Some(Dialog::ConductorProperties(d)) = self.dialog.as_mut() {
+                        d.error = Some(msg);
+                    }
+                } else {
+                    self.dialog = None;
+                }
+            }
+            DialogOutcome::ClipPropsPreview => self.preview_clip_properties(),
+            DialogOutcome::ClipPropsApply => {
+                if let Err(msg) = self.apply_clip_properties() {
+                    if let Some(Dialog::ClipProperties(d)) = self.dialog.as_mut() {
                         d.error = Some(msg);
                     }
                 } else {
@@ -1522,6 +1392,7 @@ impl PlumSpiritApp {
                     self.cancel_merge();
                 }
                 self.dialog = None;
+                self.pending_removal = None;
                 self.pending_operation = None;
                 self.pending_export = None;
                 self.stop_preview();
@@ -1587,9 +1458,7 @@ impl PlumSpiritApp {
                     PromptPurpose::SoundFont => self.soundfont_chosen(path),
                     PromptPurpose::ImportInto(dest) => self.start_import_into(path, dest, ctx),
                     PromptPurpose::SaveScore => self.save_score_to(super::scores::with_psc(path)),
-                    PromptPurpose::SaveAutomation => {
-                        self.save_automation_to(super::scores::with_psc(path))
-                    }
+                    PromptPurpose::SaveAutomation => self.save_automation_to(super::scores::with_psc(path)),
                     PromptPurpose::InsertScore => {
                         let at = self.roll.cursor_tick;
                         self.open_score_insert(&path, at);
@@ -1599,19 +1468,16 @@ impl PlumSpiritApp {
                     PromptPurpose::Locate(old) => self.located(&old, path, ctx),
                 }
             }
-            DialogOutcome::NewProjectCreate {
-                name,
-                bpm,
-                ppqn,
-                keys256,
-            } => match self.create_project(&name, &bpm, &ppqn, keys256) {
-                Ok(()) => self.dialog = None,
-                Err(msg) => {
-                    if let Some(Dialog::NewProject { error, .. }) = self.dialog.as_mut() {
-                        *error = Some(msg);
+            DialogOutcome::NewProjectCreate { name, bpm, ppqn, keys256 } => {
+                match self.create_project(&name, &bpm, &ppqn, keys256) {
+                    Ok(()) => self.dialog = None,
+                    Err(msg) => {
+                        if let Some(Dialog::NewProject { error, .. }) = self.dialog.as_mut() {
+                            *error = Some(msg);
+                        }
                     }
                 }
-            },
+            }
             DialogOutcome::PropertiesApply { name, bpm, keys256 } => {
                 match self.apply_properties(&name, &bpm, keys256) {
                     Ok(()) => {
@@ -1620,8 +1486,7 @@ impl PlumSpiritApp {
                         }
                     }
                     Err(msg) => {
-                        if let Some(Dialog::ProjectProperties { error, .. }) = self.dialog.as_mut()
-                        {
+                        if let Some(Dialog::ProjectProperties { error, .. }) = self.dialog.as_mut() {
                             *error = Some(msg);
                         }
                     }
@@ -1633,6 +1498,10 @@ impl PlumSpiritApp {
             DialogOutcome::ExportApproved => {
                 self.dialog = None;
                 self.choose_export_path(frame, ctx);
+            }
+            DialogOutcome::ConfirmRemoval => {
+                self.dialog = None;
+                self.apply_confirmed_removal();
             }
             DialogOutcome::ApplyWithoutUndo => {
                 self.dialog = None;
@@ -1653,6 +1522,7 @@ impl PlumSpiritApp {
                         Some(
                             Dialog::Marker { error, focused, .. }
                             | Dialog::TimeSignature { error, focused, .. }
+                            | Dialog::KeySignature { error, focused, .. }
                             | Dialog::Tempo { error, focused, .. }
                             | Dialog::Controller { error, focused, .. }
                             | Dialog::MasterVolume { error, focused, .. },
@@ -1670,10 +1540,7 @@ impl PlumSpiritApp {
             DialogOutcome::GoTo(t) => self.seek_to(t),
             DialogOutcome::ExportCorrections(a) => self.set_export_corrections(a),
             DialogOutcome::ExportWideKeys(w) => {
-                let o = ExportOptions {
-                    wide_keys: w,
-                    ..self.export_options
-                };
+                let o = ExportOptions { wide_keys: w, ..self.export_options };
                 self.set_export_options(o);
             }
             DialogOutcome::OpenWideKeys(path, compat) => {
@@ -1693,11 +1560,7 @@ impl PlumSpiritApp {
                 self.dialog = None;
             }
             DialogOutcome::ExportStructure { split, metadata } => {
-                let o = ExportOptions {
-                    split_subchannels: split,
-                    structure_metadata: metadata,
-                    ..self.export_options
-                };
+                let o = ExportOptions { split_subchannels: split, structure_metadata: metadata, ..self.export_options };
                 self.set_export_options(o);
             }
             DialogOutcome::AddMany(kind, n) => {
@@ -1721,10 +1584,7 @@ impl PlumSpiritApp {
                     dialogs::PercentKind::FollowPosition => {
                         self.settings.follow_position = v.min(100);
                         self.save_settings();
-                        self.set_status(
-                            format!("Follow position: {v} % of the piano roll's width."),
-                            StatusKind::Info,
-                        );
+                        self.set_status(format!("Follow position: {v} % of the piano roll's width."), StatusKind::Info);
                     }
                 }
             }
@@ -1732,28 +1592,21 @@ impl PlumSpiritApp {
                 self.dialog = None;
                 self.create_subchannel(track, id, channel);
             }
-            DialogOutcome::EditSubchannel {
-                track,
-                id,
-                name,
-                channel,
-                move_notes,
-            } => match self.apply_subchannel_edit(track, id, &name, channel, move_notes) {
-                Ok(()) => self.dialog = None,
-                Err(msg) => {
-                    if let Some(Dialog::EditSubchannel { error, .. }) = self.dialog.as_mut() {
-                        *error = Some(msg);
+            DialogOutcome::EditSubchannel { track, id, name, channel, move_notes } => {
+                match self.apply_subchannel_edit(track, id, &name, channel, move_notes) {
+                    Ok(()) => self.dialog = None,
+                    Err(msg) => {
+                        if let Some(Dialog::EditSubchannel { error, .. }) = self.dialog.as_mut() {
+                            *error = Some(msg);
+                        }
                     }
                 }
-            },
+            }
             DialogOutcome::DeleteSubchannel { track, id } => {
                 self.dialog = None;
                 self.delete_subchannel(track, id);
             }
-            DialogOutcome::MoveToSubchannel {
-                number,
-                set_channel,
-            } => {
+            DialogOutcome::MoveToSubchannel { number, set_channel } => {
                 let ti = self.active_track();
                 let id = number
                     .trim()
@@ -1761,11 +1614,7 @@ impl PlumSpiritApp {
                     .parse::<u64>()
                     .ok()
                     .and_then(plumspirit_engine::model::SubchannelId::from_number)
-                    .filter(|id| {
-                        self.doc()
-                            .and_then(|d| d.track(ti))
-                            .is_some_and(|t| t.subchannels().contains(*id))
-                    });
+                    .filter(|id| self.doc().and_then(|d| d.track(ti)).is_some_and(|t| t.subchannels().contains(*id)));
                 match id {
                     Some(id) => {
                         self.dialog = None;
@@ -1792,8 +1641,7 @@ impl PlumSpiritApp {
 /// The export dialog's structure section (v0.5): shown when the project has
 /// subtracks or subchannels a plain MIDI file cannot hold.
 fn export_structure(
-    plan: &plumspirit_engine::midi::ExportPlan,
-    options: ExportOptions,
+    plan: &plumspirit_engine::midi::ExportPlan, options: ExportOptions,
 ) -> Option<super::dialogs::ExportStructure> {
     let r = &plan.structure;
     let relevant = r.subtracks > 0
@@ -1812,8 +1660,7 @@ fn export_structure(
     })
 }
 
-/// The key policy choice of the export dialog (v0.9 §061 / §062): shown when
-/// the export meets keys above 127.
+/// The key policy choice of the export dialog (v0.9 §061 / §062): shown when the export meets keys above 127.
 fn export_wide_keys(plan: &plumspirit_engine::midi::ExportPlan) -> Option<dialogs::ExportWideKeys> {
     let w = &plan.wide;
     w.any().then_some(dialogs::ExportWideKeys {
@@ -1824,8 +1671,7 @@ fn export_wide_keys(plan: &plumspirit_engine::midi::ExportPlan) -> Option<dialog
     })
 }
 
-/// Name and outcome of a finished job for the task log (`None`: recorded
-/// elsewhere).
+/// Name and outcome of a finished job for the task log (`None`: recorded elsewhere).
 fn task_of(kind: &JobKind, output: &JobOutput) -> Option<(String, super::tasks::TaskOutcome)> {
     use super::tasks::TaskOutcome::{Cancelled, Done, Failed};
     let cancelled_text = |s: &str| s.to_ascii_lowercase().contains("cancel");
@@ -1871,9 +1717,7 @@ fn task_of(kind: &JobKind, output: &JobOutput) -> Option<(String, super::tasks::
         // A tool is recorded when it is committed; cancelled / failed here.
         (JobKind::Tool { label, .. }, JobOutput::Tool(r)) => match r {
             Ok(_) => return None,
-            Err(plumspirit_engine::transform::TransformError::Cancelled) => {
-                ((*label).to_owned(), Cancelled)
-            }
+            Err(plumspirit_engine::transform::TransformError::Cancelled) => ((*label).to_owned(), Cancelled),
             Err(_) => ((*label).to_owned(), Failed),
         },
         // Import Into Track records its own task (reading is only the first step).
@@ -1881,10 +1725,9 @@ fn task_of(kind: &JobKind, output: &JobOutput) -> Option<(String, super::tasks::
     })
 }
 
-/// The status line, its kind and its Details after a successful export of
-/// `name`: what the plan converted, and (v0.9 V09-0102) the notes of one
-/// channel and key that overlap, which readers may pair differently.
-/// The status line and Details of a strict export (B1-0121 / B1-0123).
+/// The status line, its kind and its Details after a successful export of `name`: what the plan converted, and (v0.9
+/// V09-0102) the notes of one channel and key that overlap, which readers may pair differently. The status line and
+/// Details of a strict export (B1-0121 / B1-0123).
 fn strict_status(name: &str, r: &StrictReport) -> (String, StatusKind, Vec<String>) {
     let what = if r.identical_to_source {
         "byte for byte the original file"
@@ -1901,10 +1744,8 @@ fn strict_status(name: &str, r: &StrictReport) -> (String, StatusKind, Vec<Strin
         "The project has no MIDI edits since it was imported, so it was written from the original file: every track, event and chunk in its order.".to_owned(),
     ];
     if r.status_bytes_saved > 0 {
-        details.push(format!(
-            "Running Status Compression left out {} status bytes.",
-            group_digits(r.status_bytes_saved)
-        ));
+        details
+            .push(format!("Running Status Compression left out {} status bytes.", group_digits(r.status_bytes_saved)));
     }
     let kind = if r.normalised.is_empty() {
         StatusKind::Success
@@ -1916,11 +1757,9 @@ fn strict_status(name: &str, r: &StrictReport) -> (String, StatusKind, Vec<Strin
     (text, kind, details)
 }
 
-/// v1.0-Launch L-C02: Piano From Above multiplies every Note On velocity by
-/// up to 127 ÷ the file's loudest velocity (its volume correction, at its
-/// full volume), so a file whose loudest note is quiet plays loud there. Said
-/// when that factor is 2 or more (loudest velocity 1–63); the file's bytes
-/// are exact either way.
+/// v1.0-Launch L-C02: Piano From Above multiplies every Note On velocity by up to 127 ÷ the file's loudest velocity
+/// (its volume correction, at its full volume), so a file whose loudest note is quiet plays loud there. Said when that
+/// factor is 2 or more (loudest velocity 1–63); the file's bytes are exact either way.
 fn pfa_loudness_note(max_velocity: u8) -> Option<String> {
     if !(1..=63).contains(&max_velocity) {
         return None;
@@ -1972,8 +1811,7 @@ fn export_status(name: &str, report: &ExportReport) -> (String, StatusKind, Vec<
             ch + 1
         ));
     }
-    // v1.0-Launch L-S51: the silent loudness reference; otherwise L-C02's
-    // note on Piano From Above's volume correction.
+    // v1.0-Launch L-S51: the silent loudness reference; otherwise L-C02's note on Piano From Above's volume correction.
     if let Some(r) = report.plan.loudness_reference {
         text.push_str(" · silent loudness reference added (see Details)");
         details.push(format!(
@@ -2025,11 +1863,7 @@ mod task_tests {
         let mut d = PlumDocument::new_project("tasks".into(), Bpm::DEFAULT, 960);
         let a = NoteAttrs::new(60, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
         let recs: Vec<NoteRecord> = (0..n).map(|i| NoteRecord::new(i * 10, 30, a)).collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, true)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
         d
     }
 
@@ -2058,14 +1892,9 @@ mod task_tests {
         // Save (success), then Open it (success).
         let lup = d.join("p.lup");
         let state = History::default().current_state();
-        let job =
-            jobs::spawn_save(1, doc.clone(), lup.clone(), Then::Nothing, state, &ctx).unwrap();
+        let job = jobs::spawn_save(1, doc.clone(), lup.clone(), Then::Nothing, state, &ctx).unwrap();
         assert_eq!(finish(job, &mut log), Some(TaskOutcome::Done));
-        assert!(
-            log.last_text()
-                .unwrap()
-                .starts_with("Last: Saved project — ")
-        );
+        assert!(log.last_text().unwrap().starts_with("Last: Saved project — "));
         let job = jobs::spawn_load_project(2, lup.clone(), &ctx).unwrap();
         assert_eq!(finish(job, &mut log), Some(TaskOutcome::Done));
         assert!(log.last().unwrap().name.starts_with("Opened p.lup"));
@@ -2091,12 +1920,8 @@ mod task_tests {
         let job = jobs::spawn_import(7, mid.clone(), KeyRange::Standard, &ctx).unwrap();
         job.cancel();
         let outcome = finish(job, &mut log);
-        assert!(
-            matches!(outcome, Some(TaskOutcome::Cancelled | TaskOutcome::Done)),
-            "{outcome:?}"
-        );
-        // A large background transform: success is recorded at commit (None
-        // here), a refusal is recorded as failed.
+        assert!(matches!(outcome, Some(TaskOutcome::Cancelled | TaskOutcome::Done)), "{outcome:?}");
+        // A large background transform: success is recorded at commit (None here), a refusal is recorded as failed.
         let job = jobs::spawn_edit(
             8,
             doc.clone(),
@@ -2120,20 +1945,14 @@ mod task_tests {
         )
         .unwrap();
         assert_eq!(finish(job, &mut log), Some(TaskOutcome::Failed));
-        assert!(
-            log.last()
-                .unwrap()
-                .text()
-                .starts_with("Scale X failed after ")
-        );
+        assert!(log.last().unwrap().text().starts_with("Scale X failed after "));
         // Every record carries a real, monotonic duration.
         assert!(log.recent().all(|r| r.elapsed < Duration::from_secs(60)));
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// §209: a tool computed as a job returns its run (committed and
-    /// recorded by the app), reports Cancelled when stopped and Failed for a
-    /// refused input — each with its duration.
+    /// §209: a tool computed as a job returns its run (committed and recorded by the app), reports Cancelled when
+    /// stopped and Failed for a refused input — each with its duration.
     #[test]
     fn tool_jobs_return_their_run_and_report_cancelled_and_failed() {
         use crate::app::jobs::JobOutput;
@@ -2164,16 +1983,8 @@ mod task_tests {
             })
         };
         // Done: the run comes back (recorded later, at commit).
-        let mut job = jobs::spawn_tool(
-            1,
-            doc.clone(),
-            "Mute Notes",
-            finish_kind(),
-            100_000,
-            make(false),
-            &ctx,
-        )
-        .unwrap();
+        let mut job =
+            jobs::spawn_tool(1, doc.clone(), "Mute Notes", finish_kind(), 100_000, make(false), &ctx).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
         let out = loop {
             if let Some(out) = job.poll().unwrap() {
@@ -2191,40 +2002,14 @@ mod task_tests {
         }
         assert!(task_of(&job.kind, &out).is_none());
         // Cancelled.
-        let job = jobs::spawn_tool(
-            2,
-            doc.clone(),
-            "Mute Notes",
-            finish_kind(),
-            100_000,
-            make(true),
-            &ctx,
-        )
-        .unwrap();
+        let job = jobs::spawn_tool(2, doc.clone(), "Mute Notes", finish_kind(), 100_000, make(true), &ctx).unwrap();
         assert_eq!(finish(job, &mut log), Some(TaskOutcome::Cancelled));
         // Failed: a tool whose input is refused.
-        let failing: crate::app::jobs::ToolWork = Box::new(|_, _| {
-            Err(plumspirit_engine::transform::TransformError::Invalid(
-                "refused".into(),
-            ))
-        });
-        let job = jobs::spawn_tool(
-            3,
-            doc.clone(),
-            "Mute Notes",
-            finish_kind(),
-            1,
-            failing,
-            &ctx,
-        )
-        .unwrap();
+        let failing: crate::app::jobs::ToolWork =
+            Box::new(|_, _| Err(plumspirit_engine::transform::TransformError::Invalid("refused".into())));
+        let job = jobs::spawn_tool(3, doc.clone(), "Mute Notes", finish_kind(), 1, failing, &ctx).unwrap();
         assert_eq!(finish(job, &mut log), Some(TaskOutcome::Failed));
-        assert!(
-            log.last()
-                .unwrap()
-                .text()
-                .starts_with("Mute Notes failed after ")
-        );
+        assert!(log.last().unwrap().text().starts_with("Mute Notes failed after "));
     }
 }
 
@@ -2239,8 +2024,7 @@ mod wide_key_tests {
     use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument};
     use std::time::Duration;
 
-    /// Keys 60, 200 and 255 in a 256-Key Mode project (or `keys` only when
-    /// `wide` is false).
+    /// Keys 60, 200 and 255 in a 256-Key Mode project (or `keys` only when `wide` is false).
     fn doc(wide: bool) -> PlumDocument {
         let mut d = PlumDocument::new_project("wide".into(), Bpm::DEFAULT, 480);
         d.project_mut().keys = KeyRange::Extended256;
@@ -2253,38 +2037,22 @@ mod wide_key_tests {
                 NoteRecord::new(i as u64 * 480, 240, a)
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         d
     }
 
     fn with(w: WideKeys) -> ExportOptions {
-        ExportOptions {
-            wide_keys: w,
-            ..ExportOptions::default()
-        }
+        ExportOptions { wide_keys: w, ..ExportOptions::default() }
     }
 
     #[test]
     fn the_key_choice_appears_only_when_the_export_meets_keys_above_127() {
         let std = PlumDocument::new_project("std".into(), Bpm::DEFAULT, 480);
-        assert_eq!(
-            export_wide_keys(&plan_export_with(&std, ExportOptions::default())),
-            None
-        );
-        assert_eq!(
-            export_wide_keys(&plan_export_with(&doc(false), ExportOptions::default())),
-            None
-        );
+        assert_eq!(export_wide_keys(&plan_export_with(&std, ExportOptions::default())), None);
+        assert_eq!(export_wide_keys(&plan_export_with(&doc(false), ExportOptions::default())), None);
         let d = doc(true);
         let c = export_wide_keys(&plan_export_with(&d, ExportOptions::default())).unwrap();
-        assert_eq!(
-            (c.notes, c.raw_events, c.highest, c.policy),
-            (2, 0, 255, WideKeys::Reject)
-        );
+        assert_eq!((c.notes, c.raw_events, c.highest, c.policy), (2, 0, 255, WideKeys::Reject));
         assert_eq!(
             c.summary(),
             "2 note(s) are above key 127 (the highest is 255). A Standard MIDI file holds keys 0–127 only. What happens to them?"
@@ -2341,9 +2109,7 @@ mod wide_key_tests {
                     })
                     .collect(),
                 selected: 3,
-                notes: vec![
-                    "“pack.7z › x.mid” is encrypted (password protected) and was skipped.".into(),
-                ],
+                notes: vec!["“pack.7z › x.mid” is encrypted (password protected) and was skipped.".into()],
             })),
         ];
         let ctx = egui::Context::default();
@@ -2351,10 +2117,7 @@ mod wide_key_tests {
             for _ in 0..2 {
                 let mut outcome = None;
                 let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1000.0, 700.0),
-                    )),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
                     ..Default::default()
                 };
                 let mut full = ctx.run_ui(input, |ui| {
@@ -2377,9 +2140,8 @@ mod wide_key_tests {
         }
     }
 
-    /// File → Open names an experimental file (the app then offers the
-    /// 256-key open); the 256-key open gives a 256-Key Mode project with the
-    /// same keys; Import Into Track reads it only for a 256-Key Mode project.
+    /// File → Open names an experimental file (the app then offers the 256-key open); the 256-key open gives a 256-Key
+    /// Mode project with the same keys; Import Into Track reads it only for a 256-Key Mode project.
     #[test]
     fn an_experimental_file_is_named_on_open_and_opens_as_a_256_key_project() {
         let ctx = egui::Context::default();
@@ -2388,8 +2150,7 @@ mod wide_key_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let d = doc(true);
         let path = dir.join("wide.mid");
-        let snapshot =
-            plumspirit_engine::midi::ExportSnapshot::take(&d, with(WideKeys::Experimental));
+        let snapshot = plumspirit_engine::midi::ExportSnapshot::take(&d, with(WideKeys::Experimental));
         let job = jobs::spawn_export(1, snapshot, path.clone(), &ctx).unwrap();
         assert!(matches!(run(job), JobOutput::Export(Ok(_))));
         let job = jobs::spawn_import(2, path.clone(), KeyRange::Standard, &ctx).unwrap();
@@ -2403,11 +2164,7 @@ mod wide_key_tests {
         };
         assert_eq!(back.project().keys, KeyRange::Extended256);
         assert_eq!(summary.wide_notes, 2);
-        let keys: Vec<u8> = back.tracks()[0]
-            .notes
-            .iter()
-            .map(|n| n.attrs.pitch())
-            .collect();
+        let keys: Vec<u8> = back.tracks()[0].notes.iter().map(|n| n.attrs.pitch()).collect();
         assert_eq!(keys, vec![60, 200, 255]);
         let dest = back.tracks()[0].id();
         for (keys, ok) in [(KeyRange::Standard, false), (KeyRange::Extended256, true)] {
@@ -2423,9 +2180,8 @@ mod wide_key_tests {
 
 #[cfg(test)]
 mod snapshot_tests {
-    //! V09-S16 (§053): the Export dialog shows, and the export job writes and
-    //! validates, one `ExportSnapshot`; an edit after the dialog opened
-    //! takes a new one.
+    //! V09-S16 (§053): the Export dialog shows, and the export job writes and validates, one `ExportSnapshot`; an edit
+    //! after the dialog opened takes a new one.
     use crate::app::commands::Command;
     use crate::app::dialogs::Dialog;
     use crate::app::jobs::JobOutput;
@@ -2447,31 +2203,21 @@ mod snapshot_tests {
                     NoteRecord::new(
                         k * 480,
                         400,
-                        NoteAttrs::new(50 + i as u8 + k as u8, 100, 0, 0, NoteOffKind::NoteOff)
-                            .unwrap(),
+                        NoteAttrs::new(50 + i as u8 + k as u8, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
                     )
                 })
                 .collect();
-            d.track_mut(i)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+            d.track_mut(i).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         let mut h = History::default();
         let t0 = d.track(0).unwrap().id();
-        let op =
-            plumspirit_engine::editor::clips::move_clips(&d, &[(ClipId::Primary(t0), 0, 1920)])
-                .unwrap();
+        let op = plumspirit_engine::editor::clips::move_clips(&d, &[(ClipId::Primary(t0), 0, 1920)]).unwrap();
         h.apply(&mut d, op).unwrap();
         h.apply(
             &mut d,
             Operation::TrackProps {
                 track: t0,
-                props: TrackProps {
-                    tick_correction: 11,
-                    ..TrackProps::default()
-                },
+                props: TrackProps { tick_correction: 11, ..TrackProps::default() },
                 end: None,
                 label: "Track Properties",
             },
@@ -2488,10 +2234,7 @@ mod snapshot_tests {
         let shown = h.app.pending_export.clone().expect("the dialog's snapshot");
         // The app's defaults: the engine's, with the player-safe start on
         // (v1.0-Launch L-C04, Settings → Import & Export).
-        let app_defaults = ExportOptions {
-            player_safe_start: true,
-            ..ExportOptions::default()
-        };
+        let app_defaults = ExportOptions { player_safe_start: true, ..ExportOptions::default() };
         assert!(shown.is_current(h.doc(), app_defaults));
         let dir = std::env::temp_dir().join(format!("plumspirit-snap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2525,11 +2268,9 @@ mod snapshot_tests {
         }
     }
 
-    /// v1.0-beta1 B1-0121 / B1-0122 / B1-0123: an imported project without
-    /// MIDI edits exports strictly — no approval dialog, the source's own
-    /// bytes, Running Status Compression as set — and after an edit the
-    /// normal export runs and says why it is not strict; a source that
-    /// changed switches strict export off with a sentence.
+    /// v1.0-beta1 B1-0121 / B1-0122 / B1-0123: an imported project without MIDI edits exports strictly — no approval
+    /// dialog, the source's own bytes, Running Status Compression as set — and after an edit the normal export runs and
+    /// says why it is not strict; a source that changed switches strict export off with a sentence.
     #[test]
     fn an_unchanged_import_exports_strictly_and_an_edit_labels_the_normal_export() {
         use plumspirit_engine::midi::provenance::{SourceStatus, strict_candidate};
@@ -2548,12 +2289,7 @@ mod snapshot_tests {
                 )
             })
             .collect();
-        plain
-            .track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        plain.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         let bytes = plumspirit_engine::midi::export_to_bytes(&plain).unwrap();
         std::fs::write(&src, &bytes).unwrap();
         let (doc, _) = plumspirit_engine::midi::import_file(&src, Default::default()).unwrap();
@@ -2589,19 +2325,8 @@ mod snapshot_tests {
         assert!(h.command(Command::ToggleExplicitStatus));
 
         // An edit: the normal export, labelled with the reason.
-        let rec = NoteRecord::new(
-            7,
-            9,
-            NoteAttrs::new(90, 64, 0, 0, NoteOffKind::NoteOff).unwrap(),
-        );
-        h.app
-            .doc_mut()
-            .unwrap()
-            .track_mut(0)
-            .unwrap()
-            .notes
-            .insert(rec, false)
-            .unwrap();
+        let rec = NoteRecord::new(7, 9, NoteAttrs::new(90, 64, 0, 0, NoteOffKind::NoteOff).unwrap());
+        h.app.doc_mut().unwrap().track_mut(0).unwrap().notes.insert(rec, false).unwrap();
         assert!(h.command(Command::Export));
         assert_eq!(h.app.export_strict, None);
         assert!(h.app.export_note.as_deref().unwrap().contains("MIDI edits"));
@@ -2612,11 +2337,7 @@ mod snapshot_tests {
         };
         h.app.finish_export(out.clone(), r, &ctx);
         let st = h.app.status.as_ref().unwrap();
-        assert!(
-            st.text.contains("written from the project's contents"),
-            "{}",
-            st.text
-        );
+        assert!(st.text.contains("written from the project's contents"), "{}", st.text);
         assert!(st.details[0].contains("MIDI edits"), "{:?}", st.details);
         assert!(h.app.export_note.is_none());
 
@@ -2643,13 +2364,7 @@ mod snapshot_tests {
         assert!(h.app.strict_refused.is_some());
         assert!(h.command(Command::Export));
         assert_eq!(h.app.export_strict, None);
-        assert!(
-            h.app
-                .export_note
-                .as_deref()
-                .unwrap()
-                .contains("has changed")
-        );
+        assert!(h.app.export_note.as_deref().unwrap().contains("has changed"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2666,21 +2381,12 @@ mod snapshot_tests {
         h.app.dialog = None;
         assert!(h.command(Command::ToggleExplicitStatus));
         assert!(h.command(Command::Export));
-        assert!(
-            !h.app
-                .pending_export
-                .clone()
-                .unwrap()
-                .options()
-                .explicit_status
-        );
+        assert!(!h.app.pending_export.clone().unwrap().options().explicit_status);
     }
 
-    /// v1.0-Launch L-C04 / L-C02: a project of quiet notes only (the owner's
-    /// Test.lup kind) exports with one Program Change 0 at the start — on by
-    /// default, said on the status line and in its details, with Piano From
-    /// Above's volume correction explained; off, nothing is added. The notes
-    /// and velocities are the same either way.
+    /// v1.0-Launch L-C04 / L-C02: a project of quiet notes only (the owner's Test.lup kind) exports with one Program
+    /// Change 0 at the start — on by default, said on the status line and in its details, with Piano From Above's
+    /// volume correction explained; off, nothing is added. The notes and velocities are the same either way.
     #[test]
     fn a_quiet_notes_only_project_exports_kiva_safe_and_explains_piano_from_above() {
         use plumspirit_engine::model::RawKind;
@@ -2690,18 +2396,10 @@ mod snapshot_tests {
         let mut d = PlumDocument::new_project("quiet".into(), Bpm::DEFAULT, 960);
         let recs: Vec<NoteRecord> = (0..96u64)
             .map(|k| {
-                NoteRecord::new(
-                    k * 60,
-                    60,
-                    NoteAttrs::new((k % 128) as u8, 1, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                )
+                NoteRecord::new(k * 60, 60, NoteAttrs::new((k % 128) as u8, 1, 0, 0, NoteOffKind::NoteOff).unwrap())
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         let mut h = Harness::new(d);
         let ctx = h.ctx.clone();
         assert!(h.app.settings.export_player_safe_start, "on by default");
@@ -2717,8 +2415,7 @@ mod snapshot_tests {
                 panic!("a normal export");
             };
             h.app.finish_export(out.clone(), r, &ctx);
-            let (back, _) =
-                plumspirit_engine::midi::import_bytes(&std::fs::read(&out).unwrap()).unwrap();
+            let (back, _) = plumspirit_engine::midi::import_bytes(&std::fs::read(&out).unwrap()).unwrap();
             let programs: Vec<(u64, u8, u8)> = back
                 .tracks()
                 .iter()
@@ -2731,22 +2428,10 @@ mod snapshot_tests {
             assert_eq!(programs, if on { vec![(0, 0xC0, 0)] } else { vec![] });
             notes.push(back.track(0).unwrap().notes.iter().collect::<Vec<_>>());
             let st = h.app.status.as_ref().unwrap();
-            assert_eq!(
-                st.text.contains("Program Change 0 added for Kiva"),
-                on,
-                "{}",
-                st.text
-            );
-            assert_eq!(
-                st.details.iter().any(|x| x.contains("MIDI channel 1")),
-                on,
-                "{:?}",
-                st.details
-            );
+            assert_eq!(st.text.contains("Program Change 0 added for Kiva"), on, "{}", st.text);
+            assert_eq!(st.details.iter().any(|x| x.contains("MIDI channel 1")), on, "{:?}", st.details);
             assert!(
-                st.details
-                    .iter()
-                    .any(|x| x.contains("Piano From Above") && x.contains("×127.0")),
+                st.details.iter().any(|x| x.contains("Piano From Above") && x.contains("×127.0")),
                 "{:?}",
                 st.details
             );
@@ -2758,11 +2443,9 @@ mod snapshot_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// v1.0-Launch L-S51: the loudness reference is off by default; on, a
-    /// quiet project's export gets Channel Volume 0 on channel 16 and one
-    /// zero-length velocity-127 note there (no Program Change: the reference
-    /// is a control and an audio event), the status says so and the
-    /// details name the channel instead of Piano From Above's factor.
+    /// v1.0-Launch L-S51: the loudness reference is off by default; on, a quiet project's export gets Channel Volume 0
+    /// on channel 16 and one zero-length velocity-127 note there (no Program Change: the reference is a control and an
+    /// audio event), the status says so and the details name the channel instead of Piano From Above's factor.
     #[test]
     fn the_loudness_reference_is_opt_in_and_reported() {
         use plumspirit_engine::model::RawKind;
@@ -2772,32 +2455,17 @@ mod snapshot_tests {
         let mut d = PlumDocument::new_project("quiet".into(), Bpm::DEFAULT, 960);
         let recs: Vec<NoteRecord> = (0..48u64)
             .map(|k| {
-                NoteRecord::new(
-                    k * 60,
-                    60,
-                    NoteAttrs::new(40 + (k % 24) as u8, 2, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                )
+                NoteRecord::new(k * 60, 60, NoteAttrs::new(40 + (k % 24) as u8, 2, 0, 0, NoteOffKind::NoteOff).unwrap())
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, false)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         let mut h = Harness::new(d);
         let ctx = h.ctx.clone();
         assert!(!h.app.settings.export_loudness_reference, "off by default");
         assert!(h.command(Command::ToggleLoudnessReference));
         assert!(h.app.settings.export_loudness_reference);
         assert!(h.command(Command::Export));
-        assert!(
-            h.app
-                .pending_export
-                .clone()
-                .unwrap()
-                .options()
-                .loudness_reference
-        );
+        assert!(h.app.pending_export.clone().unwrap().options().loudness_reference);
         h.app.dialog = None;
         let out = dir.join("quiet.mid");
         h.app.start_export(out.clone(), &ctx);
@@ -2805,8 +2473,7 @@ mod snapshot_tests {
             panic!("a normal export");
         };
         h.app.finish_export(out.clone(), r, &ctx);
-        let (back, _) =
-            plumspirit_engine::midi::import_bytes(&std::fs::read(&out).unwrap()).unwrap();
+        let (back, _) = plumspirit_engine::midi::import_bytes(&std::fs::read(&out).unwrap()).unwrap();
         let events: Vec<(u64, u8, u8, u8)> = back
             .tracks()
             .iter()
@@ -2817,39 +2484,16 @@ mod snapshot_tests {
             })
             .collect();
         assert_eq!(events, vec![(0, 0xBF, 7, 0)], "CC 7 = 0 on channel 16 only");
-        let notes: Vec<_> = back
-            .tracks()
-            .iter()
-            .flat_map(|t| t.notes.iter().collect::<Vec<_>>())
-            .collect();
+        let notes: Vec<_> = back.tracks().iter().flat_map(|t| t.notes.iter().collect::<Vec<_>>()).collect();
         assert_eq!(notes.len(), 49);
         let loud: Vec<_> = notes.iter().filter(|n| n.attrs.velocity() == 127).collect();
         assert_eq!(loud.len(), 1);
-        assert_eq!(
-            (
-                loud[0].duration_ticks,
-                loud[0].attrs.channel(),
-                loud[0].attrs.pitch()
-            ),
-            (0, 15, 40)
-        );
+        assert_eq!((loud[0].duration_ticks, loud[0].attrs.channel(), loud[0].attrs.pitch()), (0, 15, 40));
         let st = h.app.status.as_ref().unwrap();
-        assert!(
-            st.text.contains("silent loudness reference added"),
-            "{}",
-            st.text
-        );
+        assert!(st.text.contains("silent loudness reference added"), "{}", st.text);
         assert!(!st.text.contains("Program Change 0 added"), "{}", st.text);
-        assert!(
-            st.details.iter().any(|x| x.contains("MIDI channel 16")),
-            "{:?}",
-            st.details
-        );
-        assert!(
-            !st.details.iter().any(|x| x.contains("×63.5")),
-            "{:?}",
-            st.details
-        );
+        assert!(st.details.iter().any(|x| x.contains("MIDI channel 16")), "{:?}", st.details);
+        assert!(!st.details.iter().any(|x| x.contains("×63.5")), "{:?}", st.details);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2864,11 +2508,7 @@ mod snapshot_tests {
             .unwrap()
             .notes
             .insert_sorted_batch(
-                &[NoteRecord::new(
-                    9_000,
-                    100,
-                    NoteAttrs::new(90, 90, 0, 0, NoteOffKind::NoteOff).unwrap(),
-                )],
+                &[NoteRecord::new(9_000, 100, NoteAttrs::new(90, 90, 0, 0, NoteOffKind::NoteOff).unwrap())],
                 false,
             )
             .unwrap();
@@ -2896,26 +2536,14 @@ mod snapshot_tests {
 
     #[test]
     fn an_export_with_overlapping_notes_on_one_key_says_what_readers_get() {
-        // V09-0102: track 1 has a note nested in a longer one on key 60,
-        // track 2 a staggered pair on key 64.
+        // V09-0102: track 1 has a note nested in a longer one on key 60, track 2 a staggered pair on key 64.
         let mut d = PlumDocument::new_project("overlaps".into(), Bpm::DEFAULT, 960);
         d.add_track().unwrap();
         let n = |s: u64, len: u64, key: u8| {
-            NoteRecord::new(
-                s,
-                len,
-                NoteAttrs::new(key, 100, 0, 0, NoteOffKind::NoteOff).unwrap(),
-            )
+            NoteRecord::new(s, len, NoteAttrs::new(key, 100, 0, 0, NoteOffKind::NoteOff).unwrap())
         };
-        for (t, recs) in [
-            (0, [n(0, 960, 60), n(240, 240, 60)]),
-            (1, [n(0, 480, 64), n(240, 480, 64)]),
-        ] {
-            d.track_mut(t)
-                .unwrap()
-                .notes
-                .insert_sorted_batch(&recs, false)
-                .unwrap();
+        for (t, recs) in [(0, [n(0, 960, 60), n(240, 240, 60)]), (1, [n(0, 480, 64), n(240, 480, 64)])] {
+            d.track_mut(t).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
         }
         let mut h = Harness::new(d);
         let dir = std::env::temp_dir().join(format!("plumspirit-snap3-{}", std::process::id()));
@@ -2936,18 +2564,9 @@ mod snapshot_tests {
         let _ = std::fs::remove_dir_all(&dir);
         let (text, kind, details) = super::export_status("overlaps.mid", &report);
         assert_eq!(kind, StatusKind::Warning);
-        assert!(
-            text.ends_with(" · some overlapping notes will reopen with other lengths"),
-            "{text}"
-        );
-        let s = details
-            .iter()
-            .find(|s| s.contains("same key and channel"))
-            .expect("the overlap disclosure");
-        assert!(
-            s.starts_with("2 note(s) in tracks 1 and 2 start while"),
-            "{s}"
-        );
+        assert!(text.ends_with(" · some overlapping notes will reopen with other lengths"), "{text}");
+        let s = details.iter().find(|s| s.contains("same key and channel")).expect("the overlap disclosure");
+        assert!(s.starts_with("2 note(s) in tracks 1 and 2 start while"), "{s}");
         assert!(s.contains(" 1 of them end before the note"), "{s}");
         assert!(
             s.ends_with(
@@ -2958,9 +2577,8 @@ mod snapshot_tests {
     }
 }
 
-/// B1-0166 / L-H04: memory a document takes for each byte of its MIDI
-/// file, times two (3.5: measured — 20 bytes a note, Black MIDI files take
-/// about 6 bytes a note; `docs/PERFORMANCE.md` "Huge files").
+/// B1-0166 / L-H04: memory a document takes for each byte of its MIDI file, times two (3.5: measured — 20 bytes a note,
+/// Black MIDI files take about 6 bytes a note; `docs/PERFORMANCE.md` "Huge files").
 const MEMORY_PER_FILE_BYTE_X2: u64 = 7;
 
 /// L-H04: under this much memory left to give out (an eighth of the
@@ -2969,25 +2587,17 @@ fn low_memory_threshold(limit: u64) -> u64 {
     (limit / 8).max(1 << 30)
 }
 
-/// L-H04 low-memory mode: with less than [`low_memory_threshold`] left once
-/// the document is in memory, the undo history keeps at most a quarter of
-/// what is left (at least 16 MiB, never more than usual) and the opening
-/// says so; `headroom` is `platform::commit_headroom_bytes`.
+/// L-H04 low-memory mode: with less than [`low_memory_threshold`] left once the document is in memory, the undo history
+/// keeps at most a quarter of what is left (at least 16 MiB, never more than usual) and the opening says so; `headroom`
+/// is `platform::commit_headroom_bytes`.
 fn low_memory_limits(
-    normal: plumspirit_engine::history::HistoryLimits,
-    headroom: Option<(u64, u64)>,
+    normal: plumspirit_engine::history::HistoryLimits, headroom: Option<(u64, u64)>,
 ) -> (plumspirit_engine::history::HistoryLimits, Option<String>) {
     let Some((left, limit)) = headroom.filter(|&(l, t)| l < low_memory_threshold(t)) else {
         return (normal, None);
     };
-    let undo = usize::try_from(left / 4)
-        .unwrap_or(usize::MAX)
-        .max(16 << 20)
-        .min(normal.max_bytes);
-    let limits = plumspirit_engine::history::HistoryLimits {
-        max_bytes: undo,
-        ..normal
-    };
+    let undo = usize::try_from(left / 4).unwrap_or(usize::MAX).max(16 << 20).min(normal.max_bytes);
+    let limits = plumspirit_engine::history::HistoryLimits { max_bytes: undo, ..normal };
     let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
     let note = format!(
         "Memory is nearly full: {} of {} is left with this project open. PlumSpirit keeps working in low-memory mode: Undo keeps at most {} of history. Very large edits, the MIDI Player or a second big file may not fit; save your work, close other programs, or open a smaller file.",
@@ -3002,20 +2612,18 @@ fn low_memory_limits(
 /// guard's stop is reported as such, not as "Loading canceled.").
 fn memory_stopped(kind: &JobKind, output: &JobOutput) -> Option<String> {
     match (kind, output) {
-        (
-            JobKind::Import { name, .. } | JobKind::ImportInto { name, .. },
-            JobOutput::Import(Err(e)),
-        ) if e.is_cancelled() => Some(name.clone()),
-        (JobKind::LoadProject { name, .. }, JobOutput::LoadProject(Err(LupError::Cancelled))) => {
+        (JobKind::Import { name, .. } | JobKind::ImportInto { name, .. }, JobOutput::Import(Err(e)))
+            if e.is_cancelled() =>
+        {
             Some(name.clone())
         }
+        (JobKind::LoadProject { name, .. }, JobOutput::LoadProject(Err(LupError::Cancelled))) => Some(name.clone()),
         _ => None,
     }
 }
 
-/// B1-0170: frees `x` on a short-lived thread of its own: a 44M-note
-/// project is hundreds of thousands of allocations, and the window never
-/// waits for them (closing a project, opening another).
+/// B1-0170: frees `x` on a short-lived thread of its own: a 44M-note project is hundreds of thousands of allocations,
+/// and the window never waits for them (closing a project, opening another).
 pub(super) fn reap<T: Send + 'static>(x: T) {
     drop(reap_work(move || drop(x)));
 }
@@ -3026,21 +2634,18 @@ pub(super) struct ReleaseTask {
     document: std::sync::Weak<PlumDocument>,
     started: std::time::Instant,
     estimate: usize,
-    /// L-H03: the GUI's frames while the cleanup runs — the last poll and
-    /// the longest time between two (the field measure of "the UI lags
-    /// while memory is released"; idle frames come every 30 ms).
+    /// L-H03: the GUI's frames while the cleanup runs — the last poll and the longest time between two (the field
+    /// measure of "the UI lags while memory is released"; idle frames come every 30 ms).
     last_poll: std::time::Instant,
     worst_gap: std::time::Duration,
 }
 
 fn reap_work(work: impl FnOnce() + Send + 'static) -> std::sync::mpsc::Receiver<()> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .name("plumspirit-reaper".into())
-        .spawn(move || {
-            work();
-            let _ = tx.send(());
-        });
+    let spawned = std::thread::Builder::new().name("plumspirit-reaper".into()).spawn(move || {
+        work();
+        let _ = tx.send(());
+    });
     if let Err(e) = spawned {
         // The closure (and `x`) was dropped here, inline.
         log::warn!("could not free the previous project in the background ({e})");
@@ -3048,8 +2653,7 @@ fn reap_work(work: impl FnOnce() + Send + 'static) -> std::sync::mpsc::Receiver<
     rx
 }
 
-/// L-H04: an import the memory guard stops is reported honestly and leaves
-/// the open project as it was.
+/// L-H04: an import the memory guard stops is reported honestly and leaves the open project as it was.
 #[cfg(test)]
 mod memory_guard_tests {
     use super::super::test_support::Harness;
@@ -3063,38 +2667,19 @@ mod memory_guard_tests {
         let normal = HistoryLimits::for_system_memory(Some(8 << 30));
         assert_eq!(normal.max_bytes, 512 << 20);
         // Plenty (or unknown): unchanged, nothing said.
-        assert_eq!(
-            low_memory_limits(normal, Some((4 << 30, 8 << 30))),
-            (normal, None)
-        );
+        assert_eq!(low_memory_limits(normal, Some((4 << 30, 8 << 30))), (normal, None));
         assert_eq!(low_memory_limits(normal, None), (normal, None));
         // 715 MiB of 5,979 MiB (the 250M probe): a quarter of what is left.
         let (l, note) = low_memory_limits(normal, Some((715 << 20, 5_979 << 20)));
         assert_eq!(l.max_bytes, (715 << 20) / 4);
         assert_eq!(l.max_entries, normal.max_entries);
         let note = note.unwrap();
-        assert!(
-            note.starts_with("Memory is nearly full: 0.7 GB of 6.3 GB is left"),
-            "{note}"
-        );
+        assert!(note.starts_with("Memory is nearly full: 0.7 GB of 6.3 GB is left"), "{note}");
         assert!(note.contains("low-memory mode"), "{note}");
         // Almost nothing: at least 16 MiB; never more than usual.
-        assert_eq!(
-            low_memory_limits(normal, Some((10 << 20, 8 << 30)))
-                .0
-                .max_bytes,
-            16 << 20
-        );
-        let small = HistoryLimits {
-            max_bytes: 8 << 20,
-            ..normal
-        };
-        assert_eq!(
-            low_memory_limits(small, Some((100 << 20, 8 << 30)))
-                .0
-                .max_bytes,
-            8 << 20
-        );
+        assert_eq!(low_memory_limits(normal, Some((10 << 20, 8 << 30))).0.max_bytes, 16 << 20);
+        let small = HistoryLimits { max_bytes: 8 << 20, ..normal };
+        assert_eq!(low_memory_limits(small, Some((100 << 20, 8 << 30))).0.max_bytes, 8 << 20);
         // 32 GB machines: under 4 GB left.
         assert_eq!(low_memory_threshold(32 << 30), 4 << 30);
         assert_eq!(low_memory_threshold(4 << 30), 1 << 30);
@@ -3109,13 +2694,7 @@ mod memory_guard_tests {
         let path = dir.join("big.mid");
         std::fs::write(
             &path,
-            plumspirit_engine::midi::export_to_bytes(&generate(
-                FixtureShape::Dense,
-                2_000_000,
-                960,
-                4,
-            ))
-            .unwrap(),
+            plumspirit_engine::midi::export_to_bytes(&generate(FixtureShape::Dense, 2_000_000, 960, 4)).unwrap(),
         )
         .unwrap();
         h.app.job = Some(
@@ -3129,54 +2708,34 @@ mod memory_guard_tests {
             assert!(Instant::now() < deadline, "the import never ended");
             std::thread::sleep(Duration::from_millis(2));
         }
-        let Some(Dialog::Message {
-            title,
-            body,
-            is_error,
-        }) = &h.app.dialog
-        else {
-            panic!(
-                "an error message, got {:?}",
-                h.app.status.as_ref().map(|s| &s.text)
-            );
+        let Some(Dialog::Message { title, body, is_error }) = &h.app.dialog else {
+            panic!("an error message, got {:?}", h.app.status.as_ref().map(|s| &s.text));
         };
         assert!(*is_error);
         assert_eq!(title, "Not enough memory to open the file.");
         for words in [
-            "big.mid",
-            "0.3 GB of memory left",
-            "It stops at 0.7 GB",
-            "Nothing was changed.",
-            "still open",
+            "big.mid", "0.3 GB of memory left", "It stops at 0.7 GB", "Nothing was changed.", "still open",
             "every note takes about 20 bytes",
         ] {
             assert!(body.contains(words), "{words:?} in {body}");
         }
-        assert_eq!(
-            h.doc().export_key(),
-            before,
-            "the open project is unchanged"
-        );
+        assert_eq!(h.doc().export_key(), before, "the open project is unchanged");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// L-H04 probe: opens `PLUMSPIRIT_BENCH_HUGE_FILE` the way File → Open
-    /// does (the real memory guard) and reports the outcome — opened (bytes
-    /// a note of the document, the analysis index and the process) or
-    /// stopped for memory — with the time and the peak resident memory.
+    /// L-H04 probe: opens `PLUMSPIRIT_BENCH_HUGE_FILE` the way File → Open does (the real memory guard) and reports the
+    /// outcome — opened (bytes a note of the document, the analysis index and the process) or stopped for memory — with
+    /// the time and the peak resident memory.
     #[test]
     #[ignore = "measurement: PLUMSPIRIT_BENCH_HUGE_FILE=a.mid cargo test --release -p plumspirit huge_file_memory_probe -- --ignored --nocapture"]
     fn huge_file_memory_probe() {
-        let path = std::path::PathBuf::from(
-            std::env::var("PLUMSPIRIT_BENCH_HUGE_FILE").expect("PLUMSPIRIT_BENCH_HUGE_FILE"),
-        );
+        let path =
+            std::path::PathBuf::from(std::env::var("PLUMSPIRIT_BENCH_HUGE_FILE").expect("PLUMSPIRIT_BENCH_HUGE_FILE"));
         let status = |k: &str| {
             std::fs::read_to_string("/proc/self/status")
                 .ok()
                 .and_then(|t| {
-                    t.lines()
-                        .find(|l| l.starts_with(k))
-                        .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+                    t.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
                 })
                 .map_or(0.0, |kib| kib as f64 / 1024.0)
         };
@@ -3261,12 +2820,7 @@ mod close_tests {
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
             h.app_frame(egui::vec2(1280.0, 900.0), 1.0);
-            if h.app
-                .inspector
-                .drawn
-                .as_ref()
-                .is_some_and(|(_, busy)| !busy)
-            {
+            if h.app.inspector.drawn.as_ref().is_some_and(|(_, busy)| !busy) {
                 break;
             }
             assert!(Instant::now() < deadline, "analysis never ready");
@@ -3282,10 +2836,7 @@ mod close_tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(
-            !h.app
-                .status
-                .as_ref()
-                .is_some_and(|s| s.kind == StatusKind::Warning),
+            !h.app.status.as_ref().is_some_and(|s| s.kind == StatusKind::Warning),
             "{:?}",
             h.app.status.as_ref().map(|s| &s.text)
         );
@@ -3300,13 +2851,7 @@ mod close_tests {
         let index = Arc::downgrade(h.app.analysis.index().unwrap());
         let snapshot = Arc::downgrade(&h.app.player.current().unwrap().snapshot);
         let profile = Arc::downgrade(
-            &h.app
-                .analysis
-                .profile(
-                    &plumspirit_engine::analysis::Scope::Project,
-                    crate::inspector::WINDOW_NS,
-                )
-                .unwrap(),
+            &h.app.analysis.profile(&plumspirit_engine::analysis::Scope::Project, crate::inspector::WINDOW_NS).unwrap(),
         );
         let deadline = Instant::now() + Duration::from_secs(10);
         let tile_ids = loop {
@@ -3321,10 +2866,7 @@ mod close_tests {
             if !tiles.is_empty() {
                 break tiles;
             }
-            assert!(
-                Instant::now() < deadline,
-                "fixture must populate the actual tile cache"
-            );
+            assert!(Instant::now() < deadline, "fixture must populate the actual tile cache");
             h.app_frame(egui::vec2(1280.0, 900.0), 1.0);
             std::thread::sleep(Duration::from_millis(2));
         };
@@ -3336,33 +2878,17 @@ mod close_tests {
         assert!(h.app.clipboard.is_none() && h.app.clip_clipboard.is_none());
         released(&mut h);
         assert_eq!(
-            (
-                doc.strong_count(),
-                index.strong_count(),
-                snapshot.strong_count(),
-                profile.strong_count()
-            ),
+            (doc.strong_count(), index.strong_count(), snapshot.strong_count(), profile.strong_count()),
             (0, 0, 0, 0)
         );
         assert!(
-            h.ctx
-                .tex_manager()
-                .read()
-                .allocated()
-                .all(|(id, _)| !tile_ids.contains(id)),
+            h.ctx.tex_manager().read().allocated().all(|(id, _)| !tile_ids.contains(id)),
             "every project tile texture must be freed"
         );
         let status = h.app.status.as_ref().unwrap();
         assert_eq!(status.text, "Project data released.");
         assert!(status.details.iter().any(|s| s.contains("allocator")));
-        assert!(
-            status
-                .details
-                .iter()
-                .any(|s| s.contains("longest time between two frames")),
-            "{:?}",
-            status.details
-        );
+        assert!(status.details.iter().any(|s| s.contains("longest time between two frames")), "{:?}", status.details);
     }
 
     #[test]
@@ -3373,26 +2899,16 @@ mod close_tests {
         h.app.settings.inspector = true;
         h.app_frame(egui::vec2(1280.0, 900.0), 1.0);
         h.app.close_document();
-        h.app.install_document(
-            PlumDocument::new_project("next".into(), Bpm::DEFAULT, 960),
-            DocSource::New,
-            true,
-        );
+        h.app.install_document(PlumDocument::new_project("next".into(), Bpm::DEFAULT, 960), DocSource::New, true);
         released(&mut h);
         assert_eq!(h.doc().project().name, "next");
         assert_eq!(doc.strong_count(), 0);
-        assert!(
-            !h.app
-                .status
-                .as_ref()
-                .is_some_and(|s| s.text == "Project data released.")
-        );
+        assert!(!h.app.status.as_ref().is_some_and(|s| s.text == "Project data released."));
     }
 
-    /// L-H03: a project opened while the closed one is still being
-    /// released gets only its own results — the closed project's Player
-    /// snapshot, analysis and Inspector work never land in it — and the
-    /// release reports its frame gaps.
+    /// L-H03: a project opened while the closed one is still being released gets only its own results — the closed
+    /// project's Player snapshot, analysis and Inspector work never land in it — and the release reports its frame
+    /// gaps.
     #[test]
     fn a_project_opened_during_the_release_gets_only_its_own_results() {
         let mut h = Harness::new(generate(FixtureShape::Dense, 400_000, 960, 5));
@@ -3402,11 +2918,7 @@ mod close_tests {
         // Workers started, not finished.
         h.app_frame(egui::vec2(1280.0, 900.0), 1.0);
         h.app.close_document();
-        h.app.install_document(
-            generate(FixtureShape::Dense, 3_000, 480, 9),
-            DocSource::New,
-            true,
-        );
+        h.app.install_document(generate(FixtureShape::Dense, 3_000, 480, 9), DocSource::New, true);
         ready(&mut h);
         released(&mut h);
         assert_eq!(old.strong_count(), 0);
@@ -3414,12 +2926,7 @@ mod close_tests {
         assert_eq!(h.app.player.current().unwrap().snapshot.key(), key);
         assert_eq!(notes, 3_000);
         assert_eq!(h.app.analysis.index().unwrap().total_notes(), notes as u64);
-        assert!(
-            !h.app
-                .status
-                .as_ref()
-                .is_some_and(|s| s.text == "Project data released.")
-        );
+        assert!(!h.app.status.as_ref().is_some_and(|s| s.text == "Project data released."));
     }
 
     #[test]
@@ -3437,10 +2944,7 @@ mod close_tests {
         assert!(h.app.status.as_ref().unwrap().text.contains("Releasing"));
         drop(held);
         released(&mut h);
-        assert_eq!(
-            h.app.status.as_ref().unwrap().text,
-            "Project data released."
-        );
+        assert_eq!(h.app.status.as_ref().unwrap().text, "Project data released.");
     }
 
     #[test]
@@ -3454,10 +2958,7 @@ mod close_tests {
         let memory = || {
             #[cfg(windows)]
             {
-                (
-                    mb(diagnostics::process_memory_bytes()),
-                    mb(crate::platform::private_commit_bytes()),
-                )
+                (mb(diagnostics::process_memory_bytes()), mb(crate::platform::private_commit_bytes()))
             }
             #[cfg(not(windows))]
             {
@@ -3467,11 +2968,7 @@ mod close_tests {
         let baseline = memory();
         for n in [1_000_000, 10_000_000, 40_000_000] {
             for cycle in 1..=2 {
-                h.app.install_document(
-                    generate(FixtureShape::Dense, n, 960, 7),
-                    DocSource::New,
-                    true,
-                );
+                h.app.install_document(generate(FixtureShape::Dense, n, 960, 7), DocSource::New, true);
                 ready(&mut h);
                 let doc = Arc::downgrade(&h.app.open.as_ref().unwrap().doc);
                 let index = Arc::downgrade(h.app.analysis.index().unwrap());
@@ -3482,14 +2979,7 @@ mod close_tests {
                 let ui = t.elapsed();
                 released(&mut h);
                 let complete = t.elapsed();
-                assert_eq!(
-                    (
-                        doc.strong_count(),
-                        index.strong_count(),
-                        snapshot.strong_count()
-                    ),
-                    (0, 0, 0)
-                );
+                assert_eq!((doc.strong_count(), index.strong_count(), snapshot.strong_count()), (0, 0, 0));
                 std::thread::sleep(Duration::from_millis(200));
                 let closed = memory();
                 println!(
@@ -3507,19 +2997,13 @@ mod close_tests {
         }
     }
 
-    /// L-H03 ("ui lags pretty noticeably while memory is being released"):
-    /// the GUI's frames while a closed project is released, against the same
-    /// frames once it is gone. A Black-MIDI-shaped project: `TRACKS` tracks of
-    /// `NOTES` notes, or `PLUMSPIRIT_BENCH_CLOSE_FILE` (a MIDI file) imported.
+    /// L-H03 ("ui lags pretty noticeably while memory is being released"): the GUI's frames while a closed project is
+    /// released, against the same frames once it is gone. A Black-MIDI-shaped project: `TRACKS` tracks of `NOTES`
+    /// notes, or `PLUMSPIRIT_BENCH_CLOSE_FILE` (a MIDI file) imported.
     #[test]
     #[ignore = "measurement: cargo test --release -p plumspirit close_frame_cost_while_releasing -- --ignored --nocapture --test-threads=1"]
     fn close_frame_cost_while_releasing() {
-        let env = |k: &str, d: usize| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d)
-        };
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         let doc = || match std::env::var("PLUMSPIRIT_BENCH_CLOSE_FILE") {
             Ok(path) => {
                 plumspirit_engine::midi::import_file(
@@ -3539,9 +3023,7 @@ mod close_tests {
                 for ti in 0..tracks {
                     let recs: Vec<_> = (0..per)
                         .map(|k| {
-                            use plumspirit_engine::model::note::{
-                                NoteAttrs, NoteOffKind, NoteRecord,
-                            };
+                            use plumspirit_engine::model::note::{NoteAttrs, NoteOffKind, NoteRecord};
                             NoteRecord::new(
                                 k * 8 + (ti as u64 % 8),
                                 4,
@@ -3556,11 +3038,7 @@ mod close_tests {
                             )
                         })
                         .collect();
-                    d.track_mut(ti)
-                        .unwrap()
-                        .notes
-                        .insert_sorted_batch(&recs, false)
-                        .unwrap();
+                    d.track_mut(ti).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
                 }
                 d
             }
@@ -3572,9 +3050,8 @@ mod close_tests {
             let d = doc();
             let notes = d.note_count();
             h.app.install_document(d, DocSource::New, true);
-            // `_EARLY`: close while the project's workers (analysis, player
-            // snapshot, tiles, Inspector) are still busy, as right after an
-            // open; otherwise once everything is ready.
+            // `_EARLY`: close while the project's workers (analysis, player snapshot, tiles, Inspector) are still busy,
+            // as right after an open; otherwise once everything is ready.
             let early = env("PLUMSPIRIT_BENCH_CLOSE_EARLY", 0) != 0;
             if !early {
                 ready(&mut h);
@@ -3603,11 +3080,8 @@ mod close_tests {
             during.sort();
             after.sort();
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-            let pct = |v: &[Duration], p: f64| {
-                v.get(((v.len() as f64 - 1.0) * p).round() as usize)
-                    .copied()
-                    .map_or(0.0, ms)
-            };
+            let pct =
+                |v: &[Duration], p: f64| v.get(((v.len() as f64 - 1.0) * p).round() as usize).copied().map_or(0.0, ms);
             println!(
                 "close {notes} notes cycle {cycle}: close() {:.2} ms, released in {:.0} ms; frames during {} p50 {:.2} p95 {:.2} max {:.2} ms; after p50 {:.2} p95 {:.2} max {:.2} ms",
                 ms(close),
@@ -3642,10 +3116,9 @@ mod close_tests {
         assert_eq!(seen.lock().unwrap().as_deref(), Some("plumspirit-reaper"));
     }
 
-    /// The exit path: settings saved, playback stopped, the journal closed,
-    /// workers told to stop, the project and caches handed to the system —
-    /// in that order, every stage timed; nothing is left to free when the
-    /// app is dropped after it.
+    /// The exit path: settings saved, playback stopped, the journal closed, workers told to stop, the project and
+    /// caches handed to the system — in that order, every stage timed; nothing is left to free when the app is dropped
+    /// after it.
     #[test]
     fn shutting_down_stops_everything_and_frees_nothing_on_the_gui_thread() {
         let mut h = Harness::new(generate(FixtureShape::Dense, 200_000, 960, 3));
@@ -3660,12 +3133,8 @@ mod close_tests {
         assert_eq!(
             names,
             [
-                "settings saved",
-                "playback stopped (all notes off)",
-                "undo journal closed",
-                "workers told to stop",
-                "project memory left to the system",
-                "sampler stopped"
+                "settings saved", "playback stopped (all notes off)", "undo journal closed", "workers told to stop",
+                "project memory left to the system", "sampler stopped"
             ]
         );
         assert!(h.app.open.is_none());
@@ -3676,9 +3145,8 @@ mod close_tests {
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
     }
 
-    /// B1-0170 measurement: closing a huge, fully analysed project the old
-    /// way (everything freed and every worker joined while the window is
-    /// still there) against the bounded exit.
+    /// B1-0170 measurement: closing a huge, fully analysed project the old way (everything freed and every worker
+    /// joined while the window is still there) against the bounded exit.
     #[test]
     #[ignore = "measurement: cargo test --release -p plumspirit close_cost -- --ignored --nocapture"]
     fn close_cost() {
@@ -3697,10 +3165,7 @@ mod close_tests {
                 let ready = h.app.analysis.index().is_some()
                     && h.app
                         .analysis
-                        .profile(
-                            &plumspirit_engine::analysis::Scope::Project,
-                            crate::inspector::WINDOW_NS,
-                        )
+                        .profile(&plumspirit_engine::analysis::Scope::Project, crate::inspector::WINDOW_NS)
                         .is_some();
                 if ready {
                     return h;
@@ -3730,11 +3195,7 @@ mod close_tests {
                 freeing.as_secs_f64() * 1e3,
                 old.as_secs_f64() * 1e3,
                 exit.as_secs_f64() * 1e3,
-                stages
-                    .iter()
-                    .map(|(s, d)| format!("{s} {:.2}", d.as_secs_f64() * 1e3))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                stages.iter().map(|(s, d)| format!("{s} {:.2}", d.as_secs_f64() * 1e3)).collect::<Vec<_>>().join(", "),
                 rest.as_secs_f64() * 1e3
             );
         }

@@ -1,6 +1,5 @@
-//! S66 measurements on the existing scheduler, bank, worker, ring and callback.
-//! No device is opened. Paced callback results exclude driver/device behaviour.
-//! Run the ignored measurement in release, one test thread, one voice setting
+//! S66 measurements on the existing scheduler, bank, worker, ring and callback. No device is opened. Paced callback
+//! results exclude driver/device behaviour. Run the ignored measurement in release, one test thread, one voice setting
 //! per process. S66_JSON lines are the raw, machine-readable evidence.
 
 use super::engine::{self, AudioEngine, BLOCK, Command, RenderConfig};
@@ -30,12 +29,9 @@ fn emit(value: Value) {
 
 fn fixture(name: &str) -> PlumDocument {
     match name {
-        "dense" => plumspirit_engine::fixtures::generate(
-            plumspirit_engine::fixtures::FixtureShape::Dense,
-            1_000_000,
-            960,
-            42,
-        ),
+        "dense" => {
+            plumspirit_engine::fixtures::generate(plumspirit_engine::fixtures::FixtureShape::Dense, 1_000_000, 960, 42)
+        }
         "wall" => wall(2000),
         "burst4096" => bursts(4096, 20, 240),
         _ => panic!("unknown S66 fixture: {name}"),
@@ -50,10 +46,7 @@ fn offline(font: &Arc<rustysynth::SoundFont>, index: Arc<PlaybackIndex>, cfg: &S
     let cpu_ns = cpu_delta(before);
     assert!(r.samples.iter().all(|s| s.is_finite()));
     assert_eq!(r.samples.len(), 960_000);
-    assert_eq!(
-        r.stats.note_ons_skipped, 0,
-        "event loss must be investigated"
-    );
+    assert_eq!(r.stats.note_ons_skipped, 0, "event loss must be investigated");
     assert_eq!(r.clipped, 0, "default limiter must prevent hard clipping");
     emit(json!({
         "mode": "offline", "audio_frames": 480_000,
@@ -72,38 +65,20 @@ fn offline(font: &Arc<rustysynth::SoundFont>, index: Arc<PlaybackIndex>, cfg: &S
     }));
 }
 
-fn paced(
-    font: &Arc<rustysynth::SoundFont>,
-    index: Arc<PlaybackIndex>,
-    cfg: &SynthConfig,
-    prerender: bool,
-) {
+fn paced(font: &Arc<rustysynth::SoundFont>, index: Arc<PlaybackIndex>, cfg: &SynthConfig, prerender: bool) {
     let setup_cpu = cpu();
     let setup = Instant::now();
     let render = RenderConfig::new(prerender, 1000, RATE);
     let e = AudioEngine::headless_render(RATE, *cfg, render);
     assert!(e.send(Command::SetSoundFont(Arc::clone(font))));
-    assert!(e.send(Command::Play {
-        index,
-        tick: 0,
-        generation: 1,
-        looping: None,
-        restrike: true
-    }));
+    assert!(e.send(Command::Play { index, tick: 0, generation: 1, looping: None, restrike: true }));
     e.wait_playing(true);
     let sh = &e.shared;
     assert!(sh.playing.load(Ordering::Acquire), "worker did not start");
-    let target = if prerender {
-        render.ahead_frames
-    } else {
-        engine::RING_FRAMES
-    };
+    let target = if prerender { render.ahead_frames } else { engine::RING_FRAMES };
     let deadline = Instant::now() + Duration::from_secs(60);
     while sh.ring.available() / 2 < target || !sh.prerolled.load(Ordering::Acquire) {
-        assert!(
-            Instant::now() < deadline,
-            "worker failed to fill the initial buffer"
-        );
+        assert!(Instant::now() < deadline, "worker failed to fill the initial buffer");
         assert!(e.worker_alive(), "worker exited while filling");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -128,8 +103,7 @@ fn paced(
         if let Some(left) = due.checked_duration_since(Instant::now()) {
             std::thread::sleep(left);
         }
-        wake_late_max_ns =
-            wake_late_max_ns.max(Instant::now().saturating_duration_since(due).as_nanos() as u64);
+        wake_late_max_ns = wake_late_max_ns.max(Instant::now().saturating_duration_since(due).as_nanos() as u64);
         let ahead = sh.ring.available() / 2;
         ahead_min = ahead_min.min(ahead);
         ahead_max = ahead_max.max(ahead);
@@ -196,14 +170,8 @@ fn audio_s66_profile() -> Result<(), String> {
         return Err("profile the optimized release build".into());
     }
     let font = test_soundfont().expect("S66 requires a real SoundFont; set PLUMSPIRIT_TEST_SF2");
-    let voices = std::env::var("PLUMSPIRIT_AUDIO_VOICES").map_or_else(
-        |_| VOICES.to_vec(),
-        |v| {
-            v.split(',')
-                .map(|s| s.parse::<usize>().expect("voice count"))
-                .collect()
-        },
-    );
+    let voices = std::env::var("PLUMSPIRIT_AUDIO_VOICES")
+        .map_or_else(|_| VOICES.to_vec(), |v| v.split(',').map(|s| s.parse::<usize>().expect("voice count")).collect());
     assert!(!voices.is_empty() && voices.iter().all(|n| VOICES.contains(n)));
     let case = std::env::var("PLUMSPIRIT_AUDIO_CASE").unwrap_or("wall".into());
     let mode = std::env::var("PLUMSPIRIT_AUDIO_MODE").unwrap_or("offline".into());
@@ -212,11 +180,7 @@ fn audio_s66_profile() -> Result<(), String> {
     let index = Arc::new(PlaybackIndex::build(&doc, RATE));
     for voices in voices {
         for effects in [true, false] {
-            let cfg = SynthConfig {
-                max_voices: voices,
-                effects,
-                ..SynthConfig::default()
-            };
+            let cfg = SynthConfig { max_voices: voices, effects, ..SynthConfig::default() };
             let (shards, per) = cfg.shards();
             emit(json!({ "config": true, "voices": voices, "shards": shards,
                 "voices_per_shard": per, "effects": effects, "fixture": case,
@@ -248,9 +212,7 @@ fn profiling_callback_counts_starvation_without_waiting_for_the_worker() {
 
 #[test]
 fn offline_profile_counters_preserve_the_rendered_samples() {
-    let font = Arc::new(
-        rustysynth::SoundFont::new(&mut &super::soundfont::tests::tiny_sf2()[..]).unwrap(),
-    );
+    let font = Arc::new(rustysynth::SoundFont::new(&mut &super::soundfont::tests::tiny_sf2()[..]).unwrap());
     let index = Arc::new(PlaybackIndex::build(&bursts(256, 2, 240), RATE));
     let cfg = SynthConfig::default();
     let a = engine::render_offline_bank(&font, Arc::clone(&index), 0, RATE, 48_000, &cfg, None);

@@ -5,6 +5,11 @@ thousands to hundreds of millions of notes. It is made to stay fast and small en
 for low-end Windows PCs, while giving you exact control over every note, tempo and
 channel.
 
+From v1.4 PlumSpirit is a **community-based Black MIDI editor**: besides its own tools it
+gathers what the Black MIDI community uses in other programs (Spiderweb's features, Domino's
+formats, plugins by community authors), each credited, and labeled where it differs from a
+PlumSpirit feature with the same purpose (see Spiderweb Features in PlumSpirit).
+
 ## The window
 
 * **Menu bar** — File, Edit, Tools, Plugins, Song, View, Playback and Help.

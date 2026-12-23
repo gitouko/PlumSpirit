@@ -9,38 +9,16 @@ use std::time::Duration;
 #[test]
 fn published_view_example_executes_verbatim_and_retained_snapshots_own_no_document_root() {
     let docs = include_str!("../../../../docs/LUA_API.md");
-    let section = docs
-        .split("## Immutable native view snapshots (API 0.2)")
-        .nth(1)
-        .unwrap();
-    let example = section
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let section = docs.split("## Immutable native view snapshots (API 0.2)").nth(1).unwrap();
+    let example = section.split("```lua\n").nth(1).unwrap().split("```").next().unwrap();
     let (h, budget) = fixture(127, 0);
     h.run("published-view.lua", example).unwrap();
-    h.run("held-view.lua", "held=plum.ui.view_snapshot('piano_roll')")
-        .unwrap();
-    let doc = Arc::clone(
-        &h.lua
-            .app_data_ref::<crate::lua::handles::WorldSlot>()
-            .unwrap()
-            .0
-            .as_ref()
-            .unwrap()
-            .doc,
-    );
+    h.run("held-view.lua", "held=plum.ui.view_snapshot('piano_roll')").unwrap();
+    let doc = Arc::clone(&h.lua.app_data_ref::<crate::lua::handles::WorldSlot>().unwrap().0.as_ref().unwrap().doc);
     h.set_world(None);
     h.lua.gc_collect().unwrap();
     assert_eq!(Arc::strong_count(&doc), 1);
-    h.run(
-        "expire.lua",
-        "assert(not pcall(function()held:info()end));held=nil;collectgarbage('collect')",
-    )
-    .unwrap();
+    h.run("expire.lua", "assert(not pcall(function()held:info()end));held=nil;collectgarbage('collect')").unwrap();
     assert_eq!(budget.used(), 0);
 }
 fn fixture(top: u8, shift: i128) -> (Host, NativeBudget) {
@@ -52,20 +30,13 @@ fn fixture(top: u8, shift: i128) -> (Host, NativeBudget) {
     let mut history = History::new(HistoryLimits::default());
     history.observe_ids(&doc);
     let world = World::new(Arc::clone(&doc), history.incarnations().snapshot());
-    let stamp = ProjectStamp {
-        serial: world.project_serial(),
-        revision: 0,
-    };
+    let stamp = ProjectStamp { serial: world.project_serial(), revision: 0 };
     let rect = Rect::from_min_size(egui::pos2(100.0, 200.0), egui::vec2(800.0, 400.0));
     let frame = ViewFrame {
         rect,
         view: crate::piano_roll::viewport::RollView {
             time: TimeAxis::new(9_007_199_254_740_993, 0.5),
-            pitch: PitchAxis {
-                top,
-                scroll_rows: if top == 255 { 128.25 } else { 0.25 },
-                row_height: 12.5,
-            },
+            pitch: PitchAxis { top, scroll_rows: if top == 255 { 128.25 } else { 0.25 }, row_height: 12.5 },
         },
         shift,
         track: doc.track(0).unwrap().id(),
@@ -74,12 +45,7 @@ fn fixture(top: u8, shift: i128) -> (Host, NativeBudget) {
         conductor: false,
         pixels_per_point: 1.5,
         document: Arc::as_ptr(&doc) as usize,
-        revisions: [
-            doc.structure_revision(),
-            doc.analysis_revision(),
-            doc.layout_revision(),
-            doc.tempo_revision(),
-        ],
+        revisions: [doc.structure_revision(), doc.analysis_revision(), doc.layout_revision(), doc.tempo_revision()],
     };
     let player = PlayerFrame {
         rect,
@@ -92,29 +58,14 @@ fn fixture(top: u8, shift: i128) -> (Host, NativeBudget) {
         stamp,
     };
     let h = Host::new(
-        Limits {
-            time: Duration::from_secs(10),
-            ..Default::default()
-        },
-        [
-            Capability::UiOverlay,
-            Capability::ReadProject,
-            Capability::ReadPlayback,
-        ],
+        Limits { time: Duration::from_secs(10), ..Default::default() },
+        [Capability::UiOverlay, Capability::ReadProject, Capability::ReadPlayback],
     )
     .unwrap();
     h.set_world(Some(world.with_info(ProjectInfo {
         views: [
-            Some(Snapshot {
-                stamp,
-                revision: 7,
-                facts: Facts::Roll(frame),
-            }),
-            Some(Snapshot {
-                stamp,
-                revision: 8,
-                facts: Facts::Player(player),
-            }),
+            Some(Snapshot { stamp, revision: 7, facts: Facts::Roll(frame) }),
+            Some(Snapshot { stamp, revision: 8, facts: Facts::Player(player) }),
         ],
         ..Default::default()
     })));
@@ -161,7 +112,10 @@ fn exact_relative_ticks_clip_shifts_and_both_key_modes_roundtrip_native_coordina
 #[test]
 fn player_snapshots_keep_distinct_surface_geometry_and_reject_roll_mapping() {
     let (h, _) = fixture(255, 0);
-    assert_eq!(h.run("player.lua",r#"
+    assert_eq!(
+        h.run(
+            "player.lua",
+            r#"
         local s=plum.ui.view_snapshot('player');local info=s:info()
         assert(info.surface=='player' and info.keys==256 and info.mapping=='time')
         assert(info.seconds_ahead==4 and info.rainfall_bounds.height==300 and info.keyboard_bounds.height==100)
@@ -172,29 +126,23 @@ fn player_snapshots_keep_distinct_surface_geometry_and_reject_roll_mapping() {
         assert(not pcall(function()s:uv_to_note(0,0)end))
         assert(not pcall(function()s:local_to_song(1)end))
         return 'player'
-    "#).unwrap(),Plain::String("player".into()));
+    "#
+        )
+        .unwrap(),
+        Plain::String("player".into())
+    );
 }
 #[test]
 fn geometry_versions_change_only_with_facts_context_or_visibility_and_disable_never_reuses_ids() {
     let (h, _) = fixture(127, 0);
-    let base = h
-        .lua
-        .app_data_ref::<crate::lua::handles::WorldSlot>()
-        .unwrap()
-        .0
-        .as_ref()
-        .unwrap()
-        .info
-        .views[0]
-        .unwrap();
+    let base =
+        h.lua.app_data_ref::<crate::lua::handles::WorldSlot>().unwrap().0.as_ref().unwrap().info.views[0].unwrap();
     let mut capture = Capture::default();
     assert!(capture.sample(0, base.stamp, Some(base.facts)).is_none());
     capture.enable(true);
     let first = capture.sample(0, base.stamp, Some(base.facts)).unwrap();
     assert_eq!(capture.sample(0, base.stamp, Some(base.facts)), Some(first));
-    let Facts::Roll(mut f) = base.facts else {
-        unreachable!()
-    };
+    let Facts::Roll(mut f) = base.facts else { unreachable!() };
     for change in 0..5 {
         match change {
             0 => f.rect.max.x += 1.0,
@@ -205,23 +153,14 @@ fn geometry_versions_change_only_with_facts_context_or_visibility_and_disable_ne
         }
         let next = capture.sample(0, base.stamp, Some(Facts::Roll(f))).unwrap();
         assert!(next.revision > first.revision);
-        assert_eq!(
-            capture.sample(0, base.stamp, Some(Facts::Roll(f))),
-            Some(next)
-        );
+        assert_eq!(capture.sample(0, base.stamp, Some(Facts::Roll(f))), Some(next));
     }
     capture.sample(0, base.stamp, None);
     let fresh = capture.sample(0, base.stamp, Some(base.facts)).unwrap();
     assert!(fresh.revision > first.revision);
     capture.enable(false);
     capture.enable(true);
-    assert!(
-        capture
-            .sample(0, base.stamp, Some(base.facts))
-            .unwrap()
-            .revision
-            > fresh.revision
-    );
+    assert!(capture.sample(0, base.stamp, Some(base.facts)).unwrap().revision > fresh.revision);
     assert!(capture.sample(2, base.stamp, Some(base.facts)).is_none());
     capture.sequence = ticks::MAX_LUA_TICK;
     capture.last = [None, None];
@@ -234,40 +173,23 @@ fn view_authority_is_separate_surface_specific_and_hidden_surfaces_return_nil() 
         (vec![], "piano_roll"),
         (vec![Capability::UiOverlay], "piano_roll"),
         (vec![Capability::ReadProject], "piano_roll"),
-        (
-            vec![Capability::UiOverlay, Capability::ReadProject],
-            "player",
-        ),
-        (
-            vec![Capability::UiOverlay, Capability::ReadPlayback],
-            "piano_roll",
-        ),
+        (vec![Capability::UiOverlay, Capability::ReadProject], "player"),
+        (vec![Capability::UiOverlay, Capability::ReadPlayback], "piano_roll"),
     ] {
         let h = Host::new(Limits::default(), caps).unwrap();
         assert_eq!(
-            h.run(
-                "denied.lua",
-                &format!("return plum.ui.view_snapshot('{surface}')")
-            )
-            .unwrap_err()
-            .category,
+            h.run("denied.lua", &format!("return plum.ui.view_snapshot('{surface}')")).unwrap_err().category,
             Category::Capability
         );
     }
-    let h = Host::new(
-        Limits::default(),
-        [
-            Capability::UiOverlay,
-            Capability::ReadProject,
-            Capability::ReadPlayback,
-        ],
+    let h = Host::new(Limits::default(), [Capability::UiOverlay, Capability::ReadProject, Capability::ReadPlayback])
+        .unwrap();
+    h.run(
+        "hidden.lua",
+        "assert(plum.ui.view_snapshot('piano_roll')==nil);assert(plum.ui.view_snapshot('player')==nil)",
     )
     .unwrap();
-    h.run("hidden.lua","assert(plum.ui.view_snapshot('piano_roll')==nil);assert(plum.ui.view_snapshot('player')==nil)").unwrap();
-    assert!(
-        h.run("unknown.lua", "plum.ui.view_snapshot('desktop')")
-            .is_err()
-    );
+    assert!(h.run("unknown.lua", "plum.ui.view_snapshot('desktop')").is_err());
 }
 #[test]
 fn bounded_retained_snapshot_accounting_expiry_and_native_preflight_do_not_leak_buffers() {
@@ -287,12 +209,7 @@ fn bounded_retained_snapshot_accounting_expiry_and_native_preflight_do_not_leak_
     assert_eq!(budget.used(), 0);
     let tiny = NativeBudget::isolated(SNAPSHOT_BYTES - 1);
     h.lua.set_app_data(tiny.clone());
-    assert_eq!(
-        h.run("quota.lua", "plum.ui.view_snapshot('piano_roll')")
-            .unwrap_err()
-            .category,
-        Category::Budget
-    );
+    assert_eq!(h.run("quota.lua", "plum.ui.view_snapshot('piano_roll')").unwrap_err().category, Category::Budget);
     assert_eq!(tiny.used(), 0);
 }
 #[test]
@@ -311,19 +228,9 @@ fn invalid_native_facts_non_finite_coordinates_and_foreign_project_frames_fail_c
     "#,
     )
     .unwrap();
-    let base = h
-        .lua
-        .app_data_ref::<crate::lua::handles::WorldSlot>()
-        .unwrap()
-        .0
-        .as_ref()
-        .unwrap()
-        .info
-        .views[0]
-        .unwrap();
-    let Facts::Roll(mut f) = base.facts else {
-        unreachable!()
-    };
+    let base =
+        h.lua.app_data_ref::<crate::lua::handles::WorldSlot>().unwrap().0.as_ref().unwrap().info.views[0].unwrap();
+    let Facts::Roll(mut f) = base.facts else { unreachable!() };
     for change in 0..4 {
         f = match base.facts {
             Facts::Roll(f) => f,
@@ -339,20 +246,12 @@ fn invalid_native_facts_non_finite_coordinates_and_foreign_project_frames_fail_c
     }
     assert!(!Facts::Roll(f).valid());
     {
-        let mut slot = h
-            .lua
-            .app_data_mut::<crate::lua::handles::WorldSlot>()
-            .unwrap();
+        let mut slot = h.lua.app_data_mut::<crate::lua::handles::WorldSlot>().unwrap();
         let info = Arc::make_mut(&mut slot.0.as_mut().unwrap().info);
         info.views[0].as_mut().unwrap().stamp.revision += 1;
     }
     assert_eq!(
-        h.run(
-            "foreign-view.lua",
-            "return plum.ui.view_snapshot('piano_roll')"
-        )
-        .unwrap_err()
-        .category,
+        h.run("foreign-view.lua", "return plum.ui.view_snapshot('piano_roll')").unwrap_err().category,
         Category::Expired
     );
 }

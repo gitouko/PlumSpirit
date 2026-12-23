@@ -1,11 +1,8 @@
-//! Interaction models of the parameter editors (v0.8 §182–§188): what a press,
-//! a drag, a release, Delete or a typed number does to the values, with no
-//! egui in sight — so pointer interactions are unit-tested exactly as the
-//! widgets drive them. Screen coordinates are points (y down); a press always
-//! acts at its *press origin* (egui reports drags only after a threshold, by
-//! which time the pointer has moved off small handles — the v0.7 curve
-//! editor's "points do not move" bug); hit radii are in screen points, so
-//! the editors behave the same at every zoom / window size.
+//! Interaction models of the parameter editors (v0.8 §182–§188): what a press, a drag, a release, Delete or a typed
+//! number does to the values, with no egui in sight — so pointer interactions are unit-tested exactly as the widgets
+//! drive them. Screen coordinates are points (y down); a press always acts at its *press origin* (egui reports drags
+//! only after a threshold, by which time the pointer has moved off small handles — the v0.7 curve editor's "points do
+//! not move" bug); hit radii are in screen points, so the editors behave the same at every zoom / window size.
 
 /// Hit radius of a handle (screen points).
 pub const HIT: f32 = 9.0;
@@ -29,19 +26,13 @@ impl Map {
     pub fn to_screen(self, x: f64, y: f64) -> (f32, f32) {
         let fx = (x - self.x.0) / (self.x.1 - self.x.0);
         let fy = (y - self.y.0) / (self.y.1 - self.y.0);
-        (
-            self.left + (self.right - self.left) * fx as f32,
-            self.bottom - (self.bottom - self.top) * fy as f32,
-        )
+        (self.left + (self.right - self.left) * fx as f32, self.bottom - (self.bottom - self.top) * fy as f32)
     }
 
     pub fn to_value(self, sx: f32, sy: f32) -> (f64, f64) {
         let fx = f64::from((sx - self.left) / (self.right - self.left));
         let fy = f64::from((self.bottom - sy) / (self.bottom - self.top));
-        (
-            self.x.0 + (self.x.1 - self.x.0) * fx,
-            self.y.0 + (self.y.1 - self.y.0) * fy,
-        )
+        (self.x.0 + (self.x.1 - self.x.0) * fx, self.y.0 + (self.y.1 - self.y.0) * fy)
     }
 }
 
@@ -122,25 +113,12 @@ impl Points {
         let mut x = self.snapped(x).clamp(self.bx.0, self.bx.1);
         let y = self.snapped(y).clamp(self.by.0, self.by.1);
         if self.order == Order::Curve {
-            // Between the neighbours (the bounds for an end); no point is
-            // pinned.
+            // Between the neighbours (the bounds for an end); no point is pinned.
             let n = self.pts.len();
             let eps = self.eps();
-            let lo = if i > 0 {
-                self.pts[i - 1].0 + eps
-            } else {
-                self.bx.0
-            };
-            let hi = if i + 1 < n {
-                self.pts[i + 1].0 - eps
-            } else {
-                self.bx.1
-            };
-            x = if lo <= hi {
-                x.clamp(lo, hi)
-            } else {
-                (lo + hi) / 2.0
-            };
+            let lo = if i > 0 { self.pts[i - 1].0 + eps } else { self.bx.0 };
+            let hi = if i + 1 < n { self.pts[i + 1].0 - eps } else { self.bx.1 };
+            x = if lo <= hi { x.clamp(lo, hi) } else { (lo + hi) / 2.0 };
         }
         (x, y)
     }
@@ -203,10 +181,7 @@ impl Points {
         if self.fixed || self.pts.len() >= self.max_points {
             return false;
         }
-        let (x, y) = (
-            self.snapped(x).clamp(self.bx.0, self.bx.1),
-            self.snapped(y).clamp(self.by.0, self.by.1),
-        );
+        let (x, y) = (self.snapped(x).clamp(self.bx.0, self.bx.1), self.snapped(y).clamp(self.by.0, self.by.1));
         let i = match self.order {
             // Anywhere: before the first point or after the last makes a new end.
             Order::Curve => self.pts.partition_point(|p| p.0 < x),
@@ -233,9 +208,7 @@ impl Points {
                 let (a, b) = (self.pts[i - 1], self.pts[i]);
                 self.add_value((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
             }
-            Order::Free => {
-                self.add_value((self.bx.0 + self.bx.1) / 2.0, (self.by.0 + self.by.1) / 2.0)
-            }
+            Order::Free => self.add_value((self.bx.0 + self.bx.1) / 2.0, (self.by.0 + self.by.1) / 2.0),
         }
     }
 
@@ -255,14 +228,11 @@ impl Points {
 
     /// Whether [`Points::delete_selected`] would remove a point.
     pub fn can_delete(&self) -> bool {
-        self.selected.is_some_and(|i| i < self.pts.len())
-            && !self.fixed
-            && self.pts.len() > self.min_points
+        self.selected.is_some_and(|i| i < self.pts.len()) && !self.fixed && self.pts.len() > self.min_points
     }
 
-    /// A copy of the selected point, selected: a curve's copy goes halfway
-    /// into the wider gap beside it (same y), a free point's copy a little
-    /// to the right.
+    /// A copy of the selected point, selected: a curve's copy goes halfway into the wider gap beside it (same y), a
+    /// free point's copy a little to the right.
     pub fn duplicate_selected(&mut self) -> bool {
         let Some(i) = self.selected.filter(|&i| i < self.pts.len()) else {
             return false;
@@ -325,14 +295,7 @@ pub struct Bars {
 
 impl Bars {
     pub fn new(vals: Vec<i64>, min: i64, max: i64, max_len: usize) -> Bars {
-        Bars {
-            vals,
-            min,
-            max,
-            max_len,
-            selected: None,
-            last: None,
-        }
+        Bars { vals, min, max, max_len, selected: None, last: None }
     }
 
     /// Entry under screen x (equal columns over the map's width).
@@ -363,8 +326,7 @@ impl Bars {
         changed
     }
 
-    /// Drag: sets the entry under the pointer, filling skipped entries
-    /// linearly so fast strokes leave no gaps.
+    /// Drag: sets the entry under the pointer, filling skipped entries linearly so fast strokes leave no gaps.
     pub fn drag_to(&mut self, m: &Map, sx: f32, sy: f32) -> bool {
         let Some(last) = self.last else {
             return false;
@@ -385,11 +347,7 @@ impl Bars {
             } else {
                 (b - k) as f64 / (b - a) as f64
             };
-            let nv = if k == last && k != i {
-                va
-            } else {
-                ((va as f64) + (v - va) as f64 * t).round() as i64
-            };
+            let nv = if k == last && k != i { va } else { ((va as f64) + (v - va) as f64 * t).round() as i64 };
             if self.vals[k] != nv {
                 self.vals[k] = nv;
                 changed = true;
@@ -432,8 +390,7 @@ impl Bars {
     }
 }
 
-/// Toggle cells (rhythm steps, sets): a press flips the cell and a drag paints
-/// that new state over the cells it passes.
+/// Toggle cells (rhythm steps, sets): a press flips the cell and a drag paints that new state over the cells it passes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cells {
     pub on: Vec<bool>,
@@ -475,10 +432,7 @@ impl Cells {
 
 /// Pairs of ints → points and back (flat lists "x, y, x, y, …").
 pub fn pairs(v: &[i64], per: usize) -> Vec<(f64, f64)> {
-    v.chunks(per.max(2))
-        .filter(|c| c.len() >= 2)
-        .map(|c| (c[0] as f64, c[1] as f64))
-        .collect()
+    v.chunks(per.max(2)).filter(|c| c.len() >= 2).map(|c| (c[0] as f64, c[1] as f64)).collect()
 }
 
 /// Writes moved points back into the flat list (extra values kept).
@@ -501,28 +455,15 @@ mod tests {
 
     fn map() -> Map {
         // 200 × 100 points at (10, 10); x and y 0 … 1.
-        Map {
-            left: 10.0,
-            top: 10.0,
-            right: 210.0,
-            bottom: 110.0,
-            x: (0.0, 1.0),
-            y: (0.0, 1.0),
-        }
+        Map { left: 10.0, top: 10.0, right: 210.0, bottom: 110.0, x: (0.0, 1.0), y: (0.0, 1.0) }
     }
 
     #[test]
     fn a_curve_point_is_grabbed_at_the_press_origin_and_follows_the_drag() {
         let m = map();
-        let mut c = Points::new(
-            vec![(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)],
-            Order::Curve,
-            (0.0, 1.0),
-            (0.0, 1.0),
-        );
-        // The middle point is at (110, 60). Press 5 points away (inside the
-        // hit radius); egui reports the drag only after the pointer moved
-        // further — the point is already grabbed.
+        let mut c = Points::new(vec![(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)], Order::Curve, (0.0, 1.0), (0.0, 1.0));
+        // The middle point is at (110, 60). Press 5 points away (inside the hit radius); egui reports the drag only
+        // after the pointer moved further — the point is already grabbed.
         assert!(c.press(&m, 113.0, 64.0));
         assert_eq!(c.dragging, Some(1));
         assert!(c.drag_to(&m, 150.0, 30.0));
@@ -554,12 +495,7 @@ mod tests {
     #[test]
     fn curve_points_are_added_deleted_typed_snapped_and_reset_safely() {
         let m = map();
-        let mut c = Points::new(
-            vec![(0.0, 0.0), (1.0, 1.0)],
-            Order::Curve,
-            (0.0, 1.0),
-            (0.0, 1.0),
-        );
+        let mut c = Points::new(vec![(0.0, 0.0), (1.0, 1.0)], Order::Curve, (0.0, 1.0), (0.0, 1.0));
         // Double-click in empty space adds a sorted, selected point.
         assert!(c.add_at(&m, 60.0, 60.0));
         assert_eq!(c.pts.len(), 3);
@@ -575,10 +511,7 @@ mod tests {
         assert!(c.can_delete() && c.delete_selected());
         assert_eq!(c.pts.len(), 2);
         assert_eq!(c.pts[1], (1.0, 1.0));
-        assert!(
-            (c.pts[0].1 - 0.4).abs() < 1e-5,
-            "the typed point is now first"
-        );
+        assert!((c.pts[0].1 - 0.4).abs() < 1e-5, "the typed point is now first");
         c.selected = Some(1);
         assert!(!c.can_delete() && !c.delete_selected());
         c.pts = vec![(0.0, 0.0), (1.0, 1.0)];
@@ -607,10 +540,7 @@ mod tests {
 
     #[test]
     fn bars_paint_without_gaps_and_clamp() {
-        let m = Map {
-            y: (0.0, 100.0),
-            ..map()
-        };
+        let m = Map { y: (0.0, 100.0), ..map() };
         let mut b = Bars::new(vec![0; 10], 0, 100, 16);
         // Column width 20 points; press column 1 at value 50.
         assert!(b.press(&m, 35.0, 60.0));
@@ -633,10 +563,7 @@ mod tests {
     #[test]
     fn cells_toggle_then_paint_the_same_state() {
         let m = map();
-        let mut c = Cells {
-            on: vec![false, true, false, true],
-            paint: None,
-        };
+        let mut c = Cells { on: vec![false, true, false, true], paint: None };
         assert!(c.press(&m, 20.0));
         assert!(c.on[0]);
         c.drag_to(&m, 70.0);
@@ -665,12 +592,7 @@ mod tests {
         // v0.9 §106 / §251: press, small moves (jitter) leave the point where
         // it was; past the threshold it follows; release ends the grab.
         let m = map();
-        let mut c = Points::new(
-            vec![(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)],
-            Order::Curve,
-            (0.0, 1.0),
-            (0.0, 1.0),
-        );
+        let mut c = Points::new(vec![(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)], Order::Curve, (0.0, 1.0), (0.0, 1.0));
         assert!(c.press(&m, 112.0, 61.0));
         assert_eq!(c.selected, Some(1));
         assert!(!c.drag_to(&m, 113.5, 62.0));
@@ -689,12 +611,7 @@ mod tests {
     #[test]
     fn curve_points_are_added_past_the_ends_and_duplicated_into_the_wider_gap() {
         let m = map();
-        let mut c = Points::new(
-            vec![(0.2, 0.0), (0.8, 1.0)],
-            Order::Curve,
-            (0.0, 1.0),
-            (0.0, 1.0),
-        );
+        let mut c = Points::new(vec![(0.2, 0.0), (0.8, 1.0)], Order::Curve, (0.0, 1.0), (0.0, 1.0));
         // Double-click left of the first point: a new first point.
         assert!(c.add_at(&m, 30.0, 60.0));
         assert_eq!(c.selected, Some(0));

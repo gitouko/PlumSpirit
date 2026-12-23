@@ -6,10 +6,7 @@ use std::time::{Duration, Instant};
 fn marker(shape: &egui::Shape) -> bool {
     match shape {
         egui::Shape::Path(p) => {
-            p.stroke.color
-                == egui::epaint::ColorMode::Solid(egui::Color32::from_rgba_unmultiplied(
-                    31, 117, 233, 127,
-                ))
+            p.stroke.color == egui::epaint::ColorMode::Solid(egui::Color32::from_rgba_unmultiplied(31, 117, 233, 127))
         }
         egui::Shape::Vec(v) => v.iter().any(marker),
         _ => false,
@@ -21,21 +18,14 @@ fn run(r: &mut Rig, command: &str) {
 fn run_plugin(r: &mut Rig, id: &str, command: &str) {
     std::thread::sleep(Duration::from_millis(55)); // real native20Hz admission, not a mocked clock
     let world = r.h.app.lua_world(true).unwrap();
-    r.h.app
-        .lua_plugins
-        .as_mut()
-        .unwrap()
-        .run_command(id, command, Some(world))
-        .unwrap();
+    r.h.app.lua_plugins.as_mut().unwrap().run_command(id, command, Some(world)).unwrap();
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         r.h.app.poll_lua_plugins(&r.h.ctx);
         let p = r.h.app.lua_plugins.as_ref().unwrap().plugin(id).unwrap();
         if !p.is_busy() {
             assert!(
-                !p.log
-                    .lines()
-                    .any(|l| l.level == crate::lua::plugins::Level::Error),
+                !p.log.lines().any(|l| l.level == crate::lua::plugins::Level::Error),
                 "{:?}",
                 p.log.lines().map(|l| l.text.clone()).collect::<Vec<_>>()
             );
@@ -49,8 +39,7 @@ fn frame(r: &mut Rig, width: f32, ppp: f32) -> Vec<egui::epaint::ClippedShape> {
     r.h.app_frame(egui::vec2(width, 800.), ppp)
 }
 #[test]
-fn real_roll_overlay_is_clipped_after_note_meshes_keeps_colors_and_drops_after_zoom_resize_or_revoke()
- {
+fn real_roll_overlay_is_clipped_after_note_meshes_keeps_colors_and_drops_after_zoom_resize_or_revoke() {
     let mut r = Rig::new();
     r.h.app.main_view = MainView::PianoRoll;
     for _ in 0..3 {
@@ -72,15 +61,8 @@ fn real_roll_overlay_is_clipped_after_note_meshes_keeps_colors_and_drops_after_z
     run(&mut r, "overlay_piano_roll");
     let shapes = frame(&mut r, 1280., 1.);
     assert_eq!(r.h.app.lua_overlays.views.len(), 1);
-    assert_eq!(
-        meshes(&shapes),
-        before,
-        "native note meshes/colors unchanged"
-    );
-    let at = shapes
-        .iter()
-        .position(|s| marker(&s.shape))
-        .expect("actual Lua-authored native overlay shape");
+    assert_eq!(meshes(&shapes), before, "native note meshes/colors unchanged");
+    let at = shapes.iter().position(|s| marker(&s.shape)).expect("actual Lua-authored native overlay shape");
     assert_eq!(shapes[at].clip_rect, rect);
     assert!(
         shapes
@@ -89,12 +71,8 @@ fn real_roll_overlay_is_clipped_after_note_meshes_keeps_colors_and_drops_after_z
             .filter(|(_, s)| s.clip_rect == rect && matches!(s.shape, egui::Shape::Mesh(_)))
             .all(|(i, _)| i < at)
     );
-    let egui::Shape::Vec(list) = &shapes[at].shape else {
-        panic!("reserved overlay slot")
-    };
-    let egui::Shape::Path(line) = &list[0] else {
-        panic!("authored line")
-    };
+    let egui::Shape::Vec(list) = &shapes[at].shape else { panic!("reserved overlay slot") };
+    let egui::Shape::Path(line) = &list[0] else { panic!("authored line") };
     assert_eq!(
         line.points,
         vec![
@@ -113,18 +91,10 @@ fn real_roll_overlay_is_clipped_after_note_meshes_keeps_colors_and_drops_after_z
     assert!(r.h.app.lua_overlays.views.is_empty());
     run(&mut r, "overlay_piano_roll");
     assert!(frame(&mut r, 900., 1.5).iter().any(|s| marker(&s.shape)));
-    r.h.app.lua_plugins.as_mut().unwrap().set_granted(
-        ID,
-        "ui.overlay",
-        false,
-        &mut r.h.app.settings.lua_plugins,
-    );
+    r.h.app.lua_plugins.as_mut().unwrap().set_granted(ID, "ui.overlay", false, &mut r.h.app.settings.lua_plugins);
     assert!(!frame(&mut r, 900., 1.5).iter().any(|s| marker(&s.shape)));
     assert!(r.h.app.lua_overlays.views.is_empty());
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-        bytes
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), bytes);
     assert_eq!(r.h.app.lua_observation_stamp(), stamp);
     assert_eq!(r.h.doc().note_count(), 1000);
 }
@@ -138,10 +108,7 @@ fn native_individual_disable_clear_hidden_surface_and_player_policy_preserve_the
     let bytes = plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap();
     run(&mut r, "overlay_piano_roll");
     assert!(frame(&mut r, 1280., 1.).iter().any(|s| marker(&s.shape)));
-    r.h.app
-        .lua_overlays
-        .disabled
-        .insert((ID.into(), 0, "guide".into()));
+    r.h.app.lua_overlays.disabled.insert((ID.into(), 0, "guide".into()));
     assert!(!frame(&mut r, 1280., 1.).iter().any(|s| marker(&s.shape)));
     assert_eq!(r.h.app.lua_overlays.views.len(), 1);
     r.h.app.lua_overlays.disabled.clear();
@@ -165,10 +132,7 @@ fn native_individual_disable_clear_hidden_surface_and_player_policy_preserve_the
     r.h.app.main_view = MainView::TrackList;
     assert!(!frame(&mut r, 1280., 1.).iter().any(|s| marker(&s.shape)));
     assert!(r.h.app.lua_overlays.views.is_empty());
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-        bytes
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), bytes);
 }
 
 #[test]
@@ -185,19 +149,13 @@ fn overlay_does_not_capture_native_note_selection_in_either_key_mode() {
         let before = plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap();
         run(&mut r, "overlay_piano_roll");
         assert!(frame(&mut r, 1280., 1.).iter().any(|s| marker(&s.shape)));
-        let crate::lua::visual::Facts::Roll(view) = r.h.app.lua_view_snapshots()[0].unwrap().facts
-        else {
+        let crate::lua::visual::Facts::Roll(view) = r.h.app.lua_view_snapshots()[0].unwrap().facts else {
             panic!("roll")
         };
-        assert_eq!(
-            u16::from(view.view.pitch.top) + 1,
-            if extended { 256 } else { 128 }
-        );
+        assert_eq!(u16::from(view.view.pitch.top) + 1, if extended { 256 } else { 128 });
         let pos = egui::pos2(
             view.rect.left() + 3.,
-            view.rect.top()
-                + view.view.pitch.pitch_top_y(60) as f32
-                + view.view.pitch.row_height as f32 * 0.5,
+            view.rect.top() + view.view.pitch.pitch_top_y(60) as f32 + view.view.pitch.row_height as f32 * 0.5,
         );
         assert!(view.rect.contains(pos));
         for pressed in [true, false] {
@@ -220,10 +178,7 @@ fn overlay_does_not_capture_native_note_selection_in_either_key_mode() {
             1,
             "native selection receives input through overlay"
         );
-        assert_eq!(
-            plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-            before
-        );
+        assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), before);
     }
 }
 #[test]
@@ -237,8 +192,7 @@ fn installed_overlay_laboratory_executes_actual_checker_refresh_clear_and_player
     let before = plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap();
     let m = r.h.app.lua_plugins.as_mut().unwrap();
     let prefs = &mut r.h.app.settings.lua_plugins;
-    m.install_example(crate::lua::examples::by_id(EX).unwrap(), prefs)
-        .unwrap();
+    m.install_example(crate::lua::examples::by_id(EX).unwrap(), prefs).unwrap();
     assert!(prefs.installed[EX].granted.is_empty());
     for c in ["ui.overlay", "project.read", "playback.read"] {
         m.set_granted(EX, c, true, prefs);
@@ -247,16 +201,7 @@ fn installed_overlay_laboratory_executes_actual_checker_refresh_clear_and_player
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         r.h.app.poll_lua_plugins(&r.h.ctx);
-        if r.h
-            .app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(EX)
-            .unwrap()
-            .status
-            == crate::lua::plugins::Status::Ready
-        {
+        if r.h.app.lua_plugins.as_ref().unwrap().plugin(EX).unwrap().status == crate::lua::plugins::Status::Ready {
             break;
         }
         assert!(Instant::now() < end);
@@ -264,15 +209,8 @@ fn installed_overlay_laboratory_executes_actual_checker_refresh_clear_and_player
     }
     run_plugin(&mut r, EX, "checker");
     frame(&mut r, 1280., 1.);
-    let v =
-        r.h.app
-            .lua_overlays
-            .views
-            .iter()
-            .find(|v| v.plugin == EX)
-            .unwrap();
-    let crate::lua::ui::schema::Primitive::Image { resource, .. } =
-        &v.frame.primitives.as_ref().unwrap().items[0]
+    let v = r.h.app.lua_overlays.views.iter().find(|v| v.plugin == EX).unwrap();
+    let crate::lua::ui::schema::Primitive::Image { resource, .. } = &v.frame.primitives.as_ref().unwrap().items[0]
     else {
         panic!("image guide")
     };
@@ -285,11 +223,7 @@ fn installed_overlay_laboratory_executes_actual_checker_refresh_clear_and_player
     assert!(r.h.app.lua_overlays.views.is_empty());
     run_plugin(&mut r, EX, "refresh");
     frame(&mut r, 1280., 1.);
-    assert_eq!(
-        resource.test_uploads(),
-        1,
-        "retained image reuses its native texture after stale view replacement"
-    );
+    assert_eq!(resource.test_uploads(), 1, "retained image reuses its native texture after stale view replacement");
     run_plugin(&mut r, EX, "clear_piano_roll");
     frame(&mut r, 1280., 1.);
     assert!(r.h.app.lua_overlays.views.is_empty());
@@ -303,21 +237,14 @@ fn installed_overlay_laboratory_executes_actual_checker_refresh_clear_and_player
     run_plugin(&mut r, EX, "clear_player");
     frame(&mut r, 1280., 1.);
     assert!(r.h.app.lua_overlays.views.is_empty());
-    r.h.app
-        .lua_plugins
-        .as_mut()
-        .unwrap()
-        .set_enabled(EX, false, &mut r.h.app.settings.lua_plugins);
+    r.h.app.lua_plugins.as_mut().unwrap().set_enabled(EX, false, &mut r.h.app.settings.lua_plugins);
     let end = Instant::now() + Duration::from_secs(5);
     while resource.alive() {
         r.h.app.poll_lua_plugins(&r.h.ctx);
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-        before
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), before);
 }
 
 #[test]
@@ -330,14 +257,10 @@ fn native_image_upload_allowance_is_shared_across_surfaces_panels_and_layout_pas
         passes += 1;
         r.h.app.reset_lua_upload_budget(ui.ctx());
         if passes == 1 {
-            assert_eq!(
-                r.h.app.lua_upload_pixels,
-                crate::lua::ui::images::MAX_UPLOAD_PIXELS
-            );
+            assert_eq!(r.h.app.lua_upload_pixels, crate::lua::ui::images::MAX_UPLOAD_PIXELS);
             frame_id = r.h.app.lua_upload_frame;
             r.h.app.lua_upload_pixels = 7;
-            ui.ctx()
-                .request_discard("verify one upload allowance across native layout passes");
+            ui.ctx().request_discard("verify one upload allowance across native layout passes");
         } else {
             assert_eq!(r.h.app.lua_upload_frame, frame_id);
             assert_eq!(r.h.app.lua_upload_pixels, 7);
@@ -350,10 +273,7 @@ fn native_image_upload_allowance_is_shared_across_surfaces_panels_and_layout_pas
     let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
         r.h.app.reset_lua_upload_budget(ui.ctx());
         assert_ne!(r.h.app.lua_upload_frame, frame_id);
-        assert_eq!(
-            r.h.app.lua_upload_pixels,
-            crate::lua::ui::images::MAX_UPLOAD_PIXELS
-        );
+        assert_eq!(r.h.app.lua_upload_pixels, crate::lua::ui::images::MAX_UPLOAD_PIXELS);
     });
 }
 
@@ -364,11 +284,7 @@ fn native_global_eight_frame_limit_refuses_whole_batch_without_partial_replaceme
     for _ in 0..3 {
         r.frame(1280., 1.);
     }
-    let ids = [
-        "test.overlay.first",
-        "test.overlay.second",
-        "test.overlay.third",
-    ];
+    let ids = ["test.overlay.first", "test.overlay.second", "test.overlay.third"];
     for (i, id) in ids.iter().enumerate() {
         let source = r.root.join(format!("capacity-{i}"));
         std::fs::create_dir_all(&source).unwrap();
@@ -386,14 +302,7 @@ fn native_global_eight_frame_limit_refuses_whole_batch_without_partial_replaceme
     loop {
         r.h.app.poll_lua_plugins(&r.h.ctx);
         if ids.iter().all(|id| {
-            r.h.app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(id)
-                .unwrap()
-                .status
-                == crate::lua::plugins::Status::Ready
+            r.h.app.lua_plugins.as_ref().unwrap().plugin(id).unwrap().status == crate::lua::plugins::Status::Ready
         }) {
             break;
         }
@@ -405,41 +314,27 @@ fn native_global_eight_frame_limit_refuses_whole_batch_without_partial_replaceme
         frame(&mut r, 1280., 1.);
     }
     assert_eq!(r.h.app.lua_overlays.views.len(), 8);
-    let original = std::sync::Arc::clone(
-        &r.h.app
-            .lua_overlays
-            .views
-            .iter()
-            .find(|v| v.plugin == ids[2])
-            .unwrap()
-            .frame,
-    );
+    let original =
+        std::sync::Arc::clone(&r.h.app.lua_overlays.views.iter().find(|v| v.plugin == ids[2]).unwrap().frame);
     run_plugin(&mut r, ids[2], "count4");
     frame(&mut r, 1280., 1.);
     assert_eq!(r.h.app.lua_overlays.views.len(), 8);
-    let third =
-        r.h.app
-            .lua_overlays
-            .views
-            .iter()
-            .filter(|v| v.plugin == ids[2])
-            .collect::<Vec<_>>();
+    let third = r.h.app.lua_overlays.views.iter().filter(|v| v.plugin == ids[2]).collect::<Vec<_>>();
     assert_eq!(third.len(), 1);
-    assert!(
-        std::sync::Arc::ptr_eq(&third[0].frame, &original),
-        "whole refused batch leaves prior frame intact"
-    );
+    assert!(std::sync::Arc::ptr_eq(&third[0].frame, &original), "whole refused batch leaves prior frame intact");
 }
 
 fn install_source(r: &mut Rig, id: &str, caps: &[&str], source: &str) {
     let dir = r.root.join(id);
     std::fs::create_dir_all(&dir).unwrap();
-    let names = caps
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<_>>()
-        .join(",");
-    std::fs::write(dir.join("plum-plugin.toml"),format!("id=\"{id}\"\nname=\"Surface observer fixture\"\nversion=\"0.2\"\napi=\"0.2\"\ncapabilities=[{names}]\n")).unwrap();
+    let names = caps.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(",");
+    std::fs::write(
+        dir.join("plum-plugin.toml"),
+        format!(
+            "id=\"{id}\"\nname=\"Surface observer fixture\"\nversion=\"0.2\"\napi=\"0.2\"\ncapabilities=[{names}]\n"
+        ),
+    )
+    .unwrap();
     std::fs::write(dir.join("main.lua"), source).unwrap();
     let m = r.h.app.lua_plugins.as_mut().unwrap();
     let prefs = &mut r.h.app.settings.lua_plugins;
@@ -451,16 +346,7 @@ fn install_source(r: &mut Rig, id: &str, caps: &[&str], source: &str) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         r.h.app.poll_lua_plugins(&r.h.ctx);
-        if r.h
-            .app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(id)
-            .unwrap()
-            .status
-            == crate::lua::plugins::Status::Ready
-        {
+        if r.h.app.lua_plugins.as_ref().unwrap().plugin(id).unwrap().status == crate::lua::plugins::Status::Ready {
             break;
         }
         assert!(Instant::now() < end);
@@ -521,13 +407,7 @@ fn player_only_surface_observer_receives_authorized_root_free_geometry_and_trans
     frame_until(&mut r, "Player-only actual native observed overlay", |r| {
         r.h.app.lua_overlays.views.iter().any(|v| v.plugin == OBS)
     });
-    let v =
-        r.h.app
-            .lua_overlays
-            .views
-            .iter()
-            .find(|v| v.plugin == OBS)
-            .unwrap();
+    let v = r.h.app.lua_overlays.views.iter().find(|v| v.plugin == OBS).unwrap();
     assert_eq!(v.frame.view.facts.index(), 1);
     r.h.app.settings.player.enabled = false;
     r.h.app.main_view = MainView::TrackList;
@@ -535,16 +415,11 @@ fn player_only_surface_observer_receives_authorized_root_free_geometry_and_trans
     assert!(r.h.app.lua_overlays.views.is_empty());
     let p = r.h.app.lua_plugins.as_ref().unwrap().plugin(OBS).unwrap();
     assert!(
-        !p.log
-            .lines()
-            .any(|l| l.level == crate::lua::plugins::Level::Error),
+        !p.log.lines().any(|l| l.level == crate::lua::plugins::Level::Error),
         "{:?}",
         p.log.lines().map(|l| l.text.clone()).collect::<Vec<_>>()
     );
-    assert_eq!(
-        plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-        before
-    );
+    assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), before);
 }
 #[test]
 fn native_view_change_cancels_running_geometry_without_pausing_later_surface_delivery() {
@@ -571,42 +446,19 @@ fn native_view_change_cancels_running_geometry_without_pausing_later_surface_del
     "#,
     );
     frame_until(&mut r, "first callback reports captured geometry", |r| {
-        r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(OBS)
-            .unwrap()
-            .progress()
-            .is_some_and(|p| p.fraction == Some(0.25))
+        r.h.app.lua_plugins.as_ref().unwrap().plugin(OBS).unwrap().progress().is_some_and(|p| p.fraction == Some(0.25))
     });
     let old = r.h.app.lua_view_snapshots()[0].unwrap();
     r.h.app.roll.view.time.zoom_around(100., 1.);
-    frame_until(
-        &mut r,
-        "new callback publishes after native stale cancellation",
-        |r| r.h.app.lua_overlays.views.iter().any(|v| v.plugin == OBS),
-    );
+    frame_until(&mut r, "new callback publishes after native stale cancellation", |r| {
+        r.h.app.lua_overlays.views.iter().any(|v| v.plugin == OBS)
+    });
     let current = r.h.app.lua_view_snapshots()[0].unwrap();
     assert!(current.revision > old.revision);
-    let v =
-        r.h.app
-            .lua_overlays
-            .views
-            .iter()
-            .find(|v| v.plugin == OBS)
-            .unwrap();
+    let v = r.h.app.lua_overlays.views.iter().find(|v| v.plugin == OBS).unwrap();
     assert_eq!(v.frame.view, current);
     assert!(
-        !r.h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(OBS)
-            .unwrap()
-            .log
-            .lines()
-            .any(|l| l.text.contains("paused")),
+        !r.h.app.lua_plugins.as_ref().unwrap().plugin(OBS).unwrap().log.lines().any(|l| l.text.contains("paused")),
         "stale cancellation is not observer failure"
     );
 }
@@ -623,21 +475,13 @@ fn official_authored_automatic_refresh_reuses_guide_after_zoom_in_both_key_modes
         let before = plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap();
         let m = r.h.app.lua_plugins.as_mut().unwrap();
         let prefs = &mut r.h.app.settings.lua_plugins;
-        m.install_example(crate::lua::examples::by_id(EX).unwrap(), prefs)
-            .unwrap();
+        m.install_example(crate::lua::examples::by_id(EX).unwrap(), prefs).unwrap();
         for cap in ["ui.overlay", "project.read", "playback.read"] {
             m.set_granted(EX, cap, true, prefs);
         }
         m.set_enabled(EX, true, prefs);
         frame_until(&mut r, "official example ready", |r| {
-            r.h.app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(EX)
-                .unwrap()
-                .status
-                == crate::lua::plugins::Status::Ready
+            r.h.app.lua_plugins.as_ref().unwrap().plugin(EX).unwrap().status == crate::lua::plugins::Status::Ready
         });
         run_plugin(&mut r, EX, "checker");
         frame(&mut r, 1280., 1.);
@@ -651,34 +495,20 @@ fn official_authored_automatic_refresh_reuses_guide_after_zoom_in_both_key_modes
                 .iter()
                 .find(|v| v.plugin == EX)
                 .and_then(|v| {
-                    v.frame
-                        .primitives
-                        .as_ref()
-                        .unwrap()
-                        .items
-                        .iter()
-                        .find_map(|p| {
-                            if let crate::lua::ui::schema::Primitive::Image { resource, .. } = p {
-                                Some(std::sync::Arc::clone(resource))
-                            } else {
-                                None
-                            }
-                        })
+                    v.frame.primitives.as_ref().unwrap().items.iter().find_map(|p| {
+                        if let crate::lua::ui::schema::Primitive::Image { resource, .. } = p {
+                            Some(std::sync::Arc::clone(resource))
+                        } else {
+                            None
+                        }
+                    })
                 })
                 .unwrap();
         r.h.app.roll.view.time.zoom_around(100., 1.);
         r.h.app.roll.view.pitch.scroll_rows += 0.5;
-        frame_until(
-            &mut r,
-            "author automatically republishes the current zoomed guide",
-            |r| {
-                r.h.app
-                    .lua_overlays
-                    .views
-                    .iter()
-                    .any(|v| v.plugin == EX && v.frame.view.revision > initial.revision)
-            },
-        );
+        frame_until(&mut r, "author automatically republishes the current zoomed guide", |r| {
+            r.h.app.lua_overlays.views.iter().any(|v| v.plugin == EX && v.frame.view.revision > initial.revision)
+        });
         assert_eq!(image.test_uploads(), 1);
         assert!(image.alive());
         run_plugin(&mut r, EX, "clear_piano_roll");
@@ -689,10 +519,7 @@ fn official_authored_automatic_refresh_reuses_guide_after_zoom_in_both_key_modes
             frame(&mut r, 1280., 1.);
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(
-            r.h.app.lua_overlays.views.is_empty(),
-            "clear also disables the author's auto-guide mode"
-        );
+        assert!(r.h.app.lua_overlays.views.is_empty(), "clear also disables the author's auto-guide mode");
         r.h.app.settings.player.enabled = true;
         for _ in 0..3 {
             r.frame(1280., 1.);
@@ -701,35 +528,28 @@ fn official_authored_automatic_refresh_reuses_guide_after_zoom_in_both_key_modes
         frame(&mut r, 1280., 1.);
         let first_player = r.h.app.lua_view_snapshots()[1].unwrap();
         r.h.app.settings.player.fall_seconds += 1.;
-        frame_until(
-            &mut r,
-            "Player source change refreshes the author's captured readout",
-            |r| {
-                r.h.app.lua_overlays.views.iter().any(|v| {
-                    v.plugin == EX
-                        && v.frame.view.facts.index() == 1
-                        && v.frame.view.revision > first_player.revision
-                })
-            },
-        );
+        frame_until(&mut r, "Player source change refreshes the author's captured readout", |r| {
+            r.h.app.lua_overlays.views.iter().any(|v| {
+                v.plugin == EX && v.frame.view.facts.index() == 1 && v.frame.view.revision > first_player.revision
+            })
+        });
         let o = r.h.app.open.as_ref().unwrap();
         r.h.app.transport.seek(1234, &o.doc, o.generation);
-        frame_until(
-            &mut r,
-            "transport-only source refresh updates the current Player overlay",
-            |r| {
-                r.h.app.lua_overlays.views.iter().filter(|v|v.plugin==EX && v.frame.view.facts.index()==1).any(|v|v.frame.primitives.as_ref().unwrap().items.iter().any(|p|matches!(p,crate::lua::ui::schema::Primitive::Text{text,..} if text.contains("tick 1234"))))
-            },
-        );
-        assert_eq!(
-            plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(),
-            before
-        );
+        frame_until(&mut r, "transport-only source refresh updates the current Player overlay", |r| {
+            r.h.app.lua_overlays.views.iter().filter(|v| v.plugin == EX && v.frame.view.facts.index() == 1).any(|v| {
+                v.frame
+                    .primitives
+                    .as_ref()
+                    .unwrap()
+                    .items
+                    .iter()
+                    .any(|p| matches!(p,crate::lua::ui::schema::Primitive::Text{text,..} if text.contains("tick 1234")))
+            })
+        });
+        assert_eq!(plumspirit_engine::midi::export_to_bytes(r.h.doc()).unwrap(), before);
         let p = r.h.app.lua_plugins.as_ref().unwrap().plugin(EX).unwrap();
         assert!(
-            !p.log
-                .lines()
-                .any(|l| l.level == crate::lua::plugins::Level::Error),
+            !p.log.lines().any(|l| l.level == crate::lua::plugins::Level::Error),
             "{:?}",
             p.log.lines().map(|l| l.text.clone()).collect::<Vec<_>>()
         );
@@ -785,10 +605,7 @@ fn pending_native_frame_defers_metadata_worker_and_hidden_surface_consumption_re
     assert!(m.publish_observation(
         Kind::SurfaceChanged,
         current.stamp,
-        Data::Surface {
-            index: 0,
-            view_revision: Some(current.revision)
-        }
+        Data::Surface { index: 0, view_revision: Some(current.revision) }
     ));
     let until = Instant::now() + Duration::from_millis(200);
     while Instant::now() < until {
@@ -796,23 +613,14 @@ fn pending_native_frame_defers_metadata_worker_and_hidden_surface_consumption_re
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(
-        !m.plugin(OBS)
-            .unwrap()
-            .log
-            .lines()
-            .any(|l| l.text.contains("EVENT_AFTER_CONSUME")),
+        !m.plugin(OBS).unwrap().log.lines().any(|l| l.text.contains("EVENT_AFTER_CONSUME")),
         "metadata cannot race an unconsumed command frame"
     );
     assert!(m.poll_overlay_request().is_some());
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         m.poll(&prefs);
-        if m.plugin(OBS)
-            .unwrap()
-            .log
-            .lines()
-            .any(|l| l.text.contains("EVENT_AFTER_CONSUME"))
-        {
+        if m.plugin(OBS).unwrap().log.lines().any(|l| l.text.contains("EVENT_AFTER_CONSUME")) {
             break;
         }
         assert!(Instant::now() < end);
@@ -828,21 +636,17 @@ fn pending_native_frame_defers_metadata_worker_and_hidden_surface_consumption_re
         std::thread::sleep(Duration::from_millis(2));
     }
     r.h.app.main_view = MainView::TrackList;
-    frame_until(
-        &mut r,
-        "hidden surface drops/acknowledges stale submission and delivers metadata",
-        |r| {
-            r.h.app
-                .lua_plugins
-                .as_ref()
-                .unwrap()
-                .plugin(OBS)
-                .unwrap()
-                .log
-                .lines()
-                .any(|l| l.text.contains("SURFACE_HIDDEN"))
-        },
-    );
+    frame_until(&mut r, "hidden surface drops/acknowledges stale submission and delivers metadata", |r| {
+        r.h.app
+            .lua_plugins
+            .as_ref()
+            .unwrap()
+            .plugin(OBS)
+            .unwrap()
+            .log
+            .lines()
+            .any(|l| l.text.contains("SURFACE_HIDDEN"))
+    });
     assert!(r.h.app.lua_overlays.views.is_empty());
     assert!(
         !r.h.app

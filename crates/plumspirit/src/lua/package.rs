@@ -1,8 +1,6 @@
-//! Plugin packages (B1-0037, `docs/LUA_API.md` "Plugins"): the
-//! `plum-plugin.toml` manifest, safe file names, and the plugin store
-//! (install from a local folder or a single `.lua` file, update, remove,
-//! scan). Nothing is ever fetched from the network; every install is a user
-//! action on a local file.
+//! Plugin packages (B1-0037, `docs/LUA_API.md` "Plugins"): the `plum-plugin.toml` manifest, safe file names, and the
+//! plugin store (install from a local folder or a single `.lua` file, update, remove, scan). Nothing is ever fetched
+//! from the network; every install is a user action on a local file.
 //!
 //! A package is a folder:
 //!
@@ -59,9 +57,7 @@ impl Origin {
     }
 
     pub fn parse(s: &str) -> Option<Origin> {
-        [Origin::LocalFolder, Origin::LocalFile, Origin::Example]
-            .into_iter()
-            .find(|o| o.key() == s)
+        [Origin::LocalFolder, Origin::LocalFile, Origin::Example].into_iter().find(|o| o.key() == s)
     }
 
     /// The label the Plugins window shows.
@@ -77,8 +73,7 @@ impl Origin {
 /// A parsed, checked `plum-plugin.toml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
-    /// Stable id: 3 – 64 characters `a-z 0-9 . _ -`, starting with a letter
-    /// or digit (`com.example.graph-shift`).
+    /// Stable id: 3 – 64 characters `a-z 0-9 . _ -`, starting with a letter or digit (`com.example.graph-shift`).
     pub id: String,
     pub name: String,
     /// The plugin's own version (`1.2.0`): numbers separated by dots.
@@ -93,54 +88,36 @@ pub struct Manifest {
     /// What it asks to be allowed (`project.read`, `notes.edit`, …). The
     /// user grants each one; nothing is granted by installing.
     pub capabilities: Vec<String>,
-    /// B1-0035: the layout of its settings (1 – 1,000,000; default 1).
-    /// Settings saved with a lower number pass through the plugin's
-    /// `migrate_config`.
+    /// B1-0035: the layout of its settings (1 – 1,000,000; default 1). Settings saved with a lower number pass through
+    /// the plugin's `migrate_config`.
     pub config_version: u64,
     pub service_dependencies: Vec<super::service_calls::Dependency>,
 }
 
 impl Manifest {
-    /// Parses and checks a manifest; every refusal is a sentence naming the
-    /// line or the key.
+    /// Parses and checks a manifest; every refusal is a sentence naming the line or the key.
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let kv = parse_toml_subset(text)?;
-        let get =
-            |k: &str| -> Option<&TomlValue> { kv.iter().find(|(n, _)| n == k).map(|(_, v)| v) };
+        let get = |k: &str| -> Option<&TomlValue> { kv.iter().find(|(n, _)| n == k).map(|(_, v)| v) };
         let string = |k: &str, required: bool| -> Result<String, String> {
             match get(k) {
                 Some(TomlValue::Str(s)) => Ok(s.clone()),
-                Some(_) => Err(format!(
-                    "{MANIFEST}: \u{201C}{k}\u{201D} must be a text in quotes."
-                )),
+                Some(_) => Err(format!("{MANIFEST}: \u{201C}{k}\u{201D} must be a text in quotes.")),
                 None if required => Err(format!("{MANIFEST}: \u{201C}{k}\u{201D} is missing.")),
                 None => Ok(String::new()),
             }
         };
         let known = [
-            "id",
-            "name",
-            "version",
-            "api",
-            "entry",
-            "description",
-            "author",
-            "license",
-            "capabilities",
-            "config_version",
-            "service_dependencies",
+            "id", "name", "version", "api", "entry", "description", "author", "license", "capabilities",
+            "config_version", "service_dependencies",
         ];
         if let Some((k, _)) = kv.iter().find(|(k, _)| !known.contains(&k.as_str())) {
-            return Err(format!(
-                "{MANIFEST}: unknown key \u{201C}{k}\u{201D} (known: {}).",
-                known.join(", ")
-            ));
+            return Err(format!("{MANIFEST}: unknown key \u{201C}{k}\u{201D} (known: {}).", known.join(", ")));
         }
         let id = string("id", true)?;
         check_id(&id)?;
         let name = string("name", true)?;
-        if name.trim().is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control)
-        {
+        if name.trim().is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
             return Err(format!(
                 "{MANIFEST}: \u{201C}name\u{201D} must be 1 – 80 characters without control characters."
             ));
@@ -150,29 +127,17 @@ impl Manifest {
         let api_text = string("api", true)?;
         let api = parse_api(&api_text)?;
         let entry = string("entry", false)?;
-        let entry = if entry.is_empty() {
-            "main.lua".to_owned()
-        } else {
-            entry
-        };
+        let entry = if entry.is_empty() { "main.lua".to_owned() } else { entry };
         safe_relative(&entry)?;
         if !entry.to_ascii_lowercase().ends_with(".lua") {
-            return Err(format!(
-                "{MANIFEST}: the entry script must be a .lua file (it is {entry})."
-            ));
+            return Err(format!("{MANIFEST}: the entry script must be a .lua file (it is {entry})."));
         }
         let description = string("description", false)?;
         let author = string("author", false)?;
         let license = string("license", false)?;
-        for (k, v, max) in [
-            ("description", &description, 2000),
-            ("author", &author, 200),
-            ("license", &license, 200),
-        ] {
+        for (k, v, max) in [("description", &description, 2000), ("author", &author, 200), ("license", &license, 200)] {
             if v.chars().count() > max {
-                return Err(format!(
-                    "{MANIFEST}: \u{201C}{k}\u{201D} is longer than {max} characters."
-                ));
+                return Err(format!("{MANIFEST}: \u{201C}{k}\u{201D} is longer than {max} characters."));
             }
         }
         let capabilities = match get("capabilities") {
@@ -181,8 +146,7 @@ impl Manifest {
                 let mut seen = BTreeSet::new();
                 for c in l {
                     if super::Capability::parse(c).is_none() {
-                        let names: Vec<&str> =
-                            super::Capability::ALL.iter().map(|c| c.name()).collect();
+                        let names: Vec<&str> = super::Capability::ALL.iter().map(|c| c.name()).collect();
                         return Err(format!(
                             "{MANIFEST}: unknown capability \u{201C}{c}\u{201D} (known: {}).",
                             names.join(", ")
@@ -216,10 +180,7 @@ impl Manifest {
                     let dep = super::service_calls::Dependency::parse(value)
                         .map_err(|e| format!("{MANIFEST}: service_dependencies: {e}"))?;
                     if !seen.insert(dep.namespace.clone()) {
-                        return Err(format!(
-                            "{MANIFEST}: duplicate service dependency {}",
-                            dep.namespace
-                        ));
+                        return Err(format!("{MANIFEST}: duplicate service dependency {}", dep.namespace));
                     }
                     deps.push(dep);
                 }
@@ -232,9 +193,7 @@ impl Manifest {
             }
         };
         if !service_dependencies.is_empty() && api < (0, 2) {
-            return Err(format!(
-                "{MANIFEST}: service dependencies require API0.2 or newer."
-            ));
+            return Err(format!("{MANIFEST}: service dependencies require API0.2 or newer."));
         }
         Ok(Manifest {
             id,
@@ -282,18 +241,13 @@ impl Manifest {
             self.config_version
         );
         if !self.service_dependencies.is_empty() {
-            let deps: Vec<_> = self
-                .service_dependencies
-                .iter()
-                .map(|d| q(&d.text()))
-                .collect();
+            let deps: Vec<_> = self.service_dependencies.iter().map(|d| q(&d.text())).collect();
             text.push_str(&format!("service_dependencies = [{}]\n", deps.join(", ")));
         }
         text
     }
 
-    /// Whether this PlumSpirit's API can run it: same major, equal or later
-    /// minor. `Err` is the sentence shown.
+    /// Whether this PlumSpirit's API can run it: same major, equal or later minor. `Err` is the sentence shown.
     pub fn compatible(&self) -> Result<(), String> {
         let (a, b, _) = super::API_VERSION;
         if self.api.0 == a && self.api.1 <= b {
@@ -311,13 +265,10 @@ impl Manifest {
     }
 }
 
-/// A plugin id: `a-z 0-9 . _ -`, 3 – 64 characters, starting with a letter
-/// or digit, no `..`.
+/// A plugin id: `a-z 0-9 . _ -`, 3 – 64 characters, starting with a letter or digit, no `..`.
 pub fn check_id(id: &str) -> Result<(), String> {
     let ok = (3..=64).contains(&id.len())
-        && id.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-'
-        })
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-')
         && id.as_bytes()[0].is_ascii_alphanumeric()
         && !id.contains("..")
         && !id.ends_with('.');
@@ -333,25 +284,12 @@ pub fn check_id(id: &str) -> Result<(), String> {
 fn check_version(v: &str) -> Result<(), String> {
     let parts: Vec<&str> = v.split('.').collect();
     if (1..=4).contains(&parts.len())
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
+        && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
     {
         Ok(())
     } else {
-        Err(format!(
-            "{MANIFEST}: the version \u{201C}{v}\u{201D} must be numbers separated by dots, like 1.0.2."
-        ))
+        Err(format!("{MANIFEST}: the version \u{201C}{v}\u{201D} must be numbers separated by dots, like 1.0.2."))
     }
-}
-
-/// `1.2.10` as numbers for comparisons (missing parts are 0).
-pub fn version_key(v: &str) -> [u64; 4] {
-    let mut k = [0u64; 4];
-    for (i, p) in v.split('.').take(4).enumerate() {
-        k[i] = p.parse().unwrap_or(0);
-    }
-    k
 }
 
 fn parse_api(t: &str) -> Result<(u32, u32), String> {
@@ -371,32 +309,23 @@ fn parse_api(t: &str) -> Result<(u32, u32), String> {
     }
 }
 
-/// A file or folder name inside a package, checked for every system
-/// PlumSpirit runs on.
+/// A file or folder name inside a package, checked for every system PlumSpirit runs on.
 pub(super) fn safe_component(c: &str) -> Result<(), String> {
     const RESERVED: [&str; 22] = [
-        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-        "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1",
+        "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
     ];
-    let stem = c
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_lowercase();
+    let stem = c.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
     let bad = c.is_empty()
         || c.len() > 120
         || c == "."
         || c == ".."
         || c.ends_with('.')
         || c.ends_with(' ')
-        || c.chars()
-            .any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
+        || c.chars().any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
         || RESERVED.contains(&stem.as_str());
     if bad {
-        Err(format!(
-            "The name \u{201C}{c}\u{201D} cannot be used inside a plugin (reserved or unsafe characters)."
-        ))
+        Err(format!("The name \u{201C}{c}\u{201D} cannot be used inside a plugin (reserved or unsafe characters)."))
     } else {
         Ok(())
     }
@@ -409,22 +338,16 @@ pub fn safe_relative(p: &str) -> Result<PathBuf, String> {
         return Err("An empty path cannot be used inside a plugin.".into());
     }
     if p.starts_with('/') || p.starts_with('\\') || p.contains(':') {
-        return Err(format!(
-            "\u{201C}{p}\u{201D} is not inside the plugin's folder (absolute paths are refused)."
-        ));
+        return Err(format!("\u{201C}{p}\u{201D} is not inside the plugin's folder (absolute paths are refused)."));
     }
     let parts: Vec<&str> = p.split(['/', '\\']).collect();
     if parts.len() > MAX_DEPTH {
-        return Err(format!(
-            "\u{201C}{p}\u{201D} is nested deeper than {MAX_DEPTH} folders."
-        ));
+        return Err(format!("\u{201C}{p}\u{201D} is nested deeper than {MAX_DEPTH} folders."));
     }
     let mut out = PathBuf::new();
     for c in parts {
         if c == ".." {
-            return Err(format!(
-                "\u{201C}{p}\u{201D} leaves the plugin's folder (\u{201C}..\u{201D} is refused)."
-            ));
+            return Err(format!("\u{201C}{p}\u{201D} leaves the plugin's folder (\u{201C}..\u{201D} is refused)."));
         }
         safe_component(c)?;
         out.push(c);
@@ -440,9 +363,8 @@ enum TomlValue {
     Other,
 }
 
-/// The subset of TOML a manifest uses: `key = "text"`, `key = ["a", "b"]`
-/// (one line), numbers / booleans (accepted, unused), `#` comments. Tables
-/// are refused (the manifest is flat).
+/// The subset of TOML a manifest uses: `key = "text"`, `key = ["a", "b"]` (one line), numbers / booleans (accepted,
+/// unused), `#` comments. Tables are refused (the manifest is flat).
 fn parse_toml_subset(text: &str) -> Result<Vec<(String, TomlValue)>, String> {
     let mut out: Vec<(String, TomlValue)> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
@@ -460,19 +382,11 @@ fn parse_toml_subset(text: &str) -> Result<Vec<(String, TomlValue)>, String> {
             return Err(format!("{MANIFEST}, line {line_no}: expected key = value."));
         };
         let key = line[..eq].trim();
-        if key.is_empty()
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        {
-            return Err(format!(
-                "{MANIFEST}, line {line_no}: \u{201C}{key}\u{201D} is not a valid key."
-            ));
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            return Err(format!("{MANIFEST}, line {line_no}: \u{201C}{key}\u{201D} is not a valid key."));
         }
         if out.iter().any(|(k, _)| k == key) {
-            return Err(format!(
-                "{MANIFEST}, line {line_no}: \u{201C}{key}\u{201D} is given twice."
-            ));
+            return Err(format!("{MANIFEST}, line {line_no}: \u{201C}{key}\u{201D} is given twice."));
         }
         let rest = line[eq + 1..].trim();
         let (value, after) = if rest.starts_with('"') {
@@ -511,9 +425,7 @@ fn parse_toml_subset(text: &str) -> Result<Vec<(String, TomlValue)>, String> {
         };
         let after = after.trim();
         if !after.is_empty() && !after.starts_with('#') {
-            return Err(format!(
-                "{MANIFEST}, line {line_no}: unexpected text after the value."
-            ));
+            return Err(format!("{MANIFEST}, line {line_no}: unexpected text after the value."));
         }
         out.push((key.to_owned(), value));
     }
@@ -541,9 +453,7 @@ fn parse_string(s: &str, line_no: usize) -> Result<(String, &str), String> {
             c => out.push(c),
         }
     }
-    Err(format!(
-        "{MANIFEST}, line {line_no}: a text is not closed with a quote."
-    ))
+    Err(format!("{MANIFEST}, line {line_no}: a text is not closed with a quote."))
 }
 
 /// An installed package found in the store.
@@ -551,13 +461,11 @@ fn parse_string(s: &str, line_no: usize) -> Result<(String, &str), String> {
 pub struct Installed {
     pub dir: PathBuf,
     pub manifest: Result<Manifest, String>,
-    /// Changes when any file of the package changes (paths, sizes, times):
-    /// Refresh reloads a plugin whose stamp moved.
+    /// Changes when any file of the package changes (paths, sizes, times): Refresh reloads a plugin whose stamp moved.
     pub stamp: u64,
 }
 
-/// A fingerprint of a package folder's files (names, sizes, modification
-/// times), bounded like an install.
+/// A fingerprint of a package folder's files (names, sizes, modification times), bounded like an install.
 pub fn stamp(dir: &Path) -> u64 {
     // FNV-1a over the sorted entries.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -617,46 +525,26 @@ fn package_files(src: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
         entries.sort_by_key(fs::DirEntry::file_name);
         for e in entries {
             let name = e.file_name();
-            let name = name
-                .to_str()
-                .ok_or_else(|| "A file name in the plugin is not valid text.".to_owned())?
-                .to_owned();
+            let name =
+                name.to_str().ok_or_else(|| "A file name in the plugin is not valid text.".to_owned())?.to_owned();
             safe_component(&name)?;
-            let ft = e
-                .file_type()
-                .map_err(|err| format!("{name} could not be read ({err})."))?;
+            let ft = e.file_type().map_err(|err| format!("{name} could not be read ({err})."))?;
             let r = rel.join(&name);
             if ft.is_symlink() {
-                return Err(format!(
-                    "{} is a link; plugins may contain only plain files and folders.",
-                    r.display()
-                ));
+                return Err(format!("{} is a link; plugins may contain only plain files and folders.", r.display()));
             } else if ft.is_dir() {
                 if depth + 1 >= MAX_DEPTH {
-                    return Err(format!(
-                        "{} is nested deeper than {MAX_DEPTH} folders.",
-                        r.display()
-                    ));
+                    return Err(format!("{} is nested deeper than {MAX_DEPTH} folders.", r.display()));
                 }
                 stack.push((r, depth + 1));
             } else if ft.is_file() {
-                let len = e
-                    .metadata()
-                    .map_err(|err| format!("{name} could not be read ({err})."))?
-                    .len();
+                let len = e.metadata().map_err(|err| format!("{name} could not be read ({err})."))?.len();
                 if len > MAX_FILE_BYTES {
-                    return Err(format!(
-                        "{} is larger than {} MB.",
-                        r.display(),
-                        MAX_FILE_BYTES / (1024 * 1024)
-                    ));
+                    return Err(format!("{} is larger than {} MB.", r.display(), MAX_FILE_BYTES / (1024 * 1024)));
                 }
                 total += len;
                 if total > MAX_PACKAGE_BYTES {
-                    return Err(format!(
-                        "The plugin is larger than {} MB.",
-                        MAX_PACKAGE_BYTES / (1024 * 1024)
-                    ));
+                    return Err(format!("The plugin is larger than {} MB.", MAX_PACKAGE_BYTES / (1024 * 1024)));
                 }
                 out.push((r, e.path()));
                 if out.len() > MAX_FILES {
@@ -672,23 +560,16 @@ fn package_files(src: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
 pub fn read_manifest(dir: &Path) -> Result<Manifest, String> {
     let path = dir.join(MANIFEST);
     let meta = fs::metadata(&path).map_err(|_| {
-        format!(
-            "{} has no {MANIFEST}; a plugin folder needs one (see the Lua API reference).",
-            dir.display()
-        )
+        format!("{} has no {MANIFEST}; a plugin folder needs one (see the Lua API reference).", dir.display())
     })?;
     if meta.len() > MAX_MANIFEST_BYTES {
         return Err(format!("{MANIFEST} is larger than 64 KB."));
     }
-    let text =
-        fs::read_to_string(&path).map_err(|e| format!("{MANIFEST} could not be read ({e})."))?;
+    let text = fs::read_to_string(&path).map_err(|e| format!("{MANIFEST} could not be read ({e})."))?;
     let m = Manifest::parse(&text)?;
     let entry = dir.join(safe_relative(&m.entry)?);
     if !entry.is_file() {
-        return Err(format!(
-            "The entry script {} named in {MANIFEST} is not in the plugin's folder.",
-            m.entry
-        ));
+        return Err(format!("The entry script {} named in {MANIFEST} is not in the plugin's folder.", m.entry));
     }
     Ok(m)
 }
@@ -714,9 +595,8 @@ impl Store {
         Ok(self.root.join(id))
     }
 
-    /// Every package in the store, in id order; folders whose name starts
-    /// with a dot (staging) are skipped. A broken manifest is listed with its
-    /// error (the Plugins window shows it).
+    /// Every package in the store, in id order; folders whose name starts with a dot (staging) are skipped. A broken
+    /// manifest is listed with its error (the Plugins window shows it).
     pub fn scan(&self) -> Vec<Installed> {
         let Ok(rd) = fs::read_dir(&self.root) else {
             return Vec::new();
@@ -731,18 +611,11 @@ impl Store {
                     if dir.file_name().is_some_and(|n| n.to_string_lossy() == m.id) {
                         Ok(m)
                     } else {
-                        Err(format!(
-                            "The folder name does not match the plugin id \u{201C}{}\u{201D}.",
-                            m.id
-                        ))
+                        Err(format!("The folder name does not match the plugin id \u{201C}{}\u{201D}.", m.id))
                     }
                 });
                 let stamp = stamp(&dir);
-                Installed {
-                    dir,
-                    manifest,
-                    stamp,
-                }
+                Installed { dir, manifest, stamp }
             })
             .collect();
         out.sort_by(|a, b| a.dir.cmp(&b.dir));
@@ -751,16 +624,10 @@ impl Store {
 
     /// A fresh staging folder in the store.
     fn staging(&self, what: &str) -> Result<PathBuf, String> {
-        fs::create_dir_all(&self.root).map_err(|e| {
-            format!(
-                "The plugins folder {} could not be created ({e}).",
-                self.root.display()
-            )
-        })?;
+        fs::create_dir_all(&self.root)
+            .map_err(|e| format!("The plugins folder {} could not be created ({e}).", self.root.display()))?;
         for n in 0..10_000u32 {
-            let d = self
-                .root
-                .join(format!(".staging-{what}-{}-{n}", std::process::id()));
+            let d = self.root.join(format!(".staging-{what}-{}-{n}", std::process::id()));
             if fs::create_dir(&d).is_ok() {
                 return Ok(d);
             }
@@ -780,8 +647,7 @@ impl Store {
                 if let Some(parent) = to.parent() {
                     fs::create_dir_all(parent).map_err(|e| format!("Copying failed ({e})."))?;
                 }
-                fs::copy(from, &to)
-                    .map_err(|e| format!("{} could not be copied ({e}).", rel.display()))?;
+                fs::copy(from, &to).map_err(|e| format!("{} could not be copied ({e}).", rel.display()))?;
             }
             // The copy must read back as the same package.
             let again = read_manifest(&stage)?;
@@ -802,36 +668,22 @@ impl Store {
     /// lines comment `-- plum-capabilities: project.read, notes.edit`, and a
     /// manifest is written for it.
     pub fn install_file(&self, src: &Path, update: bool) -> Result<InstallReport, String> {
-        let name = src
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| "The file name is not valid text.".to_owned())?;
+        let name =
+            src.file_name().and_then(|n| n.to_str()).ok_or_else(|| "The file name is not valid text.".to_owned())?;
         safe_component(name)?;
         if !name.to_ascii_lowercase().ends_with(".lua") {
             return Err("Only .lua files can be installed as a single-file plugin.".into());
         }
-        let len = fs::metadata(src)
-            .map_err(|e| format!("{name} could not be read ({e})."))?
-            .len();
+        let len = fs::metadata(src).map_err(|e| format!("{name} could not be read ({e})."))?.len();
         if len > MAX_FILE_BYTES {
-            return Err(format!(
-                "{name} is larger than {} MB.",
-                MAX_FILE_BYTES / (1024 * 1024)
-            ));
+            return Err(format!("{name} is larger than {} MB.", MAX_FILE_BYTES / (1024 * 1024)));
         }
-        let text = fs::read_to_string(src)
-            .map_err(|e| format!("{name} could not be read as text ({e})."))?;
+        let text = fs::read_to_string(src).map_err(|e| format!("{name} could not be read as text ({e})."))?;
         let stem = &name[..name.len() - 4];
         let mut slug: String = stem
             .to_ascii_lowercase()
             .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else {
-                    '-'
-                }
-            })
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' })
             .collect();
         slug.truncate(40);
         let slug = slug.trim_matches('-').to_owned();
@@ -888,13 +740,7 @@ impl Store {
 
     /// Moves a checked staging folder into place (an update keeps the old
     /// folder until the new one is in place and restores it on failure).
-    fn commit(
-        &self,
-        stage: PathBuf,
-        manifest: Manifest,
-        files: usize,
-        update: bool,
-    ) -> Result<InstallReport, String> {
+    fn commit(&self, stage: PathBuf, manifest: Manifest, files: usize, update: bool) -> Result<InstallReport, String> {
         let dest = match self.dir_of(&manifest.id) {
             Ok(d) => d,
             Err(e) => {
@@ -913,15 +759,11 @@ impl Store {
                 ));
             }
             replaced = read_manifest(&dest).ok().map(|m| m.version);
-            let o = self
-                .root
-                .join(format!(".old-{}-{}", manifest.id, std::process::id()));
+            let o = self.root.join(format!(".old-{}-{}", manifest.id, std::process::id()));
             let _ = fs::remove_dir_all(&o);
             if let Err(e) = fs::rename(&dest, &o) {
                 let _ = fs::remove_dir_all(&stage);
-                return Err(format!(
-                    "The installed version could not be moved aside ({e}); nothing was changed."
-                ));
+                return Err(format!("The installed version could not be moved aside ({e}); nothing was changed."));
             }
             old = Some(o);
         } else if update {
@@ -936,19 +778,12 @@ impl Store {
                 let _ = fs::rename(o, &dest);
             }
             let _ = fs::remove_dir_all(&stage);
-            return Err(format!(
-                "The plugin could not be put in place ({e}); nothing was changed."
-            ));
+            return Err(format!("The plugin could not be put in place ({e}); nothing was changed."));
         }
         if let Some(o) = old {
             let _ = fs::remove_dir_all(o);
         }
-        Ok(InstallReport {
-            manifest,
-            dir: dest,
-            files,
-            replaced,
-        })
+        Ok(InstallReport { manifest, dir: dest, files, replaced })
     }
 
     /// Removes plugin `id` from the store.
@@ -958,9 +793,7 @@ impl Store {
             return Err(format!("\u{201C}{id}\u{201D} is not installed."));
         }
         // Move it aside first, so a half-deleted plugin is never scanned.
-        let gone = self
-            .root
-            .join(format!(".removed-{id}-{}", std::process::id()));
+        let gone = self.root.join(format!(".removed-{id}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&gone);
         fs::rename(&dir, &gone).map_err(|e| format!("The plugin could not be removed ({e})."))?;
         fs::remove_dir_all(&gone).map_err(|e| {
@@ -969,20 +802,5 @@ impl Store {
                 gone.display()
             )
         })
-    }
-
-    /// Reads a script of plugin `id` (`rel` checked: inside the package).
-    pub fn read_script(&self, id: &str, rel: &str) -> Result<String, String> {
-        let p = self.dir_of(id)?.join(safe_relative(rel)?);
-        let len = fs::metadata(&p)
-            .map_err(|_| format!("{rel} is not in the plugin's folder."))?
-            .len();
-        if len > MAX_FILE_BYTES {
-            return Err(format!(
-                "{rel} is larger than {} MB.",
-                MAX_FILE_BYTES / (1024 * 1024)
-            ));
-        }
-        fs::read_to_string(&p).map_err(|e| format!("{rel} could not be read ({e})."))
     }
 }

@@ -18,10 +18,7 @@ fn reserve(lua: &Lua, bytes: usize) -> mlua::Result<Reservation> {
 fn input_len(lua: &Lua, values: &Table) -> mlua::Result<usize> {
     let n = values.raw_len();
     if n == 0 || n > MAX_POINTS {
-        return Err(stop(
-            Category::Budget,
-            "Mathematics needs1–4096 input values.",
-        ));
+        return Err(stop(Category::Budget, "Mathematics needs1–4096 input values."));
     }
     array(lua, values, n)?;
     Ok(n)
@@ -35,9 +32,7 @@ fn word(v: Value, label: &str) -> mlua::Result<u64> {
 fn index(v: Value) -> mlua::Result<u64> {
     match v {
         Value::Integer(i) if i >= 0 => Ok(i as u64),
-        _ => Err(bad(
-            "Random indices must be exact nonnegative Lua integers.",
-        )),
+        _ => Err(bad("Random indices must be exact nonnegative Lua integers.")),
     }
 }
 fn distribution(v: Value) -> mlua::Result<Distribution> {
@@ -55,17 +50,11 @@ fn distribution(v: Value) -> mlua::Result<Distribution> {
         "gaussian" => Ok(Distribution::Gaussian),
         "triangular" => Ok(Distribution::Triangular),
         "exponential" => Ok(Distribution::Exponential),
-        _ => Err(bad(
-            "Random distribution must be uniform, gaussian, triangular or exponential.",
-        )),
+        _ => Err(bad("Random distribution must be uniform, gaussian, triangular or exponential.")),
     }
 }
 fn random_controlled(
-    lua: &Lua,
-    seed: Value,
-    indices: &Table,
-    options: Option<&Table>,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, seed: Value, indices: &Table, options: Option<&Table>, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     let seed = word(seed, "Random seed")?;
@@ -82,8 +71,7 @@ fn random_controlled(
     let n = input_len(lua, indices)?;
     let _workspace = reserve(lua, n * std::mem::size_of::<f64>() + 1024)?;
     let mut out = Vec::new();
-    out.try_reserve_exact(n)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded random values."))?;
+    out.try_reserve_exact(n).map_err(|_| stop(Category::Memory, "Cannot allocate bounded random values."))?;
     for i in 1..=n {
         if (i - 1).is_multiple_of(64) {
             check()?;
@@ -110,10 +98,7 @@ fn formula(v: Value, axis: &str) -> mlua::Result<Expr> {
     Expr::parse(&s.to_str()?).map_err(|e| bad(&format!("{axis} formula: {e}")))
 }
 fn formula_controlled(
-    lua: &Lua,
-    parameters: &Table,
-    options: &Table,
-    mut check: impl FnMut() -> mlua::Result<()>,
+    lua: &Lua, parameters: &Table, options: &Table, mut check: impl FnMut() -> mlua::Result<()>,
 ) -> mlua::Result<Table> {
     check()?;
     keys(options, &["x", "y"])?;
@@ -126,8 +111,7 @@ fn formula_controlled(
         return Err(stop(Category::Budget, "Formula work exceeds4194304nodes."));
     }
     let mut out = Vec::new();
-    out.try_reserve_exact(n)
-        .map_err(|_| stop(Category::Memory, "Cannot allocate bounded formula output."))?;
+    out.try_reserve_exact(n).map_err(|_| stop(Category::Memory, "Cannot allocate bounded formula output."))?;
     for i in 1..=n {
         if (i - 1).is_multiple_of(64) {
             check()?;
@@ -138,11 +122,7 @@ fn formula_controlled(
                 .map_err(|e| bad(&format!("{axis} formula at sample{i}: {e}")))
                 .and_then(|v| coordinate(Value::Number(v)))
         };
-        out.push(Pt {
-            x: eval(&x, "X")?,
-            y: eval(&y, "Y")?,
-            s: 0.,
-        });
+        out.push(Pt { x: eval(&x, "X")?, y: eval(&y, "Y")?, s: 0. });
     }
     check()?;
     columns(lua, &out)
@@ -151,20 +131,14 @@ pub(super) fn install(lua: &Lua, g: &Table) -> mlua::Result<()> {
     g.set("max_formula_work", MAX_FORMULA_WORK)?;
     g.set(
         "random_values",
-        lua.create_function(
-            |lua, (seed, indices, options): (Value, Table, Option<Table>)| {
-                random_controlled(lua, seed, &indices, options.as_ref(), || {
-                    crate::lua::notes::check_budget(lua)
-                })
-            },
-        )?,
+        lua.create_function(|lua, (seed, indices, options): (Value, Table, Option<Table>)| {
+            random_controlled(lua, seed, &indices, options.as_ref(), || crate::lua::notes::check_budget(lua))
+        })?,
     )?;
     g.set(
         "formula_points",
         lua.create_function(|lua, (parameters, options): (Table, Table)| {
-            formula_controlled(lua, &parameters, &options, || {
-                crate::lua::notes::check_budget(lua)
-            })
+            formula_controlled(lua, &parameters, &options, || crate::lua::notes::check_budget(lua))
         })?,
     )
 }

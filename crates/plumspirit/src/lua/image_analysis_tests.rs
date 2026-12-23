@@ -175,17 +175,8 @@ fn masks_share_native_and_creation_budgets_and_expire_eagerly() {
     )
     .unwrap();
     host.lua.gc_collect().unwrap();
-    assert_eq!(
-        budget.used(),
-        512,
-        "Only the retained expired mask cell remains"
-    );
-    assert_eq!(
-        host.run("expired-mask.lua", "kept_mask:pixel(0,0)")
-            .unwrap_err()
-            .category,
-        Category::Expired
-    );
+    assert_eq!(budget.used(), 512, "Only the retained expired mask cell remains");
+    assert_eq!(host.run("expired-mask.lua", "kept_mask:pixel(0,0)").unwrap_err().category, Category::Expired);
     host.lua.globals().set("kept_mask", Value::Nil).unwrap();
     host.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), 0);
@@ -223,14 +214,7 @@ fn masks_share_native_and_creation_budgets_and_expire_eagerly() {
 
 #[test]
 fn mask_tiles_and_histogram_workspace_stay_bounded() {
-    let host = Host::new(
-        Limits {
-            memory: 16 * 1024 * 1024,
-            ..Limits::default()
-        },
-        [],
-    )
-    .unwrap();
+    let host = Host::new(Limits { memory: 16 * 1024 * 1024, ..Limits::default() }, []).unwrap();
     host.run("mask-tiles.lua",r#"
         local image=plum.images.from_rgba(1024,1025,string.rep(string.char(255,255,255,128),1024*1025))
         local mask=image:mask{kind='luminance'}
@@ -309,7 +293,10 @@ fn region_count_and_native_workspace_caps_fail_without_partial_results() {
     host.lua.gc_collect().unwrap();
     assert_eq!(budget.used(), 0);
     let host = Host::new(Limits::default(), []).unwrap();
-    let error=host.run("region-count.lua",r#"
+    let error = host
+        .run(
+            "region-count.lua",
+            r#"
         local pixels={}
         for y=0,128 do for x=0,128 do pixels[#pixels+1]=string.char(0,0,0,(x+y)%2==0 and 255 or 0) end end
         checker=plum.images.from_rgba(129,129,table.concat(pixels)):mask{}
@@ -317,7 +304,9 @@ fn region_count_and_native_workspace_caps_fail_without_partial_results() {
         local connected=checker:regions{connectivity=8,max_regions=1}
         assert(#connected==1 and connected[1].count==8321)
         checker:regions{connectivity=4}
-    "#).unwrap_err();
+    "#,
+        )
+        .unwrap_err();
     assert_eq!(error.category, Category::Budget);
     assert!(error.message.contains("region count exceeded"));
     host.lua.gc_collect().unwrap();

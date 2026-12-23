@@ -1,35 +1,26 @@
-//! v1.0-beta1 (B1-0045 – B1-0048): Tools → Custom — note tools that Lua
-//! plugins declare, in a native PlumSpirit window built from their parameter
-//! schema (the same controls and curve editor as the built-in tools).
+//! v1.0-beta1 (B1-0045 – B1-0048): Tools → Custom — note tools that Lua plugins declare, in a native PlumSpirit window
+//! built from their parameter schema (the same controls and curve editor as the built-in tools).
 //!
-//! * **Preview** runs the tool on the plugin's worker against a snapshot of
-//!   the project and keeps its transactions; the Piano Roll draws the result
-//!   notes of the edited track or clip (the originals hidden), as for built-in
-//!   tools. Nothing in the document changes while previewing.
-//! * **Apply** applies exactly the previewed transactions through the undo
-//!   history (Preview = Apply; one Undo step). When no preview is current —
-//!   or the project changed since — the tool runs once more and its result
-//!   is applied.
+//! * **Preview** runs the tool on the plugin's worker against a snapshot of the project and keeps its transactions; the
+//!   Piano Roll draws the result notes of the edited track or clip (the originals hidden), as for built-in tools.
+//!   Nothing in the document changes while previewing.
+//! * **Apply** applies exactly the previewed transactions through the undo history (Preview = Apply; one Undo step).
+//!   When no preview is current — or the project changed since — the tool runs once more and its result is applied.
 //! * **Cancel** drops everything: the document was never touched.
-//! * Presets (`<settings>/presets/custom/<plugin>/<tool>/<name>.json`), Reset,
-//!   a seed dice and an optional shortcut per tool (refused when PlumSpirit
-//!   uses the chord).
+//! * Presets (`<settings>/presets/custom/<plugin>/<tool>/<name>.json`), Reset, a seed dice and an optional shortcut per
+//!   tool (refused when PlumSpirit uses the chord).
 
 use super::PlumSpiritApp;
+use super::lua_plugins_ui::Removal;
 use crate::lua::custom::{NoteFilter, ToolDecl, ToolParamKind, ToolValue, params_literal};
 use crate::lua::plugins::{Status, ToolJob};
 use crate::lua::tx::Commits;
 use crate::ui::status_bar::StatusKind;
 use egui::RichText;
 use plumspirit_engine::editor::NoteTarget;
-use plumspirit_engine::transform::TNote;
 use plumspirit_engine::transform::param::Curve;
 use serde_json::{Value as Json, json};
 use std::path::PathBuf;
-
-/// Preview result notes drawn at most (more: the window says so and Apply
-/// still works).
-pub const PREVIEW_NOTE_CAP: usize = 2_000_000;
 
 /// The kept result of a run for one set of inputs.
 pub struct ToolResultSlot {
@@ -37,11 +28,7 @@ pub struct ToolResultSlot {
     commits: Commits,
     target: NoteTarget,
     /// The result notes of `target`, sorted by start (drawn).
-    pub notes: Vec<TNote>,
-    pub max_dur: u64,
     pub rev: u64,
-    /// More than [`PREVIEW_NOTE_CAP`] notes: none are drawn.
-    pub too_many: bool,
 }
 
 /// An open custom tool window.
@@ -71,8 +58,7 @@ pub struct CustomToolSession {
     shortcut_msg: Option<String>,
 }
 
-/// The key a run depends on: parameters, project state, edited notes and
-/// their selection.
+/// The key a run depends on: parameters, project state, edited notes and their selection.
 fn inputs_key(params: &str, state: u64, target: NoteTarget, notes_rev: u64) -> String {
     format!("{params}|{state}|{target:?}|{notes_rev}")
 }
@@ -80,13 +66,7 @@ fn inputs_key(params: &str, state: u64, target: NoteTarget, notes_rev: u64) -> S
 /// Preset folder of one custom tool.
 fn preset_dir(config: Option<&std::path::Path>, plugin: &str, tool: &str) -> Option<PathBuf> {
     // Ids are checked (a - z, 0 - 9, '.', '_', '-'): safe folder names.
-    Some(
-        config?
-            .join("presets")
-            .join("custom")
-            .join(plugin)
-            .join(tool),
-    )
+    Some(config?.join("presets").join("custom").join(plugin).join(tool))
 }
 
 /// A preset name: 1 – 60 characters without path or reserved characters.
@@ -94,12 +74,13 @@ fn safe_preset_name(name: &str) -> Result<String, String> {
     let n = name.trim();
     if n.is_empty()
         || n.chars().count() > 60
-        || n.chars()
-            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+        || n.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
         || n.starts_with('.')
         || n.ends_with('.')
     {
-        return Err("A preset name is 1 – 60 characters without < > : \" / \\ | ? * or a leading / trailing dot.".into());
+        return Err(
+            "A preset name is 1 – 60 characters without < > : \" / \\ | ? * or a leading / trailing dot.".into()
+        );
     }
     Ok(n.to_owned())
 }
@@ -143,41 +124,24 @@ pub fn values_from_json(decl: &ToolDecl, j: &Json) -> (Vec<ToolValue>, Vec<Strin
     for (i, p) in decl.params.iter().enumerate() {
         let Some(v) = vals.get(&p.key) else { continue };
         let parsed: Option<ToolValue> = match &p.kind {
-            ToolParamKind::Int { min, max } => v
-                .as_i64()
-                .filter(|n| n >= min && n <= max)
-                .map(ToolValue::Int),
-            ToolParamKind::Float { min, max, .. } => v
-                .as_f64()
-                .filter(|f| f >= min && f <= max)
-                .map(ToolValue::Float),
+            ToolParamKind::Int { min, max } => v.as_i64().filter(|n| n >= min && n <= max).map(ToolValue::Int),
+            ToolParamKind::Float { min, max, .. } => v.as_f64().filter(|f| f >= min && f <= max).map(ToolValue::Float),
             ToolParamKind::Bool => v.as_bool().map(ToolValue::Bool),
-            ToolParamKind::Choice(c) => v
-                .as_str()
-                .and_then(|s| c.iter().position(|x| x == s))
-                .map(ToolValue::Choice),
-            ToolParamKind::Pitch => v
-                .as_i64()
-                .filter(|n| (0..=255).contains(n))
-                .map(ToolValue::Int),
-            ToolParamKind::Ticks { min, max } => v
-                .as_u64()
-                .filter(|n| n >= min && n <= max)
-                .map(|n| ToolValue::Int(n as i64)),
+            ToolParamKind::Choice(c) => v.as_str().and_then(|s| c.iter().position(|x| x == s)).map(ToolValue::Choice),
+            ToolParamKind::Pitch => v.as_i64().filter(|n| (0..=255).contains(n)).map(ToolValue::Int),
+            ToolParamKind::Ticks { min, max } => {
+                v.as_u64().filter(|n| n >= min && n <= max).map(|n| ToolValue::Int(n as i64))
+            }
             ToolParamKind::Seed => v.as_i64().map(ToolValue::Int),
-            ToolParamKind::Text { max_len, .. } => v
-                .as_str()
-                .filter(|s| s.chars().count() <= *max_len)
-                .map(|s| ToolValue::Text(s.to_owned())),
-            ToolParamKind::Color => serde_json::from_value::<[u8; 3]>(v.clone())
-                .ok()
-                .map(ToolValue::Color),
+            ToolParamKind::Text { max_len, .. } => {
+                v.as_str().filter(|s| s.chars().count() <= *max_len).map(|s| ToolValue::Text(s.to_owned()))
+            }
+            ToolParamKind::Color => serde_json::from_value::<[u8; 3]>(v.clone()).ok().map(ToolValue::Color),
             ToolParamKind::Curve => serde_json::from_value::<Vec<(f64, f64)>>(v.clone())
                 .ok()
                 .filter(|p| {
                     (2..=plumspirit_engine::transform::param::MAX_CURVE_POINTS).contains(&p.len())
-                        && p.iter()
-                            .all(|(x, y)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y))
+                        && p.iter().all(|(x, y)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y))
                 })
                 .map(|p| ToolValue::Curve(Curve::new(p))),
             ToolParamKind::Range { min, max } => serde_json::from_value::<(i64, i64)>(v.clone())
@@ -189,17 +153,11 @@ pub fn values_from_json(decl: &ToolDecl, j: &Json) -> (Vec<ToolValue>, Vec<Strin
                 .filter(|m| m.len() <= crate::lua::custom::MAX_MAP)
                 .map(ToolValue::Map),
             ToolParamKind::NoteFilter => {
-                let keys = v
-                    .get("keys")
-                    .and_then(|k| serde_json::from_value::<(u8, u8)>(k.clone()).ok());
-                let vel = v
-                    .get("velocity")
-                    .and_then(|k| serde_json::from_value::<(u8, u8)>(k.clone()).ok());
+                let keys = v.get("keys").and_then(|k| serde_json::from_value::<(u8, u8)>(k.clone()).ok());
+                let vel = v.get("velocity").and_then(|k| serde_json::from_value::<(u8, u8)>(k.clone()).ok());
                 let ch = v.get("channel").map(|c| c.as_u64().map(|c| c as u8));
                 match (keys, vel, ch) {
-                    (Some(k), Some(vl), ch)
-                        if k.0 <= k.1 && vl.0 <= vl.1 && vl.0 >= 1 && vl.1 <= 127 =>
-                    {
+                    (Some(k), Some(vl), ch) if k.0 <= k.1 && vl.0 <= vl.1 && vl.0 >= 1 && vl.1 <= 127 => {
                         Some(ToolValue::Filter(NoteFilter {
                             keys: k,
                             velocity: vl,
@@ -212,22 +170,14 @@ pub fn values_from_json(decl: &ToolDecl, j: &Json) -> (Vec<ToolValue>, Vec<Strin
         };
         match parsed {
             Some(pv) => out[i] = pv,
-            None => problems.push(format!(
-                "{} kept its default (the preset's value is not valid).",
-                p.label
-            )),
+            None => problems.push(format!("{} kept its default (the preset's value is not valid).", p.label)),
         }
     }
     (out, problems)
 }
 
 impl CustomToolSession {
-    fn new(
-        plugin: String,
-        plugin_name: String,
-        decl: ToolDecl,
-        config: Option<&std::path::Path>,
-    ) -> Self {
+    fn new(plugin: String, plugin_name: String, decl: ToolDecl, config: Option<&std::path::Path>) -> Self {
         let values = decl.defaults();
         let mut s = CustomToolSession {
             plugin,
@@ -257,17 +207,11 @@ impl CustomToolSession {
     }
 
     pub fn capture_mode(&self) -> Option<crate::piano_roll::CaptureMode> {
-        self.decl
-            .freehand
-            .then_some(crate::piano_roll::CaptureMode::FreehandOrdered)
+        self.decl.freehand.then_some(crate::piano_roll::CaptureMode::FreehandOrdered)
     }
     fn key_params(&self) -> String {
         let params = params_literal(&self.decl, &self.values);
-        if self.decl.freehand {
-            format!("{params}|stroke:{}", self.stroke_rev)
-        } else {
-            params
-        }
+        if self.decl.freehand { format!("{params}|stroke:{}", self.stroke_rev) } else { params }
     }
     fn clear_stroke(&mut self) {
         self.stroke = None;
@@ -297,40 +241,36 @@ impl CustomToolSession {
 }
 
 /// What the roll draws for the open custom tool on `target`.
-pub fn custom_preview(
-    s: &Option<CustomToolSession>,
-    target: NoteTarget,
-) -> Option<crate::piano_roll::ToolPreview<'_>> {
+pub fn custom_preview(s: &Option<CustomToolSession>, target: NoteTarget) -> Option<crate::piano_roll::ToolPreview<'_>> {
     let s = s.as_ref()?;
     if !s.preview {
         return None;
     }
     let r = s.result.as_ref()?;
-    if r.target != target || r.too_many {
+    if r.target != target {
         return None;
     }
-    Some(crate::piano_roll::ToolPreview::Run {
-        notes: &r.notes,
-        extra: &[],
-        max_dur: r.max_dur,
-        all: true,
-        rev: r.rev,
-    })
+    Some(crate::piano_roll::ToolPreview::Store { notes: r.store()?, all: true, rev: r.rev })
 }
 
-/// Every ready plugin's custom tools: (plugin id, plugin name, [(tool id,
-/// name, tooltip)]).
+impl ToolResultSlot {
+    fn store(&self) -> Option<&plumspirit_engine::model::NoteStore> {
+        plumspirit_engine::editor::note_view(self.commits.result(), self.target).ok().map(|view| view.notes)
+    }
+
+    #[cfg(test)]
+    pub fn preview_notes(&self) -> &plumspirit_engine::model::NoteStore {
+        self.store().expect("the preview target exists")
+    }
+}
+
+/// Every ready plugin's custom tools: (plugin id, plugin name, [(tool id, name, tooltip)]).
 pub type CustomMenu = Vec<(String, String, Vec<(String, String, String)>)>;
 
 impl PlumSpiritApp {
     /// Completed strokes use the existing roll capture and plugin worker. Partial
     /// samples are a bounded native overlay, never per-pointer Lua callbacks.
-    pub(super) fn custom_stroke(
-        &mut self,
-        points: &[(u64, f64, f64)],
-        done: bool,
-        ctx: &egui::Context,
-    ) {
+    pub(super) fn custom_stroke(&mut self, points: &[(u64, f64, f64)], done: bool, ctx: &egui::Context) {
         let Some((target, _, _, track, content)) = self.custom_target() else {
             return;
         };
@@ -340,29 +280,18 @@ impl PlumSpiritApp {
         let plugin = s.plugin.clone();
         let allowed = self.note_lock().is_none()
             && self.settings.lua_plugins.run_plugins
-            && self
-                .lua_plugins
-                .as_ref()
-                .and_then(|m| m.plugin(&plugin))
-                .is_some_and(|p| {
-                    let state = self.settings.lua_plugins.installed.get(&plugin);
-                    state.is_some_and(|s| s.enabled)
-                        && p.effective(state)
-                            .contains(&crate::lua::Capability::DrawingTools)
-                });
+            && self.lua_plugins.as_ref().and_then(|m| m.plugin(&plugin)).is_some_and(|p| {
+                let state = self.settings.lua_plugins.installed.get(&plugin);
+                state.is_some_and(|s| s.enabled) && p.effective(state).contains(&crate::lua::Capability::DrawingTools)
+            });
         if !allowed {
             self.cancel_custom_stroke();
             return;
         }
         let shift = self.edit_shift();
         let snap = self.snap_ticks();
-        let keys = self
-            .doc()
-            .map_or(128, |d| u16::from(d.project().keys.max_pitch()) + 1);
-        let ppq = self
-            .doc()
-            .and_then(|d| d.division().musical_ppqn())
-            .unwrap_or(960);
+        let keys = self.doc().map_or(128, |d| u16::from(d.project().keys.max_pitch()) + 1);
+        let ppq = self.doc().and_then(|d| d.division().musical_ppqn()).unwrap_or(960);
         let mods = ctx.input(|i| i.modifiers);
         let Some(s) = self.custom_tool.as_mut() else {
             return;
@@ -378,11 +307,8 @@ impl PlumSpiritApp {
             }
         }
         s.stroke_target = Some(target);
-        s.stroke_overlay = points
-            .iter()
-            .take(plumspirit_engine::transform::MAX_STROKE_POINTS)
-            .map(|&(t, p, _)| (t, p))
-            .collect();
+        s.stroke_overlay =
+            points.iter().take(plumspirit_engine::transform::MAX_STROKE_POINTS).map(|&(t, p, _)| (t, p)).collect();
         if done {
             s.stroking = false;
             s.stroke_rev = s.stroke_rev.wrapping_add(1);
@@ -433,18 +359,13 @@ impl PlumSpiritApp {
                 (
                     p.id.clone(),
                     p.name(),
-                    p.decls
-                        .tools
-                        .iter()
-                        .map(|t| (t.id.clone(), t.name.clone(), t.tooltip.clone()))
-                        .collect(),
+                    p.decls.tools.iter().map(|t| (t.id.clone(), t.name.clone(), t.tooltip.clone())).collect(),
                 )
             })
             .collect()
     }
 
-    /// Opens custom tool `tool` of `plugin` (Tools → Custom, the note menu,
-    /// its shortcut).
+    /// Opens custom tool `tool` of `plugin` (Tools → Custom, the note menu, its shortcut).
     pub(super) fn open_custom_tool(&mut self, plugin: &str, tool: &str) {
         // B2-A01: custom tools change the roll's notes (their commits do not
         // pass `apply_op`): none while the roll is locked.
@@ -475,16 +396,10 @@ impl PlumSpiritApp {
         let name = p.name();
         // Built-in tool windows and a custom one never preview at once.
         self.tool = None;
-        let mut s =
-            CustomToolSession::new(plugin.to_owned(), name, decl, self.config_dir.as_deref());
+        self.save_inactive_paint_mode();
+        let mut s = CustomToolSession::new(plugin.to_owned(), name, decl, self.config_dir.as_deref());
         let key = format!("{plugin}/{tool}");
-        s.shortcut_text = self
-            .settings
-            .lua_plugins
-            .tool_keys
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
+        s.shortcut_text = self.settings.lua_plugins.tool_keys.get(&key).cloned().unwrap_or_default();
         self.custom_tool = Some(s);
         if self.main_view == super::track_list::MainView::TrackList {
             self.main_view = super::track_list::MainView::PianoRoll;
@@ -498,18 +413,11 @@ impl PlumSpiritApp {
         let view = plumspirit_engine::editor::note_view(&o.doc, target).ok()?;
         let track = view.track.id().0;
         let content = view.content.map(|c| c.id.0);
-        Some((
-            target,
-            view.notes.revision(),
-            o.history.current_state(),
-            track,
-            content,
-        ))
+        Some((target, view.notes.revision(), o.history.current_state(), track, content))
     }
 
-    /// Project plugin settings are outside musical history. A retained preview
-    /// pins its source Arc, so release it before the native settings writer needs
-    /// unique access. Generation fencing also discards a late in-flight reply.
+    /// Project plugin settings are outside musical history. A retained preview pins its source Arc, so release it
+    /// before the native settings writer needs unique access. Generation fencing also discards a late in-flight reply.
     pub(super) fn custom_project_data_staged(&mut self) {
         if let Some(s) = self.custom_tool.as_mut() {
             s.clear_stroke();
@@ -526,16 +434,12 @@ impl PlumSpiritApp {
         let Some((target, notes_rev, state, track, content)) = self.custom_target() else {
             return;
         };
-        let keys = self
-            .open
-            .as_ref()
-            .map_or(128, |o| u16::from(o.doc.project().keys.max_pitch()) + 1);
+        let keys = self.open.as_ref().map_or(128, |o| u16::from(o.doc.project().keys.max_pitch()) + 1);
         let world = self.lua_world(dark);
         let Some(s) = self.custom_tool.as_mut() else {
             return;
         };
-        if s.decl.freehand && (s.stroke.is_none() || s.stroking || s.stroke_target != Some(target))
-        {
+        if s.decl.freehand && (s.stroke.is_none() || s.stroking || s.stroke_target != Some(target)) {
             return;
         }
         let params = params_literal(&s.decl, &s.values);
@@ -570,11 +474,7 @@ impl PlumSpiritApp {
         if !preview {
             s.applying = Some(generation);
         }
-        s.status = if preview {
-            "Previewing…".into()
-        } else {
-            "Applying…".into()
-        };
+        s.status = if preview { "Previewing…".into() } else { "Applying…".into() };
         let r = self.lua_plugins().run_tool(&plugin, job);
         if let Err(e) = r
             && let Some(s) = self.custom_tool.as_mut()
@@ -586,11 +486,7 @@ impl PlumSpiritApp {
 
     /// A tool run finished (from the plugin manager).
     pub(super) fn custom_tool_result(
-        &mut self,
-        plugin: &str,
-        generation: u64,
-        preview: bool,
-        result: Result<Option<Commits>, String>,
+        &mut self, plugin: &str, generation: u64, preview: bool, result: Result<Option<Commits>, String>,
     ) {
         let Some(s) = self.custom_tool.as_mut() else {
             return;
@@ -598,11 +494,7 @@ impl PlumSpiritApp {
         if s.plugin != plugin || s.requested.as_ref().is_none_or(|(_, g)| *g != generation) {
             return; // an older request: the controls moved on
         }
-        let key = s
-            .requested
-            .as_ref()
-            .map(|(k, _)| k.clone())
-            .unwrap_or_default();
+        let key = s.requested.as_ref().map(|(k, _)| k.clone()).unwrap_or_default();
         match result {
             Err(e) => {
                 s.error = Some(e);
@@ -627,17 +519,11 @@ impl PlumSpiritApp {
                 let Some(s) = self.custom_tool.as_mut() else {
                     return;
                 };
-                s.status = if slot.too_many {
-                    format!(
-                        "The result has more than {} notes: no preview is drawn; Apply works.",
-                        plumspirit_engine::midi::group_digits(PREVIEW_NOTE_CAP as u64)
-                    )
-                } else {
-                    format!(
-                        "Preview: {} notes on the edited track.",
-                        plumspirit_engine::midi::group_digits(slot.notes.len() as u64)
-                    )
-                };
+                let count = slot.store().map_or(0, plumspirit_engine::model::NoteStore::len);
+                s.status = format!(
+                    "Preview: {} notes on the edited track.",
+                    plumspirit_engine::midi::group_digits(count as u64)
+                );
                 s.result = Some(slot);
                 if !preview || s.applying == Some(generation) {
                     s.applying = None;
@@ -648,7 +534,7 @@ impl PlumSpiritApp {
     }
 
     /// Applies the kept result (Preview = Apply) through the undo history.
-    fn apply_custom_result(&mut self) {
+    pub(super) fn apply_custom_result(&mut self) {
         self.release_preview_worker();
         self.release_tool_worker();
         let Some(s) = self.custom_tool.as_mut() else {
@@ -657,14 +543,14 @@ impl PlumSpiritApp {
         let Some(slot) = s.result.take() else { return };
         let name = s.decl.name.clone();
         let mut commits = slot.commits;
-        if commits.needs_confirmation() {
-            s.error = Some(format!(
-                "{name} would remove {} notes; nothing was changed. Narrow the selection, or run it in smaller parts.",
-                plumspirit_engine::midi::group_digits(commits.removed_notes())
-            ));
+        if commits.needs_confirmation() && !matches!(self.pending_removal, Some(Removal::Confirmed)) {
+            let notes = commits.removed_notes();
+            s.result = Some(ToolResultSlot { commits, ..slot });
+            self.ask_removal(name, notes, Removal::Tool);
             return;
         }
         let Some(o) = self.open.as_mut() else { return };
+        o.history.set_step_room(super::editing::undo_room());
         match commits.apply(&mut o.history, &mut o.doc) {
             Ok(_) => {
                 let label = o.history.undo_label().unwrap_or("").to_owned();
@@ -686,8 +572,7 @@ impl PlumSpiritApp {
                 }
                 // The project moved on since the preview: run once more.
                 if let Some(s) = self.custom_tool.as_mut() {
-                    s.status =
-                        "The project changed since the preview; running the tool again…".into();
+                    s.status = "The project changed since the preview; running the tool again…".into();
                 }
                 self.request_custom_run(false, self.dark_mode);
             }
@@ -708,16 +593,13 @@ impl PlumSpiritApp {
         }
         // The plugin unloaded or the tool vanished: close.
         let alive = self.custom_tool.as_ref().is_some_and(|s| {
-            self.lua_plugins
-                .as_ref()
-                .and_then(|m| m.plugin(&s.plugin))
-                .is_some_and(|p| {
-                    p.status == Status::Ready
-                        && p.decls.tools.iter().any(|t| t.id == s.decl.id)
-                        && (!s.decl.freehand
-                            || p.effective(self.settings.lua_plugins.installed.get(&s.plugin))
-                                .contains(&crate::lua::Capability::DrawingTools))
-                })
+            self.lua_plugins.as_ref().and_then(|m| m.plugin(&s.plugin)).is_some_and(|p| {
+                p.status == Status::Ready
+                    && p.decls.tools.iter().any(|t| t.id == s.decl.id)
+                    && (!s.decl.freehand
+                        || p.effective(self.settings.lua_plugins.installed.get(&s.plugin))
+                            .contains(&crate::lua::Capability::DrawingTools))
+            })
         });
         if !alive {
             if self.custom_tool.as_ref().is_some_and(|s| s.decl.freehand) {
@@ -726,31 +608,21 @@ impl PlumSpiritApp {
             self.custom_tool = None;
             return;
         }
-        if self
-            .custom_tool
-            .as_ref()
-            .is_some_and(|s| s.decl.freehand && s.stroking)
-            && !ctx.input(|i| i.focused)
-        {
+        if self.custom_tool.as_ref().is_some_and(|s| s.decl.freehand && s.stroking) && !ctx.input(|i| i.focused) {
             self.cancel_custom_stroke();
             self.roll.cancel_gesture();
         }
         let current_target = self.edit_target();
         let current_shift = self.edit_shift();
-        let current_keys = self
-            .doc()
-            .map_or(128, |d| u16::from(d.project().keys.max_pitch()) + 1);
+        let current_keys = self.doc().map_or(128, |d| u16::from(d.project().keys.max_pitch()) + 1);
         if let Some(s) = self.custom_tool.as_mut()
             && s.decl.freehand
             && (s.stroke_target.is_some_and(|t| t != current_target)
-                || s.stroke
-                    .as_ref()
-                    .is_some_and(|v| v.shift != current_shift || v.keys != current_keys))
+                || s.stroke.as_ref().is_some_and(|v| v.shift != current_shift || v.keys != current_keys))
         {
             s.clear_stroke();
         }
-        if self.note_lock().is_some() && self.custom_tool.as_ref().is_some_and(|s| s.decl.freehand)
-        {
+        if self.note_lock().is_some() && self.custom_tool.as_ref().is_some_and(|s| s.decl.freehand) {
             if let Some(s) = self.custom_tool.take()
                 && let Some(m) = self.lua_plugins.as_mut()
             {
@@ -761,9 +633,7 @@ impl PlumSpiritApp {
         }
         // Live preview: request a run when the inputs changed.
         let want_preview = self.custom_tool.as_ref().is_some_and(|s| {
-            s.preview
-                && s.applying.is_none()
-                && (!s.decl.freehand || (s.stroke.is_some() && !s.stroking))
+            s.preview && s.applying.is_none() && (!s.decl.freehand || (s.stroke.is_some() && !s.stroking))
         });
         if want_preview && let Some((target, notes_rev, state, ..)) = self.custom_target() {
             let s = self.custom_tool.as_ref().expect("checked");
@@ -772,10 +642,7 @@ impl PlumSpiritApp {
                 self.request_custom_run(true, dark);
             }
         }
-        let keys = self
-            .open
-            .as_ref()
-            .map_or(127, |o| o.doc.project().keys.max_pitch());
+        let keys = self.open.as_ref().map_or(127, |o| o.doc.project().keys.max_pitch());
         let has_selection = self.selected_count() > 0;
         let config = self.config_dir.clone();
         let mut open = true;
@@ -804,20 +671,25 @@ impl PlumSpiritApp {
                 if s.decl.freehand {
                     ui.label("Draw in the Piano Roll, inspect Preview, then Apply. Each Apply is one Undo step.");
                     ui.label("Escape cancels the active stroke. A new stroke replaces an unapplied stroke.");
-                    if ui.add_enabled(s.stroke.is_some() || s.stroking,egui::Button::new("Clear stroke")).clicked() {action=Some(UiAction::ClearStroke);}
+                    if ui.add_enabled(s.stroke.is_some() || s.stroking, egui::Button::new("Clear stroke")).clicked() {
+                        action = Some(UiAction::ClearStroke);
+                    }
                 }
                 ui.separator();
                 // Match native tools: parameters scroll, action footer remains reachable.
-                let screen=ui.ctx().content_rect();
-                let room=screen.bottom()-ui.cursor().top()-170.;
+                let screen = ui.ctx().content_rect();
+                let room = screen.bottom() - ui.cursor().top() - 170.;
                 egui::ScrollArea::vertical()
                     .id_salt("custom-tool-parameters")
-                    .max_height(room.clamp(80.,(screen.height()*0.55).max(80.)))
-                    .auto_shrink([false,true])
-                    .show(ui,|ui|param_form(ui,&s.decl.params,&mut s.values,keys));
+                    .max_height(room.clamp(80., (screen.height() * 0.55).max(80.)))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| param_form(ui, &s.decl.params, &mut s.values, keys));
                 ui.separator();
                 if s.decl.needs_selection && !has_selection {
-                    ui.colored_label(ui.visuals().warn_fg_color, "Select notes first: this tool works on the selection.");
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "Select notes first: this tool works on the selection.",
+                    );
                 }
                 if let Some(e) = &s.error {
                     ui.colored_label(ui.visuals().error_fg_color, e);
@@ -825,9 +697,11 @@ impl PlumSpiritApp {
                     ui.label(&s.status);
                 }
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut s.preview, "Preview")
-                        .on_hover_text("Shows the result in the Piano Roll before you apply it (the project is not changed).");
-                    let can = (!s.decl.needs_selection || has_selection) && (!s.decl.freehand || (s.stroke.is_some() && !s.stroking));
+                    ui.checkbox(&mut s.preview, "Preview").on_hover_text(
+                        "Shows the result in the Piano Roll before you apply it (the project is not changed).",
+                    );
+                    let can = (!s.decl.needs_selection || has_selection)
+                        && (!s.decl.freehand || (s.stroke.is_some() && !s.stroking));
                     if ui
                         .add_enabled(can && s.applying.is_none(), egui::Button::new("Apply"))
                         .on_hover_text("Applies the result as one Undo step.")
@@ -844,7 +718,11 @@ impl PlumSpiritApp {
                 });
                 ui.collapsing("Presets", |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut s.preset_name).hint_text("preset name").desired_width(160.0));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut s.preset_name)
+                                .hint_text("preset name")
+                                .desired_width(160.0),
+                        );
                         if ui.button("Save").clicked() {
                             action = Some(UiAction::SavePreset);
                         }
@@ -865,8 +743,12 @@ impl PlumSpiritApp {
                 });
                 ui.collapsing("Shortcut", |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut s.shortcut_text).hint_text("e.g. Ctrl+Alt+1").desired_width(140.0))
-                            .on_hover_text("A key that opens this tool. Keys PlumSpirit already uses are refused.");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut s.shortcut_text)
+                                .hint_text("e.g. Ctrl+Alt+1")
+                                .desired_width(140.0),
+                        )
+                        .on_hover_text("A key that opens this tool. Keys PlumSpirit already uses are refused.");
                         if ui.button("Set").clicked() {
                             action = Some(UiAction::SetShortcut);
                         }
@@ -917,20 +799,16 @@ impl PlumSpiritApp {
                     self.custom_project_data_staged();
                     return;
                 }
-                let current = self
-                    .custom_target()
-                    .and_then(|(target, notes_rev, state, ..)| {
-                        let s = self.custom_tool.as_ref()?;
-                        let key = inputs_key(&s.key_params(), state, target, notes_rev);
-                        Some(s.result.as_ref().is_some_and(|r| r.key == key))
-                    });
+                let current = self.custom_target().and_then(|(target, notes_rev, state, ..)| {
+                    let s = self.custom_tool.as_ref()?;
+                    let key = inputs_key(&s.key_params(), state, target, notes_rev);
+                    Some(s.result.as_ref().is_some_and(|r| r.key == key))
+                });
                 if current == Some(true) {
                     self.apply_custom_result();
                 } else if self.custom_tool.as_ref().is_some_and(|s| s.decl.freehand) {
                     if let Some(s) = self.custom_tool.as_mut() {
-                        s.error = Some(
-                            "Preview is not current. Wait for a new Preview before Apply.".into(),
-                        );
+                        s.error = Some("Preview is not current. Wait for a new Preview before Apply.".into());
                     }
                     self.request_custom_run(true, dark);
                 } else {
@@ -941,19 +819,13 @@ impl PlumSpiritApp {
                 let Some(s) = self.custom_tool.as_mut() else {
                     return;
                 };
-                s.preset_msg = Some(
-                    match (
-                        safe_preset_name(&s.preset_name),
-                        preset_dir(config, &s.plugin, &s.decl.id),
-                    ) {
+                s.preset_msg =
+                    Some(match (safe_preset_name(&s.preset_name), preset_dir(config, &s.plugin, &s.decl.id)) {
                         (Err(e), _) => e,
-                        (_, None) => {
-                            "Presets need the settings folder, which is unavailable.".into()
-                        }
+                        (_, None) => "Presets need the settings folder, which is unavailable.".into(),
                         (Ok(n), Some(d)) => {
                             let text =
-                                serde_json::to_string_pretty(&values_to_json(&s.decl, &s.values))
-                                    .unwrap_or_default();
+                                serde_json::to_string_pretty(&values_to_json(&s.decl, &s.values)).unwrap_or_default();
                             match std::fs::create_dir_all(&d)
                                 .and_then(|()| std::fs::write(d.join(format!("{n}.json")), text))
                             {
@@ -961,8 +833,7 @@ impl PlumSpiritApp {
                                 Err(e) => format!("The preset could not be saved ({e})."),
                             }
                         }
-                    },
-                );
+                    });
                 s.reload_presets(config);
             }
             UiAction::LoadPreset(n) => {
@@ -1011,10 +882,7 @@ impl PlumSpiritApp {
                     match check_tool_chord(&text, &key, &self.settings.lua_plugins.tool_keys) {
                         Ok(norm) => {
                             s.shortcut_text = norm.clone();
-                            self.settings
-                                .lua_plugins
-                                .tool_keys
-                                .insert(key, norm.clone());
+                            self.settings.lua_plugins.tool_keys.insert(key, norm.clone());
                             format!("{norm} opens this tool.")
                         }
                         Err(e) => e,
@@ -1028,20 +896,14 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Custom tool shortcuts (after PlumSpirit's own, which they never
-    /// shadow: such chords are refused when set).
+    /// Custom tool shortcuts (after PlumSpirit's own, which they never shadow: such chords are refused when set).
     pub(super) fn custom_tool_shortcuts(&mut self, ctx: &egui::Context) {
         if self.settings.lua_plugins.tool_keys.is_empty() {
             return;
         }
         let mut fired: Option<String> = None;
-        let keys: Vec<(String, String)> = self
-            .settings
-            .lua_plugins
-            .tool_keys
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let keys: Vec<(String, String)> =
+            self.settings.lua_plugins.tool_keys.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         ctx.input_mut(|i| {
             for (tool, chord) in &keys {
                 if let Ok((m, k)) = super::keybinds::parse_chord(chord)
@@ -1062,22 +924,15 @@ impl PlumSpiritApp {
 /// A shortcut for a custom tool, normalized (`Ctrl+Alt+1`), or why not:
 /// PlumSpirit's own shortcuts and other custom tools' keep theirs.
 pub fn check_tool_chord(
-    text: &str,
-    key: &str,
-    others: &std::collections::BTreeMap<String, String>,
+    text: &str, key: &str, others: &std::collections::BTreeMap<String, String>,
 ) -> Result<String, String> {
     let (m, k) = super::keybinds::parse_chord(text)?;
     let norm = super::keybinds::chord_text(m, k);
     let table = super::keybinds::effective();
-    if let Some(why) =
-        super::keybinds::refusal(&table, super::commands::Command::ShowLuaPlugins, (m, k))
-    {
+    if let Some(why) = super::keybinds::refusal(&table, super::commands::Command::ShowLuaPlugins, (m, k)) {
         return Err(why);
     }
-    if let Some((other, _)) = others
-        .iter()
-        .find(|(o, c)| o.as_str() != key && **c == norm)
-    {
+    if let Some((other, _)) = others.iter().find(|(o, c)| o.as_str() != key && **c == norm) {
         return Err(format!("{norm} already opens the custom tool {other}."));
     }
     Ok(norm)
@@ -1085,35 +940,7 @@ pub fn check_tool_chord(
 
 /// The result notes of `target` in `commits`' result as a drawn preview.
 fn result_slot(key: String, commits: Commits, target: NoteTarget) -> ToolResultSlot {
-    // A per-session worker generation can repeat when another tool opens. The
-    // renderer identity must be unique across all custom results in this process.
-    static NEXT_PREVIEW: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0x4c55_4100_0000_0000);
-    let mut notes = Vec::new();
-    let mut max_dur = 0;
-    let mut too_many = false;
-    if let Ok(view) = plumspirit_engine::editor::note_view(commits.result(), target) {
-        if view.notes.len() > PREVIEW_NOTE_CAP {
-            too_many = true;
-        } else {
-            notes.reserve(view.notes.len());
-            view.notes.query(0, u64::MAX, |_, v| {
-                max_dur = max_dur.max(v.duration_ticks);
-                notes.push(TNote::from_record(&v.record(), 0));
-            });
-            notes.sort_by_key(|n| n.start);
-        }
-    }
-    ToolResultSlot {
-        key,
-        commits,
-        target,
-        notes,
-        max_dur,
-        // A new identity per result (the roll caches drawings by it).
-        rev: NEXT_PREVIEW.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        too_many,
-    }
+    ToolResultSlot { key, commits, target, rev: crate::piano_roll::next_preview_revision() }
 }
 
 enum UiAction {
@@ -1130,41 +957,27 @@ enum UiAction {
 /// The native form of a parameter list (custom tools and the options of
 /// plugin commands): one labeled control per parameter with a reset button.
 pub(super) fn param_form(
-    ui: &mut egui::Ui,
-    params: &[crate::lua::custom::ToolParam],
-    values: &mut [ToolValue],
-    keys: u8,
+    ui: &mut egui::Ui, params: &[crate::lua::custom::ToolParam], values: &mut [ToolValue], keys: u8,
 ) {
-    egui::ScrollArea::vertical()
-        .max_height(420.0)
-        .show(ui, |ui| {
-            for (i, (p, v)) in params.iter().zip(values.iter_mut()).enumerate() {
-                ui.horizontal(|ui| {
-                    let l = ui.label(&p.label);
-                    if !p.help.is_empty() {
-                        l.on_hover_text(&p.help);
-                    }
-                    if ui
-                        .small_button("↺")
-                        .on_hover_text("Back to this control's default.")
-                        .clicked()
-                    {
-                        *v = p.default.clone();
-                    }
-                });
-                param_control(ui, i, &p.kind, v, &p.default, keys);
-                ui.add_space(4.0);
-            }
-        });
+    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        for (i, (p, v)) in params.iter().zip(values.iter_mut()).enumerate() {
+            ui.horizontal(|ui| {
+                let l = ui.label(&p.label);
+                if !p.help.is_empty() {
+                    l.on_hover_text(&p.help);
+                }
+                if ui.small_button("↺").on_hover_text("Back to this control's default.").clicked() {
+                    *v = p.default.clone();
+                }
+            });
+            param_control(ui, i, &p.kind, v, &p.default, keys);
+            ui.add_space(4.0);
+        }
+    });
 }
 
 fn param_control(
-    ui: &mut egui::Ui,
-    i: usize,
-    kind: &ToolParamKind,
-    v: &mut ToolValue,
-    default: &ToolValue,
-    max_key: u8,
+    ui: &mut egui::Ui, i: usize, kind: &ToolParamKind, v: &mut ToolValue, default: &ToolValue, max_key: u8,
 ) {
     match (kind, v) {
         (ToolParamKind::Int { min, max }, ToolValue::Int(n)) => {
@@ -1195,20 +1008,12 @@ fn param_control(
         }
         (ToolParamKind::Ticks { min, max }, ToolValue::Int(n)) => {
             let (lo, hi) = (*min as i64, (*max).min(i64::MAX as u64) as i64);
-            ui.add(
-                crate::ui::stepper::Stepper::new(n)
-                    .range(lo..=hi)
-                    .suffix(" ticks"),
-            );
+            ui.add(crate::ui::stepper::Stepper::new(n).range(lo..=hi).suffix(" ticks"));
         }
         (ToolParamKind::Seed, ToolValue::Int(n)) => {
             ui.horizontal(|ui| {
                 ui.add(crate::ui::stepper::Stepper::new(n));
-                if ui
-                    .button("🎲")
-                    .on_hover_text("A new random seed.")
-                    .clicked()
-                {
+                if ui.button("🎲").on_hover_text("A new random seed.").clicked() {
                     let t = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(1, |d| d.subsec_nanos() as i64 ^ d.as_secs() as i64);
@@ -1224,28 +1029,16 @@ fn param_control(
                 ToolValue::Curve(d) => d.clone(),
                 _ => Curve::new(vec![(0.0, 0.0), (1.0, 1.0)]),
             };
-            if let Some(n) = crate::ui::param_editors::curve_editor_overshoot(
-                ui,
-                egui::Id::new(("custom-curve", i)),
-                c,
-                &d,
-                false,
-            ) {
+            if let Some(n) =
+                crate::ui::param_editors::curve_editor_overshoot(ui, egui::Id::new(("custom-curve", i)), c, &d, false)
+            {
                 *c = n;
             }
         }
         (ToolParamKind::Range { min, max }, ToolValue::Range(a, b)) => {
             ui.horizontal(|ui| {
-                ui.add(
-                    crate::ui::stepper::Stepper::new(a)
-                        .range(*min..=*max)
-                        .prefix("from "),
-                );
-                ui.add(
-                    crate::ui::stepper::Stepper::new(b)
-                        .range(*min..=*max)
-                        .prefix("to "),
-                );
+                ui.add(crate::ui::stepper::Stepper::new(a).range(*min..=*max).prefix("from "));
+                ui.add(crate::ui::stepper::Stepper::new(b).range(*min..=*max).prefix("to "));
             });
             if *a > *b {
                 std::mem::swap(a, b);
@@ -1325,9 +1118,8 @@ fn param_control(
 
 #[cfg(test)]
 mod tests {
-    //! The app's side: Tools → Custom lists the tool, the window previews
-    //! without touching the project, Apply is one Undo step, Cancel changes
-    //! nothing; presets and shortcuts.
+    //! The app's side: Tools → Custom lists the tool, the window previews without touching the project, Apply is one
+    //! Undo step, Cancel changes nothing; presets and shortcuts.
     use super::super::commands::Command;
     use super::super::test_support::Harness;
     use super::*;
@@ -1350,39 +1142,15 @@ mod tests {
             needs_selection: true,
             freehand: false,
             params: vec![
-                p(
-                    "n",
-                    ToolParamKind::Int { min: 0, max: 10 },
-                    ToolValue::Int(3),
-                ),
-                p(
-                    "c",
-                    ToolParamKind::Choice(vec!["A".into(), "B".into()]),
-                    ToolValue::Choice(1),
-                ),
-                p(
-                    "cv",
-                    ToolParamKind::Curve,
-                    ToolValue::Curve(Curve::new(vec![(0.0, 0.2), (1.0, 0.9)])),
-                ),
-                p(
-                    "r",
-                    ToolParamKind::Range { min: 0, max: 127 },
-                    ToolValue::Range(4, 9),
-                ),
-                p(
-                    "m",
-                    ToolParamKind::SubchannelMap,
-                    ToolValue::Map(vec![(1, 2)]),
-                ),
+                p("n", ToolParamKind::Int { min: 0, max: 10 }, ToolValue::Int(3)),
+                p("c", ToolParamKind::Choice(vec!["A".into(), "B".into()]), ToolValue::Choice(1)),
+                p("cv", ToolParamKind::Curve, ToolValue::Curve(Curve::new(vec![(0.0, 0.2), (1.0, 0.9)]))),
+                p("r", ToolParamKind::Range { min: 0, max: 127 }, ToolValue::Range(4, 9)),
+                p("m", ToolParamKind::SubchannelMap, ToolValue::Map(vec![(1, 2)])),
                 p(
                     "f",
                     ToolParamKind::NoteFilter,
-                    ToolValue::Filter(NoteFilter {
-                        keys: (1, 2),
-                        velocity: (3, 4),
-                        channel: Some(5),
-                    }),
+                    ToolValue::Filter(NoteFilter { keys: (1, 2), velocity: (3, 4), channel: Some(5) }),
                 ),
                 p("col", ToolParamKind::Color, ToolValue::Color([9, 8, 7])),
             ],
@@ -1409,28 +1177,12 @@ mod tests {
     #[test]
     fn a_custom_tool_shortcut_never_takes_a_chord_plumspirit_uses() {
         let none = std::collections::BTreeMap::new();
-        assert!(
-            check_tool_chord("Ctrl+S", "p/t", &none)
-                .unwrap_err()
-                .contains("already used")
-        );
-        assert_eq!(
-            check_tool_chord("ctrl+alt+1", "p/t", &none).unwrap(),
-            "Ctrl+Alt+1"
-        );
+        assert!(check_tool_chord("Ctrl+S", "p/t", &none).unwrap_err().contains("already used"));
+        assert_eq!(check_tool_chord("ctrl+alt+1", "p/t", &none).unwrap(), "Ctrl+Alt+1");
         let taken: std::collections::BTreeMap<String, String> =
-            [("p/other".to_owned(), "Ctrl+Alt+1".to_owned())]
-                .into_iter()
-                .collect();
-        assert!(
-            check_tool_chord("Ctrl+Alt+1", "p/t", &taken)
-                .unwrap_err()
-                .contains("p/other")
-        );
-        assert!(
-            check_tool_chord("Ctrl+Alt+1", "p/other", &taken).is_ok(),
-            "its own chord"
-        );
+            [("p/other".to_owned(), "Ctrl+Alt+1".to_owned())].into_iter().collect();
+        assert!(check_tool_chord("Ctrl+Alt+1", "p/t", &taken).unwrap_err().contains("p/other"));
+        assert!(check_tool_chord("Ctrl+Alt+1", "p/other", &taken).is_ok(), "its own chord");
     }
 
     fn doc() -> PlumDocument {
@@ -1444,11 +1196,7 @@ mod tests {
                 group: 0,
             })
             .collect();
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&recs, true)
-            .unwrap();
+        d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, true).unwrap();
         d
     }
 
@@ -1456,19 +1204,14 @@ mod tests {
         let t = Instant::now();
         while !ok(h) {
             h.app_frame(egui::vec2(1366.0, 768.0), 1.0);
-            assert!(
-                t.elapsed() < Duration::from_secs(30),
-                "{what}: {}",
-                h.status()
-            );
+            assert!(t.elapsed() < Duration::from_secs(30), "{what}: {}", h.status());
             std::thread::sleep(Duration::from_millis(2));
         }
     }
 
     #[test]
     fn tools_custom_previews_applies_once_and_cancel_changes_nothing() {
-        let root =
-            std::env::temp_dir().join(format!("plumspirit-app-custom-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("plumspirit-app-custom-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let src = root.join("src");
         std::fs::create_dir_all(&src).unwrap();
@@ -1489,76 +1232,35 @@ mod tests {
         h.app.settings.lua_plugins.enable_on_install = true;
         h.app_frame(egui::vec2(1366.0, 768.0), 1.0);
         let mut prefs = h.app.settings.lua_plugins.clone();
-        h.app
-            .lua_plugins()
-            .install(&src, false, &mut prefs)
-            .unwrap();
+        h.app.lua_plugins().install(&src, false, &mut prefs).unwrap();
         h.app.settings.lua_plugins = prefs;
-        frames_until(&mut h, "the tool registers", |h| {
-            !h.app.custom_tool_menu().is_empty()
-        });
+        frames_until(&mut h, "the tool registers", |h| !h.app.custom_tool_menu().is_empty());
         let menu = h.app.custom_tool_menu();
         assert_eq!(menu[0].2[0].1, "Set Velocity");
         let before = h.doc().export_fingerprint();
         h.app.open_custom_tool("test.vel", "set");
         assert!(h.app.custom_tool.is_some());
-        frames_until(&mut h, "the preview arrives", |h| {
-            h.app
-                .custom_tool
-                .as_ref()
-                .is_some_and(|s| s.result.is_some())
-        });
-        assert_eq!(
-            h.doc().export_fingerprint(),
-            before,
-            "previewing changes nothing"
-        );
-        let n = h
-            .app
-            .custom_tool
-            .as_ref()
-            .unwrap()
-            .result
-            .as_ref()
-            .unwrap()
-            .notes
-            .len();
+        frames_until(&mut h, "the preview arrives", |h| h.app.custom_tool.as_ref().is_some_and(|s| s.result.is_some()));
+        assert_eq!(h.doc().export_fingerprint(), before, "previewing changes nothing");
+        let n = h.app.custom_tool.as_ref().unwrap().result.as_ref().unwrap().preview_notes().len();
         assert_eq!(n, 8);
         // Apply: one Undo step named after the tool.
         h.app.custom_tool_action(UiAction::Apply, None, true);
-        frames_until(&mut h, "applied", |h| {
-            h.doc().export_fingerprint() != before
-        });
-        assert_eq!(
-            h.app.open.as_ref().unwrap().history.undo_label(),
-            Some("Set Velocity")
-        );
+        frames_until(&mut h, "applied", |h| h.doc().export_fingerprint() != before);
+        assert_eq!(h.app.open.as_ref().unwrap().history.undo_label(), Some("Set Velocity"));
         let mut vel = Vec::new();
-        h.doc()
-            .track(0)
-            .unwrap()
-            .notes
-            .query(0, u64::MAX, |_, v| vel.push(v.attrs.velocity()));
+        h.doc().track(0).unwrap().notes.query(0, u64::MAX, |_, v| vel.push(v.attrs.velocity()));
         assert!(vel.iter().all(|&v| v == 33), "{vel:?}");
         // Undo, then preview again and Cancel: nothing changes.
         assert!(h.command(Command::Undo));
         assert_eq!(h.doc().export_fingerprint(), before);
-        frames_until(&mut h, "a new preview", |h| {
-            h.app
-                .custom_tool
-                .as_ref()
-                .is_some_and(|s| s.result.is_some())
-        });
+        frames_until(&mut h, "a new preview", |h| h.app.custom_tool.as_ref().is_some_and(|s| s.result.is_some()));
         h.app.custom_tool_action(UiAction::Close, None, true);
         for _ in 0..5 {
             h.app_frame(egui::vec2(1366.0, 768.0), 1.0);
         }
         assert!(h.app.custom_tool.is_none());
-        assert_eq!(
-            h.doc().export_fingerprint(),
-            before,
-            "Cancel changes nothing"
-        );
+        assert_eq!(h.doc().export_fingerprint(), before, "Cancel changes nothing");
         let _ = std::fs::remove_dir_all(&root);
     }
     include!("custom_drawing_tests.rs");

@@ -1,7 +1,6 @@
-//! A small JSON reader / writer (std only) for the formats the engine shares
-//! with other programs: Spiderweb shapes (`spiderweb`), share codes. Objects
-//! keep their key order. Numbers are `f64` (JSON has no integer type; every
-//! integer up to 2^53 is exact).
+//! A small JSON reader / writer (std only) for the formats the engine shares with other programs: Spiderweb shapes
+//! (`spiderweb`), share codes. Objects keep their key order. Numbers are `f64` (JSON has no integer type; every integer
+//! up to 2^53 is exact).
 
 use std::fmt::Write as _;
 
@@ -86,8 +85,7 @@ impl Value {
         Value::Obj(Vec::new())
     }
 
-    /// Compact text like Python's `json.dumps(x, separators=(", ", ": "))`
-    /// (Python's default separators).
+    /// Compact text like Python's `json.dumps(x, separators=(", ", ": "))` (Python's default separators).
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         self.write(&mut s);
@@ -171,10 +169,7 @@ fn write_str(s: &mut String, t: &str) {
 
 /// Parses JSON text (also Python's NaN / Infinity). Errors are sentences.
 pub fn parse(text: &str) -> Result<Value, String> {
-    let mut p = Parser {
-        b: text.as_bytes(),
-        i: 0,
-    };
+    let mut p = Parser { b: text.as_bytes(), i: 0 };
     p.ws();
     let v = p.value(0)?;
     p.ws();
@@ -288,11 +283,7 @@ impl Parser<'_> {
                 if self.b[self.i] == b'-' {
                     self.i += 1;
                 }
-                while self.i < self.b.len()
-                    && matches!(
-                        self.b[self.i],
-                        b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'
-                    )
+                while self.i < self.b.len() && matches!(self.b[self.i], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
                 {
                     self.i += 1;
                 }
@@ -347,9 +338,7 @@ impl Parser<'_> {
                             let mut u = self.hex4()?;
                             if (0xD800..0xDC00).contains(&u) && self.lit("\\u") {
                                 let lo = self.hex4()?;
-                                u = 0x10000
-                                    + ((u - 0xD800) << 10)
-                                    + (lo.wrapping_sub(0xDC00) & 0x3FF);
+                                u = 0x10000 + ((u - 0xD800) << 10) + (lo.wrapping_sub(0xDC00) & 0x3FF);
                             }
                             out.push(char::from_u32(u).unwrap_or('\u{FFFD}'));
                         }
@@ -382,11 +371,7 @@ mod tests {
         assert!(encoded.starts_with("{\"points\":"), "{encoded}");
         let reopened = parse(&encoded).unwrap();
         assert_eq!(reopened, value);
-        let zero = reopened.get("points").unwrap().as_arr().unwrap()[0]
-            .as_arr()
-            .unwrap()[1]
-            .as_f64()
-            .unwrap();
+        let zero = reopened.get("points").unwrap().as_arr().unwrap()[0].as_arr().unwrap()[1].as_f64().unwrap();
         assert_eq!(zero.to_bits(), (-0.0f64).to_bits());
     }
 
@@ -398,10 +383,7 @@ mod tests {
         let pts = v.get("pts").unwrap().as_arr().unwrap();
         assert_eq!(pts[1].as_arr().unwrap()[1].as_f64(), Some(-0.001));
         assert_eq!(parse(&v.to_text()).unwrap(), v);
-        assert!(
-            v.to_text()
-                .starts_with(r#"{"kind": "line", "pts": [[0, 60.5]"#)
-        );
+        assert!(v.to_text().starts_with(r#"{"kind": "line", "pts": [[0, 60.5]"#));
         for bad in ["", "{", "[1,]", "{\"a\" 1}", "tru", "\"x", "[1] 2"] {
             assert!(parse(bad).is_err(), "{bad}");
         }

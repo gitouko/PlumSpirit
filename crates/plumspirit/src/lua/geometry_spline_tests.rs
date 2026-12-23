@@ -2,14 +2,7 @@ use super::*;
 use crate::lua::{Host, Limits};
 
 fn host() -> Host {
-    let h = Host::new(
-        Limits {
-            memory: 8 * 1024 * 1024,
-            ..Default::default()
-        },
-        [],
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 8 * 1024 * 1024, ..Default::default() }, []).unwrap();
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
     h
 }
@@ -73,18 +66,8 @@ fn batched_and_uniform_splines_preserve_native_values_order_and_domains() {
             "native_reference",
             h.lua
                 .create_function(|_, (kind, t): (String, f64)| {
-                    let p = [
-                        (-17., 3.),
-                        (23., -90.),
-                        (141., 74.),
-                        (-2., 19.),
-                        (32., -16.),
-                    ];
-                    Ok(if kind == "catmull_rom" {
-                        arcs::catmull(&p, t)
-                    } else {
-                        arcs::bspline(&p, t)
-                    })
+                    let p = [(-17., 3.), (23., -90.), (141., 74.), (-2., 19.), (32., -16.)];
+                    Ok(if kind == "catmull_rom" { arcs::catmull(&p, t) } else { arcs::bspline(&p, t) })
                 })
                 .unwrap(),
         )
@@ -165,10 +148,7 @@ fn spline_native_preflight_and_mid_evaluation_cancellation_release_every_buffer(
         "plum.geometry.spline_point({x={1,2},y={3,4}},0.5,'catmull_rom')",
         "plum.geometry.sample_spline({x={1,2},y={3,4}},{kind='b_spline',steps=4095})",
     ] {
-        assert_eq!(
-            h.run("spline-quota.lua", s).unwrap_err().category,
-            Category::Budget
-        );
+        assert_eq!(h.run("spline-quota.lua", s).unwrap_err().category, Category::Budget);
         clear(&h);
     }
     h.lua.set_app_data(NativeBudget::isolated(1024 * 1024));
@@ -199,51 +179,18 @@ fn spline_native_preflight_and_mid_evaluation_cancellation_release_every_buffer(
         )
         .unwrap();
     assert_eq!(
-        h.run(
-            "spline-cancel.lua",
-            "controlled_spline{x={1,5,20,7},y={3,9,1,-2}}"
-        )
-        .unwrap_err()
-        .category,
+        h.run("spline-cancel.lua", "controlled_spline{x={1,5,20,7},y={3,9,1,-2}}").unwrap_err().category,
         Category::Canceled
     );
     clear(&h);
-    run(
-        &h,
-        "assert(plum.geometry.sample_spline({x={1,2},y={3,4}},{kind='b_spline'}).count==33)",
-    );
+    run(&h, "assert(plum.geometry.sample_spline({x={1,2},y={3,4}},{kind='b_spline'}).count==33)");
     clear(&h);
 }
 
 #[test]
 fn actual_vm_output_refusal_preserves_spline_inputs_for_retry() {
     let h = host();
-    h.lua
-        .globals()
-        .set(
-            "limit_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.gc_stop();
-                    lua.set_memory_limit(lua.used_memory() + 4096)?;
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
-    h.lua
-        .globals()
-        .set(
-            "restore_vm",
-            h.lua
-                .create_function(|lua, ()| {
-                    lua.set_memory_limit(8 * 1024 * 1024)?;
-                    lua.gc_restart();
-                    Ok(())
-                })
-                .unwrap(),
-        )
-        .unwrap();
+    crate::lua::test_support::vm_limit_switches(&h, 4096);
     run(
         &h,
         r#"
@@ -257,72 +204,5 @@ fn actual_vm_output_refusal_preserves_spline_inputs_for_retry() {
 
 #[test]
 fn published_authored_spline_melody_has_preview_apply_one_undo_redo_in_both_key_modes() {
-    use crate::lua::{Capability, World};
-    use plumspirit_engine::{
-        history::{History, HistoryLimits},
-        model::{Bpm, PlumDocument, project::KeyRange},
-    };
-    use std::sync::Arc;
-    let source = include_str!("../../../../docs/LUA_API.md")
-        .split("### Native spline evaluation (API 0.2)")
-        .nth(1)
-        .unwrap()
-        .split("```lua\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
-    for keys in [KeyRange::Standard, KeyRange::Extended256] {
-        let mut d = PlumDocument::new_project("Spline example".into(), Bpm::DEFAULT, 960);
-        d.project_mut().keys = keys;
-        let mut doc = Arc::new(d);
-        let mut history = History::new(HistoryLimits::default());
-        history.reset(false);
-        history.observe_ids(&doc);
-        let h = Host::new(
-            Limits {
-                memory: 8 * 1024 * 1024,
-                ..Default::default()
-            },
-            [Capability::ReadProject, Capability::EditNotes],
-        )
-        .unwrap();
-        h.lua.set_app_data(NativeBudget::isolated(8 * 1024 * 1024));
-        let bind = |h: &Host, doc: &Arc<PlumDocument>, history: &History| {
-            h.set_world(Some(World::new(
-                Arc::clone(doc),
-                history.incarnations().snapshot(),
-            )))
-        };
-        bind(&h, &doc, &history);
-        h.run("spline-preview.lua", source).unwrap();
-        let preview = h.take_commits().unwrap();
-        let count = preview.result().note_count();
-        assert_eq!(count, 25);
-        let expected = preview.result().export_fingerprint();
-        assert_eq!(doc.note_count(), 0);
-        drop(preview);
-        bind(&h, &doc, &history);
-        h.run("spline-apply.lua", source).unwrap();
-        let mut commits = h.take_commits().unwrap();
-        assert_eq!(commits.result().export_fingerprint(), expected);
-        assert_eq!(commits.steps[0].operations, 1);
-        h.set_world(None);
-        commits.apply(&mut history, &mut doc).unwrap();
-        drop(commits);
-        assert_eq!(doc.note_count(), count);
-        history
-            .undo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.note_count(), 0);
-        assert!(!history.can_undo());
-        history
-            .redo(Arc::get_mut(&mut doc).unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc.export_fingerprint(), expected);
-        clear(&h);
-    }
+    crate::lua::test_support::published_example("### Native spline evaluation (API 0.2)", "Spline", |n| n == 25);
 }

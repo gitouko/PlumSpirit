@@ -1,6 +1,6 @@
 [package]
 name = "plumspirit"
-description = "PlumSpirit: an original Black MIDI editor."
+description = "PlumSpirit: a community-based Black MIDI editor."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -65,6 +65,12 @@ crc32fast = "1.5"
 # features: LZMA / LZMA2 / BCJ / delta / copy only (no AES, no C codecs). It
 # decodes through the same lzma-rust2 as the xz reader.
 sevenz-rust2 = { version = "0.24", default-features = false }
+# v1.1 V11-UPD-02: signed updates. minisign-verify (MIT, no dependencies; by
+# Minisign's author) checks the Ed25519 signature of the release manifest
+# against the public key built into PlumSpirit; sha2 (MIT OR Apache-2.0,
+# already in the build through lzma-rust2) checks the downloaded package.
+minisign-verify = "0.3"
+sha2 = "0.11"
 
 # Native file dialogs (Windows common item dialog / macOS NSSavePanel).
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
@@ -81,6 +87,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_Diagnostics_Debug",
     "Win32_Media_Audio",
+    "Win32_Networking_WinHttp",
     "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
@@ -99,5 +106,7 @@ embed-resource = "3"
 
 # Tests only: xz and 7z encoding to build archive fixtures in memory (L-D01).
 [dev-dependencies]
+# V11-UPD-02 tests only: signs test manifests with throwaway keys (never shipped).
+minisign = "0.10"
 lzma-rust2 = { version = "0.24", default-features = false, features = ["std", "xz", "encoder"] }
 sevenz-rust2 = { version = "0.24", default-features = false, features = ["compress"] }

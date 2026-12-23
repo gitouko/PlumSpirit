@@ -1,17 +1,12 @@
-//! V09-S17 step 2 (V09-0040, `docs/PLAYER.md` P1, P4): the MIDI Player
-//! counts with the project's analysis index (`Scope::Project`) — and that
-//! index must count exactly the notes of the export snapshot the Player
-//! shows. Checked against a brute-force walk of
-//! `ExportSnapshot::for_each_note` on every golden-corpus project, at seeded
-//! ticks: total notes, notes started, notes ended (the Player's Passed),
-//! polyphony, NPS, and the peaks up to the playhead.
+//! V09-S17 step 2 (V09-0040, `docs/PLAYER.md` P1, P4): the MIDI Player counts with the project's analysis index
+//! (`Scope::Project`) — and that index must count exactly the notes of the export snapshot the Player shows. Checked
+//! against a brute-force walk of `ExportSnapshot::for_each_note` on every golden-corpus project, at seeded ticks: total
+//! notes, notes started, notes ended (the Player's Passed), polyphony, NPS, and the peaks up to the playhead.
 //!
-//! V09-S17 step 3 (V09-0041 / V09-0042, P3): the Player draws each track's
-//! notes from the project's own stores (placements and the track's
-//! correction applied inside the tile fill) — and those tiles must equal the
-//! tiles of the track's export notes materialised in a store (the reference
-//! only this test builds), at seeded levels and tiles of every corpus project
-//! and after edits.
+//! V09-S17 step 3 (V09-0041 / V09-0042, P3): the Player draws each track's notes from the project's own stores
+//! (placements and the track's correction applied inside the tile fill) — and those tiles must equal the tiles of the
+//! track's export notes materialised in a store (the reference only this test builds), at seeded levels and tiles of
+//! every corpus project and after edits.
 
 mod common;
 
@@ -24,24 +19,18 @@ use plumspirit_engine::model::PlumDocument;
 use plumspirit_engine::model::project::KeyRange;
 use plumspirit_engine::model::track::TrackProps;
 use plumspirit_engine::model::{NoteRecord, NoteStore, NoteView};
-use plumspirit_engine::view::tiles::{
-    self, Outline, Reading, Scratch, SourcePlace, TileColors, TileOptions,
-};
+use plumspirit_engine::view::tiles::{self, Outline, Reading, Scratch, SourcePlace, TileColors, TileOptions};
 
 const SECOND: u64 = 1_000_000_000;
 
-/// The snapshot the Player shows (P1): the default export, and in a
-/// 256-Key Mode project every key kept.
+/// The snapshot the Player shows (P1): the default export, and in a 256-Key Mode project every key kept.
 fn player_snapshot(d: &PlumDocument) -> std::sync::Arc<ExportSnapshot> {
     let wide_keys = if d.project().keys == KeyRange::Extended256 {
         WideKeys::Experimental
     } else {
         ExportOptions::default().wide_keys
     };
-    let options = ExportOptions {
-        wide_keys,
-        ..ExportOptions::default()
-    };
+    let options = ExportOptions { wide_keys, ..ExportOptions::default() };
     // The app's Player takes its snapshot with the engine's one definition.
     assert_eq!(ExportOptions::for_player(d.project().keys), options);
     ExportSnapshot::take(d, options)
@@ -98,11 +87,7 @@ fn check(name: &str, d: &PlumDocument, ticks: &[u64]) -> usize {
         let m = index.metrics(&scope, &timing, t, SECOND);
         assert_eq!(m.total_notes, notes.len() as u64, "{what}: total");
         assert_eq!(m.notes_passed, le(&starts, t), "{what}: started");
-        assert_eq!(
-            index.ends_in(&scope, None, t).0,
-            le(&ends, t),
-            "{what}: Passed (ended)"
-        );
+        assert_eq!(index.ends_in(&scope, None, t).0, le(&ends, t), "{what}: Passed (ended)");
         assert_eq!(m.poly, poly_at(t), "{what}: polyphony");
         assert_eq!(m.nps, nps_at(t), "{what}: NPS");
         assert_eq!(
@@ -120,8 +105,7 @@ fn check(name: &str, d: &PlumDocument, ticks: &[u64]) -> usize {
     checked
 }
 
-/// 0, every note start and end of a few notes and their neighbours, the
-/// song end and beyond, and seeded random ticks.
+/// 0, every note start and end of a few notes and their neighbours, the song end and beyond, and seeded random ticks.
 fn ticks_of(s: &ExportSnapshot, seed: u64) -> Vec<u64> {
     let notes = snapshot_notes(s);
     let last = notes.iter().map(|n| n.1).max().unwrap_or(0);
@@ -156,60 +140,33 @@ fn the_players_statistics_are_the_export_snapshots_notes_on_the_whole_corpus() {
         if s.plan().rescale.is_some() {
             // The file's ticks are at another resolution; the Player works
             // in the project's ticks (P2). Totals still agree.
-            assert_eq!(
-                AnalysisIndex::for_document(&d).notes_in(&Scope::Project),
-                s.note_count(),
-                "{name}: total"
-            );
+            assert_eq!(AnalysisIndex::for_document(&d).notes_in(&Scope::Project), s.note_count(), "{name}: total");
             skipped_rescale += 1;
             continue;
         }
         checks += check(&name, &d, &ticks_of(&s, 0x0040 + k as u64));
         projects += 1;
     }
-    assert!(
-        projects >= 20 && skipped_rescale >= 1,
-        "{projects} {skipped_rescale}"
-    );
+    assert!(projects >= 20 && skipped_rescale >= 1, "{projects} {skipped_rescale}");
     assert!(checks > 1_000, "{checks} checks");
-    eprintln!(
-        "{projects} projects, {checks} positions checked, {skipped_rescale} rescaled (totals only)"
-    );
+    eprintln!("{projects} projects, {checks} positions checked, {skipped_rescale} rescaled (totals only)");
 }
 
 #[test]
 fn the_players_statistics_follow_edits_of_corrections_and_clips() {
     // An edit of every kind that changes what the Player shows: a tick
     // correction, a key correction with a key range, a gate, a clip moved.
-    let base = || {
-        corpus()
-            .into_iter()
-            .find(|(n, _)| n == "clips")
-            .expect("the clip project")
-            .1
-    };
+    let base = || corpus().into_iter().find(|(n, _)| n == "clips").expect("the clip project").1;
     let mut d = base();
     let s = player_snapshot(&d);
     check("clips", &d, &ticks_of(&s, 1));
-    props(
-        &mut d,
-        0,
-        TrackProps {
-            tick_correction: 95,
-            ..TrackProps::default()
-        },
-    );
+    props(&mut d, 0, TrackProps { tick_correction: 95, ..TrackProps::default() });
     let s = player_snapshot(&d);
     check("tick correction", &d, &ticks_of(&s, 2));
     props(
         &mut d,
         1,
-        TrackProps {
-            key_correction: -7,
-            key_range: (40, 80),
-            correction_from_measure: 2,
-            ..TrackProps::default()
-        },
+        TrackProps { key_correction: -7, key_range: (40, 80), correction_from_measure: 2, ..TrackProps::default() },
     );
     let s = player_snapshot(&d);
     check("key correction and range", &d, &ticks_of(&s, 3));
@@ -270,9 +227,7 @@ fn reference(s: &ExportSnapshot, i: usize, store: &NoteStore, pl: SourcePlace) -
     if s.plan().placed(i).is_none() {
         let t = &s.document().tracks()[i];
         let via_export: Vec<NoteRecord> =
-            plumspirit_engine::midi::export::export_notes_as_stored(t, i, s.plan())
-                .map(|v| v.record())
-                .collect();
+            plumspirit_engine::midi::export::export_notes_as_stored(t, i, s.plan()).map(|v| v.record()).collect();
         let direct: Vec<NoteRecord> = match c {
             Some(c) => CorrectedNotes::new(store.snapshot(), c).collect(),
             None => store.iter_audible().map(|v| v.record()).collect(),
@@ -280,13 +235,7 @@ fn reference(s: &ExportSnapshot, i: usize, store: &NoteStore, pl: SourcePlace) -
         assert_eq!(via_export, direct);
         return via_export;
     }
-    let lane = [PlacedLane::new(
-        store.snapshot(),
-        EventStore::default(),
-        pl.window.0,
-        pl.window.1,
-        pl.shift,
-    )];
+    let lane = [PlacedLane::new(store.snapshot(), EventStore::default(), pl.window.0, pl.window.1, pl.shift)];
     match c {
         Some(c) => CorrectedRuns::from_runs(
             PlacedNotes::range(&lane, 0, c.from_tick),
@@ -294,23 +243,16 @@ fn reference(s: &ExportSnapshot, i: usize, store: &NoteStore, pl: SourcePlace) -
             c,
         )
         .collect(),
-        None => PlacedNotes::new(&lane)
-            .filter(|r| !r.attrs.muted())
-            .collect(),
+        None => PlacedNotes::new(&lane).filter(|r| !r.attrs.muted()).collect(),
     }
 }
 
-/// Every track's tiles read in place == the tiles of its materialised export
-/// notes, at the whole-song level and `extra` seeded (level, tile) pairs.
-/// Returns (tiles compared, notes drawn, corrected tracks).
+/// Every track's tiles read in place == the tiles of its materialised export notes, at the whole-song level and `extra`
+/// seeded (level, tile) pairs. Returns (tiles compared, notes drawn, corrected tracks).
 fn check_tiles(name: &str, d: &PlumDocument, seed: u64, extra: usize) -> (usize, usize, usize) {
     let s = player_snapshot(d);
     let keys = d.project().keys;
-    let opt = TileOptions {
-        outline: Some(Outline::new(255, 90)),
-        keys,
-        ..TileOptions::default()
-    };
+    let opt = TileOptions { outline: Some(Outline::new(255, 90)), keys, ..TileOptions::default() };
     let mut x = seed | 1;
     let mut rnd = |n: u64| {
         x ^= x << 13;
@@ -326,15 +268,10 @@ fn check_tiles(name: &str, d: &PlumDocument, seed: u64, extra: usize) -> (usize,
         corrected += usize::from(c.is_some());
         let refs: Vec<NoteStore> = sources
             .iter()
-            .map(|&(st, pl)| {
-                NoteStore::from_sorted_records(&reference(&s, i, st, pl), false).unwrap()
-            })
+            .map(|&(st, pl)| NoteStore::from_sorted_records(&reference(&s, i, st, pl), false).unwrap())
             .collect();
         // The lanes together are exactly what the track exports.
-        let mut all: Vec<NoteRecord> = refs
-            .iter()
-            .flat_map(|r| r.iter().map(|v| v.record()))
-            .collect();
+        let mut all: Vec<NoteRecord> = refs.iter().flat_map(|r| r.iter().map(|v| v.record())).collect();
         let mut exported: Vec<NoteRecord> =
             plumspirit_engine::midi::export::export_notes_as_stored(&d.tracks()[i], i, s.plan())
                 .map(|v| v.record())
@@ -343,12 +280,7 @@ fn check_tiles(name: &str, d: &PlumDocument, seed: u64, extra: usize) -> (usize,
         all.sort_by_key(key);
         exported.sort_by_key(key);
         assert_eq!(all, exported, "{name} track {i}: lanes = export");
-        let end = all
-            .iter()
-            .map(|r| r.start_tick + r.duration_ticks)
-            .max()
-            .unwrap_or(0)
-            .max(1);
+        let end = all.iter().map(|r| r.start_tick + r.duration_ticks).max().unwrap_or(0).max(1);
         let stores: Vec<&NoteStore> = sources.iter().map(|&(st, _)| st).collect();
         let places: Vec<SourcePlace> = sources.iter().map(|&(_, pl)| pl).collect();
         let reads = vec![Reading::Played(c); sources.len()];
@@ -363,18 +295,9 @@ fn check_tiles(name: &str, d: &PlumDocument, seed: u64, extra: usize) -> (usize,
             at.push((level, a + rnd((b - a + 1) as u64) as i64));
         }
         for (level, index) in at {
-            let got = tiles::build_tile_read(
-                &stores,
-                &places,
-                &reads,
-                &Identity,
-                level,
-                index,
-                opt,
-                &mut sc,
-                &|| false,
-            )
-            .unwrap();
+            let got =
+                tiles::build_tile_read(&stores, &places, &reads, &Identity, level, index, opt, &mut sc, &|| false)
+                    .unwrap();
             // v1.0-beta1 (B1-0141): the Player paints in PFA order across its
             // sources, so the reference stores are read the same way.
             let want = tiles::build_tile_read(
@@ -414,47 +337,26 @@ fn the_players_tiles_are_the_tiles_of_the_export_notes_on_the_whole_corpus() {
         projects += 1;
     }
     assert!(projects >= 20, "{projects}");
-    assert!(
-        tiles_n > 1_000 && notes > 10_000,
-        "{tiles_n} tiles, {notes} notes"
-    );
-    eprintln!(
-        "{projects} projects, {tiles_n} tiles, {notes} notes drawn, {corrected} corrected tracks"
-    );
+    assert!(tiles_n > 1_000 && notes > 10_000, "{tiles_n} tiles, {notes} notes");
+    eprintln!("{projects} projects, {tiles_n} tiles, {notes} notes drawn, {corrected} corrected tracks");
 }
 
 #[test]
 fn the_players_tiles_follow_edits_of_corrections_and_clips() {
     // The step-2 edits, plus a tick correction that moves notes before tick
     // 0 from a later measure (the corrected run merges into the earlier one).
-    let mut d = corpus()
-        .into_iter()
-        .find(|(n, _)| n == "clips")
-        .expect("the clip project")
-        .1;
+    let mut d = corpus().into_iter().find(|(n, _)| n == "clips").expect("the clip project").1;
     let mut total = (0, 0, 0);
     let mut add = |t: (usize, usize, usize)| {
         total = (total.0 + t.0, total.1 + t.1, total.2 + t.2);
     };
     add(check_tiles("clips", &d, 11, 24));
-    props(
-        &mut d,
-        0,
-        TrackProps {
-            tick_correction: 95,
-            ..TrackProps::default()
-        },
-    );
+    props(&mut d, 0, TrackProps { tick_correction: 95, ..TrackProps::default() });
     add(check_tiles("tick correction", &d, 12, 24));
     props(
         &mut d,
         1,
-        TrackProps {
-            key_correction: -7,
-            key_range: (40, 80),
-            correction_from_measure: 2,
-            ..TrackProps::default()
-        },
+        TrackProps { key_correction: -7, key_range: (40, 80), correction_from_measure: 2, ..TrackProps::default() },
     );
     add(check_tiles("key correction and range", &d, 13, 24));
     props(
@@ -487,30 +389,20 @@ fn the_players_tiles_follow_edits_of_corrections_and_clips() {
 
 // ---- step 5: the length shown with the time (P10) ----
 
-/// The file's End of Track as the written file holds it (the semantic form
-/// built from the writer's streams, which `tests/v09_export_plan.rs` proves
-/// equal to the bytes), in file ticks.
+/// The file's End of Track as the written file holds it (the semantic form built from the writer's streams, which
+/// `tests/v09_export_plan.rs` proves equal to the bytes), in file ticks.
 fn file_end(s: &ExportSnapshot) -> u64 {
-    s.semantic()
-        .tracks
-        .iter()
-        .filter_map(|t| t.end_of_track)
-        .max()
-        .unwrap_or(0)
+    s.semantic().tracks.iter().filter_map(|t| t.end_of_track).max().unwrap_or(0)
 }
 
-/// `end_tick` == the written file's latest End of Track, and no note of the
-/// file ends after it.
+/// `end_tick` == the written file's latest End of Track, and no note of the file ends after it.
 fn check_length(name: &str, d: &PlumDocument) -> u64 {
     let s = player_snapshot(d);
     let end = s.end_tick();
     assert_eq!(s.plan().map_tick(end), file_end(&s), "{name}: length");
     let mut last_note = 0;
     s.for_each_note(|n| last_note = last_note.max(n.end));
-    assert!(
-        s.plan().map_tick(end) >= last_note,
-        "{name}: a note ends after the length"
-    );
+    assert!(s.plan().map_tick(end) >= last_note, "{name}: a note ends after the length");
     end
 }
 
@@ -524,20 +416,9 @@ fn the_players_length_is_the_written_files_end_of_track_on_the_whole_corpus() {
     assert!(projects >= 20, "{projects}");
     // Edits that move the end: a tick correction, a gate, a clip moved past
     // the end, and a correction that moves notes before tick 0.
-    let mut d = corpus()
-        .into_iter()
-        .find(|(n, _)| n == "clips")
-        .expect("the clip project")
-        .1;
+    let mut d = corpus().into_iter().find(|(n, _)| n == "clips").expect("the clip project").1;
     let before = check_length("clips", &d);
-    props(
-        &mut d,
-        0,
-        TrackProps {
-            tick_correction: 95,
-            ..TrackProps::default()
-        },
-    );
+    props(&mut d, 0, TrackProps { tick_correction: 95, ..TrackProps::default() });
     check_length("tick correction", &d);
     props(
         &mut d,
@@ -554,20 +435,10 @@ fn the_players_length_is_the_written_files_end_of_track_on_the_whole_corpus() {
     apply(&mut d, op);
     let moved = check_length("clip moved past the end", &d);
     assert!(moved > far, "{moved} <= {far}");
-    props(
-        &mut d,
-        1,
-        TrackProps {
-            tick_correction: -5_000_000,
-            ..TrackProps::default()
-        },
-    );
+    props(&mut d, 1, TrackProps { tick_correction: -5_000_000, ..TrackProps::default() });
     check_length("notes moved before 0", &d);
     // A new empty project ends where its Conductor does (tick 0).
-    let empty = PlumDocument::new_project(
-        "empty".into(),
-        plumspirit_engine::model::project::Bpm::parse("120").unwrap(),
-        960,
-    );
+    let empty =
+        PlumDocument::new_project("empty".into(), plumspirit_engine::model::project::Bpm::parse("120").unwrap(), 960);
     assert_eq!(check_length("new project", &empty), 0);
 }

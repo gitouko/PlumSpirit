@@ -5,12 +5,7 @@ fn tree_color_gradient_schemas_enforce_global_counts_hidden_depth_plain_values_a
     let (h, _) = host(true, true);
     h.lua
         .globals()
-        .set(
-            "validate",
-            h.lua
-                .create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true))
-                .unwrap(),
-        )
+        .set("validate", h.lua.create_function(|lua, t: Table| schema::parse(lua, t).map(|_| true)).unwrap())
         .unwrap();
     run(
         &h,
@@ -72,10 +67,7 @@ fn typed_rgba_changes_coalesce_but_tree_expansion_boundaries_remain_ordered_and_
             assert!(s.push(Event {
                 kind: "expand",
                 id: "tree".into(),
-                value: InputValue::Expansion {
-                    item: "branch".into(),
-                    expanded
-                },
+                value: InputValue::Expansion { item: "branch".into(), expanded },
                 pointer: None,
                 revision: 1,
                 sequence: 0
@@ -100,10 +92,7 @@ fn typed_rgba_changes_coalesce_but_tree_expansion_boundaries_remain_ordered_and_
         assert!(!s.push(Event {
             kind: "expand",
             id: "tree".into(),
-            value: InputValue::Expansion {
-                item: "invalid id".into(),
-                expanded: true
-            },
+            value: InputValue::Expansion { item: "invalid id".into(), expanded: true },
             pointer: None,
             revision: 1,
             sequence: 0
@@ -134,10 +123,7 @@ fn layout_laboratory_tree_rgba_preset_reset_and_restore_are_author_owned() {
             assert!(
                 p.starts_with(&base)
                     && p != base
-                    && p.file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with("plum-api02-tree-")
+                    && p.file_name().unwrap().to_string_lossy().starts_with("plum-api02-tree-")
             );
             std::fs::remove_dir_all(p).unwrap();
         }
@@ -170,10 +156,7 @@ fn layout_laboratory_tree_rgba_preset_reset_and_restore_are_author_owned() {
                 {
                     break s;
                 }
-                assert!(
-                    start.elapsed() < Duration::from_secs(5),
-                    "no layout update step{step}"
-                );
+                assert!(start.elapsed() < Duration::from_secs(5), "no layout update step{step}");
                 std::thread::sleep(Duration::from_millis(1));
             };
             revision = snapshot.revision;
@@ -190,15 +173,10 @@ fn layout_laboratory_tree_rgba_preset_reset_and_restore_are_author_owned() {
                 }
             }
             if step > 0 {
-                let schema::Kind::Tree {
-                    items, selected, ..
-                } = &node(&snapshot.root, "catalog").unwrap().kind
-                else {
+                let schema::Kind::Tree { items, selected, .. } = &node(&snapshot.root, "catalog").unwrap().kind else {
                     panic!()
                 };
-                let schema::Kind::Color(color) = &node(&snapshot.root, "tone").unwrap().kind else {
-                    panic!()
-                };
+                let schema::Kind::Color(color) = &node(&snapshot.root, "tone").unwrap().kind else { panic!() };
                 if step >= 2 && step != 6 {
                     assert!(items[1].expanded);
                 }
@@ -216,14 +194,7 @@ fn layout_laboratory_tree_rgba_preset_reset_and_restore_are_author_owned() {
             }
             let (kind, id, value) = match step {
                 0 => ("change", "tabs", InputValue::Choice(2)),
-                1 => (
-                    "expand",
-                    "catalog",
-                    InputValue::Expansion {
-                        item: "brushes".into(),
-                        expanded: true,
-                    },
-                ),
+                1 => ("expand", "catalog", InputValue::Expansion { item: "brushes".into(), expanded: true }),
                 2 => ("change", "tone", InputValue::Color([10, 20, 200, 128])),
                 3 => ("change", "catalog", InputValue::Text("polar".into())),
                 4 => ("activate", "save_controls", InputValue::None),
@@ -231,31 +202,22 @@ fn layout_laboratory_tree_rgba_preset_reset_and_restore_are_author_owned() {
                 6 => ("activate", "load_controls", InputValue::None),
                 _ => ("activate", "finish", InputValue::None),
             };
-            assert!(shared.push(Event {
-                kind,
-                id: id.into(),
-                value,
-                pointer: None,
-                revision,
-                sequence: 0
-            }));
+            assert!(shared.push(Event { kind, id: id.into(), value, pointer: None, revision, sequence: 0 }));
         }
     });
     let source = include_str!("../../examples-lua/ui-layout-laboratory/main.lua");
-    let result=h.run("layout-laboratory.lua",&format!("{source}\nregister(plum.plugin);plum.plugin.__phase('ready');plum.plugin.__run('open',{{}})"));
+    let result = h.run(
+        "layout-laboratory.lua",
+        &format!("{source}\nregister(plum.plugin);plum.plugin.__phase('ready');plum.plugin.__run('open',{{}})"),
+    );
     driver.join().unwrap();
     result.unwrap();
     assert!(h.take_commits().is_none());
     clear(&h);
-    let saved: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(temp.0.join("data/presets/UI Layout Laboratory.json")).unwrap(),
-    )
-    .unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(temp.0.join("data/presets/UI Layout Laboratory.json")).unwrap()).unwrap();
     assert_eq!(saved["value"]["version"], 1);
-    assert_eq!(
-        saved["value"]["color"],
-        serde_json::json!([10, 20, 200, 128])
-    );
+    assert_eq!(saved["value"]["color"], serde_json::json!([10, 20, 200, 128]));
     assert_eq!(saved["value"]["selected"], "polar");
     assert_eq!(saved["value"]["brushes"], true);
 }

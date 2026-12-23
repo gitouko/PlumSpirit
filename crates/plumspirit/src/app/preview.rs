@@ -1,24 +1,19 @@
 //! The live Preview of batch note operations (v0.5), for the Scale
 //! dialogs — and, through the same engine kernels, every future batch tool.
 //!
-//! * The kernel (the operation's per-note rule) is rebuilt only when the dialog's
-//!   parameters change; the piano roll draws its results for the notes near the
-//!   viewport every frame (bounded work, no copy of the notes).
-//! * The full-selection summary ("how many notes change, would anything be
-//!   refused") runs on a worker thread for large selections. Each request gets a
-//!   generation id; a result for older parameters is discarded, and a running
-//!   worker is cancelled when the parameters change.
-//! * Nothing here touches the document: no dirty state, no undo entry. Apply
-//!   runs the operation's own `prepare_*` function (the same kernel) through the
-//!   undo history; Cancel drops the state.
+//! * The kernel (the operation's per-note rule) is rebuilt only when the dialog's parameters change; the piano roll
+//!   draws its results for the notes near the viewport every frame (bounded work, no copy of the notes).
+//! * The full-selection summary ("how many notes change, would anything be refused") runs on a worker thread for large
+//!   selections. Each request gets a generation id; a result for older parameters is discarded, and a running worker is
+//!   cancelled when the parameters change.
+//! * Nothing here touches the document: no dirty state, no undo entry. Apply runs the operation's own `prepare_*`
+//!   function (the same kernel) through the undo history; Cancel drops the state.
 
 use super::PlumSpiritApp;
 use super::dialogs::{Dialog, ScaleAxis};
 use super::tracks::{DraftCorrections, parse_corrections};
 use plumspirit_engine::editor::ExactFactor;
-use plumspirit_engine::editor::preview::{
-    NoteKernel, PreviewGeneration, PreviewScope, PreviewSummary, summarize,
-};
+use plumspirit_engine::editor::preview::{NoteKernel, PreviewGeneration, PreviewScope, PreviewSummary, summarize};
 use plumspirit_engine::editor::transforms::scale_y_kernel;
 use plumspirit_engine::midi::group_digits;
 use plumspirit_engine::model::correction::Correction;
@@ -29,8 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 
-/// Selections up to this size are summarised on the UI thread (a few ms);
-/// larger ones on a worker.
+/// Selections up to this size are summarised on the UI thread (a few ms); larger ones on a worker.
 const SYNC_SUMMARY_LIMIT: usize = 200_000;
 
 struct Worker {
@@ -85,20 +79,14 @@ impl PreviewState {
 fn dialog_params(dialog: &Dialog) -> Option<(String, Params)> {
     match dialog {
         // Duplicate / Fill previews through the transient tool preview.
-        Dialog::Scale {
-            axis: ScaleAxis::Y, ..
-        } => None,
-        Dialog::Scale { axis, text, .. } => Some((
-            format!("scale:{axis:?}:{}", text.trim()),
-            Params::Scale(*axis, text.clone()),
-        )),
+        Dialog::Scale { axis: ScaleAxis::Y, .. } => None,
+        Dialog::Scale { axis, text, .. } => {
+            Some((format!("scale:{axis:?}:{}", text.trim()), Params::Scale(*axis, text.clone())))
+        }
         Dialog::TrackProperties(d, meter) => {
             let meter = meter.clone()?;
             let r = parse_corrections(d, &meter);
-            Some((
-                format!("corrections:{}:{r:?}", d.track.0),
-                Params::Corrections(d.track, r, meter),
-            ))
+            Some((format!("corrections:{}:{r:?}", d.track.0), Params::Corrections(d.track, r, meter)))
         }
         _ => None,
     }
@@ -114,24 +102,16 @@ enum Params {
     Velocity(u8),
 }
 
-/// Builds the kernel for `params` on track `ti` (cheap: at most one pass over
-/// the selected pitches for Scale Y).
+/// Builds the kernel for `params` on track `ti` (cheap: at most one pass over the selected pitches for Scale Y).
 fn build_kernel(
-    doc: &PlumDocument,
-    ti: plumspirit_engine::editor::NoteTarget,
-    _shift: i128,
-    params: &Params,
+    doc: &PlumDocument, ti: plumspirit_engine::editor::NoteTarget, _shift: i128, params: &Params,
 ) -> Result<(NoteKernel, PreviewScope), String> {
-    let v = plumspirit_engine::editor::note_view(doc, ti)
-        .map_err(|_| "The track no longer exists.".to_owned())?;
+    let v = plumspirit_engine::editor::note_view(doc, ti).map_err(|_| "The track no longer exists.".to_owned())?;
     let t = v.track;
     match params {
         Params::Scale(axis, text) => {
             let f = ExactFactor::parse(text).map_err(|e| e.to_string())?;
-            let b = v
-                .notes
-                .selection_bounds()
-                .ok_or("Select one or more notes first.")?;
+            let b = v.notes.selection_bounds().ok_or("Select one or more notes first.")?;
             let k = match axis {
                 ScaleAxis::X => NoteKernel::scale_x(&b, &f),
                 ScaleAxis::Y => scale_y_kernel(v, &f, doc.project().keys),
@@ -141,21 +121,14 @@ fn build_kernel(
         }
         Params::Corrections(id, parsed, meter) => {
             if *id != t.id() {
-                return Err(
-                    "Preview shows the active track; make this track active to see its corrections."
-                        .into(),
-                );
+                return Err("Preview shows the active track; make this track active to see its corrections.".into());
             }
             let c = parsed.as_ref().map_err(Clone::clone)?;
             let props = c.applied_to(t.props());
             match Correction::resolve(&props, meter, doc.project().keys) {
-                Some(c) => Ok((
-                    NoteKernel::Correction {
-                        c,
-                        max_dur: v.notes.snapshot().max_duration(),
-                    },
-                    PreviewScope::All,
-                )),
+                Some(c) => {
+                    Ok((NoteKernel::Correction { c, max_dur: v.notes.snapshot().max_duration() }, PreviewScope::All))
+                }
                 None => Err("No corrections: the notes play as written.".into()),
             }
         }
@@ -172,11 +145,8 @@ pub fn summary_text(s: &PreviewSummary) -> String {
     if s.notes == 0 {
         return "No notes to change.".into();
     }
-    let mut out = format!(
-        "Preview: {} of {} note(s) change.",
-        group_digits(s.changed as u64),
-        group_digits(s.notes as u64)
-    );
+    let mut out =
+        format!("Preview: {} of {} note(s) change.", group_digits(s.changed as u64), group_digits(s.notes as u64));
     if s.removed > 0 {
         out.push_str(&format!(
             " {} would not play (outside the track's key range, or beyond the project's keys).",
@@ -199,11 +169,7 @@ pub fn summary_text(s: &PreviewSummary) -> String {
                 plumspirit_engine::model::note::pitch_name(b.attrs.pitch())
             ));
         } else if a.attrs.velocity() != b.attrs.velocity() {
-            out.push_str(&format!(
-                " First: velocity {} → {}.",
-                a.attrs.velocity(),
-                b.attrs.velocity()
-            ));
+            out.push_str(&format!(" First: velocity {} → {}.", a.attrs.velocity(), b.attrs.velocity()));
         }
     }
     out
@@ -259,12 +225,7 @@ impl PlumSpiritApp {
         let Ok(t) = plumspirit_engine::editor::note_view(&doc, ti) else {
             return;
         };
-        let full_key = format!(
-            "{key}|{:?}|{}|{}|{shift}",
-            t.host(),
-            t.notes.revision(),
-            self.settings.preview,
-        );
+        let full_key = format!("{key}|{:?}|{}|{}|{shift}", t.host(), t.notes.revision(), self.settings.preview,);
         let state = self.preview.get_or_insert_with(PreviewState::new);
         // Poll a running summary.
         if let Some(w) = &state.worker {
@@ -327,12 +288,7 @@ impl PlumSpiritApp {
                                 ctx2.request_repaint();
                             })
                             .ok();
-                        state.worker = Some(Worker {
-                            generation,
-                            rx,
-                            cancel,
-                            handle,
-                        });
+                        state.worker = Some(Worker { generation, rx, cancel, handle });
                     }
                 }
             }
@@ -366,20 +322,11 @@ impl PlumSpiritApp {
         }
     }
 
-    /// Stops the Preview worker (it shares the document, which must be unique
-    /// for Apply to change it).
+    /// Stops the Preview worker (it shares the document, which must be unique for Apply to change it).
     pub(super) fn stop_preview(&mut self) {
         if let Some(mut p) = self.preview.take() {
             p.stop_worker();
         }
-    }
-
-    /// Id of the track the Preview is for (tests / diagnostics).
-    #[allow(dead_code)]
-    pub(super) fn preview_track(&self) -> Option<TrackId> {
-        self.doc()
-            .and_then(|d| d.track(self.edit_target().host_track()))
-            .map(|t| t.id())
     }
 }
 
@@ -400,8 +347,7 @@ mod tests {
     #[test]
     fn kernels_follow_the_dialog_parameters_and_report_errors() {
         let d = doc(100);
-        let (k, scope) =
-            build_kernel(&d, 0.into(), 0, &Params::Scale(ScaleAxis::X, "2".into())).unwrap();
+        let (k, scope) = build_kernel(&d, 0.into(), 0, &Params::Scale(ScaleAxis::X, "2".into())).unwrap();
         assert!(matches!(k, NoteKernel::ScaleX { .. }));
         assert_eq!(scope, PreviewScope::Selected);
         assert!(build_kernel(&d, 0.into(), 0, &Params::Scale(ScaleAxis::X, "abc".into())).is_err());
@@ -424,64 +370,31 @@ mod tests {
             gate: GatePercent::from_hundredths(10_000).unwrap(),
             range: (0, 127),
         };
-        let (k, scope) = build_kernel(
-            &d,
-            0.into(),
-            0,
-            &Params::Corrections(id, Ok(corr(120, 0)), meter.clone()),
-        )
-        .unwrap();
+        let (k, scope) =
+            build_kernel(&d, 0.into(), 0, &Params::Corrections(id, Ok(corr(120, 0)), meter.clone())).unwrap();
         assert!(matches!(k, NoteKernel::Correction { .. }));
         assert_eq!(scope, PreviewScope::All);
         let never = AtomicBool::new(false);
         let s = summarize(d.track(0).unwrap(), &k, scope, &never);
         assert_eq!((s.notes, s.changed, s.removed), (50, 50, 0));
         // Transposing beyond 127 silences the notes: shown as "would not play".
-        let (k, _) = build_kernel(
-            &d,
-            0.into(),
-            0,
-            &Params::Corrections(id, Ok(corr(0, 100)), meter.clone()),
-        )
-        .unwrap();
+        let (k, _) = build_kernel(&d, 0.into(), 0, &Params::Corrections(id, Ok(corr(0, 100)), meter.clone())).unwrap();
         let s = summarize(d.track(0).unwrap(), &k, PreviewScope::All, &never);
         assert_eq!(s.removed, 50);
         assert!(summary_text(&s).contains("would not play"));
         // No correction, an invalid field, or another track: no kernel, a reason.
-        let none = build_kernel(
-            &d,
-            0.into(),
-            0,
-            &Params::Corrections(id, Ok(corr(0, 0)), meter.clone()),
-        );
+        let none = build_kernel(&d, 0.into(), 0, &Params::Corrections(id, Ok(corr(0, 0)), meter.clone()));
         assert!(none.unwrap_err().contains("play as written"));
-        let bad = build_kernel(
-            &d,
-            0.into(),
-            0,
-            &Params::Corrections(id, Err("Bad.".into()), meter.clone()),
-        );
+        let bad = build_kernel(&d, 0.into(), 0, &Params::Corrections(id, Err("Bad.".into()), meter.clone()));
         assert_eq!(bad.unwrap_err(), "Bad.");
-        let other = build_kernel(
-            &d,
-            0.into(),
-            0,
-            &Params::Corrections(TrackId(id.0 + 99), Ok(corr(5, 0)), meter),
-        );
+        let other = build_kernel(&d, 0.into(), 0, &Params::Corrections(TrackId(id.0 + 99), Ok(corr(5, 0)), meter));
         assert!(other.unwrap_err().contains("active track"));
         // Toolbar fields.
         let (k, scope) = build_kernel(&d, 0.into(), 0, &Params::Gate(480)).unwrap();
-        assert_eq!(
-            (k, scope),
-            (NoteKernel::SetDuration(480), PreviewScope::Selected)
-        );
+        assert_eq!((k, scope), (NoteKernel::SetDuration(480), PreviewScope::Selected));
         let (k, _) = build_kernel(&d, 0.into(), 0, &Params::Velocity(5)).unwrap();
         let s = summarize(d.track(0).unwrap(), &k, PreviewScope::Selected, &never);
-        assert!(
-            summary_text(&s).contains("velocity 100 → 5"),
-            "{}",
-            summary_text(&s)
-        );
+        assert!(summary_text(&s).contains("velocity 100 → 5"), "{}", summary_text(&s));
     }
 
     #[test]

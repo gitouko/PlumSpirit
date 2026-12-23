@@ -1,29 +1,22 @@
 //! Render backends (v0.8 contract §098 – §105, §250, §251).
 //!
-//! PlumSpirit draws only egui meshes and textures, so it runs unchanged on
-//! both eframe renderers:
+//! PlumSpirit draws only egui meshes and textures, so it runs unchanged on both eframe renderers:
 //!
-//! * **OpenGL** (glow) — the default: small, and works on old / integrated
-//!   graphics.
-//! * **Vulkan** — eframe's wgpu renderer with wgpu restricted to its Vulkan
-//!   backend (the instance is created with `Backends::VULKAN` only, so this
-//!   really is Vulkan, never a silent GL / DX12 substitute).
+//! * **OpenGL** (glow) — the default: small, and works on old / integrated graphics.
+//! * **Vulkan** — eframe's wgpu renderer with wgpu restricted to its Vulkan backend (the instance is created with
+//!   `Backends::VULKAN` only, so this really is Vulkan, never a silent GL / DX12 substitute).
 //!
 //! The backend is chosen before the window exists, so a change applies at
 //! the next start ("Restart Required"). Safety net (§103 / §251):
 //!
 //! * a Vulkan start that fails cleanly (no Vulkan driver, no suitable GPU)
 //!   falls back to OpenGL in the same run, saves OpenGL and says so;
-//! * a Vulkan start that crashes the process is caught at the next start: a
-//!   marker file is written before Vulkan starts and removed after the first
-//!   frame has been drawn; a marker left behind means the last Vulkan start
-//!   died, so PlumSpirit starts with OpenGL, saves OpenGL and says so — no
-//!   crash loop.
+//! * a Vulkan start that crashes the process is caught at the next start: a marker file is written before Vulkan starts
+//!   and removed after the first frame has been drawn; a marker left behind means the last Vulkan start died, so
+//!   PlumSpirit starts with OpenGL, saves OpenGL and says so — no crash loop.
 //!
-//! GPU preference (Automatic / Integrated / Dedicated) picks the adapter by
-//! its type among the Vulkan adapters that can draw to the window; when the
-//! requested type is missing the best other one is used and the fallback is
-//! reported.
+//! GPU preference (Automatic / Integrated / Dedicated) picks the adapter by its type among the Vulkan adapters that can
+//! draw to the window; when the requested type is missing the best other one is used and the fallback is reported.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -74,11 +67,7 @@ pub enum GpuPreference {
 
 impl GpuPreference {
     #[cfg(test)]
-    pub const ALL: [GpuPreference; 3] = [
-        GpuPreference::Automatic,
-        GpuPreference::Integrated,
-        GpuPreference::Dedicated,
-    ];
+    pub const ALL: [GpuPreference; 3] = [GpuPreference::Automatic, GpuPreference::Integrated, GpuPreference::Dedicated];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -106,8 +95,7 @@ impl GpuPreference {
     }
 }
 
-/// File (in the settings folder) present while a Vulkan start has not yet
-/// drawn its first frame.
+/// File (in the settings folder) present while a Vulkan start has not yet drawn its first frame.
 pub const PENDING_MARKER: &str = "renderer-vulkan-pending";
 
 pub fn marker_present(dir: &Path) -> bool {
@@ -201,35 +189,24 @@ impl AdapterKind {
     }
 }
 
-/// Picks an adapter for `pref` among `kinds` (enumeration order): the first
-/// adapter of the most wanted type — Automatic and Dedicated prefer a
-/// dedicated GPU, Integrated an integrated one; hardware before virtual
-/// before software. Returns the index and, when the requested type was not
-/// available, a sentence saying what was used instead.
-pub fn choose_adapter(
-    pref: GpuPreference,
-    kinds: &[AdapterKind],
-) -> Option<(usize, Option<String>)> {
+/// Picks an adapter for `pref` among `kinds` (enumeration order): the first adapter of the most wanted type — Automatic
+/// and Dedicated prefer a dedicated GPU, Integrated an integrated one; hardware before virtual before software. Returns
+/// the index and, when the requested type was not available, a sentence saying what was used instead.
+pub fn choose_adapter(pref: GpuPreference, kinds: &[AdapterKind]) -> Option<(usize, Option<String>)> {
     use AdapterKind::*;
     let order: [AdapterKind; 5] = match pref {
         GpuPreference::Integrated => [Integrated, Discrete, Virtual, Other, Cpu],
         _ => [Discrete, Integrated, Virtual, Other, Cpu],
     };
-    let (i, kind) = order
-        .iter()
-        .find_map(|k| kinds.iter().position(|x| x == k).map(|i| (i, *k)))?;
+    let (i, kind) = order.iter().find_map(|k| kinds.iter().position(|x| x == k).map(|i| (i, *k)))?;
     let wanted = match pref {
         GpuPreference::Automatic => None,
         GpuPreference::Integrated => Some(Integrated),
         GpuPreference::Dedicated => Some(Discrete),
     };
-    let note = wanted.filter(|w| *w != kind).map(|w| {
-        format!(
-            "No {} was found for Vulkan; using the {} instead.",
-            w.label(),
-            kind.label()
-        )
-    });
+    let note = wanted
+        .filter(|w| *w != kind)
+        .map(|w| format!("No {} was found for Vulkan; using the {} instead.", w.label(), kind.label()));
     Some((i, note))
 }
 
@@ -240,24 +217,18 @@ pub fn take_adapter_note() -> Option<String> {
     ADAPTER_NOTE.lock().ok().and_then(|mut n| n.take())
 }
 
-/// eframe's wgpu configuration for the Vulkan renderer with GPU preference
-/// `pref`.
+/// eframe's wgpu configuration for the Vulkan renderer with GPU preference `pref`.
 pub fn wgpu_options(pref: GpuPreference) -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     // Vulkan only: never a silent substitute.
     setup.instance_descriptor.backends = wgpu::Backends::VULKAN;
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
-        let usable: Vec<&wgpu::Adapter> = adapters
-            .iter()
-            .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
-            .collect();
-        let kinds: Vec<AdapterKind> = usable
-            .iter()
-            .map(|a| a.get_info().device_type.into())
-            .collect();
-        let (i, note) = choose_adapter(pref, &kinds)
-            .ok_or_else(|| "no Vulkan GPU can draw to this window".to_owned())?;
+        let usable: Vec<&wgpu::Adapter> =
+            adapters.iter().filter(|a| surface.is_none_or(|s| a.is_surface_supported(s))).collect();
+        let kinds: Vec<AdapterKind> = usable.iter().map(|a| a.get_info().device_type.into()).collect();
+        let (i, note) =
+            choose_adapter(pref, &kinds).ok_or_else(|| "no Vulkan GPU can draw to this window".to_owned())?;
         if let Some(n) = note {
             log::warn!("{n}");
             if let Ok(mut slot) = ADAPTER_NOTE.lock() {
@@ -279,10 +250,7 @@ pub fn wgpu_options(pref: GpuPreference) -> eframe::egui_wgpu::WgpuConfiguration
             ..Default::default()
         }
     });
-    WgpuConfiguration {
-        wgpu_setup: WgpuSetup::CreateNew(setup),
-        ..Default::default()
-    }
+    WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
 }
 
 /// What the running renderer is (Advanced / Diagnostics, §104).
@@ -330,8 +298,7 @@ impl RendererInfo {
         }
         if let Some(gl) = &cc.gl {
             use eframe::glow::HasContext;
-            // SAFETY: plain string queries on the current GL context, on the
-            // thread that owns it, during app creation.
+            // SAFETY: plain string queries on the current GL context, on the thread that owns it, during app creation.
             let (version, renderer, vendor) = unsafe {
                 (
                     gl.get_parameter_string(eframe::glow::VERSION),
@@ -342,17 +309,12 @@ impl RendererInfo {
             return RendererInfo {
                 backend: Backend::OpenGl,
                 api: "OpenGL (glow)".into(),
-                adapter: format!("{} {}", vendor.trim(), renderer.trim())
-                    .trim()
-                    .to_owned(),
+                adapter: format!("{} {}", vendor.trim(), renderer.trim()).trim().to_owned(),
                 kind: String::new(),
                 driver: version.trim().to_owned(),
             };
         }
-        RendererInfo {
-            api: "unknown".into(),
-            ..RendererInfo::default()
-        }
+        RendererInfo { api: "unknown".into(), ..RendererInfo::default() }
     }
 }
 
@@ -390,10 +352,7 @@ mod tests {
     fn a_vulkan_start_that_never_drew_falls_back_to_opengl_once() {
         // §251: Vulkan chosen, previous start fine → Vulkan.
         let p = plan_start(Backend::Vulkan, false);
-        assert_eq!(
-            (p.backend, p.reset_setting, p.notice.is_none()),
-            (Backend::Vulkan, false, true)
-        );
+        assert_eq!((p.backend, p.reset_setting, p.notice.is_none()), (Backend::Vulkan, false, true));
         // The marker was left behind → OpenGL now, setting reset (no loop).
         let p = plan_start(Backend::Vulkan, true);
         assert_eq!((p.backend, p.reset_setting), (Backend::OpenGl, true));
@@ -421,18 +380,9 @@ mod tests {
     fn adapters_are_chosen_by_preference_with_a_clear_fallback() {
         use AdapterKind::*;
         let both = [Integrated, Discrete, Cpu];
-        assert_eq!(
-            choose_adapter(GpuPreference::Automatic, &both),
-            Some((1, None))
-        );
-        assert_eq!(
-            choose_adapter(GpuPreference::Dedicated, &both),
-            Some((1, None))
-        );
-        assert_eq!(
-            choose_adapter(GpuPreference::Integrated, &both),
-            Some((0, None))
-        );
+        assert_eq!(choose_adapter(GpuPreference::Automatic, &both), Some((1, None)));
+        assert_eq!(choose_adapter(GpuPreference::Dedicated, &both), Some((1, None)));
+        assert_eq!(choose_adapter(GpuPreference::Integrated, &both), Some((0, None)));
         // Missing class → the best other one, with a sentence.
         let (i, note) = choose_adapter(GpuPreference::Dedicated, &[Cpu, Integrated]).unwrap();
         assert_eq!(i, 1);
@@ -441,15 +391,9 @@ mod tests {
         assert_eq!(i, 0);
         assert!(note.unwrap().contains("No integrated GPU"));
         // Software only (e.g. lavapipe): still usable; Automatic says nothing.
-        assert_eq!(
-            choose_adapter(GpuPreference::Automatic, &[Cpu]),
-            Some((0, None))
-        );
+        assert_eq!(choose_adapter(GpuPreference::Automatic, &[Cpu]), Some((0, None)));
         // Two of a kind: the first enumerated.
-        assert_eq!(
-            choose_adapter(GpuPreference::Automatic, &[Discrete, Discrete]),
-            Some((0, None))
-        );
+        assert_eq!(choose_adapter(GpuPreference::Automatic, &[Discrete, Discrete]), Some((0, None)));
         assert_eq!(choose_adapter(GpuPreference::Automatic, &[]), None);
     }
 }

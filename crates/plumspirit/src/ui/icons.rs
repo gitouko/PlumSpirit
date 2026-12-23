@@ -38,22 +38,12 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
         Icon::Draw => {
             // A pencil: shaft, tip, eraser band.
             p.line_segment([at(-5.0, 5.0), at(4.0, -4.0)], Stroke::new(3.2, c));
-            p.add(Shape::convex_polygon(
-                vec![at(-7.0, 7.0), at(-6.3, 3.6), at(-3.6, 6.3)],
-                c,
-                Stroke::NONE,
-            ));
+            p.add(Shape::convex_polygon(vec![at(-7.0, 7.0), at(-6.3, 3.6), at(-3.6, 6.3)], c, Stroke::NONE));
             p.line_segment([at(3.0, -5.0), at(5.0, -3.0)], Stroke::new(1.0, c));
         }
         Icon::Erase => {
             // An eraser block, tilted, over a baseline.
-            let pts = vec![
-                at(-6.0, 2.0),
-                at(0.0, -4.0),
-                at(6.0, 2.0),
-                at(2.0, 6.0),
-                at(-2.0, 6.0),
-            ];
+            let pts = vec![at(-6.0, 2.0), at(0.0, -4.0), at(6.0, 2.0), at(2.0, 6.0), at(-2.0, 6.0)];
             p.add(Shape::closed_line(pts, s));
             p.line_segment([at(-3.0, -1.0), at(3.0, 5.0)], s);
         }
@@ -68,11 +58,7 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
                 })
                 .collect();
             p.add(Shape::line(arc, s));
-            p.add(Shape::convex_polygon(
-                vec![pt(-5.0, 6.0), pt(-8.0, 1.5), pt(-2.0, 1.5)],
-                c,
-                Stroke::NONE,
-            ));
+            p.add(Shape::convex_polygon(vec![pt(-5.0, 6.0), pt(-8.0, 1.5), pt(-2.0, 1.5)], c, Stroke::NONE));
         }
         Icon::Mute | Icon::Unmute => {
             // A note head and stem; Mute: a slash across it, hollow head.
@@ -95,10 +81,7 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
             for k in 0..8 {
                 let a = k as f32 * std::f32::consts::FRAC_PI_4;
                 let (x, y) = (a.cos(), a.sin());
-                p.line_segment(
-                    [at(4.2 * x, 4.2 * y), at(6.6 * x, 6.6 * y)],
-                    Stroke::new(2.0, c),
-                );
+                p.line_segment([at(4.2 * x, 4.2 * y), at(6.6 * x, 6.6 * y)], Stroke::new(2.0, c));
             }
         }
     }
@@ -106,14 +89,8 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
 
 /// A small icon button (24 × 22) with a tooltip; returns its response.
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(24.0, 22.0),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(24.0, 22.0), if enabled { Sense::click() } else { Sense::hover() });
     let v = ui.visuals();
     let w = if !enabled {
         &v.widgets.noninteractive
@@ -126,15 +103,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> R
     };
     let p = ui.painter();
     p.rect_filled(rect, w.corner_radius, w.weak_bg_fill);
-    let c = if enabled {
-        w.fg_stroke.color
-    } else {
-        v.widgets
-            .noninteractive
-            .fg_stroke
-            .color
-            .gamma_multiply(0.45)
-    };
+    let c = if enabled { w.fg_stroke.color } else { v.widgets.noninteractive.fg_stroke.color.gamma_multiply(0.45) };
     paint(p, rect, icon, c);
     if resp.has_focus() {
         // B1-0069: keyboard focus is always visible.

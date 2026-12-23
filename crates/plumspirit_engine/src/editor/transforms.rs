@@ -11,13 +11,11 @@
 //!   Durations are unchanged and flipping twice restores every position exactly.
 //! * **Flip Y** mirrors pitches inside the selected pitch range `[lo, hi]`:
 //!   `new = lo + hi − old`. Always stays inside `[lo, hi]`.
-//! * **Scale X** scales both endpoints of every note around pivot `S`:
-//!   `x' = S + f·(x − S)`, rounded to the nearest tick with halves away from the
-//!   pivot. With a negative factor the endpoints are swapped so `start <= end`.
-//! * **Scale Y** scales pitch around the exact center of the selected pitch range
-//!   `(lo + hi) / 2` (which may be a half semitone), rounded to the nearest pitch
-//!   with halves away from the pivot; when a note lands exactly on a half-semitone
-//!   pivot (factor 0) it rounds up.
+//! * **Scale X** scales both endpoints of every note around pivot `S`: `x' = S + f·(x − S)`, rounded to the nearest
+//!   tick with halves away from the pivot. With a negative factor the endpoints are swapped so `start <= end`.
+//! * **Scale Y** scales pitch around the exact center of the selected pitch range `(lo + hi) / 2` (which may be a half
+//!   semitone), rounded to the nearest pitch with halves away from the pivot; when a note lands exactly on a
+//!   half-semitone pivot (factor 0) it rounds up.
 //!
 //! Every transform validates the complete result first and is refused as a whole if
 //! any note would leave the valid tick range or the pitch range 0..=127.
@@ -31,10 +29,7 @@ use crate::model::note::NoteRecord;
 use crate::model::project::KeyRange;
 use crate::transform::geom::{CollapseFilter, NoteSpot};
 
-fn selected_track(
-    doc: &PlumDocument,
-    target: impl Into<NoteTarget>,
-) -> Result<HostView<'_>, EditError> {
+fn selected_track(doc: &PlumDocument, target: impl Into<NoteTarget>) -> Result<HostView<'_>, EditError> {
     let t = note_view(doc, target)?;
     if t.notes.selected_count() == 0 {
         return Err(EditError::NothingSelected);
@@ -51,21 +46,16 @@ fn sort_records(records: &mut [NoteRecord]) {
 }
 
 pub fn prepare_flip_x(
-    doc: &PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    control: EditControl<'_>,
+    doc: &PlumDocument, track_index: impl Into<NoteTarget>, control: EditControl<'_>,
 ) -> Result<PreparedEdit, EditError> {
     let t = selected_track(doc, track_index)?;
-    let b = t
-        .notes
-        .selection_bounds()
-        .ok_or(EditError::NothingSelected)?;
+    let b = t.notes.selection_bounds().ok_or(EditError::NothingSelected)?;
     let kernel = NoteKernel::flip_x(&b);
     let records = map_selected(t, &kernel, b.count, control)?;
     Ok(PreparedEdit::ReplaceSelected {
         host: t.host(),
         base_revision: t.notes.revision(),
-        records,
+        records: records.into(),
         shift: None,
     })
 }
@@ -73,31 +63,20 @@ pub fn prepare_flip_x(
 /// Evaluates `kernel` for every selected note (the same rule the preview draws),
 /// validating all of them; sorted by start. O(selected notes).
 fn map_selected(
-    t: HostView<'_>,
-    kernel: &NoteKernel,
-    count: usize,
-    control: EditControl<'_>,
+    t: HostView<'_>, kernel: &NoteKernel, count: usize, control: EditControl<'_>,
 ) -> Result<Vec<NoteRecord>, EditError> {
     // The loop is instantiated per kernel kind, so the compiler sees the rule
     // itself instead of a dispatch per note (same `NoteKernel::map` code).
     match kernel {
-        NoteKernel::FlipX { .. } => {
-            map_selected_with(t, count, control, true, None, |r| kernel.map(r))
-        }
-        NoteKernel::ScaleX { .. } => {
-            map_selected_with(t, count, control, true, None, |r| kernel.map(r))
-        }
+        NoteKernel::FlipX { .. } => map_selected_with(t, count, control, true, None, |r| kernel.map(r)),
+        NoteKernel::ScaleX { .. } => map_selected_with(t, count, control, true, None, |r| kernel.map(r)),
         _ => map_selected_with(t, count, control, true, None, |r| kernel.map(r)),
     }
 }
 
 #[inline(always)]
 fn map_selected_with<F: Fn(&NoteRecord) -> Result<NoteRecord, EditError>>(
-    t: HostView<'_>,
-    count: usize,
-    control: EditControl<'_>,
-    sorted: bool,
-    mut collapse: Option<&mut CollapseFilter>,
+    t: HostView<'_>, count: usize, control: EditControl<'_>, sorted: bool, mut collapse: Option<&mut CollapseFilter>,
     map: F,
 ) -> Result<Vec<NoteRecord>, EditError> {
     let mut records = try_records(count)?;
@@ -136,15 +115,9 @@ fn map_selected_with<F: Fn(&NoteRecord) -> Result<NoteRecord, EditError>>(
     Ok(records)
 }
 
-pub fn prepare_flip_y(
-    doc: &PlumDocument,
-    track_index: impl Into<NoteTarget>,
-) -> Result<PreparedEdit, EditError> {
+pub fn prepare_flip_y(doc: &PlumDocument, track_index: impl Into<NoteTarget>) -> Result<PreparedEdit, EditError> {
     let t = selected_track(doc, track_index)?;
-    let b = t
-        .notes
-        .selection_bounds()
-        .ok_or(EditError::NothingSelected)?;
+    let b = t.notes.selection_bounds().ok_or(EditError::NothingSelected)?;
     let sum = u16::from(b.min_pitch) + u16::from(b.max_pitch);
     let mut table = super::identity_pitch_table();
     for (p, slot) in table.iter_mut().enumerate() {
@@ -161,16 +134,10 @@ pub fn prepare_flip_y(
 }
 
 pub fn prepare_scale_x(
-    doc: &PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    factor: &ExactFactor,
-    control: EditControl<'_>,
+    doc: &PlumDocument, track_index: impl Into<NoteTarget>, factor: &ExactFactor, control: EditControl<'_>,
 ) -> Result<PreparedEdit, EditError> {
     let t = selected_track(doc, track_index)?;
-    let b = t
-        .notes
-        .selection_bounds()
-        .ok_or(EditError::NothingSelected)?;
+    let b = t.notes.selection_bounds().ok_or(EditError::NothingSelected)?;
     if factor.is_one() {
         return Ok(PreparedEdit::Identity);
     }
@@ -179,8 +146,7 @@ pub fn prepare_scale_x(
         // v0.9 §086: notes the shrink puts on the same spot as another
         // (different) note are removed; identical source notes stay.
         let mut f = CollapseFilter::default();
-        let mut records =
-            map_selected_with(t, b.count, control, false, Some(&mut f), |r| kernel.map(r))?;
+        let mut records = map_selected_with(t, b.count, control, false, Some(&mut f), |r| kernel.map(r))?;
         f.apply(&mut records);
         sort_records(&mut records);
         records
@@ -190,7 +156,7 @@ pub fn prepare_scale_x(
     Ok(PreparedEdit::ReplaceSelected {
         host: t.host(),
         base_revision: t.notes.revision(),
-        records,
+        records: records.into(),
         shift: None,
     })
 }
@@ -198,18 +164,12 @@ pub fn prepare_scale_x(
 /// The pitch table of Scale Y for the selection of `t` (the kernel the preview
 /// and the commit share); results must stay within `keys`.
 pub fn scale_y_kernel<'a>(
-    t: impl Into<HostView<'a>>,
-    factor: &ExactFactor,
-    keys: KeyRange,
+    t: impl Into<HostView<'a>>, factor: &ExactFactor, keys: KeyRange,
 ) -> Result<NoteKernel, EditError> {
     let t = t.into();
-    let b = t
-        .notes
-        .selection_bounds()
-        .ok_or(EditError::NothingSelected)?;
+    let b = t.notes.selection_bounds().ok_or(EditError::NothingSelected)?;
     let mut present = [false; 256];
-    t.notes
-        .for_each_selected(|v| present[usize::from(v.attrs.pitch())] = true);
+    t.notes.for_each_selected(|v| present[usize::from(v.attrs.pitch())] = true);
     let mut table = super::identity_pitch_table();
     let mut lowest = i64::MAX;
     let mut highest = i64::MIN;
@@ -221,9 +181,7 @@ pub fn scale_y_kernel<'a>(
         }
         let v = scale_pitch(p, b.min_pitch, b.max_pitch, factor);
         let v = v.unwrap_or(
-            if factor.is_negative()
-                == (u16::from(p) * 2 < u16::from(b.min_pitch) + u16::from(b.max_pitch))
-            {
+            if factor.is_negative() == (u16::from(p) * 2 < u16::from(b.min_pitch) + u16::from(b.max_pitch)) {
                 i64::MAX
             } else {
                 i64::MIN
@@ -266,17 +224,12 @@ fn scale_pitch(p: u8, lo: u8, hi: u8, factor: &ExactFactor) -> Option<i64> {
             return Some(q + 1);
         }
         let h = i64::try_from(factor.scale_half_floor(d2.unsigned_abs())?).ok()?;
-        if d2.signum() * sign_f > 0 {
-            Some(q + 1 + h)
-        } else {
-            Some(q - h)
-        }
+        if d2.signum() * sign_f > 0 { Some(q + 1 + h) } else { Some(q - h) }
     }
 }
 
-/// Scale Y's options (B1-0115 / B1-0116): Duplicate Notes (`fill`: None =
-/// Transform existing notes, else Fill added rows or Copy by pitch step) and
-/// the Scale Y-specific overlap prevention.
+/// Scale Y's options (B1-0115 / B1-0116): Duplicate Notes (`fill`: None = Transform existing notes, else Fill added
+/// rows or Copy by pitch step) and the Scale Y-specific overlap prevention.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScaleY {
     pub fill: Option<crate::transform::geom::Fill>,
@@ -284,15 +237,12 @@ pub struct ScaleY {
     pub cleanup: crate::transform::geom::ScaleYCleanup,
 }
 
-/// "Clean up Scale Y overlaps" is on by default (B1-0116; since beta2 B2-F28
-/// a destructive cleanup of the selection's results with
-/// [`crate::transform::geom::ScaleYCleanup`], exact duplicates by default).
+/// "Clean up Scale Y overlaps" is on by default (B1-0116; since beta2 B2-F28 a destructive cleanup of the selection's
+/// results with [`crate::transform::geom::ScaleYCleanup`], exact duplicates by default).
 pub const SCALE_Y_PREVENT_DEFAULT: bool = true;
 
 pub fn prepare_scale_y(
-    doc: &PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    factor: &ExactFactor,
+    doc: &PlumDocument, track_index: impl Into<NoteTarget>, factor: &ExactFactor,
 ) -> Result<PreparedEdit, EditError> {
     prepare_scale_y_transform(doc, track_index, factor)
 }
@@ -300,10 +250,7 @@ pub fn prepare_scale_y(
 /// Scale Y with `opts`: Transform existing notes (`opts.fill` None) or
 /// Duplicate Notes, with or without overlap prevention. Bounded by `limits`.
 pub fn prepare_scale_y_with(
-    doc: &PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    factor: &ExactFactor,
-    opts: ScaleY,
+    doc: &PlumDocument, track_index: impl Into<NoteTarget>, factor: &ExactFactor, opts: ScaleY,
     limits: &crate::transform::Limits,
 ) -> Result<PreparedEdit, EditError> {
     let target = track_index.into();
@@ -318,12 +265,7 @@ pub fn prepare_scale_y_with(
 /// Exact Scale Y mapping and global cleanup, shared by Preview and Apply.
 #[derive(Clone)]
 pub enum ScaleYKernel {
-    Map {
-        table: Box<[u8; 256]>,
-        shrink: bool,
-        prevent: bool,
-        cleanup: crate::transform::geom::ScaleYCleanup,
-    },
+    Map { table: Box<[u8; 256]>, shrink: bool, prevent: bool, cleanup: crate::transform::geom::ScaleYCleanup },
     Fill(crate::transform::geom::BoxScale),
 }
 impl crate::transform::Kernel for ScaleYKernel {
@@ -334,17 +276,9 @@ impl crate::transform::Kernel for ScaleYKernel {
         }
     }
     fn run(
-        &self,
-        src: &crate::transform::Source,
-        out: &mut crate::transform::Output,
+        &self, src: &crate::transform::Source, out: &mut crate::transform::Output,
     ) -> Result<(), crate::transform::TransformError> {
-        let Self::Map {
-            table,
-            shrink,
-            prevent,
-            cleanup,
-        } = self
-        else {
+        let Self::Map { table, shrink, prevent, cleanup } = self else {
             if let Self::Fill(k) = self {
                 return k.run(src, out);
             }
@@ -373,10 +307,7 @@ impl crate::transform::Kernel for ScaleYKernel {
 }
 
 pub fn scale_y_run_kernel<'a>(
-    t: impl Into<HostView<'a>>,
-    factor: &ExactFactor,
-    opts: ScaleY,
-    keys: KeyRange,
+    t: impl Into<HostView<'a>>, factor: &ExactFactor, opts: ScaleY, keys: KeyRange,
 ) -> Result<ScaleYKernel, EditError> {
     let t = t.into();
     if let Some(fill) = opts.fill {
@@ -385,23 +316,14 @@ pub fn scale_y_run_kernel<'a>(
         k.cleanup = opts.cleanup;
         Ok(ScaleYKernel::Fill(k))
     } else {
-        let NoteKernel::PitchTable(table) = scale_y_kernel(t, factor, keys)? else {
-            unreachable!()
-        };
-        Ok(ScaleYKernel::Map {
-            table,
-            shrink: factor.shrinks(),
-            prevent: opts.prevent_overlap,
-            cleanup: opts.cleanup,
-        })
+        let NoteKernel::PitchTable(table) = scale_y_kernel(t, factor, keys)? else { unreachable!() };
+        Ok(ScaleYKernel::Map { table, shrink: factor.shrinks(), prevent: opts.prevent_overlap, cleanup: opts.cleanup })
     }
 }
 
 /// Scale Y without cleanup (the cleanup runs through [`ScaleYKernel`]).
 fn prepare_scale_y_transform(
-    doc: &PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    factor: &ExactFactor,
+    doc: &PlumDocument, track_index: impl Into<NoteTarget>, factor: &ExactFactor,
 ) -> Result<PreparedEdit, EditError> {
     let t = selected_track(doc, track_index)?;
     if factor.is_one() {
@@ -411,9 +333,8 @@ fn prepare_scale_y_transform(
         unreachable!("scale_y_kernel returns a pitch table");
     };
     if factor.shrinks() {
-        // v0.9 §086: notes the shrink puts on the same spot as another
-        // (different) note are removed; identical source notes stay. Only then
-        // is the selection rewritten instead of remapped in place.
+        // v0.9 §086: notes the shrink puts on the same spot as another (different) note are removed; identical source
+        // notes stay. Only then is the selection rewritten instead of remapped in place.
         let mut records = Vec::new();
         records
             .try_reserve_exact(t.notes.selected_count())
@@ -423,10 +344,7 @@ fn prepare_scale_y_transform(
             let src = v.record();
             // The table stays within the project's keys (checked above).
             let p = table[usize::from(src.attrs.pitch())];
-            let r = NoteRecord {
-                attrs: src.attrs.with_pitch_wide(p).unwrap_or(src.attrs),
-                ..src
-            };
+            let r = NoteRecord { attrs: src.attrs.with_pitch_wide(p).unwrap_or(src.attrs), ..src };
             f.push(NoteSpot::of_record(&r), NoteSpot::of_record(&src));
             records.push(r);
         });
@@ -436,7 +354,7 @@ fn prepare_scale_y_transform(
             return Ok(PreparedEdit::ReplaceSelected {
                 host: t.host(),
                 base_revision: t.notes.revision(),
-                records,
+                records: records.into(),
                 shift: None,
             });
         }
@@ -452,21 +370,14 @@ fn prepare_scale_y_transform(
 /// The Duplicate / Fill kernel of Scale Y for the selection of `t` (shared by
 /// the Preview and [`prepare_scale_y_fill`]).
 pub fn scale_y_fill_kernel<'a>(
-    t: impl Into<HostView<'a>>,
-    factor: &ExactFactor,
-    fill: crate::transform::geom::Fill,
-    keys: KeyRange,
+    t: impl Into<HostView<'a>>, factor: &ExactFactor, fill: crate::transform::geom::Fill, keys: KeyRange,
 ) -> Result<crate::transform::geom::BoxScale, EditError> {
     let t = t.into();
     use crate::transform::geom::{BoxScale, GeomBox};
-    let b = t
-        .notes
-        .selection_bounds()
-        .ok_or(EditError::NothingSelected)?;
+    let b = t.notes.selection_bounds().ok_or(EditError::NothingSelected)?;
     if factor.is_negative() || factor.is_zero() {
         return Err(EditError::Invalid(
-            "Duplicate / Fill needs a positive factor (mirroring is not filled). Turn it off to mirror."
-                .into(),
+            "Duplicate / Fill needs a positive factor (mirroring is not filled). Turn it off to mirror.".into(),
         ));
     }
     let lo = scale_pitch(b.min_pitch, b.min_pitch, b.max_pitch, factor);
@@ -488,69 +399,28 @@ pub fn scale_y_fill_kernel<'a>(
             top: keys.max_pitch(),
         });
     }
-    let from = GeomBox {
-        t0: b.min_start,
-        t1: b.max_end.max(b.min_start + 1),
-        p0: b.min_pitch,
-        p1: b.max_pitch,
-    };
+    let from = GeomBox { t0: b.min_start, t1: b.max_end.max(b.min_start + 1), p0: b.min_pitch, p1: b.max_pitch };
     Ok(BoxScale {
         from,
-        to: GeomBox {
-            p0: lo as u8,
-            p1: hi as u8,
-            ..from
-        },
+        to: GeomBox { p0: lo as u8, p1: hi as u8, ..from },
         fill: Some(fill),
         prevent: false,
         cleanup: Default::default(),
     })
 }
 
-/// Scale Y with **Duplicate / Fill** (contract §139): the selected rows are
-/// stretched (or squeezed) onto the range Scale Y gives the lowest and highest
-/// selected pitch, and every target row inside a note's stretched row cell gets a
-/// copy (`fill.res`: every n-th row), so vertical stretching keeps the artwork
-/// solid. Times are unchanged. Mirroring (negative factors) is not filled.
-/// Bounded by `limits` (preflight before anything is allocated).
-pub fn prepare_scale_y_fill(
-    doc: &PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    factor: &ExactFactor,
-    fill: crate::transform::geom::Fill,
-    limits: &crate::transform::Limits,
-) -> Result<PreparedEdit, EditError> {
-    scale_y_fill_run(doc, track_index.into(), factor, fill, false, limits)
-}
-
-fn scale_y_fill_run(
-    doc: &PlumDocument,
-    target: NoteTarget,
-    factor: &ExactFactor,
-    fill: crate::transform::geom::Fill,
-    prevent: bool,
-    limits: &crate::transform::Limits,
-) -> Result<PreparedEdit, EditError> {
-    let t = selected_track(doc, target)?;
-    let mut k = scale_y_fill_kernel(t, factor, fill, doc.project().keys)?;
-    k.prevent = prevent;
-    scale_y_run(doc, target, &k, limits)
-}
-
 fn scale_y_run(
-    doc: &PlumDocument,
-    target: NoteTarget,
-    k: &dyn crate::transform::Kernel,
-    limits: &crate::transform::Limits,
+    doc: &PlumDocument, target: NoteTarget, k: &dyn crate::transform::Kernel, limits: &crate::transform::Limits,
 ) -> Result<PreparedEdit, EditError> {
     let scope = [crate::transform::TrackScope::of(target, false)];
     let to_edit = |e: crate::transform::TransformError| match e {
         crate::transform::TransformError::TooLarge(m)
+        | crate::transform::TransformError::Held(m)
         | crate::transform::TransformError::Invalid(m) => EditError::Invalid(m),
         crate::transform::TransformError::Cancelled => EditError::Cancelled,
         _ => EditError::Stale,
     };
-    let src = crate::transform::Source::collect(doc, &scope, limits.cap()).map_err(to_edit)?;
+    let src = crate::transform::Source::collect(doc, &scope, limits.source_cap()).map_err(to_edit)?;
     // Copies a pitch step apart can reach past the keyboard: dropped there.
     let run = crate::transform::run_kernel(
         k,
@@ -565,7 +435,7 @@ fn scale_y_run(
     Ok(PreparedEdit::ReplaceSelected {
         host: st.host(),
         base_revision: st.revision,
-        records,
+        records: records.into(),
         shift: None,
     })
 }
@@ -584,9 +454,7 @@ pub fn flip_y(doc: &mut PlumDocument, track_index: impl Into<NoteTarget>) -> Res
 
 /// Scale X (prepare + commit).
 pub fn scale_x(
-    doc: &mut PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    factor: &ExactFactor,
+    doc: &mut PlumDocument, track_index: impl Into<NoteTarget>, factor: &ExactFactor,
 ) -> Result<(), EditError> {
     let e = prepare_scale_x(doc, track_index, factor, EditControl::default())?;
     commit(doc, e)
@@ -594,9 +462,7 @@ pub fn scale_x(
 
 /// Scale Y (prepare + commit).
 pub fn scale_y(
-    doc: &mut PlumDocument,
-    track_index: impl Into<NoteTarget>,
-    factor: &ExactFactor,
+    doc: &mut PlumDocument, track_index: impl Into<NoteTarget>, factor: &ExactFactor,
 ) -> Result<(), EditError> {
     let e = prepare_scale_y(doc, track_index, factor)?;
     commit(doc, e)
@@ -628,10 +494,7 @@ mod tests {
         for lo in 0..=20u8 {
             for hi in lo..=40u8 {
                 for p in lo..=hi {
-                    assert_eq!(
-                        scale_pitch(p, lo, hi, &f("-1")),
-                        Some(i64::from(lo) + i64::from(hi) - i64::from(p))
-                    );
+                    assert_eq!(scale_pitch(p, lo, hi, &f("-1")), Some(i64::from(lo) + i64::from(hi) - i64::from(p)));
                 }
             }
         }

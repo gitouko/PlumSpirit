@@ -1,10 +1,9 @@
 //! Deterministic randomness for tools (contract §26).
 //!
-//! Every random decision is a pure function of the tool's seed, a per-decision
-//! salt and the identity of the note it is for (its content and track) — never of
-//! the evaluation order. A lazy Preview that evaluates only visible notes, the
-//! worker that evaluates the whole selection and Apply therefore produce the same
-//! values, and Redo reproduces them exactly.
+//! Every random decision is a pure function of the tool's seed, a per-decision salt and the identity of the note it is
+//! for (its content and track) — never of the evaluation order. A lazy Preview that evaluates only visible notes, the
+//! worker that evaluates the whole selection and Apply therefore produce the same values, and Redo reproduces them
+//! exactly.
 
 use super::TNote;
 
@@ -52,9 +51,7 @@ pub struct Rng {
 impl Rng {
     #[inline]
     pub fn new(seed: u64) -> Rng {
-        Rng {
-            state: mix(seed ^ 0xA076_1D64_78BD_642F),
-        }
+        Rng { state: mix(seed ^ 0xA076_1D64_78BD_642F) }
     }
 
     /// The generator for one note's decisions of kind `salt`.
@@ -138,8 +135,7 @@ impl Rng {
         }
     }
 
-    /// v0.9 (V09-S34 `seeded_stream`): uniform in `0 .. n` without modulo
-    /// bias (0 when `n` is 0).
+    /// v0.9 (V09-S34 `seeded_stream`): uniform in `0 .. n` without modulo bias (0 when `n` is 0).
     #[inline]
     pub fn below(&mut self, n: u64) -> u64 {
         if n == 0 {
@@ -197,8 +193,7 @@ pub enum Distribution {
 }
 
 impl Distribution {
-    pub const NAMES: &'static [&'static str] =
-        &["Uniform", "Gaussian", "Triangular", "Exponential"];
+    pub const NAMES: &'static [&'static str] = &["Uniform", "Gaussian", "Triangular", "Exponential"];
 
     pub fn from_index(i: usize) -> Distribution {
         match i {
@@ -217,10 +212,7 @@ pub fn note_key(n: &TNote) -> u64 {
     hash(&[
         n.start,
         n.dur,
-        u64::from(n.pitch)
-            | (u64::from(n.vel) << 8)
-            | (u64::from(n.ch) << 16)
-            | (u64::from(n.rel) << 24),
+        u64::from(n.pitch) | (u64::from(n.vel) << 8) | (u64::from(n.ch) << 16) | (u64::from(n.rel) << 24),
         u64::from(n.sub) | (u64::from(n.track) << 32),
     ])
 }
@@ -231,18 +223,9 @@ mod tests {
 
     #[test]
     fn streams_are_reproducible_and_seed_dependent() {
-        let a: Vec<u64> = (0..5)
-            .map(|_| 0)
-            .scan(Rng::new(7), |r, _| Some(r.next_u64()))
-            .collect();
-        let b: Vec<u64> = (0..5)
-            .map(|_| 0)
-            .scan(Rng::new(7), |r, _| Some(r.next_u64()))
-            .collect();
-        let c: Vec<u64> = (0..5)
-            .map(|_| 0)
-            .scan(Rng::new(8), |r, _| Some(r.next_u64()))
-            .collect();
+        let a: Vec<u64> = (0..5).map(|_| 0).scan(Rng::new(7), |r, _| Some(r.next_u64())).collect();
+        let b: Vec<u64> = (0..5).map(|_| 0).scan(Rng::new(7), |r, _| Some(r.next_u64())).collect();
+        let c: Vec<u64> = (0..5).map(|_| 0).scan(Rng::new(8), |r, _| Some(r.next_u64())).collect();
         assert_eq!(a, b);
         assert_ne!(a, c);
     }
@@ -255,12 +238,9 @@ mod tests {
             assert!((-5..=5).contains(&v));
             let u = r.unit();
             assert!((0.0..1.0).contains(&u));
-            for d in [
-                Distribution::Uniform,
-                Distribution::Gaussian,
-                Distribution::Triangular,
-                Distribution::Exponential,
-            ] {
+            for d in
+                [Distribution::Uniform, Distribution::Gaussian, Distribution::Triangular, Distribution::Exponential]
+            {
                 let b = r.bipolar(d);
                 assert!((-1.0..=1.0).contains(&b));
             }

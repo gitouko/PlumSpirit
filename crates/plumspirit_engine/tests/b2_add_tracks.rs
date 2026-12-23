@@ -1,39 +1,24 @@
-//! B2-F03 (contract §007): Add Tracks… — `count` empty tracks in one undo
-//! step at a deterministic place (the end, below a track / subtrack at its
-//! level, inside a folder), new ids in order, no clips (the Piano Roll's
-//! lockout), refusals before any change, save / reopen, a large count.
+//! B2-F03 (contract §007): Add Tracks… — `count` empty tracks in one undo step at a deterministic place (the end, below
+//! a track / subtrack at its level, inside a folder), new ids in order, no clips (the Piano Roll's lockout), refusals
+//! before any change, save / reopen, a large count.
 
 use plumspirit_engine::editor::clips::default_pick;
-use plumspirit_engine::editor::folders::{
-    AddTracksAt, MAX_TRACKS, folder_roots, plan_add_tracks, plan_create,
-};
+use plumspirit_engine::editor::folders::{AddTracksAt, MAX_TRACKS, folder_roots, plan_add_tracks, plan_create};
 use plumspirit_engine::history::{History, Operation};
 use plumspirit_engine::model::{Bpm, NoteAttrs, NoteOffKind, NoteRecord, PlumDocument, TrackId};
 use plumspirit_engine::native::{project_from_bytes, project_to_bytes};
 
-/// Tracks A (with subtracks A1, A2), B, C — each with one note on its own
-/// pitch (A=60, A1=61, A2=62, B=63, C=64).
+/// Tracks A (with subtracks A1, A2), B, C — each with one note on its own pitch (A=60, A1=61, A2=62, B=63, C=64).
 fn doc() -> (PlumDocument, History) {
     let mut d = PlumDocument::new_project("add".into(), Bpm::DEFAULT, 960);
     let mut h = History::default();
-    h.apply(
-        &mut d,
-        Operation::AddSubtracks {
-            parent: 0,
-            count: 2,
-        },
-    )
-    .unwrap();
+    h.apply(&mut d, Operation::AddSubtracks { parent: 0, count: 2 }).unwrap();
     for _ in 0..2 {
         h.apply(&mut d, Operation::AddTrack).unwrap();
     }
     for i in 0..d.track_count() {
         let a = NoteAttrs::new(60 + i as u8, 100, 0, 0, NoteOffKind::NoteOff).unwrap();
-        d.track_mut(i)
-            .unwrap()
-            .notes
-            .insert_sorted_batch(&[NoteRecord::new(0, 480, a)], false)
-            .unwrap();
+        d.track_mut(i).unwrap().notes.insert_sorted_batch(&[NoteRecord::new(0, 480, a)], false).unwrap();
     }
     h.clear();
     (d, h)
@@ -41,10 +26,7 @@ fn doc() -> (PlumDocument, History) {
 
 /// Each track's note pitch, 0 for an empty (new) track.
 fn order(d: &PlumDocument) -> Vec<u8> {
-    d.tracks()
-        .iter()
-        .map(|t| t.notes.iter().next().map_or(0, |n| n.attrs.pitch()))
-        .collect()
+    d.tracks().iter().map(|t| t.notes.iter().next().map_or(0, |n| n.attrs.pitch())).collect()
 }
 
 /// Plans Add Tracks… and applies it as one history step.
@@ -157,17 +139,14 @@ fn new_tracks_save_and_reopen_with_their_place_parents_and_folder() {
     add(&mut d, &mut h, AddTracksAt::Folder(f), 3);
     let (r, _) = project_from_bytes(&project_to_bytes(&d).unwrap()).unwrap();
     assert_eq!(ids(&r), ids(&d));
-    let parents = |d: &PlumDocument| -> Vec<Option<TrackId>> {
-        d.tracks().iter().map(|t| t.parent()).collect()
-    };
+    let parents = |d: &PlumDocument| -> Vec<Option<TrackId>> { d.tracks().iter().map(|t| t.parent()).collect() };
     assert_eq!(parents(&r), parents(&d));
     assert_eq!(folder_roots(&r, f), folder_roots(&d, f));
     assert_eq!(r.next_track_id(), d.next_track_id());
 }
 
-/// The defensible large count: up to the project's limit (65,535 tracks, a
-/// MIDI file's 16-bit track count) in one insertion, undone and redone;
-/// one more is refused.
+/// The defensible large count: up to the project's limit (65,535 tracks, a MIDI file's 16-bit track count) in one
+/// insertion, undone and redone; one more is refused.
 #[test]
 fn the_largest_count_fills_the_project_in_one_step_and_one_more_is_refused() {
     let (mut d, mut h) = doc();
@@ -185,15 +164,13 @@ fn the_largest_count_fills_the_project_in_one_step_and_one_more_is_refused() {
     let cycle = t.elapsed();
     assert_eq!(d.track_count(), MAX_TRACKS);
     println!("add {room} tracks: {add:?}; undo + redo: {cycle:?}");
-    // Generous for a debug build on a slow CI machine; measured numbers
-    // are in docs/PERFORMANCE.md.
+    // Generous for a debug build on a slow CI machine; measured numbers are in docs/PERFORMANCE.md.
     assert!(add.as_secs() < 20 && cycle.as_secs() < 20);
 }
 
-/// B2-S27: with clips (not the identity) the analysis inputs of every track
-/// come from one pass over the placements (a per-track lookup was
-/// quadratic in the track count — 20 s for the first frame after adding
-/// 40,000 tracks); each track's lanes still equal its unmuted placements.
+/// B2-S27: with clips (not the identity) the analysis inputs of every track come from one pass over the placements (a
+/// per-track lookup was quadratic in the track count — 20 s for the first frame after adding 40,000 tracks); each
+/// track's lanes still equal its unmuted placements.
 #[test]
 fn analysis_inputs_of_many_tracks_with_clips_equal_each_tracks_placements() {
     use plumspirit_engine::analysis::TrackInput;
@@ -206,25 +183,14 @@ fn analysis_inputs_of_many_tracks_with_clips_equal_each_tracks_placements() {
     h.apply(&mut d, op).unwrap();
     let op = duplicate_clips(&d, &[(ClipId::Primary(b), 3, 7680)], true).unwrap();
     h.apply(&mut d, op).unwrap();
-    let muted = d
-        .clips()
-        .layout()
-        .placements
-        .iter()
-        .find(|p| p.start == 7680)
-        .map(|p| p.id)
-        .unwrap();
+    let muted = d.clips().layout().placements.iter().find(|p| p.start == 7680).map(|p| p.id).unwrap();
     let op = set_muted(&d, &[muted], true).unwrap();
     h.apply(&mut d, op).unwrap();
     add(&mut d, &mut h, AddTracksAt::Below(1), 20_000);
     assert!(!d.clips_are_identity());
     let t = std::time::Instant::now();
     let inputs = TrackInput::all(&d);
-    println!(
-        "analysis inputs of {} tracks: {:?}",
-        d.track_count(),
-        t.elapsed()
-    );
+    println!("analysis inputs of {} tracks: {:?}", d.track_count(), t.elapsed());
     assert_eq!(inputs.len(), d.track_count());
     for (i, input) in inputs.iter().enumerate() {
         assert_eq!(input.id, d.track(i).unwrap().id());
@@ -237,25 +203,11 @@ fn analysis_inputs_of_many_tracks_with_clips_equal_each_tracks_placements() {
                 (lo, hi, pc.shift())
             })
             .collect();
-        let got: Vec<(u64, u64, i128)> = input
-            .lanes
-            .as_ref()
-            .unwrap()
-            .iter()
-            .map(|l| (l.lo, l.hi, l.shift))
-            .collect();
+        let got: Vec<(u64, u64, i128)> = input.lanes.as_ref().unwrap().iter().map(|l| (l.lo, l.hi, l.shift)).collect();
         assert_eq!(got, want, "track {i}");
     }
     let c = index_of_pitch(&d, 64);
-    assert_eq!(
-        inputs[c].lanes.as_ref().unwrap().len(),
-        2,
-        "C plays B's clip"
-    );
+    assert_eq!(inputs[c].lanes.as_ref().unwrap().len(), 2, "C plays B's clip");
     let b = index_of_pitch(&d, 63);
-    assert_eq!(
-        inputs[b].lanes.as_ref().unwrap().len(),
-        1,
-        "the muted copy is left out"
-    );
+    assert_eq!(inputs[b].lanes.as_ref().unwrap().len(), 1, "the muted copy is left out");
 }

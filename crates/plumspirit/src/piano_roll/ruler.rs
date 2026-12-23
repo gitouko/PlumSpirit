@@ -1,11 +1,8 @@
-//! The ruler's time gestures and spans, shared by the Piano Roll and the
-//! Track List (v0.9 §220: one transport — both rulers seek, select time and
-//! set the loop the same way, and draw the loop and the time selection the
-//! same way).
+//! The ruler's time gestures and spans, shared by the Piano Roll and the Track List (v0.9 §220: one transport — both
+//! rulers seek, select time and set the loop the same way, and draw the loop and the time selection the same way).
 //!
-//! A press seeks on release (a click); moving [`CLICK_SLOP`] points or more
-//! turns it into a time selection; Shift+press drags a loop range. The caller
-//! snaps the ticks it passes in (the roll's Snap).
+//! A press seeks on release (a click); moving [`CLICK_SLOP`] points or more turns it into a time selection; Shift+press
+//! drags a loop range. The caller snaps the ticks it passes in (the roll's Snap).
 
 use super::RollAction;
 use crate::ui::theme::Palette;
@@ -18,8 +15,7 @@ pub const CLICK_SLOP: f32 = super::CLICK_SLOP;
 /// A gesture that started on a ruler.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RulerDrag {
-    /// Pressed: a click moves the edit position to `anchor`; a drag becomes a
-    /// time selection.
+    /// Pressed: a click moves the edit position to `anchor`; a drag becomes a time selection.
     Press { press_x: f32, anchor: u64 },
     /// Drag (v0.8): the time selection `[min, max)`.
     Range { anchor: u64, now: u64 },
@@ -30,17 +26,7 @@ pub enum RulerDrag {
 impl RulerDrag {
     /// A press at screen x `x` on (snapped) tick `tick`.
     pub fn press(tick: u64, x: f32, shift: bool) -> RulerDrag {
-        if shift {
-            RulerDrag::Loop {
-                anchor: tick,
-                now: tick,
-            }
-        } else {
-            RulerDrag::Press {
-                press_x: x,
-                anchor: tick,
-            }
-        }
+        if shift { RulerDrag::Loop { anchor: tick, now: tick } } else { RulerDrag::Press { press_x: x, anchor: tick } }
     }
 
     /// The pointer is now at screen x `x`, (snapped) tick `tick`.
@@ -48,10 +34,7 @@ impl RulerDrag {
         match self {
             RulerDrag::Press { press_x, anchor } => {
                 if (x - *press_x).abs() >= CLICK_SLOP {
-                    *self = RulerDrag::Range {
-                        anchor: *anchor,
-                        now: tick,
-                    };
+                    *self = RulerDrag::Range { anchor: *anchor, now: tick };
                 }
             }
             RulerDrag::Range { now, .. } | RulerDrag::Loop { now, .. } => *now = tick,
@@ -86,9 +69,7 @@ impl RulerDrag {
     /// A loop range being dragged (drawn instead of the project's).
     pub fn loop_shown(&self) -> Option<(u64, u64)> {
         match *self {
-            RulerDrag::Loop { anchor, now } if anchor != now => {
-                Some((anchor.min(now), anchor.max(now)))
-            }
+            RulerDrag::Loop { anchor, now } if anchor != now => Some((anchor.min(now), anchor.max(now))),
             _ => None,
         }
     }
@@ -96,16 +77,13 @@ impl RulerDrag {
     /// A time selection being dragged (drawn instead of the current one).
     pub fn range_shown(&self) -> Option<(u64, u64)> {
         match *self {
-            RulerDrag::Range { anchor, now } if anchor != now => {
-                Some((anchor.min(now), anchor.max(now)))
-            }
+            RulerDrag::Range { anchor, now } if anchor != now => Some((anchor.min(now), anchor.max(now))),
             _ => None,
         }
     }
 }
 
-/// What a ruler shows besides its bars: the loop range (on / off) and the
-/// time selection, after any drag in progress.
+/// What a ruler shows besides its bars: the loop range (on / off) and the time selection, after any drag in progress.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Spans {
     pub loop_range: Option<(u64, u64)>,
@@ -116,10 +94,7 @@ pub struct Spans {
 impl Spans {
     /// The project's spans with `drag` (if any) drawn instead.
     pub fn with_drag(
-        loop_range: Option<(u64, u64)>,
-        loop_enabled: bool,
-        range: Option<(u64, u64)>,
-        drag: Option<&RulerDrag>,
+        loop_range: Option<(u64, u64)>, loop_enabled: bool, range: Option<(u64, u64)>, drag: Option<&RulerDrag>,
     ) -> Spans {
         let dragging_loop = matches!(drag, Some(RulerDrag::Loop { .. }));
         Spans {
@@ -131,10 +106,20 @@ impl Spans {
 }
 
 fn span_x(left: f32, time: &TimeAxis, (a, b): (u64, u64)) -> (f32, f32) {
-    (
-        left + time.tick_to_x(a) as f32,
-        left + time.tick_to_x(b) as f32,
+    (left + time.tick_to_x(a) as f32, left + time.tick_to_x(b) as f32)
+}
+
+/// A small dedicated hit target above the loop strip. Both rulers exclude
+/// this rectangle from seek and drag handling while a time range is active.
+pub fn clear_rect(ruler: Rect) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(ruler.right() - 20.0, ruler.top() + 1.0),
+        egui::vec2(18.0, (ruler.height() - 7.0).max(1.0)),
     )
+}
+
+pub fn clear_button(ui: &mut egui::Ui, rect: Rect) -> bool {
+    ui.put(rect, egui::Button::new("×").small()).on_hover_text("Clear Time Selection (Escape)").clicked()
 }
 
 /// The loop band and edges along the ruler's bottom and the time selection's
@@ -165,17 +150,9 @@ pub fn draw_spans(p: &Painter, ruler: Rect, time: &TimeAxis, spans: &Spans, pal:
     }
 }
 
-/// The time selection's faint wash and the loop's edge lines over a content
-/// area under a ruler (`p` clipped to `area`; `left` is the screen x of the
-/// time axis' origin).
-pub fn draw_area_spans(
-    p: &Painter,
-    area: Rect,
-    left: f32,
-    time: &TimeAxis,
-    spans: &Spans,
-    pal: &Palette,
-) {
+/// The time selection's faint wash and the loop's edge lines over a content area under a ruler (`p` clipped to `area`;
+/// `left` is the screen x of the time axis' origin).
+pub fn draw_area_spans(p: &Painter, area: Rect, left: f32, time: &TimeAxis, spans: &Spans, pal: &Palette) {
     if let Some(r) = spans.range {
         let (x0, x1) = span_x(left, time, r);
         let band = Rect::from_min_max(
@@ -191,11 +168,7 @@ pub fn draw_area_spans(
         let on = spans.loop_on;
         let c = if on { pal.accent } else { pal.text_weak };
         for x in [x0, x1] {
-            p.vline(
-                x.round() + 0.5,
-                area.y_range(),
-                Stroke::new(1.0, c.gamma_multiply(if on { 0.55 } else { 0.3 })),
-            );
+            p.vline(x.round() + 0.5, area.y_range(), Stroke::new(1.0, c.gamma_multiply(if on { 0.55 } else { 0.3 })));
         }
     }
 }
@@ -214,13 +187,7 @@ mod tests {
         let mut d = RulerDrag::press(960, 100.0, false);
         d.drag(480, 40.0);
         assert_eq!(d.range_shown(), Some((480, 960)));
-        assert_eq!(
-            d.release(),
-            vec![
-                RollAction::SetTimeSelection(Some((480, 960))),
-                RollAction::Seek(480)
-            ]
-        );
+        assert_eq!(d.release(), vec![RollAction::SetTimeSelection(Some((480, 960))), RollAction::Seek(480)]);
         // Dragged back to the anchor: no selection, a seek.
         let mut d = RulerDrag::press(960, 100.0, false);
         d.drag(1200, 140.0);
@@ -238,28 +205,12 @@ mod tests {
     #[test]
     fn spans_show_the_drag_in_progress_instead_of_the_project() {
         let project = Spans::with_drag(Some((0, 10)), false, Some((3, 4)), None);
-        assert_eq!(
-            project,
-            Spans {
-                loop_range: Some((0, 10)),
-                loop_on: false,
-                range: Some((3, 4))
-            }
-        );
-        let l = RulerDrag::Loop {
-            anchor: 50,
-            now: 20,
-        };
+        assert_eq!(project, Spans { loop_range: Some((0, 10)), loop_on: false, range: Some((3, 4)) });
+        let l = RulerDrag::Loop { anchor: 50, now: 20 };
         let s = Spans::with_drag(Some((0, 10)), false, Some((3, 4)), Some(&l));
-        assert_eq!(
-            (s.loop_range, s.loop_on, s.range),
-            (Some((20, 50)), true, Some((3, 4)))
-        );
+        assert_eq!((s.loop_range, s.loop_on, s.range), (Some((20, 50)), true, Some((3, 4))));
         let r = RulerDrag::Range { anchor: 9, now: 7 };
         let s = Spans::with_drag(None, true, None, Some(&r));
-        assert_eq!(
-            (s.loop_range, s.loop_on, s.range),
-            (None, true, Some((7, 9)))
-        );
+        assert_eq!((s.loop_range, s.loop_on, s.range), (None, true, Some((7, 9))));
     }
 }

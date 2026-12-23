@@ -1,44 +1,36 @@
-//! The `.lup` native project format (version 3; version 2 files from PlumSpirit
-//! v0.3 and version 1 files from v0.2 are read and converted in memory). See
-//! `docs/LUP_FORMAT.md` for the byte-level specification; this module is its
+//! The `.lup` native project format (version 3; version 2 files from PlumSpirit v0.3 and version 1 files from v0.2 are
+//! read and converted in memory). See `docs/LUP_FORMAT.md` for the byte-level specification; this module is its
 //! reference implementation.
 //!
-//! * A 32-byte header (magic, version, section count, CRC-32) followed by
-//!   self-describing sections: `tag[4]`, `flags u32`, `length u64`, payload,
-//!   `CRC-32 u32`. All integers are little-endian; inside payloads, counts and
-//!   ticks are LEB128 varints.
+//! * A 32-byte header (magic, version, section count, CRC-32) followed by self-describing sections: `tag[4]`, `flags
+//!   u32`, `length u64`, payload, `CRC-32 u32`. All integers are little-endian; inside payloads, counts and ticks are
+//!   LEB128 varints.
 //! * Notes are stored compactly (start delta, duration, packed attributes —
 //!   typically 6–9 bytes per note), never as text.
-//! * Writing streams (section lengths are patched by seeking back); reading
-//!   streams through a bounded buffer. No allocation is sized from file metadata
-//!   without first checking it against the bytes that actually remain.
-//! * The same parser drives both loading ([`read_project`]) and post-save
-//!   verification, which compares the written file with the document note by note
-//!   without building a second copy of it.
+//! * Writing streams (section lengths are patched by seeking back); reading streams through a bounded buffer. No
+//!   allocation is sized from file metadata without first checking it against the bytes that actually remain.
+//! * The same parser drives both loading ([`read_project`]) and post-save verification, which compares the written file
+//!   with the document note by note without building a second copy of it.
 
 use crate::codec::{Crc32, put_ivarint, put_uvarint};
 use crate::midi::group_digits;
 use crate::model::conductor::{
-    Conductor, ConductorScope, Interp, MASTER_VOLUME_MAX, MAX_DENOM_POW, Marker, MasterVolumePoint,
-    Origin, TempoPoint, TimeSignature,
+    Conductor, ConductorScope, Interp, MASTER_VOLUME_MAX, MAX_DENOM_POW, Marker, MasterVolumePoint, Origin, TempoPoint,
+    TimeSignature,
 };
 use crate::model::document::{ExtraChunk, PlumDocument, SmfFormat};
-use crate::model::events::{
-    ArenaRange, EventStore, RawEvent, RawKind, channel_data_len, system_data_len,
-};
+use crate::model::events::{ArenaRange, EventStore, RawEvent, RawKind, channel_data_len, system_data_len};
 use crate::model::note::{NoteAttrs, NoteRecord, SubchannelId};
 use crate::model::note_store::{NoteStore, NoteView};
 use crate::model::patch::{GROUP_FOLLOWS, SUB_FOLLOWS};
 use crate::model::project::{
-    Bpm, DensityBasis, GraphConfig, GraphSlot, GraphTarget, KeyRange, LoopConfig,
-    MAX_ONION_OPACITY, MIN_ONION_OPACITY, OnionConfig, OnionMode, OnionOrder, OnionTrackEntry,
-    ProjectInfo, SoundFontRef, UnknownSection,
+    Bpm, DensityBasis, GraphConfig, GraphSlot, GraphTarget, KeyRange, LoopConfig, MAX_ONION_OPACITY, MIN_ONION_OPACITY,
+    OnionConfig, OnionMode, OnionOrder, OnionTrackEntry, ProjectInfo, SoundFontRef, UnknownSection,
 };
 use crate::model::tempo::TempoValue;
 use crate::model::timing::Division;
 use crate::model::track::{
-    GatePercent, MAX_TICK_CORRECTION, OutputRoute, Subchannel, SubchannelTable, Track, TrackId,
-    TrackKind, TrackProps,
+    GatePercent, MAX_TICK_CORRECTION, OutputRoute, Subchannel, SubchannelTable, Track, TrackId, TrackKind, TrackProps,
 };
 use std::ffi::OsString;
 use std::fmt;
@@ -48,24 +40,29 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// File signature: `\x89LUP\r\n\x1a\n` (binary-safe like PNG's: detects text-mode
-/// transfers and truncation to 7 bits).
+/// File signature: `\x89LUP\r\n\x1a\n` (binary-safe like PNG's: detects text-mode transfers and truncation to 7 bits).
 pub const LUP_MAGIC: [u8; 8] = [0x89, b'L', b'U', b'P', 0x0D, 0x0A, 0x1A, 0x0A];
-/// Native schema version of a standard project (0–127 keys) written by this
-/// release. Version 1 (PlumSpirit v0.2) had no Conductor section; version 2
-/// (v0.3) had no Master Volume, track properties or transport section. Both
-/// are still read.
+/// Native schema version of a standard project (0–127 keys) written by this release. Version 1 (PlumSpirit v0.2) had no
+/// Conductor section; version 2 (v0.3) had no Master Volume, track properties or transport section. Both are still
+/// read.
 pub const LUP_VERSION: u16 = 5;
-/// Version of a 256-Key Mode project (v0.9): version 5 plus the key range in
-/// the project information and pitch bit 27 in note words. A standard project
-/// keeps version 5 (byte for byte what v0.8 writes and opens); v0.8 refuses a
-/// version 6 file as "saved by a newer PlumSpirit" instead of misreading it.
+/// Version of a 256-Key Mode project (v0.9): version 5 plus the key range in the project information and pitch bit 27
+/// in note words. A standard project keeps version 5 (byte for byte what v0.8 writes and opens); v0.8 refuses a version
+/// 6 file as "saved by a newer PlumSpirit" instead of misreading it.
 pub const LUP_VERSION_256: u16 = 6;
 /// Format version written when the project has clips (v0.9 `CLIP` section): the
 /// version 6 layout (key range in `META`) plus the mandatory clip table.
 pub const LUP_VERSION_CLIPS: u16 = 7;
+/// v1.1 (V11-CLIP-02): version 7 plus looping clips (clip flag bit 4 and its period). Written only when a clip loops,
+/// so a project without one stays version 7 and opens in v1.0.x; v1.0.x refuses a version 8 file as "saved by a newer
+/// PlumSpirit" instead of dropping the loops.
+pub const LUP_VERSION_LOOPS: u16 = 8;
+/// v1.1 (V11-MIC-01): version 8 plus Microtrack layers (clip flag bit 5 and one layer byte + order). Written only when
+/// a placement carries layer flags, so a project without layers keeps its older version; v1.0.x and earlier v1.1 builds
+/// refuse a version 9 file instead of showing the layers as plain overlapping clips.
+pub const LUP_VERSION_LAYERS: u16 = 9;
 /// The newest format version this PlumSpirit reads.
-const LUP_VERSION_MAX: u16 = LUP_VERSION_CLIPS;
+const LUP_VERSION_MAX: u16 = LUP_VERSION_LAYERS;
 /// File name extension (without the dot).
 pub const LUP_EXTENSION: &str = "lup";
 
@@ -89,17 +86,14 @@ const TAG_REFERENCE: [u8; 4] = *b"REFA";
 const TAG_FOLDERS: [u8; 4] = *b"FOLD";
 /// v0.9 clips (mandatory when present, version 7).
 const TAG_CLIPS: [u8; 4] = *b"CLIP";
-/// v0.9 Track List view (optional; display settings, older versions keep it
-/// unread).
+/// v0.9 Track List view (optional; display settings, older versions keep it unread).
 const TAG_TRACK_LIST: [u8; 4] = *b"TLST";
-/// v1.0-beta1 source provenance for strict export (optional; older versions
-/// keep it unread).
+/// v1.0-beta1 source provenance for strict export (optional; older versions keep it unread).
 const TAG_SOURCE: [u8; 4] = *b"PROV";
 /// v1.0-beta1 (B1-0064) per-track Onion Skin settings (optional; written only
 /// when used; older versions keep it unread).
 const TAG_ONION_TRACKS: [u8; 4] = *b"ONPT";
-/// v1.0-beta1 (B1-0035): per-project Lua plugin data (optional; older
-/// versions keep it unread).
+/// v1.0-beta1 (B1-0035): per-project Lua plugin data (optional; older versions keep it unread).
 const TAG_METADATA: [u8; 4] = *b"XMDA";
 const TAG_PLUGIN_DATA: [u8; 4] = *b"PLUG";
 /// Most plugins with project data, and the largest data of one.
@@ -111,40 +105,26 @@ const MIN_CONTENT_BYTES: u64 = 4;
 
 /// The folders as saved: members and anchors only for existing top-level
 /// tracks, collapse state only for existing folders. `None`: nothing to save.
-fn saved_folders(
-    doc: &PlumDocument,
-) -> Option<(crate::model::TrackFolders, std::collections::BTreeSet<u32>)> {
+fn saved_folders(doc: &PlumDocument) -> Option<(crate::model::TrackFolders, std::collections::BTreeSet<u32>)> {
     let p = doc.project();
     if p.folders.is_empty() {
         return None;
     }
-    let roots: std::collections::HashSet<crate::model::TrackId> = doc
-        .tracks()
-        .iter()
-        .filter(|t| t.parent().is_none())
-        .map(|t| t.id())
-        .collect();
+    let roots: std::collections::HashSet<crate::model::TrackId> =
+        doc.tracks().iter().filter(|t| t.parent().is_none()).map(|t| t.id()).collect();
     let f = p.folders.pruned(|t| roots.contains(&t));
-    let collapsed = p
-        .folders_collapsed
-        .iter()
-        .copied()
-        .filter(|&id| f.get(id).is_some())
-        .collect();
+    let collapsed = p.folders_collapsed.iter().copied().filter(|&id| f.get(id).is_some()).collect();
     Some((f, collapsed))
 }
 
-/// Unknown optional sections larger than this are dropped (with a warning)
-/// instead of being kept in memory.
+/// Unknown optional sections larger than this are dropped (with a warning) instead of being kept in memory.
 const MAX_PRESERVED_SECTION: u64 = 16 * 1024 * 1024;
 const MAX_PRESERVED_TOTAL: u64 = 64 * 1024 * 1024;
 /// Smallest encoded note: 1-byte delta, 1-byte duration, 4-byte attributes.
 const MIN_NOTE_BYTES: u64 = 6;
-/// Smallest encoded event: delta, anchor, kind, 3 data bytes (channel) or
-/// meta type + length.
+/// Smallest encoded event: delta, anchor, kind, 3 data bytes (channel) or meta type + length.
 const MIN_EVENT_BYTES: u64 = 4;
-/// Tracks whose subchannel ids are all below this validate note subchannels
-/// through a dense table (at most 1 MiB).
+/// Tracks whose subchannel ids are all below this validate note subchannels through a dense table (at most 1 MiB).
 const DENSE_SUB_IDS: u32 = 1 << 20;
 const NOTE_BATCH: usize = 64 * 1024;
 const READ_BUFFER: usize = 256 * 1024;
@@ -198,18 +178,11 @@ pub enum LupError {
 
 impl LupError {
     fn io(stage: Option<SaveStage>, e: io::Error) -> Self {
-        LupError::Io {
-            stage,
-            kind: e.kind(),
-            message: e.to_string(),
-        }
+        LupError::Io { stage, kind: e.kind(), message: e.to_string() }
     }
 
     fn malformed(offset: u64, detail: impl Into<String>) -> Self {
-        LupError::Malformed {
-            offset,
-            detail: detail.into(),
-        }
+        LupError::Malformed { offset, detail: detail.into() }
     }
 
     /// Concise, actionable message for the user.
@@ -228,22 +201,20 @@ impl LupError {
                 "The project file is damaged: the {section} data at byte {} failed its checksum.",
                 group_digits(*offset)
             ),
-            LupError::Truncated { offset } => format!(
-                "The project file is incomplete: it ends unexpectedly at byte {}.",
-                group_digits(*offset)
-            ),
-            LupError::Malformed { offset, detail } => format!(
-                "The project file is damaged ({detail}, at byte {}).",
-                group_digits(*offset)
-            ),
+            LupError::Truncated { offset } => {
+                format!("The project file is incomplete: it ends unexpectedly at byte {}.", group_digits(*offset))
+            }
+            LupError::Malformed { offset, detail } => {
+                format!("The project file is damaged ({detail}, at byte {}).", group_digits(*offset))
+            }
             LupError::Io { stage, message, .. } => match stage {
                 None => format!("The project could not be read: {message}."),
                 Some(SaveStage::CreateTemp) => format!(
                     "PlumSpirit could not create a temporary file next to the project: {message}. Nothing was saved and the previous file is unchanged."
                 ),
-                Some(SaveStage::Write | SaveStage::Flush) => format!(
-                    "Writing the project failed: {message}. The previous file is unchanged."
-                ),
+                Some(SaveStage::Write | SaveStage::Flush) => {
+                    format!("Writing the project failed: {message}. The previous file is unchanged.")
+                }
                 Some(SaveStage::Verify) => format!(
                     "The project was written but could not be read back: {message}. The previous file is unchanged."
                 ),
@@ -289,8 +260,7 @@ impl LupControl<'_> {
 
 // ------------------------------------------------------------------ writing
 
-/// Collects a section payload, streaming it to the file in blocks while
-/// computing its CRC and length.
+/// Collects a section payload, streaming it to the file in blocks while computing its CRC and length.
 struct SectionWriter<'w, W: Write + Seek> {
     w: &'w mut W,
     buf: Vec<u8>,
@@ -301,9 +271,8 @@ struct SectionWriter<'w, W: Write + Seek> {
     flags: u32,
 }
 
-/// The stored section checksum: CRC-32 of `tag ‖ flags ‖ length ‖ CRC-32(payload)`
-/// (all little-endian), so the section header is protected as well as the payload
-/// while the payload can still be streamed.
+/// The stored section checksum: CRC-32 of `tag ‖ flags ‖ length ‖ CRC-32(payload)` (all little-endian), so the section
+/// header is protected as well as the payload while the payload can still be streamed.
 fn section_checksum(tag: [u8; 4], flags: u32, len: u64, payload_crc: u32) -> u32 {
     let mut c = Crc32::new();
     c.update(&tag);
@@ -319,15 +288,7 @@ impl<'w, W: Write + Seek> SectionWriter<'w, W> {
         w.write_all(&flags.to_le_bytes())?;
         let len_pos = w.stream_position()?;
         w.write_all(&0u64.to_le_bytes())?;
-        Ok(SectionWriter {
-            w,
-            buf: Vec::with_capacity(64 * 1024),
-            crc: Crc32::new(),
-            len: 0,
-            len_pos,
-            tag,
-            flags,
-        })
+        Ok(SectionWriter { w, buf: Vec::with_capacity(64 * 1024), crc: Crc32::new(), len: 0, len_pos, tag, flags })
     }
 
     #[inline]
@@ -389,11 +350,7 @@ pub struct LupWriteStats {
     pub events: u64,
 }
 
-fn encode_kind<W: Write + Seek>(
-    s: &mut SectionWriter<'_, W>,
-    events: &EventStore,
-    kind: &RawKind,
-) -> io::Result<()> {
+fn encode_kind<W: Write + Seek>(s: &mut SectionWriter<'_, W>, events: &EventStore, kind: &RawKind) -> io::Result<()> {
     match *kind {
         RawKind::Channel { status, data } => {
             s.buf.extend_from_slice(&[0, status, data[0], data[1]]);
@@ -436,9 +393,8 @@ fn write_conductor<W: Write + Seek>(s: &mut SectionWriter<'_, W>, c: &Conductor)
         s.uv(u64::from(p.id));
         s.uv(p.tick - prev);
         prev = p.tick;
-        let flags = u8::from(p.interp == Interp::Linear)
-            | u8::from(p.implicit) << 1
-            | u8::from(p.origin.is_some()) << 2;
+        let flags =
+            u8::from(p.interp == Interp::Linear) | u8::from(p.implicit) << 1 | u8::from(p.origin.is_some()) << 2;
         s.buf.push(flags);
         match p.value {
             TempoValue::Micros(us) => {
@@ -460,10 +416,8 @@ fn write_conductor<W: Write + Seek>(s: &mut SectionWriter<'_, W>, c: &Conductor)
         s.uv(u64::from(m.id));
         s.uv(m.tick - prev);
         prev = m.tick;
-        s.buf
-            .push(u8::from(m.implicit) << 1 | u8::from(m.origin.is_some()) << 2);
-        s.buf
-            .extend_from_slice(&[m.numerator, m.denom_pow, m.clocks, m.thirty_seconds]);
+        s.buf.push(u8::from(m.implicit) << 1 | u8::from(m.origin.is_some()) << 2);
+        s.buf.extend_from_slice(&[m.numerator, m.denom_pow, m.clocks, m.thirty_seconds]);
         write_origin(s, m.origin);
         s.maybe_flush()?;
     }
@@ -505,10 +459,7 @@ fn write_conductor<W: Write + Seek>(s: &mut SectionWriter<'_, W>, c: &Conductor)
 }
 
 /// Track properties (version 3), after the End-of-Track entry of `TRAK`.
-fn write_subchannels<W: Write + Seek>(
-    s: &mut SectionWriter<'_, W>,
-    subs: &SubchannelTable,
-) -> io::Result<()> {
+fn write_subchannels<W: Write + Seek>(s: &mut SectionWriter<'_, W>, subs: &SubchannelTable) -> io::Result<()> {
     s.uv(subs.len() as u64);
     for e in subs.entries() {
         s.uv(u64::from(e.id.0));
@@ -549,20 +500,15 @@ fn write_track_props<W: Write + Seek>(s: &mut SectionWriter<'_, W>, t: &Track) -
     Ok(())
 }
 
-fn write_groups<W: Write + Seek>(
-    s: &mut SectionWriter<'_, W>,
-    t: &crate::model::GroupTable,
-) -> io::Result<()> {
-    let saved: Vec<&crate::model::GroupInfo> =
-        t.entries().iter().filter(|g| !g.temporary).collect();
+fn write_groups<W: Write + Seek>(s: &mut SectionWriter<'_, W>, t: &crate::model::GroupTable) -> io::Result<()> {
+    let saved: Vec<&crate::model::GroupInfo> = t.entries().iter().filter(|g| !g.temporary).collect();
     s.uv(u64::from(t.next_id()));
     s.uv(saved.len() as u64);
     for g in saved {
         s.uv(u64::from(g.id));
         // A temporary parent is not saved: the group becomes top level.
         s.uv(u64::from(if t.saved(g.parent) { g.parent } else { 0 }));
-        let flags =
-            u8::from(g.locked) | u8::from(g.name.is_some()) << 1 | u8::from(g.color.is_some()) << 2;
+        let flags = u8::from(g.locked) | u8::from(g.name.is_some()) << 1 | u8::from(g.color.is_some()) << 2;
         s.buf.push(flags);
         s.uv(u64::from(g.link));
         if let Some(n) = &g.name {
@@ -590,8 +536,7 @@ fn write_transport<W: Write + Seek>(s: &mut SectionWriter<'_, W>, p: &ProjectInf
     s.buf.push(p.graphs.slots.len() as u8);
     for g in &p.graphs.slots {
         let (kind, n) = g.target.code();
-        s.buf
-            .extend_from_slice(&[u8::from(g.visible), kind, n, g.channel]);
+        s.buf.extend_from_slice(&[u8::from(g.visible), kind, n, g.channel]);
     }
 }
 
@@ -599,10 +544,7 @@ fn write_transport<W: Write + Seek>(s: &mut SectionWriter<'_, W>, p: &ProjectInf
 /// Notes in the `TRAK` note encoding (count, then delta / duration / attribute
 /// word / subchannel / group), shared by tracks and clip contents.
 fn write_note_block<W: Write + Seek>(
-    s: &mut SectionWriter<'_, W>,
-    notes: &NoteStore,
-    groups: &crate::model::GroupTable,
-    control: &LupControl<'_>,
+    s: &mut SectionWriter<'_, W>, notes: &NoteStore, groups: &crate::model::GroupTable, control: &LupControl<'_>,
     notes_done: &mut u64,
 ) -> Result<(), LupError> {
     let wr = |e: io::Error| LupError::io(Some(SaveStage::Write), e);
@@ -611,11 +553,7 @@ fn write_note_block<W: Write + Seek>(
     for n in notes.iter() {
         s.uv(n.start_tick - prev);
         s.uv(n.duration_ticks);
-        let group = if n.group != 0 && groups.saved(n.group) {
-            n.group
-        } else {
-            0
-        };
+        let group = if n.group != 0 && groups.saved(n.group) { n.group } else { 0 };
         let mut word = n.attrs.raw();
         if n.sub.0 != 0 {
             word |= SUB_FOLLOWS;
@@ -642,10 +580,7 @@ fn write_note_block<W: Write + Seek>(
 
 /// Events in the `TRAK` event encoding (count, then tick delta / anchor /
 /// kind / data), shared by tracks and clip contents.
-fn write_event_block<W: Write + Seek>(
-    s: &mut SectionWriter<'_, W>,
-    events: &EventStore,
-) -> io::Result<()> {
+fn write_event_block<W: Write + Seek>(s: &mut SectionWriter<'_, W>, events: &EventStore) -> io::Result<()> {
     s.uv(events.len() as u64);
     let mut prev = 0u64;
     for e in events.events() {
@@ -664,16 +599,13 @@ fn label_flags(name: Option<&str>, color: Option<u32>) -> u8 {
 }
 
 fn write_label<W: Write + Seek>(
-    s: &mut SectionWriter<'_, W>,
-    name: Option<&str>,
-    color: Option<u32>,
+    s: &mut SectionWriter<'_, W>, name: Option<&str>, color: Option<u32>,
 ) -> io::Result<()> {
     if let Some(n) = name {
         s.string(n.as_bytes())?;
     }
     if let Some(c) = color {
-        s.buf
-            .extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+        s.buf.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8]);
     }
     Ok(())
 }
@@ -681,11 +613,8 @@ fn write_label<W: Write + Seek>(
 /// The `CLIP` payload (docs/LUP_FORMAT.md): layout, next ids, explicit
 /// placements, removed primaries, owned contents with their notes and events.
 fn write_clips<W: Write + Seek>(
-    s: &mut SectionWriter<'_, W>,
-    clips: &crate::model::ClipTable,
-    groups: &crate::model::GroupTable,
-    control: &LupControl<'_>,
-    notes_done: &mut u64,
+    s: &mut SectionWriter<'_, W>, clips: &crate::model::ClipTable, groups: &crate::model::GroupTable,
+    control: &LupControl<'_>, notes_done: &mut u64,
 ) -> Result<(), LupError> {
     use crate::model::{ClipId, ContentRef};
     let wr = |e: io::Error| LupError::io(Some(SaveStage::Write), e);
@@ -721,10 +650,20 @@ fn write_clips<W: Write + Seek>(
         s.buf.push(
             u8::from(p.muted)
                 | label_flags(p.name.as_deref(), p.color)
-                | (u8::from(p.length.is_some()) << 3),
+                | (u8::from(p.length.is_some()) << 3)
+                | (u8::from(p.looping.is_some()) << 4)
+                | (u8::from(p.layer.is_some()) << 5),
         );
         if let Some(l) = p.length {
             s.uv(l);
+        }
+        if let Some(r) = p.looping {
+            s.uv(r.start);
+            s.uv(r.len);
+        }
+        if let Some(f) = p.layer {
+            s.buf.push(u8::from(f.visible) | (u8::from(f.locked) << 1));
+            s.uv(u64::from(f.order));
         }
         write_label(s, p.name.as_deref(), p.color).map_err(wr)?;
         s.maybe_flush().map_err(wr)?;
@@ -744,20 +683,15 @@ fn write_clips<W: Write + Seek>(
     Ok(())
 }
 
-/// B1-0064: whether the ONPT section is written (Per-Track Settings on, or
-/// entries kept from an earlier use); a project that never used it is saved
-/// byte for byte as before.
+/// B1-0064: whether the ONPT section is written (Per-Track Settings on, or entries kept from an earlier use); a project
+/// that never used it is saved byte for byte as before.
 fn onion_tracks_used(o: &OnionConfig) -> bool {
     o.per_track || !o.track_entries.is_empty()
 }
 
 /// One `TRAK` section: tag, flags, length, payload, checksum. Returns its size.
 fn write_track_section<W: Write + Seek>(
-    w: &mut W,
-    t: &Track,
-    groups: &crate::model::GroupTable,
-    control: &LupControl<'_>,
-    notes_done: &mut u64,
+    w: &mut W, t: &Track, groups: &crate::model::GroupTable, control: &LupControl<'_>, notes_done: &mut u64,
 ) -> Result<u64, LupError> {
     let wr = |e: io::Error| LupError::io(Some(SaveStage::Write), e);
     let mut s = SectionWriter::begin(w, TAG_TRACK, FLAG_MANDATORY).map_err(wr)?;
@@ -777,19 +711,12 @@ fn write_track_section<W: Write + Seek>(
     s.finish().map_err(wr)
 }
 
-/// The `TRAK` sections of every track, in order. With `threads` workers, a
-/// track whose estimated section fits the `window` is encoded into memory on
-/// a worker and written here in order; a larger one is streamed in place.
+/// The `TRAK` sections of every track, in order. With `threads` workers, a track whose estimated section fits the
+/// `window` is encoded into memory on a worker and written here in order; a larger one is streamed in place.
 #[allow(clippy::too_many_arguments)] // one caller; plain parts
 fn write_tracks<W: Write + Seek>(
-    doc: &PlumDocument,
-    w: &mut W,
-    groups: &crate::model::GroupTable,
-    control: &LupControl<'_>,
-    notes_done: &mut u64,
-    stats: &mut LupWriteStats,
-    threads: usize,
-    window: u64,
+    doc: &PlumDocument, w: &mut W, groups: &crate::model::GroupTable, control: &LupControl<'_>, notes_done: &mut u64,
+    stats: &mut LupWriteStats, threads: usize, window: u64,
 ) -> Result<(), LupError> {
     let wr = |e: io::Error| LupError::io(Some(SaveStage::Write), e);
     let tracks = doc.tracks();
@@ -807,34 +734,29 @@ fn write_tracks<W: Write + Seek>(
     let cancel = control.cancel;
     let encode = |i: usize| -> Result<Vec<u8>, LupError> {
         let mut cur = io::Cursor::new(Vec::new());
-        let quiet = LupControl {
-            cancel,
-            progress_notes: None,
-        };
+        let quiet = LupControl { cancel, progress_notes: None };
         let mut done = 0u64;
         write_track_section(&mut cur, &tracks[i], groups, &quiet, &mut done)?;
         Ok(cur.into_inner())
     };
     crate::midi::workers::run(threads, window, encode, |pipe| {
-        let write_oldest =
-            |pipe: &mut crate::midi::workers::Pipeline<usize, Result<Vec<u8>, LupError>>,
-             w: &mut W,
-             stats: &mut LupWriteStats,
-             notes_done: &mut u64|
-             -> Result<(), LupError> {
-                let Some(i) = pipe.oldest() else {
-                    return Ok(());
-                };
-                let bytes = pipe.take(i, cancel).ok_or(LupError::Cancelled)??;
-                w.write_all(&bytes).map_err(wr)?;
-                stats.bytes += bytes.len() as u64;
-                count(stats, &tracks[i]);
-                *notes_done += tracks[i].notes.len() as u64;
-                control.tick(*notes_done)
+        let write_oldest = |pipe: &mut crate::midi::workers::Pipeline<usize, Result<Vec<u8>, LupError>>,
+                            w: &mut W,
+                            stats: &mut LupWriteStats,
+                            notes_done: &mut u64|
+         -> Result<(), LupError> {
+            let Some(i) = pipe.oldest() else {
+                return Ok(());
             };
+            let bytes = pipe.take(i, cancel).ok_or(LupError::Cancelled)??;
+            w.write_all(&bytes).map_err(wr)?;
+            stats.bytes += bytes.len() as u64;
+            count(stats, &tracks[i]);
+            *notes_done += tracks[i].notes.len() as u64;
+            control.tick(*notes_done)
+        };
         for (i, t) in tracks.iter().enumerate() {
-            let est =
-                t.notes.len() as u64 * 16 + t.events.len() as u64 * 12 + t.heap_bytes() as u64 / 4;
+            let est = t.notes.len() as u64 * 16 + t.events.len() as u64 * 12 + t.heap_bytes() as u64 / 4;
             if est <= pipe.window() {
                 while !pipe.has_room(est) {
                     write_oldest(pipe, w, stats, notes_done)?;
@@ -856,9 +778,7 @@ fn write_tracks<W: Write + Seek>(
 }
 
 pub fn write_project<W: Write + Seek>(
-    doc: &PlumDocument,
-    w: &mut W,
-    control: LupControl<'_>,
+    doc: &PlumDocument, w: &mut W, control: LupControl<'_>,
 ) -> Result<LupWriteStats, LupError> {
     let threads = crate::midi::workers::threads_for(Some(doc.note_count() as u64 * 8));
     write_project_threads(doc, w, control, threads, crate::midi::workers::WINDOW)
@@ -867,23 +787,18 @@ pub fn write_project<W: Write + Seek>(
 /// [`write_project`] with `threads` workers for the track sections (0 = in
 /// place) and a chunk window (B1-0163): the same bytes.
 pub(crate) fn write_project_threads<W: Write + Seek>(
-    doc: &PlumDocument,
-    w: &mut W,
-    control: LupControl<'_>,
-    threads: usize,
-    window: u64,
+    doc: &PlumDocument, w: &mut W, control: LupControl<'_>, threads: usize, window: u64,
 ) -> Result<LupWriteStats, LupError> {
     let wr = |e: io::Error| LupError::io(Some(SaveStage::Write), e);
     let project = doc.project();
-    project
-        .metadata
-        .validate_targets(doc)
-        .map_err(|m| LupError::malformed(0, m))?;
+    project.metadata.validate_targets(doc).map_err(|m| LupError::malformed(0, m))?;
     let has_extra = !doc.extra_chunks().is_empty();
     let has_groups = project.groups.entries().iter().any(|g| !g.temporary);
     let folders = saved_folders(doc);
     let clips = doc.clips();
     let has_clips = !clips.is_empty();
+    let has_loops = clips.explicit_placements().iter().any(|p| p.looping.is_some());
+    let has_layers = clips.explicit_placements().iter().any(|p| p.layer.is_some());
     let section_count = 2
         + doc.track_count()
         + usize::from(has_clips)
@@ -904,6 +819,8 @@ pub(crate) fn write_project_threads<W: Write + Seek>(
     // Version 7 only with clips (older PlumSpirit refuses such a file instead of
     // dropping them); otherwise exactly what v0.9 wrote before clips.
     let version = match project.keys {
+        _ if has_layers => LUP_VERSION_LAYERS,
+        _ if has_loops => LUP_VERSION_LOOPS,
         _ if has_clips => LUP_VERSION_CLIPS,
         KeyRange::Standard => LUP_VERSION,
         KeyRange::Extended256 => LUP_VERSION_256,
@@ -911,23 +828,17 @@ pub(crate) fn write_project_threads<W: Write + Seek>(
     header[8..10].copy_from_slice(&version.to_le_bytes());
     header[10..12].copy_from_slice(&HEADER_SIZE.to_le_bytes());
     // flags (12..16) and reserved (20..28) are zero.
-    let count =
-        u32::try_from(section_count).map_err(|_| LupError::malformed(0, "too many sections"))?;
+    let count = u32::try_from(section_count).map_err(|_| LupError::malformed(0, "too many sections"))?;
     header[16..20].copy_from_slice(&count.to_le_bytes());
     let crc = Crc32::of(&header[..28]);
     header[28..32].copy_from_slice(&crc.to_le_bytes());
     w.write_all(&header).map_err(wr)?;
-    let mut stats = LupWriteStats {
-        bytes: u64::from(HEADER_SIZE),
-        tracks: doc.track_count(),
-        ..Default::default()
-    };
+    let mut stats = LupWriteStats { bytes: u64::from(HEADER_SIZE), tracks: doc.track_count(), ..Default::default() };
 
     // META
     let mut s = SectionWriter::begin(w, TAG_META, FLAG_MANDATORY).map_err(wr)?;
     s.string(project.name.as_bytes()).map_err(wr)?;
-    s.string(format!("PlumSpirit {}", crate::VERSION).as_bytes())
-        .map_err(wr)?;
+    s.string(format!("PlumSpirit {}", crate::VERSION).as_bytes()).map_err(wr)?;
     s.uv(u64::from(doc.source_format().word()));
     s.uv(u64::from(doc.division().encoded()));
     // Version 2: the tempo lives in the Conductor section.
@@ -946,20 +857,10 @@ pub(crate) fn write_project_threads<W: Write + Seek>(
     write_conductor(&mut s, doc.conductor()).map_err(wr)?;
     stats.bytes += s.finish().map_err(wr)?;
 
-    // TRAK × n — encoded on worker threads for a large project and written in
-    // order (B1-0163): the same bytes.
+    // TRAK × n — encoded on worker threads for a large project and written in order (B1-0163): the same bytes.
     let groups = &project.groups;
     let mut notes_done = 0u64;
-    write_tracks(
-        doc,
-        w,
-        groups,
-        &control,
-        &mut notes_done,
-        &mut stats,
-        threads,
-        window,
-    )?;
+    write_tracks(doc, w, groups, &control, &mut notes_done, &mut stats, threads, window)?;
 
     // CLIP (v0.9 clips; mandatory: an older PlumSpirit must not drop them)
     if has_clips {
@@ -1072,10 +973,7 @@ pub(crate) fn write_project_threads<W: Write + Seek>(
 
     // XMDA: API02 typed transaction metadata, optional and MIDI-independent.
     if !project.metadata.is_empty() {
-        let bytes = project
-            .metadata
-            .encode()
-            .map_err(|m| LupError::malformed(0, m))?;
+        let bytes = project.metadata.encode().map_err(|m| LupError::malformed(0, m))?;
         let mut s = SectionWriter::begin(w, TAG_METADATA, 0).map_err(wr)?;
         s.uv(1);
         s.string(&bytes).map_err(wr)?;
@@ -1163,14 +1061,7 @@ struct SectionReader<'a, R: Read> {
 impl<'a, R: Read> SectionReader<'a, R> {
     fn new(src: &'a mut R, buf: &'a mut Vec<u8>, len: u64, offset: u64) -> Self {
         buf.clear();
-        SectionReader {
-            src,
-            buf,
-            pos: 0,
-            remaining: len,
-            crc: Crc32::new(),
-            base: offset,
-        }
+        SectionReader { src, buf, pos: 0, remaining: len, crc: Crc32::new(), base: offset }
     }
 
     fn offset(&self) -> u64 {
@@ -1215,10 +1106,7 @@ impl<'a, R: Read> SectionReader<'a, R> {
     #[inline]
     fn u8(&mut self) -> Result<u8, LupError> {
         if self.pos == self.buf.len() && !self.fill()? {
-            return Err(LupError::malformed(
-                self.offset(),
-                "a section ends too early",
-            ));
+            return Err(LupError::malformed(self.offset(), "a section ends too early"));
         }
         let b = self.buf[self.pos];
         self.pos += 1;
@@ -1266,40 +1154,28 @@ impl<'a, R: Read> SectionReader<'a, R> {
         Ok(u32::from_le_bytes(b))
     }
 
-    /// A count of items that each need at least `min_bytes`; rejected when the
-    /// section cannot possibly hold that many (no allocation is sized from it
-    /// otherwise).
+    /// A count of items that each need at least `min_bytes`; rejected when the section cannot possibly hold that many
+    /// (no allocation is sized from it otherwise).
     fn count(&mut self, min_bytes: u64, what: &str) -> Result<u64, LupError> {
         let at = self.offset();
         let n = self.uv()?;
         if n.saturating_mul(min_bytes) > self.left() {
-            return Err(LupError::malformed(
-                at,
-                format!("{what} count exceeds the section"),
-            ));
+            return Err(LupError::malformed(at, format!("{what} count exceeds the section")));
         }
         Ok(n)
     }
 
-    /// Reads `len` bytes into `out` (cleared first); `len` is checked against the
-    /// section before allocating.
+    /// Reads `len` bytes into `out` (cleared first); `len` is checked against the section before allocating.
     fn bytes_into(&mut self, len: u64, out: &mut Vec<u8>) -> Result<(), LupError> {
         out.clear();
         if len > self.left() {
-            return Err(LupError::malformed(
-                self.offset(),
-                "a length exceeds the section",
-            ));
+            return Err(LupError::malformed(self.offset(), "a length exceeds the section"));
         }
         let len = usize::try_from(len).map_err(|_| LupError::OutOfMemory)?;
-        out.try_reserve_exact(len)
-            .map_err(|_| LupError::OutOfMemory)?;
+        out.try_reserve_exact(len).map_err(|_| LupError::OutOfMemory)?;
         while out.len() < len {
             if self.pos == self.buf.len() && !self.fill()? {
-                return Err(LupError::malformed(
-                    self.offset(),
-                    "a section ends too early",
-                ));
+                return Err(LupError::malformed(self.offset(), "a section ends too early"));
             }
             let take = (len - out.len()).min(self.buf.len() - self.pos);
             out.extend_from_slice(&self.buf[self.pos..self.pos + take]);
@@ -1313,8 +1189,7 @@ impl<'a, R: Read> SectionReader<'a, R> {
         self.bytes_into(len, out)
     }
 
-    /// Requires the whole payload to be consumed, then checks the stored checksum
-    /// (see [`section_checksum`]).
+    /// Requires the whole payload to be consumed, then checks the stored checksum (see [`section_checksum`]).
     fn finish(self, tag: [u8; 4], flags: u32, len: u64, crc_offset: u64) -> Result<(), LupError> {
         if self.left() != 0 {
             return Err(LupError::malformed(
@@ -1325,10 +1200,7 @@ impl<'a, R: Read> SectionReader<'a, R> {
         let mut b = [0u8; 4];
         read_exact_at(self.src, &mut b, crc_offset)?;
         if u32::from_le_bytes(b) != section_checksum(tag, flags, len, self.crc.finish()) {
-            return Err(LupError::Corrupt {
-                section: section_label(tag),
-                offset: crc_offset,
-            });
+            return Err(LupError::Corrupt { section: section_label(tag), offset: crc_offset });
         }
         Ok(())
     }
@@ -1336,24 +1208,12 @@ impl<'a, R: Read> SectionReader<'a, R> {
 
 fn read_exact_at<R: Read>(r: &mut R, b: &mut [u8], offset: u64) -> Result<(), LupError> {
     r.read_exact(b).map_err(|e| {
-        if e.kind() == io::ErrorKind::UnexpectedEof {
-            LupError::Truncated { offset }
-        } else {
-            LupError::io(None, e)
-        }
+        if e.kind() == io::ErrorKind::UnexpectedEof { LupError::Truncated { offset } } else { LupError::io(None, e) }
     })
 }
 
 fn tag_name(tag: [u8; 4]) -> String {
-    tag.iter()
-        .map(|&b| {
-            if b.is_ascii_graphic() || b == b' ' {
-                char::from(b)
-            } else {
-                '?'
-            }
-        })
-        .collect()
+    tag.iter().map(|&b| if b.is_ascii_graphic() || b == b' ' { char::from(b) } else { '?' }).collect()
 }
 
 fn section_label(tag: [u8; 4]) -> String {
@@ -1398,62 +1258,27 @@ trait Sink {
     fn meta(&mut self, m: &Meta, at: u64) -> Result<(), LupError>;
     /// `node`: parent and subchannels (`None` for files before version 4).
     fn begin_track(
-        &mut self,
-        index: usize,
-        id: TrackId,
-        node: Option<&ParsedNode>,
-        notes: u64,
-        at: u64,
+        &mut self, index: usize, id: TrackId, node: Option<&ParsedNode>, notes: u64, at: u64,
     ) -> Result<(), LupError>;
-    fn notes(
-        &mut self,
-        batch: &[NoteRecord],
-        remaining_after: u64,
-        at: u64,
-    ) -> Result<(), LupError>;
+    fn notes(&mut self, batch: &[NoteRecord], remaining_after: u64, at: u64) -> Result<(), LupError>;
     fn begin_events(&mut self, count: u64) -> Result<(), LupError>;
     fn event(&mut self, ev: ParsedEvent<'_>, at: u64) -> Result<(), LupError>;
     /// `props`: `None` for files before version 3.
-    fn end_track(
-        &mut self,
-        eot: Option<u64>,
-        props: Option<ParsedProps>,
-        at: u64,
-    ) -> Result<(), LupError>;
+    fn end_track(&mut self, eot: Option<u64>, props: Option<ParsedProps>, at: u64) -> Result<(), LupError>;
     fn extra_chunk(&mut self, chunk: ExtraChunk, at: u64) -> Result<(), LupError>;
     fn onion(&mut self, o: OnionConfig, at: u64) -> Result<(), LupError>;
     /// B1-0064: the ONPT section (after ONIO).
-    fn onion_tracks(
-        &mut self,
-        per_track: bool,
-        entries: Vec<OnionTrackEntry>,
-        at: u64,
-    ) -> Result<(), LupError>;
+    fn onion_tracks(&mut self, per_track: bool, entries: Vec<OnionTrackEntry>, at: u64) -> Result<(), LupError>;
     fn soundfont(&mut self, sf: Option<SoundFontRef>, at: u64) -> Result<(), LupError>;
     fn conductor(&mut self, c: Conductor, at: u64) -> Result<(), LupError>;
     fn transport(&mut self, l: LoopConfig, g: GraphConfig, at: u64) -> Result<(), LupError>;
     fn groups(&mut self, t: crate::model::GroupTable, at: u64) -> Result<(), LupError>;
     fn zoom(&mut self, v: Vec<crate::model::project::ZoomRegion>, at: u64) -> Result<(), LupError>;
-    fn track_list(
-        &mut self,
-        v: crate::model::project::TrackListView,
-        at: u64,
-    ) -> Result<(), LupError>;
-    fn reference(
-        &mut self,
-        r: crate::model::project::ReferenceAudio,
-        at: u64,
-    ) -> Result<(), LupError>;
-    fn source(
-        &mut self,
-        p: crate::model::project::SourceProvenance,
-        at: u64,
-    ) -> Result<(), LupError>;
+    fn track_list(&mut self, v: crate::model::project::TrackListView, at: u64) -> Result<(), LupError>;
+    fn reference(&mut self, r: crate::model::project::ReferenceAudio, at: u64) -> Result<(), LupError>;
+    fn source(&mut self, p: crate::model::project::SourceProvenance, at: u64) -> Result<(), LupError>;
     fn folders(
-        &mut self,
-        f: crate::model::TrackFolders,
-        collapsed: std::collections::BTreeSet<u32>,
-        at: u64,
+        &mut self, f: crate::model::TrackFolders, collapsed: std::collections::BTreeSet<u32>, at: u64,
     ) -> Result<(), LupError>;
     fn unknown(&mut self, u: UnknownSection, at: u64) -> Result<(), LupError>;
     /// v1.0-beta1 `PLUG`: (plugin id, data) sorted by id.
@@ -1488,13 +1313,8 @@ struct ParsedContent {
 fn same_placements(a: &[crate::model::ClipPlacement], b: &[crate::model::ClipPlacement]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(x, y)| {
-            crate::model::ClipPlacement {
-                revision: 0,
-                ..x.clone()
-            } == crate::model::ClipPlacement {
-                revision: 0,
-                ..y.clone()
-            }
+            crate::model::ClipPlacement { revision: 0, ..x.clone() }
+                == crate::model::ClipPlacement { revision: 0, ..y.clone() }
         })
 }
 
@@ -1537,9 +1357,8 @@ pub struct LupLoadReport {
     pub duration: Duration,
 }
 
-/// v1.0-beta1 (B1-0163): a sink whose `TRAK` sections can be parsed on worker
-/// threads. A worker parses one section into a fresh [`SplitSink::Part`]; the
-/// result is handed back in file order to [`SplitSink::adopt`].
+/// v1.0-beta1 (B1-0163): a sink whose `TRAK` sections can be parsed on worker threads. A worker parses one section into
+/// a fresh [`SplitSink::Part`]; the result is handed back in file order to [`SplitSink::adopt`].
 trait SplitSink: Sink {
     type Part: Sink + Send;
     type Out: Send;
@@ -1548,8 +1367,7 @@ trait SplitSink: Sink {
     /// The id and offset the part's track began with (`begin_track` reached).
     fn begun(part: &Self::Part) -> Option<(TrackId, u64)>;
     fn finish_part(part: Self::Part) -> Self::Out;
-    /// The checks of `begin_track` that need the tracks before it, made when
-    /// the track is taken back (in file order).
+    /// The checks of `begin_track` that need the tracks before it, made when the track is taken back (in file order).
     fn check_begun(&mut self, id: TrackId, at: u64) -> Result<(), LupError>;
     fn adopt(&mut self, out: Self::Out) -> Result<(), LupError>;
 }
@@ -1564,10 +1382,7 @@ impl SplitSink for Builder {
             tracks: Vec::with_capacity(1),
             begun: None,
             extra: Vec::new(),
-            project: ProjectInfo {
-                keys: self.project.keys,
-                ..ProjectInfo::default()
-            },
+            project: ProjectInfo { keys: self.project.keys, ..ProjectInfo::default() },
             conductor: None,
             cur_id: TrackId(0),
             cur_node: None,
@@ -1595,9 +1410,7 @@ impl SplitSink for Builder {
     }
 
     fn adopt(&mut self, t: Track) -> Result<(), LupError> {
-        self.tracks
-            .try_reserve(1)
-            .map_err(|_| LupError::OutOfMemory)?;
+        self.tracks.try_reserve(1).map_err(|_| LupError::OutOfMemory)?;
         self.tracks.push(t);
         Ok(())
     }
@@ -1649,25 +1462,16 @@ struct TrackCounts {
 /// error; either way the id the track began with (for the in-order checks).
 type TrackResult<O> = (Result<(O, TrackCounts), LupError>, Option<(TrackId, u64)>);
 
-/// Parses one deferred `TRAK` section on a worker, checksum included, exactly
-/// as [`Parser::run`] parses it in place.
+/// Parses one deferred `TRAK` section on a worker, checksum included, exactly as [`Parser::run`] parses it in place.
 fn parse_track_job<S: SplitSink>(
-    job: TrackJob<S::Part>,
-    file_len: Option<u64>,
-    cancel: Option<&AtomicBool>,
+    job: TrackJob<S::Part>, file_len: Option<u64>, cancel: Option<&AtomicBool>,
 ) -> TrackResult<S::Out> {
     let mut parser = Parser {
-        control: LupControl {
-            cancel,
-            progress_notes: None,
-        },
+        control: LupControl { cancel, progress_notes: None },
         keys: job.keys,
         file_len,
         notes_seen: 0,
-        report: LupLoadReport {
-            version: job.version,
-            ..LupLoadReport::default()
-        },
+        report: LupLoadReport { version: job.version, ..LupLoadReport::default() },
         preserved_total: 0,
         note_groups: Default::default(),
         taken_back_failed: false,
@@ -1684,20 +1488,14 @@ fn parse_track_job<S: SplitSink>(
     let r = parsed.map(|()| {
         (
             S::finish_part(part),
-            TrackCounts {
-                notes: parser.report.notes,
-                events: parser.report.events,
-                groups: parser.note_groups,
-            },
+            TrackCounts { notes: parser.report.notes, events: parser.report.events, groups: parser.note_groups },
         )
     });
     (r, begun)
 }
 
-type TrackPipe<S> = crate::midi::workers::Pipeline<
-    TrackJob<<S as SplitSink>::Part>,
-    TrackResult<<S as SplitSink>::Out>,
->;
+type TrackPipe<S> =
+    crate::midi::workers::Pipeline<TrackJob<<S as SplitSink>::Part>, TrackResult<<S as SplitSink>::Out>>;
 
 struct Parser<'c> {
     control: LupControl<'c>,
@@ -1719,16 +1517,11 @@ fn valid_channel_status(s: u8) -> bool {
 }
 
 impl Parser<'_> {
-    /// Reads every section into `sink`. With `threads` workers (and a known
-    /// file length) `TRAK` sections whose payload fits the `window` are parsed
-    /// on the workers and handed to the sink in file order (B1-0163); the
-    /// result and the first error are the same as parsing in place.
+    /// Reads every section into `sink`. With `threads` workers (and a known file length) `TRAK` sections whose payload
+    /// fits the `window` are parsed on the workers and handed to the sink in file order (B1-0163); the result and the
+    /// first error are the same as parsing in place.
     fn run<R: Read, S: SplitSink>(
-        &mut self,
-        r: &mut R,
-        sink: &mut S,
-        threads: usize,
-        window: u64,
+        &mut self, r: &mut R, sink: &mut S, threads: usize, window: u64,
     ) -> Result<(), LupError> {
         if threads == 0 || self.file_len.is_none() {
             return self.run_inner(r, sink, None);
@@ -1763,11 +1556,7 @@ impl Parser<'_> {
     }
 
     /// Takes back every track still with the workers, in order.
-    fn drain<S: SplitSink>(
-        &mut self,
-        sink: &mut S,
-        pipe: &mut Option<&mut TrackPipe<S>>,
-    ) -> Result<(), LupError> {
+    fn drain<S: SplitSink>(&mut self, sink: &mut S, pipe: &mut Option<&mut TrackPipe<S>>) -> Result<(), LupError> {
         let Some(p) = pipe.as_mut() else {
             return Ok(());
         };
@@ -1779,11 +1568,7 @@ impl Parser<'_> {
     }
 
     /// Hands a track parsed on a worker to the sink (in file order).
-    fn take_back<S: SplitSink>(
-        &mut self,
-        sink: &mut S,
-        (r, begun): TrackResult<S::Out>,
-    ) -> Result<(), LupError> {
+    fn take_back<S: SplitSink>(&mut self, sink: &mut S, (r, begun): TrackResult<S::Out>) -> Result<(), LupError> {
         let checked = (|| {
             // The id check comes before anything the track's notes could fail.
             if let Some((id, at)) = begun {
@@ -1802,10 +1587,7 @@ impl Parser<'_> {
     }
 
     fn run_inner<R: Read, S: SplitSink>(
-        &mut self,
-        r: &mut R,
-        sink: &mut S,
-        mut pipe: Option<&mut TrackPipe<S>>,
+        &mut self, r: &mut R, sink: &mut S, mut pipe: Option<&mut TrackPipe<S>>,
     ) -> Result<(), LupError> {
         let mut header = [0u8; HEADER_SIZE as usize];
         // Magic first, so non-projects get a clear message even when short.
@@ -1835,10 +1617,7 @@ impl Parser<'_> {
         self.report.version = version;
         let stored_crc = u32::from_le_bytes([header[28], header[29], header[30], header[31]]);
         if Crc32::of(&header[..28]) != stored_crc {
-            return Err(LupError::Corrupt {
-                section: "header".into(),
-                offset: 28,
-            });
+            return Err(LupError::Corrupt { section: "header".into(), offset: 28 });
         }
         let header_size = u16::from_le_bytes([header[10], header[11]]);
         let flags = u32::from_le_bytes([header[12], header[13], header[14], header[15]]);
@@ -1869,8 +1648,7 @@ impl Parser<'_> {
             read_exact_at(r, &mut sh, offset)?;
             let tag = [sh[0], sh[1], sh[2], sh[3]];
             let sflags = u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]);
-            let len =
-                u64::from_le_bytes([sh[8], sh[9], sh[10], sh[11], sh[12], sh[13], sh[14], sh[15]]);
+            let len = u64::from_le_bytes([sh[8], sh[9], sh[10], sh[11], sh[12], sh[13], sh[14], sh[15]]);
             let payload_at = offset + 16;
             if sflags & !FLAG_MANDATORY != 0 {
                 return Err(LupError::malformed(offset + 4, "unknown section flags"));
@@ -1886,9 +1664,7 @@ impl Parser<'_> {
             }
             let deferrable = tag == TAG_TRACK
                 && meta.as_ref().is_some_and(|m| tracks_read < m.track_count)
-                && pipe
-                    .as_ref()
-                    .is_some_and(|p| len.saturating_add(4) <= p.window());
+                && pipe.as_ref().is_some_and(|p| len.saturating_add(4) <= p.window());
             if deferrable {
                 // The payload and its checksum go to a worker; the sink gets
                 // the track back in order.
@@ -1900,8 +1676,7 @@ impl Parser<'_> {
                     self.take_back(sink, r)?;
                 }
                 let mut data = Vec::new();
-                data.try_reserve_exact(cost as usize)
-                    .map_err(|_| LupError::OutOfMemory)?;
+                data.try_reserve_exact(cost as usize).map_err(|_| LupError::OutOfMemory)?;
                 data.resize(cost as usize, 0);
                 read_exact_at(r, &mut data, payload_at)?;
                 let part = sink.part(tracks_read);
@@ -1930,10 +1705,7 @@ impl Parser<'_> {
             match tag {
                 TAG_META => {
                     if !first {
-                        return Err(LupError::malformed(
-                            offset,
-                            "project information appears twice",
-                        ));
+                        return Err(LupError::malformed(offset, "project information appears twice"));
                     }
                     let m = parse_meta(&mut sr, &mut scratch, version)?;
                     self.keys = m.keys;
@@ -1947,10 +1719,7 @@ impl Parser<'_> {
                     meta = Some(m);
                 }
                 _ if first => {
-                    return Err(LupError::malformed(
-                        offset,
-                        "project information must come first",
-                    ));
+                    return Err(LupError::malformed(offset, "project information must come first"));
                 }
                 TAG_TRACK => {
                     let m = meta.as_ref().expect("checked");
@@ -1966,10 +1735,7 @@ impl Parser<'_> {
                         return Err(LupError::malformed(offset, "the clips appear twice"));
                     }
                     if tracks_read != m.track_count {
-                        return Err(LupError::malformed(
-                            offset,
-                            "the clips must follow the tracks",
-                        ));
+                        return Err(LupError::malformed(offset, "the clips must follow the tracks"));
                     }
                     saw_clips = true;
                     self.parse_clips(&mut sr, sink, &mut scratch)?;
@@ -1986,26 +1752,19 @@ impl Parser<'_> {
                         for b in &mut ty {
                             *b = sr.u8()?;
                         }
-                        let after = usize::try_from(sr.uv()?)
-                            .map_err(|_| LupError::malformed(at, "invalid chunk position"))?;
+                        let after =
+                            usize::try_from(sr.uv()?).map_err(|_| LupError::malformed(at, "invalid chunk position"))?;
                         let mut data = Vec::new();
                         sr.string(&mut data)?;
                         sink.extra_chunk(
-                            ExtraChunk {
-                                chunk_type: ty,
-                                data,
-                                after_track_chunks: after.min(m.track_count),
-                            },
+                            ExtraChunk { chunk_type: ty, data, after_track_chunks: after.min(m.track_count) },
                             at,
                         )?;
                     }
                 }
                 TAG_ONION => {
                     if saw_onion {
-                        return Err(LupError::malformed(
-                            offset,
-                            "Onion Skin settings appear twice",
-                        ));
+                        return Err(LupError::malformed(offset, "Onion Skin settings appear twice"));
                     }
                     saw_onion = true;
                     let at = sr.offset();
@@ -2013,10 +1772,7 @@ impl Parser<'_> {
                         .ok_or_else(|| LupError::malformed(at, "unknown Onion Skin mode"))?;
                     let opacity = sr.u8()?;
                     if !(MIN_ONION_OPACITY..=MAX_ONION_OPACITY).contains(&opacity) {
-                        return Err(LupError::malformed(
-                            at + 1,
-                            "Onion Skin opacity out of range",
-                        ));
+                        return Err(LupError::malformed(at + 1, "Onion Skin opacity out of range"));
                     }
                     let n = sr.count(1, "Onion Skin track")?;
                     let mut specific = Vec::new();
@@ -2027,12 +1783,10 @@ impl Parser<'_> {
                     }
                     let (order, density) = if version >= 4 {
                         let oat = sr.offset();
-                        let order = OnionOrder::from_code(sr.u8()?).ok_or_else(|| {
-                            LupError::malformed(oat, "unknown Onion Skin layer order")
-                        })?;
-                        let density = DensityBasis::from_code(sr.u8()?).ok_or_else(|| {
-                            LupError::malformed(oat + 1, "unknown Onion Skin density measure")
-                        })?;
+                        let order = OnionOrder::from_code(sr.u8()?)
+                            .ok_or_else(|| LupError::malformed(oat, "unknown Onion Skin layer order"))?;
+                        let density = DensityBasis::from_code(sr.u8()?)
+                            .ok_or_else(|| LupError::malformed(oat + 1, "unknown Onion Skin density measure"))?;
                         (order, density)
                     } else {
                         (OnionOrder::Project, DensityBasis::VisibleRange)
@@ -2052,10 +1806,7 @@ impl Parser<'_> {
                 }
                 TAG_ONION_TRACKS => {
                     if saw_onion_tracks {
-                        return Err(LupError::malformed(
-                            offset,
-                            "per-track Onion Skin settings appear twice",
-                        ));
+                        return Err(LupError::malformed(offset, "per-track Onion Skin settings appear twice"));
                     }
                     saw_onion_tracks = true;
                     let at = sr.offset();
@@ -2068,32 +1819,22 @@ impl Parser<'_> {
                     let mut entries: Vec<OnionTrackEntry> = Vec::new();
                     for _ in 0..n {
                         let eat = sr.offset();
-                        let track = TrackId(
-                            u32::try_from(sr.uv()?)
-                                .map_err(|_| LupError::malformed(eat, "invalid track id"))?,
-                        );
+                        let track =
+                            TrackId(u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(eat, "invalid track id"))?);
                         let mat = sr.offset();
                         let mode = OnionMode::from_code(sr.u8()?)
                             .ok_or_else(|| LupError::malformed(mat, "unknown Onion Skin mode"))?;
                         let k = sr.count(1, "Onion Skin track")?;
                         let mut specific = Vec::new();
                         for _ in 0..k {
-                            let id = u32::try_from(sr.uv()?).map_err(|_| {
-                                LupError::malformed(sr.offset(), "invalid track id")
-                            })?;
+                            let id = u32::try_from(sr.uv()?)
+                                .map_err(|_| LupError::malformed(sr.offset(), "invalid track id"))?;
                             specific.push(TrackId(id));
                         }
                         if entries.last().is_some_and(|l| l.track >= track) {
-                            return Err(LupError::malformed(
-                                eat,
-                                "per-track Onion entries out of order",
-                            ));
+                            return Err(LupError::malformed(eat, "per-track Onion entries out of order"));
                         }
-                        entries.push(OnionTrackEntry {
-                            track,
-                            mode,
-                            specific,
-                        });
+                        entries.push(OnionTrackEntry { track, mode, specific });
                     }
                     sink.onion_tracks(per_track, entries, at)?;
                 }
@@ -2108,10 +1849,7 @@ impl Parser<'_> {
                 }
                 TAG_TRANSPORT if version >= 3 => {
                     if saw_transport {
-                        return Err(LupError::malformed(
-                            offset,
-                            "transport settings appear twice",
-                        ));
+                        return Err(LupError::malformed(offset, "transport settings appear twice"));
                     }
                     saw_transport = true;
                     let at = sr.offset();
@@ -2135,9 +1873,8 @@ impl Parser<'_> {
                     saw_source = true;
                     if sr.uv()? == 1 {
                         sr.string(&mut scratch)?;
-                        let path = String::from_utf8(scratch.clone()).map_err(|_| {
-                            LupError::malformed(at, "the MIDI source path is not text")
-                        })?;
+                        let path = String::from_utf8(scratch.clone())
+                            .map_err(|_| LupError::malformed(at, "the MIDI source path is not text"))?;
                         let p = crate::model::project::SourceProvenance {
                             path,
                             size: sr.uv()?,
@@ -2164,8 +1901,8 @@ impl Parser<'_> {
                         return Err(LupError::malformed(at, "typed metadata exceeds1MiB"));
                     }
                     sr.bytes_into(n, &mut scratch)?;
-                    let v = crate::model::metadata::Metadata::decode(&scratch)
-                        .map_err(|m| LupError::malformed(at, m))?;
+                    let v =
+                        crate::model::metadata::Metadata::decode(&scratch).map_err(|m| LupError::malformed(at, m))?;
                     if v.is_empty() {
                         return Err(LupError::malformed(at, "empty typed metadata section"));
                     }
@@ -2192,11 +1929,7 @@ impl Parser<'_> {
                                 .map_err(|_| LupError::malformed(at, "a plugin id is not text"))?;
                             let ok_id = (3..=64).contains(&id.len())
                                 && id.bytes().all(|b| {
-                                    b.is_ascii_lowercase()
-                                        || b.is_ascii_digit()
-                                        || b == b'.'
-                                        || b == b'_'
-                                        || b == b'-'
+                                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-'
                                 });
                             sr.string(&mut scratch)?;
                             if !ok_id || scratch.len() > MAX_PLUGIN_DATA_BYTES {
@@ -2222,9 +1955,8 @@ impl Parser<'_> {
                         return Err(LupError::malformed(at, "unknown reference audio layout"));
                     }
                     sr.string(&mut scratch)?;
-                    let path = String::from_utf8(scratch.clone()).map_err(|_| {
-                        LupError::malformed(at, "the reference audio path is not text")
-                    })?;
+                    let path = String::from_utf8(scratch.clone())
+                        .map_err(|_| LupError::malformed(at, "the reference audio path is not text"))?;
                     let offset_us = sr.iv()?;
                     let volume = sr.uv()?;
                     let mute = sr.uv()?;
@@ -2245,8 +1977,7 @@ impl Parser<'_> {
                         return Err(LupError::malformed(at, "duplicate track folders section"));
                     }
                     saw_folders = true;
-                    let bad =
-                        |m: &str| LupError::malformed(at, format!("invalid track folders ({m})"));
+                    let bad = |m: &str| LupError::malformed(at, format!("invalid track folders ({m})"));
                     if sr.uv()? != 1 {
                         return Err(bad("unknown layout"));
                     }
@@ -2262,9 +1993,7 @@ impl Parser<'_> {
                         let name = String::from_utf8(scratch.clone()).map_err(|_| bad("name"))?;
                         let anchor = match sr.uv()? {
                             0 => None,
-                            a => Some(crate::model::TrackId(
-                                u32::try_from(a - 1).map_err(|_| bad("anchor"))?,
-                            )),
+                            a => Some(crate::model::TrackId(u32::try_from(a - 1).map_err(|_| bad("anchor"))?)),
                         };
                         folders.push(crate::model::FolderInfo { id, name, anchor });
                     }
@@ -2286,8 +2015,7 @@ impl Parser<'_> {
                     for _ in 0..c {
                         collapsed.insert(u32::try_from(sr.uv()?).map_err(|_| bad("collapsed id"))?);
                     }
-                    let f = crate::model::TrackFolders::from_parts(folders, members, next)
-                        .map_err(|m| bad(&m))?;
+                    let f = crate::model::TrackFolders::from_parts(folders, members, next).map_err(|m| bad(&m))?;
                     if collapsed.iter().any(|&id| f.get(id).is_none()) {
                         return Err(bad("collapse state"));
                     }
@@ -2306,9 +2034,8 @@ impl Parser<'_> {
                     let mut v = Vec::with_capacity(n as usize);
                     for _ in 0..n {
                         sr.string(&mut scratch)?;
-                        let name = String::from_utf8(scratch.clone()).map_err(|_| {
-                            LupError::malformed(at, "a zoom region name is not text")
-                        })?;
+                        let name = String::from_utf8(scratch.clone())
+                            .map_err(|_| LupError::malformed(at, "a zoom region name is not text"))?;
                         let z = crate::model::project::ZoomRegion {
                             name,
                             origin_tick: sr.uv()?,
@@ -2316,9 +2043,7 @@ impl Parser<'_> {
                             scroll_bits: sr.uv()?,
                             row_bits: sr.uv()?,
                         };
-                        if !z.is_valid()
-                            || z.name.chars().count() > crate::model::project::MAX_ZOOM_NAME_CHARS
-                        {
+                        if !z.is_valid() || z.name.chars().count() > crate::model::project::MAX_ZOOM_NAME_CHARS {
                             return Err(LupError::malformed(at, "invalid zoom region"));
                         }
                         v.push(z);
@@ -2334,13 +2059,9 @@ impl Parser<'_> {
                     if sr.uv()? == 1 {
                         let origin_tick = sr.uv()?;
                         let ppt_bits = sr.uv()?;
-                        let row_bits = u32::try_from(sr.uv()?)
-                            .map_err(|_| LupError::malformed(at, "invalid Track List view"))?;
-                        let v = crate::model::project::TrackListView {
-                            origin_tick,
-                            ppt_bits,
-                            row_bits,
-                        };
+                        let row_bits =
+                            u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(at, "invalid Track List view"))?;
+                        let v = crate::model::project::TrackListView { origin_tick, ppt_bits, row_bits };
                         if !v.is_valid() {
                             return Err(LupError::malformed(at, "invalid Track List view"));
                         }
@@ -2352,10 +2073,7 @@ impl Parser<'_> {
                 }
                 TAG_SOUNDFONT => {
                     if saw_sf {
-                        return Err(LupError::malformed(
-                            offset,
-                            "SoundFont settings appear twice",
-                        ));
+                        return Err(LupError::malformed(offset, "SoundFont settings appear twice"));
                     }
                     saw_sf = true;
                     let at = sr.offset();
@@ -2363,9 +2081,8 @@ impl Parser<'_> {
                         0 => None,
                         1 => {
                             sr.string(&mut scratch)?;
-                            let path = String::from_utf8(scratch.clone()).map_err(|_| {
-                                LupError::malformed(at, "SoundFont path is not text")
-                            })?;
+                            let path = String::from_utf8(scratch.clone())
+                                .map_err(|_| LupError::malformed(at, "SoundFont path is not text"))?;
                             Some(SoundFontRef { path })
                         }
                         _ => return Err(LupError::malformed(at, "invalid SoundFont entry")),
@@ -2376,24 +2093,14 @@ impl Parser<'_> {
                     if sflags & FLAG_MANDATORY != 0 {
                         return Err(LupError::UnsupportedSection(tag_name(other)));
                     }
-                    if len <= MAX_PRESERVED_SECTION
-                        && self.preserved_total + len <= MAX_PRESERVED_TOTAL
-                    {
+                    if len <= MAX_PRESERVED_SECTION && self.preserved_total + len <= MAX_PRESERVED_TOTAL {
                         let mut data = Vec::new();
                         sr.bytes_into(len, &mut data)?;
                         self.preserved_total += len;
-                        self.report.warnings.push(format!(
-                            "Kept section \"{}\" from a newer PlumSpirit unchanged.",
-                            tag_name(other)
-                        ));
-                        sink.unknown(
-                            UnknownSection {
-                                tag: other,
-                                flags: sflags,
-                                data,
-                            },
-                            payload_at,
-                        )?;
+                        self.report
+                            .warnings
+                            .push(format!("Kept section \"{}\" from a newer PlumSpirit unchanged.", tag_name(other)));
+                        sink.unknown(UnknownSection { tag: other, flags: sflags, data }, payload_at)?;
                     } else {
                         // Too large to keep in memory: skip it (still checksummed).
                         while sr.left() > 0 {
@@ -2413,25 +2120,16 @@ impl Parser<'_> {
         }
         self.drain(sink, &mut pipe)?;
         let Some(m) = meta else {
-            return Err(LupError::malformed(
-                offset,
-                "project information is missing",
-            ));
+            return Err(LupError::malformed(offset, "project information is missing"));
         };
         if tracks_read != m.track_count {
-            return Err(LupError::malformed(
-                offset,
-                format!("{} of {} tracks present", tracks_read, m.track_count),
-            ));
+            return Err(LupError::malformed(offset, format!("{} of {} tracks present", tracks_read, m.track_count)));
         }
         if m.extra_count > 0 && !saw_extra {
             return Err(LupError::malformed(offset, "extra MIDI chunks are missing"));
         }
         if version >= 2 && !saw_conductor {
-            return Err(LupError::malformed(
-                offset,
-                "the Conductor section is missing",
-            ));
+            return Err(LupError::malformed(offset, "the Conductor section is missing"));
         }
         // Nothing may follow the last section.
         let mut probe = [0u8; 1];
@@ -2439,10 +2137,7 @@ impl Parser<'_> {
             match r.read(&mut probe) {
                 Ok(0) => break,
                 Ok(_) => {
-                    return Err(LupError::malformed(
-                        offset,
-                        "unexpected data after the last section",
-                    ));
+                    return Err(LupError::malformed(offset, "unexpected data after the last section"));
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(LupError::io(None, e)),
@@ -2452,14 +2147,10 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// The `CLIP` section (docs/LUP_FORMAT.md). Records are checked here for
-    /// encoding; the table as a whole is checked against the tracks after
-    /// reading (`PlumDocument::validate_clips`).
+    /// The `CLIP` section (docs/LUP_FORMAT.md). Records are checked here for encoding; the table as a whole is checked
+    /// against the tracks after reading (`PlumDocument::validate_clips`).
     fn parse_clips<R: Read, S: Sink>(
-        &mut self,
-        sr: &mut SectionReader<'_, R>,
-        sink: &mut S,
-        scratch: &mut Vec<u8>,
+        &mut self, sr: &mut SectionReader<'_, R>, sink: &mut S, scratch: &mut Vec<u8>,
     ) -> Result<(), LupError> {
         use crate::model::clip::MAX_CLIP_RECORDS;
         use crate::model::{ClipId, ClipPlacement, ContentId, ContentRef};
@@ -2497,12 +2188,41 @@ impl Parser<'_> {
             let offset = sr.uv()?;
             let fat = sr.offset();
             let flags = sr.u8()?;
-            if flags & !0x0F != 0 {
+            // Bit 4 (V11-CLIP-02, format version 8): a loop period follows
+            // the length.
+            // Bit 5 (V11-MIC-01, format version 9): layer flags follow the
+            // loop period.
+            let known = if self.report.version >= LUP_VERSION_LAYERS {
+                0x3F
+            } else if self.report.version >= LUP_VERSION_LOOPS {
+                0x1F
+            } else {
+                0x0F
+            };
+            if flags & !known != 0 {
                 return Err(bad(fat, "unknown clip flags"));
             }
             let length = if flags & 8 != 0 { Some(sr.uv()?) } else { None };
+            let looping = if flags & 0x10 != 0 {
+                let r = crate::model::clip::LoopRegion { start: sr.uv()?, len: sr.uv()? };
+                crate::model::clip::check_loop(offset, length, r).map_err(|m| bad(fat, &m))?;
+                Some(r)
+            } else {
+                None
+            };
+            let layer = if flags & 0x20 != 0 {
+                let b = sr.u8()?;
+                if b & !3 != 0 {
+                    return Err(bad(fat, "unknown layer flags"));
+                }
+                let order = u32::try_from(sr.uv()?).map_err(|_| bad(fat, "layer order"))?;
+                Some(crate::model::LayerFlags { visible: b & 1 != 0, locked: b & 2 != 0, order })
+            } else {
+                None
+            };
             let (name, color) = parse_label(sr, scratch, flags)?;
             placements.push(ClipPlacement {
+                layer,
                 id,
                 track,
                 content,
@@ -2512,6 +2232,7 @@ impl Parser<'_> {
                 muted: flags & 1 != 0,
                 name,
                 color,
+                looping,
                 revision: 0,
             });
         }
@@ -2523,15 +2244,7 @@ impl Parser<'_> {
         for _ in 0..r {
             removed.push(TrackId(id32(sr, "track id")?));
         }
-        sink.clips(
-            ParsedClips {
-                next_clip,
-                next_content,
-                placements,
-                removed,
-            },
-            at,
-        )?;
+        sink.clips(ParsedClips { next_clip, next_content, placements, removed }, at)?;
         let cn = sr.count(MIN_CONTENT_BYTES, "clip content")?;
         if cn > MAX_CLIP_RECORDS as u64 {
             return Err(bad(sr.offset(), "too many clip contents"));
@@ -2554,22 +2267,13 @@ impl Parser<'_> {
         sink.end_clips(cn, at)
     }
 
-    /// `n` notes in the `TRAK` note encoding, delivered to `sink` in batches.
-    /// `node`: the track's subchannel table (`None` before version 4);
-    /// `open_subs`: a clip content, whose subchannel ids are not checked
-    /// against a table.
+    /// `n` notes in the `TRAK` note encoding, delivered to `sink` in batches. `node`: the track's subchannel table
+    /// (`None` before version 4); `open_subs`: a clip content, whose subchannel ids are not checked against a table.
     fn parse_note_block<R: Read, S: Sink>(
-        &mut self,
-        sr: &mut SectionReader<'_, R>,
-        sink: &mut S,
-        n: u64,
-        node: Option<&ParsedNode>,
-        open_subs: bool,
+        &mut self, sr: &mut SectionReader<'_, R>, sink: &mut S, n: u64, node: Option<&ParsedNode>, open_subs: bool,
     ) -> Result<(), LupError> {
         let mut batch: Vec<NoteRecord> = Vec::new();
-        batch
-            .try_reserve_exact((n as usize).min(NOTE_BATCH))
-            .map_err(|_| LupError::OutOfMemory)?;
+        batch.try_reserve_exact((n as usize).min(NOTE_BATCH)).map_err(|_| LupError::OutOfMemory)?;
         let mut start = 0u64;
         let mut left = n;
         // Validity of subchannel ids, checked once per run of equal ids (not per
@@ -2600,12 +2304,9 @@ impl Parser<'_> {
                 let delta = sr.uv()?;
                 let dur = sr.uv()?;
                 let raw = sr.u32()?;
-                start = start
-                    .checked_add(delta)
-                    .ok_or_else(|| LupError::malformed(nat, "note position out of range"))?;
-                start
-                    .checked_add(dur)
-                    .ok_or_else(|| LupError::malformed(nat, "note end out of range"))?;
+                start =
+                    start.checked_add(delta).ok_or_else(|| LupError::malformed(nat, "note position out of range"))?;
+                start.checked_add(dur).ok_or_else(|| LupError::malformed(nat, "note end out of range"))?;
                 let sub = match node {
                     // A clip content: its subchannel ids are read by the
                     // hosting track's table (docs/CLIP_ARCHITECTURE.md).
@@ -2616,10 +2317,9 @@ impl Parser<'_> {
                             .ok_or_else(|| LupError::malformed(nat, "invalid note subchannel"))?,
                     ),
                     Some(nd) if raw & SUB_FOLLOWS != 0 => {
-                        let v =
-                            SubchannelId(u32::try_from(sr.uv()?).map_err(|_| {
-                                LupError::malformed(nat, "invalid note subchannel")
-                            })?);
+                        let v = SubchannelId(
+                            u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(nat, "invalid note subchannel"))?,
+                        );
                         if last_ok != Some(v.0) {
                             let known = if dense.is_empty() {
                                 nd.subs.contains(v)
@@ -2660,11 +2360,7 @@ impl Parser<'_> {
                 } else {
                     0
                 };
-                let strip = if grouped {
-                    SUB_FOLLOWS | GROUP_FOLLOWS
-                } else {
-                    SUB_FOLLOWS
-                };
+                let strip = if grouped { SUB_FOLLOWS | GROUP_FOLLOWS } else { SUB_FOLLOWS };
                 let attrs = NoteAttrs::from_raw(raw & !strip)
                     .filter(|_| node.is_some() || open_subs || raw & SUB_FOLLOWS == 0)
                     .filter(|a| grouped || !a.muted())
@@ -2674,13 +2370,7 @@ impl Parser<'_> {
                     .ok_or_else(|| {
                         LupError::malformed(nat, "invalid note (pitch/velocity/channel)")
                     })?;
-                batch.push(NoteRecord {
-                    start_tick: start,
-                    duration_ticks: dur,
-                    attrs,
-                    sub,
-                    group,
-                });
+                batch.push(NoteRecord { start_tick: start, duration_ticks: dur, attrs, sub, group });
             }
             left -= take;
             sink.notes(&batch, left, batch_at)?;
@@ -2693,30 +2383,17 @@ impl Parser<'_> {
 
     /// Events in the `TRAK` event encoding, delivered to `sink`.
     fn parse_event_block<R: Read, S: Sink>(
-        &mut self,
-        sr: &mut SectionReader<'_, R>,
-        sink: &mut S,
-        scratch: &mut Vec<u8>,
+        &mut self, sr: &mut SectionReader<'_, R>, sink: &mut S, scratch: &mut Vec<u8>,
     ) -> Result<(), LupError> {
         let ne = sr.count(MIN_EVENT_BYTES, "event")?;
         sink.begin_events(ne)?;
         let mut tick = 0u64;
         for _ in 0..ne {
             let eat = sr.offset();
-            tick = tick
-                .checked_add(sr.uv()?)
-                .ok_or_else(|| LupError::malformed(eat, "event position out of range"))?;
-            let anchor = u32::try_from(sr.uv()?)
-                .map_err(|_| LupError::malformed(eat, "invalid event order"))?;
+            tick = tick.checked_add(sr.uv()?).ok_or_else(|| LupError::malformed(eat, "event position out of range"))?;
+            let anchor = u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(eat, "invalid event order"))?;
             let kind = sr.u8()?;
-            let mut ev = ParsedEvent {
-                tick,
-                anchor,
-                kind,
-                a: 0,
-                data: [0, 0],
-                payload: &[],
-            };
+            let mut ev = ParsedEvent { tick, anchor, kind, a: 0, data: [0, 0], payload: &[] };
             match kind {
                 0 | 4 => {
                     ev.a = sr.u8()?;
@@ -2735,9 +2412,7 @@ impl Parser<'_> {
                         ev.a > 0xF0
                             && ev.a != 0xF7
                             && ev.a != 0xFF
-                            && ev.data[..system_data_len(ev.a).unwrap_or(0)]
-                                .iter()
-                                .all(|b| *b < 0x80)
+                            && ev.data[..system_data_len(ev.a).unwrap_or(0)].iter().all(|b| *b < 0x80)
                     };
                     if !ok {
                         return Err(LupError::malformed(eat, "invalid MIDI event"));
@@ -2766,20 +2441,11 @@ impl Parser<'_> {
     }
 
     fn parse_track<R: Read, S: Sink>(
-        &mut self,
-        sr: &mut SectionReader<'_, R>,
-        sink: &mut S,
-        index: usize,
-        scratch: &mut Vec<u8>,
+        &mut self, sr: &mut SectionReader<'_, R>, sink: &mut S, index: usize, scratch: &mut Vec<u8>,
     ) -> Result<(), LupError> {
         let at = sr.offset();
-        let id =
-            u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(at, "invalid track id"))?;
-        let node = if self.report.version >= 4 {
-            Some(parse_node(sr, scratch, id)?)
-        } else {
-            None
-        };
+        let id = u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(at, "invalid track id"))?;
+        let node = if self.report.version >= 4 { Some(parse_node(sr, scratch, id)?) } else { None };
         let n = sr.count(MIN_NOTE_BYTES, "note")?;
         sink.begin_track(index, TrackId(id), node.as_ref(), n, at)?;
         self.parse_note_block(sr, sink, n, node.as_ref(), false)?;
@@ -2790,20 +2456,14 @@ impl Parser<'_> {
             1 => Some(sr.uv()?),
             _ => return Err(LupError::malformed(eat, "invalid end-of-track entry")),
         };
-        let props = if self.report.version >= 3 {
-            Some(parse_track_props(sr, scratch, self.keys)?)
-        } else {
-            None
-        };
+        let props = if self.report.version >= 3 { Some(parse_track_props(sr, scratch, self.keys)?) } else { None };
         sink.end_track(eot, props, eat)
     }
 }
 
 /// A clip / content name (flag bit 1: text) and colour (flag bit 2: RGB).
 fn parse_label<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-    scratch: &mut Vec<u8>,
-    flags: u8,
+    sr: &mut SectionReader<'_, R>, scratch: &mut Vec<u8>, flags: u8,
 ) -> Result<(Option<String>, Option<u32>), LupError> {
     let at = sr.offset();
     let name = if flags & 2 != 0 {
@@ -2825,9 +2485,7 @@ fn parse_label<R: Read>(
 }
 
 fn parse_node<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-    scratch: &mut Vec<u8>,
-    own_id: u32,
+    sr: &mut SectionReader<'_, R>, scratch: &mut Vec<u8>, own_id: u32,
 ) -> Result<ParsedNode, LupError> {
     let at = sr.offset();
     let bad = |what: &str| LupError::malformed(at, format!("invalid track hierarchy ({what})"));
@@ -2857,20 +2515,14 @@ fn parse_node<R: Read>(
             }
             _ => return Err(bad("subchannel flags")),
         };
-        entries.push(Subchannel {
-            id,
-            midi_channel,
-            name,
-        });
+        entries.push(Subchannel { id, midi_channel, name });
     }
     let subs = SubchannelTable::from_entries(entries).map_err(|e| bad(&e))?;
     Ok(ParsedNode { parent, subs })
 }
 
 fn parse_track_props<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-    scratch: &mut Vec<u8>,
-    keys: KeyRange,
+    sr: &mut SectionReader<'_, R>, scratch: &mut Vec<u8>, keys: KeyRange,
 ) -> Result<ParsedProps, LupError> {
     let at = sr.offset();
     let bad = |what: &str| LupError::malformed(at, format!("invalid track properties ({what})"));
@@ -2890,26 +2542,15 @@ fn parse_track_props<R: Read>(
     if tick_correction.unsigned_abs() > MAX_TICK_CORRECTION.unsigned_abs() {
         return Err(bad("tick correction"));
     }
-    let correction_from_measure =
-        u32::try_from(sr.uv()?).map_err(|_| bad("correction start measure"))?;
+    let correction_from_measure = u32::try_from(sr.uv()?).map_err(|_| bad("correction start measure"))?;
     let key_correction = i16::try_from(sr.iv()?).map_err(|_| bad("key correction"))?;
-    let gate = u32::try_from(sr.uv()?)
-        .ok()
-        .and_then(GatePercent::from_hundredths)
-        .ok_or_else(|| bad("gate correction"))?;
+    let gate =
+        u32::try_from(sr.uv()?).ok().and_then(GatePercent::from_hundredths).ok_or_else(|| bad("gate correction"))?;
     let key_range = (sr.u8()?, sr.u8()?);
-    let onion_color = if flags & 8 != 0 {
-        Some([sr.u8()?, sr.u8()?, sr.u8()?])
-    } else {
-        None
-    };
+    let onion_color = if flags & 8 != 0 { Some([sr.u8()?, sr.u8()?, sr.u8()?]) } else { None };
     let props = TrackProps {
         default_channel,
-        kind: if flags & 4 != 0 {
-            TrackKind::Rhythm
-        } else {
-            TrackKind::Melody
-        },
+        kind: if flags & 4 != 0 { TrackKind::Rhythm } else { TrackKind::Melody },
         route,
         tick_correction,
         correction_from_measure,
@@ -2919,11 +2560,7 @@ fn parse_track_props<R: Read>(
         onion_color,
     };
     props.validate(keys).map_err(|e| bad(&e))?;
-    Ok(ParsedProps {
-        props,
-        mute: flags & 1 != 0,
-        solo: flags & 2 != 0,
-    })
+    Ok(ParsedProps { props, mute: flags & 1 != 0, solo: flags & 2 != 0 })
 }
 
 /// The part of a group table that is saved (temporary groups dropped).
@@ -2935,17 +2572,13 @@ fn saved_groups(t: &crate::model::GroupTable) -> crate::model::GroupTable {
         .entries()
         .iter()
         .filter(|g| !g.temporary)
-        .map(|g| crate::model::GroupInfo {
-            parent: if t.saved(g.parent) { g.parent } else { 0 },
-            ..g.clone()
-        })
+        .map(|g| crate::model::GroupInfo { parent: if t.saved(g.parent) { g.parent } else { 0 }, ..g.clone() })
         .collect();
     crate::model::GroupTable::from_entries(entries, t.next_id()).unwrap_or_default()
 }
 
 fn parse_groups<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-    scratch: &mut Vec<u8>,
+    sr: &mut SectionReader<'_, R>, scratch: &mut Vec<u8>,
 ) -> Result<crate::model::GroupTable, LupError> {
     let at = sr.offset();
     let bad = |what: &str| LupError::malformed(at, format!("invalid note groups ({what})"));
@@ -2955,9 +2588,7 @@ fn parse_groups<R: Read>(
         return Err(bad("too many groups"));
     }
     let mut entries = Vec::new();
-    entries
-        .try_reserve_exact(n as usize)
-        .map_err(|_| LupError::OutOfMemory)?;
+    entries.try_reserve_exact(n as usize).map_err(|_| LupError::OutOfMemory)?;
     for _ in 0..n {
         let id = u32::try_from(sr.uv()?).map_err(|_| bad("id"))?;
         let parent = u32::try_from(sr.uv()?).map_err(|_| bad("parent"))?;
@@ -2972,11 +2603,7 @@ fn parse_groups<R: Read>(
         } else {
             None
         };
-        let color = if flags & 4 != 0 {
-            Some([sr.u8()?, sr.u8()?, sr.u8()?])
-        } else {
-            None
-        };
+        let color = if flags & 4 != 0 { Some([sr.u8()?, sr.u8()?, sr.u8()?]) } else { None };
         entries.push(crate::model::GroupInfo {
             id,
             parent,
@@ -2990,9 +2617,7 @@ fn parse_groups<R: Read>(
     crate::model::GroupTable::from_entries(entries, next).map_err(|e| bad(&e))
 }
 
-fn parse_transport<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-) -> Result<(LoopConfig, GraphConfig), LupError> {
+fn parse_transport<R: Read>(sr: &mut SectionReader<'_, R>) -> Result<(LoopConfig, GraphConfig), LupError> {
     let at = sr.offset();
     let bad = |what: &str| LupError::malformed(at, format!("invalid transport settings ({what})"));
     let enabled = match sr.u8()? {
@@ -3027,24 +2652,16 @@ fn parse_transport<R: Read>(
         if channel > 15 {
             return Err(bad("graph channel"));
         }
-        *slot = GraphSlot {
-            visible,
-            target,
-            channel,
-        };
+        *slot = GraphSlot { visible, target, channel };
     }
     Ok((LoopConfig { range, enabled }, g))
 }
 
-fn parse_meta<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-    scratch: &mut Vec<u8>,
-    version: u16,
-) -> Result<Meta, LupError> {
+fn parse_meta<R: Read>(sr: &mut SectionReader<'_, R>, scratch: &mut Vec<u8>, version: u16) -> Result<Meta, LupError> {
     let at = sr.offset();
     sr.string(scratch)?;
-    let name = String::from_utf8(scratch.clone())
-        .map_err(|_| LupError::malformed(at, "project name is not valid text"))?;
+    let name =
+        String::from_utf8(scratch.clone()).map_err(|_| LupError::malformed(at, "project name is not valid text"))?;
     sr.string(scratch)?; // writer (informational)
     let fat = sr.offset();
     let format = u16::try_from(sr.uv()?)
@@ -3068,8 +2685,7 @@ fn parse_meta<R: Read>(
         _ => return Err(LupError::malformed(tat, "invalid tempo entry")),
     };
     let nat = sr.offset();
-    let next_track_id =
-        u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(nat, "invalid track id"))?;
+    let next_track_id = u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(nat, "invalid track id"))?;
     let cat = sr.offset();
     let track_count = sr.uv()?;
     if track_count == 0 || track_count > u64::from(u16::MAX) {
@@ -3102,10 +2718,7 @@ fn parse_meta<R: Read>(
     })
 }
 
-fn parse_origin<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-    present: bool,
-) -> Result<Option<Origin>, LupError> {
+fn parse_origin<R: Read>(sr: &mut SectionReader<'_, R>, present: bool) -> Result<Option<Origin>, LupError> {
     if !present {
         return Ok(None);
     }
@@ -3115,43 +2728,31 @@ fn parse_origin<R: Read>(
     let anchor = u32::try_from(sr.uv()?).map_err(|_| bad())?;
     let rank = u32::try_from(sr.uv()?).map_err(|_| bad())?;
     let seq = u32::try_from(sr.uv()?).map_err(|_| bad())?;
-    Ok(Some(Origin {
-        track: TrackId(track),
-        anchor,
-        rank,
-        seq,
-    }))
+    Ok(Some(Origin { track: TrackId(track), anchor, rank, seq }))
 }
 
 fn parse_conductor<R: Read>(
-    sr: &mut SectionReader<'_, R>,
-    scratch: &mut Vec<u8>,
-    version: u16,
+    sr: &mut SectionReader<'_, R>, scratch: &mut Vec<u8>, version: u16,
 ) -> Result<Conductor, LupError> {
     let at = sr.offset();
     if sr.uv()? != 0 {
         return Err(LupError::malformed(at, "unknown Conductor identity"));
     }
     let sat = sr.offset();
-    let scope = ConductorScope::from_code(sr.u8()?)
-        .ok_or_else(|| LupError::malformed(sat, "unknown Conductor scope"))?;
+    let scope =
+        ConductorScope::from_code(sr.u8()?).ok_or_else(|| LupError::malformed(sat, "unknown Conductor scope"))?;
     let nat = sr.offset();
     let next_id = u32::try_from(sr.uv()?).map_err(|_| LupError::malformed(nat, "invalid id"))?;
-    let id_of =
-        |v: u64, at: u64| u32::try_from(v).map_err(|_| LupError::malformed(at, "invalid id"));
+    let id_of = |v: u64, at: u64| u32::try_from(v).map_err(|_| LupError::malformed(at, "invalid id"));
 
     let n = sr.count(5, "tempo point")?;
     let mut tempo: Vec<TempoPoint> = Vec::new();
-    tempo
-        .try_reserve_exact(n as usize)
-        .map_err(|_| LupError::OutOfMemory)?;
+    tempo.try_reserve_exact(n as usize).map_err(|_| LupError::OutOfMemory)?;
     let mut tick = 0u64;
     for _ in 0..n {
         let pat = sr.offset();
         let id = id_of(sr.uv()?, pat)?;
-        tick = tick
-            .checked_add(sr.uv()?)
-            .ok_or_else(|| LupError::malformed(pat, "tempo position out of range"))?;
+        tick = tick.checked_add(sr.uv()?).ok_or_else(|| LupError::malformed(pat, "tempo position out of range"))?;
         let flags = sr.u8()?;
         if flags & !0b111 != 0 {
             return Err(LupError::malformed(pat, "invalid tempo point flags"));
@@ -3167,11 +2768,8 @@ fn parse_conductor<R: Read>(
             }
             1 => {
                 let m = sr.uv()?;
-                let e = i32::try_from(sr.iv()?)
-                    .map_err(|_| LupError::malformed(vat, "invalid tempo"))?;
-                TempoValue::Bpm(
-                    Bpm::new(m, e).map_err(|_| LupError::malformed(vat, "invalid tempo"))?,
-                )
+                let e = i32::try_from(sr.iv()?).map_err(|_| LupError::malformed(vat, "invalid tempo"))?;
+                TempoValue::Bpm(Bpm::new(m, e).map_err(|_| LupError::malformed(vat, "invalid tempo"))?)
             }
             _ => return Err(LupError::malformed(vat, "invalid tempo kind")),
         };
@@ -3180,20 +2778,14 @@ fn parse_conductor<R: Read>(
             id,
             tick,
             value,
-            interp: if flags & 1 != 0 {
-                Interp::Linear
-            } else {
-                Interp::Step
-            },
+            interp: if flags & 1 != 0 { Interp::Linear } else { Interp::Step },
             implicit: flags & 2 != 0,
             origin,
         });
     }
     let n = sr.count(7, "time signature")?;
     let mut meter: Vec<TimeSignature> = Vec::new();
-    meter
-        .try_reserve_exact(n as usize)
-        .map_err(|_| LupError::OutOfMemory)?;
+    meter.try_reserve_exact(n as usize).map_err(|_| LupError::OutOfMemory)?;
     let mut tick = 0u64;
     for _ in 0..n {
         let mat = sr.offset();
@@ -3205,8 +2797,7 @@ fn parse_conductor<R: Read>(
         if flags & !0b110 != 0 {
             return Err(LupError::malformed(mat, "invalid time signature flags"));
         }
-        let (numerator, denom_pow, clocks, thirty_seconds) =
-            (sr.u8()?, sr.u8()?, sr.u8()?, sr.u8()?);
+        let (numerator, denom_pow, clocks, thirty_seconds) = (sr.u8()?, sr.u8()?, sr.u8()?, sr.u8()?);
         if numerator == 0 || denom_pow > MAX_DENOM_POW {
             return Err(LupError::malformed(mat, "invalid time signature"));
         }
@@ -3224,27 +2815,19 @@ fn parse_conductor<R: Read>(
     }
     let n = sr.count(4, "marker")?;
     let mut markers: Vec<Marker> = Vec::new();
-    markers
-        .try_reserve_exact(n as usize)
-        .map_err(|_| LupError::OutOfMemory)?;
+    markers.try_reserve_exact(n as usize).map_err(|_| LupError::OutOfMemory)?;
     let mut start = 0u64;
     for _ in 0..n {
         let kat = sr.offset();
         let id = id_of(sr.uv()?, kat)?;
-        start = start
-            .checked_add(sr.uv()?)
-            .ok_or_else(|| LupError::malformed(kat, "marker position out of range"))?;
+        start = start.checked_add(sr.uv()?).ok_or_else(|| LupError::malformed(kat, "marker position out of range"))?;
         let flags = sr.u8()?;
         if flags & !0b1111 != 0 {
             return Err(LupError::malformed(kat, "invalid marker flags"));
         }
         let end = if flags & 1 != 0 {
             let len = sr.uv()?;
-            Some(
-                start
-                    .checked_add(len)
-                    .ok_or_else(|| LupError::malformed(kat, "chapter end out of range"))?,
-            )
+            Some(start.checked_add(len).ok_or_else(|| LupError::malformed(kat, "chapter end out of range"))?)
         } else {
             None
         };
@@ -3258,22 +2841,12 @@ fn parse_conductor<R: Read>(
             None
         };
         let origin = parse_origin(sr, flags & 4 != 0)?;
-        markers.push(Marker {
-            id,
-            start,
-            end,
-            title,
-            raw_title,
-            cue: flags & 2 != 0,
-            origin,
-        });
+        markers.push(Marker { id, start, end, title, raw_title, cue: flags & 2 != 0, origin });
     }
     let mut master: Vec<MasterVolumePoint> = Vec::new();
     if version >= 3 {
         let n = sr.count(5, "master volume point")?;
-        master
-            .try_reserve_exact(n as usize)
-            .map_err(|_| LupError::OutOfMemory)?;
+        master.try_reserve_exact(n as usize).map_err(|_| LupError::OutOfMemory)?;
         let mut tick = 0u64;
         for _ in 0..n {
             let vat = sr.offset();
@@ -3291,13 +2864,7 @@ fn parse_conductor<R: Read>(
                 return Err(LupError::malformed(vat, "invalid master volume"));
             }
             let origin = parse_origin(sr, flags & 4 != 0)?;
-            master.push(MasterVolumePoint {
-                id,
-                tick,
-                value: value as u16,
-                device,
-                origin,
-            });
+            master.push(MasterVolumePoint { id, tick, value: value as u16, device, origin });
         }
     }
     Conductor::from_parts_with_master(scope, tempo, meter, markers, master, next_id)
@@ -3309,9 +2876,8 @@ fn parse_conductor<R: Read>(
 struct Builder {
     meta: Option<Meta>,
     tracks: Vec<Track>,
-    /// The id and offset the last track began with (B1-0163: a track parsed
-    /// on a worker is checked against the tracks before it when it is taken
-    /// back, in order).
+    /// The id and offset the last track began with (B1-0163: a track parsed on a worker is checked against the tracks
+    /// before it when it is taken back, in order).
     begun: Option<(TrackId, u64)>,
     extra: Vec<ExtraChunk>,
     project: ProjectInfo,
@@ -3347,9 +2913,7 @@ impl Sink for Builder {
         o.events.shrink_to_fit();
         o.name = c.name;
         o.color = c.color;
-        self.contents
-            .try_reserve(1)
-            .map_err(|_| LupError::OutOfMemory)?;
+        self.contents.try_reserve(1).map_err(|_| LupError::OutOfMemory)?;
         self.contents.push(o);
         Ok(())
     }
@@ -3361,20 +2925,13 @@ impl Sink for Builder {
     fn meta(&mut self, m: &Meta, _at: u64) -> Result<(), LupError> {
         self.project.name = m.name.clone();
         self.project.keys = m.keys;
-        self.tracks
-            .try_reserve_exact(m.track_count)
-            .map_err(|_| LupError::OutOfMemory)?;
+        self.tracks.try_reserve_exact(m.track_count).map_err(|_| LupError::OutOfMemory)?;
         self.meta = Some(m.clone());
         Ok(())
     }
 
     fn begin_track(
-        &mut self,
-        _index: usize,
-        id: TrackId,
-        node: Option<&ParsedNode>,
-        _notes: u64,
-        at: u64,
+        &mut self, _index: usize, id: TrackId, node: Option<&ParsedNode>, _notes: u64, at: u64,
     ) -> Result<(), LupError> {
         if self.tracks.iter().any(|t| t.id() == id) {
             return Err(LupError::malformed(at, "two tracks share an id"));
@@ -3387,18 +2944,9 @@ impl Sink for Builder {
         Ok(())
     }
 
-    fn notes(
-        &mut self,
-        batch: &[NoteRecord],
-        remaining_after: u64,
-        at: u64,
-    ) -> Result<(), LupError> {
-        let hint = usize::try_from(remaining_after)
-            .unwrap_or(usize::MAX)
-            .saturating_add(batch.len());
-        self.cur_notes
-            .append_sorted(batch, hint)
-            .map_err(|e| LupError::malformed(at, e.to_string()))
+    fn notes(&mut self, batch: &[NoteRecord], remaining_after: u64, at: u64) -> Result<(), LupError> {
+        let hint = usize::try_from(remaining_after).unwrap_or(usize::MAX).saturating_add(batch.len());
+        self.cur_notes.append_sorted(batch, hint).map_err(|e| LupError::malformed(at, e.to_string()))
     }
 
     fn begin_events(&mut self, _count: u64) -> Result<(), LupError> {
@@ -3407,45 +2955,21 @@ impl Sink for Builder {
 
     fn event(&mut self, ev: ParsedEvent<'_>, at: u64) -> Result<(), LupError> {
         let store = |events: &mut EventStore, p: &[u8]| -> Result<ArenaRange, LupError> {
-            events
-                .store_payload(p)
-                .map_err(|e| LupError::malformed(at, e.to_string()))
+            events.store_payload(p).map_err(|e| LupError::malformed(at, e.to_string()))
         };
         let kind = match ev.kind {
-            0 => RawKind::Channel {
-                status: ev.a,
-                data: ev.data,
-            },
-            4 => RawKind::System {
-                status: ev.a,
-                data: ev.data,
-            },
-            1 => RawKind::Meta {
-                meta_type: ev.a,
-                payload: store(&mut self.cur_events, ev.payload)?,
-            },
-            2 => RawKind::SysEx {
-                payload: store(&mut self.cur_events, ev.payload)?,
-            },
-            _ => RawKind::SysExEscape {
-                payload: store(&mut self.cur_events, ev.payload)?,
-            },
+            0 => RawKind::Channel { status: ev.a, data: ev.data },
+            4 => RawKind::System { status: ev.a, data: ev.data },
+            1 => RawKind::Meta { meta_type: ev.a, payload: store(&mut self.cur_events, ev.payload)? },
+            2 => RawKind::SysEx { payload: store(&mut self.cur_events, ev.payload)? },
+            _ => RawKind::SysExEscape { payload: store(&mut self.cur_events, ev.payload)? },
         };
         self.cur_events
-            .push(RawEvent {
-                tick: ev.tick,
-                anchor: ev.anchor,
-                kind,
-            })
+            .push(RawEvent { tick: ev.tick, anchor: ev.anchor, kind })
             .map_err(|e| LupError::malformed(at, e.to_string()))
     }
 
-    fn end_track(
-        &mut self,
-        eot: Option<u64>,
-        props: Option<ParsedProps>,
-        _at: u64,
-    ) -> Result<(), LupError> {
+    fn end_track(&mut self, eot: Option<u64>, props: Option<ParsedProps>, _at: u64) -> Result<(), LupError> {
         let mut events = std::mem::take(&mut self.cur_events);
         events.shrink_to_fit();
         let notes = std::mem::take(&mut self.cur_notes);
@@ -3467,8 +2991,7 @@ impl Sink for Builder {
             t.mute = p.mute;
             t.solo = p.solo;
             if legacy {
-                // v0.4: the track's channel for new notes becomes the main
-                // subchannel's MIDI channel.
+                // v0.4: the track's channel for new notes becomes the main subchannel's MIDI channel.
                 t.set_subchannels(SubchannelTable::single(channel));
             }
         }
@@ -3487,38 +3010,22 @@ impl Sink for Builder {
         Ok(())
     }
 
-    fn zoom(
-        &mut self,
-        v: Vec<crate::model::project::ZoomRegion>,
-        _at: u64,
-    ) -> Result<(), LupError> {
+    fn zoom(&mut self, v: Vec<crate::model::project::ZoomRegion>, _at: u64) -> Result<(), LupError> {
         self.project.zoom_regions = v;
         Ok(())
     }
 
-    fn track_list(
-        &mut self,
-        v: crate::model::project::TrackListView,
-        _at: u64,
-    ) -> Result<(), LupError> {
+    fn track_list(&mut self, v: crate::model::project::TrackListView, _at: u64) -> Result<(), LupError> {
         self.project.track_list = Some(v);
         Ok(())
     }
 
-    fn source(
-        &mut self,
-        p: crate::model::project::SourceProvenance,
-        _at: u64,
-    ) -> Result<(), LupError> {
+    fn source(&mut self, p: crate::model::project::SourceProvenance, _at: u64) -> Result<(), LupError> {
         self.project.source = Some(p);
         Ok(())
     }
 
-    fn reference(
-        &mut self,
-        r: crate::model::project::ReferenceAudio,
-        _at: u64,
-    ) -> Result<(), LupError> {
+    fn reference(&mut self, r: crate::model::project::ReferenceAudio, _at: u64) -> Result<(), LupError> {
         self.project.reference = Some(r);
         Ok(())
     }
@@ -3539,10 +3046,7 @@ impl Sink for Builder {
     }
 
     fn folders(
-        &mut self,
-        f: crate::model::TrackFolders,
-        collapsed: std::collections::BTreeSet<u32>,
-        _at: u64,
+        &mut self, f: crate::model::TrackFolders, collapsed: std::collections::BTreeSet<u32>, _at: u64,
     ) -> Result<(), LupError> {
         self.project.folders = f;
         self.project.folders_collapsed = collapsed;
@@ -3553,20 +3057,11 @@ impl Sink for Builder {
         // The per-track part comes from its own section.
         let per_track = self.project.onion.per_track;
         let entries = std::mem::take(&mut self.project.onion.track_entries);
-        self.project.onion = OnionConfig {
-            per_track,
-            track_entries: entries,
-            ..o
-        };
+        self.project.onion = OnionConfig { per_track, track_entries: entries, ..o };
         Ok(())
     }
 
-    fn onion_tracks(
-        &mut self,
-        per_track: bool,
-        entries: Vec<OnionTrackEntry>,
-        _at: u64,
-    ) -> Result<(), LupError> {
+    fn onion_tracks(&mut self, per_track: bool, entries: Vec<OnionTrackEntry>, _at: u64) -> Result<(), LupError> {
         self.project.onion.per_track = per_track;
         self.project.onion.track_entries = entries;
         Ok(())
@@ -3588,25 +3083,17 @@ impl Sink for Builder {
     }
 }
 
-/// Reads a `.lup` project. `file_len` (when known) lets truncation be detected
-/// before reading.
+/// Reads a `.lup` project. `file_len` (when known) lets truncation be detected before reading.
 pub fn read_project<R: Read>(
-    r: R,
-    file_len: Option<u64>,
-    control: LupControl<'_>,
+    r: R, file_len: Option<u64>, control: LupControl<'_>,
 ) -> Result<(PlumDocument, LupLoadReport), LupError> {
     let threads = crate::midi::workers::threads_for(file_len);
     read_project_threads(r, file_len, control, threads, crate::midi::workers::WINDOW)
 }
 
-/// [`read_project`] with `threads` workers for the track sections (0 = in
-/// place) and a chunk window (B1-0163).
+/// [`read_project`] with `threads` workers for the track sections (0 = in place) and a chunk window (B1-0163).
 pub(crate) fn read_project_threads<R: Read>(
-    mut r: R,
-    file_len: Option<u64>,
-    control: LupControl<'_>,
-    threads: usize,
-    window: u64,
+    mut r: R, file_len: Option<u64>, control: LupControl<'_>, threads: usize, window: u64,
 ) -> Result<(PlumDocument, LupLoadReport), LupError> {
     let started = Instant::now();
     let mut parser = Parser {
@@ -3636,54 +3123,26 @@ pub(crate) fn read_project_threads<R: Read>(
     };
     parser.run(&mut r, &mut b, threads, window)?;
     let m = b.meta.take().expect("parser requires META");
-    let next = m.next_track_id.max(
-        b.tracks
-            .iter()
-            .map(|t| t.id().0.saturating_add(1))
-            .max()
-            .unwrap_or(0),
-    );
-    if let Some(&g) = parser
-        .note_groups
-        .iter()
-        .find(|&&g| b.project.groups.get(g).is_none())
-    {
-        return Err(LupError::malformed(
-            0,
-            format!("a note refers to group {g}, which the project does not have"),
-        ));
+    let next = m.next_track_id.max(b.tracks.iter().map(|t| t.id().0.saturating_add(1)).max().unwrap_or(0));
+    if let Some(&g) = parser.note_groups.iter().find(|&&g| b.project.groups.get(g).is_none()) {
+        return Err(LupError::malformed(0, format!("a note refers to group {g}, which the project does not have")));
     }
     let legacy = b.conductor.is_none();
     let clips = b.clips.take();
     let contents = std::mem::take(&mut b.contents);
-    let (mut doc, adopted) = PlumDocument::from_native_parts(
-        m.format,
-        m.division,
-        b.tracks,
-        b.extra,
-        next,
-        b.project,
-        b.conductor,
-        m.tempo,
-    )
-    .map_err(|e| LupError::malformed(0, e))?;
+    let (mut doc, adopted) =
+        PlumDocument::from_native_parts(m.format, m.division, b.tracks, b.extra, next, b.project, b.conductor, m.tempo)
+            .map_err(|e| LupError::malformed(0, e))?;
     // v0.9 clips: the table is checked as a whole against the tracks.
     if let Some((head, at)) = clips {
         let bad = |e: String| LupError::malformed(at, format!("invalid clips: {e}"));
         *doc.clips_mut() = crate::model::ClipTable::from_parts(
-            contents,
-            head.placements,
-            head.removed,
-            head.next_clip,
-            head.next_content,
+            contents, head.placements, head.removed, head.next_clip, head.next_content,
         )
         .map_err(bad)?;
         doc.validate_clips().map_err(bad)?;
     }
-    doc.project()
-        .metadata
-        .validate_targets(&doc)
-        .map_err(|m| LupError::malformed(0, m))?;
+    doc.project().metadata.validate_targets(&doc).map_err(|m| LupError::malformed(0, m))?;
     let mut report = parser.report;
     if !legacy && report.version < LUP_VERSION {
         report.migrated_from = Some(report.version);
@@ -3724,10 +3183,7 @@ pub fn project_from_bytes(bytes: &[u8]) -> Result<(PlumDocument, LupLoadReport),
 }
 
 /// Opens and reads a `.lup` file.
-pub fn load_project(
-    path: &Path,
-    control: LupControl<'_>,
-) -> Result<(PlumDocument, LupLoadReport), LupError> {
+pub fn load_project(path: &Path, control: LupControl<'_>) -> Result<(PlumDocument, LupLoadReport), LupError> {
     let f = File::open(path).map_err(|e| LupError::io(None, e))?;
     let len = f.metadata().ok().map(|m| m.len());
     read_project(f, len, control)
@@ -3736,10 +3192,7 @@ pub fn load_project(
 /// Quick check whether a file starts with the `.lup` signature.
 pub fn has_lup_signature(path: &Path) -> bool {
     let mut b = [0u8; 8];
-    File::open(path)
-        .and_then(|mut f| f.read_exact(&mut b))
-        .is_ok()
-        && b == LUP_MAGIC
+    File::open(path).and_then(|mut f| f.read_exact(&mut b)).is_ok() && b == LUP_MAGIC
 }
 
 // ------------------------------------------------------------ verifying sink
@@ -3799,9 +3252,7 @@ impl<'d> Verifier<'d> {
     }
 
     fn fail(&self, at: u64, what: impl Into<String>) -> LupError {
-        LupError::Verification {
-            detail: format!("{} at byte {}", what.into(), group_digits(at)),
-        }
+        LupError::Verification { detail: format!("{} at byte {}", what.into(), group_digits(at)) }
     }
 }
 
@@ -3824,12 +3275,7 @@ impl<'d> Sink for Verifier<'d> {
     }
 
     fn begin_track(
-        &mut self,
-        index: usize,
-        id: TrackId,
-        node: Option<&ParsedNode>,
-        notes: u64,
-        at: u64,
+        &mut self, index: usize, id: TrackId, node: Option<&ParsedNode>, notes: u64, at: u64,
     ) -> Result<(), LupError> {
         let d: &'d PlumDocument = self.doc;
         let Some(t) = d.track(index) else {
@@ -3841,10 +3287,7 @@ impl<'d> Sink for Verifier<'d> {
         match node {
             Some(n) if n.parent == t.parent() && n.subs == *t.subchannels_for_saving() => {}
             _ => {
-                return Err(self.fail(
-                    at,
-                    format!("the hierarchy or subchannels of track {} differ", index + 1),
-                ));
+                return Err(self.fail(at, format!("the hierarchy or subchannels of track {} differ", index + 1)));
             }
         }
         self.track = index;
@@ -3854,12 +3297,7 @@ impl<'d> Sink for Verifier<'d> {
         Ok(())
     }
 
-    fn notes(
-        &mut self,
-        batch: &[NoteRecord],
-        _remaining_after: u64,
-        at: u64,
-    ) -> Result<(), LupError> {
+    fn notes(&mut self, batch: &[NoteRecord], _remaining_after: u64, at: u64) -> Result<(), LupError> {
         let it = self.notes.as_mut().expect("begin_track");
         let groups = &self.doc.project().groups;
         for r in batch {
@@ -3874,11 +3312,7 @@ impl<'d> Sink for Verifier<'d> {
                     } => {}
                 _ => {
                     return Err(LupError::Verification {
-                        detail: format!(
-                            "a note in {} differs (block at byte {})",
-                            self.what,
-                            group_digits(at)
-                        ),
+                        detail: format!("a note in {} differs (block at byte {})", self.what, group_digits(at)),
                     });
                 }
             }
@@ -3889,9 +3323,7 @@ impl<'d> Sink for Verifier<'d> {
     fn begin_events(&mut self, count: u64) -> Result<(), LupError> {
         let events = self.events.expect("begin_track / begin_content");
         if events.len() as u64 != count {
-            return Err(LupError::Verification {
-                detail: format!("{} event count differs", self.what),
-            });
+            return Err(LupError::Verification { detail: format!("{} event count differs", self.what) });
         }
         self.event = 0;
         Ok(())
@@ -3906,19 +3338,13 @@ impl<'d> Sink for Verifier<'d> {
         let same = e.tick == ev.tick
             && e.anchor == ev.anchor
             && match e.kind {
-                RawKind::Channel { status, data } => {
-                    ev.kind == 0 && ev.a == status && ev.data == data
-                }
-                RawKind::System { status, data } => {
-                    ev.kind == 4 && ev.a == status && ev.data == data
-                }
+                RawKind::Channel { status, data } => ev.kind == 0 && ev.a == status && ev.data == data,
+                RawKind::System { status, data } => ev.kind == 4 && ev.a == status && ev.data == data,
                 RawKind::Meta { meta_type, payload } => {
                     ev.kind == 1 && ev.a == meta_type && events.payload(payload) == ev.payload
                 }
                 RawKind::SysEx { payload } => ev.kind == 2 && events.payload(payload) == ev.payload,
-                RawKind::SysExEscape { payload } => {
-                    ev.kind == 3 && events.payload(payload) == ev.payload
-                }
+                RawKind::SysExEscape { payload } => ev.kind == 3 && events.payload(payload) == ev.payload,
             };
         if !same {
             return Err(self.fail(at, format!("an event in {} differs", self.what)));
@@ -3926,12 +3352,7 @@ impl<'d> Sink for Verifier<'d> {
         Ok(())
     }
 
-    fn end_track(
-        &mut self,
-        eot: Option<u64>,
-        props: Option<ParsedProps>,
-        at: u64,
-    ) -> Result<(), LupError> {
+    fn end_track(&mut self, eot: Option<u64>, props: Option<ParsedProps>, at: u64) -> Result<(), LupError> {
         let t = &self.doc.tracks()[self.track];
         if self.notes.as_mut().and_then(|i| i.next()).is_some() {
             return Err(self.fail(at, format!("notes missing in track {}", self.track + 1)));
@@ -3939,16 +3360,9 @@ impl<'d> Sink for Verifier<'d> {
         if eot != t.end_of_track_tick {
             return Err(self.fail(at, format!("end of track {} differs", self.track + 1)));
         }
-        let expected = ParsedProps {
-            props: t.props().clone(),
-            mute: t.mute,
-            solo: t.solo,
-        };
+        let expected = ParsedProps { props: t.props().clone(), mute: t.mute, solo: t.solo };
         if props.as_ref() != Some(&expected) {
-            return Err(self.fail(
-                at,
-                format!("the properties of track {} differ", self.track + 1),
-            ));
+            return Err(self.fail(at, format!("the properties of track {} differ", self.track + 1)));
         }
         self.notes = None;
         self.events = None;
@@ -4012,11 +3426,7 @@ impl<'d> Sink for Verifier<'d> {
         Ok(())
     }
 
-    fn track_list(
-        &mut self,
-        v: crate::model::project::TrackListView,
-        at: u64,
-    ) -> Result<(), LupError> {
+    fn track_list(&mut self, v: crate::model::project::TrackListView, at: u64) -> Result<(), LupError> {
         if Some(v) != self.doc.project().track_list {
             return Err(self.fail(at, "the Track List view differs"));
         }
@@ -4024,11 +3434,7 @@ impl<'d> Sink for Verifier<'d> {
         Ok(())
     }
 
-    fn source(
-        &mut self,
-        p: crate::model::project::SourceProvenance,
-        at: u64,
-    ) -> Result<(), LupError> {
+    fn source(&mut self, p: crate::model::project::SourceProvenance, at: u64) -> Result<(), LupError> {
         if Some(&p) != self.doc.project().source.as_ref() {
             return Err(self.fail(at, "the MIDI source differs"));
         }
@@ -4037,10 +3443,7 @@ impl<'d> Sink for Verifier<'d> {
     }
 
     fn folders(
-        &mut self,
-        f: crate::model::TrackFolders,
-        collapsed: std::collections::BTreeSet<u32>,
-        at: u64,
+        &mut self, f: crate::model::TrackFolders, collapsed: std::collections::BTreeSet<u32>, at: u64,
     ) -> Result<(), LupError> {
         self.folders_seen = true;
         if saved_folders(self.doc) != Some((f, collapsed)) {
@@ -4049,11 +3452,7 @@ impl<'d> Sink for Verifier<'d> {
         Ok(())
     }
 
-    fn reference(
-        &mut self,
-        r: crate::model::project::ReferenceAudio,
-        at: u64,
-    ) -> Result<(), LupError> {
+    fn reference(&mut self, r: crate::model::project::ReferenceAudio, at: u64) -> Result<(), LupError> {
         self.reference_seen = true;
         if Some(&r) != self.doc.project().reference.as_ref() {
             return Err(self.fail(at, "the reference audio settings differ"));
@@ -4101,23 +3500,14 @@ impl<'d> Sink for Verifier<'d> {
 
     fn onion(&mut self, o: OnionConfig, at: u64) -> Result<(), LupError> {
         self.onion_seen = true;
-        let want = OnionConfig {
-            per_track: false,
-            track_entries: Vec::new(),
-            ..self.doc.project().onion.clone()
-        };
+        let want = OnionConfig { per_track: false, track_entries: Vec::new(), ..self.doc.project().onion.clone() };
         if o != want {
             return Err(self.fail(at, "Onion Skin settings differ"));
         }
         Ok(())
     }
 
-    fn onion_tracks(
-        &mut self,
-        per_track: bool,
-        entries: Vec<OnionTrackEntry>,
-        at: u64,
-    ) -> Result<(), LupError> {
+    fn onion_tracks(&mut self, per_track: bool, entries: Vec<OnionTrackEntry>, at: u64) -> Result<(), LupError> {
         self.onion_tracks_seen = true;
         let o = &self.doc.project().onion;
         if per_track != o.per_track || entries != o.track_entries {
@@ -4154,22 +3544,14 @@ impl<'d> Sink for Verifier<'d> {
 
 /// Re-reads a written project and checks that it contains exactly `doc`.
 /// Memory use is bounded by the read buffer (no second document is built).
-pub fn verify_project<R: Read>(
-    doc: &PlumDocument,
-    r: R,
-    file_len: Option<u64>,
-) -> Result<(), LupError> {
+pub fn verify_project<R: Read>(doc: &PlumDocument, r: R, file_len: Option<u64>) -> Result<(), LupError> {
     let threads = crate::midi::workers::threads_for(file_len);
     verify_project_threads(doc, r, file_len, threads, crate::midi::workers::WINDOW)
 }
 
 /// [`verify_project`] with `threads` workers and a chunk window (B1-0163).
 pub(crate) fn verify_project_threads<R: Read>(
-    doc: &PlumDocument,
-    mut r: R,
-    file_len: Option<u64>,
-    threads: usize,
-    window: u64,
+    doc: &PlumDocument, mut r: R, file_len: Option<u64>, threads: usize, window: u64,
 ) -> Result<(), LupError> {
     let mut parser = Parser {
         keys: KeyRange::Standard,
@@ -4182,14 +3564,10 @@ pub(crate) fn verify_project_threads<R: Read>(
         taken_back_failed: false,
     };
     let mut v = Verifier::new(doc);
-    parser
-        .run(&mut r, &mut v, threads, window)
-        .map_err(|e| match e {
-            LupError::Verification { .. } => e,
-            other => LupError::Verification {
-                detail: other.user_message(),
-            },
-        })?;
+    parser.run(&mut r, &mut v, threads, window).map_err(|e| match e {
+        LupError::Verification { .. } => e,
+        other => LupError::Verification { detail: other.user_message() },
+    })?;
     if !v.onion_seen
         || !v.sf_seen
         || !v.conductor_seen
@@ -4204,9 +3582,7 @@ pub(crate) fn verify_project_threads<R: Read>(
         || v.onion_tracks_seen != onion_tracks_used(&doc.project().onion)
         || v.clips_seen == doc.clips().is_empty()
     {
-        return Err(LupError::Verification {
-            detail: "project settings are missing".into(),
-        });
+        return Err(LupError::Verification { detail: "project settings are missing".into() });
     }
     Ok(())
 }
@@ -4235,20 +3611,10 @@ impl Drop for TempGuard {
 }
 
 fn temp_path_for(dest: &Path, attempt: u32) -> PathBuf {
-    let dir = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     let mut name = OsString::from(".");
-    name.push(
-        dest.file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("project")),
-    );
-    name.push(format!(
-        ".plumspirit-{}-{}.tmp",
-        std::process::id(),
-        attempt
-    ));
+    name.push(dest.file_name().unwrap_or_else(|| std::ffi::OsStr::new("project")));
+    name.push(format!(".plumspirit-{}-{}.tmp", std::process::id(), attempt));
     dir.join(name)
 }
 
@@ -4258,16 +3624,11 @@ fn temp_path_for(dest: &Path, attempt: u32) -> PathBuf {
 /// 2. write a new temporary file next to it;
 /// 3. flush and `sync_all`, close;
 /// 4. reopen it and verify every note, event and setting against `doc`;
-/// 5. replace the destination with one rename (on Windows `MoveFileExW` with
-///    `MOVEFILE_REPLACE_EXISTING`).
+/// 5. replace the destination with one rename (on Windows `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`).
 ///
 /// On any failure the temporary file is removed and the destination is left as
 /// it was; the caller keeps the project marked unsaved.
-pub fn save_project(
-    doc: &PlumDocument,
-    dest: &Path,
-    control: LupControl<'_>,
-) -> Result<SaveReport, LupError> {
+pub fn save_project(doc: &PlumDocument, dest: &Path, control: LupControl<'_>) -> Result<SaveReport, LupError> {
     if dest.is_dir() {
         return Err(LupError::Io {
             stage: Some(SaveStage::CreateTemp),
@@ -4280,12 +3641,7 @@ pub fn save_project(
     let mut file = None;
     for attempt in 0..16 {
         let p = temp_path_for(dest, attempt);
-        match OpenOptions::new()
-            .write(true)
-            .read(true)
-            .create_new(true)
-            .open(&p)
-        {
+        match OpenOptions::new().write(true).read(true).create_new(true).open(&p) {
             Ok(f) => {
                 guard.path = Some(p);
                 file = Some(f);
@@ -4305,11 +3661,8 @@ pub fn save_project(
     let temp = guard.path.clone().expect("set with file");
     let mut w = BufWriter::with_capacity(1 << 20, file);
     let write = write_project(doc, &mut w, control)?;
-    let file = w
-        .into_inner()
-        .map_err(|e| LupError::io(Some(SaveStage::Flush), e.into_error()))?;
-    file.sync_all()
-        .map_err(|e| LupError::io(Some(SaveStage::Flush), e))?;
+    let file = w.into_inner().map_err(|e| LupError::io(Some(SaveStage::Flush), e.into_error()))?;
+    file.sync_all().map_err(|e| LupError::io(Some(SaveStage::Flush), e))?;
     drop(file);
     let write_duration = started.elapsed();
 
@@ -4317,9 +3670,7 @@ pub fn save_project(
     let f = File::open(&temp).map_err(|e| LupError::io(Some(SaveStage::Verify), e))?;
     let len = f.metadata().ok().map(|m| m.len());
     if len != Some(write.bytes) {
-        return Err(LupError::Verification {
-            detail: "the file size differs from what was written".into(),
-        });
+        return Err(LupError::Verification { detail: "the file size differs from what was written".into() });
     }
     verify_project(doc, io::BufReader::with_capacity(1 << 20, f), len)?;
     let verify_duration = v_start.elapsed();
@@ -4331,12 +3682,7 @@ pub fn save_project(
         // Make the rename durable (best effort).
         let _ = File::open(dir).and_then(|d| d.sync_all());
     }
-    Ok(SaveReport {
-        path: dest.to_path_buf(),
-        write,
-        write_duration,
-        verify_duration,
-    })
+    Ok(SaveReport { path: dest.to_path_buf(), write, write_duration, verify_duration })
 }
 
 /// B1-0163: track sections encoded and parsed on workers give the same file,
@@ -4360,11 +3706,7 @@ mod worker_tests {
         out
     }
 
-    fn write(
-        doc: &PlumDocument,
-        threads: usize,
-        window: u64,
-    ) -> Result<(Vec<u8>, LupWriteStats), LupError> {
+    fn write(doc: &PlumDocument, threads: usize, window: u64) -> Result<(Vec<u8>, LupWriteStats), LupError> {
         let mut cur = io::Cursor::new(Vec::new());
         let st = write_project_threads(doc, &mut cur, LupControl::default(), threads, window)?;
         Ok((cur.into_inner(), st))
@@ -4373,13 +3715,7 @@ mod worker_tests {
     type Loaded = Result<(u64, Vec<u8>, u64, u64, Vec<String>), LupError>;
 
     fn load(bytes: &[u8], threads: usize, window: u64) -> Loaded {
-        let (d, r) = read_project_threads(
-            bytes,
-            Some(bytes.len() as u64),
-            LupControl::default(),
-            threads,
-            window,
-        )?;
+        let (d, r) = read_project_threads(bytes, Some(bytes.len() as u64), LupControl::default(), threads, window)?;
         let again = write(&d, 0, 0)?.0;
         Ok((d.export_fingerprint(), again, r.notes, r.events, r.warnings))
     }
@@ -4390,23 +3726,14 @@ mod worker_tests {
         for doc in docs() {
             let (bytes, stats) = write(&doc, 0, 0).expect("written");
             for &(t, w) in &settings {
-                assert_eq!(
-                    write(&doc, t, w).as_ref(),
-                    Ok(&(bytes.clone(), stats.clone()))
-                );
+                assert_eq!(write(&doc, t, w).as_ref(), Ok(&(bytes.clone(), stats.clone())));
             }
             let one = load(&bytes, 0, 0);
             assert_eq!(one.as_ref().map(|l| l.0), Ok(doc.export_fingerprint()));
-            assert_eq!(
-                verify_project_threads(&doc, &bytes[..], Some(bytes.len() as u64), 0, 0),
-                Ok(())
-            );
+            assert_eq!(verify_project_threads(&doc, &bytes[..], Some(bytes.len() as u64), 0, 0), Ok(()));
             for &(t, w) in &settings {
                 assert_eq!(load(&bytes, t, w), one, "{t} worker(s), window {w}");
-                assert_eq!(
-                    verify_project_threads(&doc, &bytes[..], Some(bytes.len() as u64), t, w),
-                    Ok(())
-                );
+                assert_eq!(verify_project_threads(&doc, &bytes[..], Some(bytes.len() as u64), t, w), Ok(()));
             }
             // Damaged copies: the same outcome either way.
             for bad in mutations(&bytes, 40) {
@@ -4421,24 +3748,13 @@ mod worker_tests {
         }
     }
 
-    /// B1-0163 found by the mutations above: a meta type from 0x80 and an
-    /// unmatched key above 127 in a 256-key project import, so a project
-    /// must also save and reopen with them.
+    /// B1-0163 found by the mutations above: a meta type from 0x80 and an unmatched key above 127 in a 256-key project
+    /// import, so a project must also save and reopen with them.
     #[test]
     fn projects_with_any_meta_type_or_wide_unmatched_keys_save_and_reopen() {
         use crate::midi::test_smf::{EOT, chunk, smf};
         use crate::model::project::KeyRange;
-        let f = smf(
-            1,
-            &[chunk(
-                b"MTrk",
-                &[
-                    (0, &[0xFF, 0x9A, 0x01, 0x42]),
-                    (0, &[0x90, 0xC8, 0x40]),
-                    (5, EOT),
-                ],
-            )],
-        );
+        let f = smf(1, &[chunk(b"MTrk", &[(0, &[0xFF, 0x9A, 0x01, 0x42]), (0, &[0x90, 0xC8, 0x40]), (5, EOT)])]);
         let (doc, _) = crate::midi::import_bytes_with(&f, KeyRange::Extended256).expect("imports");
         assert!(doc.preserved_event_count() >= 2);
         let (bytes, _) = write(&doc, 0, 0).expect("saved");
@@ -4451,18 +3767,13 @@ mod worker_tests {
     fn a_duplicate_track_id_is_found_in_order_with_workers() {
         let doc = base();
         let (mut bytes, _) = write(&doc, 0, 0).unwrap();
-        // Give track 2 the id of track 1 by rewriting the id varint of the
-        // second TRAK section (ids 0 / 1 / 2 are one byte each) and fixing
-        // its checksum.
+        // Give track 2 the id of track 1 by rewriting the id varint of the second TRAK section (ids 0 / 1 / 2 are one
+        // byte each) and fixing its checksum.
         let mut sections = Vec::new();
         let mut off = HEADER_SIZE as usize;
         while off + 16 <= bytes.len() {
             let len = u64::from_le_bytes(bytes[off + 8..off + 16].try_into().unwrap()) as usize;
-            sections.push((
-                off,
-                [bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]],
-                len,
-            ));
+            sections.push((off, [bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]], len));
             off += 16 + len + 4;
         }
         let tracks: Vec<_> = sections.iter().filter(|s| s.1 == TAG_TRACK).collect();
@@ -4470,12 +3781,7 @@ mod worker_tests {
         let (o2, tag, len) = *tracks[2];
         bytes[o2 + 16] = bytes[o1 + 16];
         let flags = u32::from_le_bytes(bytes[o2 + 4..o2 + 8].try_into().unwrap());
-        let sum = section_checksum(
-            tag,
-            flags,
-            len as u64,
-            Crc32::of(&bytes[o2 + 16..o2 + 16 + len]),
-        );
+        let sum = section_checksum(tag, flags, len as u64, Crc32::of(&bytes[o2 + 16..o2 + 16 + len]));
         bytes[o2 + 16 + len..o2 + 20 + len].copy_from_slice(&sum.to_le_bytes());
         let one = load(&bytes, 0, 0);
         assert!(matches!(&one, Err(LupError::Malformed { .. })), "{one:?}");

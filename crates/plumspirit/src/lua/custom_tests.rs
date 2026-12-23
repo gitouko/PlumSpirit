@@ -1,7 +1,5 @@
-//! B1-0045 – B1-0048: custom tool declarations (schema checks), runs
-//! (parameters exactly as declared, the selection, 256 keys, one
-//! transaction = one Undo step, Preview = Apply, Cancel changes nothing) and
-//! hot refresh with rollback.
+//! B1-0045 – B1-0048: custom tool declarations (schema checks), runs (parameters exactly as declared, the selection,
+//! 256 keys, one transaction = one Undo step, Preview = Apply, Cancel changes nothing) and hot refresh with rollback.
 
 use super::custom::{ToolParamKind, ToolValue, params_literal};
 use super::plugin_api::PluginMeta;
@@ -76,11 +74,7 @@ fn project(notes: u64, keys256: bool) -> (Arc<PlumDocument>, History) {
             group: 0,
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
     (Arc::new(d), h)
@@ -94,8 +88,7 @@ fn world(doc: &Arc<PlumDocument>, h: &mut History) -> World {
 #[test]
 fn every_parameter_kind_reaches_the_script_exactly_as_declared() {
     let (doc, mut h) = project(4, true);
-    let host = plugin_host(&[Capability::ReadProject, Capability::EditNotes], SCHEMA)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let host = plugin_host(&[Capability::ReadProject, Capability::EditNotes], SCHEMA).unwrap_or_else(|e| panic!("{e}"));
     let decl = host.take_decls().expect("decls").tools.remove(0);
     assert_eq!(decl.params.len(), 13);
     assert_eq!(decl.params[4].kind, ToolParamKind::Pitch);
@@ -115,8 +108,7 @@ fn every_parameter_kind_reaches_the_script_exactly_as_declared() {
     assert_eq!(
         r,
         Plain::String(
-            "2|0.25|true|Down|200|240|1|1/2/3|0.5/3|10-20|1>4|60-72/100/9|a \"quoted\"\nline|true|77|256|false"
-                .into()
+            "2|0.25|true|Down|200|240|1|1/2/3|0.5/3|10-20|1>4|60-72/100/9|a \"quoted\"\nline|true|77|256|false".into()
         )
     );
     // A run that changes nothing commits nothing.
@@ -130,25 +122,21 @@ fn optional_multiline_text_is_strict_and_preserves_legacy_defaults_and_literal_b
       run=function(ctx)assert(ctx.params.old=='legacy');assert(ctx.owner_track==ctx.track);return ctx.params.lines end}end"#;
     let host = plugin_host(&[Capability::ReadProject, Capability::EditNotes], entry).unwrap();
     let decl = host.take_decls().unwrap().tools.remove(0);
-    assert_eq!(
-        decl.params[0].kind,
-        ToolParamKind::Text {
-            max_len: 100,
-            multiline: false
-        }
-    );
-    assert_eq!(
-        decl.params[1].kind,
-        ToolParamKind::Text {
-            max_len: 100,
-            multiline: true
-        }
-    );
+    assert_eq!(decl.params[0].kind, ToolParamKind::Text { max_len: 100, multiline: false });
+    assert_eq!(decl.params[1].kind, ToolParamKind::Text { max_len: 100, multiline: true });
     let (doc, mut history) = project(0, false);
     host.set_world(Some(world(&doc, &mut history)));
     let values = decl.defaults();
     let literal = params_literal(&decl, &values);
-    let result=host.run("multiline-values.lua",&format!("return plum.plugin.__run_tool('text',{literal},{{track={},preview=true,keys=128}})",doc.track(0).unwrap().id().0)).unwrap();
+    let result = host
+        .run(
+            "multiline-values.lua",
+            &format!(
+                "return plum.plugin.__run_tool('text',{literal},{{track={},preview=true,keys=128}})",
+                doc.track(0).unwrap().id().0
+            ),
+        )
+        .unwrap();
     assert_eq!(result, Plain::String("e\u{301}\r\nTwo👨‍👩‍👧‍👦".into()));
     assert!(host.take_commits().is_none());
     for value in ["1", "'true'", "{}"] {
@@ -162,14 +150,8 @@ fn optional_multiline_text_is_strict_and_preserves_legacy_defaults_and_literal_b
 #[test]
 fn declarations_are_checked_and_only_while_loading() {
     for (src, words) in [
-        (
-            "p.tool{ id = 'Bad Id', name = 'X', run = function() end }",
-            "tool id \u{201C}Bad Id",
-        ),
-        (
-            "p.tool{ id = 'x', run = function() end }",
-            "name is missing",
-        ),
+        ("p.tool{ id = 'Bad Id', name = 'X', run = function() end }", "tool id \u{201C}Bad Id"),
+        ("p.tool{ id = 'x', run = function() end }", "name is missing"),
         ("p.tool{ id = 'x', name = 'X' }", "run must be a function"),
         (
             "p.tool{ id = 'x', name = 'X', run = function() end, params = { { key = 'a', kind = 'nope' } } }",
@@ -203,11 +185,8 @@ fn declarations_are_checked_and_only_while_loading() {
         assert!(e.message.contains(words), "{words}: {}", e.message);
     }
     // After loading: refused.
-    let h = plugin_host(
-        &[],
-        "function later() plum.plugin.tool{ id = 'x', name = 'X', run = function() end } end",
-    )
-    .unwrap();
+    let h = plugin_host(&[], "function later() plum.plugin.tool{ id = 'x', name = 'X', run = function() end } end")
+        .unwrap();
     let e = h.run("=late", "later()").unwrap_err();
     assert!(e.message.contains("while the plugin loads"), "{e}");
 }
@@ -235,11 +214,7 @@ fn temp(name: &str) -> PathBuf {
 
 const MANIFEST: &str = "id = \"test.shift\"\nname = \"Shift\"\nversion = \"1.0\"\napi = \"0.1\"\ncapabilities = [\"project.read\", \"notes.edit\"]\n";
 
-fn settle(
-    m: &mut PluginManager,
-    prefs: &PluginPrefs,
-    w: &mut dyn FnMut() -> World,
-) -> Vec<PluginEvent> {
+fn settle(m: &mut PluginManager, prefs: &PluginPrefs, w: &mut dyn FnMut() -> World) -> Vec<PluginEvent> {
     let t = Instant::now();
     let mut out = Vec::new();
     loop {
@@ -266,10 +241,7 @@ fn a_tool_previews_applies_as_one_undo_step_and_cancel_changes_nothing() {
     std::fs::write(src.join("plum-plugin.toml"), MANIFEST).unwrap();
     std::fs::write(src.join("main.lua"), SHIFT).unwrap();
     let mut m = PluginManager::new(Some(root.join("plugins")), Scripts::default());
-    let mut prefs = PluginPrefs {
-        enable_on_install: true,
-        ..PluginPrefs::default()
-    };
+    let mut prefs = PluginPrefs { enable_on_install: true, ..PluginPrefs::default() };
     m.install(&src, false, &mut prefs).unwrap();
     let (mut doc, mut h) = project(10, false);
     // Select notes 0 – 4.
@@ -279,11 +251,7 @@ fn a_tool_previews_applies_as_one_undo_step_and_cancel_changes_nothing() {
         for r in 0..5 {
             b.push(r);
         }
-        d.track_mut(0)
-            .unwrap()
-            .notes
-            .select_ranks(&b.finish())
-            .unwrap();
+        d.track_mut(0).unwrap().notes.select_ranks(&b.finish()).unwrap();
     }
     let before = doc.export_fingerprint();
     settle(&mut m, &prefs, &mut || world(&doc, &mut h));
@@ -305,40 +273,20 @@ fn a_tool_previews_applies_as_one_undo_step_and_cancel_changes_nothing() {
         world: Some(w),
     };
     // Preview: transactions come back; the document is untouched.
-    m.run_tool("test.shift", job(true, 1, world(&doc, &mut h)))
-        .unwrap();
+    m.run_tool("test.shift", job(true, 1, world(&doc, &mut h))).unwrap();
     let ev = settle(&mut m, &prefs, &mut || world(&doc, &mut h));
     let mut preview = None;
     for e in ev {
-        if let PluginEvent::ToolResult {
-            generation: 1,
-            preview: true,
-            result,
-            ..
-        } = e
-        {
+        if let PluginEvent::ToolResult { generation: 1, preview: true, result, .. } = e {
             preview = result.unwrap();
         }
     }
     let mut commits = preview.expect("a preview result");
-    assert_eq!(
-        doc.export_fingerprint(),
-        before,
-        "previewing changes nothing (Cancel = nothing to undo)"
-    );
+    assert_eq!(doc.export_fingerprint(), before, "previewing changes nothing (Cancel = nothing to undo)");
     let shown = commits.result().export_fingerprint();
     let mut pitches = Vec::new();
-    commits
-        .result()
-        .track(0)
-        .unwrap()
-        .notes
-        .query(0, u64::MAX, |_, v| pitches.push(v.attrs.pitch()));
-    assert_eq!(
-        pitches.iter().filter(|&&p| p == 72).count(),
-        5,
-        "only the selection"
-    );
+    commits.result().track(0).unwrap().notes.query(0, u64::MAX, |_, v| pitches.push(v.attrs.pitch()));
+    assert_eq!(pitches.iter().filter(|&&p| p == 72).count(), 5, "only the selection");
     // Apply = the previewed transactions: one Undo step named after the tool.
     assert_eq!(commits.apply(&mut h, &mut doc).unwrap(), 1);
     assert_eq!(doc.export_fingerprint(), shown, "Preview = Apply");
@@ -355,15 +303,10 @@ fn a_tool_previews_applies_as_one_undo_step_and_cancel_changes_nothing() {
             .select_ranks(&plumspirit_engine::model::RankSetBuilder::default().finish())
             .unwrap();
     }
-    m.run_tool("test.shift", job(false, 2, world(&doc, &mut h)))
-        .unwrap();
+    m.run_tool("test.shift", job(false, 2, world(&doc, &mut h))).unwrap();
     let ev = settle(&mut m, &prefs, &mut || world(&doc, &mut h));
     let err = ev.into_iter().find_map(|e| match e {
-        PluginEvent::ToolResult {
-            generation: 2,
-            result: Err(e),
-            ..
-        } => Some(e),
+        PluginEvent::ToolResult { generation: 2, result: Err(e), .. } => Some(e),
         _ => None,
     });
     assert!(err.is_some_and(|e| e.contains("select some first")));
@@ -378,39 +321,21 @@ fn refreshing_an_edited_plugin_keeps_the_old_version_when_the_new_one_fails() {
     std::fs::write(src.join("plum-plugin.toml"), MANIFEST).unwrap();
     std::fs::write(src.join("main.lua"), SHIFT).unwrap();
     let mut m = PluginManager::new(Some(root.join("plugins")), Scripts::default());
-    let mut prefs = PluginPrefs {
-        enable_on_install: true,
-        ..PluginPrefs::default()
-    };
+    let mut prefs = PluginPrefs { enable_on_install: true, ..PluginPrefs::default() };
     m.install(&src, false, &mut prefs).unwrap();
     let (doc, mut h) = project(1, false);
     settle(&mut m, &prefs, &mut || world(&doc, &mut h));
     assert_eq!(m.plugin("test.shift").unwrap().decls.tools[0].name, "Raise");
     // The user edits the installed script and breaks it.
     let installed = root.join("plugins/test.shift/main.lua");
-    std::fs::write(
-        &installed,
-        "function register(p) p.tool{ id = 'up', name = 'Broken'",
-    )
-    .unwrap();
+    std::fs::write(&installed, "function register(p) p.tool{ id = 'up', name = 'Broken'").unwrap();
     m.refresh(&prefs);
     let ev = settle(&mut m, &prefs, &mut || world(&doc, &mut h));
     let p = m.plugin("test.shift").unwrap();
-    assert_eq!(
-        p.status,
-        Status::Ready,
-        "the previous version keeps running"
-    );
+    assert_eq!(p.status, Status::Ready, "the previous version keeps running");
     assert_eq!(p.decls.tools[0].name, "Raise");
-    assert!(
-        ev.iter()
-            .any(|e| matches!(e, PluginEvent::Notice { error: true, .. }))
-    );
-    assert!(
-        p.log
-            .lines()
-            .any(|l| l.text.contains("previous version keeps running"))
-    );
+    assert!(ev.iter().any(|e| matches!(e, PluginEvent::Notice { error: true, .. })));
+    assert!(p.log.lines().any(|l| l.text.contains("previous version keeps running")));
     // A good edit replaces it.
     std::fs::write(&installed, SHIFT.replace("\"Raise\"", "\"Raise Higher\"")).unwrap();
     m.refresh(&prefs);
@@ -419,11 +344,7 @@ fn refreshing_an_edited_plugin_keeps_the_old_version_when_the_new_one_fails() {
     assert_eq!(p.decls.tools.len(), 1, "no double registration");
     assert_eq!(p.decls.tools[0].name, "Raise Higher");
     assert!(ev.iter().any(|e| matches!(e, PluginEvent::DeclsChanged)));
-    assert!(
-        p.log
-            .lines()
-            .any(|l| l.text.contains("Reloaded after its files changed"))
-    );
+    assert!(p.log.lines().any(|l| l.text.contains("Reloaded after its files changed")));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -440,25 +361,9 @@ fn custom_linked_content_writer_uses_editing_tracks_default_channel_and_subchann
         let first_track = d.track(0).unwrap().id();
         let mut props = d.track(1).unwrap().props().clone();
         props.default_channel = 9;
+        history.apply(d, Operation::TrackProps { track: second, props, end: None, label: "Fixture channel" }).unwrap();
         history
-            .apply(
-                d,
-                Operation::TrackProps {
-                    track: second,
-                    props,
-                    end: None,
-                    label: "Fixture channel",
-                },
-            )
-            .unwrap();
-        history
-            .apply(
-                d,
-                Operation::AddSubchannels {
-                    track: 1,
-                    subs: vec![Subchannel::new(SubchannelId(7), 9)],
-                },
-            )
+            .apply(d, Operation::AddSubchannels { track: 1, subs: vec![Subchannel::new(SubchannelId(7), 9)] })
             .unwrap();
         let op = add_clip(d, 0, 100, 960).unwrap();
         history.apply(d, op).unwrap();
@@ -491,8 +396,7 @@ fn custom_linked_content_writer_uses_editing_tracks_default_channel_and_subchann
             c.0,
             if extended { 256 } else { 128 }
         );
-        host.run("owner.lua", &script)
-            .unwrap_or_else(|e| panic!("{e}"));
+        host.run("owner.lua", &script).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(doc.export_fingerprint(), before);
         let mut commit = host.take_commits().unwrap();
         let staged = commit.result().clips().content(c).unwrap();
@@ -509,14 +413,8 @@ fn custom_linked_content_writer_uses_editing_tracks_default_channel_and_subchann
         assert_eq!(doc.export_fingerprint(), after);
         assert_eq!(doc.track_by_id(first_track).unwrap().notes.len(), 0);
         host.set_world(Some(world(&doc, &mut history)));
-        let wrong = script.replace(
-            &format!("track={}", second.0),
-            &format!("track={}", first_track.0),
-        );
-        assert!(
-            host.run("wrong-owner.lua", &wrong).is_err(),
-            "first track must not borrow second-only subchannel"
-        );
+        let wrong = script.replace(&format!("track={}", second.0), &format!("track={}", first_track.0));
+        assert!(host.run("wrong-owner.lua", &wrong).is_err(), "first track must not borrow second-only subchannel");
         assert!(host.take_commits().is_none());
     }
 }

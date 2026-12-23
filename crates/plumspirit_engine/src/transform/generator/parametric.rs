@@ -1,38 +1,26 @@
-//! Parametric Equation (§157, §240, `gen.parametric`; `docs/GENERATORS.md`
-//! "Parametric Equation"): the second Advanced generator — curves given by
-//! formulas in the math-only sandbox (`editor::expr`, named variables),
-//! drawn by the shared path pen (`generator/path.rs`, as Lines and Arcs).
-//! The base: a sawtooth of `a` (3) curved teeth rising across the box,
-//! X(t) = t, Y(t) = 1 − (1 − frac(a · t))² for t from 0 to 1, sampled at
-//! 256 even steps of t and joined by strokes — its drops drawn as the
-//! samples join them (c20 detects them).
+//! Parametric Equation (§157, §240, `gen.parametric`; `docs/GENERATORS.md` "Parametric Equation"): the second Advanced
+//! generator — curves given by formulas in the math-only sandbox (`editor::expr`, named variables), drawn by the shared
+//! path pen (`generator/path.rs`, as Lines and Arcs). The base: a sawtooth of `a` (3) curved teeth rising across the
+//! box, X(t) = t, Y(t) = 1 − (1 − frac(a · t))² for t from 0 to 1, sampled at 256 even steps of t and joined by strokes
+//! — its drops drawn as the samples join them (c20 detects them).
 //!
-//! Formulas give points as **box fractions** (x from the box's start, y
-//! from its bottom, 0 – 1) and may use the variables `t`, `x`, `y`, `s`,
-//! `a` … `d` (c10's constants), `noise` and `rnd` (c24). The pipeline, in
-//! this order:
+//! Formulas give points as **box fractions** (x from the box's start, y from its bottom, 0 – 1) and may use the
+//! variables `t`, `x`, `y`, `s`, `a` … `d` (c10's constants), `noise` and `rnd` (c24). The pipeline, in this order:
 //!
-//! 1. **Curve** — c01 / c02 X(t), Y(t) (Y may use x = X(t)), or c07 polar
-//!    R(t) (θ = 2π t about the box's centre, R = 1 the box's ellipse), or
-//!    c08 cartesian y = F(x) (x = t); c09 up to two more layers (X, Y
-//!    pairs); c23 a second pair B blended in by a share (several shapes);
-//!    c24 seeded noise added to y.
-//! 2. **Samples** — t from c03 to c04, c05 even steps, or c06 adaptive
-//!    (intervals halved where the curve leaves its chord by more than a
-//!    tolerance on the grid).
-//! 3. **Maps** (box fractions) — c11 time scale, c12 pitch scale, c13
-//!    offset, c22 wrap / reflect into the box, c21 domain clipping; then on
-//!    the grid c14 rotation about the box's centre.
-//! 4. **Breaks** — c20: where consecutive samples jump more than a share of
-//!    the box or a formula has no value (without c20 such a value refuses
-//!    the run with a sentence); wraps and the domain's edges break too.
-//! 5. **Drawing** — strokes along each piece; c15 / c16 a note every grid
-//!    unit kept by a share from the curve's speed (dense where t moves it
-//!    slowly) or its curvature; c17 – c19 velocity, gate and subchannel by
-//!    formulas at each sample.
-//! 6. **c25** — a library of named equations kept in the tool's presets;
-//!    every formula is validated (sentences name the formula, the reason and
-//!    the character).
+//! 1. **Curve** — c01 / c02 X(t), Y(t) (Y may use x = X(t)), or c07 polar R(t) (θ = 2π t about the box's centre, R = 1
+//!    the box's ellipse), or c08 cartesian y = F(x) (x = t); c09 up to two more layers (X, Y pairs); c23 a second pair
+//!    B blended in by a share (several shapes); c24 seeded noise added to y.
+//! 2. **Samples** — t from c03 to c04, c05 even steps, or c06 adaptive (intervals halved where the curve leaves its
+//!    chord by more than a tolerance on the grid).
+//! 3. **Maps** (box fractions) — c11 time scale, c12 pitch scale, c13 offset, c22 wrap / reflect into the box, c21
+//!    domain clipping; then on the grid c14 rotation about the box's centre.
+//! 4. **Breaks** — c20: where consecutive samples jump more than a share of the box or a formula has no value (without
+//!    c20 such a value refuses the run with a sentence); wraps and the domain's edges break too.
+//! 5. **Drawing** — strokes along each piece; c15 / c16 a note every grid unit kept by a share from the curve's speed
+//!    (dense where t moves it slowly) or its curvature; c17 – c19 velocity, gate and subchannel by formulas at each
+//!    sample.
+//! 6. **c25** — a library of named equations kept in the tool's presets; every formula is validated (sentences name the
+//!    formula, the reason and the character).
 
 use super::super::param::*;
 use super::super::registry::{BuildCtx, ToolDef, ToolSpec};
@@ -40,21 +28,16 @@ use super::super::rng::hash;
 use super::super::{Kernel, TransformError};
 use super::draw::{Aff, BoxG, Gb, Pt, clip_seg, inside, positions};
 use super::path::{
-    PIECE_CAP, PathStyle, Scratch, VISIT_CAP, curvature, curve_along, measure, too_many_pieces,
-    too_many_visits,
+    PIECE_CAP, PathStyle, Paths, VISIT_CAP, curvature, curve_along, measure, too_many_pieces, too_many_visits,
 };
-use super::pen::Draw;
+use super::pen::{Brush, Draw};
 use super::{Frame, Shapes};
 use crate::editor::expr::{Expr, ExprError};
 use crate::midi::group_digits;
 use std::f64::consts::TAU;
 use std::sync::OnceLock;
 
-pub const PARAMETRIC: ToolDef = ToolDef {
-    id: "gen.parametric",
-    spec: parametric_spec,
-    build: parametric_build,
-};
+pub const PARAMETRIC: ToolDef = ToolDef { id: "gen.parametric", spec: parametric_spec, build: parametric_build };
 
 /// The contract's 25 functions (catalog id, name, order).
 pub const FUNCTIONS: &[(&str, &str, u16)] = &[
@@ -66,55 +49,23 @@ pub const FUNCTIONS: &[(&str, &str, u16)] = &[
     ("c06_adaptive_sampling", "Adaptive Sampling", 60),
     ("c07_polar_equation_mode", "Polar Equation Mode", 70),
     ("c08_cartesian_mode", "Cartesian Mode", 80),
-    (
-        "c09_multiple_equation_layers",
-        "Multiple Equation Layers",
-        90,
-    ),
-    (
-        "c10_user_constants_variables",
-        "User Constants/Variables",
-        100,
-    ),
+    ("c09_multiple_equation_layers", "Multiple Equation Layers", 90),
+    ("c10_user_constants_variables", "User Constants/Variables", 100),
     ("c11_time_scale", "Time Scale", 110),
     ("c12_pitch_scale", "Pitch Scale", 120),
     ("c13_x_y_offset", "X/Y Offset", 130),
     ("c14_rotation", "Rotation", 140),
-    (
-        "c15_derivative_based_density",
-        "Derivative-Based Density",
-        150,
-    ),
-    (
-        "c16_curvature_based_density",
-        "Curvature-Based Density",
-        160,
-    ),
+    ("c15_derivative_based_density", "Derivative-Based Density", 150),
+    ("c16_curvature_based_density", "Curvature-Based Density", 160),
     ("c17_velocity_formula", "Velocity Formula", 170),
     ("c18_gate_formula", "Gate Formula", 180),
     ("c19_subchannel_formula", "Subchannel Formula", 190),
-    (
-        "c20_discontinuity_detection",
-        "Discontinuity Detection",
-        200,
-    ),
+    ("c20_discontinuity_detection", "Discontinuity Detection", 200),
     ("c21_domain_clipping", "Domain Clipping", 210),
-    (
-        "c22_wrap_reflect_boundaries",
-        "Wrap/Reflect Boundaries",
-        220,
-    ),
+    ("c22_wrap_reflect_boundaries", "Wrap/Reflect Boundaries", 220),
     ("c23_formula_a_b_morph", "Formula A→B Morph", 230),
-    (
-        "c24_deterministic_noise_functions",
-        "Deterministic Noise Functions",
-        240,
-    ),
-    (
-        "c25_saved_equation_presets_expression_validation",
-        "Saved Equation Presets / Expression Validation",
-        250,
-    ),
+    ("c24_deterministic_noise_functions", "Deterministic Noise Functions", 240),
+    ("c25_saved_equation_presets_expression_validation", "Saved Equation Presets / Expression Validation", 250),
 ];
 
 /// The formulas' variables, in this order.
@@ -144,180 +95,78 @@ const WRAPS: &[&str] = &["Wrap round", "Reflect"];
 
 /// B1-0066: the tooltips of this tool's controls (each checked against its kernel).
 const PARAMETRIC_HELP: &[(&str, &str)] = &[
-    (
-        "c01_x_t_formula",
-        "Sets the curve's position in time with a formula of t instead of the base sawtooth.",
-    ),
-    (
-        "c02_y_t_formula",
-        "Sets the curve's height in pitch with a formula of t instead of the base sawtooth.",
-    ),
-    (
-        "c03_t_start",
-        "Starts the curve at another value of t than 0.",
-    ),
+    ("c01_x_t_formula", "Sets the curve's position in time with a formula of t instead of the base sawtooth."),
+    ("c02_y_t_formula", "Sets the curve's height in pitch with a formula of t instead of the base sawtooth."),
+    ("c03_t_start", "Starts the curve at another value of t than 0."),
     ("c03_t_start.t", "The value of t where the curve starts."),
     ("c04_t_end", "Ends the curve at another value of t than 1."),
     ("c04_t_end.t", "The value of t where the curve ends."),
-    (
-        "c05_sample_count",
-        "Sets how many points of the curve are computed and joined.",
-    ),
-    (
-        "c06_adaptive_sampling",
-        "Computes more points where the curve bends and fewer where it is straight.",
-    ),
+    ("c05_sample_count", "Sets how many points of the curve are computed and joined."),
+    ("c06_adaptive_sampling", "Computes more points where the curve bends and fewer where it is straight."),
     (
         "c07_polar_equation_mode",
         "Draws the curve as a radius around the box's center that changes with the angle (a polar formula).",
     ),
-    (
-        "c08_cartesian_mode",
-        "Draws the curve as a height formula of the position in time: y = F(x).",
-    ),
-    (
-        "c09_multiple_equation_layers",
-        "Draws up to two more curves from formulas of their own over the same t.",
-    ),
-    (
-        "c09_multiple_equation_layers.count",
-        "How many extra curves are drawn (1 or 2).",
-    ),
+    ("c08_cartesian_mode", "Draws the curve as a height formula of the position in time: y = F(x)."),
+    ("c09_multiple_equation_layers", "Draws up to two more curves from formulas of their own over the same t."),
+    ("c09_multiple_equation_layers.count", "How many extra curves are drawn (1 or 2)."),
     (
         "c09_multiple_equation_layers.x2",
         "The second curve's position in time as a formula of t (a share of the box's width).",
     ),
-    (
-        "c09_multiple_equation_layers.y2",
-        "The second curve's height as a formula of t (a share of the box's height).",
-    ),
+    ("c09_multiple_equation_layers.y2", "The second curve's height as a formula of t (a share of the box's height)."),
     (
         "c09_multiple_equation_layers.x3",
         "The third curve's position in time as a formula of t (a share of the box's width).",
     ),
-    (
-        "c09_multiple_equation_layers.y3",
-        "The third curve's height as a formula of t (a share of the box's height).",
-    ),
-    (
-        "c10_user_constants_variables",
-        "Sets your own values of a, b, c and d for the formulas to use.",
-    ),
-    (
-        "c10_user_constants_variables.a",
-        "The value of a in every formula.",
-    ),
-    (
-        "c10_user_constants_variables.b",
-        "The value of b in every formula.",
-    ),
-    (
-        "c10_user_constants_variables.c",
-        "The value of c in every formula.",
-    ),
+    ("c09_multiple_equation_layers.y3", "The third curve's height as a formula of t (a share of the box's height)."),
+    ("c10_user_constants_variables", "Sets your own values of a, b, c and d for the formulas to use."),
+    ("c10_user_constants_variables.a", "The value of a in every formula."),
+    ("c10_user_constants_variables.b", "The value of b in every formula."),
+    ("c10_user_constants_variables.c", "The value of c in every formula."),
     ("c11_time_scale", "Squeezes or stretches the curve in time."),
-    (
-        "c11_time_scale.k",
-        "How wide the curve is, as a share of its own width.",
-    ),
-    (
-        "c11_time_scale.anchor",
-        "The point the curve is scaled about: the box's start or its center.",
-    ),
-    (
-        "c12_pitch_scale",
-        "Squeezes or stretches the curve in pitch.",
-    ),
+    ("c11_time_scale.k", "How wide the curve is, as a share of its own width."),
+    ("c11_time_scale.anchor", "The point the curve is scaled about: the box's start or its center."),
+    ("c12_pitch_scale", "Squeezes or stretches the curve in pitch."),
     ("c13_x_y_offset", "Moves the whole curve in time and pitch."),
-    (
-        "c13_x_y_offset.x",
-        "How far the curve moves in time, as a share of the box's width.",
-    ),
-    (
-        "c13_x_y_offset.y",
-        "How far the curve moves in pitch, as a share of the box's height.",
-    ),
+    ("c13_x_y_offset.x", "How far the curve moves in time, as a share of the box's width."),
+    ("c13_x_y_offset.y", "How far the curve moves in pitch, as a share of the box's height."),
     ("c14_rotation", "Turns the curve about the box's center."),
     (
         "c15_derivative_based_density",
         "Places separate notes along the curve, closer together where the curve moves slowly.",
     ),
-    (
-        "c16_curvature_based_density",
-        "Places separate notes along the curve, closer together where it bends.",
-    ),
-    (
-        "c16_curvature_based_density.strength",
-        "How strongly the bends decide where the notes go (0 % = evenly).",
-    ),
-    (
-        "c17_velocity_formula",
-        "Sets the velocity at each point with a formula.",
-    ),
-    (
-        "c18_gate_formula",
-        "Sets the note length at each point with a formula.",
-    ),
+    ("c16_curvature_based_density", "Places separate notes along the curve, closer together where it bends."),
+    ("c16_curvature_based_density.strength", "How strongly the bends decide where the notes go (0 % = evenly)."),
+    ("c17_velocity_formula", "Sets the velocity at each point with a formula."),
+    ("c18_gate_formula", "Sets the note length at each point with a formula."),
     (
         "c18_gate_formula.g",
         "The gate as a percentage, as a formula of t, x, y, s (0 – 1 along the piece), a – d, noise and rnd.",
     ),
-    (
-        "c19_subchannel_formula",
-        "Sets the subchannel (color) at each point with a formula.",
-    ),
+    ("c19_subchannel_formula", "Sets the subchannel (color) at each point with a formula."),
     (
         "c20_discontinuity_detection",
         "Leaves gaps where the curve jumps or a formula has no value, instead of joining them with a line.",
     ),
-    (
-        "c21_domain_clipping",
-        "Draws only the part of the curve inside a window of the box.",
-    ),
-    (
-        "c21_domain_clipping.x0",
-        "The window's start in time, as a share of the box's width.",
-    ),
-    (
-        "c21_domain_clipping.x1",
-        "The window's end in time, as a share of the box's width.",
-    ),
-    (
-        "c21_domain_clipping.y0",
-        "The window's bottom, as a share of the box's height.",
-    ),
-    (
-        "c22_wrap_reflect_boundaries",
-        "Brings parts of the curve that leave the box back inside it.",
-    ),
+    ("c21_domain_clipping", "Draws only the part of the curve inside a window of the box."),
+    ("c21_domain_clipping.x0", "The window's start in time, as a share of the box's width."),
+    ("c21_domain_clipping.x1", "The window's end in time, as a share of the box's width."),
+    ("c21_domain_clipping.y0", "The window's bottom, as a share of the box's height."),
+    ("c22_wrap_reflect_boundaries", "Brings parts of the curve that leave the box back inside it."),
     (
         "c22_wrap_reflect_boundaries.mode",
         "Wrap Round brings them back in at the other side; Reflect bounces them off the edges.",
     ),
-    (
-        "c23_formula_a_b_morph",
-        "Blends the curve toward a second curve given by its own formulas.",
-    ),
-    (
-        "c23_formula_a_b_morph.x",
-        "The second curve's position in time as a formula of t.",
-    ),
-    (
-        "c23_formula_a_b_morph.y",
-        "The second curve's height as a formula of t.",
-    ),
-    (
-        "c23_formula_a_b_morph.amount",
-        "How far the curve moves toward the second one.",
-    ),
+    ("c23_formula_a_b_morph", "Blends the curve toward a second curve given by its own formulas."),
+    ("c23_formula_a_b_morph.x", "The second curve's position in time as a formula of t."),
+    ("c23_formula_a_b_morph.y", "The second curve's height as a formula of t."),
+    ("c23_formula_a_b_morph.amount", "How far the curve moves toward the second one."),
     (
         "c24_deterministic_noise_functions",
         "Adds smooth seeded noise to the curve and lets the formulas use noise and rnd.",
     ),
-    (
-        "c24_deterministic_noise_functions.freq",
-        "How fast the noise changes, in wiggles per unit of t.",
-    ),
+    ("c24_deterministic_noise_functions.freq", "How fast the noise changes, in wiggles per unit of t."),
     (
         "c25_saved_equation_presets_expression_validation",
         "Loads a named equation from a library you can edit and save with the tool's presets.",
@@ -454,9 +303,7 @@ struct F {
 }
 
 fn parse(name: &'static str, src: &str) -> Result<F, TransformError> {
-    Expr::parse_vars(src, &VARS)
-        .map(|e| F { e, name })
-        .map_err(|e| TransformError::Invalid(say(name, &e, None)))
+    Expr::parse_vars(src, &VARS).map(|e| F { e, name }).map_err(|e| TransformError::Invalid(say(name, &e, None)))
 }
 
 /// A sentence for formula error `e` (at sample `t` when evaluating).
@@ -520,16 +367,10 @@ pub fn parse_library(text: &str) -> Result<Library, String> {
             continue;
         }
         let Some((name, body)) = entry.split_once(':') else {
-            return Err(format!(
-                "Equation {} of the library has no name — write it as Name: X(t) | Y(t).",
-                k + 1
-            ));
+            return Err(format!("Equation {} of the library has no name — write it as Name: X(t) | Y(t).", k + 1));
         };
         let Some((x, y)) = body.split_once('|') else {
-            return Err(format!(
-                "The library's equation “{}” needs X(t) and Y(t) separated by |.",
-                name.trim()
-            ));
+            return Err(format!("The library's equation “{}” needs X(t) and Y(t) separated by |.", name.trim()));
         };
         let name = name.trim().to_string();
         for (part, src) in [("X(t)", x), ("Y(t)", y)] {
@@ -556,20 +397,15 @@ impl Cfg {
         }
         let k25 = "c25_saved_equation_presets_expression_validation";
         if on(k25) {
-            let lib = parse_library(&p.text(&format!("{k25}.library")))
-                .map_err(TransformError::Invalid)?;
+            let lib = parse_library(&p.text(&format!("{k25}.library"))).map_err(TransformError::Invalid)?;
             let want = p.text(&format!("{k25}.name"));
             let want = want.trim();
-            let Some((_, sx, sy)) = lib.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(want))
-            else {
+            let Some((_, sx, sy)) = lib.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(want)) else {
                 let names: Vec<&str> = lib.iter().map(|(n, _, _)| n.as_str()).collect();
                 return Err(TransformError::Invalid(if names.is_empty() {
                     "The equation library is empty — add one as Name: X(t) | Y(t).".into()
                 } else {
-                    format!(
-                        "The equation library has no equation named “{want}” — it has {}.",
-                        names.join(", ")
-                    )
+                    format!("The equation library has no equation named “{want}” — it has {}.", names.join(", "))
                 }));
             };
             x = parse("X(t)", sx)?;
@@ -644,27 +480,17 @@ impl Cfg {
         if on("c11_time_scale") {
             c.tscale = Some((
                 pct("c11_time_scale.k").clamp(0.01, 10.0),
-                if p.choice("c11_time_scale.anchor") == 1 {
-                    0.5
-                } else {
-                    0.0
-                },
+                if p.choice("c11_time_scale.anchor") == 1 { 0.5 } else { 0.0 },
             ));
         }
         if on("c12_pitch_scale") {
             c.pscale = Some(pct("c12_pitch_scale.k").clamp(0.01, 10.0));
         }
         if on("c13_x_y_offset") {
-            c.offset = (
-                pct("c13_x_y_offset.x").clamp(-1.0, 1.0),
-                pct("c13_x_y_offset.y").clamp(-1.0, 1.0),
-            );
+            c.offset = (pct("c13_x_y_offset.x").clamp(-1.0, 1.0), pct("c13_x_y_offset.y").clamp(-1.0, 1.0));
         }
         if on("c14_rotation") {
-            c.rotate = p
-                .float("c14_rotation.angle")
-                .clamp(-180.0, 180.0)
-                .to_radians();
+            c.rotate = p.float("c14_rotation.angle").clamp(-180.0, 180.0).to_radians();
         }
         if on("c15_derivative_based_density") {
             c.speed = Some(pct("c15_derivative_based_density.strength").clamp(0.0, 2.0));
@@ -696,8 +522,7 @@ impl Cfg {
         if on("c22_wrap_reflect_boundaries") {
             c.wrap = Some((
                 p.choice("c22_wrap_reflect_boundaries.mode") == 1,
-                p.float("c22_wrap_reflect_boundaries.extent")
-                    .clamp(1.0, 16.0),
+                p.float("c22_wrap_reflect_boundaries.extent").clamp(1.0, 16.0),
             ));
         }
         if on("c23_formula_a_b_morph") {
@@ -711,10 +536,8 @@ impl Cfg {
         }
         if on("c24_deterministic_noise_functions") {
             let k = "c24_deterministic_noise_functions";
-            c.noise = Some((
-                p.float(&format!("{k}.freq")).clamp(0.5, 256.0),
-                pct(&format!("{k}.amount")).clamp(0.0, 0.5),
-            ));
+            c.noise =
+                Some((p.float(&format!("{k}.freq")).clamp(0.5, 256.0), pct(&format!("{k}.amount")).clamp(0.0, 0.5)));
         }
         Ok(c)
     }
@@ -724,9 +547,7 @@ impl Cfg {
         let shares: Vec<Option<f64>> = match &self.morph {
             None => vec![None],
             Some((_, _, amt, steps)) if *steps <= 1 => vec![Some(*amt)],
-            Some((_, _, amt, steps)) => (0..*steps)
-                .map(|k| Some(amt * f64::from(k) / f64::from(steps - 1)))
-                .collect(),
+            Some((_, _, amt, steps)) => (0..*steps).map(|k| Some(amt * f64::from(k) / f64::from(steps - 1))).collect(),
         };
         let mut out = Vec::new();
         for l in 0..=self.layers.len() {
@@ -771,8 +592,7 @@ fn noise(seed: u64, u: f64) -> f64 {
     r(k) + (r(k + 1.0) - r(k)) * w
 }
 
-/// One sample: t, its point (box shares) or why it has none, and whether it
-/// breaks from the previous one.
+/// One sample: t, its point (box shares) or why it has none, and whether it breaks from the previous one.
 #[derive(Clone, Copy, Debug)]
 struct Sample {
     t: f64,
@@ -780,8 +600,7 @@ struct Sample {
     brk: bool,
 }
 
-/// One piece of a curve: its points on the grid with t and their box
-/// shares.
+/// One piece of a curve: its points on the grid with t and their box shares.
 #[derive(Clone, Debug, Default)]
 struct Piece {
     pts: Vec<Pt>,
@@ -790,10 +609,7 @@ struct Piece {
 }
 
 /// What is drawn: the pieces with their styles and layer.
-#[derive(Debug, Default)]
-struct Built {
-    paths: Vec<(Vec<Pt>, PathStyle, usize)>,
-}
+type Built = Paths<usize>;
 
 struct Parametric {
     cfg: Cfg,
@@ -802,10 +618,7 @@ struct Parametric {
 
 impl Parametric {
     fn new(cfg: Cfg) -> Parametric {
-        Parametric {
-            cfg,
-            built: OnceLock::new(),
-        }
+        Parametric { cfg, built: OnceLock::new() }
     }
 
     /// The variables' values at `t` for sample `i` of layer `l`.
@@ -818,30 +631,11 @@ impl Parametric {
             ),
             None => (0.0, 0.0),
         };
-        [
-            t,
-            0.0,
-            0.0,
-            0.0,
-            c.consts[0],
-            c.consts[1],
-            c.consts[2],
-            c.consts[3],
-            nz,
-            rnd,
-        ]
+        [t, 0.0, 0.0, 0.0, c.consts[0], c.consts[1], c.consts[2], c.consts[3], nz, rnd]
     }
 
-    /// The point of layer `l` (morph share `m`) at `t` as box shares, or
-    /// the sentence why it has none.
-    fn point(
-        &self,
-        seed: u64,
-        l: usize,
-        m: Option<f64>,
-        i: usize,
-        t: f64,
-    ) -> Result<(f64, f64), String> {
+    /// The point of layer `l` (morph share `m`) at `t` as box shares, or the sentence why it has none.
+    fn point(&self, seed: u64, l: usize, m: Option<f64>, i: usize, t: f64) -> Result<(f64, f64), String> {
         let c = &self.cfg;
         let mut v = self.vals(seed, l, i, t);
         let ev = |f: &F, v: &[f64; 10]| f.e.eval_vars(v).map_err(|e| say(f.name, &e, Some(t)));
@@ -890,35 +684,20 @@ impl Parametric {
         }
     }
 
-    /// The samples of curve `(l, m)` on grid box `gb` (unit-sized steps of
-    /// t, or adaptive), or a sentence.
+    /// The samples of curve `(l, m)` on grid box `gb` (unit-sized steps of t, or adaptive), or a sentence.
     fn samples(&self, seed: u64, l: usize, m: Option<f64>, gb: &Gb) -> Result<Vec<Sample>, String> {
         let c = &self.cfg;
         let n = c.samples.max(2);
         let at = |i: usize, t: f64| -> Result<Sample, String> {
             match self.point(seed, l, m, i, t) {
-                Ok(p) => Ok(Sample {
-                    t,
-                    p: Some(p),
-                    brk: false,
-                }),
-                Err(_) if c.jump.is_some() => Ok(Sample {
-                    t,
-                    p: None,
-                    brk: true,
-                }),
+                Ok(p) => Ok(Sample { t, p: Some(p), brk: false }),
+                Err(_) if c.jump.is_some() => Ok(Sample { t, p: None, brk: true }),
                 Err(e) => Err(e),
             }
         };
         // Adaptive sampling starts from 16 even steps.
-        let n = if c.adaptive.is_some() {
-            ADAPTIVE_START + 1
-        } else {
-            n
-        };
-        let ts: Vec<f64> = (0..n)
-            .map(|k| c.t0 + (c.t1 - c.t0) * k as f64 / (n - 1) as f64)
-            .collect();
+        let n = if c.adaptive.is_some() { ADAPTIVE_START + 1 } else { n };
+        let ts: Vec<f64> = (0..n).map(|k| c.t0 + (c.t1 - c.t0) * k as f64 / (n - 1) as f64).collect();
         let mut out = Vec::with_capacity(n);
         for (k, &t) in ts.iter().enumerate() {
             out.push(at(k, t)?);
@@ -1012,9 +791,7 @@ impl Parametric {
             };
             let (p, cell) = fold(p0);
             let joined = match prev {
-                Some((_, q, qc)) if !smp.brk => {
-                    qc == cell && c.jump.is_none_or(|j| (p.0 - q.0).hypot(p.1 - q.1) <= j)
-                }
+                Some((_, q, qc)) if !smp.brk => qc == cell && c.jump.is_none_or(|j| (p.0 - q.0).hypot(p.1 - q.1) <= j),
                 _ => false,
             };
             if !joined {
@@ -1025,11 +802,7 @@ impl Parametric {
                 Some(w) => {
                     // The segment from the previous point, clipped to the
                     // window; a piece ends where it leaves.
-                    let from = if joined {
-                        prev.map(|q| (q.0, q.1))
-                    } else {
-                        None
-                    };
+                    let from = if joined { prev.map(|q| (q.0, q.1)) } else { None };
                     match from {
                         None => {
                             if inside(&w, p) {
@@ -1038,12 +811,8 @@ impl Parametric {
                         }
                         Some((tq, q)) => match clip_seg(&w, q, p) {
                             Some((a, b)) => {
-                                let lerp = |k: f64| {
-                                    (
-                                        (q.0 + (p.0 - q.0) * k, q.1 + (p.1 - q.1) * k),
-                                        tq + (smp.t - tq) * k,
-                                    )
-                                };
+                                let lerp =
+                                    |k: f64| ((q.0 + (p.0 - q.0) * k, q.1 + (p.1 - q.1) * k), tq + (smp.t - tq) * k);
                                 if a > 0.0 || cur.pts.is_empty() {
                                     push(&mut cur, &mut out);
                                     let (pa, ta) = lerp(a);
@@ -1083,27 +852,13 @@ impl Parametric {
                     let (a, b) = (i.saturating_sub(1), (i + 1).min(n - 1));
                     let (p, q) = (pc.pts[a], pc.pts[b]);
                     let dt = (pc.ts[b] - pc.ts[a]).abs();
-                    if dt > 0.0 {
-                        (q.x - p.x).hypot(q.y - p.y) / dt
-                    } else {
-                        0.0
-                    }
+                    if dt > 0.0 { (q.x - p.x).hypot(q.y - p.y) / dt } else { 0.0 }
                 })
                 .collect();
-            let slow = sp
-                .iter()
-                .copied()
-                .filter(|&v| v > 0.0 && v.is_finite())
-                .fold(f64::INFINITY, f64::min);
+            let slow = sp.iter().copied().filter(|&v| v > 0.0 && v.is_finite()).fold(f64::INFINITY, f64::min);
             share = Some(
                 sp.iter()
-                    .map(|&v| {
-                        if v > 0.0 && slow.is_finite() {
-                            (slow / v).powf(k).clamp(0.0, 1.0)
-                        } else {
-                            1.0
-                        }
-                    })
+                    .map(|&v| if v > 0.0 && slow.is_finite() { (slow / v).powf(k).clamp(0.0, 1.0) } else { 1.0 })
                     .collect(),
             );
         }
@@ -1137,11 +892,7 @@ impl Parametric {
                 v[3] = pc.pts[i].s;
                 let ev = |f: &Option<F>, lo: f64, hi: f64| -> Result<f64, String> {
                     match f {
-                        Some(f) => {
-                            f.e.eval_vars(&v)
-                                .map(|x| x.clamp(lo, hi))
-                                .map_err(|e| say(f.name, &e, Some(t)))
-                        }
+                        Some(f) => f.e.eval_vars(&v).map(|x| x.clamp(lo, hi)).map_err(|e| say(f.name, &e, Some(t))),
                         None => Ok(0.0),
                     }
                 };
@@ -1173,15 +924,8 @@ impl Parametric {
     fn build(&self, f: &Frame) -> Result<Built, TransformError> {
         let c = &self.cfg;
         let curves = c.curves();
-        let per = if c.adaptive.is_some() {
-            SAMPLE_CAP
-        } else {
-            c.samples
-        } as u64;
-        let work: u64 = curves
-            .iter()
-            .map(|&(l, _)| per.saturating_mul(c.cost(l)))
-            .fold(0u64, u64::saturating_add);
+        let per = if c.adaptive.is_some() { SAMPLE_CAP } else { c.samples } as u64;
+        let work: u64 = curves.iter().map(|&(l, _)| per.saturating_mul(c.cost(l))).fold(0u64, u64::saturating_add);
         if work > EVAL_CAP {
             return Err(TransformError::TooLarge(format!(
                 "The formulas would take {} steps to evaluate; at most {} are allowed — use fewer samples, layers or morph curves, or shorter formulas.",
@@ -1191,20 +935,13 @@ impl Parametric {
         }
         let g = BoxG::of(f);
         let gb = Gb::of(&g, c.rotate);
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
+        let m = Aff { a: g.step, ..Aff::ID };
         let mut b = Built::default();
         let (mut visits, mut cut) = (0.0, 0.0);
         for (l, mm) in curves {
-            let s = self
-                .samples(f.seed, l, mm, &gb)
-                .map_err(TransformError::Invalid)?;
+            let s = self.samples(f.seed, l, mm, &gb).map_err(TransformError::Invalid)?;
             for pc in self.pieces(&s, &gb) {
-                let st = self
-                    .style(f.seed, l, &pc)
-                    .map_err(TransformError::Invalid)?;
+                let st = self.style(f.seed, l, &pc).map_err(TransformError::Invalid)?;
                 if st.keep.is_some() || st.varies() {
                     let q: Vec<Pt> = pc.pts.iter().map(|&x| m.ap(x)).collect();
                     let size = measure(&q, &g);
@@ -1218,7 +955,7 @@ impl Parametric {
                         return Err(too_many_pieces(cut));
                     }
                 }
-                b.paths.push((pc.pts, st, l));
+                b.0.push((pc.pts, st, l));
             }
         }
         Ok(b)
@@ -1229,77 +966,22 @@ impl Parametric {
     }
 
     /// The frame with layer `l`'s subchannel position.
-    fn frame_of(&self, f: &Frame, l: usize) -> Frame {
-        let mut g = f.clone();
-        g.brush.sub = (g.brush.sub + self.cfg.layer_sub * l as u32).min(4095);
-        g
+    fn brush_of(&self, f: &Frame, l: usize) -> Brush {
+        Brush { sub: (f.brush.sub + self.cfg.layer_sub * l as u32).min(4095), ..f.brush }
     }
 }
 
 impl Shapes for Parametric {
     fn draw(&self, f: &Frame, pen: &mut dyn Draw) -> bool {
-        let Some(b) = self.built(f) else {
-            return true;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut sc = Scratch::default();
-        for (p, st, l) in &b.paths {
-            let fl = self.frame_of(f, *l);
-            let mut pts: Vec<Pt> = p.iter().map(|&q| m.ap(q)).collect();
-            if !st.draw(&mut pts, false, &g, &fl, &rows, pen, &mut sc) {
-                return false;
-            }
-        }
-        true
+        self.built(f).is_none_or(|b| b.draw(f, pen, |&l| self.brush_of(f, l)))
     }
 
     fn bound(&self, f: &Frame) -> u64 {
-        let Some(b) = self.built(f) else {
-            return 0;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut total = 0.0;
-        for (p, st, _) in &b.paths {
-            let q: Vec<Pt> = p.iter().map(|&x| m.ap(x)).collect();
-            total += st.bound(&measure(&q, &g), false, f, &rows) + 1.0;
-        }
-        if total.is_finite() && total < u64::MAX as f64 {
-            total.ceil() as u64
-        } else {
-            u64::MAX
-        }
+        self.built(f).map_or(0, |b| b.bound(f))
     }
 
     fn floor(&self, f: &Frame) -> u64 {
-        let Some(b) = self.built(f) else {
-            return 0;
-        };
-        let g = BoxG::of(f);
-        let rows = f.band();
-        let m = Aff {
-            a: g.step,
-            ..Aff::ID
-        };
-        let mut total = 0.0;
-        for (p, st, l) in &b.paths {
-            let fl = self.frame_of(f, *l);
-            total += st.lower(std::slice::from_ref(p), &m, false, &g, &rows, &fl);
-        }
-        if total.is_finite() && total < u64::MAX as f64 {
-            total as u64
-        } else {
-            0
-        }
+        self.built(f).map_or(0, |b| b.floor(f, |&l| self.brush_of(f, l), |a, b| a + b))
     }
 }
 
@@ -1339,9 +1021,8 @@ mod tests {
         assert_eq!(noise(7, 3.3), noise(7, 3.3));
     }
 
-    /// The lower bound never passes the count and the cheap bound never
-    /// falls below it, over seeded random settings (functions on with
-    /// probability ⅓) in small boxes.
+    /// The lower bound never passes the count and the cheap bound never falls below it, over seeded random settings
+    /// (functions on with probability ⅓) in small boxes.
     #[test]
     fn the_lower_bound_never_passes_the_count_and_the_bound_never_falls_below_it() {
         let spec = parametric_spec();
@@ -1372,10 +1053,7 @@ mod tests {
             ] {
                 p.set(k, ParamValue::Float(rng.range_f64(lo, hi)));
             }
-            p.set(
-                "c22_wrap_reflect_boundaries.mode",
-                ParamValue::Choice(rng.below(2) as u32),
-            );
+            p.set("c22_wrap_reflect_boundaries.mode", ParamValue::Choice(rng.below(2) as u32));
             let params = Params::new(&spec.params, &p);
             let mut c = Ctx::simple(960);
             c.cursor = rng.below(10_000);

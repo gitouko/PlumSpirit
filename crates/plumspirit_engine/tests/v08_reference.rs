@@ -1,6 +1,5 @@
-//! Audio Reference project settings (T8-F-LUP): saved with the project in
-//! the optional `REFA` section, verified on save, refused when damaged, and
-//! never part of MIDI export.
+//! Audio Reference project settings (T8-F-LUP): saved with the project in the optional `REFA` section, verified on
+//! save, refused when damaged, and never part of MIDI export.
 
 use plumspirit_engine::midi::export_to_bytes;
 use plumspirit_engine::model::project::{MAX_REFERENCE_OFFSET_US, ReferenceAudio};
@@ -16,19 +15,8 @@ fn reference_audio_settings_survive_save_and_open() {
     let mut d = doc();
     assert!(d.project().reference.is_none());
     let bytes = project_to_bytes(&d).unwrap();
-    assert!(
-        project_from_bytes(&bytes)
-            .unwrap()
-            .0
-            .project()
-            .reference
-            .is_none()
-    );
-    for (offset, vol, mute) in [
-        (0, 100, false),
-        (-1_250_000, 0, true),
-        (MAX_REFERENCE_OFFSET_US, 200, false),
-    ] {
+    assert!(project_from_bytes(&bytes).unwrap().0.project().reference.is_none());
+    for (offset, vol, mute) in [(0, 100, false), (-1_250_000, 0, true), (MAX_REFERENCE_OFFSET_US, 200, false)] {
         d.project_mut().reference = Some(ReferenceAudio {
             path: "C:\\Music\\ref track ünïcode.flac".into(),
             offset_us: offset,
@@ -44,14 +32,9 @@ fn reference_audio_settings_survive_save_and_open() {
 #[test]
 fn damaged_reference_settings_are_refused() {
     let mut d = doc();
-    d.project_mut().reference = Some(ReferenceAudio {
-        path: "a.wav".into(),
-        offset_us: 0,
-        volume_pct: 201,
-        mute: false,
-    });
-    // a project with invalid settings cannot be saved silently: the reader
-    // refuses the section
+    d.project_mut().reference =
+        Some(ReferenceAudio { path: "a.wav".into(), offset_us: 0, volume_pct: 201, mute: false });
+    // a project with invalid settings cannot be saved silently: the reader refuses the section
     let bytes = project_to_bytes(&d).unwrap();
     assert!(project_from_bytes(&bytes).is_err());
 }

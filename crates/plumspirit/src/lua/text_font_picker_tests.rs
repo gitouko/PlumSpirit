@@ -10,14 +10,7 @@ const MAIN: &str = include_str!("../../examples-lua/font-resources/main.lua");
 const PICKER: &str = include_str!("../../examples-lua/font-resources/font-picker.lua");
 fn setup(t: &Temp, caps: &[Capability]) -> (Host, Receiver<Arc<Shared>>) {
     std::fs::write(t.root.join("font-picker.lua"), PICKER).unwrap();
-    let h = Host::new(
-        Limits {
-            memory: 32 * 1024 * 1024,
-            ..Default::default()
-        },
-        caps.iter().copied(),
-    )
-    .unwrap();
+    let h = Host::new(Limits { memory: 32 * 1024 * 1024, ..Default::default() }, caps.iter().copied()).unwrap();
     h.set_plugin(crate::lua::plugin_api::PluginMeta {
         id: "plumspirit.example.font-resources".into(),
         name: "Font Resource Inspector".into(),
@@ -27,8 +20,7 @@ fn setup(t: &Temp, caps: &[Capability]) -> (Host, Receiver<Arc<Shared>>) {
         config_version: 1,
     })
     .unwrap();
-    h.lua
-        .set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
+    h.lua.set_app_data(NativeBudget::isolated(128 * 1024 * 1024));
     expose(&h, t.fonts());
     h.lua
         .globals()
@@ -36,13 +28,7 @@ fn setup(t: &Temp, caps: &[Capability]) -> (Host, Receiver<Arc<Shared>>) {
         .unwrap()
         .get::<Table>("text")
         .unwrap()
-        .set(
-            "installed_fonts",
-            h.lua
-                .globals()
-                .get::<mlua::Function>("fixture_fonts")
-                .unwrap(),
-        )
+        .set("installed_fonts", h.lua.globals().get::<mlua::Function>("fixture_fonts").unwrap())
         .unwrap();
     let (client, rx) = ui::channel("plumspirit.example.font-resources");
     h.lua.app_data_mut::<ui::Slot>().unwrap().client = Some(client);
@@ -52,10 +38,7 @@ fn setup(t: &Temp, caps: &[Capability]) -> (Host, Receiver<Arc<Shared>>) {
         s.client = Some(client);
         s.interactive = true;
     }
-    run(
-        &h,
-        &format!("{MAIN}\nregister(plum.plugin);plum.plugin.__phase('ready')"),
-    );
+    run(&h, &format!("{MAIN}\nregister(plum.plugin);plum.plugin.__phase('ready')"));
     (h, rx)
 }
 struct Action {
@@ -65,26 +48,13 @@ struct Action {
     wait: bool,
 }
 fn click(id: &'static str) -> Action {
-    Action {
-        kind: "activate",
-        id,
-        value: InputValue::None,
-        wait: true,
-    }
+    Action { kind: "activate", id, value: InputValue::None, wait: true }
 }
 fn text(id: &'static str, value: &str) -> Action {
-    Action {
-        kind: "change",
-        id,
-        value: InputValue::Text(value.into()),
-        wait: true,
-    }
+    Action { kind: "change", id, value: InputValue::Text(value.into()), wait: true }
 }
 fn after_text(id: &'static str) -> Action {
-    Action {
-        wait: false,
-        ..click(id)
-    }
+    Action { wait: false, ..click(id) }
 }
 fn node<'a>(n: &'a Node, id: &str) -> Option<&'a Node> {
     if n.id == id {
@@ -98,12 +68,7 @@ fn node<'a>(n: &'a Node, id: &str) -> Option<&'a Node> {
 fn drive(h: &Host, rx: Receiver<Arc<Shared>>, actions: Vec<Action>) -> Vec<Arc<Snapshot>> {
     drive_command(h, rx, "choose-installed", actions)
 }
-fn drive_command(
-    h: &Host,
-    rx: Receiver<Arc<Shared>>,
-    command: &str,
-    actions: Vec<Action>,
-) -> Vec<Arc<Snapshot>> {
+fn drive_command(h: &Host, rx: Receiver<Arc<Shared>>, command: &str, actions: Vec<Action>) -> Vec<Arc<Snapshot>> {
     let driver = std::thread::spawn(move || {
         let shared = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let mut revision = 0;
@@ -125,11 +90,7 @@ fn drive_command(
                 std::thread::sleep(Duration::from_millis(1));
             };
             revision = snapshot.revision;
-            assert!(
-                node(&snapshot.root, a.id).is_some_and(|n| n.enabled),
-                "requested enabled control {}",
-                a.id
-            );
+            assert!(node(&snapshot.root, a.id).is_some_and(|n| n.enabled), "requested enabled control {}", a.id);
             snapshots.push(snapshot);
             assert!(shared.push(Event {
                 kind: a.kind,
@@ -161,10 +122,7 @@ fn drive_command(
         snapshots
     });
     h.lua.app_data_mut::<Session>().unwrap().interactive = true;
-    let result = h.run(
-        "font-picker-command.lua",
-        &format!("plum.plugin.__run('{command}',{{}})"),
-    );
+    let result = h.run("font-picker-command.lua", &format!("plum.plugin.__run('{command}',{{}})"));
     let joined = driver.join();
     result.unwrap();
     let snapshots = joined.unwrap();
@@ -186,26 +144,14 @@ fn authored_chooser_previews_native_geometry_and_saves_one_plain_versioned_choic
         vec![
             click("preview"),
             click("save_preset"),
-            Action {
-                kind: "change",
-                id: "faces",
-                value: InputValue::Choice(1),
-                wait: true,
-            },
+            Action { kind: "change", id: "faces", value: InputValue::Choice(1), wait: true },
             click("choose"),
         ],
     );
     let canvas = node(&shots[1].root, "glyph").unwrap();
-    let Kind::Canvas { primitives, .. } = &canvas.kind else {
-        panic!("native outline canvas")
-    };
+    let Kind::Canvas { primitives, .. } = &canvas.kind else { panic!("native outline canvas") };
     assert!(!primitives.is_empty() && primitives.len() <= 32);
-    assert!(
-        node(&shots[1].root, "preview_status")
-            .unwrap()
-            .label
-            .contains("Glyph")
-    );
+    assert!(node(&shots[1].root, "preview_status").unwrap().label.contains("Glyph"));
     drop(shots);
     run(
         &h,
@@ -222,22 +168,8 @@ fn preset_restore_invalid_scalar_and_cancel_leave_saved_choice_and_existing_repo
         &h,
         "plum.config.set('font_choice',{family='Previous',style='Regular',sentinel=9});plum.config.set('last_report',{sentinel=42});plum.presets.save('Installed Font Choice',{version=1,family='Hack',style='Regular',face_index=0})",
     );
-    let shots = drive(
-        &h,
-        rx,
-        vec![
-            click("load_preset"),
-            text("scalar", "ab"),
-            after_text("preview"),
-            click("cancel"),
-        ],
-    );
-    assert!(
-        node(&shots[3].root, "preview_status")
-            .unwrap()
-            .label
-            .contains("exactly one Unicode scalar")
-    );
+    let shots = drive(&h, rx, vec![click("load_preset"), text("scalar", "ab"), after_text("preview"), click("cancel")]);
+    assert!(node(&shots[3].root, "preview_status").unwrap().label.contains("exactly one Unicode scalar"));
     drop(shots);
     run(
         &h,
@@ -250,38 +182,14 @@ fn author_search_pages_and_missing_saved_choice_are_explicit_and_cancel_writes_n
     let t = Temp::new();
     collection(&t, "many.ttc", 128);
     let (h, rx) = setup(&t, &[Capability::ListFonts, Capability::UiPanels]);
-    run(
-        &h,
-        "plum.config.set('font_choice',{family='Unavailable',style='Regular'})",
-    );
-    let shots = drive(
-        &h,
-        rx,
-        vec![
-            click("next"),
-            text("query", "not-a-family"),
-            after_text("search"),
-            click("cancel"),
-        ],
-    );
-    assert!(
-        node(&shots[0].root, "status")
-            .unwrap()
-            .label
-            .contains("Saved choice is not in this page")
-    );
-    assert!(
-        node(&shots[1].root, "status")
-            .unwrap()
-            .label
-            .contains("Page 2")
-    );
+    run(&h, "plum.config.set('font_choice',{family='Unavailable',style='Regular'})");
+    let shots =
+        drive(&h, rx, vec![click("next"), text("query", "not-a-family"), after_text("search"), click("cancel")]);
+    assert!(node(&shots[0].root, "status").unwrap().label.contains("Saved choice is not in this page"));
+    assert!(node(&shots[1].root, "status").unwrap().label.contains("Page 2"));
     assert!(!node(&shots[3].root, "choose").unwrap().enabled);
     drop(shots);
-    run(
-        &h,
-        "assert(plum.config.get('font_choice').family=='Unavailable'and plum.config.get('last_report')==nil)",
-    );
+    run(&h, "assert(plum.config.get('font_choice').family=='Unavailable'and plum.config.get('last_report')==nil)");
     clear(&h);
 }
 #[test]
@@ -290,38 +198,24 @@ fn chooser_authority_and_surface_cancellation_expire_catalog_and_preserve_prefer
         let t = Temp::new();
         t.bundled();
         let (h, _) = setup(&t, &caps);
-        let e = h
-            .run(
-                "denied-picker.lua",
-                "plum.plugin.__run('choose-installed',{})",
-            )
-            .unwrap_err();
+        let e = h.run("denied-picker.lua", "plum.plugin.__run('choose-installed',{})").unwrap_err();
         assert!(e.message.contains("Grant installed-font listing"));
         clear(&h);
     }
     let t = Temp::new();
     t.bundled();
     let (h, rx) = setup(&t, &[Capability::ListFonts, Capability::UiPanels]);
-    run(
-        &h,
-        "plum.config.set('font_choice',{family='Previous',style='Regular'})",
-    );
+    run(&h, "plum.config.set('font_choice',{family='Previous',style='Regular'})");
     let driver = std::thread::spawn(move || {
         let shared = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         shared.fail(ui::CANCELED);
     });
     h.lua.app_data_mut::<Session>().unwrap().interactive = true;
-    let result = h.run(
-        "canceled-picker.lua",
-        "plum.plugin.__run('choose-installed',{})",
-    );
+    let result = h.run("canceled-picker.lua", "plum.plugin.__run('choose-installed',{})");
     let joined = driver.join();
     assert_eq!(result.unwrap_err().category, Category::Canceled);
     joined.unwrap();
-    run(
-        &h,
-        "assert(plum.config.get('font_choice').family=='Previous')",
-    );
+    run(&h, "assert(plum.config.get('font_choice').family=='Previous')");
     clear(&h);
 }
 
@@ -330,35 +224,14 @@ fn unsupported_scalar_has_an_explicit_missing_message_and_never_saves_a_replacem
     let t = Temp::new();
     t.bundled();
     let (h, rx) = setup(&t, &[Capability::ListFonts, Capability::UiPanels]);
-    run(
-        &h,
-        "plum.config.set('font_choice',{family='Previous',style='Regular'})",
-    );
+    run(&h, "plum.config.set('font_choice',{family='Previous',style='Regular'})");
     let scalar = char::from_u32(0x10ffff).unwrap().to_string();
-    let shots = drive(
-        &h,
-        rx,
-        vec![
-            text("scalar", &scalar),
-            after_text("preview"),
-            click("cancel"),
-        ],
-    );
-    assert!(
-        node(&shots[2].root, "preview_status")
-            .unwrap()
-            .label
-            .contains("no glyph")
-    );
-    let Kind::Canvas { primitives, .. } = &node(&shots[2].root, "glyph").unwrap().kind else {
-        panic!("canvas")
-    };
+    let shots = drive(&h, rx, vec![text("scalar", &scalar), after_text("preview"), click("cancel")]);
+    assert!(node(&shots[2].root, "preview_status").unwrap().label.contains("no glyph"));
+    let Kind::Canvas { primitives, .. } = &node(&shots[2].root, "glyph").unwrap().kind else { panic!("canvas") };
     assert!(primitives.is_empty());
     drop(shots);
-    run(
-        &h,
-        "assert(plum.config.get('font_choice').family=='Previous')",
-    );
+    run(&h, "assert(plum.config.get('font_choice').family=='Previous')");
     clear(&h);
 }
 

@@ -1,6 +1,5 @@
-//! B1-0034 / B1-0035: plugin settings in both scopes (user files, project
-//! data), layout migration, damaged and newer files, presets,
-//! notifications, and command options.
+//! B1-0034 / B1-0035: plugin settings in both scopes (user files, project data), layout migration, damaged and newer
+//! files, presets, notifications, and command options.
 
 use super::plugin_api::{NoticeKind, PluginMeta};
 use super::plugins::{PluginEvent, PluginManager, PluginPrefs, Status};
@@ -71,28 +70,18 @@ fn user_settings_and_presets_persist_between_sessions() {
         "3 3 true x none speed,t Loud,Soft 0.25 nil"
     );
     assert_eq!(
-        text(
-            &h,
-            "return tostring(plum.presets.delete('Loud')) .. table.concat(plum.presets.list(), ',')"
-        ),
+        text(&h, "return tostring(plum.presets.delete('Loud')) .. table.concat(plum.presets.list(), ',')"),
         "trueSoft"
     );
     // What cannot be stored is refused with a sentence; a failed run saves nothing.
     for bad in [
-        "plum.config.set('f', function() end)",
-        "plum.config.set('n', 0/0)",
-        "plum.config.set('bad key!', 1)",
-        "plum.presets.save('../escape', 1)",
-        "plum.presets.save('con', 1)",
-        "plum.presets.load('AUX')",
+        "plum.config.set('f', function() end)", "plum.config.set('n', 0/0)", "plum.config.set('bad key!', 1)",
+        "plum.presets.save('../escape', 1)", "plum.presets.save('con', 1)", "plum.presets.load('AUX')",
     ] {
         let e = h.run("=bad", bad).unwrap_err();
         assert_eq!(e.category, Category::Runtime, "{bad}: {}", e.message);
     }
-    assert!(
-        h.run("=fail", "plum.config.set('speed', 9) error('stop')")
-            .is_err()
-    );
+    assert!(h.run("=fail", "plum.config.set('speed', 9) error('stop')").is_err());
     assert_eq!(text(&h, "return tostring(plum.config.get('speed'))"), "3");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -124,7 +113,9 @@ fn graph_numbers_roundtrip_bit_exactly_through_presets_and_user_config() {
     // accumulate rounding error or replace a subnormal/negative zero.
     for _ in 0..3 {
         let h = host(Some(&dir), 1, "");
-        h.run("=verify-exact-graph", r#"
+        h.run(
+            "=verify-exact-graph",
+            r#"
             local function verify(data)
                 for i, value in ipairs(data.values) do
                     local packed = string.pack('>d', value)
@@ -136,7 +127,9 @@ fn graph_numbers_roundtrip_bit_exactly_through_presets_and_user_config() {
             local graph = plum.presets.load('Exact graph')
             verify(graph)
             plum.presets.save('Exact graph', graph)
-        "#).unwrap();
+        "#,
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&preset).unwrap(), original);
     }
     std::fs::remove_dir_all(&dir).unwrap();
@@ -181,11 +174,8 @@ fn nested_alias_config_conversion_has_a_cumulative_limit_before_publication() {
     let dir = temp("alias-size");
     let h = host(Some(&dir), 1, "");
     // Four references to one512KiB string: small, finite reproduction, not OOM.
-    let value = h
-        .lua
-        .load("local s=string.rep('x', 524288); local a={s,s}; return {a,a}")
-        .eval::<mlua::Value>()
-        .unwrap();
+    let value =
+        h.lua.load("local s=string.rep('x', 524288); local a={s,s}; return {a,a}").eval::<mlua::Value>().unwrap();
     assert!(
         super::config::to_json(&value, 0).is_err(),
         "Native conversion must reject the cumulative serialized size before constructing the entire expanded JSON"
@@ -215,31 +205,19 @@ fn stored_file_and_directory_limits_preserve_sources_and_do_not_return_partial_l
     "#,
     )
     .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(dir.join("config.json")).unwrap(),
-        stored
-    );
-    assert_eq!(
-        std::fs::read_to_string(preset_dir.join("Oversized.json")).unwrap(),
-        stored
-    );
+    assert_eq!(std::fs::read_to_string(dir.join("config.json")).unwrap(), stored);
+    assert_eq!(std::fs::read_to_string(preset_dir.join("Oversized.json")).unwrap(), stored);
     std::fs::remove_file(preset_dir.join("Oversized.json")).unwrap();
     for i in 0..super::config::MAX_PRESETS {
         std::fs::write(preset_dir.join(format!("P{i:04}.json")), "{}").unwrap();
     }
     std::fs::write(preset_dir.join("README.txt"), "not a preset").unwrap();
-    h.run("=max-presets", "assert(#plum.presets.list()==1000)")
-        .unwrap();
+    h.run("=max-presets", "assert(#plum.presets.list()==1000)").unwrap();
     std::fs::write(preset_dir.join("Extra.json"), "{}").unwrap();
-    let error = h
-        .run("=too-many-presets", "return plum.presets.list()")
-        .unwrap_err();
+    let error = h.run("=too-many-presets", "return plum.presets.list()").unwrap_err();
     assert_eq!(error.category, Category::Runtime);
     assert!(error.message.contains("listing limit"));
-    assert_eq!(
-        std::fs::read_to_string(preset_dir.join("Extra.json")).unwrap(),
-        "{}"
-    );
+    assert_eq!(std::fs::read_to_string(preset_dir.join("Extra.json")).unwrap(), "{}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -266,64 +244,32 @@ fn conversion_budget_counts_json_escapes_and_preserves_exact_boundary_values() {
 #[test]
 fn older_layouts_migrate_and_newer_or_damaged_files_are_left_alone() {
     let dir = temp("migrate");
-    std::fs::write(
-        dir.join("config.json"),
-        r#"{"version":1,"values":{"old":5}}"#,
-    )
-    .unwrap();
-    let h = host(
-        Some(&dir),
-        2,
-        "function migrate_config(old, v) return { new = v.old * 2, from = old } end",
-    );
+    std::fs::write(dir.join("config.json"), r#"{"version":1,"values":{"old":5}}"#).unwrap();
+    let h = host(Some(&dir), 2, "function migrate_config(old, v) return { new = v.old * 2, from = old } end");
     assert_eq!(
-        text(
-            &h,
-            "return plum.config.get('new') .. '/' .. plum.config.get('from') .. '/' .. plum.config.version"
-        ),
+        text(&h, "return plum.config.get('new') .. '/' .. plum.config.get('from') .. '/' .. plum.config.version"),
         "10/1/2"
     );
     let out = h.take_plugin_out();
-    assert!(
-        out.notes
-            .iter()
-            .any(|n| n.contains("migrated from layout 1 to 2"))
-    );
+    assert!(out.notes.iter().any(|n| n.contains("migrated from layout 1 to 2")));
     let stored = std::fs::read_to_string(dir.join("config.json")).unwrap();
-    assert!(
-        stored.contains("\"version\":2") && stored.contains("\"new\":10"),
-        "{stored}"
-    );
+    assert!(stored.contains("\"version\":2") && stored.contains("\"new\":10"), "{stored}");
     // Saved by a newer version of the plugin: not used, not overwritten.
     let newer = r#"{"version":3,"values":{"x":1}}"#;
     std::fs::write(dir.join("config.json"), newer).unwrap();
     let h = host(Some(&dir), 2, "");
     assert_eq!(text(&h, "return tostring(plum.config.get('x'))"), "nil");
-    assert!(
-        h.take_plugin_out()
-            .notes
-            .iter()
-            .any(|n| n.contains("newer version"))
-    );
-    assert_eq!(
-        std::fs::read_to_string(dir.join("config.json")).unwrap(),
-        newer
-    );
+    assert!(h.take_plugin_out().notes.iter().any(|n| n.contains("newer version")));
+    assert_eq!(std::fs::read_to_string(dir.join("config.json")).unwrap(), newer);
     // Damaged: set aside, the plugin starts empty and keeps working.
     std::fs::write(dir.join("config.json"), "{oops").unwrap();
     let h = host(Some(&dir), 2, "");
     assert_eq!(text(&h, "plum.config.set('a', 1) return 'ok'"), "ok");
-    assert!(
-        h.take_plugin_out()
-            .notes
-            .iter()
-            .any(|n| n.contains("damaged"))
-    );
-    let aside = std::fs::read_dir(&dir).unwrap().flatten().any(|e| {
-        e.file_name()
-            .to_string_lossy()
-            .starts_with("config.json.damaged-")
-    });
+    assert!(h.take_plugin_out().notes.iter().any(|n| n.contains("damaged")));
+    let aside = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("config.json.damaged-"));
     assert!(aside, "the damaged file is kept beside");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -339,11 +285,7 @@ fn project(data: Vec<(String, String)>) -> (Arc<PlumDocument>, History) {
             group: 0,
         })
         .collect();
-    d.track_mut(0)
-        .unwrap()
-        .notes
-        .insert_sorted_batch(&recs, false)
-        .unwrap();
+    d.track_mut(0).unwrap().notes.insert_sorted_batch(&recs, false).unwrap();
     d.project_mut().plugin_data = data;
     let mut h = History::new(HistoryLimits::default());
     h.reset(false);
@@ -357,41 +299,19 @@ fn world(doc: &Arc<PlumDocument>, h: &mut History) -> World {
 
 #[test]
 fn project_settings_come_from_the_project_and_go_back_to_the_app() {
-    let (doc, mut hist) = project(vec![(
-        "test.cfg".into(),
-        r#"{"version":1,"values":{"k":7}}"#.into(),
-    )]);
+    let (doc, mut hist) = project(vec![("test.cfg".into(), r#"{"version":1,"values":{"k":7}}"#.into())]);
     let h = host(None, 1, "");
     // No project: a sentence.
-    let e = h
-        .run("=none", "return plum.config.project.get('k')")
-        .unwrap_err();
+    let e = h.run("=none", "return plum.config.project.get('k')").unwrap_err();
     assert!(e.message.contains("No project is open"), "{}", e.message);
     h.set_world(Some(world(&doc, &mut hist)));
-    assert_eq!(
-        text(&h, "return tostring(plum.config.project.get('k'))"),
-        "7"
-    );
-    assert_eq!(
-        h.take_plugin_out().project_data,
-        None,
-        "reading changes nothing"
-    );
-    h.run(
-        "=inc",
-        "plum.config.project.set('k', plum.config.project.get('k') + 1)",
-    )
-    .unwrap();
+    assert_eq!(text(&h, "return tostring(plum.config.project.get('k'))"), "7");
+    assert_eq!(h.take_plugin_out().project_data, None, "reading changes nothing");
+    h.run("=inc", "plum.config.project.set('k', plum.config.project.get('k') + 1)").unwrap();
     let data = h.take_plugin_out().project_data.unwrap();
-    assert!(
-        data.contains("\"k\":8") && data.contains("\"version\":1"),
-        "{data}"
-    );
+    assert!(data.contains("\"k\":8") && data.contains("\"version\":1"), "{data}");
     // A failed run hands nothing over.
-    assert!(
-        h.run("=fail", "plum.config.project.set('k', 1) error('x')")
-            .is_err()
-    );
+    assert!(h.run("=fail", "plum.config.project.set('k', 1) error('x')").is_err());
     assert_eq!(h.take_plugin_out().project_data, None);
     // Removing the last value removes the plugin's data.
     h.run("=rm", "plum.config.project.remove('k')").unwrap();
@@ -418,11 +338,7 @@ fn notifications_are_capped_cleaned_and_checked() {
     assert_eq!(n[1], ("Careful!".into(), NoticeKind::Warning));
     assert_eq!(n[2].1, NoticeKind::Error);
     let e = h.run("=bad", "plum.ui.notify('x', 'loud')").unwrap_err();
-    assert!(
-        e.message.contains("\"info\", \"warning\" or \"error\""),
-        "{}",
-        e.message
-    );
+    assert!(e.message.contains("\"info\", \"warning\" or \"error\""), "{}", e.message);
 }
 
 const OPTIONS_PLUGIN: &str = r#"
@@ -461,29 +377,19 @@ fn command_options_reach_the_command_and_its_settings_are_kept() {
     m.set_enabled("test.level", true, &mut prefs);
     settle(&mut m, &prefs);
     let p = m.plugin("test.level").unwrap();
-    assert_eq!(
-        p.status,
-        Status::Ready,
-        "{:?}",
-        p.log.lines().map(|l| l.text.clone()).collect::<Vec<_>>()
-    );
+    assert_eq!(p.status, Status::Ready, "{:?}", p.log.lines().map(|l| l.text.clone()).collect::<Vec<_>>());
     assert_eq!(p.decls.commands[0].params.len(), 2);
     let (doc, mut hist) = project(Vec::new());
-    for (params, velocity, label) in [
-        ("{amount=90,label=\"Loud\",}".to_owned(), 90, "Loud"),
-        ("nil".to_owned(), 40, "Level"),
-    ] {
-        m.run_command_with("test.level", "level", params, Some(world(&doc, &mut hist)))
-            .unwrap();
+    for (params, velocity, label) in
+        [("{amount=90,label=\"Loud\",}".to_owned(), 90, "Loud"), ("nil".to_owned(), 40, "Level")]
+    {
+        m.run_command_with("test.level", "level", params, Some(world(&doc, &mut hist))).unwrap();
         let events = settle(&mut m, &prefs);
         let notice = events.iter().find_map(|e| match e {
             PluginEvent::Notice { text, .. } => Some(text.clone()),
             _ => None,
         });
-        assert_eq!(
-            notice.as_deref(),
-            Some(format!("Level: Set to {velocity} ({label}).").as_str())
-        );
+        assert_eq!(notice.as_deref(), Some(format!("Level: Set to {velocity} ({label}).").as_str()));
         let commits = events
             .into_iter()
             .find_map(|e| match e {
@@ -510,10 +416,7 @@ fn settle(m: &mut PluginManager, prefs: &PluginPrefs) -> Vec<PluginEvent> {
             out.extend(m.poll(prefs));
             return out;
         }
-        assert!(
-            t.elapsed() < Duration::from_secs(30),
-            "plugins never settled"
-        );
+        assert!(t.elapsed() < Duration::from_secs(30), "plugins never settled");
         std::thread::sleep(Duration::from_millis(2));
     }
 }

@@ -24,10 +24,7 @@ impl Drop for Temp {
         let base = std::env::temp_dir().canonicalize().unwrap();
         assert!(
             p.parent() == Some(base.as_path())
-                && p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("plum-font-picker-app-")
+                && p.file_name().unwrap().to_string_lossy().starts_with("plum-font-picker-app-")
         );
         std::fs::remove_dir_all(p).unwrap();
     }
@@ -36,11 +33,7 @@ fn frames(h: &mut Harness, ready: impl Fn(&Harness) -> bool) {
     let until = Instant::now() + Duration::from_secs(20);
     while !ready(h) {
         h.app_frame(egui::vec2(1500., 1000.), 1.);
-        assert!(
-            Instant::now() < until,
-            "Font picker App condition: {}",
-            h.status()
-        );
+        assert!(Instant::now() < until, "Font picker App condition: {}", h.status());
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -56,15 +49,13 @@ fn setup(wide: bool) -> (Harness, Temp) {
     h.app.settings.lua_plugins.enable_on_install = true;
     h.app_frame(egui::vec2(1500., 1000.), 1.);
     let mut prefs = h.app.settings.lua_plugins.clone();
-    h.app
-        .lua_plugins()
-        .install_example(crate::lua::examples::by_id(ID).unwrap(), &mut prefs)
-        .unwrap();
+    h.app.lua_plugins().install_example(crate::lua::examples::by_id(ID).unwrap(), &mut prefs).unwrap();
     h.app.settings.lua_plugins = prefs;
     frames(&mut h, |h| {
-        h.app.lua_plugins.as_ref().is_some_and(|m| {
-            !m.is_busy() && m.plugin(ID).is_some_and(|p| p.status == Status::Ready)
-        })
+        h.app
+            .lua_plugins
+            .as_ref()
+            .is_some_and(|m| !m.is_busy() && m.plugin(ID).is_some_and(|p| p.status == Status::Ready))
     });
     (h, temp)
 }
@@ -80,11 +71,7 @@ pub(in crate::app) fn click(h: &mut Harness, id: &str, scale: f32) {
         h.app_frame(egui::vec2(1500., 1000.), scale);
     }
     let pos = h.app.lua_panels[0].widget_rects[id].center();
-    h.app_frame_events(
-        egui::vec2(1500., 1000.),
-        scale,
-        vec![egui::Event::PointerMoved(pos)],
-    );
+    h.app_frame_events(egui::vec2(1500., 1000.), scale, vec![egui::Event::PointerMoved(pos)]);
     for pressed in [true, false] {
         h.app_frame_events(
             egui::vec2(1500., 1000.),
@@ -112,39 +99,22 @@ fn installed_picker_native_choose_dpi_cancel_and_reopen_keep_musical_document_an
         let view = &h.app.lua_panels[0];
         assert_eq!(view.snapshot.title, "Installed Font Chooser");
         assert!(
-            view.widget_rects
-                .keys()
-                .filter(|k| k.starts_with("faces:"))
-                .count()
-                < 16,
+            view.widget_rects.keys().filter(|k| k.starts_with("faces:")).count() < 16,
             "list renders bounded visible rows"
         );
         assert!(view.snapshot.root.id == "font_root");
         click(&mut h, "choose", scale);
-        frames(&mut h, |h| {
-            h.app.lua_panels.is_empty() && h.app.lua_plugins.as_ref().is_some_and(|m| !m.is_busy())
-        });
-        let file = temp
-            .0
-            .join("config")
-            .join("plugin-data")
-            .join(ID)
-            .join("config.json");
-        let bytes = std::fs::read(&file)
-            .expect("native Choose must persist a real installed font preference");
+        frames(&mut h, |h| h.app.lua_panels.is_empty() && h.app.lua_plugins.as_ref().is_some_and(|m| !m.is_busy()));
+        let file = temp.0.join("config").join("plugin-data").join(ID).join("config.json");
+        let bytes = std::fs::read(&file).expect("native Choose must persist a real installed font preference");
         let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(data["values"]["font_choice"]["version"], 1);
-        assert_eq!(
-            data["values"]["font_choice"]["report"]["font"]["source"],
-            "installed"
-        );
+        assert_eq!(data["values"]["font_choice"]["report"]["font"]["source"], "installed");
         assert_eq!(h.doc().state_fingerprint(), before);
         assert!(!h.app.enabled(Command::Undo));
         open(&mut h);
         click(&mut h, "cancel", scale);
-        frames(&mut h, |h| {
-            h.app.lua_panels.is_empty() && h.app.lua_plugins.as_ref().is_some_and(|m| !m.is_busy())
-        });
+        frames(&mut h, |h| h.app.lua_panels.is_empty() && h.app.lua_plugins.as_ref().is_some_and(|m| !m.is_busy()));
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
         assert_eq!(h.doc().state_fingerprint(), before);
         drop(h);
@@ -171,9 +141,5 @@ pub(in crate::app) fn panel_status(h: &Harness) -> String {
             _ => None,
         }
     }
-    h.app
-        .lua_panels
-        .first()
-        .and_then(|view| find(&view.snapshot.root))
-        .unwrap_or_default()
+    h.app.lua_panels.first().and_then(|view| find(&view.snapshot.root)).unwrap_or_default()
 }

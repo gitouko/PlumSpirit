@@ -36,6 +36,8 @@ def release_name():
     if (m.group(1), m.group(2)) == ("1", "0"):
         # L-S40: 1.0.0 is the owner's "v1.0-Launch" (an engineering milestone).
         return "PlumSpirit v1.0-Launch"
+    if int(m.group(1)) >= 1:
+        return f"PlumSpirit v{m.group(1)}.{m.group(2)}"
     return f"PlumSpirit v{m.group(1)}.{m.group(2)} ~ Prototype"
 TEXTS = os.path.join(ROOT, "tools", "license-texts")
 WORKSPACE = {"plumspirit", "plumspirit_engine"}

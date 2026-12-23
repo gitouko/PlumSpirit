@@ -9,8 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 const ID: &str = "test.midi-consent";
-type ChoiceReceiver =
-    Receiver<Result<Option<crate::lua::midi_input::windows::Approved>, BridgeError>>;
+type ChoiceReceiver = Receiver<Result<Option<crate::lua::midi_input::windows::Approved>, BridgeError>>;
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
@@ -30,10 +29,7 @@ impl Drop for Temp {
         let base = std::env::temp_dir().canonicalize().unwrap();
         assert!(
             p.parent() == Some(base.as_path())
-                && p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("plum-midi-consent-app-")
+                && p.file_name().unwrap().to_string_lossy().starts_with("plum-midi-consent-app-")
         );
         std::fs::remove_dir_all(p).unwrap();
     }
@@ -70,32 +66,19 @@ capabilities=["midi.input"]
     .unwrap();
     std::fs::write(package.join("main.lua"),"function register(p) p.command{id='listen',name='Listen',run=function()return plum.midi_input.open()end};p.command{id='ping',name='Ping',run=function()print('ready')end} end").unwrap();
     let mut prefs = h.app.settings.lua_plugins.clone();
-    h.app
-        .lua_plugins()
-        .install(&package, false, &mut prefs)
-        .unwrap();
-    h.app
-        .lua_plugins()
-        .set_granted(ID, "midi.input", true, &mut prefs);
+    h.app.lua_plugins().install(&package, false, &mut prefs).unwrap();
+    h.app.lua_plugins().set_granted(ID, "midi.input", true, &mut prefs);
     h.app.lua_plugins().set_enabled(ID, true, &mut prefs);
     h.app.settings.lua_plugins = prefs;
     frames(&mut h, |h| {
-        h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .is_some_and(|p| p.status == Status::Ready)
+        h.app.lua_plugins.as_ref().unwrap().plugin(ID).is_some_and(|p| p.status == Status::Ready)
             && !h.app.lua_plugins.as_ref().unwrap().is_busy()
     });
     (h, temp)
 }
 fn stamp(h: &Harness) -> ProjectStamp {
     let o = h.app.open.as_ref().unwrap();
-    ProjectStamp {
-        serial: o.history.incarnations().project(),
-        revision: o.history.current_state(),
-    }
+    ProjectStamp { serial: o.history.incarnations().project(), revision: o.history.current_state() }
 }
 fn fixture(h: &mut Harness) -> (Arc<JobLease>, NativeBudget, ChoiceReceiver) {
     let lease = JobLease::fixture(ID, Some(stamp(h)), Duration::from_secs(10), true);
@@ -110,11 +93,7 @@ fn fixture(h: &mut Harness) -> (Arc<JobLease>, NativeBudget, ChoiceReceiver) {
     (lease, budget, rx)
 }
 fn click(h: &mut Harness, p: egui::Pos2, scale: f32) {
-    h.app_frame_events(
-        egui::vec2(1440., 1000.),
-        scale,
-        vec![egui::Event::PointerMoved(p)],
-    );
+    h.app_frame_events(egui::vec2(1440., 1000.), scale, vec![egui::Event::PointerMoved(p)]);
     let events = vec![
         egui::Event::PointerMoved(p),
         egui::Event::PointerButton {
@@ -163,11 +142,7 @@ fn native_device_choice_requires_explicit_selection_and_click_approval_at_both_k
         assert!(h.app.lua_midi_input.controls.allow_enabled);
         let allow = h.app.lua_midi_input.controls.allow.unwrap().center();
         click(&mut h, allow, scale);
-        let approved = rx
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap()
-            .unwrap()
-            .unwrap();
+        let approved = rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap().unwrap();
         assert_eq!(approved.device().slot, 3);
         assert_eq!(approved.device().name(), "Second");
         assert!(!h.app.lua_midi_input.pending());
@@ -203,12 +178,7 @@ fn native_cancel_and_escape_return_none_without_admitting_a_device_lease() {
             let cancel = h.app.lua_midi_input.controls.cancel.unwrap().center();
             click(&mut h, cancel, 1.);
         }
-        assert!(
-            rx.recv_timeout(Duration::from_secs(1))
-                .unwrap()
-                .unwrap()
-                .is_none()
-        );
+        assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap().is_none());
         assert!(h.app.lua_midi_input.active.is_empty());
         assert_eq!(budget.used(), 0);
     }
@@ -223,19 +193,12 @@ fn approved_native_lease_is_revoked_by_permission_disable_project_close_revision
         warm(&mut h, 1.);
         let allow = h.app.lua_midi_input.controls.allow.unwrap().center();
         click(&mut h, allow, 1.);
-        assert!(
-            rx.recv_timeout(Duration::from_secs(1))
-                .unwrap()
-                .unwrap()
-                .is_some()
-        );
+        assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap().is_some());
         assert_eq!(budget.used(), 0);
         match mode {
             0 => {
                 let mut p = h.app.settings.lua_plugins.clone();
-                h.app
-                    .lua_plugins()
-                    .set_granted(ID, "midi.input", false, &mut p);
+                h.app.lua_plugins().set_granted(ID, "midi.input", false, &mut p);
                 h.app.settings.lua_plugins = p;
             }
             1 => {
@@ -248,8 +211,7 @@ fn approved_native_lease_is_revoked_by_permission_disable_project_close_revision
             }
             3 => {
                 let doc = PlumDocument::new_project("Replacement".into(), Bpm::DEFAULT, 960);
-                h.app
-                    .install_document(doc, crate::app::DocSource::New, true);
+                h.app.install_document(doc, crate::app::DocSource::New, true);
             }
             4 => h.app.lua_midi_input.clear(),
             _ => {
@@ -266,6 +228,7 @@ fn approved_native_lease_is_revoked_by_permission_disable_project_close_revision
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows (native MIDI input)")]
 fn real_worker_pending_consent_expires_on_reload_and_replacement_plugin_remains_usable() {
     let (mut h, _temp) = setup(128);
     h.app.run_lua_command(ID, "listen", true);
@@ -274,32 +237,12 @@ fn real_worker_pending_consent_expires_on_reload_and_replacement_plugin_remains_
     assert!(h.app.lua_midi_input.selected.is_none());
     let prefs = h.app.settings.lua_plugins.clone();
     h.app.lua_plugins().reload(ID, &prefs);
-    frames(&mut h, |h| {
-        !h.app.lua_midi_input.pending() && !h.app.lua_plugins.as_ref().unwrap().is_busy()
-    });
+    frames(&mut h, |h| !h.app.lua_midi_input.pending() && !h.app.lua_plugins.as_ref().unwrap().is_busy());
     assert!(old.check().is_err());
-    assert_eq!(
-        h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .status,
-        Status::Ready
-    );
+    assert_eq!(h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().status, Status::Ready);
     h.app.run_lua_command(ID, "ping", true);
     frames(&mut h, |h| !h.app.lua_plugins.as_ref().unwrap().is_busy());
-    assert_eq!(
-        h.app
-            .lua_plugins
-            .as_ref()
-            .unwrap()
-            .plugin(ID)
-            .unwrap()
-            .status,
-        Status::Ready
-    );
+    assert_eq!(h.app.lua_plugins.as_ref().unwrap().plugin(ID).unwrap().status, Status::Ready);
 }
 
 #[test]
@@ -310,9 +253,7 @@ fn pending_native_choice_cannot_outlive_permission_or_project_and_state_drop_can
         match mode {
             0 => {
                 let mut p = h.app.settings.lua_plugins.clone();
-                h.app
-                    .lua_plugins()
-                    .set_granted(ID, "midi.input", false, &mut p);
+                h.app.lua_plugins().set_granted(ID, "midi.input", false, &mut p);
                 h.app.settings.lua_plugins = p;
             }
             1 => {
@@ -321,10 +262,7 @@ fn pending_native_choice_cannot_outlive_permission_or_project_and_state_drop_can
             _ => h.app.lua_midi_input.clear(),
         }
         h.app_frame(egui::vec2(1440., 1000.), 1.);
-        assert!(matches!(
-            rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-            Err(BridgeError::Expired)
-        ));
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), Err(BridgeError::Expired)));
         assert!(lease.check().is_err());
         assert_eq!(budget.used(), 0);
     }

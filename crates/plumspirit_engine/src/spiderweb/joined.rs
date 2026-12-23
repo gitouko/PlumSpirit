@@ -1,6 +1,5 @@
-//! Joined curves (`notes/joined.py`, the note-relevant part): several line
-//! shapes chained into one `curve` with pieces (`gaps`: segments not drawn)
-//! and per-section tumours (`tumours`, sections split at `splits`).
+//! Joined curves (`notes/joined.py`, the note-relevant part): several line shapes chained into one `curve` with pieces
+//! (`gaps`: segments not drawn) and per-section tumours (`tumours`, sections split at `splits`).
 
 use super::P;
 use super::curves::{anchor_count, sample};
@@ -39,10 +38,8 @@ pub fn clean_joined(sh: &Value, out: &mut Value) {
             gaps.push(g);
         }
     }
-    let splits: Vec<i64> = splits
-        .into_iter()
-        .filter(|&a| 0 < a && a < last && !gaps.contains(&a) && !gaps.contains(&(a - 1)))
-        .collect();
+    let splits: Vec<i64> =
+        splits.into_iter().filter(|&a| 0 < a && a < last && !gaps.contains(&a) && !gaps.contains(&(a - 1))).collect();
     let nums = |v: &[i64]| Value::Arr(v.iter().map(|&a| Value::Num(a as f64)).collect());
     if !gaps.is_empty() {
         out.set("gaps", nums(&gaps));
@@ -50,14 +47,7 @@ pub fn clean_joined(sh: &Value, out: &mut Value) {
     if let Some(tms) = sh.get("tumours").and_then(Value::as_arr)
         && tms.len() == splits.len() + gaps.len() + 1
     {
-        out.set(
-            "tumours",
-            Value::Arr(
-                tms.iter()
-                    .map(|t| clean_tumour(Some(t)).unwrap_or(Value::Null))
-                    .collect(),
-            ),
-        );
+        out.set("tumours", Value::Arr(tms.iter().map(|t| clean_tumour(Some(t)).unwrap_or(Value::Null)).collect()));
         if !splits.is_empty() {
             out.set("splits", nums(&splits));
         }
@@ -69,12 +59,10 @@ pub fn clean_joined(sh: &Value, out: &mut Value) {
 
 pub fn is_joined(sh: &Value) -> bool {
     sh.get("kind").and_then(Value::as_str) == Some("curve")
-        && (sh.get("gaps").is_some_and(Value::truthy)
-            || sh.get("tumours").is_some_and(Value::truthy))
+        && (sh.get("gaps").is_some_and(Value::truthy) || sh.get("tumours").is_some_and(Value::truthy))
 }
 
-/// The tumour settings shown: the shape's own, or on a joined curve with one
-/// per section, the first there is.
+/// The tumour settings shown: the shape's own, or on a joined curve with one per section, the first there is.
 pub fn shown_tumour(sh: &Value) -> Option<&Value> {
     if let Some(t) = sh.get("tumours").filter(|t| t.truthy()) {
         return t.as_arr()?.iter().find(|t| t.truthy());
@@ -87,9 +75,7 @@ fn on(tm: Option<&Value>) -> Option<&Value> {
 }
 
 fn ints(v: Option<&Value>) -> Vec<usize> {
-    v.and_then(Value::as_arr)
-        .map(|a| a.iter().filter_map(inum).map(|x| x as usize).collect())
-        .unwrap_or_default()
+    v.and_then(Value::as_arr).map(|a| a.iter().filter_map(inum).map(|x| x as usize).collect()).unwrap_or_default()
 }
 
 /// The joined curve as one path per piece, with its tumours.
@@ -97,11 +83,7 @@ pub fn joined_paths(sh: &Value) -> Vec<Vec<P>> {
     let pts = sh.get("pts").and_then(pts_of).unwrap_or_default();
     let gaps = ints(sh.get("gaps"));
     let tms = sh.get("tumours").and_then(Value::as_arr);
-    let splits = if tms.is_some() {
-        ints(sh.get("splits"))
-    } else {
-        Vec::new()
-    };
+    let splits = if tms.is_some() { ints(sh.get("splits")) } else { Vec::new() };
     let mut pieces = Vec::new();
     let mut a0 = 0;
     for &g in &gaps {

@@ -1892,6 +1892,15 @@ Not available: `io`, the rest of `os` (`execute`, `remove`, `rename`, `getenv`, 
 `tmpname`, …), `package` / `require` / native (C) modules, `debug`, network, processes,
 native memory.
 
+## Clearing progress
+
+`plum.clear_progress([message])` clears the running fraction to an indeterminate
+state and replaces its message (at most 200 Unicode characters). It is a normal
+cancellation and budget checkpoint, just like `plum.progress`: an interactive
+plugin can show that it waits for input, not that it works. It does not change
+time limits or grant permissions. Hosts before PlumSpirit 1.3 lack it; a plugin
+can test for the function and fall back to `plum.progress(0, message)`.
+
 ## Limits
 
 Every run has:
